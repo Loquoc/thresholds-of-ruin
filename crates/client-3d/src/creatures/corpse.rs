@@ -5,12 +5,11 @@ pub(crate) fn request_corpse(
     commands: &mut Commands,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
-    model: CreatureModel,
+    appearance: BodyAppearance,
     at: Vec3,
     yaw: f32,
-    individual: u64,
 ) -> Entity {
-    let look = Look::of(model, individual);
+    let (individual, look) = appearance.resolve();
     let mut anim = Anim::corpse(individual);
     anim.yaw = yaw;
     let entity = commands

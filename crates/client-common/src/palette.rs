@@ -250,6 +250,7 @@ mod tests {
             AppearanceSeed, CreatureAppearance, GroundItemView, ItemClass, ItemTarget, ItemView,
         };
         let appearance = |asset: &str| CreatureAppearance {
+            gender: None,
             seed: AppearanceSeed::from_digest([7; 32]),
             worn: Vec::new(),
             asset: Some(asset.into()),

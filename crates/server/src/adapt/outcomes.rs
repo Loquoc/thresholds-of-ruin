@@ -535,6 +535,7 @@ mod tests {
             disclosure: s::perception::ActorDisclosure::Creature,
             name: "actual creature".into(),
             asset: Some("hidden.actual.creature".into()),
+            gender: None,
             worn: Vec::new(),
             presentation: Some(s::appearance_catalog::CreaturePresentation {
                 name: "apparent creature".into(),

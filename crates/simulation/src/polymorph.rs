@@ -168,6 +168,17 @@ impl Game {
             candidate.readied_ambush.retire();
         }
         candidate.body = Shared::new(package.body.clone());
+        let build = creature.build();
+        candidate.form_gender = if build.has_replacement_body() {
+            build.species().gender_choices.as_ref().map(|choices| {
+                candidate
+                    .birth_gender
+                    .filter(|gender| choices.as_slice().contains(gender))
+                    .unwrap_or_else(|| choices.select(self.creature_gender_seed(outcome.id)))
+            })
+        } else {
+            None
+        };
         candidate.motion.acceleration_remainder = [0; 3];
         // Keep continuing forced-fall attribution; the publisher retires it
         // only when the final geometry/locomotion ends the causal episode.

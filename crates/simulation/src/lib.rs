@@ -643,6 +643,8 @@ pub struct ActionOutcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Actor {
+    birth_gender: Option<creatures::Gender>,
+    form_gender: Option<creatures::Gender>,
     natural_rest: Option<natural_rest::LairRest>,
     hallucination: Option<hallucination_clock::HallucinationCadence>,
     guise: perception::GuiseState,
@@ -1086,6 +1088,8 @@ impl Game {
         self.actors.insert(
             id,
             Actor {
+                birth_gender: None,
+                form_gender: None,
                 natural_rest: None,
                 hallucination: None,
                 guise: perception::GuiseState::default(),

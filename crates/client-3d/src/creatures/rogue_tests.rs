@@ -1025,9 +1025,8 @@ fn a_long_frame_inside_one_timed_step_keeps_walking() {
             own_frame: None,
         });
         world.entity_mut(root).insert(crate::ActorBody {
-            appearance_seed: None,
+            appearance: crate::creatures::BodyAppearance::new(model, None, None),
             appearance_key: String::new(),
-            model,
             wearing: Default::default(),
             hostile: false,
             goal: Vec3::Z,

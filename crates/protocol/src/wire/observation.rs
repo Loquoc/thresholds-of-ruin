@@ -9,11 +9,23 @@ pub struct Position {
     pub z: i32,
 }
 
+/// A server-selected body variant. Absence means none was disclosed; it is
+/// distinct from a creature with an explicit Neither variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceGender {
+    Male,
+    Female,
+    Neither,
+}
+
 /// Disclosed cosmetic identity, shared by the creature and its remains.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureAppearance {
     pub seed: crate::AppearanceSeed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gender: Option<AppearanceGender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
     /// What it visibly wears and holds; always empty for remains.
@@ -57,6 +69,9 @@ pub(crate) fn read_worn<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Wo
 pub struct ActorView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance_seed: Option<crate::AppearanceSeed>,
+    /// Assigned variant for a genuine revealed body, not for apparent figures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gender: Option<AppearanceGender>,
     /// Empty when nothing names it. The observer's own body is the actor
     /// whose id is `Observation::self_target`; clients say who that is.
     #[serde(default)]

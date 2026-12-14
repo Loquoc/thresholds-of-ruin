@@ -454,7 +454,7 @@ fn intact_visual_guise_substitutes_as_object_but_invisible_awareness_does_not() 
 }
 
 #[test]
-fn a_hallucinated_figure_shows_none_of_its_true_gear() {
+fn a_hallucinated_figure_shows_neither_its_true_gear_nor_gender() {
     use crate::interactions::{AnatomySpec, EquipmentSlot, EquipmentSlotId};
     let mut game = fixture();
     let location = game.actors[&SUBJECT].location;
@@ -475,25 +475,25 @@ fn a_hallucinated_figure_shows_none_of_its_true_gear() {
             &game.content.rules,
         );
         wearer.equipment.insert(EquipmentSlotId(0), mail);
+        wearer.birth_gender = Some(crate::creatures::Gender::Female);
     }
     let seen = |view: &Observation| {
         view.visible_actors
             .iter()
             .find(|a| a.id == SUBJECT)
+            .map(|actor| (actor.worn.len(), actor.gender, actor.presentation.is_some()))
             .unwrap()
-            .worn
-            .len()
     };
     assert_eq!(
         seen(&game.observe(OWNER).unwrap()),
-        1,
-        "a clear eye sees the armour"
+        (1, Some(crate::creatures::Gender::Female), false),
+        "a clear eye sees the true attire and body"
     );
     drink(&mut game);
     assert_eq!(
         seen(&game.observe(OWNER).unwrap()),
-        0,
-        "the hallucination hides it"
+        (0, None, true),
+        "the false figure discloses neither true attire nor gender"
     );
 }
 

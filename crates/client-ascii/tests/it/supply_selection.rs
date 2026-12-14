@@ -1422,6 +1422,7 @@ fn elevated_launch(
             position: Position { x, y, z },
             name: "kestrel".into(),
             description: String::new(),
+            gender: None,
             appearance_seed: None,
             asset: None,
             worn: vec![],

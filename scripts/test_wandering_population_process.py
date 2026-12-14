@@ -24,7 +24,7 @@ def observation(frame):
 
 
 class WanderingPopulationProcesses(ProcessTestCase):
-    def package(self, *, capped=True):
+    def package(self, *, capped=True, gendered=False):
         package = self.directory / "wandering-population"
         shutil.copytree(ROOT / "scenarios/tests/rogue-geometry", package)
         manifest_path = package / "scenario.toml"
@@ -46,6 +46,12 @@ class WanderingPopulationProcesses(ProcessTestCase):
             "disposition": "passive", "idle": "wait", "memory_ticks": 1000}
         neighbor = copy.deepcopy(creature)
         neighbor["name"] = "fixture neighbor"
+        if gendered:
+            species = manifest["creatures"]["species"]
+            species["figure"]["gender_choices"] = ["female"]
+            species["neighbor"] = copy.deepcopy(species["figure"])
+            species["neighbor"]["gender_choices"] = ["neither"]
+            neighbor["species"] = "neighbor"
         manifest["archetypes"] = {
             "creation": {"name": "creation page", "class": "scroll", "stackable": True,
                          "identity": "item.scroll.creation-page",
@@ -141,12 +147,14 @@ class WanderingPopulationProcesses(ProcessTestCase):
         client, _ = self.client()
         for _ in range(40):
             self.paid(client, {"type": "wait"})
-            if len(self.origins(self.saved_population(client), "wandering")) >= 9:
+            saved = self.saved_population(client)
+            if len(self.origins(saved, "wandering")) >= 9:
+                self.assertTrue(all("birth_gender" not in row for row in saved["actors"].values()))
                 return
         self.fail("the uncapped scheduler never admitted a ninth wanderer")
 
     def test_scheduler_restart_cap_and_paid_created_births_then_blocked_consumption(self):
-        package = self.package()
+        package = self.package(gendered=True)
         server = self.server("--checkpoint-interval", 1, scenario=package)
         client, initial = self.client()
         scroll, = [item for item in observation(initial)["inventory"]
@@ -164,7 +172,7 @@ class WanderingPopulationProcesses(ProcessTestCase):
         client.stop()
         server.stop(save=False)
         package.rename(self.directory / "retained-population-source")
-        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        server = self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
         client, restored = self.client()
         self.assertEqual(self.saved_population(client), saved)
         # Ordinary paid waits drive the real server scheduler. No privileged
@@ -210,6 +218,51 @@ class WanderingPopulationProcesses(ProcessTestCase):
         self.assertLessEqual(len(self.origins(previous, "created")), 8)
         self.assertEqual(len(self.origins(previous, "wandering")), 8)
         self.assertEqual(observation(after)["inventory"][0]["quantity"], "1")
+        # Reopen again after both real birth paths have run. A pre-birth restart
+        # alone does not show either actor's resolved birth state is retained.
+        birth_ids = self.origins(previous, "wandering") | self.origins(previous, "created")
+        self.assertTrue(self.origins(previous, "created"))
+        self.assertTrue(birth_ids <= previous["actors"].keys())
+        self.assertTrue(all(previous["actors"][actor].get("combat") for actor in birth_ids))
+        self.assertEqual(previous["actors"]["1"].get("birth_gender"), "female")
+        for actor in birth_ids:
+            self.assertEqual(previous["actors"][actor].get("birth_gender"), "neither", actor)
+        client.stop()
+        server.stop(save=False)
+        shutil.rmtree(self.directory / "retained-population-source")
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        reconnected, _ = self.client()
+        self.assertEqual(self.saved_population(reconnected), previous)
+
+    def test_authored_and_generated_gender_replay_without_a_checkpoint(self):
+        package = self.package(gendered=True)
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        client, initial = self.client()
+        scroll, = [item for item in observation(initial)["inventory"]
+                   if item["name"] == "creation page"]
+        self.paid(client, {"type": "read", "item": scroll["id"]})
+        for _ in range(18):
+            self.paid(client, {"type": "wait"})
+        before = self.snapshot(client)
+        self.flush_save()
+        client.stop()
+        server.stop(save=False)
+        with closing(sqlite3.connect(self.save.resolve().as_uri() + "?mode=ro", uri=True)) as database:
+            self.assertEqual(database.execute("SELECT count(*) FROM checkpoint").fetchone()[0], 0)
+            self.assertGreater(database.execute("SELECT max(sequence) FROM journal").fetchone()[0], 0)
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
+        reconnected, _ = self.client()
+        self.assertEqual(observation(self.snapshot(reconnected))["tick"], observation(before)["tick"])
+        # A read-only reopen need not create a checkpoint. Admit one ordinary
+        # Wait after verifying the restored tick to capture the replayed actors.
+        self.paid(reconnected, {"type": "wait"})
+        saved = self.saved_population(reconnected)
+        self.assertEqual(saved["actors"]["1"].get("birth_gender"), "female")
+        self.assertEqual(len(self.origins(saved, "created")), 1)
+        self.assertTrue(self.origins(saved, "wandering"))
+        for actor in self.origins(saved, "created") | self.origins(saved, "wandering"):
+            self.assertEqual(saved["actors"][actor].get("birth_gender"), "neither", actor)
 
 
 class PaidPopulationCompletionTests(unittest.TestCase):

@@ -60,6 +60,7 @@ fn stacked_cells_do_not_borrow_items_from_another_height() {
     view.items.push(GroundItem {
         surface: tor_client_3d_model::ItemSurface::Neutral,
         corpse_seed: None,
+        corpse_gender: None,
         model: ItemModel::Placeholder,
         corpse_model: CreatureModel::Placeholder,
         id: ItemTarget::from_digest([9; 32]),
@@ -89,6 +90,7 @@ fn selecting_one_model_preserves_its_target_when_items_share_a_cell() {
         view.items.push(GroundItem {
             surface: tor_client_3d_model::ItemSurface::Neutral,
             corpse_seed: None,
+            corpse_gender: None,
             model: ItemModel::Placeholder,
             corpse_model: CreatureModel::Placeholder,
             id,

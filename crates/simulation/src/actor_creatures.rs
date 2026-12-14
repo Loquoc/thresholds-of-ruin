@@ -400,10 +400,19 @@ impl Game {
         .ok_or(GameError::Build(
             crate::creatures::BuildError::InvalidDefinition,
         ))?;
+        actor.birth_gender = creature.build().birth_gender_choices().map(|choices| {
+            // The immutable game seed and allocated actor ID identify this birth.
+            // A separate stream must not change health, combat, or loot draws.
+            choices.select(self.creature_gender_seed(id))
+        });
         actor.combat = Some(CombatState::from_creature(identity, creature));
         actor.cancel_preparation();
         Ok(outcome)
     }
+    pub(crate) fn creature_gender_seed(&self, id: ActorId) -> u64 {
+        crate::dice::random_word_at(self.seed ^ u64::from_le_bytes(*b"genderid"), id.0)
+    }
+
     /// Project one loaded creature without committing time, preparation or RNG.
     /// Expired contextual memory may consult current perception and warm derived
     /// caches. Authority belongs to the backend.

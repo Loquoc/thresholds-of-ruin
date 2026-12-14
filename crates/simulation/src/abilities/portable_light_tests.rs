@@ -333,6 +333,7 @@ fn torch_map_skip_rejects_fuel_increase_extinction_and_nonfuel_changes() {
                     entry.corpse = Some(crate::CorpseAppearance {
                         actor: OWNER,
                         asset: None,
+                        gender: None,
                     })
                 }
                 10 => entry.holds.push(crate::supplies::ItemHold {

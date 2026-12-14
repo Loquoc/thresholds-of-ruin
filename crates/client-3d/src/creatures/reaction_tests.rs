@@ -9,9 +9,12 @@ fn body(app: &mut App, at: Vec3) -> Entity {
     app.world_mut()
         .spawn((
             ActorBody {
-                appearance_seed: None,
+                appearance: crate::creatures::BodyAppearance::new(
+                    CreatureModel::Placeholder,
+                    None,
+                    None,
+                ),
                 appearance_key: "fixture".into(),
-                model: CreatureModel::Placeholder,
                 wearing: Default::default(),
                 hostile: false,
                 goal: at,
@@ -47,6 +50,7 @@ fn scene(id: &str, name: &str, show_target: bool, disclose_target: bool) -> (App
         .filter(|(id, _)| show_target || *id == caster)
         .map(|(id, x)| Actor {
             appearance_seed: None,
+            gender: None,
             model: CreatureModel::Placeholder,
             wearing: Default::default(),
             attire: Default::default(),

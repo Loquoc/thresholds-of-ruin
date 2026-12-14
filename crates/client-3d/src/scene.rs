@@ -1096,7 +1096,7 @@ fn build_actors(
                         id: *id,
                         entity: *entity,
                         cell,
-                        appearance_seed: body.appearance_seed,
+                        appearance: body.appearance,
                         age: 0.0,
                         holds: false,
                         claimed: false,
@@ -1125,7 +1125,7 @@ fn build_actors(
                         *id,
                         crate::DormantActor {
                             entity: *entity,
-                            model: body.model,
+                            model: body.appearance.model,
                             hand,
                             last_seen: view_serial,
                         },
@@ -1200,6 +1200,8 @@ fn build_actors(
         };
         let mut at = goal;
         let mut walk = crate::playback::Walk::default();
+        let appearance =
+            creatures::BodyAppearance::new(actor.model, actor.appearance_seed, actor.gender);
         let existing = match game.actors.get(&actor.id).copied() {
             Some(entity) => Some((entity, None)),
             None => game
@@ -1211,8 +1213,7 @@ fn build_actors(
             let from_dormant = dormant_hand.is_some();
             if let Ok(mut body) = bodies.get_mut(entity) {
                 // Held weapons follow the hand; only worn pieces rebuild the body.
-                if body.model == actor.model
-                    && body.appearance_seed == actor.appearance_seed
+                if body.appearance == appearance
                     && creatures::Equipment::disclosed(&body.wearing)
                         == creatures::Equipment::disclosed(&actor.wearing)
                 {
@@ -1274,9 +1275,8 @@ fn build_actors(
             commands.entity(entity).try_despawn();
             game.hands.remove(&entity);
         }
-        let individual = creatures::individual(actor.appearance_seed);
-        let look = Look::of(actor.model, individual)
-            .equipped(creatures::Equipment::disclosed(&actor.wearing));
+        let (individual, look) = appearance.resolve();
+        let look = look.equipped(creatures::Equipment::disclosed(&actor.wearing));
         let name = if actor.is_self {
             String::new()
         } else {
@@ -1314,9 +1314,8 @@ fn build_actors(
             .spawn((
                 lit,
                 ActorBody {
-                    appearance_seed: actor.appearance_seed,
+                    appearance,
                     appearance_key: look.key.clone(),
-                    model: actor.model,
                     wearing: actor.wearing,
                     hostile: actor.hostile,
                     goal,
@@ -1595,7 +1594,8 @@ pub(super) fn react(
                     continue;
                 };
                 let armed = caster_body.wearing.weapons.iter().any(Option::is_some);
-                let action = Move::for_ability(&id, strike).for_body(caster_body.model, armed);
+                let action =
+                    Move::for_ability(&id, strike).for_body(caster_body.appearance.model, armed);
                 let from = (caster_body.goal, caster_body.height);
                 let to = target_entity
                     .filter(|_| !self_targeted)
@@ -1863,11 +1863,13 @@ fn build_items(
             kinds_by_cell.get(&at).map_or(0, |kinds| kinds.len() as u32),
         );
         if item.model == ItemModel::Corpse {
+            let appearance = creatures::BodyAppearance::new(
+                item.corpse_model,
+                item.corpse_seed,
+                item.corpse_gender,
+            );
             if let Some(body) = game.dying.iter_mut().find(|d| {
-                !d.holds
-                    && d.cell == at
-                    && item.corpse_seed.is_some()
-                    && d.appearance_seed == item.corpse_seed
+                !d.holds && d.cell == at && appearance.seed.is_some() && d.appearance == appearance
             }) {
                 body.holds = true;
                 lit.apply(commands, body.entity);
@@ -1877,11 +1879,11 @@ fn build_items(
                 continue;
             }
             seen_corpses.insert(item.id);
-            if let Some(body) = game.corpses.get(&item.id).filter(|body| {
-                body.cell == at
-                    && body.model == item.corpse_model
-                    && body.appearance_seed == item.corpse_seed
-            }) {
+            if let Some(body) = game
+                .corpses
+                .get(&item.id)
+                .filter(|body| body.matches(at, appearance))
+            {
                 lit.apply(commands, body.entity);
                 continue;
             }
@@ -1893,10 +1895,9 @@ fn build_items(
                 commands,
                 library,
                 meshes,
-                item.corpse_model,
+                appearance,
                 grounded,
                 lying_yaw(game, grounded),
-                creatures::individual(item.corpse_seed),
             );
             commands.entity(entity).insert((
                 lit,
@@ -1916,8 +1917,7 @@ fn build_items(
                 CachedCorpse {
                     entity,
                     cell: at,
-                    model: item.corpse_model,
-                    appearance_seed: item.corpse_seed,
+                    appearance,
                 },
             );
             continue;
@@ -2285,6 +2285,7 @@ mod residency_tests {
     fn actor(id: u8, model: CreatureModel, pos: Position, is_self: bool) -> Actor {
         Actor {
             appearance_seed: None,
+            gender: None,
             model,
             wearing: Wearing::default(),
             attire: Default::default(),
@@ -2489,9 +2490,8 @@ mod residency_tests {
             let ring = world.spawn_empty().id();
             let entity = world
                 .spawn(ActorBody {
-                    appearance_seed: None,
+                    appearance: crate::creatures::BodyAppearance::new(model, None, None),
                     appearance_key: String::new(),
-                    model,
                     wearing: Wearing::default(),
                     hostile: true,
                     goal: Vec3::ZERO,

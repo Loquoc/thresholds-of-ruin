@@ -269,6 +269,16 @@ hash matches the resolved closure. If source has changed or disappeared, errors
 retain filename and declaration without guessed coordinates. Inspection exposes
 both source-view and compiled declaration provenance.
 
+### Species appearance
+
+A species' `gender_choices` is a nonempty list of distinct `"male"`, `"female"`,
+and/or `"neither"` values. The server chooses from it using a separate seeded
+draw at creation; the order in the list is immaterial. A singleton fixes the
+choice, as with female Rogue nymphs and medusae or genderless flytraps. The
+choice is not inferred from the model, species name, or combat attributes.
+An omitted field in older content means no authored choice, distinct from
+`["neither"]`. Validate the package again after editing a species.
+
 ### Mixed authored and procedural example
 
 The [first dungeon](../../scenarios/first-dungeon/scenario.toml) demonstrates

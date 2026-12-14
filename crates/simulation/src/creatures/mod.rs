@@ -10,12 +10,14 @@ mod displacement;
 mod expertise_learning;
 #[cfg(test)]
 mod expertise_learning_tests;
+mod gender;
 #[cfg(test)]
 mod growth_dose_tests;
 #[cfg(test)]
 mod growth_failure_tests;
 #[cfg(test)]
 mod hit_die_effect_tests;
+pub use gender::{Gender, GenderChoices};
 mod intellect;
 #[cfg(test)]
 mod intellect_tests;
@@ -400,6 +402,15 @@ impl CreatureBuild {
         crate::diagnostics::raw_species_lookup();
         // Construction validates this immutable catalog reference in the same object.
         &self.content.catalog.species[&self.species]
+    }
+    /// The birth package owns the rule even while a different body is active.
+    pub(crate) fn birth_gender_choices(&self) -> Option<&GenderChoices> {
+        let species = self
+            .base_body_package()
+            .map_or(&self.species, |body| &body.species);
+        self.content.catalog.species[species]
+            .gender_choices
+            .as_ref()
     }
     pub fn initial_attributes(&self) -> Attributes {
         self.initial_attributes

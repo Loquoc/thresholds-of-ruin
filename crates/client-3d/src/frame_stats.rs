@@ -445,9 +445,12 @@ mod tests {
         let ring = world.spawn_empty().id();
         world
             .spawn(ActorBody {
-                appearance_seed: None,
+                appearance: crate::creatures::BodyAppearance::new(
+                    CreatureModel::Placeholder,
+                    None,
+                    None,
+                ),
                 appearance_key: "fixture".into(),
-                model: CreatureModel::Placeholder,
                 wearing: Default::default(),
                 hostile: false,
                 goal: Vec3::ZERO,

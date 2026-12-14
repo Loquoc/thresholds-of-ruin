@@ -105,6 +105,7 @@ pub(crate) fn unmodified_species(id: &str) -> Species {
         DamageComponent::rolled(DamageType::Impact, None, DicePool::new(1, 4, 0).unwrap());
     let primary = component.key();
     Species {
+        gender_choices: None,
         behavior: tor_simulation::behavior::BehaviorPolicy {
             disposition: tor_simulation::behavior::Disposition::Mean,
             idle: tor_simulation::behavior::IdleBehavior::Explore,

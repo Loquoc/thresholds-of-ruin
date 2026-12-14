@@ -30,6 +30,7 @@ pub(super) struct RenderEvidence<'w, 's> {
             Option<&'static creatures::Rig>,
         ),
     >,
+    corpse_bodies: RetainedCorpseEvidence<'w, 's>,
     lamps: Query<'w, 's, &'static PointLight>,
     labels: Query<
         'w,
@@ -120,6 +121,99 @@ pub(super) struct RenderEvidence<'w, 's> {
     >,
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct RetainedCorpseEvidence<'w, 's> {
+    bodies: Query<
+        'w,
+        's,
+        (
+            &'static creatures::Rig,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+            Option<&'static crate::picking::Pick>,
+        ),
+        (
+            With<Anim>,
+            Without<creatures::loading::PendingModel>,
+            Without<creatures::loading::LoadFailed>,
+        ),
+    >,
+}
+
+impl RetainedCorpseEvidence<'_, '_> {
+    fn collect(
+        &self,
+        game: &Game,
+        view: &View,
+        project: impl Fn(Vec3) -> Option<[f32; 2]>,
+    ) -> Vec<serde_json::Value> {
+        use tor_client_3d_model::Focus;
+
+        let corpse_items: std::collections::HashMap<_, _> = view
+            .items
+            .iter()
+            .filter(|item| item.model == ItemModel::Corpse)
+            .map(|item| {
+                let appearance = creatures::BodyAppearance::new(
+                    item.corpse_model,
+                    item.corpse_seed,
+                    item.corpse_gender,
+                );
+                (item.id, (ivec(item.position) + game.offset, appearance))
+            })
+            .collect();
+        let row = |id, entity, source, actor: Option<ActorTarget>| {
+            let (rig, transform, visible, _) = self.bodies.get(entity).ok()?;
+            if !visible.get() {
+                return None;
+            }
+            let screen = project(transform.translation() + Vec3::Y * 0.15)?;
+            if !screen.iter().all(|v| (0.0..=1.0).contains(v)) {
+                return None;
+            }
+            Some(serde_json::json!({
+                "target": id,
+                "source": source,
+                "actor": actor,
+                "render_entity": entity.to_bits(),
+                "screen": screen,
+                "presented_plan": format!("{:?}", rig.plan),
+                "presented_biped_body": rig.biped_body_diagnostics(),
+            }))
+        };
+
+        // A held body is the actual fallen rig, not a new corpse mesh. Its
+        // selectable item connects that entity to the current picture.
+        let fallen = game
+            .dying
+            .iter()
+            .filter(|body| body.holds)
+            .filter_map(|body| {
+                let (_, _, _, pick) = self.bodies.get(body.entity).ok()?;
+                let crate::picking::Pick(Focus::Item(id)) = *pick? else {
+                    return None;
+                };
+                let (cell, appearance) = corpse_items.get(&id)?;
+                if body.cell != *cell || body.appearance != *appearance {
+                    return None;
+                }
+                row(id, body.entity, "fallen_actor", Some(body.id))
+            });
+        let fresh = game.corpses.iter().filter_map(|(&id, cached)| {
+            let &(cell, appearance) = corpse_items.get(&id)?;
+            if !cached.matches(cell, appearance) {
+                return None;
+            }
+            row(id, cached.entity, "fresh_corpse", None)
+        });
+        // Keep both rows if both representations were drawn; the caller must
+        // not accidentally certify a handoff that also built a second rig.
+        let mut rows: Vec<_> = fallen.chain(fresh).collect();
+        rows.sort_by_key(serde_json::Value::to_string);
+        rows
+    }
+}
+
 pub(super) fn capture(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -133,6 +227,7 @@ pub(super) fn capture(
         motion,
         bodies,
         labels,
+        corpse_bodies,
         lamps,
         torch,
         pending_models,
@@ -204,6 +299,7 @@ pub(super) fn capture(
         let point = camera.world_to_viewport(eye, point).ok()?;
         Some([point.x / window.width(), point.y / window.height()])
     };
+    let model_ready = |entity| !pending_models.contains(entity) && !failed_models.contains(entity);
     let mut actors: Vec<_> = bodies
         .iter()
         .map(|(entity, body, anim, transform, rig)| {
@@ -236,22 +332,30 @@ pub(super) fn capture(
                         ]
                     })
                 });
+            let installed = rig.filter(|_| model_ready(entity));
             serde_json::json!({
-                "target": target, "is_self": is_self, "hostile": body.hostile,
+                "target": target, "render_entity": entity.to_bits(), "is_self": is_self, "hostile": body.hostile,
                 "label_bounds": label_bounds,
                 "distant_meshes": rig.is_some_and(|r| r.detail.distant()),
                 "world": transform.translation().to_array(),
                 "screen": project_world(transform.translation() + Vec3::Y * body.height * 0.5),
                 "motion": anim.action.map(|(action, _)| format!("{action:?}")),
-                "name": body.name, "model": format!("{:?}", body.model),
-                "appearance_seed": body.appearance_seed, "appearance_key": body.appearance_key,
-                "model_ready": !pending_models.contains(entity) && !failed_models.contains(entity),
+                "name": body.name, "model": format!("{:?}", body.appearance.model),
+                "appearance_seed": body.appearance.seed, "appearance_key": body.appearance_key,
+                "model_ready": model_ready(entity),
                 "presented_plan": rig.map(|rig| format!("{:?}", rig.plan)),
+                "presented_biped_body": installed.and_then(creatures::Rig::biped_body_diagnostics),
             })
         })
         .collect();
     actors.sort_by_key(|actor| actor.to_string());
     let view = game.as_ref().and_then(|game| game.view.as_ref());
+    let corpses = game
+        .as_deref()
+        .zip(view)
+        .map_or_else(Vec::new, |(game, view)| {
+            corpse_bodies.collect(game, view, project_world)
+        });
     let project = |position| {
         let game = game.as_ref()?;
         project_world(stand(ivec(position) + game.offset) + Vec3::Y * 0.15)
@@ -283,7 +387,7 @@ pub(super) fn capture(
     };
     let report = serde_json::json!({
         "type": if view.is_some() { "3d_frame" } else { "3d_capture" },
-        "gpu_readback": true, "png": path, "keys": pressed, "actors": actors,
+        "gpu_readback": true, "png": path, "keys": pressed, "actors": actors, "retained_corpses": corpses,
         "captures_in_flight": diagnostics.pending_shots,
         "mouse": pressed_mouse,
         "status": game.as_ref().map(|game| &game.status),

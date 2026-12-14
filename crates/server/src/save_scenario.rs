@@ -2116,6 +2116,8 @@ struct DetectionAppearance {
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "crate::creature_authoring::Species", deny_unknown_fields)]
 struct Species {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gender_choices: Option<tor_simulation::creatures::GenderChoices>,
     #[serde(with = "mapped")]
     detection_appearance: Option<crate::creature_authoring::DetectionAppearance>,
     #[serde(with = "mapped")]

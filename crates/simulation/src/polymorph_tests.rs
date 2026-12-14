@@ -34,7 +34,19 @@ fn fixture_with_hit_dice(
     Arc<BodyPackage>,
     Arc<BodyPackage>,
 ) {
-    let base_species = crate::test_creatures::species();
+    fixture_with_gender(total_hd, false)
+}
+fn fixture_with_gender(
+    total_hd: usize,
+    gendered: bool,
+) -> (
+    Game,
+    ActorId,
+    Arc<BodyPackage>,
+    Arc<BodyPackage>,
+    Arc<BodyPackage>,
+) {
+    let mut base_species = crate::test_creatures::species();
     let mut weak = crate::test_creatures::unmodified_species("polymorph_weak");
     weak.anatomy = AnatomySpec::default();
     let mut strong = weak.clone();
@@ -43,6 +55,13 @@ fn fixture_with_hit_dice(
         .modifiers
         .push(crate::test_creatures::add(crate::rules::Stat::Health, 100));
     strong.modifiers[0].cancellable = true;
+    if gendered {
+        base_species.gender_choices =
+            Some(serde_json::from_value(serde_json::json!(["female"])).unwrap());
+        weak.gender_choices = Some(serde_json::from_value(serde_json::json!(["neither"])).unwrap());
+        strong.gender_choices =
+            Some(serde_json::from_value(serde_json::json!(["male", "female"])).unwrap());
+    }
     let mut rules = crate::test_creatures::ruleset().document().clone();
     rules.conditions.push(crate::rules::ConditionDef {
         detecting_monsters: false,
@@ -135,7 +154,7 @@ fn fixture_with_hit_dice(
     .unwrap()
     .with_body_package(base.clone(), 42)
     .unwrap();
-    let mut game = Game::two_room_in_stone(42, content);
+    let mut game = Game::two_room_in_stone(if gendered { 41 } else { 42 }, content);
     let actor = game
         .spawn_actor(at(1), NonZeroU64::new(100).unwrap())
         .unwrap();
@@ -1145,4 +1164,105 @@ fn nested_contact_teleport_owns_the_return_anchor_and_never_replays_selection() 
     assert_eq!(game.rules_rng, drawn);
     assert_eq!(game.tick, tick);
     assert!(game.trap_region_boundary().is_none());
+}
+
+#[test]
+fn creature_birth_gender_survives_form_changes_and_corpse_captures_active_gender() {
+    let (mut game, actor, base, weak, strong) = fixture_with_gender(2, true);
+    let identity = game.actors[&actor].combat.as_ref().unwrap().identity();
+    let record = |game: &Game| {
+        serde_json::to_value(crate::actor_record::ActorRecord::capture(
+            &game.actors[&actor],
+        ))
+        .unwrap()
+    };
+    assert_eq!(record(&game)["birth_gender"], "female");
+    assert!(record(&game).get("form_gender").is_none());
+    use crate::creatures::Gender;
+    assert_eq!(game.observe(actor).unwrap().gender, Some(Gender::Female));
+
+    assert_eq!(
+        game.polymorph_creature(actor, weak.clone()).unwrap(),
+        BodyTransitionResult::Changed
+    );
+    assert_eq!(record(&game)["birth_gender"], "female");
+    assert_eq!(record(&game)["form_gender"], "neither");
+    assert_eq!(game.observe(actor).unwrap().gender, Some(Gender::Neither));
+    let mut malformed = record(&game);
+    malformed["form_gender"] = serde_json::json!("male");
+    let malformed: crate::actor_record::ActorRecord = serde_json::from_value(malformed).unwrap();
+    assert!(matches!(
+        malformed.restore(actor, game.content().clone(), &BTreeMap::new()),
+        Err(crate::checkpoint::PersistError::ActorState { actor: id }) if id == actor
+    ));
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snapshot = game.checkpoint(&mut shared);
+    let shared = serde_json::from_value(serde_json::to_value(shared).unwrap()).unwrap();
+    let mut game = Game::restore_checkpoint(snapshot, &shared, game.content().clone()).unwrap();
+    assert_eq!(record(&game)["form_gender"], "neither");
+
+    let alternative = game.content().catalog().species[&strong.species]
+        .gender_choices
+        .as_ref()
+        .unwrap()
+        .select(game.creature_gender_seed(actor));
+    assert_eq!(
+        alternative,
+        crate::creatures::Gender::Male,
+        "this seed would choose differently without birth-gender retention"
+    );
+    assert_eq!(
+        game.polymorph_creature(actor, strong).unwrap(),
+        BodyTransitionResult::Changed
+    );
+    assert_eq!(
+        record(&game)["form_gender"],
+        "female",
+        "retain an allowed birth gender"
+    );
+    assert_eq!(
+        game.polymorph_creature(actor, base).unwrap(),
+        BodyTransitionResult::Changed
+    );
+    assert!(record(&game).get("form_gender").is_none());
+    assert_eq!(record(&game)["birth_gender"], "female");
+    assert_eq!(game.observe(actor).unwrap().gender, Some(Gender::Female));
+    assert_eq!(
+        game.actors[&actor].combat.as_ref().unwrap().identity(),
+        identity
+    );
+    assert_eq!(
+        game.polymorph_creature(actor, weak).unwrap(),
+        BodyTransitionResult::Changed
+    );
+
+    use crate::abilities::{Outcome, OutcomeStatus, ResolvedEffect};
+    game.apply(Outcome {
+        resistance: None,
+        actor,
+        target: actor,
+        ability: None,
+        intention: None,
+        result: OutcomeStatus::Applied,
+        check: None,
+        participation: crate::abilities::AttemptedParticipation::target(),
+        target_rider_participated: false,
+        effects: vec![ResolvedEffect::Damage { amount: 1_000_000 }],
+    })
+    .unwrap();
+    let corpse = |game: &Game| {
+        let (_, item) = game
+            .items
+            .iter()
+            .find(|(_, item)| item.spec.class == ItemClass::Corpse)
+            .expect("actual retained corpse");
+        assert_eq!(item.spec.identity, identity.corpse_identity);
+        serde_json::to_value(item).unwrap()["corpse"].clone()
+    };
+    assert_eq!(corpse(&game)["gender"], "neither");
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snapshot = game.checkpoint(&mut shared);
+    let shared = serde_json::from_value(serde_json::to_value(shared).unwrap()).unwrap();
+    let restored = Game::restore_checkpoint(snapshot, &shared, game.content().clone()).unwrap();
+    assert_eq!(corpse(&restored), corpse(&game));
 }

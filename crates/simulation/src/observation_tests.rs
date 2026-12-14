@@ -399,6 +399,8 @@ fn actor_reference_rows_preserve_anonymous_hidden_and_guised_authority() {
     use crate::perception::contract_fixtures::{at, fixture, guise, OWNER, SUBJECT};
     use crate::perception::{ActorDisclosure, PerceptionValue};
     let mut invisible = fixture(&[], &[PerceptionValue::Invisible { enabled: true }]);
+    invisible.actors.get_mut(&SUBJECT).unwrap().birth_gender =
+        Some(crate::creatures::Gender::Female);
     assert_direct_references_match_rows(&invisible, OWNER);
     let nearby = invisible.observe_actor_references(OWNER).unwrap();
     assert_eq!(
@@ -414,6 +416,7 @@ fn actor_reference_rows_preserve_anonymous_hidden_and_guised_authority() {
         full.visible_actors[0].disclosure,
         ActorDisclosure::AnonymousContact
     );
+    assert_eq!(full.visible_actors[0].gender, None);
     invisible.teleport(SUBJECT, at(1, 6, 2)).unwrap();
     assert_direct_references_match_rows(&invisible, OWNER);
     assert!(invisible
@@ -437,7 +440,8 @@ fn actor_reference_rows_preserve_anonymous_hidden_and_guised_authority() {
         }]
     );
     assert_direct_references_match_rows(&detecting, OWNER);
-    let guised = fixture(&[], &[guise()]);
+    let mut guised = fixture(&[], &[guise()]);
+    guised.actors.get_mut(&SUBJECT).unwrap().birth_gender = Some(crate::creatures::Gender::Female);
     assert_direct_references_match_rows(&guised, OWNER);
     assert!(guised
         .observe_actor_references(OWNER)

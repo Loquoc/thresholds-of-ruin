@@ -65,6 +65,7 @@ fn narration_rejects_gaps_atomically_and_resets_on_snapshot() {
         .observation
         .visible_actors
         .push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             asset: None,
@@ -136,6 +137,7 @@ fn map_aligns_every_update_and_refreshes_items_without_retaining_actors() {
         .observation
         .visible_actors
         .push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             asset: None,

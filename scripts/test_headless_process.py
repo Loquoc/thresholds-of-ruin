@@ -11,23 +11,61 @@ from scalar_wire import u64
 
 class HeadlessProcesses(ProcessTestCase):
     def test_chapel_glimpse_discloses_hostility_for_the_visible_ghost(self):
+        ghost_asset = "creature.undead.ghost.haunted-chapel"
+
+        def glimpse(frame, target=None):
+            return next((actor for actor in frame["state"]["observation"]["visible_actors"]
+                         if actor.get("asset") == ghost_asset
+                         and (target is None or actor["id"] == target)), None)
+
+        def appearance(actor):
+            self.assertIsNotNone(actor)
+            return actor["asset"], actor["gender"], actor["appearance_seed"]
+
         self.server(scenario="haunted-chapel", seed=7)
         player, frame = self.client()
         self.assertFalse(frame["state"]["observation"]["combat"]["actors"])
+        self.assertIsNone(glimpse(frame))
         for _ in range(3):
             frame = self.act(player, {"type": "move", "direction": "east"})
         for _ in range(50):
-            observation = frame["state"]["observation"]
-            ghost = next((actor for actor in observation["visible_actors"]
-                          if actor.get("asset") == "creature.undead.ghost.haunted-chapel"), None)
+            ghost = glimpse(frame)
             if ghost is not None:
-                combat = observation["combat"]["actors"]
-                row = next((actor for actor in combat if actor["actor"] == ghost["id"]), None)
-                self.assertIsNotNone(row, "a visible ghost must be a disclosed combat target")
-                self.assertTrue(row["hostile"])
-                return
+                break
             frame = self.act(player, {"type": "wait"})
-        self.fail("seed 7 did not produce a ghost glimpse")
+        else:
+            self.fail("seed 7 did not produce a ghost glimpse")
+
+        target = ghost["id"]
+        combat = frame["state"]["observation"]["combat"]["actors"]
+        row = next((actor for actor in combat if actor["actor"] == target), None)
+        self.assertIsNotNone(row, "a visible ghost must be a disclosed combat target")
+        self.assertTrue(row["hostile"])
+        first_appearance = appearance(ghost)
+        self.assertEqual(ghost["gender"], "male")
+
+        for steps in range(1, 4):
+            frame = self.act(player, {"type": "move", "direction": "west"})
+            if glimpse(frame, target) is None:
+                break
+        else:
+            self.fail("retreat did not hide the original ghost")
+        for _ in range(steps):
+            frame = self.act(player, {"type": "move", "direction": "east"})
+        for _ in range(50):
+            seen = glimpse(frame, target)
+            if seen is not None:
+                break
+            frame = self.act(player, {"type": "wait"})
+        else:
+            self.fail("the original ghost did not reappear")
+        self.assertEqual(appearance(seen), first_appearance)
+
+        _, observed = self.client(SPECTATOR_TOKEN, observe=True, actor=1)
+        self.assertEqual(appearance(glimpse(observed, target)), first_appearance)
+        player.stop()
+        _, reconnected = self.client()
+        self.assertEqual(appearance(glimpse(reconnected, target)), first_appearance)
 
     def hydrated(self, client, frame):
         """Wait for the explicit bounded-map completion without changing gameplay."""

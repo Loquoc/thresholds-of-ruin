@@ -76,7 +76,9 @@ use bevy::{
     window::WindowResolution,
 };
 use cave::{CaveExtension, CaveMaterial, CaveWorld, Solid};
-use creatures::{Anim, Look, Move, J};
+#[cfg(test)]
+use creatures::Look;
+use creatures::{Anim, Move, J};
 use net::{Cmd, Event as NetEvent, Happening, Input, Network, View};
 use props::{PropLibrary, PropMaterials};
 use std::{
@@ -85,7 +87,9 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tor_client_3d_model::{CreatureModel, ItemModel};
+#[cfg(test)]
+use tor_client_3d_model::CreatureModel;
+use tor_client_3d_model::ItemModel;
 #[cfg(test)]
 use tor_protocol::CellView;
 use tor_protocol::{ActorId, ActorTarget, Direction, ItemClass, Position};
@@ -1130,9 +1134,8 @@ impl Palette {
 
 #[derive(Component)]
 struct ActorBody {
-    appearance_seed: Option<tor_protocol::AppearanceSeed>,
+    appearance: creatures::BodyAppearance,
     appearance_key: String,
-    model: CreatureModel,
     /// Disclosed equipment it was built wearing; a change rebuilds it.
     wearing: tor_client_3d_model::Wearing,
     hostile: bool,
@@ -1155,8 +1158,13 @@ struct HostileRing;
 struct CachedCorpse {
     entity: Entity,
     cell: IVec3,
-    model: CreatureModel,
-    appearance_seed: Option<tor_protocol::AppearanceSeed>,
+    appearance: creatures::BodyAppearance,
+}
+
+impl CachedCorpse {
+    fn matches(&self, cell: IVec3, appearance: creatures::BodyAppearance) -> bool {
+        self.cell == cell && self.appearance == appearance
+    }
 }
 
 /// A creature that died in view: its body stays as its corpse.
@@ -1165,7 +1173,7 @@ struct DeadBody {
     entity: Entity,
     /// Complete grid cell where it fell, including elevation.
     cell: IVec3,
-    appearance_seed: Option<tor_protocol::AppearanceSeed>,
+    appearance: creatures::BodyAppearance,
     age: f32,
     /// Whether a corpse lies where it fell, so the body stands in for it.
     holds: bool,

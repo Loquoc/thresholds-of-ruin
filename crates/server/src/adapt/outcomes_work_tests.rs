@@ -117,6 +117,7 @@ fn fixture(portal: bool, rows: usize) -> (s::Observation, Vec<w::SightCell>) {
             location,
             name: "private actor name".into(),
             asset: Some("private.actor.asset".into()),
+            gender: None,
             worn: Vec::new(),
         });
     }

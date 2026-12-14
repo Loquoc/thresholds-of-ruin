@@ -1818,6 +1818,7 @@ impl Game {
             corpse: Some(crate::CorpseAppearance {
                 actor: outcome.id,
                 asset: actor.current_body_asset(),
+                gender: actor.current_body_gender(),
             }),
             holds: vec![],
             spec: tor_world::Shared::new(spec),
