@@ -256,7 +256,7 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
                 s = shared.state.lock().unwrap();
             }
         }
-        shared.wake.notify_all();
+        shared.durable.notify_all();
         drop(s);
     }
 }

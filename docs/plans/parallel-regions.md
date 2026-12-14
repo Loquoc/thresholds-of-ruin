@@ -195,6 +195,43 @@ commit can shrink independently of parallel work:
   order of appends must be serial.
 - **Client publication** is independent for each client.
 
+### Phase 2 progress, December 14, 2026
+
+The first measurements showed that the serial cost of journal serialization
+and publication was mostly not the work itself. On `active_mob_bench --steps
+64`, encoding the journal took about 100 to 165 ms of its roughly 500 ms.
+Each append also woke the storage writer, at about 24 µs per record in this
+container, and each publication woke the reclaim thread to free the game it
+replaced. Two changes removed most of those wake-ups:
+
+- An append wakes the storage writer only when the writer's schedule changes:
+  the first record of an empty queue, or the record that makes the batch due.
+  Other records are written when the writer's timed wait ends. Flush callers
+  wait on a signal of their own.
+- The reclaim thread receives replaced games in batches of eight instead of
+  one at a time.
+
+The writer change alone halved journal serialization but raised publication
+from about 265 to 400 ms. Without the busy writer, the reclaim thread now woke
+cold on every publication. Batching fixed that. Over 4 interleaved runs
+against `9606747`:
+
+| Phase | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Simulation | 4,228–4,655 | 3,963–4,438 |
+| Region transition | 601–665 | 556–625 |
+| Journal serialization | 489–531 | 216–252 |
+| Client publication | 244–268 | 145–157 |
+| Sum of these phases | 5,563–6,119 | 4,881–5,472 |
+
+In the durable latency cases `r8-a8-h100-durable` and `r64-a8-h100-durable`,
+command time fell about 16% at the median, with p95 unchanged and identical
+counts, over 3 interleaved rounds each.
+
+Serializing the journal on another thread is no longer worth its complexity.
+Encoding is about 2% of the commit. Publishing to each client independently
+remains.
+
 ## Shared world-wide state
 
 Speculation must partition, key, or move to the commit thread every field

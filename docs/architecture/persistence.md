@@ -351,6 +351,14 @@ the maximum is 1,000,000. Captures do not trigger disk writes: the ordinary save
 policy still chooses batch timing. A durable save covers its journal target; an oversized optional checkpoint
 may be deferred while the journal commits. An unsaved snapshot may disappear with an unsaved tail after a crash.
 
+Appending a journal record wakes the storage worker only when its schedule
+changes: for the first pending record, or for a record that makes the batch due
+(a forced save, the maximum age, three quarters of the byte budget, or the
+target age after the idle interval). Otherwise the worker sleeps until the batch
+falls due by its own deadline, and the commit thread pays no wake-up per record.
+Flush callers wait on a separate signal that the worker raises after each
+written or failed batch.
+
 Capture copies the current game and shares the existing immutable rewind
 boundaries. Attachment display revisions, picture bases and presentation caches
 are not checkpoint state. It does not clone the complete history or receipt index. One

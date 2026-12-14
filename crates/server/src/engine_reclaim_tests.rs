@@ -36,14 +36,18 @@ fn publication_frees_evicted_history_on_the_reclaim_thread() {
             .iter()
             .any(|boundary| std::ptr::eq(Arc::as_ptr(boundary), first.as_ptr()))
     };
+    // Replaced histories and games go to the reclaim thread a batch at a time.
     let offloaded = engine.reclaimer.offloaded();
-    wait(&mut engine, 0);
-    assert!(
-        engine.reclaimer.offloaded() > offloaded,
-        "the replaced history and game went to the reclaim thread"
-    );
+    let mut step = 0;
+    while engine.reclaimer.offloaded() == offloaded {
+        assert!(
+            step < crate::reclaim::RECLAIM_BATCH,
+            "a whole batch of replaced history and games went to the reclaim thread"
+        );
+        wait(&mut engine, step);
+        step += 1;
+    }
 
-    let mut step = 1;
     while retained(&engine) {
         wait(&mut engine, step);
         step += 1;
@@ -52,11 +56,14 @@ fn publication_frees_evicted_history_on_the_reclaim_thread() {
             "the first boundary never left the window"
         );
     }
-    // Stopping the reclaimer waits for everything handed over: nothing else
-    // keeps the evicted boundary alive.
+    // Stopping the reclaimer waits for everything handed over and frees the
+    // unsent batch: nothing else keeps the evicted boundary alive.
     drop(std::mem::replace(&mut engine.reclaimer, background()));
     assert!(first.upgrade().is_none());
-    wait(&mut engine, step);
+    for _ in 0..crate::reclaim::RECLAIM_BATCH {
+        wait(&mut engine, step);
+        step += 1;
+    }
     assert!(
         engine.reclaimer.offloaded() > 0,
         "a new reclaimer starts on demand"
