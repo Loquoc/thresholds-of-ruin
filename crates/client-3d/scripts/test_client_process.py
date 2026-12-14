@@ -2184,6 +2184,47 @@ class Native3DProcesses(ProcessTestCase):
         self.assertIsNone(shots[3]["actors"][0]["action"])
 
     @model_generation.local
+    def test_action_expiry_restores_walking_foot_contact_on_the_first_step(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        # At 24 Hz a gesture lasts 19.2 ticks. Both wearers start walking on
+        # the expiry frame. The control releases the gesture just before it.
+        actors = ["control", "natural"]
+        script = {
+            "version": 1, "hz": 24, "viewport": [640, 480],
+            "actors": [{"id": actor, "model": "Human", "seed": 7, "body": {"woman": False},
+                        "outfit": "ranger", "equipment": [], "position": [x, 0, 0], "yaw": 0}
+                       for actor, x in zip(actors, [-0.65, 0.65])],
+            "cameras": [{"id": "front", "position": [0, 1, 3], "target": [0, 0.5, 0], "fov_degrees": 45}],
+            "events": [{"tick": 1, "actor": actor, "operation": {"type": "action", "name": "gesture"}}
+                       for actor in actors] + [
+                {"tick": 20, "actor": "control", "operation": {"type": "action", "name": "cancel"}},
+            ] + [{"tick": 20, "actor": actor, "operation": {"type": "velocity", "value": [0, 0, 1.2]}}
+                 for actor in actors],
+            "captures": [{"tick": tick, "name": f"step-{tick}", "camera": "front"}
+                         for tick in [20, 21, 22, 26]],
+        }
+        source = self.directory / "gesture.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "gesture"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output], executable=executable)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-2000:])
+        shots = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual([s["tick"] for s in shots], [20, 21, 22, 26])
+        control, natural = shots[0]["actors"]
+        self.assertIsNone(control["action"])
+        self.assertGreater(natural["action"]["phase"], 0.95)
+
+        def ankle(actor, foot):
+            return [p - root for p, root in zip(actor["joints"][foot][12:15], actor["position"])]
+
+        for shot in shots[1:]:
+            control, natural = shot["actors"]
+            self.assertIsNone(natural["action"])
+            self.assertAlmostEqual(natural["position"][2], 0.05 * (shot["tick"] - 20), places=5)
+            for foot in ("FootL", "FootR"):
+                self.assertLess(math.dist(ankle(natural, foot), ankle(control, foot)), 0.0001, (shot["tick"], foot))
+
+    @model_generation.local
     def test_scripted_jump_hands_do_not_snap_at_flight_boundaries(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         ticks = [0, 1, 16, 17, 18, 19, 39, 40, 41, 42, 58, 59]
