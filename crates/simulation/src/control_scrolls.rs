@@ -916,9 +916,11 @@ impl Game {
 
     /// Whether a ground scare lies at `at`.
     fn ground_scare_at(&self, at: Location) -> bool {
-        self.items
-            .at(ItemLocation::Ground(at))
-            .any(|id| self.items.get(&id).is_some_and(crate::item_store::is_ground_scare))
+        self.items.at(ItemLocation::Ground(at)).any(|id| {
+            self.items
+                .get(&id)
+                .is_some_and(crate::item_store::is_ground_scare)
+        })
     }
 
     /// AI actors with `place` among their [contact
@@ -964,10 +966,7 @@ impl Game {
         // A carried scare scroll is not a ground effect. This exact predicate
         // avoids a new index/invalidation contract and is stable on the absent
         // path, which only clears obsolete actor-owned contact receipts.
-        let has_ground_scare = self
-            .items
-            .values()
-            .any(crate::item_store::is_ground_scare);
+        let has_ground_scare = self.items.values().any(crate::item_store::is_ground_scare);
         if !has_ground_scare {
             return self.clear_absent_control_contacts();
         }
@@ -1123,4 +1122,3 @@ impl Game {
 #[cfg(test)]
 #[path = "control_scroll_tests.rs"]
 mod tests;
-
