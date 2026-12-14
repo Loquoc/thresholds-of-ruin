@@ -229,8 +229,18 @@ command time fell about 16% at the median, with p95 unchanged and identical
 counts, over 3 interleaved rounds each.
 
 Serializing the journal on another thread is no longer worth its complexity.
-Encoding is about 2% of the commit. Publishing to each client independently
-remains.
+Encoding is about 2% of the commit.
+
+The "client publication" phase above turned out not to be client work. It is
+the engine replacing its game and handing the old one to the reclaim thread.
+Client work happens on demand. After a visual change, each client fetches a
+picture, and the session thread projects and encodes it. In the latency
+benchmark that costs about 0.06 ms for projection and 0.12 ms for encoding at
+the median, more than the 0.13 ms command itself. Moving it off the session
+thread needs immutable game snapshots that a worker can project from. It gains
+nothing for a single client, which waits for its own picture. That work waits
+for phase 5's scenarios with a second observer, where its gain can be
+measured.
 
 ## Shared world-wide state
 
