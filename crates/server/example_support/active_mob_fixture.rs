@@ -165,6 +165,7 @@ pub fn make(root: &Path) -> Result<Scenario, Box<dyn std::error::Error>> {
     scenario.streaming = Some(Streaming {
         active_radius: REGIONS as u32,
         load_radius: REGIONS as u32,
+        ..Streaming::default()
     });
     Ok(scenario)
 }

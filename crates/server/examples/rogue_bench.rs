@@ -246,6 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 scenario.streaming = Some(Streaming {
                     active_radius: 0,
                     load_radius: 0,
+                    ..Streaming::default()
                 });
                 let mut engine = Engine::memory(scenario)?;
                 let initial = engine.region_counts().unwrap();
