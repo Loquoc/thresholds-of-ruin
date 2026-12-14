@@ -22,9 +22,10 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **94**, save format **101**, scenario format **38**,
+**Current formats:** protocol **94**, save format **102**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 101 keys
+Unsupported identities are rejected rather than migrated. Save format 102 adds
+the scenario's region release period (`streaming.release_every`). Format 101 keyed
 rules randomness by owner and allocates actor, item, door and hold identities
 from the creating region (see
 [structured identities](architecture/simulation.md#structured-identities)).

@@ -2,8 +2,8 @@
 
 **Status:** in progress. The maintainer authorized phases 1 to 5 on December
 13, 2026, for a target host with 4 cores. Keyed rules draws (phase 1) are
-implemented, followed by region-keyed identities; together they are save
-format 101. A release comparison of keyed draws against `dfe2eaf`
+implemented, followed by region-keyed identities; together they were the
+format change to save version 101. A release comparison of keyed draws against `dfe2eaf`
 found no cost beyond this container's noise of about 5%: combat commands were
 1% to 4% faster at the median, and a latency case was 4% slower, as were
 its wire-encoding and projection steps, which draws don't touch.
@@ -96,7 +96,7 @@ implemented. A per-draw key of tick, action ordinal and purpose was considered
 and rejected: it needs a purpose name at each site and adds nothing, because one
 owner's draws already commit in order. A region's stream is a region write, so
 two actions that place loose items in one region conflict as they should.
-Identities are keyed by the creating region (save format 101, see
+Identities are keyed by the creating region (introduced with save version 101, see
 [structured identities](../architecture/simulation.md#structured-identities)):
 an identity is `(namespace << 32) | sequence`, namespace 0 is scenario setup and
 region `r` owns namespace `r`, so creating an entity is a write to that region
@@ -397,8 +397,9 @@ The findings for the remaining phase 3 work:
 - **The host's observer passes belong to the commit thread.** They decide
   what to publish, not what happens. They can read the write set instead of
   every observer.
-- **Light emitters are a separate performance defect.** They iterate every
-  item about 154 times per commit, whatever runs in parallel.
+- **Light emitters were a separate performance defect.** They iterated every
+  item about 154 times per commit. The emitter signature now walks only the
+  fuel index, since only a fuelled item can emit.
 
 Next in phase 3:
 
@@ -453,13 +454,42 @@ They sweep every actor before the first commit, or when any commit fact
 changed. Debug builds check after each candidate pass that a sweep of every
 actor changes nothing.
 
-**Commit-time questions.** Region residency planning reads reference points,
-pins and holds in every region, but almost never changes the regions. A
-command answers it through `read_set::revalidated`, which notes the question
-(`residency`) instead of recording a scan. The commit asks it again on the
-committed state and keeps the transaction only if the answer matches. A
-transaction that changes regions still writes the lifecycle, so it remains a
-barrier.
+**Residency on events, release on a schedule.** Region residency is no
+longer planned after every command. Inside a transaction it only grows:
+loading or activating a region depends on a pin that needs it, which only a
+moved observer, changed geometry or a changed pin can create. Regions nothing
+pins any more are frozen and detached only when a command's clock crosses a
+multiple of `Streaming::release_every` (1000 ticks by default, about ten
+player turns). A period of 0 releases after every command. Save format 102
+records the period with the scenario, so replay makes the same transitions.
+
+The per-command question, `Game::residency_may_grow`, narrows to writes that
+can change a pin rather than recomputing every pin and comparing. It reads
+what changed since residency was last settled, a mark the host sets after
+each transition, not since the commit: a command can still write after its
+transition and before it commits. No region pin reads the clock, so time
+passing alone needs nothing. The actor
+ledger records, at each write, whether a field other than placement that pins
+regions changed: being alive, the fall an actor rides, its preparation's
+target, launch cells, step destination and paid items, and condition
+reservations. An actor whose placement and pinned fields are as committed is
+skipped unread. One that moved or changed a pin has only its own row built.
+The index of who reads whom is consulted only when something now stands
+outside the active regions, since a pin on it can ask no more than active. A
+reference-point target that enters another region moves its horizon, so it
+settles; one that moves within its region has the points' requirements
+checked. Kept regions join a settlement as supplemental regions do: their
+pins hold, but they never become floor-expansion roots. Changed
+geometry, frozen regions, reference points, floor activation, a pending
+boundary, holds, relocation footprints and lights still settle in full. Debug
+builds check that a transaction cleared by the question would settle to the
+resident regions.
+
+Still settling in full: lights. While any emitter burns, the light boundary
+compares a witness over every actor's scene, so any actor's move sets it and
+the next transition settles. Narrowing that to the emitters' own reach is the
+region-local emitter pass, which is still open. Holds and relocation footprints
+also settle whenever an owner changes.
 
 **Audiences.** Perception crosses region borders. An observer near a border
 sees, hears and is lit from the next region. A change in region A can change

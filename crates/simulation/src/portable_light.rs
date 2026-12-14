@@ -196,9 +196,10 @@ impl crate::Game {
         })
     }
     pub(crate) fn emitter_signature(&self) -> EmitterSignature {
+        // Only a fuelled item can emit, so walk the fuel index, not every item.
         EmitterSignature(
             self.items
-                .iter()
+                .fuel_candidates()
                 .filter_map(|(id, item)| {
                     if !item.fuel.is_some_and(|fuel| fuel.lit && fuel.remaining > 0) {
                         return None;
@@ -208,7 +209,7 @@ impl crate::Game {
                         crate::ItemLocation::Ground(at) => (at, item.orientation),
                         crate::ItemLocation::Carried(owner) => {
                             let actor = self.actors.get(&owner)?;
-                            if !actor.alive() || !actor.equipment.values().any(|held| held == id) {
+                            if !actor.alive() || !actor.equipment.values().any(|held| *held == id) {
                                 return None;
                             }
                             (actor.location, actor.orientation)
@@ -216,7 +217,7 @@ impl crate::Game {
                     };
                     self.world
                         .region(at.region)
-                        .map(|_| (*id, at, frame, policy.radius))
+                        .map(|_| (id, at, frame, policy.radius))
                 })
                 .collect(),
         )

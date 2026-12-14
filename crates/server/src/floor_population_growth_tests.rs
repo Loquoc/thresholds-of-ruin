@@ -288,6 +288,7 @@ fn rogue_tail_entry_fixture(depth: u32, port: &str) -> Scenario {
         streaming: Some(crate::regions::Streaming {
             active_radius: 1,
             load_radius: 6,
+            release_every: 0,
         }),
     }
 }

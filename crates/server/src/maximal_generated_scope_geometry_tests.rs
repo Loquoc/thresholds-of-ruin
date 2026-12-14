@@ -220,6 +220,7 @@ fn maximal_generated_scope_has_exact_room_volume_and_physical_illumination() {
         streaming: Some(crate::regions::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         }),
     };
     let engine = crate::Engine::memory(scenario).unwrap();

@@ -1525,6 +1525,7 @@ fn managed_remote_room_light(foreign_face: bool, connected: bool) {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let policy = crate::SavePolicy {
         checkpoint_interval: 4096,
@@ -2171,6 +2172,7 @@ fn managed_drain_life_zero_share_alerts_remote_frozen_actor_without_waking_or_di
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     // Existing managed fixture uses journal-only until explicit flush, retaining
     // the real freshly detached RegionRecord for the no-clock-advance oracle.
@@ -2816,6 +2818,7 @@ fn first_contact_chain_source(root: &Path, noncombat: bool, ordinary: bool) -> c
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }

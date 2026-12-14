@@ -3123,3 +3123,30 @@ whether an item was an active ground scare before each change. The three tests
 pass unchanged. The scare-contact tests fail when the pass ignores actors beside
 a changed scare or a scare that left a cell; that is mutation sensitivity, not
 a detected defect.
+
+## Event-driven residency
+
+Debug builds check that a transaction the residency question clears would
+settle to the resident regions. Before the change was committed, that check
+fired in 15 existing server tests (package pinning, region streaming, the
+authored dungeon, the package invariants, persisted inputs and the Rogue quit
+record). It exposed three production defects in the new code:
+
+- An observer that entered an already-active region moved its horizon, and the
+  question checked only that its region was active. A reference point's target
+  that changes region now always settles.
+- The growth settlement proposed every resident region as an ordinary root, so
+  regions loaded only as supplemental pins became floor-expansion roots and
+  pulled in regions no release would load. Kept regions now join as supplemental
+  regions do.
+- The question read changes since the commit. The engine commits at publish,
+  after the transition, so writes between the two were never examined. It now
+  reads changes since a residency mark the host sets after each transition,
+  and ignores the clock, which no region pin reads.
+
+That is three root causes and 15 distinct failing methods, none of them
+published. One new residency test was stale rather than wrong: it checked
+residency before asking the question, which left the index cached, so it
+measured no index work. Asking first fixed it. Breaking each narrowing guard
+in turn fails a residency test; that is mutation sensitivity, not a detected
+defect.

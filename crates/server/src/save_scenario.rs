@@ -292,6 +292,7 @@ struct Position {
 struct Streaming {
     active_radius: u32,
     load_radius: u32,
+    release_every: u64,
 }
 
 #[derive(Serialize, Deserialize)]

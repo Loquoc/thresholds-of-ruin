@@ -41,6 +41,7 @@ fn returned_floor_rehydrates_unseen_walls_and_stairs_after_source_free_resume() 
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let save = directory.path().join("returned-floor.db");
     let policy = SavePolicy {

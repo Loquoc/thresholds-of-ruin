@@ -78,6 +78,7 @@ fn scenario() -> Scenario {
         streaming: Some(crate::regions::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         }),
     }
 }

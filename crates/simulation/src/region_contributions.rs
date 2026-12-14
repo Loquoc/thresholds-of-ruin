@@ -34,6 +34,31 @@ struct Row {
     actors: BTreeSet<ActorId>,
     items: BTreeSet<ItemId>,
 }
+impl Row {
+    /// Whether this row's pins hold in `current`: a resident source, its
+    /// loaded edges loaded and, where the source is active, its active
+    /// edges and the owner's reach active and view loaded.
+    fn resident(&self, game: &Game, owner: Owner, current: &crate::RegionTransition) -> bool {
+        let Some(source) = self.source else {
+            return true;
+        };
+        let resident = |r: &RegionId| current.loaded.contains(r) || current.active.contains(r);
+        if !current.active.contains(&source) {
+            return current.loaded.contains(&source) && self.loaded.iter().all(resident);
+        }
+        self.active.is_subset(&current.active)
+            && self.loaded.iter().all(resident)
+            && self.active_loaded.iter().all(resident)
+            && match owner {
+                Owner::Actor(id) if self.has_reach => {
+                    let (reach, view) = game.streaming_actor_regions(id);
+                    reach.is_subset(&current.active) && view.iter().all(resident)
+                }
+                _ => true,
+            }
+    }
+}
+
 /// Geometry is valid for the same certified lifetime as the actor's row.
 type ActorGeometry = Shared<Derived<OnceLock<(BTreeSet<RegionId>, Vec<RegionId>)>>>;
 
@@ -250,6 +275,41 @@ impl RegionContributions {
         }
     }
 
+    /// Whether every owner whose row reads one of `actors` or `items` has
+    /// its pins resident in `current`, as a settled game's pins are. The
+    /// index must be current.
+    pub(crate) fn users_resident<'a>(
+        &self,
+        game: &Game,
+        actors: impl IntoIterator<Item = &'a ActorId>,
+        items: impl IntoIterator<Item = &'a ItemId>,
+        current: &crate::RegionTransition,
+    ) -> bool {
+        let mut owners = BTreeSet::new();
+        for id in actors {
+            owners.extend(
+                self.actor_users
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|u| u.iter().copied()),
+            );
+        }
+        for id in items {
+            owners.insert(Owner::Item(*id));
+            owners.extend(
+                self.item_users
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|u| u.iter().copied()),
+            );
+        }
+        owners.iter().all(|owner| {
+            self.rows
+                .get(owner)
+                .is_none_or(|row| row.resident(game, *owner, current))
+        })
+    }
+
     /// Whether settling `settled` reads the same edges from this index as from
     /// `earlier`, which settled it. Only replaced buckets are compared; a
     /// replaced actor's geometry is recomputed only where an active source
@@ -317,8 +377,22 @@ pub(crate) struct Walk {
 }
 impl Game {
     fn actor_region_contribution(&self, id: ActorId) -> Option<Row> {
-        let actor = self.actors.get(&id)?;
+        self.actors.get(&id)?;
         crate::diagnostics::region_contribution_actor_rebuild();
+        self.actor_row(id)
+    }
+    /// Whether `id`'s own pins are resident in `current`. Builds its row
+    /// alone, without the index.
+    pub(crate) fn actor_pins_resident(
+        &self,
+        id: ActorId,
+        current: &crate::RegionTransition,
+    ) -> bool {
+        self.actor_row(id)
+            .is_none_or(|row| row.resident(self, Owner::Actor(id), current))
+    }
+    fn actor_row(&self, id: ActorId) -> Option<Row> {
+        let actor = self.actors.get(&id)?;
         let mut row = Row {
             source: Some(actor.location.region),
             ..Row::default()

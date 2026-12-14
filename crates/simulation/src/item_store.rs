@@ -315,6 +315,15 @@ impl ItemStore {
                 ItemLocation::Ground(_) => None,
             })
     }
+    /// Whether `owner` carries a fuelled item, which may light the world.
+    pub(crate) fn carries_fuel(&self, owner: ActorId) -> bool {
+        self.at(ItemLocation::Carried(owner))
+            .any(|id| self.fuel.contains(&id))
+    }
+    /// Whether `id` is a fuelled item.
+    pub(crate) fn is_fuelled(&self, id: &ItemId) -> bool {
+        self.fuel.contains(id)
+    }
     /// Whether `owner` carries an item that suspends baseline hunger.
     pub(crate) fn carries_hunger_suspender(&self, owner: ActorId) -> bool {
         self.at(ItemLocation::Carried(owner))

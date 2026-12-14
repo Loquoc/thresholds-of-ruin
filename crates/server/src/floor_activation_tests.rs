@@ -92,6 +92,7 @@ fn fixture_with_activation(activation: bool) -> Scenario {
         streaming: Some(crate::regions::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         }),
     }
 }
@@ -173,6 +174,7 @@ fn multi_member_foe_fixture(activation: bool) -> Scenario {
     scenario.streaming = Some(crate::regions::Streaming {
         active_radius: 0,
         load_radius: 6,
+        release_every: 0,
     });
     scenario
 }

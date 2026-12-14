@@ -556,6 +556,7 @@ fn blind_portal_torch_source(root: &Path, cold_frontier: bool) -> crate::Scenari
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }

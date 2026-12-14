@@ -10,8 +10,9 @@ Package games use four cooperating mechanisms:
   start with no region built, and a scenario package builds each region when
   it's first loaded;
 - [engine streaming](#engine-streaming): package games start with only the
-  regions their characters need, move to the regions their reference points
-  ask for after every command, and keep detached regions on disk.
+  regions their characters need, load or activate regions as soon as a pin
+  needs one, release regions out of sight on a coarse schedule of game time,
+  and keep detached regions on disk.
 
 The current per-region generator and asset-palette delivery are also implemented;
 see [generated regions](../reference/scenario-packages.md#generated-regions) and
@@ -345,6 +346,16 @@ performance fixture) don't, so their measurements stay comparable.
   rewind boundary and journal record, so replay, checkpoints and rewind all
   see it. Records the transition makes stay with the candidate until the
   command publishes, so a rejected command leaves nothing behind.
+- **Growth and release.** A command's transition only adds regions, and
+  settles nothing unless `Game::residency_may_grow` says a write may have
+  changed a pin: a moved observer or pinned actor, changed geometry or
+  reference points, a pending region boundary, or a changed hold, light or
+  relocation footprint. Most commands settle nothing. Regions nothing pins
+  any more are frozen or detached only when a command's clock crosses a
+  multiple of the scenario's `streaming.release_every` (1000 ticks by
+  default), which settles every pin from the reference points. A period of 0
+  releases after every command. The period is saved with the scenario
+  (save format 102), so replay makes the same transitions.
 - **Revisions.** When a transition changes anything, each loaded actor's
   view is compared before and after, and only actors whose view changed get
   a new revision. So an update never discloses a change nobody could see,

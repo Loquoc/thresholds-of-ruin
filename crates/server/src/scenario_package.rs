@@ -5949,6 +5949,7 @@ mod region_lifecycle_tests {
             crate::Streaming {
                 active_radius: 0,
                 load_radius: 0,
+                release_every: 0,
             },
         )
         .unwrap()

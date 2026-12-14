@@ -123,6 +123,7 @@ async fn a_spectator_whose_actor_leaves_the_loaded_world_is_detached_not_the_pla
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}", listener.local_addr().unwrap());

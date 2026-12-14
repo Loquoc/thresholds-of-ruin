@@ -1089,7 +1089,13 @@ fn missing_retrieval_receipt_is_rejected_before_candidate_and_store_publication(
     let outcome = engine
         .resolve_action_transition(&mut candidate, ActorId(1), &action, None, None)
         .unwrap();
-    candidate.transition(engine.regions.as_mut(), None).unwrap();
+    candidate
+        .transition(
+            engine.regions.as_mut(),
+            None,
+            crate::regions::Residency::Release,
+        )
+        .unwrap();
     assert_eq!(candidate.game.retrieval_entries().len(), 1);
     assert_eq!(
         RetrievalBoundaryState::capture(&candidate.game),

@@ -21,10 +21,69 @@ type PerceivedBodies = Vec<(ActorId, BodyCells)>;
 pub(crate) struct ActorMutation {
     /// `None` when the actor did not exist before.
     pub(crate) before: Option<BodyPlacement>,
+    /// Whether a write in the interval changed what the actor's region pins
+    /// read besides its placement, or removed it. See [`PinInputs`].
+    pub(crate) pins: bool,
 }
 impl MutationChange for ActorMutation {
-    /// The earliest placement is the interval's start.
-    fn append(&mut self, _later: &Self) {}
+    /// The earliest placement is the interval's start; any write's pin
+    /// change is the interval's.
+    fn append(&mut self, later: &Self) {
+        self.pins |= later.pins;
+    }
+}
+
+/// What an actor's region pins read besides where its body stands: being
+/// alive, a fall it rides, its preparation's target, launch cells, step
+/// destination and paid items, and who reserved its conditions. See
+/// `Game::live_regions` and the actor's contribution row. Compared before
+/// and after each write, so residency can skip actors that only moved.
+#[derive(PartialEq, Eq)]
+struct PinInputs {
+    alive: bool,
+    fall: Option<ActorId>,
+    target: Option<ActorId>,
+    launch: Vec<Location>,
+    step: Option<(Location, u8)>,
+    payment: Vec<crate::ItemId>,
+    reserved: Vec<ActorId>,
+}
+impl PinInputs {
+    fn capture(actor: &Actor) -> Self {
+        let pending = actor.pending.as_ref();
+        let plan = pending.map(|pending| &pending.plan);
+        let launch = plan
+            .and_then(|plan| plan.as_ray().map(|ray| &ray.launch_footprint))
+            .into_iter()
+            .chain(plan.and_then(|plan| plan.as_projectile().map(|p| &p.launch_footprint)))
+            .flat_map(|cells| cells.iter().copied())
+            .collect();
+        Self {
+            alive: actor.alive(),
+            fall: actor.motion.active_fall.map(|fall| fall.owner),
+            target: plan.and_then(|plan| plan.work().target()),
+            launch,
+            step: plan
+                .and_then(|plan| plan.as_ability())
+                .and_then(|plan| plan.step)
+                .map(|step| (step.destination(), step.context.destination_orientation())),
+            payment: pending
+                .map(|pending| pending.item_payment.refs().iter().map(|r| r.item).collect())
+                .unwrap_or_default(),
+            reserved: actor
+                .combat
+                .as_ref()
+                .map(|combat| {
+                    combat
+                        .creature()
+                        .conditions()
+                        .instances()
+                        .filter_map(|entry| entry.reserved_by)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// Where an actor's body stands.
@@ -446,7 +505,14 @@ impl ActorStore {
         let mut guised_owners = BTreeSet::new();
         let mut hallucination_clocks = BTreeSet::new();
         for (&id, actor) in &entries {
-            mutations.publish(id, ActorMutation { before: None }, true);
+            mutations.publish(
+                id,
+                ActorMutation {
+                    before: None,
+                    pins: true,
+                },
+                true,
+            );
             add_member(&mut regions, actor.location.region, id);
             if actor.guise.appearance().is_some() {
                 guised_owners.insert(id);
@@ -808,6 +874,7 @@ impl ActorStore {
             .then(|| next_timer(&actor))
             .flatten();
         let held = actor.holds.has_links();
+        let pins_after = PinInputs::capture(&actor);
         let old = Self::entries_for_write(&mut self.entries, &id, true)
             .insert(id, Shared::new(actor))
             .map(Self::owned_actor);
@@ -829,8 +896,17 @@ impl ActorStore {
         }
         self.bodies.get_mut().dirty.insert(id);
         let before = old.as_ref().map(BodyPlacement::of);
-        self.mutations.publish(id, ActorMutation { before }, true);
+        let pins = old
+            .as_ref()
+            .is_none_or(|old| PinInputs::capture(old) != pins_after);
+        self.mutations
+            .publish(id, ActorMutation { before, pins }, true);
         old
+    }
+
+    /// Whether `id` owns a relocation footprint, which pins regions.
+    pub(crate) fn has_relocation_footprint(&self, id: &ActorId) -> bool {
+        self.relocation_footprints.contains(id)
     }
 
     /// Record `id` as changed without changing its record, for state kept
@@ -838,7 +914,9 @@ impl ActorStore {
     pub(crate) fn touch(&mut self, id: ActorId) {
         if let Some(actor) = self.entries.get(&id) {
             let before = Some(BodyPlacement::of(actor));
-            self.mutations.publish(id, ActorMutation { before }, true);
+            let pins = false;
+            self.mutations
+                .publish(id, ActorMutation { before, pins }, true);
         }
     }
 
@@ -869,7 +947,9 @@ impl ActorStore {
         }
         self.bodies.get_mut().dirty.insert(*id);
         let before = Some(BodyPlacement::of(&old));
-        self.mutations.publish(*id, ActorMutation { before }, false);
+        let pins = true;
+        self.mutations
+            .publish(*id, ActorMutation { before, pins }, false);
         Some(old)
     }
 
@@ -902,6 +982,7 @@ impl ActorStore {
             before_held: actor.holds.has_links(),
             before_deadline,
             before_visibility: VisibilityInputs::capture(actor),
+            before_pins: PinInputs::capture(actor),
             visibility_epoch: &mut self.visibility_epoch,
             visibility_versions: &mut self.visibility_versions,
             before_perception: (!self.contextual_recovery.is_empty())
@@ -934,6 +1015,7 @@ pub(crate) struct ActorEdit<'a> {
     before_held: bool,
     before_deadline: Option<u64>,
     before_visibility: VisibilityInputs,
+    before_pins: PinInputs,
     visibility_epoch: &'a mut u64,
     visibility_versions: &'a mut crate::chunked_map::ChunkedMap<ActorId, u64>,
     before_perception: Option<PerceptionInputs>,
@@ -1023,9 +1105,10 @@ impl Drop for ActorEdit<'_> {
             orientation: self.before_visibility.orientation,
             body: self.before_visibility.body.clone(),
         });
+        let pins = !self.awareness_only && self.before_pins != PinInputs::capture(self.actor);
         let previous = self.mutations.stamp(&self.id);
         self.mutations
-            .publish(self.id, ActorMutation { before }, true);
+            .publish(self.id, ActorMutation { before, pins }, true);
         if !self.awareness_only {
             *self.actor.substance = None;
         } else if self.actor.substance.is_none() {

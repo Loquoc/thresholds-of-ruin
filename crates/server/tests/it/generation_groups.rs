@@ -85,6 +85,7 @@ fn group_publication_and_saved_rows_are_independent_of_preparation_scheduling() 
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let defs = definitions(scenario.package.as_ref().unwrap(), 1);
     let down = defs[&9].anchors["down"];
@@ -198,6 +199,7 @@ fn corruption_of_a_detached_members_pinned_source_rejects_group_recovery() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let directory = tempfile::tempdir().unwrap();
     let save = directory.path().join("corrupt.db");
@@ -251,6 +253,7 @@ fn all_explicit_floors_are_reversible_and_generation_rewinds() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = Engine::memory(scenario.clone()).unwrap();
     engine.enable_wizard().unwrap();
@@ -395,6 +398,7 @@ fn exploration_floor_streams_independently_and_round_trip_survives_resume() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let directory = tempfile::tempdir().unwrap();
     let save = directory.path().join("exploration.db");
@@ -560,6 +564,7 @@ fn authored_entry_and_group_anchor_form_a_reversible_named_stair() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = Engine::open(directory.path().join("mixed.db"), scenario).unwrap();
     let here = |state: &tor_protocol::StateView| {

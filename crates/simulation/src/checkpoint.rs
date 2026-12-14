@@ -1518,6 +1518,7 @@ impl Game {
             preparation_facts: Default::default(),
             preparation_validity: Default::default(),
             transaction: Default::default(),
+            residency_mark: Default::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
             light_settled_witness: None,

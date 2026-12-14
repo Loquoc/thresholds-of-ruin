@@ -7,8 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tor_simulation::{
-    read_set, Game, RecordId, RecordStore, RegionRecord, RegionState, RegionTransition,
-    TransitionReport,
+    Game, RecordId, RecordStore, RegionRecord, RegionState, RegionTransition, TransitionReport,
 };
 use tor_world::{RegionId, Shared};
 
@@ -26,6 +25,27 @@ use crate::Failure;
 pub struct Streaming {
     pub active_radius: u32,
     pub load_radius: u32,
+    /// Game time between releases of regions nothing pins any more. A
+    /// region is loaded or activated as soon as a pin needs it; it is frozen
+    /// or detached only when a command's clock crosses a multiple of this
+    /// period. 0 releases after every command.
+    pub release_every: u64,
+}
+
+/// The default [`Streaming::release_every`]: about ten player turns.
+pub const RELEASE_EVERY: u64 = 1000;
+
+impl Streaming {
+    /// Whether a command that moved the clock from `before` to `after`
+    /// releases regions: whether it crossed a multiple of
+    /// [`Streaming::release_every`].
+    pub(crate) fn residency_for(&self, before: u64, after: u64) -> Residency {
+        match self.release_every {
+            0 => Residency::Release,
+            every if before / every != after / every => Residency::Release,
+            _ => Residency::Grow,
+        }
+    }
 }
 
 impl Default for Streaming {
@@ -33,8 +53,20 @@ impl Default for Streaming {
         Self {
             active_radius: 1,
             load_radius: 2,
+            release_every: RELEASE_EVERY,
         }
     }
+}
+
+/// How a transition may change residency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Residency {
+    /// Settle every pin from the reference points: load, activate, freeze
+    /// and detach as they require.
+    Release,
+    /// Only add regions, and only if the transaction changed a pin that
+    /// might need one. Most commands settle nothing.
+    Grow,
 }
 
 type PreparationLineage = (
@@ -622,6 +654,13 @@ impl Regions {
         self.transition_with(game, made, BTreeSet::new())
     }
 
+    /// Whether a command that moved the clock from `before` to `after`
+    /// releases regions: whether it crossed a multiple of
+    /// [`Streaming::release_every`].
+    pub(crate) fn residency_for(&self, before: u64, after: u64) -> Residency {
+        self.streaming.residency_for(before, after)
+    }
+
     /// [`Regions::transition`], also keeping `extra` regions active: those a
     /// wizard operation is about to act on. Regions the game doesn't know
     /// are left for the operation to reject.
@@ -631,7 +670,7 @@ impl Regions {
         made: &mut Vec<(RecordId, Shared<RegionRecord>)>,
         extra: BTreeSet<RegionId>,
     ) -> Result<TransitionWork, Failure> {
-        self.transition_with_profile(game, made, extra, false)
+        self.transition_with_profile(game, made, extra, false, Residency::Release)
     }
 
     pub(crate) fn transition_with_profile(
@@ -640,6 +679,7 @@ impl Regions {
         made: &mut Vec<(RecordId, Shared<RegionRecord>)>,
         extra: BTreeSet<RegionId>,
         profile: bool,
+        residency: Residency,
     ) -> Result<TransitionWork, Failure> {
         let mut total = TransitionWork::default();
         let mut progress = BoundaryProgress::default();
@@ -658,7 +698,7 @@ impl Regions {
                 progress.trap(&boundary, game.trap_missing_regions(&boundary))?;
             }
             let pending_before = game.region_transition_pending().then(|| game.clone());
-            let mut work = self.transition_staged(game, made, extra.clone(), profile)?;
+            let mut work = self.transition_staged(game, made, extra.clone(), profile, residency)?;
             if work.before.is_none() {
                 work.before = pending_before;
             }
@@ -684,36 +724,62 @@ impl Regions {
         game: &mut Game,
         made: &mut Vec<(RecordId, Shared<RegionRecord>)>,
     ) -> Result<TransitionWork, Failure> {
-        self.transition_staged(game, made, BTreeSet::new(), false)
+        self.transition_staged(game, made, BTreeSet::new(), false, Residency::Release)
     }
 
+    /// Settle residency, then mark it settled, so the next command's
+    /// residency question reads only what changed after this.
     fn transition_staged(
         &mut self,
         game: &mut Game,
         made: &mut Vec<(RecordId, Shared<RegionRecord>)>,
         extra: BTreeSet<RegionId>,
         profile: bool,
+        residency: Residency,
+    ) -> Result<TransitionWork, Failure> {
+        let work = self.settle_residency(game, made, extra, profile, residency)?;
+        game.mark_residency_settled();
+        Ok(work)
+    }
+
+    fn settle_residency(
+        &mut self,
+        game: &mut Game,
+        made: &mut Vec<(RecordId, Shared<RegionRecord>)>,
+        extra: BTreeSet<RegionId>,
+        profile: bool,
+        residency: Residency,
     ) -> Result<TransitionWork, Failure> {
         let mut work = TransitionWork::default();
-        // Residency planning reads reference points, pins and holds in every
-        // region, but almost never changes the regions. The commit asks it
-        // again on the committed state; a transition that changes regions
-        // writes them, which every other transition reads.
-        let (t, settled, unchanged) = read_set::revalidated(read_set::RESIDENCY, || {
-            let mut t = self.horizon(game, &mut work);
-            let known: Vec<_> = extra
-                .into_iter()
-                .filter(|r| game.region_state(*r).is_some() || self.catalog.region(*r).is_some())
-                .collect();
-            t.active.extend(known.iter().copied());
-            t.loaded.extend(known);
-            let (settled, pins) = game.settle_counted_from_source(&t, self);
-            work.pinned_actors = pins.actors;
-            work.reach_lookups = pins.reaches;
-            let unchanged = game.regions_are(&settled);
-            (t, settled, unchanged)
-        });
-        if unchanged {
+        if residency == Residency::Grow && extra.is_empty() && !game.residency_may_grow() {
+            #[cfg(debug_assertions)]
+            {
+                let horizon = self.horizon(game, &mut TransitionWork::default());
+                assert!(
+                    game.residency_holds(&horizon),
+                    "a transaction that changed no pin needs no region: resident {:?}, horizon {:?}, settled {:?}",
+                    game.current_regions(),
+                    horizon,
+                    game.residency_settled(&horizon),
+                );
+            }
+            return Ok(work);
+        }
+        let mut t = self.horizon(game, &mut work);
+        let known: Vec<_> = extra
+            .into_iter()
+            .filter(|r| game.region_state(*r).is_some() || self.catalog.region(*r).is_some())
+            .collect();
+        t.active.extend(known.iter().copied());
+        t.loaded.extend(known);
+        // Between scheduled releases keep every resident region.
+        let (settled, pins) = match residency {
+            Residency::Grow => game.settle_growing_from_source(&t, self),
+            Residency::Release => game.settle_counted_from_source(&t, self),
+        };
+        work.pinned_actors = pins.actors;
+        work.reach_lookups = pins.reaches;
+        if game.regions_are(&settled) {
             return Ok(work);
         }
         // Something changes: keep the game as it was, so callers can tell
@@ -1207,5 +1273,34 @@ mod boundary_progress_tests {
         assert!(progress.population(7).is_err());
         assert!(progress.population(6).is_err());
         progress.population(8).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regions_are_released_when_a_command_crosses_a_release_period() {
+        let streaming = |release_every| Streaming {
+            active_radius: 1,
+            load_radius: 2,
+            release_every,
+        };
+        let scheduled = streaming(1000);
+        assert_eq!(scheduled.residency_for(100, 900), Residency::Grow);
+        assert_eq!(scheduled.residency_for(950, 1050), Residency::Release);
+        assert_eq!(scheduled.residency_for(1000, 1999), Residency::Grow);
+        assert_eq!(streaming(0).residency_for(100, 101), Residency::Release);
+        assert_eq!(Streaming::default().release_every, RELEASE_EVERY);
+    }
+
+    #[test]
+    fn the_release_period_is_a_required_setting() {
+        let missing = serde_json::from_str::<Streaming>(r#"{"active_radius":1,"load_radius":2}"#);
+        assert!(missing.is_err());
+        let streaming = Streaming::default();
+        let text = serde_json::to_string(&streaming).unwrap();
+        assert_eq!(serde_json::from_str::<Streaming>(&text).unwrap(), streaming);
     }
 }

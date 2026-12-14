@@ -23,6 +23,7 @@ fn caves_at(root: &Path, seed: u64) -> Scenario {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }
@@ -274,6 +275,7 @@ fn generated_caves_replay_from_the_saves_copies_without_the_package() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let save = directory.path().join("game.db");
     let policy = SavePolicy {

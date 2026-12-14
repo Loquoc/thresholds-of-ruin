@@ -125,6 +125,7 @@ fn authored_arena_runs_through_streaming_engine_at_zero_loading_radius() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = crate::Engine::memory(scenario).unwrap();
     for _ in 0..10 {
@@ -139,42 +140,6 @@ fn authored_arena_runs_through_streaming_engine_at_zero_loading_radius() {
     assert_eq!(observation["tick"], serde_json::json!("7"));
 }
 
-/// Region planning reads pins and reference points in every region, so a
-/// command answers it unrecorded and the commit asks it again. Normal test
-/// builds don't record reads; run with `--features read-sets`.
-#[cfg(feature = "read-sets")]
-#[test]
-fn residency_planning_is_rechecked_at_commit_rather_than_read() {
-    use tor_simulation::read_set::RESIDENCY;
-    let mut scenario = crate::Scenario::two_room(42);
-    scenario.actors.clear();
-    scenario.package = Some(std::sync::Arc::new(arena_package()));
-    scenario.streaming = Some(crate::Streaming {
-        active_radius: 0,
-        load_radius: 0,
-    });
-    let mut engine = crate::Engine::memory(scenario).unwrap();
-    let _ = crate::access_log::take();
-    let (actor, _) = engine.next_ai_action().unwrap();
-    engine.advance_ai(actor).unwrap();
-    let log = crate::access_log::take();
-    let reads = log
-        .last()
-        .and_then(|access| access.reads.as_ref())
-        .expect("a recorded AI turn");
-    assert!(reads.revalidated.contains(RESIDENCY), "{reads:?}");
-    for site in reads.scans.keys() {
-        for planning in [
-            "regions.rs",
-            "settle_memo.rs",
-            "streaming.rs:14",
-            "theft.rs",
-        ] {
-            assert!(!site.contains(planning), "planning scanned at {site}");
-        }
-    }
-}
-
 #[test]
 fn authored_arena_session_executes_without_a_player_controller() {
     let mut scenario = crate::Scenario::two_room(42);
@@ -183,6 +148,7 @@ fn authored_arena_session_executes_without_a_player_controller() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut service = crate::session::Service::new(crate::Engine::memory(scenario).unwrap());
     let mut committed = 0;
@@ -217,6 +183,7 @@ fn arena_pins_keep_remote_participants_active_at_zero_radius() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = crate::Engine::memory(scenario).unwrap();
     let mut acted = std::collections::BTreeSet::new();

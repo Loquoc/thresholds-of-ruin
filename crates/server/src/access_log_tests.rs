@@ -23,7 +23,6 @@ fn scanning() -> CommitAccess {
     let mut access = local(1);
     let reads = access.reads.as_mut().unwrap();
     reads.scans.insert("somewhere.rs:1".into(), 3);
-    reads.revalidated.insert(s::read_set::RESIDENCY);
     access
 }
 
@@ -82,7 +81,6 @@ fn summary_counts_recorded_scanning_and_barrier_commits() {
     assert_eq!(report["barriers"], 2);
     assert_eq!(report["regions_written"], 2);
     assert_eq!(report["scans_by_site"]["somewhere.rs:1"], 1);
-    assert_eq!(report["revalidated_at_commit"]["residency"], 1);
     assert_eq!(report["read_regions"]["1"], 2);
     assert_eq!(report["world_writes"]["Events"], 3);
     assert_eq!(summary(&[])["lookahead_commits_per_step"]["4"], 0.0);

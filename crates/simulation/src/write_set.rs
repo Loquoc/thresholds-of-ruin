@@ -202,6 +202,7 @@ impl Game {
             preparation_facts: _,
             preparation_validity: _,
             transaction: _,
+            residency_mark: _,
             trap_region_boundary,
             light_region_boundary,
             light_settled_witness,

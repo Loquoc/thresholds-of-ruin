@@ -29,6 +29,16 @@ struct Start {
     facts: CommitFacts,
 }
 
+impl Start {
+    fn now(game: &Game) -> Self {
+        Self {
+            actors: game.actors.mutation_cursor(),
+            items: game.items.mutation_cursor(),
+            facts: CommitFacts::of(game),
+        }
+    }
+}
+
 /// World-wide state every reconciliation reads, as committed. Identities are
 /// weak, so they keep nothing alive and any replacement changes them.
 #[derive(Clone)]
@@ -36,7 +46,8 @@ struct CommitFacts {
     tick: u64,
     world: SharedIdentity<World>,
     hostility: SharedIdentity<std::collections::BTreeMap<String, BTreeSet<String>>>,
-    time: crate::streaming::TimeState,
+    lifecycle: crate::streaming::LifecycleFacts,
+    activation: Option<crate::floor_activation::ActivationClosureWitness>,
 }
 
 impl CommitFacts {
@@ -45,15 +56,20 @@ impl CommitFacts {
             tick: game.tick,
             world: game.world.weak_identity(),
             hostility: game.combat.hostility.weak_identity(),
-            time: game.lifecycle.time_state(),
+            lifecycle: game.lifecycle.facts(),
+            activation: game.activation_closure_witness(),
         }
     }
 
     fn hold(&self, game: &Game) -> bool {
-        self.tick == game.tick
-            && self.world.matches(&game.world)
+        self.tick == game.tick && self.hold_apart_from_time(game)
+    }
+
+    fn hold_apart_from_time(&self, game: &Game) -> bool {
+        self.world.matches(&game.world)
             && self.hostility.matches(&game.combat.hostility)
-            && self.time == game.lifecycle.time_state()
+            && self.lifecycle == game.lifecycle.facts()
+            && game.activation_closure_matches(&self.activation)
     }
 }
 
@@ -73,16 +89,41 @@ impl Game {
     /// this where they commit; see [`Game::debug_assert_settled`].
     pub fn commit_settled(&mut self) {
         self.debug_assert_settled();
-        *self.transaction = TransactionStart(Some(Start {
-            actors: self.actors.mutation_cursor(),
-            items: self.items.mutation_cursor(),
-            facts: CommitFacts::of(self),
-        }));
+        *self.transaction = TransactionStart(Some(Start::now(self)));
+    }
+
+    /// Mark residency settled here: [`Game::residency_may_grow`] then reads
+    /// only what changes after. Hosts call this after each region transition,
+    /// which may come before the command commits.
+    pub fn mark_residency_settled(&mut self) {
+        *self.residency_mark = TransactionStart(Some(Start::now(self)));
+    }
+
+    /// Every actor and item changed since residency was last settled, if the
+    /// geometry, faction hostility, lifecycle and floor activation are as they
+    /// were then. Region pins never read the clock, so time may have passed.
+    /// `None` otherwise, or before the first mark, or when the ledgers no
+    /// longer reach it.
+    pub(crate) fn changes_since_residency(
+        &self,
+    ) -> Option<(
+        std::collections::BTreeMap<ActorId, ActorMutation>,
+        std::collections::BTreeMap<ItemId, ItemMutation>,
+    )> {
+        let start = self.residency_mark.0.as_ref()?;
+        if !start.facts.hold_apart_from_time(self) {
+            return None;
+        }
+        Some((
+            self.actors.changes_since(&start.actors)?,
+            self.items.changes_since(&start.items)?,
+        ))
     }
 
     /// Whether the game has committed and the clock, geometry, faction
-    /// hostility and frozen regions are as committed. Every reconciliation
-    /// reads those, so a change to any is a reason to sweep.
+    /// hostility, frozen regions, reference points and floor activation are
+    /// as committed. Reconciliations read those, so a change to any is a
+    /// reason to sweep.
     pub(crate) fn world_as_committed(&self) -> bool {
         self.transaction
             .0

@@ -29,10 +29,6 @@ pub struct ReadSet {
     /// Actors whose carried items were read. Their regions join `regions`
     /// when the set is [resolved](ReadSet::resolve).
     pub carriers: BTreeSet<crate::ActorId>,
-    /// Whole-world questions the transition answered without recording
-    /// their reads, such as [`RESIDENCY`]. The commit asks each again on the
-    /// committed state and keeps the transition only if the answer matches.
-    pub revalidated: BTreeSet<&'static str>,
 }
 
 impl ReadSet {
@@ -123,27 +119,6 @@ pub(crate) fn unrecorded<R>(check: impl FnOnce() -> R) -> R {
     }
     answer
 }
-
-/// Answer `query`, a whole-world question, without recording its reads,
-/// and note `name` so the commit asks it again. The commit answers it on the
-/// committed state, in commit order, and keeps the transition only if the
-/// answer is the one the transition used. Use it for questions whose answer
-/// almost never changes but whose inputs are everywhere, such as which
-/// regions must be resident.
-#[inline]
-pub fn revalidated<R>(name: &'static str, query: impl FnOnce() -> R) -> R {
-    #[cfg(any(test, feature = "read-sets"))]
-    active::with(|reads| {
-        reads.revalidated.insert(name);
-    });
-    #[cfg(not(any(test, feature = "read-sets")))]
-    let _ = name;
-    unrecorded(query)
-}
-
-/// The question [`revalidated`] records for planning region residency:
-/// whether the settled active and loaded regions are the current ones.
-pub const RESIDENCY: &str = "residency";
 
 /// The name [`clock_advance`] records its scan under.
 pub const CLOCK_ADVANCE: &str = "clock advance";

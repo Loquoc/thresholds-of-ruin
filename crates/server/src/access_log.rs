@@ -108,11 +108,7 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
     let recorded: Vec<&ReadSet> = log.iter().filter_map(|a| a.reads.as_ref()).collect();
     let mut read_regions = BTreeMap::<usize, usize>::new();
     let mut scans = BTreeMap::<&str, usize>::new();
-    let mut revalidated = BTreeMap::<&str, usize>::new();
     for reads in &recorded {
-        for name in &reads.revalidated {
-            *revalidated.entry(name).or_default() += 1;
-        }
         *read_regions.entry(reads.regions.len()).or_default() += 1;
         for site in reads.scans.keys() {
             *scans.entry(site.as_str()).or_default() += 1;
@@ -142,7 +138,6 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         "regions_written": regions.len(),
         "read_regions": read_regions,
         "scans_by_site": scans,
-        "revalidated_at_commit": revalidated,
         "write_regions": write_regions,
         "world_writes": world,
         "lookahead_commits_per_step": {

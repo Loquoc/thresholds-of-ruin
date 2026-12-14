@@ -116,6 +116,7 @@ mod preparation_facts;
 mod preparation_validity;
 pub mod projectile_profiles;
 mod region_contributions;
+mod residency;
 mod scheduler_memo;
 pub mod scope_projection;
 mod scroll_narration;
@@ -817,6 +818,8 @@ pub struct Game {
     preparation_validity: Derived<preparation_validity::PreparationValidity>,
     /// Where the running transaction started; see [`transaction`].
     transaction: Derived<transaction::TransactionStart>,
+    /// Where residency was last settled; see [`Game::mark_residency_settled`].
+    residency_mark: Derived<transaction::TransactionStart>,
     trap_region_boundary: Option<traps::TrapRegionBoundary>,
     light_region_boundary: Option<portable_light::LightRegionBoundary>,
     light_settled_witness: Option<portable_light::LightOpticalWitness>,
@@ -875,6 +878,7 @@ impl Clone for Game {
             preparation_facts: self.preparation_facts.clone(),
             preparation_validity: self.preparation_validity.clone(),
             transaction: self.transaction.clone(),
+            residency_mark: self.residency_mark.clone(),
             trap_region_boundary: self.trap_region_boundary.clone(),
             light_region_boundary: self.light_region_boundary.clone(),
             light_settled_witness: self.light_settled_witness.clone(),
@@ -1122,6 +1126,7 @@ impl Game {
             preparation_facts: Default::default(),
             preparation_validity: Default::default(),
             transaction: Default::default(),
+            residency_mark: Default::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
             light_settled_witness: None,

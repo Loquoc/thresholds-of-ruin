@@ -672,19 +672,25 @@ pub(crate) struct Lifecycle {
     directory: Shared<Directory>,
 }
 
-/// Which regions are frozen and when each frozen actor stopped: what every
-/// actor's clock and frozen state read.
+/// Which regions are frozen, when each frozen actor stopped, and the
+/// reference points: what actors' clocks, frozen state and residency read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TimeState {
+pub(crate) struct LifecycleFacts {
     frozen: BTreeSet<RegionId>,
     stamps: BTreeMap<ActorId, u64>,
+    points: BTreeMap<ReferencePointId, ReferencePoint>,
 }
 
 impl Lifecycle {
-    pub(crate) fn time_state(&self) -> TimeState {
-        TimeState {
+    pub(crate) fn reference_points(&self) -> impl Iterator<Item = &ReferencePoint> {
+        self.points.values()
+    }
+
+    pub(crate) fn facts(&self) -> LifecycleFacts {
+        LifecycleFacts {
             frozen: self.frozen.clone(),
             stamps: self.stamps.clone(),
+            points: self.points.clone(),
         }
     }
 }
@@ -906,7 +912,7 @@ impl Game {
         self.lifecycle.detached.get(&region).copied()
     }
 
-    fn actor_region(&self, id: ActorId) -> Option<RegionId> {
+    pub(crate) fn actor_region(&self, id: ActorId) -> Option<RegionId> {
         match self.actors.get(&id) {
             Some(actor) => Some(actor.location.region),
             None => self.lifecycle.directory.actors.get(&id).copied(),
@@ -1391,7 +1397,7 @@ impl Game {
     /// Regions holding a loaded actor's body. A body that doesn't resolve
     /// (part of it is in a missing region) counts its anchor region and
     /// every region linked from it.
-    fn body_regions(&self, id: ActorId) -> BTreeSet<RegionId> {
+    pub(crate) fn body_regions(&self, id: ActorId) -> BTreeSet<RegionId> {
         let actor = &self.actors[&id];
         self.placement_regions(actor.location, actor.orientation, &actor.body)
     }
@@ -1476,6 +1482,20 @@ impl Game {
         cache: &mut PinCache,
         can_prepare: &dyn Fn(RegionId) -> bool,
     ) -> RegionTransition {
+        self.settle_keeping(proposed, &RegionTransition::default(), cache, can_prepare)
+    }
+
+    /// [`Game::settle`], also keeping `keep` resident. Its regions join the
+    /// supplemental pins: every pin they hold is settled, but, like
+    /// supplemental regions, they never become floor-expansion roots. A
+    /// transaction grows residency this way between scheduled releases.
+    pub(crate) fn settle_keeping(
+        &self,
+        proposed: &RegionTransition,
+        keep: &RegionTransition,
+        cache: &mut PinCache,
+        can_prepare: &dyn Fn(RegionId) -> bool,
+    ) -> RegionTransition {
         // Complete ordinary roots, including active hold/claim dependencies,
         // before taking the relocation-root snapshot. Supplemental frozen actors
         // cannot recursively promote their saved floor policies into roots.
@@ -1484,8 +1504,27 @@ impl Game {
         let supplemental = self.supplemental_loaded(&t);
         let ordinary = t.clone();
         t.loaded.extend(supplemental.iter().copied());
+        t.active.extend(keep.active.iter().copied());
+        t.loaded.extend(keep.loaded.iter().copied());
         cache.supplemental = Some((ordinary, supplemental));
         self.settle_dependencies(t, cache, can_prepare)
+    }
+
+    /// Settle `proposed` while keeping every resident region, with the
+    /// source's optional-preparation policy: what a transaction that may
+    /// need a region settles between scheduled releases. Not reused across
+    /// commands, since most transactions settle nothing at all.
+    pub fn settle_growing_from_source(
+        &self,
+        proposed: &RegionTransition,
+        records: &dyn RecordStore,
+    ) -> (RegionTransition, PinWork) {
+        let mut cache = PinCache::default();
+        let t = self.settle_keeping(proposed, &self.current_regions(), &mut cache, &|region| {
+            records.can_prepare(region)
+        });
+        let work = Self::pin_work(&t, &cache);
+        (t, work)
     }
 
     /// Load-only regions rooted in the complete ordinary sets: relocation,
@@ -1639,6 +1678,12 @@ impl Game {
         can_prepare: &dyn Fn(RegionId) -> bool,
     ) -> (RegionTransition, PinWork) {
         let t = self.settle(proposed, cache, can_prepare);
+        let work = Self::pin_work(&t, cache);
+        (t, work)
+    }
+
+    /// The pin work a settlement into `t` did, as `cache` recorded it.
+    fn pin_work(t: &RegionTransition, cache: &PinCache) -> PinWork {
         let (actors, reaches) = cache
             .contributions
             .as_ref()
@@ -1655,7 +1700,7 @@ impl Game {
                 .filter(|owners| !owners.is_empty())
                 .count(),
         };
-        (t, work)
+        work
     }
 
     /// Whether `t` names exactly the regions active and loaded now. A
@@ -1922,7 +1967,8 @@ impl Game {
     }
 
     /// The regions active and loaded now.
-    fn current_regions(&self) -> RegionTransition {
+    /// The regions active and loaded now.
+    pub fn current_regions(&self) -> RegionTransition {
         let loaded: BTreeSet<_> = self.world.loaded_regions().collect();
         RegionTransition {
             active: loaded

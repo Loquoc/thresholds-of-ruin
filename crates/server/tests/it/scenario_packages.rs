@@ -577,6 +577,7 @@ fn declared_remote_character_roots_resume_and_traverse_the_selected_bounded_clos
         scenario.streaming = Some(Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         });
         let save = directory.path().join(format!("character-{selected}.db"));
         let engine = Engine::open(&save, scenario).unwrap();
@@ -726,6 +727,7 @@ fn teleport_level_scenario(path: &Path, streaming: bool) -> tor_server::Scenario
     scenario.streaming = streaming.then_some(tor_server::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }
