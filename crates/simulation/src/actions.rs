@@ -432,6 +432,7 @@ impl Game {
         candidate.settle_aggravation()?;
         candidate.settle_periodic_searches()?;
         candidate.seal_participant_events()?;
+        candidate.debug_assert_settled();
         *self = candidate;
         Ok((outcome, additional_outcomes))
     }

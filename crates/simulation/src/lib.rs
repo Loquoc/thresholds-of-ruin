@@ -1637,6 +1637,17 @@ impl Game {
         self.world.gravity_snapshot()
     }
 
+    /// Check, in debug builds, what every committed game guarantees: no
+    /// work is left queued for a later transaction, so a transaction's
+    /// queues hold only its own work. [Read sets](read_set) rely on it.
+    /// Hosts call this where they commit.
+    pub fn debug_assert_settled(&self) {
+        debug_assert!(
+            self.actors.drained(),
+            "a transaction committed with queued work"
+        );
+    }
+
     /// Stable ordering: earliest ready time, then actor identity. Frozen
     /// actors never act.
     pub fn next_actor(&self) -> Option<ActorId> {

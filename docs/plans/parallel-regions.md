@@ -405,11 +405,51 @@ Next in phase 3:
 1. **Region work for due preparations and the settle passes.** Partition
    their indexes by region and run each pass for the regions a commit wrote.
    This removes the 219 all-region clock-advance writes and every scan in
-   the table above.
+   the table above. The [design](#settled-boundaries-and-audiences) follows.
 2. **Partition the intention queue** by actor or region.
 3. **Replace bespoke proofs.** Use read and write sets for the
    affected-observer exclusion, preparation validity and region-contribution
    checks where the measured gain holds.
+
+### Settled boundaries and audiences
+
+The post-action passes rest on one invariant: a committed game is *settled*.
+Every queue of pending work is empty, and every reconciliation is at its fixed
+point. A transaction disturbs only what it wrote, so its passes need to
+revisit only what can see that. Two kinds of pass follow from this.
+
+**Drained queues.** Pending aggravation trials, periodic searches and
+periodic relocations are queued during a transaction and drained before it
+commits. At a commit boundary they are empty, so a transaction that reads
+them reads only what it queued itself. `Game::debug_assert_settled` checks
+this in debug builds where the simulation commits an action and where the
+host publishes a transaction, and the queues no longer count as scans. The
+simulation and server suites pass with the check.
+
+**Audiences.** Perception crosses region borders. An observer near a border
+sees, hears and is lit from the next region. A change in region A can change
+an observer in region B, so "run the passes for the regions a commit wrote"
+must include every observer that perceives those regions: their *audience*.
+
+- An observer's *reach* is the set of regions its perception reads: its eye
+  scene, hearing and nonvisual senses, and the regions whose light reaches
+  them. The simulation already computes these regions for streaming and for
+  observer footprints. Debug builds check, with the read-set recorder, that
+  perceiving reads nothing outside the declared reach.
+- A region's audience is every observer whose reach includes it. It is
+  derived from observers' locations, bodies, senses, emitters and geometry,
+  and kept as a region-keyed index.
+- A commit's passes revisit its changed actors and the audiences of the
+  regions it wrote. They read those observers' regions and the audience index
+  entries, not the world.
+- Changing an observer's reach writes the audience entries of the regions it
+  entered and left, so a concurrent commit that read them is re-executed.
+  Geometry changes are world-wide writes and rebuild every reach.
+
+The audience index replaces the observer footprint cache, which records the
+same regions as a cache that can only remove work. Awareness, recovery
+contexts, passive discovery, control contacts and the host's observer passes
+are its users.
 
 ## Shared world-wide state
 

@@ -2449,6 +2449,7 @@ impl Candidate {
     /// Publish, then ask the preloader for what the next transitions are
     /// likely to need.
     fn publish(self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
+        self.game.debug_assert_settled();
         engine.current_branch = self.current_branch;
         let boundaries = std::mem::replace(&mut engine.boundaries, self.boundaries);
         let game = std::mem::replace(&mut engine.game, self.game);

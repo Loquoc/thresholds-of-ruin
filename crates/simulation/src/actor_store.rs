@@ -534,22 +534,27 @@ impl ActorStore {
         crate::read_set::scan();
         &self.suspended_hunger
     }
-    #[track_caller]
+    // The three pending queues below are drained before every commit (see
+    // `drained`). Their members are only what the running transaction queued,
+    // so iterating them reads no other transaction's writes: not a scan.
     pub(crate) fn pending_searches(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
         self.pending_searches.iter().copied()
     }
 
-    #[track_caller]
     pub(crate) fn pending_aggravation(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
         self.pending_aggravation.iter().copied()
     }
 
-    #[track_caller]
     pub(crate) fn pending_relocations(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
         self.pending_relocations.iter().copied()
+    }
+
+    /// Whether no aggravation trial, periodic search or periodic relocation
+    /// is pending: true at every commit boundary.
+    pub(crate) fn drained(&self) -> bool {
+        self.pending_aggravation.is_empty()
+            && self.pending_searches.is_empty()
+            && self.pending_relocations.is_empty()
     }
 
     /// Every actor whose relocation-closure contribution may be nonempty;

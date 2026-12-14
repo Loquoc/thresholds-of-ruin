@@ -159,3 +159,33 @@ fn recordings_do_not_nest() {
     let _outer = Recording::start();
     let _inner = Recording::start();
 }
+
+fn queue_aggravation_trial(game: &mut Game, actor: ActorId, denominator: u32) {
+    let mut awareness = game.actors.awareness_mut(&actor).unwrap();
+    awareness.advance(500, denominator).unwrap();
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a transaction committed with queued work")]
+fn a_committed_game_holds_no_queued_work() {
+    let (mut game, actors) = corridor(&[(2, 3)]);
+    game.debug_assert_settled();
+    queue_aggravation_trial(&mut game, actors[0], 1);
+    game.debug_assert_settled();
+}
+
+#[test]
+fn draining_a_queue_reads_only_what_was_queued() {
+    let (mut game, actors) = corridor(&[(1, 2), (3, 4), (5, 6)]);
+    queue_aggravation_trial(&mut game, actors[1], 1);
+    assert!(!game.actors.drained());
+    let reads = record(|| game.settle_aggravation().unwrap());
+    assert!(game.actors.drained());
+    assert!(!reads.scanned(), "{reads:?}");
+    assert!(reads.regions.contains(&RegionId(3)), "{reads:?}");
+    assert!(
+        !reads.regions.contains(&RegionId(1)) && !reads.regions.contains(&RegionId(5)),
+        "{reads:?}"
+    );
+}
