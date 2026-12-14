@@ -22,7 +22,10 @@ variant can pause that frame while compilation completes.
 On CPU Direct3D 12 adapters, rendering waits for each submitted frame to finish
 before queuing another, bounding the software GPU's outstanding resources while
 retaining the same models, materials, shadows, and resolution.
-Other platforms retain Bevy's renderer defaults. The standard `WGPU_BACKEND`
+The default Windows DX12 path keeps GPU mesh preprocessing and uses direct
+draws. This avoids costly indirect draw preparation for the shadow views.
+Set `WGPU_BACKEND=dx12` to compare Bevy's default feature selection on the
+same backend. Other platforms retain Bevy's renderer defaults. The standard `WGPU_BACKEND`
 environment variable can select another backend explicitly. Capture diagnostics
 identify the actual adapter, backend and driver; verification receipts also
 record renderer and compiler configuration without session credentials.
