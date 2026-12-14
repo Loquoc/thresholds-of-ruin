@@ -1467,6 +1467,13 @@ failed intentions or an unavailable prefix reject. Compare equal execution count
 and disclose the selection; equal prefix hashes do not qualify an incomplete
 load run. Preserve replay evidence separately from latency acceptance.
 
+Built with `--features read-sets`, the direct report adds `access_sets`: each
+measured commit's read and write regions, the call sites that scanned every
+region, world-wide writes, and an estimate of how many commits could run per
+step if workers ran ahead in commit order. Recording slows the run, so these
+builds are for the parallel-regions measurements only, never for latency.
+The [parallel-regions plan](../plans/parallel-regions.md) records the results.
+
 ### Bounded sustained activity proof
 
 Offline save inspection additionally verifies player movement at ticks 0, 100, …

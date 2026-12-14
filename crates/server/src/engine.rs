@@ -2215,6 +2215,9 @@ struct Candidate {
     current_branch: BranchId,
     boundaries: VecDeque<Arc<Boundary>>,
     game: Game,
+    /// Whether this command or AI turn is recording its read set.
+    #[cfg(feature = "read-sets")]
+    recorded: bool,
 
     observations: BTreeMap<ActorId, Arc<CachedObservation>>,
     /// Region records this command's transition made.
@@ -2238,6 +2241,8 @@ impl Candidate {
             current_branch: engine.current_branch.clone(),
             boundaries: engine.boundaries.clone(),
             game,
+            #[cfg(feature = "read-sets")]
+            recorded: false,
 
             observations: BTreeMap::new(),
             made: Vec::new(),
@@ -2450,6 +2455,8 @@ impl Candidate {
     /// likely to need.
     fn publish(self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
         self.game.debug_assert_settled();
+        #[cfg(feature = "read-sets")]
+        crate::access_log::commit(self.recorded, &engine.game, &self.game);
         engine.current_branch = self.current_branch;
         let boundaries = std::mem::replace(&mut engine.boundaries, self.boundaries);
         let game = std::mem::replace(&mut engine.game, self.game);
@@ -5114,6 +5121,11 @@ impl Engine {
         let started = Instant::now();
         let mut candidate = Candidate::capture(self);
         candidate.game.begin_retrieval_transaction();
+        #[cfg(feature = "read-sets")]
+        {
+            crate::access_log::begin();
+            candidate.recorded = true;
+        }
         if let Some(profile) = profile {
             profile.rollback_capture += started.elapsed();
             profile.candidate_captures += 1;
