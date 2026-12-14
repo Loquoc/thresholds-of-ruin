@@ -21,7 +21,7 @@ use bevy::{
 };
 use std::time::Instant;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 mod android;
 mod baked;
 mod pointer;
@@ -400,7 +400,12 @@ impl Plugin for ProfilePlugin {
                 .add_systems(Last, lights);
         }
         if profile.rock_switches() != Vec2::ZERO {
-            app.add_systems(Last, rock);
+            // Input-only apps can install the profile before any renderer.
+            app.add_systems(
+                Last,
+                rock.run_if(resource_exists::<Assets<CaveMaterial>>)
+                    .run_if(resource_exists::<Assets<Image>>),
+            );
         }
         let report = std::env::var("TOR_RENDER_REPORT")
             .ok()
