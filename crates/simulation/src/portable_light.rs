@@ -307,14 +307,16 @@ impl crate::Game {
         self.region_state(at.region) == Some(crate::RegionState::Active)
     }
     pub(crate) fn next_fuel_expiry(&self) -> Option<u64> {
-        self.items
-            .fuel_candidates()
-            .filter(|(id, item)| self.fuel_burns(*id, item))
-            .filter_map(|(_, item)| {
-                self.tick
-                    .checked_add(item.fuel.expect("lit fuel").remaining)
-            })
-            .min()
+        crate::read_set::schedule(|| {
+            self.items
+                .fuel_candidates()
+                .filter(|(id, item)| self.fuel_burns(*id, item))
+                .filter_map(|(_, item)| {
+                    self.tick
+                        .checked_add(item.fuel.expect("lit fuel").remaining)
+                })
+                .min()
+        })
     }
     /// Consume the interval at its old physical location, before same-tick moves.
     pub(crate) fn burn_light_fuel(&mut self, elapsed: u64) {

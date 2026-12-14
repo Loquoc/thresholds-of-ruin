@@ -1344,28 +1344,30 @@ impl Game {
         } else {
             until
         };
-        let until = self
-            .actors
-            .iter()
-            .filter(|(id, _)| !self.actor_frozen(**id))
-            .filter_map(|(_, actor)| {
-                actor
-                    .search_clock
-                    .next_in(actor)
-                    .into_iter()
-                    .chain(actor.periodic_relocations.next_in(actor.alive()))
-                    .chain(crate::hallucination_clock::next_in(actor))
-                    .chain(actor.awareness.next_in(actor))
-                    .min()
-                    .and_then(|interval| actor.active_since.checked_add(interval))
-            })
-            .chain(self.next_wandering_event_tick())
-            .chain(self.next_fuel_expiry())
-            .min()
-            .map_or(until, |deadline| until.min(deadline));
+        let until = crate::read_set::schedule(|| {
+            self.actors
+                .iter()
+                .filter(|(id, _)| !self.actor_frozen(**id))
+                .filter_map(|(_, actor)| {
+                    actor
+                        .search_clock
+                        .next_in(actor)
+                        .into_iter()
+                        .chain(actor.periodic_relocations.next_in(actor.alive()))
+                        .chain(crate::hallucination_clock::next_in(actor))
+                        .chain(actor.awareness.next_in(actor))
+                        .min()
+                        .and_then(|interval| actor.active_since.checked_add(interval))
+                })
+                .chain(self.next_wandering_event_tick())
+                .chain(self.next_fuel_expiry())
+                .min()
+                .map_or(until, |deadline| until.min(deadline))
+        });
         if until <= self.tick {
             return Ok(self.tick);
         }
+        crate::read_set::clock_advance();
         self.retire_settled_falls();
         let moving = self.actors.values().any(|a| a.motion.velocity != [0; 3])
             || self.items.values().any(|i| i.motion.velocity != [0; 3]);

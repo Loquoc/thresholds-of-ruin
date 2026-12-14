@@ -304,6 +304,11 @@ impl ItemStore {
                 ItemLocation::Ground(_) => None,
             })
     }
+    /// Whether `owner` carries an item that suspends baseline hunger.
+    pub(crate) fn carries_hunger_suspender(&self, owner: ActorId) -> bool {
+        self.at(ItemLocation::Carried(owner))
+            .any(|id| self.hunger_items.contains(&id))
+    }
     #[track_caller]
     pub(crate) fn has_wards(&self) -> bool {
         crate::read_set::scan();

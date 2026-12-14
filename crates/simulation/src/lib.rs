@@ -122,6 +122,7 @@ mod scroll_narration;
 mod search_clock;
 mod settle_memo;
 pub mod spatial_scope;
+mod transaction;
 mod traps;
 pub use traps::{trap_kind_valid, TrapRegionBoundary, TrapRegionPhase};
 pub mod weapon_profiles;
@@ -814,6 +815,8 @@ pub struct Game {
     preparation_facts: Derived<preparation_facts::PreparationFacts>,
     /// Witnessed ordered-availability results.
     preparation_validity: Derived<preparation_validity::PreparationValidity>,
+    /// Where the running transaction started; see [`transaction`].
+    transaction: Derived<transaction::TransactionStart>,
     trap_region_boundary: Option<traps::TrapRegionBoundary>,
     light_region_boundary: Option<portable_light::LightRegionBoundary>,
     light_settled_witness: Option<portable_light::LightOpticalWitness>,
@@ -871,6 +874,7 @@ impl Clone for Game {
             preparation_region_boundary: self.preparation_region_boundary.clone(),
             preparation_facts: self.preparation_facts.clone(),
             preparation_validity: self.preparation_validity.clone(),
+            transaction: self.transaction.clone(),
             trap_region_boundary: self.trap_region_boundary.clone(),
             light_region_boundary: self.light_region_boundary.clone(),
             light_settled_witness: self.light_settled_witness.clone(),
@@ -1117,6 +1121,7 @@ impl Game {
             preparation_region_boundary: None,
             preparation_facts: Default::default(),
             preparation_validity: Default::default(),
+            transaction: Default::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
             light_settled_witness: None,
@@ -1639,13 +1644,24 @@ impl Game {
 
     /// Check, in debug builds, what every committed game guarantees: no
     /// work is left queued for a later transaction, so a transaction's
-    /// queues hold only its own work. [Read sets](read_set) rely on it.
-    /// Hosts call this where they commit.
+    /// queues hold only its own work, and every reconciliation that visits
+    /// only a transaction's [touched actors](transaction) agrees with a sweep.
+    /// [Read sets](read_set) rely on it. [`Game::commit_settled`] calls it.
     pub fn debug_assert_settled(&self) {
-        debug_assert!(
-            self.actors.drained(),
-            "a transaction committed with queued work"
-        );
+        #[cfg(debug_assertions)]
+        read_set::unrecorded(|| {
+            diagnostics::uncounted(|| {
+                assert!(
+                    self.actors.drained(),
+                    "a transaction committed with queued work"
+                );
+                assert_eq!(
+                    self.unsettled_carried_hunger(),
+                    [],
+                    "a transaction committed with unsettled carried hunger"
+                );
+            });
+        });
     }
 
     /// Stable ordering: earliest ready time, then actor identity. Frozen
@@ -1664,7 +1680,7 @@ impl Game {
         if self.run_outcome().terminal {
             return None;
         }
-        self.memoized_next_scheduled_actor()
+        crate::read_set::schedule(|| self.memoized_next_scheduled_actor())
     }
 
     /// The canonical scan behind [`Game::next_scheduled_actor`].

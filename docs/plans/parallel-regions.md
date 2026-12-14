@@ -426,6 +426,21 @@ this in debug builds where the simulation commits an action and where the
 host publishes a transaction, and the queues no longer count as scans. The
 simulation and server suites pass with the check.
 
+**Scheduler queries.** Every action ends by asking when anything happens
+next: the next decision, attack, creature timer, fuel expiry and periodic
+clock. These queries run on the commit thread, between transactions, so the
+recorder doesn't count them (`read_set::schedule`). They only borrow the game.
+When the answer moves the clock, the advance is recorded as a world-wide read
+(`clock advance`): it settles due work in every region, so it is a barrier.
+
+**Touched actors.** A commit (`Game::commit_settled`) records the actor and
+item mutation ledgers' positions. A pass in the next transaction asks for the
+actors touched since: those changed, created or removed, and the carriers,
+before and after, of changed items. Changes made between transactions, such
+as scenario setup, count as touched. Carried-hunger reconciliation now visits
+only touched actors. Debug builds compare it with a sweep of every actor, and
+every commit checks that the sweep finds nothing unsettled.
+
 **Audiences.** Perception crosses region borders. An observer near a border
 sees, hears and is lit from the next region. A change in region A can change
 an observer in region B, so "run the passes for the regions a commit wrote"
@@ -444,7 +459,12 @@ must include every observer that perceives those regions: their *audience*.
   entries, not the world.
 - Changing an observer's reach writes the audience entries of the regions it
   entered and left, so a concurrent commit that read them is re-executed.
-  Geometry changes are world-wide writes and rebuild every reach.
+  Read and write sets therefore gain a second key kind: a region's audience,
+  separate from its state. Geometry changes are world-wide writes and
+  rebuild every reach.
+- Light is a second kind of reach. An emitter lights the regions its radius
+  reaches, so a changed emitter changes every region it lights, and an
+  observer's view reads the emitters that light its reach.
 
 The audience index replaces the observer footprint cache, which records the
 same regions as a cache that can only remove work. Awareness, recovery

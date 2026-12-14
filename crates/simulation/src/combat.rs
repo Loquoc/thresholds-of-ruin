@@ -1066,13 +1066,15 @@ impl Game {
     }
 
     pub(crate) fn next_attack_tick(&self) -> Option<u64> {
-        self.actors
-            .iter()
-            .filter(|(id, _)| !self.actor_frozen(**id))
-            .filter_map(|(_, a)| a.pending.as_ref())
-            .filter(|p| p.active)
-            .map(|p| p.started + p.remaining)
-            .min()
+        crate::read_set::schedule(|| {
+            self.actors
+                .iter()
+                .filter(|(id, _)| !self.actor_frozen(**id))
+                .filter_map(|(_, a)| a.pending.as_ref())
+                .filter(|p| p.active)
+                .map(|p| p.started + p.remaining)
+                .min()
+        })
     }
 }
 

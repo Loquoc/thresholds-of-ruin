@@ -96,6 +96,42 @@ pub(crate) fn scan() {
     }
 }
 
+/// Answer `query`, a question about when work happens next, without
+/// recording its reads. The scheduler answers these between transactions, in
+/// commit order, so they belong to no transaction's read set. The query only
+/// borrows the game, so it can't change it; a clock advance is recorded as a
+/// [`clock_advance`] instead.
+#[inline]
+pub(crate) fn schedule<R>(query: impl FnOnce() -> R) -> R {
+    unrecorded(query)
+}
+
+/// Run `check` without recording its reads: for the scheduler's queries, and
+/// for debug checks that compare a pass with a sweep of the whole world.
+#[inline]
+pub(crate) fn unrecorded<R>(check: impl FnOnce() -> R) -> R {
+    #[cfg(any(test, feature = "read-sets"))]
+    let suspended = active::RECORDING.with(|recording| recording.borrow_mut().take());
+    let answer = check();
+    #[cfg(any(test, feature = "read-sets"))]
+    if suspended.is_some() {
+        active::RECORDING.with(|recording| *recording.borrow_mut() = suspended);
+    }
+    answer
+}
+
+/// The name [`clock_advance`] records its scan under.
+pub const CLOCK_ADVANCE: &str = "clock advance";
+
+/// A clock advance: due work in every region, so a read of every region.
+#[inline]
+pub(crate) fn clock_advance() {
+    #[cfg(any(test, feature = "read-sets"))]
+    active::with(|reads| {
+        *reads.scans.entry(CLOCK_ADVANCE.to_owned()).or_default() += 1;
+    });
+}
+
 /// A read of items at `at`: ground in its region, or carried by an actor.
 #[inline]
 pub(crate) fn item_at(at: crate::ItemLocation) {

@@ -529,6 +529,10 @@ impl ActorStore {
 
     /// Derived pending owners, ordered like ordinary timer settlement. This is
     /// rebuilt from authoritative actor clocks, never serialized or polled by UI.
+    /// Whether `id`'s baseline hunger is suspended now.
+    pub(crate) fn hunger_suspended(&self, id: &ActorId) -> bool {
+        self.get(id).is_some_and(hunger_suspended)
+    }
     #[track_caller]
     pub(crate) fn suspended_hunger(&self) -> &BTreeSet<ActorId> {
         crate::read_set::scan();

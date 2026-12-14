@@ -2453,8 +2453,8 @@ impl Candidate {
     }
     /// Publish, then ask the preloader for what the next transitions are
     /// likely to need.
-    fn publish(self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
-        self.game.debug_assert_settled();
+    fn publish(mut self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
+        self.game.commit_settled();
         #[cfg(feature = "read-sets")]
         crate::access_log::commit(self.recorded, &engine.game, &self.game);
         engine.current_branch = self.current_branch;

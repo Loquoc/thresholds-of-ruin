@@ -189,3 +189,34 @@ fn draining_a_queue_reads_only_what_was_queued() {
         "{reads:?}"
     );
 }
+
+#[test]
+fn scheduler_queries_are_not_reads_of_the_transaction() {
+    let (game, actors) = corridor(&[(1, 2), (3, 4)]);
+    let reads = record(|| {
+        let _ = game.next_actor();
+        let _ = game.next_creature_event_tick();
+        let _ = game.next_attack_tick();
+        // Recording resumes after each query.
+        let _ = game.actors.get(&actors[1]);
+    });
+    assert_eq!(reads.regions, regions(&[3]));
+    assert!(!reads.scanned(), "{reads:?}");
+}
+
+#[test]
+fn a_clock_advance_reads_every_region() {
+    let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
+    let start = game.tick();
+    let reads = record(|| {
+        assert_eq!(game.advance_physics(start).unwrap(), start);
+    });
+    assert!(
+        !reads.scans.contains_key(CLOCK_ADVANCE),
+        "staying at the same tick is a query: {reads:?}"
+    );
+    let reads = record(|| {
+        assert!(game.advance_physics(start + 50).unwrap() > start);
+    });
+    assert_eq!(reads.scans.get(CLOCK_ADVANCE), Some(&1), "{reads:?}");
+}
