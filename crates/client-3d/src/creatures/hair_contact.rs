@@ -151,22 +151,23 @@ impl HairState {
     /// drape deformation during slow idle poses. Compare to the last solve
     /// so small movements accumulate and a sudden head toss breaks the hold.
     pub(super) fn defer_idle(&self, frame: Affine3A, detail: ContactDetail, wait: f32) -> bool {
-        let interval = match detail {
+        // Beyond ten body heights allow a small breathing bob and about
+        // two degrees of head sway before refitting the loose ends.
+        let (interval, translation, rotation): (f32, f32, f32) = match detail {
             ContactDetail::Surface => return false,
-            ContactDetail::Chains => 1.0 / 8.0,
-            ContactDetail::Distant => 1.0 / 5.0,
+            ContactDetail::Chains => (1.0 / 8.0, 0.004, 0.02),
+            ContactDetail::Distant => (0.5, 0.008, 0.035),
         };
         let Some((last, previous)) = self.last_frame else {
             return false;
         };
-        // At most 4 mm of translation and about one degree of rotation.
         previous == detail
             && wait < interval
-            && last.translation.distance_squared(frame.translation) < 0.004_f32.powi(2)
+            && last.translation.distance_squared(frame.translation) < translation.powi(2)
             && (0..3).all(|axis| {
                 let old = last.matrix3.col(axis);
                 old.distance_squared(frame.matrix3.col(axis))
-                    < 0.02_f32.powi(2) * old.length_squared()
+                    < rotation.powi(2) * old.length_squared()
             })
     }
 
@@ -982,6 +983,25 @@ mod tests {
         assert!(!hair.defer_idle(shifted, detail, 0.01));
         hair.reset_presentation();
         assert!(!hair.defer_idle(frame, detail, 0.01));
+    }
+
+    #[test]
+    fn distant_idle_hair_holds_small_motion_but_refreshes_before_drift() {
+        let (_, mut rig, _, _) = super::super::rogue_tests::spawn_one(&long_haired_woman());
+        let hair = rig.hair.as_mut().unwrap();
+        let frame = hair.rest_frame.unwrap();
+        let detail = ContactDetail::Distant;
+        solve(hair, frame, 0.02, false, detail).unwrap();
+        let mut idle = frame;
+        idle.translation.y += 0.006;
+        idle *= Affine3A::from_rotation_y(0.03);
+        assert!(hair.defer_idle(idle, detail, 0.4));
+        assert!(!hair.defer_idle(idle, detail, 0.5));
+        idle.translation.y += 0.004;
+        assert!(!hair.defer_idle(idle, detail, 0.02));
+        assert!(!hair.defer_idle(frame * Affine3A::from_rotation_y(0.04), detail, 0.02));
+        assert!(!hair.defer_idle(frame, ContactDetail::Chains, 0.02));
+        assert!(!hair.defer_idle(frame, ContactDetail::Surface, 0.02));
     }
 
     #[test]
