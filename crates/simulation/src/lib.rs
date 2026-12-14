@@ -83,6 +83,7 @@ mod wizard_inspection;
 pub use wizard_inspection::{WizardItemInstance, WizardTile};
 mod mutation;
 mod mutation_frame;
+pub mod read_set;
 mod write_set;
 pub(crate) use mutation_frame::EntityMutationIdentity;
 pub use write_set::{WorldState, WriteSet};

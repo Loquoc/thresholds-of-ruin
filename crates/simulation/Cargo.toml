@@ -9,6 +9,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Record each transition's read set (see `read_set`). Measurement only.
+read-sets = []
+
 [dependencies]
 tor-world.workspace = true
 serde.workspace = true

@@ -316,17 +316,100 @@ The two world-wide perception revisions on `ActorStore` are counters that
 invalidate caches. They are written in about 1% of commits. Revisions per
 region would remove that conflict.
 
+### Phase 3: read sets, December 14, 2026
+
+`crates/simulation/src/read_set.rs` records which regions a transition reads.
+The actor and item stores report each read to a recorder on the current
+thread:
+
+- reading an actor or a ground item reads its region;
+- reading a carried item reads its carrier's region, in the base or the
+  result;
+- a lookup by location reads that location's region;
+- looking up an identity that doesn't exist reads the region whose namespace
+  would create it, so a later creation there is a conflict. Setup identities
+  are never created during play.
+
+Iterating every actor or item, or a world-wide index such as the timer
+schedule, is a *scan*. Scans are counted by call site, so the code that reads
+the whole world can be found. Recording compiles only in tests and with the
+simulation crate's `read-sets` feature; elsewhere the hooks are empty. Unit
+tests cover each attribution and the recording lifecycle. Mutants that
+record setup lookups, lose the scan's call site or resolve carriers in one
+game only each fail them.
+
+A local probe recorded `active_mob_bench --steps 64` (12,764 commits) and
+removed itself afterwards. Recorded around a whole transaction, every commit
+scans and reads all 20 regions. The scans come from passes that run after
+every action, whatever it did:
+
+| Pass | What it reads |
+| --- | --- |
+| Settling: aggravation, periodic searches and relocations, wandering population | world-wide owner indexes |
+| Reconciling: awareness, control contacts, passive discovery, recovery contexts | every loaded actor or item |
+| Resolving preparations | every loaded actor, with the validity proof to skip unchanged ones |
+| Finding the next decision and next attack tick | the whole schedule |
+| Portable light emitters | every item, about 154 times per commit |
+| Host intention changes, suspensions and ends | every preparation and loaded actor |
+| Host observer selection and observation knowledge | every loaded actor |
+
+Recorded around only the simulation's execution of each AI intention, with
+those passes excluded:
+
+| Measure | Commits | Share |
+| --- | ---: | ---: |
+| AI turns | 12,700 | 99.5% |
+| AI turns reading exactly one region | 12,700 | 100% of AI turns |
+| AI turns that also scan, all through `has_wards` | 80 | 0.6% |
+| AI turns writing all 20 regions (clock advances) | 219 | 1.7% |
+
+The 64 player commands were recorded whole and read every region through the
+host's observer passes.
+
+With region read and write sets, independence is a property of the commit
+sequence. Counting every multi-region commit as a barrier leaves 361 barriers
+and runs of 39 commits on average between them. Inside a run, a later commit
+depends on an earlier one only if one writes the region the other reads. If
+every commit cost the same and workers could run ahead in commit order, the
+critical path gives:
+
+| Workers | Commits per step |
+| ---: | ---: |
+| 2 | 1.90 |
+| 4 | 3.57 |
+| 8 | 6.07 |
+
+Running only consecutive commits together does much worse, 2.48 per step with
+four workers. Same-tick turns are ordered by identity, and identities are
+grouped by the region that created them, so consecutive commits are often in
+the same region. Phase 4 has to look ahead past them.
+
+The findings for the remaining phase 3 work:
+
+- **An action itself is region-local.** Everything world-wide is in the passes
+  above, not in the rules for acting. Those passes have to become region work
+  that runs for the regions a commit wrote. They can't stay in every
+  transaction.
+- **Most passes already have region-shaped indexes.** Owner indexes, timer
+  schedules and ward counts are world-wide only because one map holds them.
+  Splitting them by region turns each scan into a read of the commit's
+  regions.
+- **The host's observer passes belong to the commit thread.** They decide
+  what to publish, not what happens. They can read the write set instead of
+  every observer.
+- **Light emitters are a separate performance defect.** They iterate every
+  item about 154 times per commit, whatever runs in parallel.
+
 Next in phase 3:
 
-1. **Read sets.** These are recorded at the accessors through which an action
-   reads actors, items and cells, checked against a declared region view in
-   debug builds. The observer footprints that affected-observer exclusion
-   already records are the first candidate for that view.
-2. **Region work for due preparations and a partitioned intention queue.**
-   These remove the two dominant world-wide writes above.
-3. **Replace bespoke proofs.** Once read and write sets agree with
-   them, replace the affected-observer exclusion, preparation validity and
-   region-contribution checks where the measured gain holds.
+1. **Region work for due preparations and the settle passes.** Partition
+   their indexes by region and run each pass for the regions a commit wrote.
+   This removes the 219 all-region clock-advance writes and every scan in
+   the table above.
+2. **Partition the intention queue** by actor or region.
+3. **Replace bespoke proofs.** Use read and write sets for the
+   affected-observer exclusion, preparation validity and region-contribution
+   checks where the measured gain holds.
 
 ## Shared world-wide state
 

@@ -644,6 +644,21 @@ new field must be classified before it compiles. The
 [parallel-regions plan](../plans/parallel-regions.md#phase-3-write-sets-december-14-2026)
 uses write sets to decide which actions conflict.
 
+### Read sets
+
+`read_set::Recording` records the regions a transition reads on the current
+thread. The actor and item stores report each read: an actor or ground item
+reads its region, a carried item its carrier's region, and a location lookup
+that location's region. Looking up a missing identity reads the region whose
+namespace would create it. Iterating every actor or item, or a world-wide
+index, is a scan, counted by call site. Recording exists only in tests and
+with the simulation crate's `read-sets` feature; otherwise the hooks compile
+to nothing. Reads of state outside the two stores, such as geometry, content
+and scripts, aren't recorded: that state is world-wide, and a write to it
+conflicts with every transition. The
+[parallel-regions plan](../plans/parallel-regions.md#phase-3-read-sets-december-14-2026)
+records what the sets show about the current simulation.
+
 ### Derived caches
 
 Caches and witnesses that travel with `Game`, its region lifecycle or the World

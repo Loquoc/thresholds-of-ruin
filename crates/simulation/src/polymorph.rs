@@ -155,7 +155,7 @@ impl Game {
                 !equipment.values().any(|retained| retained == *item)
                     && self
                         .items
-                        .get(*item)
+                        .get(item)
                         .is_some_and(|item| item.fuel.is_some_and(|fuel| fuel.lit))
             })
             .copied()

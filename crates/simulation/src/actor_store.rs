@@ -294,7 +294,7 @@ impl Index<&ActorId> for ActorStore {
     type Output = Actor;
 
     fn index(&self, id: &ActorId) -> &Self::Output {
-        &self.entries[id]
+        self.get(id).expect("indexed actor")
     }
 }
 
@@ -311,20 +311,33 @@ impl ActorStore {
         self.mutations.cursor()
     }
     pub(crate) fn mutation_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
+        self.read(id);
         self.mutations.stamp(id)
+    }
+    /// Record a read of `id`: the region it is in, or the region that would
+    /// create it.
+    #[inline]
+    fn read(&self, id: &ActorId) {
+        match self.entries.get(id) {
+            Some(actor) => crate::read_set::region(actor.location.region),
+            None => crate::read_set::absent(id.0),
+        }
     }
     /// The publication whose content this actor's record still holds in
     /// every field but awareness: its latest publication, unless only
     /// awareness edits followed. Equal keys prove equal non-awareness
     /// content; see [`Actor::substance`].
     pub(crate) fn substance_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
+        self.read(id);
         let actor = self.entries.get(id)?;
         actor.substance.or_else(|| self.mutations.stamp(id))
     }
     /// Every present actor's publication stamp, in identity order.
+    #[track_caller]
     pub(crate) fn mutation_stamp_table(
         &self,
     ) -> &crate::chunked_map::ChunkedMap<ActorId, MutationStamp> {
+        crate::read_set::scan();
         self.mutations.stamp_table()
     }
     /// Names the latest actor publication; see the mutation ledger's head.
@@ -357,10 +370,22 @@ impl ActorStore {
     // Keep payload ownership private. Callers borrow Actors, not their COW
     // handles, so existing clone/read semantics remain independent of storage.
     pub fn get(&self, id: &ActorId) -> Option<&Actor> {
+        let actor = self.entries.get(id).map(|actor| &**actor);
+        match actor {
+            Some(actor) => crate::read_set::region(actor.location.region),
+            None => crate::read_set::absent(id.0),
+        }
+        actor
+    }
+
+    /// An actor without recording a read, for read-set bookkeeping itself.
+    pub(crate) fn entries_get(&self, id: &ActorId) -> Option<&Actor> {
         self.entries.get(id).map(|actor| &**actor)
     }
 
+    #[track_caller]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&ActorId, &Actor)> + ExactSizeIterator {
+        crate::read_set::scan();
         self.entries.iter().map(|(id, actor)| (id, &**actor))
     }
 
@@ -370,11 +395,15 @@ impl ActorStore {
         self.entries.iter()
     }
 
+    #[track_caller]
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &Actor> + ExactSizeIterator {
+        crate::read_set::scan();
         self.entries.values().map(|actor| &**actor)
     }
 
+    #[track_caller]
     pub fn keys(&self) -> impl DoubleEndedIterator<Item = &ActorId> + ExactSizeIterator {
+        crate::read_set::scan();
         self.entries.keys()
     }
 
@@ -388,6 +417,7 @@ impl ActorStore {
     }
 
     pub fn contains_key(&self, id: &ActorId) -> bool {
+        self.read(id);
         self.entries.contains_key(id)
     }
 
@@ -488,7 +518,9 @@ impl ActorStore {
             .collect()
     }
 
+    #[track_caller]
     pub fn scheduled_timers(&self) -> impl Iterator<Item = (u64, ActorId)> + '_ {
+        crate::read_set::scan();
         self.timer_deadlines
             .iter()
             .copied()
@@ -497,24 +529,34 @@ impl ActorStore {
 
     /// Derived pending owners, ordered like ordinary timer settlement. This is
     /// rebuilt from authoritative actor clocks, never serialized or polled by UI.
+    #[track_caller]
     pub(crate) fn suspended_hunger(&self) -> &BTreeSet<ActorId> {
+        crate::read_set::scan();
         &self.suspended_hunger
     }
+    #[track_caller]
     pub(crate) fn pending_searches(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.pending_searches.iter().copied()
     }
 
+    #[track_caller]
     pub(crate) fn pending_aggravation(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.pending_aggravation.iter().copied()
     }
 
+    #[track_caller]
     pub(crate) fn pending_relocations(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.pending_relocations.iter().copied()
     }
 
     /// Every actor whose relocation-closure contribution may be nonempty;
     /// every other actor's is empty whatever the rest of the game holds.
+    #[track_caller]
     pub(crate) fn relocation_footprints(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.relocation_footprints.iter().copied()
     }
 
@@ -543,12 +585,16 @@ impl ActorStore {
         }
     }
 
+    #[track_caller]
     pub fn contextual_recovery_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.contextual_recovery.iter().copied()
     }
 
     /// Derived lookup over only actors carrying one unsettled causal episode.
+    #[track_caller]
     pub fn active_fall_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.active_falls.iter().copied()
     }
 
@@ -559,6 +605,7 @@ impl ActorStore {
     /// One actor's visibility revision: unchanged exactly while its own
     /// visibility inputs are.
     pub(crate) fn visibility_version(&self, id: ActorId) -> Option<u64> {
+        self.read(&id);
         self.visibility_versions.get(&id).copied()
     }
 
@@ -567,6 +614,7 @@ impl ActorStore {
     }
 
     pub fn in_region(&self, region: RegionId) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::region(region);
         self.regions
             .get(&region)
             .into_iter()
@@ -575,6 +623,7 @@ impl ActorStore {
 
     /// Sparse source index excludes protection-only books.
     pub(crate) fn held_owners_in(&self, region: RegionId) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::region(region);
         self.held_owners
             .get(&region)
             .into_iter()
@@ -584,6 +633,7 @@ impl ActorStore {
     /// Includes every loaded actor's body, including corpses. Callers apply their
     /// existing life/freeze rules against authoritative entries after lookup.
     pub fn at(&self, world: &World, location: Location) -> Occupants {
+        crate::read_set::region(location.region);
         let mut bodies = self.bodies.lock();
         bodies.refresh(&self.entries, world);
         bodies.cells.get(&location).cloned().unwrap_or_default()
@@ -592,6 +642,13 @@ impl ActorStore {
     /// Ordered identities and authored body-cell order. Query only visible
     /// regions, using the smaller of their occupied and visible cell sets.
     pub fn perceived(&self, world: &World, visible: &BTreeSet<Location>) -> PerceivedBodies {
+        let mut last = None;
+        for at in visible {
+            if last != Some(at.region) {
+                last = Some(at.region);
+                crate::read_set::region(at.region);
+            }
+        }
         let mut bodies = self.bodies.lock();
         bodies.refresh(&self.entries, world);
         let mut ids = BTreeSet::new();
@@ -632,12 +689,16 @@ impl ActorStore {
             .collect()
     }
 
+    #[track_caller]
     pub(crate) fn has_guises(&self) -> bool {
+        crate::read_set::scan();
         !self.guised_owners.is_empty()
     }
 
     /// Actors carrying a hallucination clock, in identity order.
+    #[track_caller]
     pub(crate) fn hallucination_clock_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.hallucination_clocks.iter().copied()
     }
 
@@ -808,6 +869,7 @@ impl ActorStore {
     }
 
     pub fn get_mut(&mut self, id: &ActorId) -> Option<ActorEdit<'_>> {
+        self.read(id);
         let actor = Self::actor_for_write(
             Self::entries_for_write(&mut self.entries, id, false).get_mut(id)?,
         );

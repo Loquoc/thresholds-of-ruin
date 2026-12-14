@@ -103,14 +103,50 @@ impl PartialEq for ItemStore {
 }
 impl Eq for ItemStore {}
 
+/// Map operations without a recorded counterpart below read every region.
 impl Deref for ItemStore {
     type Target = BTreeMap<ItemId, Item>;
+    #[track_caller]
     fn deref(&self) -> &Self::Target {
+        crate::read_set::scan();
         &self.entries
     }
 }
 
+impl std::ops::Index<&ItemId> for ItemStore {
+    type Output = Item;
+    fn index(&self, id: &ItemId) -> &Item {
+        self.get(id).expect("indexed item")
+    }
+}
+
 impl ItemStore {
+    /// The item `id`, recording a read of where it is.
+    pub fn get(&self, id: &ItemId) -> Option<&Item> {
+        let item = self.entries.get(id);
+        match item {
+            Some(item) => crate::read_set::item_at(item.location),
+            None => crate::read_set::absent(id.0),
+        }
+        item
+    }
+
+    pub fn contains_key(&self, id: &ItemId) -> bool {
+        self.get(id).is_some()
+    }
+
+    #[track_caller]
+    pub fn iter(&self) -> btree_map::Iter<'_, ItemId, Item> {
+        crate::read_set::scan();
+        self.entries.iter()
+    }
+
+    #[track_caller]
+    pub fn values(&self) -> btree_map::Values<'_, ItemId, Item> {
+        crate::read_set::scan();
+        self.entries.values()
+    }
+
     /// Items whose records differ from `base`'s, in identity order.
     pub(crate) fn changed_items(&self, base: &Self) -> Vec<ItemId> {
         if self.entries.shares_storage(&base.entries) {
@@ -122,6 +158,7 @@ impl ItemStore {
         self.mutations.cursor()
     }
     pub(crate) fn mutation_stamp(&self, id: &ItemId) -> Option<crate::mutation::MutationStamp> {
+        let _ = self.get(id);
         self.mutations.stamp(id)
     }
     pub(crate) fn changes_since(
@@ -174,15 +211,20 @@ impl ItemStore {
     }
 
     /// Derived candidates only; actor, equipment and residency eligibility stay live.
+    #[track_caller]
     pub(crate) fn fuel_candidates(&self) -> impl Iterator<Item = (ItemId, &Item)> {
+        crate::read_set::scan();
         self.fuel.iter().map(|id| (*id, &self.entries[id]))
     }
 
+    #[track_caller]
     pub(crate) fn claimed(&self) -> impl Iterator<Item = (ItemId, &Item)> {
+        crate::read_set::scan();
         self.claimed.iter().map(|id| (*id, &self.entries[id]))
     }
 
     pub fn at(&self, at: ItemLocation) -> impl Iterator<Item = ItemId> + '_ {
+        crate::read_set::item_at(at);
         self.locations
             .ids(at)
             .into_iter()
@@ -196,6 +238,7 @@ impl ItemStore {
         at: ItemLocation,
         previous: Option<ItemId>,
     ) -> Option<ItemId> {
+        crate::read_set::item_at(at);
         let ids = self.locations.ids(at)?;
         match previous {
             Some(id) => ids
@@ -211,6 +254,14 @@ impl ItemStore {
         actor: ActorId,
         visible: &BTreeSet<Location>,
     ) -> impl Iterator<Item = (ItemId, &'a Item)> + 'a {
+        crate::read_set::item_at(ItemLocation::Carried(actor));
+        let mut last = None;
+        for at in visible {
+            if last != Some(at.region) {
+                last = Some(at.region);
+                crate::read_set::region(at.region);
+            }
+        }
         let mut buckets: Vec<_> = visible
             .iter()
             .take(if self.locations.ground.iter().next().is_none() {
@@ -243,7 +294,9 @@ impl ItemStore {
         }
     }
 
+    #[track_caller]
     pub(crate) fn hunger_suspending_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.hunger_items
             .iter()
             .filter_map(|id| match self.entries[id].location {
@@ -251,7 +304,9 @@ impl ItemStore {
                 ItemLocation::Ground(_) => None,
             })
     }
+    #[track_caller]
     pub(crate) fn has_wards(&self) -> bool {
+        crate::read_set::scan();
         self.ward_count != 0
     }
 
@@ -321,6 +376,7 @@ impl ItemStore {
     }
 
     pub fn edit<R>(&mut self, id: ItemId, edit: impl FnOnce(&mut Item) -> R) -> Option<R> {
+        let _ = self.get(&id);
         let item = self.entries.get_mut(&id)?;
         let guard = ItemEdit {
             mutations: &mut self.mutations,
