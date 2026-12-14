@@ -1,5 +1,6 @@
 //! Distance detail for immutable, rigid surfaces on live creature rigs.
 //! Fitting, picking, animation and joint placement always use the authored model.
+pub(super) mod rigid;
 use super::{BodySurface, Rig};
 use bevy::{
     asset::{AssetId, RenderAssetUsages},

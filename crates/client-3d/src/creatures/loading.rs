@@ -395,6 +395,29 @@ pub(crate) fn request_with_generics(
     rig
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Detail {
+    Full,
+    Reduced,
+    Batched,
+}
+
+impl Detail {
+    fn for_npc(profile: &crate::render_profile::RenderProfile) -> Self {
+        if !profile.lod {
+            return Self::Full;
+        }
+        // The extra joint data and skin updates pay off when shadow and
+        // occlusion prepasses also submit each part. Keep the single-pass
+        // path on the lower-memory shared rigid meshes.
+        if profile.shadows && profile.ambient_occlusion {
+            Self::Batched
+        } else {
+            Self::Reduced
+        }
+    }
+}
+
 impl Generator {
     fn new(materials: crate::props::PropMaterials) -> Self {
         use bevy::asset::{AssetApp, AssetPlugin};
@@ -435,10 +458,10 @@ impl Generator {
 
     #[cfg(test)]
     fn prepare(&mut self, look: &Look) -> Prepared {
-        self.prepare_with_detail(look, false)
+        self.prepare_with_detail(look, Detail::Full)
     }
 
-    fn prepare_with_detail(&mut self, look: &Look, reduce: bool) -> Prepared {
+    fn prepare_with_detail(&mut self, look: &Look, mode: Detail) -> Prepared {
         let mut world = World::new();
         let root = world
             .spawn((Transform::default(), Visibility::default()))
@@ -454,6 +477,14 @@ impl Generator {
         if let Some(hair) = &mut rig.hair {
             hair.batch(&mut world, &mut self.meshes);
         }
+        if mode == Detail::Batched {
+            detail::rigid::batch(
+                &mut world,
+                &mut self.meshes,
+                &self.library.materials,
+                rig.joint(J::Lift).expect("live rig root"),
+            );
+        }
         let mut used: HashSet<_> = world
             .query::<&Mesh3d>()
             .iter(&world)
@@ -468,7 +499,7 @@ impl Generator {
         );
         world.entity_mut(root).insert(rig);
         let models = self.library.prepared_models(&used);
-        let detail = if reduce {
+        let detail = if mode != Detail::Full {
             detail::prepare(&mut world, &self.meshes, &mut self.sources, &models)
         } else {
             Vec::new()
@@ -578,6 +609,7 @@ impl Prepared {
             transfer!(Aabb);
             transfer!(crate::picking::LooseBounds);
             transfer!(BodySurface);
+            transfer!(bevy::camera::visibility::DynamicSkinnedMeshBounds);
             transfer!(AuthoredCentaurSpear);
             transfer!(PointLight);
             if let Some(mesh) = node.take::<Mesh3d>() {
@@ -720,18 +752,25 @@ pub(crate) fn poll(world: &mut World) {
             Some((Job::Generic { model, base_scale }, look))
         });
         if let Some((job, look)) = next {
-            let reduce = matches!(job, Job::Live { entity, .. }
-                if world.get::<crate::ActorBody>(entity).is_some_and(|b| !b.own))
-                && world
-                    .get_resource::<crate::render_profile::RenderProfile>()
-                    .is_some_and(|profile| profile.lod);
+            let mode = match job {
+                Job::Live { entity, .. }
+                    if world
+                        .get::<crate::ActorBody>(entity)
+                        .is_some_and(|b| !b.own) =>
+                {
+                    world
+                        .get_resource::<crate::render_profile::RenderProfile>()
+                        .map_or(Detail::Full, Detail::for_npc)
+                }
+                _ => Detail::Full,
+            };
             let generator = loading.generator.take();
             let materials = world.resource::<PropLibrary>().materials.clone();
             let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
             loading.task = Some(pool.spawn(async move {
                 let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    generator.prepare_with_detail(&look, reduce)
+                    generator.prepare_with_detail(&look, mode)
                 }))
                 .map_err(|panic| {
                     panic

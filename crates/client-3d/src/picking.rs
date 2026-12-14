@@ -104,7 +104,13 @@ pub(crate) struct LooseBounds;
 
 type Decorations = Or<(With<crate::Glint>, With<crate::HostileRing>)>;
 /// Meshes whose bounds describe their shape.
-type Shaped = (With<Mesh3d>, Without<LooseBounds>);
+// Rigid batches keep each original body part's bounds on its joint.
+// The combined skin's moving culling box includes empty space between limbs.
+type Shaped = (
+    Or<(With<Mesh3d>, With<crate::creatures::BodySurface>)>,
+    Without<LooseBounds>,
+    Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
+);
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Models<'w, 's> {
@@ -295,7 +301,7 @@ mod tests {
         view.visible = vec![cell(at, true)];
         // The ray passes 1 m from the mesh's origin: inside its 1.5 m box only.
         let ray = Ray3d::new(Vec3::new(2.0, 10.0, 0.0), Dir3::NEG_Y);
-        let pick = |loose: bool| {
+        let pick = |loose: bool, batched: bool| {
             let mut world = World::new();
             let owner = world
                 .spawn((
@@ -314,7 +320,14 @@ mod tests {
                 InheritedVisibility::VISIBLE,
                 ChildOf(owner),
             ));
-            if loose {
+            if batched {
+                mesh.insert(crate::creatures::BodySurface);
+                if loose {
+                    mesh.insert(bevy::camera::visibility::DynamicSkinnedMeshBounds);
+                } else {
+                    mesh.remove::<Mesh3d>();
+                }
+            } else if loose {
                 mesh.insert(LooseBounds);
             }
             let mut state = SystemState::<Models>::new(&mut world);
@@ -324,13 +337,15 @@ mod tests {
                 .select(ray, &view, IVec3::ZERO, true)
         };
         assert!(
-            matches!(pick(false), Some(Focus::Cell(cell)) if cell == at),
+            matches!(pick(false,false), Some(Focus::Cell(cell)) if cell == at),
             "a mesh's own bounds are pickable"
         );
         assert!(
-            pick(true).is_none(),
+            pick(true, false).is_none(),
             "a culling box is not the figure's shape"
         );
+        assert!(matches!(pick(false,true), Some(Focus::Cell(cell)) if cell==at));
+        assert!(pick(true, true).is_none());
     }
 
     #[test]

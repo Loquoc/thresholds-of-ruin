@@ -2046,6 +2046,9 @@ class Native3DProcesses(ProcessTestCase):
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
             skipped = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_mesh_reuse skipped_bytes=")]
             self.assertGreater(sum(skipped), 0, "live rigs must share previously reduced mesh sources")
+            rigid_batches = [int(line.split()[1].split("=")[1]) for line in lines if line.startswith("3d_rigid_batch parts=")]
+            if not os.environ.get("TOR_RENDER_PROFILE"):
+                self.assertTrue(any(count >= 3 for count in rigid_batches), "live NPC limbs must share render meshes")
             hair_batches = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_hair_batch locks=")]
             self.assertTrue(any(count > 1 for count in hair_batches), "live hair locks must share render meshes")
             reused = [line for line in lines if line.startswith("3d_sdf_reuse ")]

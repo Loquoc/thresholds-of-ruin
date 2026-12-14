@@ -82,7 +82,7 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
             })
             .sum::<usize>()
     };
-    let first = generator.prepare_with_detail(&look, true);
+    let first = generator.prepare_with_detail(&look, Detail::Batched);
     let bytes = payload(&first);
     let parts = first.detail.len();
     assert!(parts > 0);
@@ -90,7 +90,7 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
     let rig = first.install(&mut world, root, &mut generator.sources);
     world.entity_mut(root).insert(rig);
 
-    let second = generator.prepare_with_detail(&look, true);
+    let second = generator.prepare_with_detail(&look, Detail::Batched);
     assert_eq!(second.detail.len(), parts);
     let repeated = payload(&second);
     eprintln!("rigid repeat payload: {repeated} of {bytes} bytes");
@@ -106,9 +106,89 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
     world.entity_mut(root).insert(rig);
     world.despawn(root);
     // No worker entry keeps an unused detail pair alive.
-    let again = generator.prepare_with_detail(&look, true);
+    let again = generator.prepare_with_detail(&look, Detail::Batched);
     assert_eq!(payload(&again), bytes);
     assert_eq!(again.detail.len(), parts);
+}
+
+#[test]
+fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
+    use crate::render_profile::RenderProfile;
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    let mut generator = generator(&world());
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let mode = Detail::for_npc(&RenderProfile::low());
+    assert_eq!(mode, Detail::Reduced);
+    let mut prepared = generator.prepare_with_detail(&look, mode);
+    assert!(!prepared.detail.is_empty());
+    assert_eq!(
+        prepared
+            .world
+            .query::<&DynamicSkinnedMeshBounds>()
+            .iter(&prepared.world)
+            .count(),
+        0
+    );
+    let mut profile = RenderProfile::full();
+    assert_eq!(Detail::for_npc(&profile), Detail::Batched);
+    profile.shadows = false;
+    assert_eq!(Detail::for_npc(&profile), Detail::Reduced);
+    profile.lod = false;
+    assert_eq!(Detail::for_npc(&profile), Detail::Full);
+}
+
+#[test]
+fn small_rigid_surfaces_use_the_original_pick_frames_as_skin_joints() {
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    use bevy::mesh::VertexAttributeValues;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+    let root = world.spawn_empty().id();
+    let rig = prepared.install(&mut world, root, &mut generator.sources);
+    let mut saved = 0;
+    for (handle, skin, parent) in world
+        .query_filtered::<(&Mesh3d, &SkinnedMesh, &ChildOf), With<DynamicSkinnedMeshBounds>>()
+        .iter(&world)
+    {
+        assert_eq!(parent.parent(), rig.joint(J::Lift).unwrap());
+        let mesh = world.resource::<Assets<Mesh>>().get(&handle.0).unwrap();
+        assert!(mesh.skinned_mesh_bounds().is_some());
+        let inverse = world
+            .resource::<Assets<SkinnedMeshInverseBindposes>>()
+            .get(&skin.inverse_bindposes)
+            .unwrap();
+        assert_eq!(inverse.len(), skin.joints.len());
+        assert!(inverse.iter().all(|m| *m == Mat4::IDENTITY));
+        let Some(VertexAttributeValues::Uint16x4(indices)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+        else {
+            panic!("rigid joints")
+        };
+        let Some(VertexAttributeValues::Float32x4(weights)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        else {
+            panic!("rigid weights")
+        };
+        assert!(weights.iter().all(|w| *w == [1., 0., 0., 0.]));
+        assert!(indices.iter().all(|i| (i[0] as usize) < skin.joints.len()));
+        for (i, &joint) in skin.joints.iter().enumerate() {
+            let node = world.entity(joint);
+            assert!(
+                node.contains::<Aabb>()
+                    && node.contains::<BodySurface>()
+                    && node.contains::<Transform>()
+            );
+            assert!(!node.contains::<Mesh3d>());
+            assert!(indices.iter().any(|idx| idx[0] as usize == i));
+        }
+        saved += skin.joints.len() - 1;
+    }
+    assert!(
+        saved >= 2,
+        "expected several small parts to share one draw, saved {saved}"
+    );
 }
 
 #[test]
@@ -118,7 +198,8 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
     for _ in 0..500 {
         world.spawn_empty();
     }
-    let prepared = generator.prepare_with_detail(&Look::of(CreatureModel::Hobgoblin, 22), true);
+    let prepared =
+        generator.prepare_with_detail(&Look::of(CreatureModel::Hobgoblin, 22), Detail::Batched);
     assert!(!prepared.detail.is_empty());
     let root = world.spawn_empty().id();
     let mut rig = prepared.install(&mut world, root, &mut generator.sources);
