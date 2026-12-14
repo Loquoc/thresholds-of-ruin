@@ -1644,6 +1644,33 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
 
     @model_generation.local
+    def test_humanoid_strike_moves_the_hand_through_the_swing(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [480, 640],
+            "actors": [{"id": "actor", "model": "Human", "seed": 7, "body": {"woman": False},
+                        "outfit": "native", "equipment": [], "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [-3, 1, 0], "target": [0, 1, 0], "fov_degrees": 45}],
+            "events": [{"tick": 1, "actor": "actor", "operation": {"type": "action", "name": "strike"}}],
+            "captures": [{"tick": t, "name": f"swing-{t}", "camera": "side"} for t in range(8, 18)],
+        }
+        source = self.directory / "swing.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "swing"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        actors = [shot["actors"][0] for shot in report["captures"]]
+        self.assertEqual(len(actors), 10)
+        self.assertTrue(all(actor["action"]["name"] == "Strike" for actor in actors))
+        hand = [actor["joints"]["HandR"][12:15] for actor in actors]
+        steps = [math.dist(a, b) for a, b in zip(hand, hand[1:])]
+        self.assertGreater(sum(steps), 1.0)
+        # No single 20 ms frame should carry a third of the whole swing.
+        self.assertLess(max(steps), sum(steps) / 3, steps)
+
+    @model_generation.local
     def test_layered_collar_fits_through_walk_turn_and_strike(self):
         self.check_layered_collar(["hawaiian-shirt", "leather-cloak"])
 

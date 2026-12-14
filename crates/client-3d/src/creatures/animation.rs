@@ -2943,8 +2943,11 @@ fn biped_pose(
     };
     match m {
         Move::Strike => {
-            let wind = envelope(t, 0.0, 0.38, 0.38, 0.4);
-            let hit = envelope(t, 0.38, 0.5, 0.6, 1.0);
+            // Keep the original rearward draw until the hand clears the
+            // cloak. Ease it out while the swing gathers speed so the arm
+            // crosses neutral before impact without snapping at the shoulder.
+            let wind = ease(t / 0.38) * (1.0 - ease((t - 0.26) / 0.24));
+            let hit = envelope(t, 0.28, 0.5, 0.6, 1.0);
             p.r(
                 J::ArmR,
                 fwd(-2.1 * wind + 1.25 * hit) * Quat::from_rotation_z(-0.3 * wind),
@@ -5091,6 +5094,62 @@ mod support_tests {
         assert!(jump_profile(0.15).0 > 0.9, "retain takeoff crouch");
         assert!(jump_profile(0.85).0 > 0.8, "retain landing absorption");
         assert_eq!(jump_profile(0.5).0, 0.0);
+    }
+
+    #[test]
+    fn strike_keeps_its_reach_without_a_one_frame_snap() {
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            7,
+            Some(Variant {
+                woman: false,
+                ..default()
+            }),
+        );
+        let (_, rig, _, _) = spawn_one(&look);
+        let sample = |t| {
+            let mut p = Pose::new();
+            biped_pose(
+                &mut p,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                Some((Move::Strike, t)),
+                WalkingCarriage::Native,
+            );
+            p
+        };
+        let arm = |t| sample(t).rot[J::ArmR as usize];
+        let base = arm(0.0);
+        assert!(arm(1.0).angle_between(base) < 0.001);
+        assert!(arm(0.5).angle_between(base * fwd(1.25)) < 0.001);
+        assert!(arm(Move::Strike.impact()).angle_between(base * fwd(0.32)) < 0.1);
+        let duration = Move::Strike.duration();
+        for hz in [20., 30., 50., 60., 120., 240.] {
+            let dt = 1.0 / hz / duration;
+            let mut t = 0.0;
+            while t + dt <= 1.0 {
+                let a = sample(t);
+                let b = sample(t + dt);
+                for joint in [J::ArmR, J::ForeR, J::HandR, J::Torso] {
+                    let angle = a.rot[joint as usize].angle_between(b.rot[joint as usize]);
+                    assert!(
+                        angle * hz < 40.,
+                        "{hz} Hz phase {t}: {joint:?} moved {angle} rad"
+                    );
+                }
+                let lift = J::Lift as usize;
+                assert!(a.off[lift].distance(b.off[lift]) * hz < 4.0);
+                t += dt;
+            }
+        }
+        // Match the rearward pose in the cloth contact fixture at tick 93.
+        let phase = 8.0 / (50.0 * duration);
+        let draw = ease(phase / 0.38);
+        let rear = base * fwd(-2.1 * draw) * Quat::from_rotation_z(-0.3 * draw);
+        assert!(arm(phase).angle_between(rear) < 0.001);
+        assert!(arm(0.29).angle_between(base) > 1.7);
     }
 
     #[test]
