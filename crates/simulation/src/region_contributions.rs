@@ -1,5 +1,6 @@
 //! Derived region edges owned by certified entity mutation history.
 //! Policy-dependent points/links and fixed-point ordering remain in streaming.
+use crate::chunked_map::{ChunkKey, ChunkedMap};
 use crate::{ActorId, EntityMutationIdentity, Game, ItemId, ItemLocation};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -12,6 +13,15 @@ pub(crate) const ENABLED: bool = true;
 enum Owner {
     Actor(ActorId),
     Item(ItemId),
+}
+/// Actors before items, as `Owner`'s order has them.
+impl ChunkKey for Owner {
+    fn chunk(&self) -> u64 {
+        match self {
+            Self::Actor(actor) => actor.chunk(),
+            Self::Item(item) => (1 << 59) + item.chunk(),
+        }
+    }
 }
 #[derive(Clone, Default, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
@@ -41,10 +51,10 @@ struct Edges {
 #[derive(Clone, Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct RegionContributions {
-    rows: Shared<BTreeMap<Owner, Shared<Row>>>,
+    rows: ChunkedMap<Owner, Shared<Row>>,
     buckets: Shared<BTreeMap<RegionId, Shared<Edges>>>,
-    actor_users: Shared<BTreeMap<ActorId, Shared<BTreeSet<Owner>>>>,
-    item_users: Shared<BTreeMap<ItemId, Shared<BTreeSet<Owner>>>>,
+    actor_users: ChunkedMap<ActorId, Shared<BTreeSet<Owner>>>,
+    item_users: ChunkedMap<ItemId, Shared<BTreeSet<Owner>>>,
 }
 #[derive(Clone)]
 struct Snapshot {
@@ -67,8 +77,8 @@ fn change_counts(counts: &mut BTreeMap<RegionId, usize>, members: &BTreeSet<Regi
         }
     }
 }
-fn remove_user<K: Ord + Copy>(
-    map: &mut BTreeMap<K, Shared<BTreeSet<Owner>>>,
+fn remove_user<K: ChunkKey + Copy>(
+    map: &mut ChunkedMap<K, Shared<BTreeSet<Owner>>>,
     key: K,
     owner: Owner,
 ) {
@@ -106,10 +116,14 @@ impl RegionContributions {
     }
     fn insert(&mut self, owner: Owner, row: Row) {
         for &id in &row.actors {
-            self.actor_users.entry(id).or_default().insert(owner);
+            self.actor_users
+                .get_or_insert_with(id, Default::default)
+                .insert(owner);
         }
         for &id in &row.items {
-            self.item_users.entry(id).or_default().insert(owner);
+            self.item_users
+                .get_or_insert_with(id, Default::default)
+                .insert(owner);
         }
         if let Some(source) = row.source {
             let edges = self.buckets.entry(source).or_default();

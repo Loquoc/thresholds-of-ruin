@@ -6,13 +6,12 @@
 use crate::abilities::{Plan, PlannedEffect};
 use crate::mutation::MutationStamp;
 use crate::{ActorId, Game};
-use std::collections::BTreeMap;
-use tor_world::{CacheCell, Shared};
+use tor_world::CacheCell;
 
 const MAX_OWNERS: usize = 512;
 
 #[derive(Clone, Default)]
-pub(crate) struct PreparationFacts(CacheCell<Shared<BTreeMap<ActorId, Facts>>>);
+pub(crate) struct PreparationFacts(CacheCell<crate::chunked_map::ChunkedMap<ActorId, Facts>>);
 
 #[derive(Clone, Copy)]
 struct Facts {

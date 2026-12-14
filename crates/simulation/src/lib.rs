@@ -56,6 +56,7 @@
 #[cfg(test)]
 #[path = "../test_support/checkpoint_json.rs"]
 mod checkpoint_fixture;
+mod chunked_map;
 mod draws;
 pub mod identity;
 pub use draws::DrawOwner;

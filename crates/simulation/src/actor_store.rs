@@ -179,13 +179,17 @@ impl BodyEntry {
 #[derive(Clone, Default)]
 struct Bodies {
     geometry: Option<GeometrySnapshot>,
-    entries: Shared<BTreeMap<ActorId, Shared<BodyEntry>>>,
+    entries: crate::chunked_map::ChunkedMap<ActorId, Shared<BodyEntry>>,
     cells: Shared<RegionMap<Location, Occupants>>,
     dirty: BTreeSet<ActorId>,
 }
 
 impl Bodies {
-    fn refresh(&mut self, actors: &BTreeMap<ActorId, Shared<Actor>>, world: &World) {
+    fn refresh(
+        &mut self,
+        actors: &crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>>,
+        world: &World,
+    ) {
         let geometry = world.geometry_snapshot();
         if self.geometry.as_ref() != Some(&geometry) {
             *self = Self {
@@ -243,7 +247,7 @@ impl Bodies {
 
 #[derive(Clone, Default)]
 pub(crate) struct ActorStore {
-    entries: Shared<BTreeMap<ActorId, Shared<Actor>>>,
+    entries: crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>>,
     regions: Members,
     held_owners: Members,
     timer_deadlines: Shared<BTreeSet<(u64, ActorId)>>,
@@ -266,7 +270,7 @@ pub(crate) struct ActorStore {
     /// visibility inputs change (when it also renews `visibility_epoch`).
     /// Revisions are globally unique, so equal values on two branches mean
     /// the inputs were inherited unchanged.
-    visibility_versions: Shared<BTreeMap<ActorId, u64>>,
+    visibility_versions: crate::chunked_map::ChunkedMap<ActorId, u64>,
     bodies: CacheCell<Bodies>,
     mutations: MutationLedger<ActorId, ActorMutation>,
 }
@@ -310,7 +314,9 @@ impl ActorStore {
         actor.substance.or_else(|| self.mutations.stamp(id))
     }
     /// Every present actor's publication stamp, in identity order.
-    pub(crate) fn mutation_stamp_table(&self) -> &BTreeMap<ActorId, MutationStamp> {
+    pub(crate) fn mutation_stamp_table(
+        &self,
+    ) -> &crate::chunked_map::ChunkedMap<ActorId, MutationStamp> {
         self.mutations.stamp_table()
     }
     /// Names the latest actor publication; see the mutation ledger's head.
@@ -440,12 +446,12 @@ impl ActorStore {
             .iter()
             .filter_map(|(&id, actor)| actor.motion.active_fall.map(|_| id))
             .collect();
-        let visibility_versions = entries
+        let visibility_versions: crate::chunked_map::ChunkedMap<ActorId, u64> = entries
             .keys()
             .map(|&id| (id, fresh_perception_revision()))
             .collect();
         Self {
-            entries: Shared::new(entries),
+            entries: entries.into(),
             regions,
             held_owners,
             timer_deadlines: Shared::new(timer_deadlines),
@@ -461,7 +467,7 @@ impl ActorStore {
             hallucination_clocks: Shared::new(hallucination_clocks),
             perception_revision: fresh_perception_revision(),
             visibility_epoch: fresh_perception_revision(),
-            visibility_versions: Shared::new(visibility_versions),
+            visibility_versions,
             bodies: CacheCell::default(),
             mutations,
         }
@@ -627,17 +633,18 @@ impl ActorStore {
         self.hallucination_clocks.iter().copied()
     }
 
-    /// Detach only the ordered table of handles. Payloads remain shared until
-    /// an individual actor is edited or returned as an owned value.
-    fn entries_for_write(
-        entries: &mut Shared<BTreeMap<ActorId, Shared<Actor>>>,
-    ) -> &mut BTreeMap<ActorId, Shared<Actor>> {
+    /// Detach only the handles a write of `id` touches: the chunk directory
+    /// and `id`'s chunk. Payloads remain shared until an individual actor is
+    /// edited or returned as an owned value.
+    fn entries_for_write<'a>(
+        entries: &'a mut crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>>,
+        id: &ActorId,
+        inserting: bool,
+    ) -> &'a mut crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>> {
         let _diagnostic_span = crate::diagnostics::spans::span("actor_table_write");
-        let shared = entries.is_shared();
-        let before = std::ptr::from_ref(&**entries);
-        let entries = &mut **entries;
-        if shared && std::ptr::from_ref(entries) != before {
-            crate::diagnostics::actor_table_entries_copy(entries.len());
+        let copied = entries.copy_on_write_entries(id, inserting);
+        if copied > 0 {
+            crate::diagnostics::actor_table_entries_copy(copied);
         }
         entries
     }
@@ -723,7 +730,7 @@ impl ActorStore {
             .then(|| next_timer(&actor))
             .flatten();
         let held = actor.holds.has_links();
-        let old = Self::entries_for_write(&mut self.entries)
+        let old = Self::entries_for_write(&mut self.entries, &id, true)
             .insert(id, Shared::new(actor))
             .map(Self::owned_actor);
         if let Some(old) = &old {
@@ -749,7 +756,8 @@ impl ActorStore {
     }
 
     pub fn remove(&mut self, id: &ActorId) -> Option<Actor> {
-        let old = Self::owned_actor(Self::entries_for_write(&mut self.entries).remove(id)?);
+        let old =
+            Self::owned_actor(Self::entries_for_write(&mut self.entries, id, false).remove(id)?);
         self.visibility_epoch = fresh_perception_revision();
         self.visibility_versions.remove(id);
         if !self.contextual_recovery.is_empty() {
@@ -792,7 +800,9 @@ impl ActorStore {
     }
 
     pub fn get_mut(&mut self, id: &ActorId) -> Option<ActorEdit<'_>> {
-        let actor = Self::actor_for_write(Self::entries_for_write(&mut self.entries).get_mut(id)?);
+        let actor = Self::actor_for_write(
+            Self::entries_for_write(&mut self.entries, id, false).get_mut(id)?,
+        );
         let timer_active = !self.suspended_timers.contains(id);
         let before_deadline = timer_active.then(|| next_timer(actor)).flatten();
         self.bodies.get_mut().dirty.insert(*id);
@@ -837,7 +847,7 @@ pub(crate) struct ActorEdit<'a> {
     before_deadline: Option<u64>,
     before_visibility: VisibilityInputs,
     visibility_epoch: &'a mut u64,
-    visibility_versions: &'a mut Shared<BTreeMap<ActorId, u64>>,
+    visibility_versions: &'a mut crate::chunked_map::ChunkedMap<ActorId, u64>,
     before_perception: Option<PerceptionInputs>,
     perception_revision: &'a mut u64,
     timer_active: bool,
@@ -1228,8 +1238,9 @@ mod tests {
         );
         assert_eq!(
             crate::diagnostics::work_counts().actor_table_entries_copied - before_entries,
-            3,
-            "outer detach still copies three handles, but subsequent unique-table edits do not"
+            1 + 3,
+            "the first edit copies the one-chunk directory and the chunk's three handles; \
+             later edits of the now unique chunk copy nothing"
         );
         drop(candidate);
         assert_eq!(original[&first].ready_at, 0);
@@ -1315,12 +1326,13 @@ mod tests {
     #[test]
     fn actor_table_copy_counter_excludes_weak_only_disassociation() {
         let mut actors = game().actors;
-        let identity = actors.entries.weak_identity();
-        assert!(identity.matches(&actors.entries));
-        assert!(!actors.entries.is_shared());
+        let id = ActorId(1);
+        let identity = actors.entries.chunk_of(&id).unwrap().weak_identity();
+        assert!(identity.matches(actors.entries.chunk_of(&id).unwrap()));
+        assert!(!actors.entries.chunk_of(&id).unwrap().is_shared());
         let before = crate::diagnostics::work_counts().actor_table_copies;
-        actors.get_mut(&ActorId(1)).unwrap().ready_at += 1;
-        assert!(!identity.matches(&actors.entries));
+        actors.get_mut(&id).unwrap().ready_at += 1;
+        assert!(!identity.matches(actors.entries.chunk_of(&id).unwrap()));
         assert_eq!(
             crate::diagnostics::work_counts().actor_table_copies,
             before,

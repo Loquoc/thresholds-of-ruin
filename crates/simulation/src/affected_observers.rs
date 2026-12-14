@@ -220,7 +220,7 @@ impl FootprintView<'_> {
             let touching = self.index.touching(regions);
             let mut touching = touching.iter().copied().peekable();
             let mut entries = OrderedProbe::new(&self.index.entries);
-            let mut stamps = OrderedProbe::new(self.game.actors.mutation_stamp_table());
+            let stamps = self.game.actors.mutation_stamp_table();
             let selected = self.game.combat.selected;
             for &observer in &candidates {
                 while touching.next_if(|other| *other < observer).is_some() {}
@@ -230,7 +230,7 @@ impl FootprintView<'_> {
                 let Some(entry) = entries.get(observer) else {
                     continue;
                 };
-                if stamps.get(observer) == Some(&entry.stamp)
+                if stamps.get(&observer) == Some(&entry.stamp)
                     && entry.selected == (selected == Some(observer))
                 {
                     excluded.push(observer);

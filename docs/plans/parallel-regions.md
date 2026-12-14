@@ -195,6 +195,26 @@ commit can shrink independently of parallel work:
   order of appends must be serial.
 - **Client publication** is independent for each client.
 
+### Chunked per-actor tables, December 14, 2026
+
+Phase 1's partitioned indexes are in place for the tables that cost the most.
+These are the actors, AI, mutation stamps, region contributions, and
+preparation validity and facts. Each was a `Shared<BTreeMap>` copied whole by
+a command's first write. A chunked map now shares each block of 32
+neighbouring identities separately. A write copies the chunk directory and one
+chunk. With region-keyed identities, a chunk holds actors created by the same
+region, so writes in different regions touch different chunks. The map
+serializes as the equivalent `BTreeMap`, so saves are unchanged. Preparation
+validity entries are shared too, because one is a large witness that is never
+edited after it is stored.
+
+On `active_mob_bench --steps 64`, actor-table entries copied fell from 1.29
+million to 0.46 million. Over 12 interleaved runs against `e6314ea`, median
+simulation time fell from 3,638 to 3,449 ms (5%), and the median total of the
+measured phases fell from 4,479 to 4,236 ms. With 4,096 actors, damaging one
+copies 160 table entries instead of 4,096. The deadline-ordered timer set,
+whose order follows time rather than identity, is still copied whole.
+
 ### Phase 2 progress, December 14, 2026
 
 The first measurements showed that the serial cost of journal serialization

@@ -93,7 +93,7 @@ pub(crate) struct CombatWorld<A = crate::ai::Ai> {
     /// Shared like the other per-actor tables: every command copies the game
     /// at least twice, and an action changes one actor's entry at most.
     #[serde(deserialize_with = "read_ai_directory")]
-    pub ai: Shared<BTreeMap<ActorId, A>>,
+    pub ai: crate::chunked_map::ChunkedMap<ActorId, A>,
 }
 
 /// Which factions each faction treats as hostile. Run configuration, so it is
@@ -103,8 +103,8 @@ pub(crate) type Hostility = Shared<BTreeMap<String, BTreeSet<String>>>;
 
 fn read_ai_directory<'de, A: Deserialize<'de>, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Shared<BTreeMap<ActorId, A>>, D::Error> {
-    crate::checkpoint::read_actor_directory(deserializer).map(Shared::new)
+) -> Result<crate::chunked_map::ChunkedMap<ActorId, A>, D::Error> {
+    crate::checkpoint::read_actor_directory(deserializer).map(Into::into)
 }
 
 impl<A> CombatWorld<A> {
@@ -115,7 +115,7 @@ impl<A> CombatWorld<A> {
             characters: self.characters.clone(),
             hostility: self.hostility.clone(),
             input_boundaries: self.input_boundaries.clone(),
-            ai: Shared::new(ai),
+            ai: ai.into(),
         }
     }
 }
@@ -665,7 +665,7 @@ impl CombatWorld {
             characters: BTreeSet::new(),
             hostility: Hostility::default(),
             input_boundaries: BTreeMap::new(),
-            ai: Shared::default(),
+            ai: Default::default(),
         }
     }
 }
@@ -1142,7 +1142,9 @@ mod tests {
 
     #[test]
     fn damage_preserves_shared_snapshots_and_unrelated_creatures() {
-        for count in [16, 256, 4096] {
+        // Writing actor 1 copies the chunk directory (one handle per 32
+        // identities) and actor 1's chunk (identities 1 to 31), not the table.
+        for (count, entries_copied) in [(16, 1 + 16), (256, 9 + 31), (4096, 129 + 31)] {
             let mut world = tor_world::World::new(vec![], vec![]).unwrap();
             world
                 .add_region(tor_world::Region {
@@ -1185,7 +1187,8 @@ mod tests {
             assert_eq!(copied.actor_table_copies - before.actor_table_copies, 1);
             assert_eq!(
                 copied.actor_table_entries_copied - before.actor_table_entries_copied,
-                count as usize
+                entries_copied,
+                "{count} actors"
             );
             game.apply_damage(
                 ActorId(2),

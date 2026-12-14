@@ -89,14 +89,17 @@ use crate::combat::Preparation;
 use crate::mutation::MutationStamp;
 use crate::observation::{ActorSceneWitness, SceneWitness};
 use crate::{ActorId, Game, ItemId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
-use tor_world::{CacheCell, Shared, SharedIdentity, World};
+use tor_world::{CacheCell, SharedIdentity, World};
 
 const MAX_OWNERS: usize = 512;
 
 #[derive(Clone, Default)]
-pub(crate) struct PreparationValidity(CacheCell<Shared<BTreeMap<ActorId, Entry>>>);
+/// Entries are shared: storing one copies only its chunk's handles.
+pub(crate) struct PreparationValidity(
+    CacheCell<crate::chunked_map::ChunkedMap<ActorId, tor_world::Shared<Entry>>>,
+);
 
 #[derive(Clone, Debug)]
 struct Party {
@@ -478,7 +481,7 @@ impl Game {
         if rows.len() >= MAX_OWNERS && !rows.contains_key(&owner) {
             rows.pop_first();
         }
-        rows.insert(owner, entry);
+        rows.insert(owner, tor_world::Shared::new(entry));
     }
 }
 
