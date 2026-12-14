@@ -262,6 +262,72 @@ nothing for a single client, which waits for its own picture. That work waits
 for phase 5's scenarios with a second observer, where its gain can be
 measured.
 
+### Phase 3: write sets, December 14, 2026
+
+`Game::write_set_since` (`crates/simulation/src/write_set.rs`) names what a
+candidate changed since the game it was copied from: a set of regions and a
+set of world-wide state groups. It compares the candidate with its base. Parts
+that still share storage are skipped without comparing values, and the rest
+are compared by value. A region is written when anything it owns changes:
+
+- an actor or item that was there before or is there after;
+- a per-actor table entry of such an actor;
+- an actor or region draw stream;
+- the region's identity namespace.
+
+Everything else is world-wide. Derived caches and host outputs are not state.
+`Game` is destructured without a rest pattern, so a new field doesn't compile
+until it is classified. Tests check each attribution and run real
+transitions, checking that a write set is empty exactly when the games are
+equal. Mutants that ignore actor changes or the clock both fail them.
+
+A local probe recorded the write set of every commit of
+`active_mob_bench --steps 64` (13,240 commits):
+
+| Write | Commits | Share |
+| --- | ---: | ---: |
+| One region | 12,987 | 98.1% |
+| Two or three regions | 9 | 0.1% |
+| All 20 regions | 244 | 1.8% |
+| Event history | 13,240 | 100% |
+| Intention queue | 13,174 | 99.5% |
+| Clock | 507 | 3.8% |
+| Actor perception and visibility revisions | 146 | 1.1% |
+| Any other world-wide state | 0 | 0% |
+
+Three findings change the phase 4 design:
+
+- **Clock advances batch every region's due work.** All 244 commits that
+  write every region advance the clock. Advancing it resolves every
+  preparation that falls due, in every region, inside the commit that
+  happened to need the new time. The fixture's mobs share 100-tick turns, so
+  40 to 80 actors' melee preparations complete together. Each such commit
+  would invalidate all work run ahead. Due preparations must instead resolve
+  as region work, in commit order. The December 13 model counted only 0.4%
+  world-wide writes, because it didn't trace this path.
+- **The intention queue is written by almost every commit**, so it must be
+  partitioned by actor or region before anything runs ahead, as the
+  [shared state table](#shared-world-wide-state) proposes.
+- **The event history and the clock are commit-ordered.** Only the commit
+  thread appends to them. They conflict only with actions that read them,
+  which read sets will show.
+
+The two world-wide perception revisions on `ActorStore` are counters that
+invalidate caches. They are written in about 1% of commits. Revisions per
+region would remove that conflict.
+
+Next in phase 3:
+
+1. **Read sets.** These are recorded at the accessors through which an action
+   reads actors, items and cells, checked against a declared region view in
+   debug builds. The observer footprints that affected-observer exclusion
+   already records are the first candidate for that view.
+2. **Region work for due preparations and a partitioned intention queue.**
+   These remove the two dominant world-wide writes above.
+3. **Replace bespoke proofs.** Once read and write sets agree with
+   them, replace the affected-observer exclusion, preparation validity and
+   region-contribution checks where the measured gain holds.
+
 ## Shared world-wide state
 
 Speculation must partition, key, or move to the commit thread every field

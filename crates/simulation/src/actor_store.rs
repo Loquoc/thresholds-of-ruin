@@ -299,6 +299,14 @@ impl Index<&ActorId> for ActorStore {
 }
 
 impl ActorStore {
+    /// Actors whose records differ from `base`'s, in identity order.
+    pub(crate) fn changed_actors(&self, base: &Self) -> Vec<ActorId> {
+        self.entries.changed_keys(&base.entries)
+    }
+    /// The world-wide perception and visibility revisions.
+    pub(crate) fn revisions(&self) -> (u64, u64) {
+        (self.perception_revision, self.visibility_epoch)
+    }
     pub(crate) fn mutation_cursor(&self) -> MutationCursor<ActorId, ActorMutation> {
         self.mutations.cursor()
     }

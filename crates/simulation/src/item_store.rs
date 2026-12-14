@@ -111,6 +111,13 @@ impl Deref for ItemStore {
 }
 
 impl ItemStore {
+    /// Items whose records differ from `base`'s, in identity order.
+    pub(crate) fn changed_items(&self, base: &Self) -> Vec<ItemId> {
+        if self.entries.shares_storage(&base.entries) {
+            return Vec::new();
+        }
+        crate::write_set::changed_keys(&self.entries, &base.entries)
+    }
     pub(crate) fn mutation_cursor(&self) -> MutationCursor<ItemId, ItemMutation> {
         self.mutations.cursor()
     }

@@ -630,6 +630,20 @@ batch retains the full event-fact fallback. Current-side historical authority is
 still captured and recorded synchronously. Neither projection split changes
 revision numbering, event disclosure, or query purity.
 
+### Write sets
+
+`Game::write_set_since` derives what a candidate changed since its base game. It
+compares the two part by part, skipping parts that still share storage and
+comparing the rest by value. It does not use the mutation ledgers, so it is an
+independent check of them. A changed actor or item writes the regions it was in
+before and is in after. Per-actor table entries, actor and region draw streams,
+and a region's identity namespace are writes to that region. Every other part
+of `Game` is a named world-wide `WorldState` group. Derived caches and host
+outputs are never writes. `Game` is destructured without a rest pattern, so a
+new field must be classified before it compiles. The
+[parallel-regions plan](../plans/parallel-regions.md#phase-3-write-sets-december-14-2026)
+uses write sets to decide which actions conflict.
+
 ### Derived caches
 
 Caches and witnesses that travel with `Game`, its region lifecycle or the World

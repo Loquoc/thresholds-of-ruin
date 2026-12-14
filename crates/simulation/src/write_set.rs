@@ -1,0 +1,325 @@
+//! What a transition wrote, derived from the game it started from.
+//!
+//! A candidate is a copy of its base game, and every large part of the game is
+//! copy-on-write, so the parts a transition left alone still share storage
+//! with the base. [`Game::write_set_since`] compares the two, part by part, and
+//! names what changed:
+//!
+//! - **Regions.** Actors, items, the per-actor tables, actor and region draw
+//!   streams, and identity counters belong to a region. A changed actor or
+//!   item writes the regions it was in before and is in after.
+//! - **World-wide state.** Everything else, such as the tick, the event
+//!   history, the intention queue, geometry and scripts. A change to any of it
+//!   is a write that every region can observe.
+//!
+//! Derived caches and host-facing outputs are not state and are never writes.
+//!
+//! The comparison is by value, so a part that was detached and changed back
+//! is not a write. Because `Game` is destructured without a rest pattern, a new
+//! field does not compile until it is classified here.
+
+use crate::{ActorId, Game, ItemId, ItemLocation};
+use std::collections::{BTreeMap, BTreeSet};
+use tor_world::RegionId;
+
+/// World-wide state, grouped by the owner that would partition or serialize
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WorldState {
+    /// Creature and item content.
+    Content,
+    /// The selected actor, player characters and faction hostility.
+    Combat,
+    /// The world draw stream.
+    Draws,
+    /// The combat event log, observer receipts and event origins.
+    Events,
+    /// Impacts, displacement and fall episodes.
+    Physics,
+    /// Regions, cells, doors and links.
+    Geometry,
+    /// The spatial-scope registry.
+    SpatialScopes,
+    /// The game clock.
+    Tick,
+    /// Identities issued in the setup namespace.
+    SetupIdentities,
+    /// The actors' world-wide perception and visibility revisions.
+    ActorRevisions,
+    /// The queue of declared intentions.
+    Intentions,
+    /// Region streaming: frozen and detached regions.
+    Lifecycle,
+    /// Scenario policy, floor activation and retrieval objectives.
+    Scenario,
+    /// A transaction's pending continuations and boundaries.
+    Continuations,
+    /// Plane rules and stays.
+    Planes,
+    /// Script values, timers, bindings and hooks.
+    Script,
+}
+
+/// The regions and world-wide state a transition changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WriteSet {
+    pub regions: BTreeSet<RegionId>,
+    pub world: BTreeSet<WorldState>,
+}
+
+impl WriteSet {
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty() && self.world.is_empty()
+    }
+
+    /// Whether a transition that read `regions` (and world-wide state, when
+    /// `world`) could have read something this one wrote.
+    pub fn conflicts_with(&self, regions: &BTreeSet<RegionId>, world: bool) -> bool {
+        !self.world.is_empty()
+            || (world && !self.regions.is_empty())
+            || !self.regions.is_disjoint(regions)
+    }
+}
+
+/// Keys whose values differ between two maps, in key order.
+pub(crate) fn changed_keys<K: Ord + Clone, V: PartialEq>(
+    now: &BTreeMap<K, V>,
+    base: &BTreeMap<K, V>,
+) -> Vec<K> {
+    let keys: BTreeSet<&K> = now.keys().chain(base.keys()).collect();
+    keys.into_iter()
+        .filter(|key| now.get(*key) != base.get(*key))
+        .cloned()
+        .collect()
+}
+
+struct Recorder<'a> {
+    now: &'a Game,
+    base: &'a Game,
+    writes: WriteSet,
+}
+
+impl Recorder<'_> {
+    fn world(&mut self, state: WorldState, changed: bool) {
+        if changed {
+            self.writes.world.insert(state);
+        }
+    }
+
+    /// The regions `actor` occupies in either game.
+    fn actor(&mut self, actor: ActorId) {
+        for game in [self.now, self.base] {
+            if let Some(found) = game.actors.get(&actor) {
+                self.writes.regions.insert(found.location.region);
+            }
+        }
+    }
+
+    fn actors(&mut self, actors: impl IntoIterator<Item = ActorId>) {
+        for actor in actors {
+            self.actor(actor);
+        }
+    }
+
+    fn item_location(&mut self, location: ItemLocation) {
+        match location {
+            ItemLocation::Ground(at) => {
+                self.writes.regions.insert(at.region);
+            }
+            ItemLocation::Carried(carrier) => self.actor(carrier),
+        }
+    }
+
+    fn item(&mut self, item: ItemId) {
+        for game in [self.now, self.base] {
+            if let Some(found) = game.items.get(&item) {
+                self.item_location(found.location);
+            }
+        }
+    }
+
+    /// Identity namespaces whose counter moved: a region's own, or setup.
+    fn identities(
+        &mut self,
+        now: &crate::identity::IdentitySpace,
+        base: &crate::identity::IdentitySpace,
+    ) {
+        if now == base {
+            return;
+        }
+        for namespace in changed_keys(now.counters(), base.counters()) {
+            if namespace == 0 {
+                self.writes.world.insert(WorldState::SetupIdentities);
+            } else {
+                self.writes.regions.insert(RegionId(u64::from(namespace)));
+            }
+        }
+    }
+}
+
+impl Game {
+    /// What this game changed since `base`, the game it was copied from. See
+    /// the `write_set` module documentation.
+    pub fn write_set_since(&self, base: &Game) -> WriteSet {
+        let mut record = Recorder {
+            now: self,
+            base,
+            writes: WriteSet::default(),
+        };
+        let Game {
+            content,
+            combat,
+            draws,
+            event_log,
+            event_receipts,
+            event_origins,
+            combat_diagnostics: _,
+            survival_diagnostics: _,
+            physics,
+            navigation,
+            explored_maps,
+            chart_history,
+            map_validation: _,
+            map_scenes: _,
+            spatial_registry,
+            world,
+            seed,
+            tick,
+            actors,
+            items,
+            actor_ids,
+            item_ids,
+            door_ids,
+            hold_ids,
+            intentions,
+            lifecycle,
+            scenario_policy,
+            authored_teleport_levels,
+            floor_activation,
+            unique_retrieval,
+            population_entry_boundary,
+            preparation_region_boundary,
+            preparation_facts: _,
+            preparation_validity: _,
+            trap_region_boundary,
+            light_region_boundary,
+            light_settled_witness,
+            trap_resolution,
+            body_return_finalization,
+            host_region_continuation,
+            replaying_intention_failure,
+            planes,
+            script,
+            hook_mask,
+            hook_port: _,
+            script_report: _,
+        } = self;
+
+        // Region-partitioned state.
+        record.actors(actors.changed_actors(&base.actors));
+        for item in items.changed_items(&base.items) {
+            record.item(item);
+        }
+        record.actors(combat.ai.changed_keys(&base.combat.ai));
+        record.actors(changed_keys(
+            &combat.input_boundaries,
+            &base.combat.input_boundaries,
+        ));
+        if !navigation.shares_storage(&base.navigation) {
+            record.actors(changed_keys(navigation, &base.navigation));
+        }
+        if !explored_maps.shares_storage(&base.explored_maps) {
+            record.actors(changed_keys(explored_maps, &base.explored_maps));
+        }
+        if !chart_history.shares_storage(&base.chart_history) {
+            record.actors(changed_keys(chart_history, &base.chart_history));
+        }
+        for owner in draws.changed_owners(&base.draws) {
+            match owner {
+                crate::draws::DrawOwner::Actor(actor) => record.actor(actor),
+                crate::draws::DrawOwner::Region(region) => {
+                    record.writes.regions.insert(region);
+                }
+                crate::draws::DrawOwner::World => {
+                    record.writes.world.insert(WorldState::Draws);
+                }
+            }
+        }
+        for (now, then) in [
+            (actor_ids, &base.actor_ids),
+            (item_ids, &base.item_ids),
+            (door_ids, &base.door_ids),
+            (hold_ids, &base.hold_ids),
+        ] {
+            record.identities(now, then);
+        }
+
+        // World-wide state.
+        record.world(
+            WorldState::Content,
+            !std::sync::Arc::ptr_eq(content, &base.content) && **content != *base.content,
+        );
+        record.world(
+            WorldState::Combat,
+            combat.run != base.combat.run
+                || combat.selected != base.combat.selected
+                || combat.characters != base.combat.characters
+                || combat.hostility != base.combat.hostility,
+        );
+        record.world(
+            WorldState::Events,
+            *event_log != base.event_log
+                || *event_receipts != base.event_receipts
+                || *event_origins != base.event_origins,
+        );
+        record.world(WorldState::Physics, *physics != base.physics);
+        record.world(
+            WorldState::Geometry,
+            !world.shares_storage(&base.world) && **world != *base.world,
+        );
+        record.world(
+            WorldState::SpatialScopes,
+            !spatial_registry.shares_storage(&base.spatial_registry)
+                && **spatial_registry != *base.spatial_registry,
+        );
+        record.world(WorldState::Tick, *tick != base.tick || *seed != base.seed);
+        record.world(
+            WorldState::ActorRevisions,
+            actors.revisions() != base.actors.revisions(),
+        );
+        record.world(
+            WorldState::Intentions,
+            !intentions.shares_storage(&base.intentions) && **intentions != *base.intentions,
+        );
+        record.world(WorldState::Lifecycle, *lifecycle != base.lifecycle);
+        record.world(
+            WorldState::Scenario,
+            *scenario_policy != base.scenario_policy
+                || *authored_teleport_levels != base.authored_teleport_levels
+                || *floor_activation != base.floor_activation
+                || *unique_retrieval != base.unique_retrieval,
+        );
+        record.world(
+            WorldState::Continuations,
+            *population_entry_boundary != base.population_entry_boundary
+                || *preparation_region_boundary != base.preparation_region_boundary
+                || *trap_region_boundary != base.trap_region_boundary
+                || *light_region_boundary != base.light_region_boundary
+                || *light_settled_witness != base.light_settled_witness
+                || *trap_resolution != base.trap_resolution
+                || *body_return_finalization != base.body_return_finalization
+                || *host_region_continuation != base.host_region_continuation
+                || *replaying_intention_failure != base.replaying_intention_failure,
+        );
+        record.world(WorldState::Planes, *planes != base.planes);
+        record.world(
+            WorldState::Script,
+            *script != base.script || *hook_mask != base.hook_mask,
+        );
+        record.writes
+    }
+}
+
+#[cfg(test)]
+#[path = "write_set_tests.rs"]
+mod tests;

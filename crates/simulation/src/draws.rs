@@ -38,6 +38,22 @@ pub(crate) struct Draws {
 }
 
 impl Draws {
+    /// Owners whose streams moved since `base`.
+    pub(crate) fn changed_owners(&self, base: &Self) -> Vec<DrawOwner> {
+        if self.root != base.root {
+            return self
+                .streams
+                .keys()
+                .chain(base.streams.keys())
+                .copied()
+                .collect();
+        }
+        if self.streams.shares_storage(&base.streams) {
+            return Vec::new();
+        }
+        crate::write_set::changed_keys(&self.streams, &base.streams)
+    }
+
     pub(crate) fn new(root: u64) -> Self {
         Self {
             root,
