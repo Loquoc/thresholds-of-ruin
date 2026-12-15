@@ -450,7 +450,10 @@ large, opaque rigid body meshes on two grids. The far grid uses 0.026 model
 units and the intermediate grid uses 0.011. Both start from the original
 mesh and preserve its bounds and material. Each reduction must remove at
 least two thirds of the vertices and triangles. The intermediate mesh must
-also retain more triangles than the far mesh.
+also retain more triangles than the far mesh. When multiple triangles
+collapse to the same three cells, the worker keeps one face per winding
+and drops unused vertices. This preserves thin surfaces seen from either
+side without drawing identical faces again in the shadow and depth passes.
 
 The live rigs share up to 32 MiB of reduced vertex and index data, including
 at most 16 MiB of intermediate meshes. This excludes temporary generation

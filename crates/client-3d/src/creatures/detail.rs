@@ -103,24 +103,52 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
         bin.count += 1.0;
         remap.push(index as u32);
     }
+    // Keep eligibility independent of compaction. Clustered layers can
+    // land on the same three cells. Rotate only the lookup key, so we
+    // preserve the first face verbatim and keep reversed faces distinct.
+    let mut seen = HashSet::with_capacity(clusters.len() * 2);
     let mut indices = Vec::with_capacity(clusters.len() * 6);
-    let mut corners = source.iter().map(|i| remap[i]);
-    while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
-        if a != b && b != c && c != a {
-            indices.extend([a, b, c]);
-        }
-    }
-    let triangles = indices.len() / 3;
-    if triangles == 0 || triangles * 3 > full_triangles {
-        return None;
-    }
+    let mut compact = vec![u32::MAX; clusters.len()];
     let mut positions = Vec::with_capacity(clusters.len());
     let mut normals = Vec::with_capacity(clusters.len());
     let mut colors = Vec::with_capacity(clusters.len());
-    for bin in clusters {
-        positions.push((bin.position / bin.count).to_array());
-        normals.push(bin.normal.normalize_or(Vec3::Y).to_array());
-        colors.push((bin.color / bin.count).to_array());
+    let mut surviving = 0;
+    let mut corners = source.iter().map(|i| remap[i]);
+    while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
+        if a == b || b == c || c == a {
+            continue;
+        }
+        surviving += 1;
+        if surviving * 3 > full_triangles {
+            return None;
+        }
+        let key = if b < a && b < c {
+            [b, c, a]
+        } else if c < a && c < b {
+            [c, a, b]
+        } else {
+            [a, b, c]
+        };
+        if !seen.insert(key) {
+            continue;
+        }
+        // Emit vertices in draw order, skipping cells used only by
+        // degenerate triangles. All attributes share the same remap.
+        for index in [a, b, c] {
+            let slot = &mut compact[index as usize];
+            if *slot == u32::MAX {
+                *slot = positions.len() as u32;
+                let bin = &clusters[index as usize];
+                positions.push((bin.position / bin.count).to_array());
+                normals.push(bin.normal.normalize_or(Vec3::Y).to_array());
+                colors.push((bin.color / bin.count).to_array());
+            }
+            indices.push(*slot);
+        }
+    }
+    let triangles = indices.len() / 3;
+    if triangles == 0 {
+        return None;
     }
     let indices = crate::props::compact_indices(indices, positions.len());
     let mut mesh = Mesh::new(

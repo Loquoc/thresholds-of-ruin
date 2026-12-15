@@ -2,6 +2,86 @@ use super::*;
 use bevy::ecs::system::SystemState;
 use bevy::mesh::Indices;
 
+#[test]
+fn collapsed_faces_keep_first_winding_and_drop_unused_cells() {
+    let mut mesh = sheet();
+    // Different source vertices occupy the same three cells. The second
+    // triangle rotates the first, while the third exposes its back.
+    mesh.insert_indices(Indices::U32(
+        [0, 325, 330, 326, 331, 1, 0, 330, 325]
+            .into_iter()
+            .chain([10, 11, 10].repeat(4096))
+            .collect(),
+    ));
+    let reduced = simplify(&mesh, CELL).unwrap();
+    assert_eq!(reduced.triangles, 2);
+    assert_eq!(reduced.mesh.count_vertices(), 3);
+    let indices: Vec<_> = reduced.mesh.indices().unwrap().iter().collect();
+    assert_eq!(indices, [0, 1, 2, 0, 2, 1]);
+    assert_eq!(mesh.count_vertices(), 65 * 65);
+}
+
+#[test]
+fn generated_body_grids_keep_every_distinct_oriented_face() {
+    use crate::creatures::{spawn, CreatureModel, Look};
+    use crate::props::{PropLibrary, PropMaterials};
+    let mut world = World::new();
+    let mut materials = Assets::default();
+    let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+    let mut meshes = Assets::default();
+    for model in [CreatureModel::Hobgoblin, CreatureModel::Human] {
+        let root = world.spawn_empty().id();
+        spawn(
+            &mut world.commands(),
+            &mut library,
+            &mut meshes,
+            root,
+            &Look::of(model, 22),
+        );
+        world.flush();
+    }
+    // Compare oriented grid cells, independently of vertex numbering.
+    let faces = |mesh: &Mesh, cell: f32| {
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!()
+        };
+        let cells: Vec<_> = points
+            .iter()
+            .map(|&p| (Vec3::from_array(p) / cell).round().as_ivec3().to_array())
+            .collect();
+        let mut corners = mesh.indices().unwrap().iter().map(|i| cells[i]);
+        let mut unique = HashSet::new();
+        let mut count = 0;
+        while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
+            if a != b && b != c && c != a {
+                count += 1;
+                unique.insert([a, b, c].min([b, c, a]).min([c, a, b]));
+            }
+        }
+        (count, unique)
+    };
+    for cell in [CELL, MID_CELL] {
+        let mut before = 0;
+        let mut after = 0;
+        for (_, mesh) in meshes.iter() {
+            let Some(reduced) = simplify(mesh, cell) else {
+                continue;
+            };
+            let (count, expected) = faces(mesh, cell);
+            let (kept, actual) = faces(&reduced.mesh, cell);
+            assert_eq!(kept, reduced.triangles);
+            assert_eq!(kept, actual.len());
+            assert!(expected == actual, "changed the oriented surface at {cell}");
+            before += count;
+            after += kept;
+        }
+        eprintln!("body grid {cell}: {before} -> {after}");
+        assert!(after > 0 && after <= before);
+    }
+}
+
 fn sheet() -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
