@@ -837,12 +837,10 @@ fn next_live(world: &mut World, loading: &ModelLoading) -> Option<(Job, Look)> {
         })
 }
 
-/// Keep one async thread available for hair on parallel desktop profiles.
+/// Keep one async thread available for hair, independent of the frame scheduler.
 /// Tablets and small pools retain a single generator and its cache.
 fn worker_limit(profile: Option<&crate::render_profile::RenderProfile>, threads: usize) -> usize {
-    if threads >= 3
-        && profile.is_some_and(|p| p.scheduling == crate::render_profile::Scheduling::Parallel)
-    {
+    if threads >= 3 && profile.is_some_and(|p| p.parallel_models) {
         2
     } else {
         1

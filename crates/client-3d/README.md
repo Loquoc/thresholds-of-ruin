@@ -271,6 +271,9 @@ and stops it on exit. Other options:
   then times every frame for SECS with presentation unsynchronized, prints one
   `3d_frame_stats` JSON line and exits. Use `--frame-stats-vsync SECS` instead
   to keep the normal game window's synchronized presentation setting.
+  `models_ready_ms` measures elapsed time from the first game view to the
+  start of the final uninterrupted period with no pending or failed models.
+  It excludes the settling wait. A scene ready on its first update reports zero.
   `present_mode` records the requested Bevy window mode. `over_60hz` and
   `over_30hz` count timed frame intervals longer than 1/60 and 1/30 second.
   Each interval counts once per exceeded budget regardless of its length.
@@ -406,6 +409,7 @@ An unknown name, setting or value stops the client with an error.
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
+| `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
@@ -518,13 +522,13 @@ in place. Other changes use Bevy's normal mesh allocation path. The
 frame rate, mean and slowest frame, time spent in the game's own update, the
 current scale and how much is on screen.
 
-Two settings were measured on a desktop GPU and deliberately left out of `full`:
-
-- `noise=baked` shortened the typical frame by about a quarter in an ordinary
-  room, but it changes the rock: wall strata are smoother and floor cracks run
-  straighter. It stays opt-in until the baked pattern matches.
-- `scheduling=serial` made no measurable difference with one creature or with
-  a hundred. On the Android tablet it roughly doubled the frame rate.
+The Windows desktop and tablet defaults run the game systems in sequence
+on the game thread and render systems in sequence on the render thread.
+The two threads still overlap. Other desktops use parallel scheduling.
+To compare frame scheduling with the same loading policy, compare
+`full,scheduling=parallel` and `full,scheduling=serial` on copies of the
+same save. To isolate model loading, keep scheduling fixed and change
+`parallel_models`.
 
 Offline review modes and scripted captures always draw with `full` on desktop,
 so reference images do not depend on the environment.
@@ -1021,8 +1025,8 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   the stand-in, preserving the actor's current animation and position. Obsolete
   results are discarded after disappearance or appearance replacement. The
   player loads first, then on-screen creatures, nearest first in each group.
-  At most one completed rig is installed per update. Parallel profiles with
-  three or more asynchronous compute threads can prepare two live models at
+  At most one completed rig is installed per update. With `parallel_models=on`,
+  pools with three or more asynchronous compute threads can prepare two live models at
   once. The second worker drops its cache when the queue drains. The tablet
   profile and smaller pools retain one worker. Each worker keeps its own
   mesh IDs and detail cache together through installation. Within the existing

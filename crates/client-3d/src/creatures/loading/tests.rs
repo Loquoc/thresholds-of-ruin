@@ -894,6 +894,28 @@ fn a_model_finishing_after_death_keeps_death_state_and_registers_no_live_hand() 
 }
 
 #[test]
+fn model_concurrency_is_independent_of_frame_scheduling() {
+    use crate::render_profile::RenderProfile;
+    for scheduling in ["serial", "parallel"] {
+        for (name, limit) in [
+            ("low", 1),
+            ("full", 2),
+            ("full,parallel_models=off", 1),
+            ("low,parallel_models=on", 2),
+        ] {
+            let profile =
+                RenderProfile::parse(false, &format!("{name},scheduling={scheduling}")).unwrap();
+            assert_eq!(
+                worker_limit(Some(&profile), 8),
+                limit,
+                "{name} {scheduling}"
+            );
+            assert_eq!(worker_limit(Some(&profile), 2), 1);
+        }
+    }
+}
+
+#[test]
 fn desktop_workers_install_one_rig_per_update_and_release_the_extra_cache() {
     use crate::render_profile::RenderProfile;
     assert_eq!(worker_limit(Some(&RenderProfile::low()), 8), 1);

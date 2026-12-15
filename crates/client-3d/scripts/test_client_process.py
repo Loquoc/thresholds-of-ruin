@@ -2071,6 +2071,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertTrue(re.search(r"3d_model_materials count=[1-9]", log))
         self.assertEqual(re.findall(r"3d_late_materials count=(\d+)", log), [],
                          "new procedural surfaces must be upgraded before darkness is applied")
+        self.assertGreater(report["models_ready_ms"], 0)
         self.assertEqual(report["creatures"], 25, "the character and the crowd's 24 creatures")
         self.assertEqual(report["posed_rigs"], 25)
         self.assertEqual(report["frustum_creatures"], {

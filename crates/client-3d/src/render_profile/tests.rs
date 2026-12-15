@@ -17,7 +17,12 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
             antialiasing: true,
             shadows: true,
             cascades: 3,
-            scheduling: Scheduling::Parallel,
+            scheduling: if cfg!(target_os = "windows") {
+                Scheduling::Serial
+            } else {
+                Scheduling::Parallel
+            },
+            parallel_models: true,
             cloaks: CloakPolicy::Auto,
             pin_threads: false,
         }
@@ -78,7 +83,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             false,
             "low, scale=0.67, adaptive=off, noise=hashed, lighting=full, occlusion=on, \
              bloom=1, antialiasing=false, shadows=true, cascades=2, \
-             scheduling=parallel, cloaks=3, pin=0, lod=off, pace_hips=off"
+             scheduling=parallel, parallel_models=on, cloaks=3, pin=0, lod=off, pace_hips=off"
         ),
         Ok(RenderProfile {
             lod: false,
@@ -93,6 +98,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             shadows: true,
             cascades: 2,
             scheduling: Scheduling::Parallel,
+            parallel_models: true,
             cloaks: CloakPolicy::Interval(3),
             pin_threads: false,
         })
@@ -120,6 +126,7 @@ fn unknown_or_malformed_choices_are_rejected() {
         "cascades=4",
         "cascades=two",
         "scheduling=fast",
+        "parallel_models=fast",
         "cloaks=-1",
         "lod=small",
     ] {
