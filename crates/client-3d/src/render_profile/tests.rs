@@ -213,6 +213,8 @@ fn live_key_cascades_preserve_shadow_reach_and_torch_policy() {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<CaveMaterial>>();
+        world.init_resource::<crate::Diagnostics>();
+        world.init_resource::<Assets<Image>>();
         world.run_system_once(crate::setup).unwrap();
         let mut suns = world.query::<(&DirectionalLight, &CascadeShadowConfig)>();
         let mut keys = suns.iter(&world).filter(|(sun, _)| sun.shadow_maps_enabled);

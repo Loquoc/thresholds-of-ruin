@@ -171,6 +171,8 @@ fn live_terrain_allocates_only_the_warmup_surface_before_disclosure() {
         .init_resource::<Assets<StandardMaterial>>()
         .init_resource::<Assets<CaveMaterial>>()
         .init_resource::<CameraRig>()
+        .init_resource::<crate::Diagnostics>()
+        .init_resource::<Assets<Image>>()
         .add_systems(Startup, crate::setup)
         .add_systems(Update, update_cave_params);
     app.update();
