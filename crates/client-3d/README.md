@@ -60,6 +60,9 @@ sculpting is substantially more expensive in an unoptimized development build.
 For scripted compositions, deterministic captures and one-window looping playback,
 see [scripted model review](review-scripts/README.md).
 
+See the [animation audit](animation-audit.md) for measured joint changes,
+transition issues, rendered examples and the next validation steps.
+
 Offline review modes run without a server. Create the destination directory
 before using `--capture DIR`; the screenshot writer expects it to exist.
 
