@@ -12,7 +12,7 @@ hardware or software graphics adapter. Normal windowed play is unchanged.
 In live play the camera lowers walls that stand between it and the character's
 visible floor, creatures, or items. Doorways and stairs keep their usual models.
 A narrow edge of a disclosed ceiling can show attached formations where it
-meets a wall. Rotate the camera with Q or E to inspect the room from another side.
+meets a wall. Rotate the camera with F2 or F3 to inspect the room from another side.
 
 Windows defaults to Direct3D 12 for live play and both offline showcases.
 All three modes use single-sample rendering and Bevy's built-in FXAA.
@@ -638,7 +638,8 @@ These focused commands are not substitutes for the independent maintenance gate 
 
 Arrows, numpad or vi keys (`hjklyubn`) move relative to the camera. Combine
 two arrows for a diagonal or hold to repeat. F2/F3 turn the camera in
-45-degree steps. The mouse wheel zooms. Space waits, and PageUp/PageDown
+45-degree steps. Drag horizontally with the middle mouse button or two
+fingers to turn. The mouse wheel and two-finger pinch control zoom. Space waits, and PageUp/PageDown
 or `<`/`>` climb and descend. F7 requests a return to your home plane when
 available. Tab toggles the overlay map. M opens the map and journal,
 I opens the pack, and A opens the usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or

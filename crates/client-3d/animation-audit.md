@@ -294,9 +294,11 @@ offset in the 4,833-sequence sweep. Only these two species changed.
   stay hidden until launch. Dark and extinguished lamps also leave the
   visible set and recover their previous visibility on relighting.
 - [Camera update order](src/lib.rs) samples the camera before actor following.
-  Check labels after camera propagation. Middle-drag and [pinch](src/render_profile/pointer.rs)
-  can discard small per-frame deltas. Accumulate motion and compare identical
-  drags at several frame rates. Check door easing, glints, torch flicker,
+  Check labels after camera propagation. Middle-drag and [two-finger
+  orbit](src/render_profile/pointer.rs) now retain partial compass steps.
+  Pinch measures from the starting distance until it clears the initial
+  jitter threshold. Identical gestures sampled over 1, 4, 30, 60 and 120
+  updates reach the same heading and zoom. Check door easing, glints, torch flicker,
   hover pulses, log fades, portrait turns and corpse fades during pause and
   speed changes. Ambient time and gameplay time can differ intentionally.
 

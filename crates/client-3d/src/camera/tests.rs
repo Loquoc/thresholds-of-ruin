@@ -2,6 +2,47 @@ use super::*;
 use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
+fn middle_drag_keeps_motion_across_frames_and_resets_between_drags() {
+    for frames in [1, 4, 30, 60, 120] {
+        let (net, _commands) = crate::net::test_channel();
+        let mut app = App::new();
+        app.insert_resource(net)
+            .init_resource::<Game>()
+            .init_resource::<CameraRig>()
+            .init_resource::<crate::interact::Panel>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time>()
+            .add_message::<MouseMotion>()
+            .add_message::<MouseWheel>()
+            .add_systems(Update, input);
+        let mut drag = |held: bool, dx| {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            if held {
+                mouse.press(MouseButton::Middle);
+            } else {
+                mouse.release(MouseButton::Middle);
+            }
+            app.world_mut().write_message(MouseMotion {
+                delta: Vec2::new(dx, 0.),
+            });
+            app.update();
+            app.world().resource::<CameraRig>().facing
+        };
+        for _ in 0..frames {
+            drag(true, 60. / frames as f32);
+        }
+        assert_eq!(drag(true, 0.), 4, "{frames} frames");
+        assert_eq!(drag(true, 11.), 5);
+        assert_eq!(drag(true, -30.), 3);
+        assert_eq!(drag(false, -50.), 3);
+        assert_eq!(drag(true, -13.), 3);
+        assert_eq!(drag(true, -2.), 2);
+    }
+}
+
+#[test]
 fn delayed_hurt_flash_follows_presentation_time_across_a_hitch() {
     use crate::playback::Pace;
     let mut app = App::new();

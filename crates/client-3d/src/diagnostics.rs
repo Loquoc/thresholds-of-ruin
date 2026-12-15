@@ -76,6 +76,7 @@ pub(super) struct RenderEvidence<'w, 's> {
             &'static InheritedVisibility,
         ),
     >,
+    rig: Option<Res<'w, crate::CameraRig>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     inventory_controls: Query<
         'w,
@@ -156,6 +157,7 @@ pub(super) fn capture(
         hud_menu,
         status_frames,
         hud_buttons,
+        rig,
         mouse,
         inventory_controls,
         panel_buttons,
@@ -297,6 +299,7 @@ pub(super) fn capture(
         "gpu_readback": true, "png": path, "keys": pressed, "actors": actors,
         "captures_in_flight": diagnostics.pending_shots,
         "mouse": pressed_mouse,
+        "camera_facing": rig.as_ref().map(|r| r.facing),
         "status": game.as_ref().map(|game| &game.status),
         "shown_snapshot": view.map(|view| &view.shown.snapshot),
         "world_feet": game.as_ref().map(|game| game.feet_world.to_array()),

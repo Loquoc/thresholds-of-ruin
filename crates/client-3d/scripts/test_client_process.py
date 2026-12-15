@@ -4041,6 +4041,47 @@ class Native3DProcesses(ProcessTestCase):
 
         return mouse
 
+    def test_middle_drag_accumulates_small_native_movements(self):
+        self.server(scenario=ROOT / "scenarios/two-room")
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "orbit", "--capture-every", "0.2",
+        ], executable=executable)
+        self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
+        mouse = self.native_mouse(window)
+        mouse((0.5, 0.4))
+        self.captured(window)
+        if os.name == "nt":
+            import ctypes
+            send = ctypes.WinDLL("user32", use_last_error=True).mouse_event
+
+            def middle(down):
+                send(0x0020 if down else 0x0040, 0, 0, 0, 0)
+
+            def move():
+                send(0x0001, 5, 0, 0, 0)
+        else:
+            def middle(down):
+                subprocess.run(["xdotool", "mousedown" if down else "mouseup", "2"], check=True, timeout=10)
+
+            def move():
+                subprocess.run(["xdotool", "mousemove_relative", "5", "0"], check=True, timeout=10)
+
+        try:
+            middle(True)
+            start = self.captured(window, lambda f: "Middle" in f["mouse"])
+            # Each motion is smaller than one compass step. Wait for a
+            # separate presented frame so they cannot arrive as one batch.
+            for _ in range(4):
+                move()
+                self.captured(window)
+        finally:
+            middle(False)
+        end = self.captured(window, lambda f: "Middle" not in f["mouse"])
+        self.assertEqual(end["camera_facing"], start["camera_facing"] + 1)
+        self.assertEqual(end["revision"], start["revision"])
+        self.escape_window(window, self.native_keys(window))
+
     def test_mouse_picks_the_presented_item_and_inventory_keys_do_not_exit_early(self):
         self.server(scenario=self.fallback_package())
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
