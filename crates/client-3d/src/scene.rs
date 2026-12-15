@@ -341,7 +341,6 @@ pub(super) fn receive(
         let actors_ms = actors_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         let items_started = profile_started.map(|_| Instant::now());
         build_items(&mut commands, &mut game, &mut library, &mut meshes, &view);
-        update_held(&mut commands, &mut game, &mut library, &mut meshes, &view);
         if let (Some(started), Some(cells), Some(actors), Some(items)) =
             (profile_started, cells_ms, actors_ms, items_started)
         {
@@ -1081,12 +1080,18 @@ fn build_actors(
     >,
     died: &HashSet<ActorTarget>,
 ) {
-    let present: HashSet<ActorTarget> = view.actors.iter().map(|a| a.id).collect();
+    // Aggregate illumination once per disclosed body cell, including aliases.
+    // Removing the entry below also selects the first appearance for each rig.
+    let mut present = HashMap::with_capacity(view.actors.len());
+    for actor in &view.actors {
+        let lit = present.entry(actor.id).or_insert(true);
+        *lit = *lit && lighting::is_lit(view, actor.position);
+    }
     let mut fallen = Vec::new();
     let mut parked = Vec::new();
     let view_serial = game.view_serial;
     game.actors.retain(|id, entity| {
-        let keep = present.contains(id);
+        let keep = present.contains_key(id);
         if !keep {
             let hand = game.hands.remove(entity);
             if died.contains(id) {
@@ -1184,13 +1189,24 @@ fn build_actors(
         at
     };
     let snap = game.discontinuous_snap;
-    let mut represented = HashSet::new();
+    let own = own_prop(view);
+    let mut wanted = HashMap::new();
+    let mut record_prop = |actor: &tor_client_3d_model::Actor, hand: Entity| {
+        let desired = if actor.is_self {
+            own
+        } else {
+            worn_prop(&actor.wearing)
+        };
+        if let Some(prop) = desired {
+            wanted.insert(hand, prop);
+        }
+    };
     for actor in &view.actors {
         // This renderer keeps one representative rig per target. Use the
         // same primary for both newly spawned and already cached entities.
-        if !represented.insert(actor.id) {
+        let Some(fully_lit) = present.remove(&actor.id) else {
             continue;
-        }
+        };
         let cell = ivec(anchor(actor)) + game.offset;
         let goal = if let Some((_, CellLook::StairsUp(surface), _)) = game.cells.get(&cell) {
             stand(cell) + Vec3::Y * library.ascent_height(*surface)
@@ -1199,12 +1215,7 @@ fn build_actors(
         };
         // A tall body is fully illuminated only when all its disclosed cells
         // are lit. This avoids lighting dark portions from another body cell.
-        let lit = if view
-            .actors
-            .iter()
-            .filter(|other| other.id == actor.id)
-            .all(|other| lighting::is_lit(view, other.position))
-        {
+        let lit = if fully_lit {
             lighting::Appearance::Lit
         } else {
             lighting::Appearance::Unlit
@@ -1250,6 +1261,9 @@ fn build_actors(
                             anim.snap(goal);
                             rig.reset_presentation();
                         }
+                    }
+                    if let Some(&hand) = game.hands.get(&entity) {
+                        record_prop(actor, hand);
                     }
                     body.wearing = actor.wearing;
                     body.goal = goal;
@@ -1355,6 +1369,7 @@ fn build_actors(
         );
         if let Some(hand) = rig.joint(J::HandR) {
             game.hands.insert(entity, hand);
+            record_prop(actor, hand);
         }
         commands.entity(entity).insert((
             rig,
@@ -1362,6 +1377,7 @@ fn build_actors(
         ));
         game.actors.insert(actor.id, entity);
     }
+    update_held(commands, game, library, meshes, wanted);
     game.discontinuous_snap = false;
 }
 
@@ -2156,19 +2172,60 @@ fn prune_corpses(
     });
 }
 
-/// Show each figure's main-hand weapon in its hand: the player's from its own
-/// inventory, everyone else's from their disclosed worn equipment. A figure
-/// with nothing disclosed holds nothing, rather than a guessed weapon.
-/// A newly ready hand must receive the latest disclosed weapon even without a
-/// subsequent network view. The same reconciliation also removes stale grips.
-pub(super) fn refresh_held(
+/// The player's equipment comes from inventory. Other actors only disclose
+/// worn appearance, which the scene keeps current even while a rig loads.
+fn own_prop(view: &View) -> Option<(ItemModel, ItemSurface)> {
+    view.inventory
+        .iter()
+        .find(|c| c.equipped.is_some() && matches!(c.class, ItemClass::Weapon | ItemClass::Wand))
+        .map(|c| (c.model, c.surface))
+}
+
+fn worn_prop(wearing: &tor_client_3d_model::Wearing) -> Option<(ItemModel, ItemSurface)> {
+    wearing.weapons[0].map(|kind| (kind, wearing.weapon_surfaces[0]))
+}
+
+/// A worker may finish between views. Only the replaced hand needs attention.
+/// Its old descendants have already been removed with the stand-in.
+pub(super) fn install_hand(
+    In((entity, hand)): In<(Entity, Entity)>,
     mut commands: Commands,
     mut game: ResMut<Game>,
     mut library: ResMut<PropLibrary>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bodies: Query<&ActorBody>,
+    picks: Query<&crate::picking::Pick>,
 ) {
-    if let Some(view) = game.view.clone() {
-        update_held(&mut commands, &mut game, &mut library, &mut meshes, &view);
+    let live = match picks.get(entity).map(|pick| &pick.0) {
+        Ok(tor_client_3d_model::Focus::Actor(id)) => game.actors.get(id) == Some(&entity),
+        // Standalone rigs can be registered without a scene body or pick.
+        Err(_) if !bodies.contains(entity) => game.actors.values().any(|&e| e == entity),
+        _ => false,
+    };
+    if !live {
+        return;
+    }
+    if let Some(old) = game.hands.insert(entity, hand) {
+        game.held.remove(&old);
+    }
+    let Ok(body) = bodies.get(entity) else {
+        return;
+    };
+    let desired = if body.own {
+        game.view.as_ref().and_then(own_prop)
+    } else {
+        worn_prop(&body.wearing)
+    };
+    if let Some((kind, surface)) = desired {
+        let prop = spawn_held_item(
+            &mut commands,
+            &mut library,
+            &mut meshes,
+            hand,
+            kind,
+            surface,
+        );
+        game.held.insert(hand, ((kind, surface), prop));
     }
 }
 
@@ -2177,30 +2234,8 @@ fn update_held(
     game: &mut Game,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
-    view: &View,
+    wanted: HashMap<Entity, (ItemModel, ItemSurface)>,
 ) {
-    let own = view
-        .inventory
-        .iter()
-        .find(|c| c.equipped.is_some() && matches!(c.class, ItemClass::Weapon | ItemClass::Wand))
-        .map(|c| (c.model, c.surface));
-    let mut wanted = HashMap::new();
-    for actor in &view.actors {
-        let weapon = if actor.is_self {
-            own
-        } else {
-            actor.wearing.weapons[0].map(|kind| (kind, actor.wearing.weapon_surfaces[0]))
-        };
-        let hand = game
-            .actors
-            .get(&actor.id)
-            .and_then(|body| game.hands.get(body))
-            .copied();
-        if let (Some(kind), Some(hand)) = (weapon, hand) {
-            // The first view of a figure is its primary; aliases do not override it.
-            wanted.entry(hand).or_insert(kind);
-        }
-    }
     game.held.retain(|hand, (kind, model)| {
         let keep = wanted.get(hand) == Some(kind);
         if !keep {
@@ -2209,11 +2244,10 @@ fn update_held(
         keep
     });
     for (hand, kind) in wanted {
-        if game.held.contains_key(&hand) {
-            continue;
-        }
-        let held = spawn_held_item(commands, library, meshes, hand, kind.0, kind.1);
-        game.held.insert(hand, (kind, held));
+        game.held.entry(hand).or_insert_with(|| {
+            let held = spawn_held_item(commands, library, meshes, hand, kind.0, kind.1);
+            (kind, held)
+        });
     }
 }
 

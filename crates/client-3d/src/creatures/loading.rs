@@ -694,19 +694,12 @@ impl Worker {
                                 .entity_mut(entity)
                                 .remove::<(PendingModel, LoadFailed, Snuffed)>()
                                 .insert(rig);
-                            if let Some(hand) = hand.filter(|_| {
+                            if let Some(hand) = hand {
                                 world
-                                    .resource::<crate::Game>()
-                                    .actors
-                                    .values()
-                                    .any(|&e| e == entity)
-                            }) {
-                                world
-                                    .resource_mut::<crate::Game>()
-                                    .hands
-                                    .insert(entity, hand);
-                                world
-                                    .run_system_cached(crate::scene::refresh_held)
+                                    .run_system_cached_with(
+                                        crate::scene::install_hand,
+                                        (entity, hand),
+                                    )
                                     .expect("ready-hand reconciliation");
                             }
                         }
