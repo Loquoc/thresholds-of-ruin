@@ -67,9 +67,12 @@ impl Service {
             }
             return Ok(transfer.clone());
         }
-        let projection = self
-            .engine
-            .explored_map_at(&observed.boundary, actor, query.window)?;
+        let projection = self.engine.explored_map_at(
+            &observed.boundary,
+            actor,
+            query.window,
+            client.role != AccessRole::Spectator,
+        )?;
         if projection.cells.len() > MAX_MAP_TRANSFER_CELLS {
             return Err(resource());
         }

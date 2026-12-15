@@ -651,6 +651,8 @@ fn ordinary_full_six_plane_viewport_fits_and_oversize_appearance_is_limited_befo
     let mut huge = appearance("stone");
     huge.ground_items = (0..4096)
         .map(|_| MapItemAppearance {
+            knowledge: Default::default(),
+            last_known_charges: None,
             presentation: None,
             class: ItemClass::Potion,
             description: "x".repeat(80),
@@ -799,6 +801,8 @@ fn observers_keep_independent_last_seen_values_and_observed_emptiness_clears_ite
         asset: Some("old door".into()),
     });
     old.ground_items.push(MapItemAppearance {
+        knowledge: Default::default(),
+        last_known_charges: None,
         presentation: None,
         class: ItemClass::Potion,
         description: "unknown bottle".into(),
@@ -850,6 +854,8 @@ fn legitimate_oversized_appearance_is_acquired_and_persisted_but_not_materialize
     large.asset = Some("a".repeat(8192));
     large.ground_items = (0..4097)
         .map(|_| MapItemAppearance {
+            knowledge: Default::default(),
+            last_known_charges: None,
             presentation: None,
             class: ItemClass::Potion,
             description: String::new(),
@@ -951,6 +957,8 @@ fn blocked_state_discovery_is_translation_invariant() {
 #[test]
 fn saved_item_labels_obey_the_ordinary_source_bounds() {
     let mut item = MapItemAppearance {
+        knowledge: Default::default(),
+        last_known_charges: None,
         presentation: None,
         class: ItemClass::Potion,
         description: String::new(),

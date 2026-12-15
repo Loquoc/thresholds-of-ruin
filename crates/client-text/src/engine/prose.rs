@@ -172,6 +172,46 @@ pub fn counted_definite(count: u64, singular: &str) -> String {
     }
 }
 
+/// The disclosed item label before a separate charge annotation. In authored
+/// names such as "wand of light", the "of ..." complement describes the item
+/// and is not the noun being counted. Do not apply this to actor or place prose.
+pub(crate) struct ItemNoun<'a>(pub(crate) &'a str);
+
+impl ItemNoun<'_> {
+    fn plural(&self) -> String {
+        match self.0.split_once(" of ") {
+            Some((head, complement)) if !head.is_empty() && !complement.is_empty() => {
+                format!("{} of {complement}", plural(head))
+            }
+            _ => plural(self.0),
+        }
+    }
+
+    pub(crate) fn counted(&self, count: u64) -> String {
+        if count == 1 {
+            indefinite(self.0)
+        } else {
+            format!("{} {}", number(count), self.plural())
+        }
+    }
+
+    pub(crate) fn counted_definite(&self, count: u64) -> String {
+        if count == 1 {
+            definite(self.0)
+        } else {
+            format!("the {} {}", number(count), self.plural())
+        }
+    }
+
+    pub(crate) fn more(&self, count: u64) -> String {
+        if count == 1 {
+            format!("another {}", self.0)
+        } else {
+            format!("{} more {}", number(count), self.plural())
+        }
+    }
+}
+
 /// Passage text from sentences: one paragraph, single-spaced.
 pub fn paragraph(sentences: &[String]) -> String {
     sentences
@@ -185,6 +225,22 @@ pub fn paragraph(sentences: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_noun_counts_only_the_head_without_changing_other_prose() {
+        let staff = ItemNoun("uncursed +0 staff of light");
+        assert_eq!(staff.counted(1), "an uncursed +0 staff of light");
+        assert_eq!(
+            staff.counted_definite(2),
+            "the two uncursed +0 staves of light"
+        );
+        assert_eq!(staff.more(1), "another uncursed +0 staff of light");
+        assert_eq!(
+            ItemNoun("ring of protection").counted(3),
+            "three rings of protection"
+        );
+        assert_eq!(ItemNoun("copper token").more(2), "two more copper tokens");
+    }
 
     #[test]
     fn articles_follow_pronunciation() {

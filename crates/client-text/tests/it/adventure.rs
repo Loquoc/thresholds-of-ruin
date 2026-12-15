@@ -2791,3 +2791,54 @@ fn floor_charge_labels_group_only_equal_known_counts_after_inflection() {
         "{prose}"
     );
 }
+
+#[test]
+fn item_of_complements_keep_their_head_in_counted_room_prose() {
+    let mut s = state();
+    let initial = s.observation.ground_items[0].clone();
+    let wand = |id, x| {
+        let mut row = initial.clone();
+        row.position.x = x;
+        row.reachable = x == 0;
+        row.item.id = super::item_target(id);
+        row.item.name = "wand of light".into();
+        row.item.class = ItemClass::Wand;
+        row.item.identity = "item.wand.wand-light".parse().unwrap();
+        row
+    };
+    let mut decorated = initial.clone();
+    decorated.item.id = super::item_target(6);
+    decorated.item.knowledge.buc = BucStatus::Uncursed;
+    decorated.item.quantity = 2;
+    s.observation.ground_items = vec![
+        wand(1, 0),
+        wand(2, 0),
+        wand(3, 0),
+        wand(1, 1), // Another view of the same item, not another physical item.
+        wand(4, 6),
+        wand(5, 6),
+        decorated,
+    ];
+    s.observation.remembered_charge_facts = [1, 2, 4, 5]
+        .map(|id| RememberedChargeFact {
+            item: super::item_target(id),
+            charges: 0,
+        })
+        .to_vec();
+    s.validate().unwrap();
+    let actual = describe(&s);
+    assert!(
+        actual.contains("Two wands of light [last known charges: 0], a wand of light"),
+        "{actual}"
+    );
+    assert!(
+        actual.contains("two more wands of light [last known charges: 0]"),
+        "{actual}"
+    );
+    assert!(actual.contains("two uncursed copper tokens"), "{actual}");
+    assert_eq!(
+        actual.matches("[last known charges: 0]").count(),
+        2,
+        "{actual}"
+    );
+}

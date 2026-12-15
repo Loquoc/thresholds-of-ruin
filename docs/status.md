@@ -22,10 +22,18 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **95**, save format **103**, scenario format **38**,
+**Current formats:** protocol **96**, save format **104**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 103 preserves
-server-assigned birth and polymorph appearances; protocol 95 also carries the
+Unsupported identities are rejected rather than migrated. Save format 104
+retains perceptible follow-up strike reasons, sanitized manual transfer
+refusals, and item facts from a character’s last view of remembered floor items.
+Protocol 96 carries the strike reason in authorized outcomes and the remembered
+item qualifiers in authorized map pages. Update clients with the server and
+finish format-103 games with the
+[format-103 build](https://github.com/Loquoc/thresholds-of-ruin/blob/428aff8c09fc9902cd4e594ebe766d9b48cd1dae/README.md#play-from-source).
+
+Save format 103 preserves
+server-assigned birth and polymorph appearances. Its companion protocol carries the
 disclosed appearance for visible figures and identified remains. Update clients
 with the server. Finish existing format-102 games with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/17f1f6763755a7b3756cb0f050e313e0f7705ff6/README.md#play-from-source).

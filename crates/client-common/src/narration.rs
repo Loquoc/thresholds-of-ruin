@@ -840,9 +840,15 @@ fn combat_event_with_names(
             format!("You are affected by {}.", condition.name)
         }
         CombatEventView::Interrupted { .. } => "Your attack was interrupted.".into(),
-        CombatEventView::StrikeUnavailable { caster, strike } => {
-            tor_protocol::describe_unavailable_strike(&subject(Some(*caster)), *strike)
-        }
+        CombatEventView::StrikeUnavailable {
+            caster,
+            strike,
+            reason,
+        } => tor_protocol::describe_unavailable_strike(
+            &subject(Some(*caster)),
+            *strike,
+            if *caster == observer { *reason } else { None },
+        ),
         CombatEventView::Died { actor, cause } => match (*actor == observer, cause) {
             (true, DeathCause::Starvation) => "You starved to death.".into(),
             (true, DeathCause::Injury) => "You died.".into(),

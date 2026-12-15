@@ -1288,6 +1288,8 @@ mod borrowed_map_tests {
     }
     fn pile(class: ItemClass) -> MapItemAppearance {
         MapItemAppearance {
+            knowledge: Default::default(),
+            last_known_charges: None,
             presentation: None,
             class,
             name: "remembered object".into(),

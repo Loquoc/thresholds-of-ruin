@@ -1528,7 +1528,7 @@ fn take(r: &Referent, quantity: Option<u64>) -> Interpretation {
                 return say(format!(
                     "There {} only {}.",
                     if r.quantity == 1 { "is" } else { "are" },
-                    prose::counted(r.quantity, &r.name)
+                    prose::ItemNoun(&r.name).counted(r.quantity)
                 ));
             }
             goal(Goal::Take { item, quantity })
@@ -1561,7 +1561,7 @@ fn drop(r: &Referent, quantity: Option<u64>, scene: &Scene) -> Interpretation {
             if quantity.is_some_and(|q| q > r.quantity) {
                 return say(format!(
                     "You only have {}.",
-                    prose::counted(r.quantity, &r.name)
+                    prose::ItemNoun(&r.name).counted(r.quantity)
                 ));
             }
             goal(Goal::Drop { item, quantity })
@@ -1942,8 +1942,10 @@ pub fn inventory(scene: &Scene) -> String {
         .iter()
         .map(|group| {
             // Inflect the item name before appending a charge suffix.
-            let mut label =
-                label_with_charges(prose::counted(group.count, &group.name), group.charges);
+            let mut label = label_with_charges(
+                prose::ItemNoun(&group.name).counted(group.count),
+                group.charges,
+            );
             if let Some(equipment) = group.equipment {
                 label.push_str(&format!(" ({equipment})"));
             }

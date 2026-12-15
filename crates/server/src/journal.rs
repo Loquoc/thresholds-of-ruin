@@ -528,13 +528,32 @@ pub enum FailureCause {
 #[serde(rename_all = "snake_case")]
 pub enum RecordedRefusal {
     PickupStackCapacity,
+    TransferQuantityUnavailable,
+    TransferItemUnavailable,
 }
 
 impl RecordedRefusal {
+    // Use the same sanitized facts for a direct/live refusal and for History.
+    // Never keep an item target, another actor's action, or the internal error.
+    pub(crate) fn for_transfer_error(error: tor_simulation::GameError) -> Option<Self> {
+        match error {
+            tor_simulation::GameError::StackQuantityOverflow => Some(Self::PickupStackCapacity),
+            tor_simulation::GameError::InvalidQuantity => Some(Self::TransferQuantityUnavailable),
+            tor_simulation::GameError::ItemUnavailable => Some(Self::TransferItemUnavailable),
+            _ => None,
+        }
+    }
+
     pub(crate) fn player_message(self) -> &'static str {
         match self {
             Self::PickupStackCapacity => {
                 "The destination stack cannot hold the selected amount. Try a smaller amount."
+            }
+            Self::TransferQuantityUnavailable => {
+                "A selected quantity is unavailable. Check the amounts and try again."
+            }
+            Self::TransferItemUnavailable => {
+                "A selected item is unavailable. Refresh the selection and try again."
             }
         }
     }
@@ -543,6 +562,9 @@ impl RecordedRefusal {
         match self {
             Self::PickupStackCapacity => {
                 matches!(work, AdmittedWork::Human(Action::TransferBatch(batch)) if batch.taking())
+            }
+            Self::TransferQuantityUnavailable | Self::TransferItemUnavailable => {
+                matches!(work, AdmittedWork::Human(Action::TransferBatch(_)))
             }
         }
     }

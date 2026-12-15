@@ -62,6 +62,10 @@ pub struct MapItemAppearance {
     pub name: String,
     pub appearance: String,
     pub identified: bool,
+    #[serde(default, skip_serializing_if = "knowledge_is_empty")]
+    pub knowledge: crate::ItemKnowledge,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_charges: Option<u16>,
     pub quantity: u64,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub asset: Option<String>,
@@ -141,6 +145,10 @@ impl<'de> Deserialize<'de> for MapDoorAppearance {
     }
 }
 
+fn knowledge_is_empty(knowledge: &crate::ItemKnowledge) -> bool {
+    *knowledge == crate::ItemKnowledge::default()
+}
+
 impl<'de> Deserialize<'de> for MapItemAppearance {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -156,12 +164,19 @@ impl<'de> Deserialize<'de> for MapItemAppearance {
             #[serde(deserialize_with = "read_item_label")]
             appearance: String,
             identified: bool,
+            #[serde(default)]
+            knowledge: crate::ItemKnowledge,
+            #[serde(default)]
+            last_known_charges: Option<u16>,
             quantity: u64,
             #[serde(deserialize_with = "read_map_asset")]
             asset: Option<String>,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         if fields.quantity == 0
+            || (fields.last_known_charges.is_some() && !fields.identified)
+            || (fields.presentation.is_some()
+                && (!knowledge_is_empty(&fields.knowledge) || fields.last_known_charges.is_some()))
             || (fields.presentation.is_some()
                 && (fields.name != "object"
                     || fields.appearance != "object"
@@ -177,6 +192,8 @@ impl<'de> Deserialize<'de> for MapItemAppearance {
             name: fields.name,
             appearance: fields.appearance,
             identified: fields.identified,
+            knowledge: fields.knowledge,
+            last_known_charges: fields.last_known_charges,
             quantity: fields.quantity,
             asset: fields.asset,
         })
@@ -1223,6 +1240,8 @@ impl Game {
             || !a.body.shares_storage(&b.body)
             || a.alive() != b.alive()
             || !a.knowledge.shares_storage(&b.knowledge)
+            || !a.known_charges.shares_storage(&b.known_charges)
+            || !a.known_equipment.shares_storage(&b.known_equipment)
     }
 
     fn map_items_equal_except_burning_fuel(&self, before: &Game) -> bool {

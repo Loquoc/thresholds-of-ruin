@@ -167,6 +167,64 @@ class IntentionProcesses(ProcessTestCase):
             self.assertEqual(lines.count(CAPACITY_MESSAGE), expected)
             text.stop(save=False)
 
+    def test_queued_transfer_refusal_survives_journal_replay_privately(self):
+        from transfer_capacity_service_contracts import fixture
+
+        data = fixture()
+        creature = dict(data["manifest"]["characters"][0]["creature"], name="carrier")
+        data["regions"][0]["actors"] = [{"id": 2, "at": [2, 2, 0],
+                                         "turn_ticks": 100, "controller": "external",
+                                         "creature": creature}]
+        package = self.directory / "queued-transfer"
+        (package / "regions").mkdir(parents=True)
+        (package / "scenario.toml").write_text(toml_source(data["manifest"]), encoding="utf-8")
+        (package / "regions/1.toml").write_text(toml_source(data["regions"][0]), encoding="utf-8")
+        (package / "rules.toml").write_text(data["rules"], encoding="utf-8")
+        subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                       check=True, capture_output=True, text=True, timeout=30)
+        server = self.server("--checkpoint-interval", 0, scenario=package, wizard=True)
+        wizard = self.wizard()
+        first, _ = self.client()
+        mover, before = self.client(actor=2)
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
+        source = before["state"]["observation"]
+        pile = next(row["item"] for row in source["ground_items"] if row["reachable"])
+        queued = self.command(mover, {"type": "act", "action": {
+            "type": "take_batch", "selection": [{"item": pile["id"], "quantity": "1"}]}})
+        self.assertIsNone(queued["error"])
+        admission, = queued["intentions"]
+        self.assertEqual(admission["phase"], "queued")
+        self.wizard_command(wizard, "teleport 2 1 3 2 0")
+        self.assertIsNone(self.act(first, {"type": "wait"})["error"])
+        phase = self.frame(mover, lambda f: lifecycle(f, admission["intention"], "failed"))
+        self.assertEqual(phase["intentions"], [])
+        denial = self.frame(mover, lambda f: (f.get("message") or {}).get("type") == "error")
+        reason = denial["message"]["message"]
+        self.assertEqual(reason, "A selected item is unavailable. Refresh the selection and try again.")
+        own, = [row for row in paged_history(self, mover) if reason in row.get("narration", ())]
+        self.assertEqual(own["narration"], [reason])
+        self.assertEqual(own["content"], {"type": "private_narration", "recipient": "local"})
+        self.assertFalse(any(reason in row.get("narration", ())
+                             for row in paged_history(self, spectator)))
+        self.assertNotIn(reason, "\n".join(spectator.transcript))
+        self.flush_save()
+        for client in (first, mover, wizard, spectator):
+            client.stop(save=False)
+        server.stop(save=False)
+        from checkpoint_payload import read_records
+        with sqlite3.connect(self.save) as db:
+            refusal, = [row["entry"]["content"] for row in read_records(db)
+                        if row["entry"]["content"]["type"] == "intention_failed"]
+        self.assertEqual(refusal["refusal"], "transfer_item_unavailable")
+        self.assertNotIn(reason, json.dumps(refusal))
+        self.server("--checkpoint-interval", 0, seed=None, wizard=True)
+        restored, _ = self.client(actor=2)
+        restored_spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
+        self.assertEqual([row for row in paged_history(self, restored)
+                          if reason in row.get("narration", ())], [own])
+        self.assertFalse(any(reason in row.get("narration", ())
+                             for row in paged_history(self, restored_spectator)))
+
     def test_decimal_readiness_revisions_cross_digit_boundaries_in_real_play(self):
         self.server(scenario="two-room")
         player, initial = self.client()

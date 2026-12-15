@@ -1277,6 +1277,7 @@ fn source_disclosure_raw_records_require_exact_current_named_fields() {
             strike: Some(0),
             source_disclosure: ceiling,
             contact_cue: None,
+            unavailable_reason: None,
         };
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(value["Resolved"].as_object().unwrap().len(), 3);
@@ -1626,6 +1627,7 @@ fn raw_source_ceiling_survives_originless_suffix_transfer_without_upgrade() {
             strike: Some(0),
             source_disclosure: SourceAbilityDisclosure::Public,
             contact_cue: None,
+            unavailable_reason: None,
         },
         Some(origin),
     )

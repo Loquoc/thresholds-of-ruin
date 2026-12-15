@@ -3956,6 +3956,12 @@ mod intention_execution_tests {
             intention: current, event: crate::journal::Event::ItemStarted { .. }, ..
         } if current == intention)
         );
+        let receipt = tor_simulation::ItemCompletionView {
+            work: tor_simulation::Work::Read {
+                item: tor_simulation::ItemId(20),
+            },
+            intention: Some(intention),
+        };
         let source_id = |engine: &Engine, branch: &BranchId| {
             engine
                 .history_index
@@ -3976,6 +3982,11 @@ mod intention_execution_tests {
         );
         let repeated_branch = engine.branch().clone();
         assert_eq!(source_id(&engine, &repeated_branch), None);
+        assert_eq!(
+            engine.completed_item_label(actor, &receipt),
+            None,
+            "an abandoned future cannot name a completion on the restored branch"
+        );
         let repeated = engine.execute_next_intention().unwrap().unwrap();
         assert_ne!(repeated.entry.id, original.entry.id);
         assert!(
@@ -3986,6 +3997,14 @@ mod intention_execution_tests {
         assert_eq!(
             source_id(&engine, &repeated_branch),
             Some(repeated.entry.id.clone())
+        );
+
+        assert_eq!(
+            engine
+                .completed_item_label(actor, &receipt)
+                .map(|label| label.item_label())
+                .as_deref(),
+            Some("rune scroll")
         );
 
         wizard(
@@ -4003,24 +4022,21 @@ mod intention_execution_tests {
             .restore(engine.archive.clone())
             .unwrap();
         for restored in [&engine, &replay, &checkpoint] {
-            let receipt = tor_simulation::ItemCompletionView {
-                work: tor_simulation::Work::Read {
-                    item: tor_simulation::ItemId(20),
-                },
-                intention: Some(intention),
-            };
             assert_eq!(
-                restored.completed_item_name(actor, &receipt).as_deref(),
+                restored
+                    .completed_item_label(actor, &receipt)
+                    .map(|label| label.item_label())
+                    .as_deref(),
                 Some("rune scroll")
             );
-            assert_eq!(restored.completed_item_name(ActorId(2), &receipt), None);
+            assert_eq!(restored.completed_item_label(ActorId(2), &receipt), None);
             let other_item = tor_simulation::ItemCompletionView {
                 work: tor_simulation::Work::Read {
                     item: tor_simulation::ItemId(21),
                 },
                 ..receipt
             };
-            assert_eq!(restored.completed_item_name(actor, &other_item), None);
+            assert_eq!(restored.completed_item_label(actor, &other_item), None);
 
             assert_eq!(
                 source_id(restored, &inherited_branch),

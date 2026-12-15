@@ -105,24 +105,56 @@ fn restrict_item_disclosure(state: &mut StateView, role: AccessRole) {
     }
 }
 
-fn semantic_item_facts(
+fn semantic_attachment_facts(
     capture: &crate::engine::SemanticObservation,
     role: AccessRole,
 ) -> std::borrow::Cow<'_, OutcomeObservation> {
     let mut facts = std::borrow::Cow::Borrowed(&*capture.facts);
-    if role == AccessRole::Spectator
-        && facts
-            .interactions
-            .as_ref()
-            .is_some_and(|view| !view.curse_blocked.is_empty())
-    {
-        facts
+    if role != AccessRole::Spectator {
+        return facts;
+    }
+    use tor_protocol::OutcomeCompletionName::Committed;
+    if facts.interactions.as_ref().is_some_and(|view| {
+        !view.curse_blocked.is_empty()
+            || view.completed.iter().any(|completion| {
+                matches!(&completion.name, Committed(Some(label))
+                    if label.knowledge.is_some() || label.last_known_charges.is_some())
+            })
+    }) {
+        let view = facts
             .to_mut()
             .interactions
             .as_mut()
-            .expect("restricted interaction")
-            .curse_blocked
-            .clear();
+            .expect("restricted interaction");
+        view.curse_blocked.clear();
+        for completion in &mut view.completed {
+            if let Committed(Some(label)) = &mut completion.name {
+                label.clear_private_facts();
+            }
+        }
+    }
+    if facts.combat.as_ref().is_some_and(|combat| {
+        combat.events.iter().any(|event| {
+            matches!(
+                event,
+                CombatEventView::StrikeUnavailable {
+                    reason: Some(_),
+                    ..
+                }
+            )
+        })
+    }) {
+        for event in &mut facts
+            .to_mut()
+            .combat
+            .as_mut()
+            .expect("restricted combat")
+            .events
+        {
+            if let CombatEventView::StrikeUnavailable { reason, .. } = event {
+                *reason = None;
+            }
+        }
     }
     facts
 }
@@ -1170,8 +1202,8 @@ impl Service {
                 self.disconnect_failed_projection(id, "Missing pre-commit observer capture");
                 continue;
             };
-            let previous_facts = semantic_item_facts(previous, role);
-            let current_facts = semantic_item_facts(state, role);
+            let previous_facts = semantic_attachment_facts(previous, role);
+            let current_facts = semantic_attachment_facts(state, role);
             let own_entry = entry.filter(|entry| entry.actor == actor);
             let own_event = own_entry.and_then(|entry| match &entry.content {
                 HistoryContent::Action { event, .. } => Some(event.as_ref()),
@@ -2766,6 +2798,51 @@ mod weapon_selection_tests;
 
 #[cfg(test)]
 mod input_operand_context_tests {
+
+    #[test]
+    fn shared_capture_discloses_committed_completion_label_per_attachment() {
+        use tor_protocol::{
+            Action, DeviceAim, ItemTarget, OutcomeCompletionName::Committed, OutcomeInteractions,
+            OutcomeItemCompletion, OutcomeName,
+        };
+        let (service, _) = fixture();
+        let mut capture = service.engine.semantic_observation(ActorId(1)).unwrap();
+        let item = ItemTarget::from_digest([23; 32]);
+        std::sync::Arc::make_mut(&mut capture.facts).interactions = Some(OutcomeInteractions {
+            completed: vec![OutcomeItemCompletion {
+                action: Action::Zap {
+                    item,
+                    aim: DeviceAim::SelfTarget {},
+                },
+                name: Committed(Some(OutcomeName::physical(
+                    "ash wand".into(),
+                    Default::default(),
+                    Some(0),
+                ))),
+            }],
+            refused: vec![],
+            curse_blocked: vec![],
+        });
+        let name = |role| {
+            let projection = semantic_attachment_facts(&capture, role);
+            let [item] = projection
+                .interactions
+                .as_ref()
+                .unwrap()
+                .completed
+                .as_slice()
+            else {
+                panic!("expected one completion");
+            };
+            let Committed(Some(label)) = &item.name else {
+                panic!("expected an original committed label");
+            };
+            label.item_label()
+        };
+        assert_eq!(name(AccessRole::Spectator), "ash wand");
+        assert_eq!(name(AccessRole::Player), "ash wand [last known charges: 0]");
+        assert_eq!(name(AccessRole::Spectator), "ash wand");
+    }
 
     #[test]
     fn spectator_readiness_ignores_owner_inventory_and_control_generations() {

@@ -855,6 +855,7 @@ mod discernible_device_tests {
                     strike: None,
                     source_disclosure: crate::event_history::SourceAbilityDisclosure::Public,
                     contact_cue: None,
+                    unavailable_reason: None,
                 },
                 Some(origin),
             )

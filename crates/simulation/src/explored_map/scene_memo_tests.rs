@@ -443,6 +443,8 @@ fn cells_recorded_with_ground_items_are_always_projected_again() {
         .appearance
         .ground_items
         .push(MapItemAppearance {
+            knowledge: Default::default(),
+            last_known_charges: None,
             presentation: None,
             class: ItemClass::Misc,
             description: "a corpse".into(),

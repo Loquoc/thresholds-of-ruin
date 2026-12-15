@@ -67,6 +67,15 @@ charge count changes to distinguish the old Identify entry from live knowledge.
 The Adventure grouping check keeps quantities and known counts separate;
 the crumble control ensures a failed transfer does not narrate as a pickup.
 
+Timed work needs the same receipt check. An ordinary last-charge zap
+recorded one known charge at start and zero at settlement, but the completion
+dropped the original count. Check the owner's completion and the same-character
+spectator's bare name together. Pair known equipment with unexamined equipment:
+the first keeps its committed qualifiers, and the second must not gain facts
+learned only at settlement. On pause and resume, assert the same work identity
+and one completion rather than requiring a single start notice. A headless
+receipt check establishes what the client receives, not what its window shows.
+
 Two named-wand receipt tests still expected an exact count after dropping
 and retaking the device. The shared fixture now distinguishes the retained
 last-known count from a confirmed balance, before and after a paid use and

@@ -4957,7 +4957,12 @@ pub fn describe(
                         && (-2..=0).contains(&(c.position.z - o.position.z))
                 })
                 .find_map(|c| c.items().first())
-                .map(|i| item_phrase(tor_client_common::items::map_item_name(i), i.quantity));
+                .map(|i| {
+                    tor_client_common::items::with_last_known_charges(
+                        item_phrase(&tor_client_common::items::map_item_name(i), i.quantity),
+                        i.last_known_charges,
+                    )
+                });
             live.or(remembered).unwrap_or_else(|| "an object".into())
         }
         crate::map::Kind::Trap => {

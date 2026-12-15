@@ -3787,6 +3787,8 @@ fn a_cold_hydrated_doorway_is_descriptive_and_current_sight_wins() {
             asset: None,
         }),
         ground_items: vec![MapItemAppearance {
+            knowledge: Default::default(),
+            last_known_charges: None,
             presentation: None,
             class: ItemClass::Potion,
             description: "Last seen flask.".into(),

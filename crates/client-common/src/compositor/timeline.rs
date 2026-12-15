@@ -422,7 +422,11 @@ mod tests {
         assert_eq!(prefix.spans()[0].strikes.len(), 1);
         assert_eq!(prefix.reactions().len(), 1);
         timeline.combat(
-            &CombatEventView::StrikeUnavailable { caster, strike: 1 },
+            &CombatEventView::StrikeUnavailable {
+                caster,
+                strike: 1,
+                reason: None,
+            },
             20,
             2,
         );

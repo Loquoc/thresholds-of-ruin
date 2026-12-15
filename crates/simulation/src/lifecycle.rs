@@ -817,6 +817,7 @@ impl Game {
                 strike,
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                 contact_cue: None,
+                unavailable_reason: None,
             },
         );
         let receipt = PublishedResolution {
@@ -1176,8 +1177,11 @@ impl Game {
         outcome: Outcome,
         strike: u16,
         origin: crate::event_history::EventOrigin,
+        unavailable_reason: Option<crate::combat::StrikeUnavailableReason>,
     ) -> Result<PublishedResolution, GameError> {
         if !outcome.valid()
+            || (unavailable_reason.is_some()
+                && (outcome.actor == outcome.target || !origin.identified_target()))
             || outcome.result != crate::abilities::OutcomeStatus::Miss
             || outcome.check.is_some()
             || outcome.resistance.is_some()
@@ -1203,6 +1207,7 @@ impl Game {
                 actor: outcome.actor,
                 intention,
                 strike,
+                reason: unavailable_reason,
             }
         });
         self.push_event(
@@ -1211,6 +1216,7 @@ impl Game {
                 strike: Some(strike),
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                 contact_cue: None,
+                unavailable_reason,
             },
             Some(origin),
         )?;

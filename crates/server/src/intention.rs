@@ -1582,14 +1582,13 @@ impl Engine {
                         cause: crate::journal::FailureCause::Simulation,
                     }
                 } else {
-                    let refusal = crate::journal::RecordedRefusal::PickupStackCapacity;
+                    let refusal = crate::journal::RecordedRefusal::for_transfer_error(error)
+                        .filter(|detail| detail.applies_to(admitted_work));
                     JournalContent::IntentionFailed {
                         admission,
                         intention,
                         cause: crate::journal::FailureCause::Simulation,
-                        refusal: (error == tor_simulation::GameError::StackQuantityOverflow
-                            && refusal.applies_to(admitted_work))
-                        .then_some(refusal),
+                        refusal,
                     }
                 }
             }

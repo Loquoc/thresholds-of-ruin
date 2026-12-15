@@ -90,6 +90,7 @@ impl Referent {
                 Key::Surface(Surface::Walls) => "the walls".into(),
                 _ => format!("the {}", self.name),
             },
+            Kind::Thing => super::prose::ItemNoun(&self.name).counted_definite(self.quantity),
             _ => super::prose::counted_definite(self.quantity, &self.name),
         }
     }
@@ -98,6 +99,7 @@ impl Referent {
     pub fn a(&self) -> String {
         match self.kind {
             Kind::Me | Kind::Surface => self.the(),
+            Kind::Thing => super::prose::ItemNoun(&self.name).counted(self.quantity),
             _ => super::prose::counted(self.quantity, &self.name),
         }
     }
