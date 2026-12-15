@@ -1170,6 +1170,13 @@ mod tests {
 
     #[test]
     fn an_aimed_device_takes_the_next_direction_instead_of_a_step() {
+        use bevy::prelude::KeyCode;
+        for forward in [KeyCode::ArrowUp, KeyCode::Numpad8, KeyCode::KeyK] {
+            assert_forward_tap_aims(forward);
+        }
+    }
+
+    fn assert_forward_tap_aims(forward: bevy::prelude::KeyCode) {
         use bevy::prelude::{App, ButtonInput, KeyCode, Time, Update};
         let (mut network, mut commands, events) = Network::channels();
         events.send(Event::Ready).unwrap();
@@ -1196,8 +1203,8 @@ mod tests {
         // A tap pressed and released within one slow frame still counts.
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.press(KeyCode::KeyW);
-            keys.release(KeyCode::KeyW);
+            keys.press(forward);
+            keys.release(forward);
         }
         app.update();
         let sent = commands.try_recv().expect("the aim is sent");
