@@ -1740,6 +1740,36 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
 
     @model_generation.local
+    def test_interrupted_motion_keeps_the_visible_hand_continuous(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = json.loads((CLIENT / "review-scripts/held-interrupt.json").read_text(encoding="utf-8"))
+        # Follow the recovery past the end of the transition, including the release frame.
+        script["captures"].extend({"tick": t, "name": f"t{t}", "camera": "front"} for t in range(25, 31))
+        source = self.directory / "interrupt.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "interrupt"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        frames = {s["tick"]: {a["id"]: a for a in s["actors"]} for s in report["captures"]}
+        self.assertEqual(frames[19]["model1"]["action"], {"name": "Heavy", "phase": 0.0})
+        self.assertIsNone(frames[19]["model2"]["action"])
+
+        def rotation_step(a, b):
+            # World matrix columns include the actor and hand scales.
+            trace = sum(a[i] * b[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10))
+            trace /= math.hypot(*a[:3]) * math.hypot(*b[:3])
+            return math.degrees(math.acos(max(-1, min(1, (trace - 1) / 2))))
+
+        for actor in ("model1", "model2"):
+            hands = [frames[t][actor]["joints"]["HandR"] for t in range(18, 31)]
+            steps = [rotation_step(a, b) for a, b in zip(hands, hands[1:])]
+            # The uninterrupted control already turns 46 degrees per tick.
+            self.assertLess(max(steps), 50, (actor, steps))
+            self.assertGreater(sum(steps), 65, (actor, steps))
+
+    @model_generation.local
     def test_humanoid_strike_moves_the_hand_through_the_swing(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         script = {

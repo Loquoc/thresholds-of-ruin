@@ -758,7 +758,7 @@ fn apply_operation(
                 let model = schema::model(&spec.model).expect("validated model");
                 anim.act(action.for_body(model, spec.held_item.is_some()));
             } else {
-                anim.action = None;
+                anim.cancel_action();
             }
         }
         Operation::Death { motion } => {

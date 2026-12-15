@@ -1683,6 +1683,7 @@ pub struct Anim {
     ghost_climb: f32,
     contacts: WalkContacts,
     strike_entry: Option<StrikeEntryTransfer>,
+    transition: animation::transition::Transition,
     last: Vec3,
     time: f32,
     seed: f32,
@@ -1723,6 +1724,7 @@ impl Anim {
         self.idle_hip_wait = None;
         self.cloak_skips = 0;
         self.trick = None;
+        self.transition = Default::default();
         self.last = at;
         self.speed = 0.0;
         self.contacts = WalkContacts::default();
@@ -1738,6 +1740,7 @@ impl Anim {
             ghost_climb: 0.0,
             contacts: WalkContacts::default(),
             strike_entry: None,
+            transition: Default::default(),
             last: at,
             time: 0.0,
             seed: rand(seed, 2) * 10.0,
@@ -1770,7 +1773,16 @@ impl Anim {
         }
     }
 
+    pub(crate) fn cancel_action(&mut self) {
+        if self.action.take().is_some() {
+            self.transition.begin(None);
+        }
+    }
+
     pub fn act(&mut self, action: Move) {
+        if self.action.is_some() {
+            self.transition.begin(Some(action));
+        }
         self.strike_entry = if self.action.is_none() {
             self.contacts
                 .strike_entry
@@ -1817,6 +1829,7 @@ impl Anim {
             ghost_bank: self.ghost_bank,
             action: self.action,
         });
+        self.transition = Default::default();
         self.death_motion = motion;
         self.dead = Some(if face_corridor { -0.35 } else { 0.0 });
         self.action = None;

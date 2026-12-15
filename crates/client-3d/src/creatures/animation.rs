@@ -21,6 +21,7 @@ mod macarena;
 pub use death::DeathMotion;
 pub(super) mod publication;
 mod rogue;
+pub(super) mod transition;
 
 // ---------------------------------------------------------------------------
 // Posing.
@@ -295,6 +296,9 @@ pub fn animate(
         let large_step = distance > 0.5 || (ghost && delta.y.abs() > 0.5);
         let placed = first
             || (large_step && !body.is_some_and(|body| body.walk.continues_between(last, at)));
+        if placed {
+            anim.transition = Default::default();
+        }
         let step = if placed || anim.dead.is_some() {
             0.0
         } else {
@@ -498,6 +502,7 @@ pub fn animate(
             &mut anim,
             fun,
             dt,
+            elapsed,
             supported,
             moving,
             &mut meshes,
@@ -652,6 +657,7 @@ pub(crate) fn refresh_pose(
             &mut anim,
             fun,
             0.0,
+            0.0,
             supported,
             false,
             &mut meshes,
@@ -682,6 +688,7 @@ fn present_pose(
     anim: &mut Anim,
     fun: f32,
     dt: f32,
+    elapsed: f32,
     supported: bool,
     moving: bool,
     meshes: &mut Assets<Mesh>,
@@ -700,7 +707,8 @@ fn present_pose(
         }
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
-    let pose = pose(rig, anim, fun, dt, supported, moving);
+    let mut pose = pose(rig, anim, fun, dt, supported, moving);
+    anim.transition.apply(rig, &mut pose, elapsed, joints);
     if dt > 0.0 {
         let braking = rig.style == Style::Hobgoblin && anim.contacts.settle.is_some();
         anim.contacts.strike_entry = if supported && (moving || braking) {
