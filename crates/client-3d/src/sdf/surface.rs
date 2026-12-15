@@ -217,6 +217,39 @@ mod tests {
     }
 
     #[test]
+    fn uniform_outfits_probe_shared_corners_once_per_wearer() {
+        let cache = SurfaceCache::default();
+        let sculpt = form();
+        let min = Vec3::splat(-0.15);
+        let max = -min;
+        let sampling = Sampling {
+            step: 0.02,
+            placement: VertexPlacement::Average,
+        };
+        let surface = cache.sample(&sculpt, min, max, sampling);
+        let expected = surface.vertices.len() + 4 * surface.triangles().count();
+        for covered in [true, false] {
+            let calls = std::cell::Cell::new(0);
+            let mut out = Builder::default();
+            out.surfaces = Some(cache.clone());
+            sculpt.mesh_region(
+                &mut out,
+                min,
+                max,
+                0.02,
+                &|_, _| Vec3::X,
+                &|_| {
+                    calls.set(calls.get() + 1);
+                    covered
+                },
+                true,
+            );
+            assert_eq!(calls.get(), expected);
+            assert_eq!(out.surface_triangles().count() > 0, covered);
+        }
+    }
+
+    #[test]
     fn warm_surfaces_repaint_each_wearer_and_split_new_coverage() {
         let cache = SurfaceCache::default();
         let sculpt = form();

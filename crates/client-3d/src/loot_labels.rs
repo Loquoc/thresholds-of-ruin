@@ -381,6 +381,7 @@ pub(crate) mod work {
         pub(crate) maps: usize,
         pub(crate) terrain: usize,
         pub(crate) meshes: usize,
+        pub(crate) targets: usize,
         pub(crate) names: usize,
     }
 

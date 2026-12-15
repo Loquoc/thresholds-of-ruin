@@ -15,6 +15,7 @@ pub(super) use curves::ease;
 use curves::envelope;
 use foot_trajectory::beast_step;
 mod death;
+mod macarena;
 pub use death::DeathMotion;
 pub(super) mod publication;
 mod rogue;
@@ -103,6 +104,7 @@ pub(crate) struct MotionProfile {
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
+    pub hair_idle_deferrals: u64,
     pub hair_mesh_reuses: u64,
     pub cloak_fits: usize,
     pub skinned_cloaks: usize,
@@ -212,6 +214,7 @@ pub fn animate(
     (time, pace): (Res<Time>, Option<Res<crate::playback::Pace>>),
     bored: Option<Res<Boredom>>,
     mut profile: Option<ResMut<MotionProfile>>,
+    game: Option<Res<crate::Game>>,
     mut rigs: Query<AnimatedRig<'_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut joints: Query<&mut Transform, Without<Rig>>,
@@ -269,6 +272,12 @@ pub fn animate(
     *scheduling.idle_slot = (slot + 1) % 3;
     let mut parked_jobs = 0;
     for (entity, mut rig, mut anim, root, body, parked) in &mut rigs {
+        if fun > 0.0 {
+            anim.holding_prop = game.as_ref().is_some_and(|game| {
+                rig.joint(J::HandR)
+                    .is_some_and(|hand| game.held.contains_key(&hand))
+            });
+        }
         // Actor roots are unparented. Their current Transform already includes
         // this Update's interpolation; GlobalTransform still describes last frame.
         let at = root.translation;
@@ -405,8 +414,7 @@ pub fn animate(
             Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
             _ => ContactDetail::Surface,
         };
-        let idle = (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty())
-            && !placed
+        let idle = !placed
             && !moving
             && delta.y.abs() <= 0.001
             && turn.abs() < 0.01
@@ -418,14 +426,16 @@ pub fn animate(
             && anim.dead.is_none()
             && anim.fallen == 0.0
             && anim.rest > 0.99
-            && (fun == 0.0 || antic(&anim).0 == 0.0);
+            && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
-        let eligible = idle && detail != ContactDetail::Surface;
+        let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
+        let eligible = idle_outfit && detail != ContactDetail::Surface;
         // Check every pose between three and six body heights. Limit
         // corrections to half the distant error and never pace the player,
         // portrait, active movements or outfits with dependent layers.
-        let nearby =
-            idle && !eligible && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+        let nearby = idle_outfit
+            && !eligible
+            && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
 
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.
@@ -502,7 +512,13 @@ pub fn animate(
             },
         );
         if let Some(frame) = hair {
-            wearers.push((rig, frame, distance, detail));
+            wearers.push(HairWearer {
+                rig,
+                frame,
+                distance,
+                detail,
+                idle,
+            });
         }
     }
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
@@ -524,10 +540,18 @@ enum HairWork {
     Defer,
 }
 
+struct HairWearer<'a> {
+    rig: Mut<'a, Rig>,
+    frame: Affine3A,
+    distance: f32,
+    detail: ContactDetail,
+    idle: bool,
+}
+
 /// Background hair: write the solves that have finished, then send the
 /// wearers that waited longest to the free workers (see `hair_budget`).
 fn solve_hair(
-    mut wearers: Vec<(Mut<Rig>, Affine3A, f32, ContactDetail)>,
+    mut wearers: Vec<HairWearer<'_>>,
     mut busy: usize,
     dt: f32,
     meshes: &mut Assets<Mesh>,
@@ -539,37 +563,58 @@ fn solve_hair(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let waiting: Vec<_> = wearers
         .iter_mut()
-        .map(|(rig, _, distance, detail)| {
-            let hair = rig.hair.as_mut().expect("only wearers of hair wait");
-            if let Some(Some(solved)) = hair.receive(false) {
-                if let Some(profile) = profile.as_deref_mut() {
-                    profile.hair_chain_solves += u64::from(solved.detail != ContactDetail::Surface);
-                    profile.hair_distant_solves +=
-                        u64::from(solved.detail == ContactDetail::Distant);
-                    for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
-                        *total += stage;
+        .map(
+            |HairWearer {
+                 rig,
+                 frame,
+                 distance,
+                 detail,
+                 idle,
+             }| {
+                let hair = rig.hair.as_mut().expect("only wearers of hair wait");
+                if let Some(Some(solved)) = hair.receive(false) {
+                    if let Some(profile) = profile.as_deref_mut() {
+                        profile.hair_chain_solves +=
+                            u64::from(solved.detail != ContactDetail::Surface);
+                        profile.hair_distant_solves +=
+                            u64::from(solved.detail == ContactDetail::Distant);
+                        for (total, stage) in profile.hair_phases.iter_mut().zip(solved.stages()) {
+                            *total += stage;
+                        }
+                    }
+                    let reused = super::hair_contact::apply(solved, meshes, *detail);
+                    if let Some(profile) = profile.as_deref_mut() {
+                        profile.hair_mesh_reuses += reused;
                     }
                 }
-                let reused = super::hair_contact::apply(solved, meshes, *detail);
-                if let Some(profile) = profile.as_deref_mut() {
-                    profile.hair_mesh_reuses += reused;
+                hair.wait += dt;
+                let wait = if hair.is_away() {
+                    busy += 1;
+                    0.0
+                } else if *idle && hair.defer_idle(*frame, *detail, hair.wait) {
+                    if let Some(profile) = profile.as_deref_mut() {
+                        profile.hair_idle_deferrals += 1;
+                    }
+                    // Keep elapsed time for the next solve and its priority.
+                    0.0
+                } else {
+                    hair.wait
+                };
+                super::hair_budget::Waiting {
+                    wait,
+                    distance: *distance,
+                    distant: *detail != ContactDetail::Surface,
                 }
-            }
-            hair.wait += dt;
-            busy += usize::from(hair.is_away());
-            let wait = if hair.is_away() { 0.0 } else { hair.wait };
-            super::hair_budget::Waiting {
-                wait,
-                distance: *distance,
-                distant: *detail != ContactDetail::Surface,
-            }
-        })
+            },
+        )
         .collect();
     let workers =
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).thread_num();
     let timing = profile.is_some();
     for index in super::hair_budget::choose(&waiting, workers.saturating_sub(busy)) {
-        let (rig, frame, _, detail) = &mut wearers[index];
+        let HairWearer {
+            rig, frame, detail, ..
+        } = &mut wearers[index];
         let hair = rig.hair.as_mut().expect("chosen wearers have hair");
         // A solve covers all the motion since the last one; the chain's
         // recovery is exponential in time, so it catches up.
@@ -980,6 +1025,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Retain the blend for revival, but living layers stop when death starts.
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
+    let mut dance = None;
     let mut bird_plant = 0.0;
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
@@ -991,7 +1037,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             }
         }
         if fun > 0.0 {
-            let (w, gag, progress) = antic(a);
+            let (w, gag, progress) = antic(a, rig);
             let k = w * calm * fun;
             // Every woman has one more antic beside her kind's own: she
             // flirts with whoever is watching.
@@ -999,7 +1045,9 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 && rig.plan == Plan::Biped
                 && rig.humanoid.is_some_and(|body| body.bust.is_some())
                 && rig.style != Style::Zombie;
-            if w > 0.0 && flirts {
+            if k > 0.0 && gag == macarena::ID && macarena::eligible(rig, a) {
+                dance = Some((progress, k));
+            } else if w > 0.0 && flirts {
                 flirt(&mut p, a.time, progress, k);
             } else if w > 0.0 && !rogue::antics(&mut p, rig, a.time, gag, progress, k) {
                 antics(&mut p, rig, a.time, gag, progress, k);
@@ -1049,6 +1097,9 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 grounded_walk(&mut p, rig, a);
             }
         }
+    }
+    if let Some((progress, weight)) = dance {
+        macarena::perform(&mut p, rig, progress, weight);
     }
     // Reactions, shared by every plan.
     p.r(J::Lift, Quat::from_rotation_x(-0.28 * hurt));
@@ -2144,7 +2195,7 @@ pub struct Boredom(pub f32);
 
 /// Where a creature is in its round of antics: how far into one (a weight
 /// that ramps in and out), which gag, and its progress from 0 to 1.
-fn antic(a: &Anim) -> (f32, u32, f32) {
+fn antic(a: &Anim, rig: &Rig) -> (f32, u32, f32) {
     const PERIOD: f32 = 12.0;
     const START: f32 = 1.0;
     const END: f32 = 8.0;
@@ -2154,9 +2205,10 @@ fn antic(a: &Anim) -> (f32, u32, f32) {
     };
     let t = local.rem_euclid(PERIOD);
     let round = (local / PERIOD).floor() as i64;
+    let slots = if macarena::eligible(rig, a) { 4 } else { 3 };
     let gag = a
         .antic
-        .unwrap_or((round + a.seed as i64).rem_euclid(3) as u32);
+        .unwrap_or((round + a.seed as i64).rem_euclid(slots) as u32);
     let w = ease((t - START) / 0.7) * ease((END - t) / 0.7);
     (w, gag, ((t - START) / (END - START)).clamp(0.0, 1.0))
 }
@@ -2906,8 +2958,11 @@ fn biped_pose(
     };
     match m {
         Move::Strike => {
-            let wind = envelope(t, 0.0, 0.38, 0.38, 0.4);
-            let hit = envelope(t, 0.38, 0.5, 0.6, 1.0);
+            // Keep the original rearward draw until the hand clears the
+            // cloak. Ease it out while the swing gathers speed so the arm
+            // crosses neutral before impact without snapping at the shoulder.
+            let wind = ease(t / 0.38) * (1.0 - ease((t - 0.26) / 0.24));
+            let hit = envelope(t, 0.28, 0.5, 0.6, 1.0);
             p.r(
                 J::ArmR,
                 fwd(-2.1 * wind + 1.25 * hit) * Quat::from_rotation_z(-0.3 * wind),
@@ -3835,7 +3890,7 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
     let alive = 1.0 - d;
     let calm = (1.0 - ease(a.speed * 4.0))
         * f32::from(u8::from(m.is_none() && a.dead.is_none() && !a.quiet));
-    let (w, gag, _) = antic(a);
+    let (w, gag, _) = antic(a, rig);
     let spring = if gag == 0 { w * fun * calm } else { 0.0 };
     let attack_weights = |motion: Move, phase: f32| {
         let (gather, strike, active) = rogue::timing(motion, phase);
@@ -4658,7 +4713,7 @@ mod support_tests {
                     .dressed(wardrobe);
                 let (_, rig, _, _) = spawn_one(&look);
                 for death in [0.0, 0.5, 1.0] {
-                    for gag in 0..3 {
+                    for gag in 0..=macarena::ID {
                         // Explicitly select an active antic and establish that it
                         // actually moves this living fixture before testing death.
                         let mut lively = Anim::new(7, Vec3::ZERO);
@@ -5054,6 +5109,62 @@ mod support_tests {
         assert!(jump_profile(0.15).0 > 0.9, "retain takeoff crouch");
         assert!(jump_profile(0.85).0 > 0.8, "retain landing absorption");
         assert_eq!(jump_profile(0.5).0, 0.0);
+    }
+
+    #[test]
+    fn strike_keeps_its_reach_without_a_one_frame_snap() {
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            7,
+            Some(Variant {
+                woman: false,
+                ..default()
+            }),
+        );
+        let (_, rig, _, _) = spawn_one(&look);
+        let sample = |t| {
+            let mut p = Pose::new();
+            biped_pose(
+                &mut p,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                Some((Move::Strike, t)),
+                WalkingCarriage::Native,
+            );
+            p
+        };
+        let arm = |t| sample(t).rot[J::ArmR as usize];
+        let base = arm(0.0);
+        assert!(arm(1.0).angle_between(base) < 0.001);
+        assert!(arm(0.5).angle_between(base * fwd(1.25)) < 0.001);
+        assert!(arm(Move::Strike.impact()).angle_between(base * fwd(0.32)) < 0.1);
+        let duration = Move::Strike.duration();
+        for hz in [20., 30., 50., 60., 120., 240.] {
+            let dt = 1.0 / hz / duration;
+            let mut t = 0.0;
+            while t + dt <= 1.0 {
+                let a = sample(t);
+                let b = sample(t + dt);
+                for joint in [J::ArmR, J::ForeR, J::HandR, J::Torso] {
+                    let angle = a.rot[joint as usize].angle_between(b.rot[joint as usize]);
+                    assert!(
+                        angle * hz < 40.,
+                        "{hz} Hz phase {t}: {joint:?} moved {angle} rad"
+                    );
+                }
+                let lift = J::Lift as usize;
+                assert!(a.off[lift].distance(b.off[lift]) * hz < 4.0);
+                t += dt;
+            }
+        }
+        // Match the rearward pose in the cloth contact fixture at tick 93.
+        let phase = 8.0 / (50.0 * duration);
+        let draw = ease(phase / 0.38);
+        let rear = base * fwd(-2.1 * draw) * Quat::from_rotation_z(-0.3 * draw);
+        assert!(arm(phase).angle_between(rear) < 0.001);
+        assert!(arm(0.29).angle_between(base) > 1.7);
     }
 
     #[test]
@@ -5866,6 +5977,7 @@ mod profile_tests {
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,
+                hair_idle_deferrals: 1,
                 hair_mesh_reuses: 1,
                 cloak_fits: 1,
                 skinned_cloaks: 1,

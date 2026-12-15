@@ -183,6 +183,30 @@ fn jumping_lineup_keeps_cues_and_pose_steps_together_after_a_stall() {
 }
 
 #[test]
+fn antic_motion_capture_keeps_the_family_after_the_last_named_shot() {
+    let mut app = lineup_app();
+    {
+        let mut diagnostics = app.world_mut().resource_mut::<Diagnostics>();
+        diagnostics.antic = Some(3);
+        diagnostics.capture_every = Some(0.2);
+    }
+    app.update();
+    let first = app.world().resource::<Lineup>().group.clone();
+    {
+        let mut state = app.world_mut().resource_mut::<Lineup>();
+        state.shot = LINEUP_SHOTS.len();
+        state.elapsed = 5.8;
+        state.next_motion = 6.0;
+    }
+    app.update();
+    let state = app.world().resource::<Lineup>();
+    assert_eq!(state.group, first);
+    assert_eq!(state.shown, Some(0));
+    assert_eq!(state.elapsed, 6.0);
+    assert!(state.next_motion > 6.0);
+}
+
+#[test]
 fn slow_lineup_frames_request_the_first_view_without_waiting_on_clamped_animation_time() {
     let mut app = lineup_app();
     for _ in 0..3 {
