@@ -1475,6 +1475,7 @@ mod borrowed_map_tests {
             name: "disclosed creature".into(),
             description: String::new(),
             asset: None,
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             position: position(1, 0),

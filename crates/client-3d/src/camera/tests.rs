@@ -373,9 +373,12 @@ fn actor_following_uses_the_world_camera_even_with_an_offscreen_camera() {
         .world_mut()
         .spawn((
             ActorBody {
-                appearance_seed: None,
+                appearance: crate::creatures::BodyAppearance::new(
+                    CreatureModel::Placeholder,
+                    None,
+                    None,
+                ),
                 appearance_key: "fixture".into(),
-                model: CreatureModel::Placeholder,
                 wearing: default(),
                 hostile: false,
                 goal: Vec3::new(2., 0., 3.),
@@ -443,9 +446,12 @@ fn the_camera_follows_the_walking_body_not_the_cell_ahead_of_it() {
         .world_mut()
         .spawn((
             ActorBody {
-                appearance_seed: None,
+                appearance: crate::creatures::BodyAppearance::new(
+                    CreatureModel::Placeholder,
+                    None,
+                    None,
+                ),
                 appearance_key: "fixture".into(),
-                model: CreatureModel::Placeholder,
                 wearing: default(),
                 hostile: false,
                 goal: stand(IVec3::new(9, 0, 0)),

@@ -700,6 +700,7 @@ mod tests {
             name: "Ordinary disclosed holder".into(),
             location: observation.location,
             asset: None,
+            gender: None,
             worn: Vec::new(),
         });
         let visible = project(observation.clone());

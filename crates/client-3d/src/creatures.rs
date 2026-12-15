@@ -9,6 +9,7 @@ use crate::props::{hash, rand, Accent, Builder, Model, Parts, PropLibrary};
 use bevy::{math::Affine3A, prelude::*};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use tor_client_3d_model::CreatureModel;
+use tor_protocol::AppearanceGender;
 
 /// Keep source coordinates available for fitting after renderer extraction.
 /// Mutable asset access publishes a modification even when no bits change, so
@@ -41,6 +42,40 @@ pub enum Plan {
     /// Rooted in place: a plant on its stem.
     Rooted,
     Marker,
+}
+
+/// Disclosed inputs that must match before an installed body can be reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BodyAppearance {
+    pub model: CreatureModel,
+    pub seed: Option<tor_protocol::AppearanceSeed>,
+    pub gender: Option<AppearanceGender>,
+}
+
+impl BodyAppearance {
+    pub(crate) const fn new(
+        model: CreatureModel,
+        seed: Option<tor_protocol::AppearanceSeed>,
+        gender: Option<AppearanceGender>,
+    ) -> Self {
+        Self {
+            model,
+            seed,
+            gender,
+        }
+    }
+
+    pub(crate) fn resolve(self) -> (u64, Look) {
+        let seed = individual(self.seed);
+        (seed, Look::observed(self.model, seed, self.gender))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BodyChoice {
+    Seeded,
+    Preview(Variant),
+    Assigned(AppearanceGender),
 }
 
 /// What a creature looks like.
@@ -121,15 +156,19 @@ impl Default for Variant {
 impl Variant {
     /// Roll an individual from a seed; `people` allows women and men.
     pub fn roll(seed: u64, people: bool) -> Self {
-        let pick = |k: u32, n: u8| ((rand(seed, k) * n as f32) as u8).min(n - 1);
         let woman = people && rand(seed, 101) < 0.5;
+        Self::roll_body(seed, woman, !woman)
+    }
+
+    fn roll_body(seed: u64, woman: bool, can_have_beard: bool) -> Self {
+        let pick = |k: u32, n: u8| ((rand(seed, k) * n as f32) as u8).min(n - 1);
         Self {
             woman,
             build: pick(102, 3),
             skin: pick(103, 5),
             hair: pick(104, 5),
             hair_tone: pick(105, 6),
-            beard: !woman && rand(seed, 106) < 0.4,
+            beard: can_have_beard && rand(seed, 106) < 0.4,
             shade: pick(107, 5),
             pattern: pick(108, 4),
             // Two rolls averaged: most women are near their kind's typical
@@ -296,6 +335,22 @@ impl Look {
     }
 
     fn with_choice(model: CreatureModel, seed: u64, choice: Option<Variant>) -> Look {
+        Self::resolve(
+            model,
+            seed,
+            choice.map_or(BodyChoice::Seeded, BodyChoice::Preview),
+        )
+    }
+
+    fn observed(model: CreatureModel, seed: u64, gender: Option<AppearanceGender>) -> Look {
+        Self::resolve(
+            model,
+            seed,
+            gender.map_or(BodyChoice::Seeded, BodyChoice::Assigned),
+        )
+    }
+
+    fn resolve(model: CreatureModel, seed: u64, choice: BodyChoice) -> Look {
         let mut look = Self::designed(model);
         let people = matches!(
             look.style,
@@ -321,11 +376,22 @@ impl Look {
         look.v = if model == CreatureModel::Placeholder {
             Variant::default()
         } else {
-            choice.unwrap_or_else(|| Variant::roll(seed, people))
+            match choice {
+                BodyChoice::Seeded => Variant::roll(seed, people),
+                BodyChoice::Preview(variant) => variant,
+                BodyChoice::Assigned(gender) => Variant::roll_body(
+                    seed,
+                    people && gender == AppearanceGender::Female,
+                    gender == AppearanceGender::Male,
+                ),
+            }
         };
         if look.style.trailing_ghost() {
             // Both optical modes resolve the same study silhouettes.
-            look.v.beard = !look.v.woman;
+            look.v.beard = match choice {
+                BodyChoice::Assigned(gender) => gender == AppearanceGender::Male,
+                _ => !look.v.woman,
+            };
         }
         look.individualise();
         look.key = format!("{}:{}", look.key, look.v.code());
@@ -1210,6 +1276,12 @@ pub(crate) enum Drape {
 }
 
 impl Rig {
+    /// The proportions installed by mesh generation, not a requested appearance.
+    pub(crate) fn biped_body_diagnostics(&self) -> Option<&'static str> {
+        self.humanoid
+            .map(|body| if body.woman { "feminine" } else { "masculine" })
+    }
+
     /// Bounded per-layer shape and CPU evidence for review captures.
     pub(crate) fn cloth_contact_diagnostics(
         &self,
@@ -1922,6 +1994,44 @@ pub fn seed(name: &str) -> u64 {
 #[cfg(test)]
 mod dressing_tests {
     use super::*;
+
+    #[test]
+    fn disclosed_body_wins_over_the_cosmetic_seed_before_the_look_is_keyed() {
+        let model = CreatureModel::Human;
+        let seed = (0..64).find(|&seed| Look::of(model, seed).v.woman).unwrap();
+        let legacy = Look::of(model, seed);
+        let female = Look::observed(model, seed, Some(AppearanceGender::Female));
+        let male = Look::observed(model, seed, Some(AppearanceGender::Male));
+        let neither = Look::observed(model, seed, Some(AppearanceGender::Neither));
+        assert!(legacy.v.woman && female.v.woman);
+        assert_eq!(Look::observed(model, seed, None).key, legacy.key);
+        assert!(!male.v.woman && !neither.v.woman && !neither.v.beard);
+        assert_ne!(male.key, female.key);
+        assert_ne!(male.scale, female.scale);
+        assert_eq!(
+            (male.v.build, male.v.skin, male.v.hair),
+            (female.v.build, female.v.skin, female.v.hair)
+        );
+    }
+
+    #[test]
+    fn ghost_optical_recipes_share_the_assigned_body_and_beard() {
+        let seed = (0..64)
+            .find(|&seed| !Look::of(CreatureModel::Ghost, seed).v.woman)
+            .unwrap();
+        for (gender, woman, beard) in [
+            (AppearanceGender::Female, true, false),
+            (AppearanceGender::Male, false, true),
+            (AppearanceGender::Neither, false, false),
+        ] {
+            let thin = Look::observed(CreatureModel::Ghost, seed, Some(gender));
+            let solid = Look::observed(CreatureModel::SolidGhost, seed, Some(gender));
+            assert_eq!((thin.v.woman, thin.v.beard), (woman, beard));
+            assert_eq!(thin.v, solid.v);
+            assert_eq!(thin.hunch, solid.hunch);
+            assert_ne!(thin.key, solid.key);
+        }
+    }
 
     fn wearer() -> Look {
         Look::with_choice(

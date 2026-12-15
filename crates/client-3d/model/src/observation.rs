@@ -11,6 +11,8 @@ use tor_protocol::*;
 #[derive(Clone)]
 pub struct Actor {
     pub appearance_seed: Option<AppearanceSeed>,
+    /// Assigned to a disclosed real body. Absent is not an explicit Neither.
+    pub gender: Option<AppearanceGender>,
     pub model: CreatureModel,
     /// Disclosed visible equipment; empty when none is disclosed.
     pub wearing: Wearing,
@@ -175,6 +177,8 @@ pub enum Happening {
 pub struct GroundItem {
     pub surface: ItemSurface,
     pub corpse_seed: Option<AppearanceSeed>,
+    /// The disclosed body at death, never the living actor's current form.
+    pub corpse_gender: Option<AppearanceGender>,
     pub model: ItemModel,
     pub corpse_model: CreatureModel,
     pub id: ItemTarget,
@@ -269,6 +273,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         .iter()
         .map(|a| Actor {
             appearance_seed: a.appearance_seed,
+            gender: a.gender,
             model: observed_creature(palette, a.asset.as_deref(), chapel_ethereal),
             wearing: wearing(palette, &a.worn),
             attire: tor_client_common::narration::Attire::of(&a.worn),
@@ -297,6 +302,10 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         } else {
             Actor {
                 appearance_seed: o.self_appearance.as_ref().map(|appearance| appearance.seed),
+                gender: o
+                    .self_appearance
+                    .as_ref()
+                    .and_then(|appearance| appearance.gender),
                 model: observed_creature(
                     palette,
                     o.self_appearance
@@ -373,49 +382,44 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         items: o
             .ground_items
             .iter()
-            .map(|g| GroundItem {
-                surface: g.presentation.as_ref().map_or_else(
-                    || {
-                        surface_for_asset(
-                            palette,
-                            item_model(palette, &g.item),
-                            g.item.asset.as_deref(),
-                        )
-                    },
-                    |p| surface_for_asset(palette, object_model(palette, p), p.asset.as_deref()),
-                ),
-                corpse_seed: g
-                    .presentation
-                    .is_none()
-                    .then(|| g.item.corpse.as_ref().map(|appearance| appearance.seed))
-                    .flatten(),
-                model: g.presentation.as_ref().map_or_else(
-                    || item_model(palette, &g.item),
-                    |p| object_model(palette, p),
-                ),
-                corpse_model: if g.presentation.is_some() {
-                    CreatureModel::Placeholder
-                } else {
-                    observed_creature(
+            .map(|g| {
+                let corpse = g.item.corpse.as_ref().filter(|_| g.presentation.is_none());
+                GroundItem {
+                    surface: g.presentation.as_ref().map_or_else(
+                        || {
+                            surface_for_asset(
+                                palette,
+                                item_model(palette, &g.item),
+                                g.item.asset.as_deref(),
+                            )
+                        },
+                        |p| {
+                            surface_for_asset(palette, object_model(palette, p), p.asset.as_deref())
+                        },
+                    ),
+                    corpse_gender: corpse.and_then(|appearance| appearance.gender),
+                    corpse_seed: corpse.map(|appearance| appearance.seed),
+                    model: g.presentation.as_ref().map_or_else(
+                        || item_model(palette, &g.item),
+                        |p| object_model(palette, p),
+                    ),
+                    corpse_model: observed_creature(
                         palette,
-                        g.item
-                            .corpse
-                            .as_ref()
-                            .and_then(|appearance| appearance.asset.as_deref()),
+                        corpse.and_then(|appearance| appearance.asset.as_deref()),
                         chapel_ethereal,
-                    )
-                },
-                id: g.item.id,
-                name: tor_client_common::items::ground_name(g).to_owned(),
-                class: g.item.class,
-                quantity: g.item.quantity,
-                description: if g.presentation.is_some() {
-                    String::new()
-                } else {
-                    g.item.description.clone()
-                },
-                position: g.position,
-                reachable: g.reachable,
+                    ),
+                    id: g.item.id,
+                    name: tor_client_common::items::ground_name(g).to_owned(),
+                    class: g.item.class,
+                    quantity: g.item.quantity,
+                    description: if g.presentation.is_some() {
+                        String::new()
+                    } else {
+                        g.item.description.clone()
+                    },
+                    position: g.position,
+                    reachable: g.reachable,
+                }
             })
             .collect(),
         inventory: o

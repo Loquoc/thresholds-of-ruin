@@ -595,6 +595,7 @@ fn sightings_are_deduplicated_and_never_claim_hidden_actions() {
     let before = observation();
     let mut after = before.clone();
     let actor = ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: None,
@@ -907,6 +908,7 @@ fn ability_lines_describe_only_disclosed_participants_and_qualitative_results() 
 fn combat_lines_are_written_from_events_and_disclosed_names() {
     let mut view = observation();
     view.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: None,
@@ -1030,6 +1032,7 @@ fn every_line_says_what_it_reports_and_matches_the_plain_text() {
     let mut before = observation();
     before.ready = false;
     before.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: None,

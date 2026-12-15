@@ -1695,9 +1695,12 @@ mod tests {
             let root = world
                 .spawn((
                     ActorBody {
-                        appearance_seed: None,
+                        appearance: crate::creatures::BodyAppearance::new(
+                            tor_client_3d_model::CreatureModel::Emu,
+                            None,
+                            None,
+                        ),
                         appearance_key: String::new(),
-                        model: tor_client_3d_model::CreatureModel::Emu,
                         wearing: Default::default(),
                         hostile: false,
                         goal: crate::scene::stand(IVec3::ZERO),

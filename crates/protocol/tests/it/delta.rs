@@ -179,6 +179,7 @@ fn appearance_and_corpse_disclosures_survive_full_and_delta_round_trips() {
     let mut next = base.clone();
     next.revision += 1;
     let appearance = CreatureAppearance {
+        gender: None,
         seed: AppearanceSeed::from_digest([19; 32]),
         worn: Vec::new(),
         asset: Some("creature.equine".into()),
@@ -1127,6 +1128,7 @@ fn collection_view(count: usize) -> StateView {
             },
         });
         state.observation.visible_actors.push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             name: format!("actor {index}"),
@@ -2481,4 +2483,42 @@ fn an_unstyled_cell_beside_a_styled_room_keeps_its_own_appearance() {
     assert!(observation
         .cell_atmosphere(&observation.visible_cells[1])
         .is_none());
+}
+
+#[test]
+fn gender_only_changes_round_trip_for_the_same_creature_and_keep_explicit_neither() {
+    let mut base = room(5, 5, 1);
+    base.observation.self_appearance = Some(CreatureAppearance {
+        seed: AppearanceSeed::from_digest([21; 32]),
+        asset: None,
+        gender: None,
+        worn: Vec::new(),
+    });
+    base.observation.visible_actors.push(ActorView {
+        gender: Some(AppearanceGender::Male),
+        appearance_seed: Some(AppearanceSeed::from_digest([22; 32])),
+        name: "figure".into(),
+        description: String::new(),
+        id: ActorTarget::from_digest([23; 32]),
+        position: base.observation.visible_cells[0].position,
+        asset: None,
+        worn: Vec::new(),
+    });
+    let mut next = base.clone();
+    next.revision += 1;
+    next.observation.self_appearance.as_mut().unwrap().gender = Some(AppearanceGender::Neither);
+    next.observation.visible_actors[0].gender = Some(AppearanceGender::Female);
+    round_trip(&base, &next);
+    let old = serde_json::to_value(&base.observation).unwrap();
+    let new = serde_json::to_value(&next.observation).unwrap();
+    assert!(old["self_appearance"].get("gender").is_none());
+    assert_eq!(new["self_appearance"]["gender"], "neither");
+    assert_eq!(new["visible_actors"][0]["gender"], "female");
+    assert_eq!(
+        old["visible_actors"][0]["appearance_seed"],
+        new["visible_actors"][0]["appearance_seed"]
+    );
+    let mut invalid = new;
+    invalid["visible_actors"][0]["gender"] = serde_json::json!("not_a_gender");
+    assert!(serde_json::from_value::<Observation>(invalid).is_err());
 }

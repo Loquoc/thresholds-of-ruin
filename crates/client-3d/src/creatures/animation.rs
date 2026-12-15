@@ -6219,9 +6219,8 @@ mod profile_tests {
         let label = world.spawn_empty().id();
         let ring = world.spawn_empty().id();
         world.entity_mut(root).insert(crate::ActorBody {
-            appearance_seed: None,
+            appearance: crate::creatures::BodyAppearance::new(model, None, None),
             appearance_key: String::new(),
-            model,
             wearing: default(),
             hostile: false,
             goal: Vec3::ZERO,

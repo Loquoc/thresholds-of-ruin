@@ -242,6 +242,11 @@ impl CreatureBuild {
     pub fn active_body_package(&self) -> Option<&Arc<BodyPackage>> {
         self.body_build.as_ref().map(|body| &body.active)
     }
+    pub(crate) fn has_replacement_body(&self) -> bool {
+        self.body_build
+            .as_ref()
+            .is_some_and(|body| body.base.id != body.active.id)
+    }
     pub fn base_body_package(&self) -> Option<&Arc<BodyPackage>> {
         self.body_build.as_ref().map(|body| &body.base)
     }

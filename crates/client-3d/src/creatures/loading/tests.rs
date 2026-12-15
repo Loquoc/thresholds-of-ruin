@@ -992,9 +992,8 @@ fn the_player_is_built_before_other_pending_live_models() {
     for root in ids {
         request_in(&mut world, root, &look);
         world.entity_mut(root).insert(crate::ActorBody {
-            appearance_seed: None,
+            appearance: crate::creatures::BodyAppearance::new(CreatureModel::Human, None, None),
             appearance_key: String::new(),
-            model: CreatureModel::Human,
             wearing: default(),
             hostile: false,
             goal: Vec3::ZERO,

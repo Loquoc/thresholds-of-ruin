@@ -431,13 +431,13 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (102, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
+        (103, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
     );
 }
 
 #[test]
 fn discovery_formats_preserve_physical_envelopes() {
-    assert_eq!(tor_protocol::PROTOCOL_VERSION, 94);
+    assert_eq!(tor_protocol::PROTOCOL_VERSION, 95);
     assert_eq!(super::RULES_INPUT_FORMAT, 27);
     assert_eq!(super::REGION_INPUT_FORMAT, 10);
     // Physical framing uses unified Frame Format 8 across base, journal, and region rows.
@@ -1773,6 +1773,57 @@ fn current_scenarios_round_trip_through_the_explicit_saved_schema() {
                 "decode must not acquire regions"
             );
         }
+    }
+}
+
+#[test]
+fn scenario_species_gender_preserves_legacy_absence_and_new_authored_choices() {
+    use tor_simulation::creatures::Gender::{Female, Male, Neither};
+
+    // Format 102 already owns the required streaming cadence, but predates
+    // the authored gender field. Isolate the gender schema change.
+    let historical: BTreeMap<String, Value> = serde_json::from_str(include_str!(
+        "../fixtures/saved-scenarios-v102-interactions-v73.json"
+    ))
+    .unwrap();
+    let legacy = &historical["first-dungeon"];
+    let Owned(old) =
+        strict::<Owned<crate::Scenario>>(&serde_json::to_vec(legacy).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(Borrowed(&old)).unwrap(),
+        *legacy,
+        "older scenario bytes must not acquire explicit gender options"
+    );
+
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/first-dungeon");
+    let mut fresh = source::load(&root, 42, None, false).unwrap();
+    let mut package = (**fresh.package.as_ref().unwrap()).clone();
+    package.directory = None;
+    fresh.package = Some(Arc::new(package));
+    let encoded = serde_json::to_vec(&Borrowed(&fresh)).unwrap();
+    let Owned(new) = strict::<Owned<crate::Scenario>>(&encoded).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&Borrowed(&new)).unwrap(),
+        encoded,
+        "fresh scenario metadata must round-trip through the saved schema"
+    );
+
+    let old_species = &old.package.as_ref().unwrap().manifest.creatures.species;
+    let new_species = &new.package.as_ref().unwrap().manifest.creatures.species;
+    assert_eq!(old_species.len(), new_species.len());
+    for (id, expected) in [
+        ("human", [Male, Female].as_slice()),
+        ("ruin_scavenger", [Male, Female].as_slice()),
+        ("stone_construct", [Neither].as_slice()),
+        ("fire_wisp", [Neither].as_slice()),
+    ] {
+        assert!(old_species[id].gender_choices.is_none(), "{id}");
+        assert_eq!(
+            new_species[id].gender_choices.as_ref().unwrap().as_slice(),
+            expected,
+            "{id}"
+        );
     }
 }
 

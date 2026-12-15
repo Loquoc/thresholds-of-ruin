@@ -162,6 +162,7 @@ fn ability_verbs_select_disclosed_figures_and_keep_unfunded_admission_possible()
     ]));
     let target = super::actor_target(42);
     s.observation.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: None,
@@ -321,6 +322,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add player's own multi-cell body (ActorId(1), height 2, cells (0,0,0) and (0,0,1))
     s.observation.visible_actors.extend([
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(1),
@@ -330,6 +332,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.delver".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(1),
@@ -342,6 +345,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add 2-cell humanoid (ActorId(2), height 2, cells (3,0,0) and (3,0,1))
     s.observation.visible_actors.extend([
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(2),
@@ -351,6 +355,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.scout".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(2),
@@ -363,6 +368,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add 3-cell high giant (ActorId(3), height 3, cells at (5,0,0), (5,0,1), (5,0,2))
     s.observation.visible_actors.extend([
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(3),
@@ -372,6 +378,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.giant".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(3),
@@ -381,6 +388,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.giant".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(3),
@@ -393,6 +401,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add 2-cell wide beast (ActorId(4), width 2, height 1, cells at (0,3,0) and (1,3,0))
     s.observation.visible_actors.extend([
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(4),
@@ -402,6 +411,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.beast".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(4),
@@ -432,6 +442,7 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
     // Player local body cells at (0,0,0) and (0,0,1)
     s.observation.visible_actors.extend([
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(1),
@@ -441,6 +452,7 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
             asset: Some("creature.delver".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(1),
@@ -453,6 +465,7 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
     // Portal self-observation cells seen at (4, 0, 0) and (4, 0, 1)
     s.observation.visible_actors.extend([
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(1),
@@ -462,6 +475,7 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
             asset: Some("creature.delver".into()),
         },
         ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: super::actor_target(1),
@@ -514,6 +528,7 @@ fn carrying(s: &mut StateView) {
 
 fn goblin(s: &mut StateView) {
     s.observation.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         id: super::actor_target(42),
@@ -668,6 +683,7 @@ fn attacks_choose_figures_and_never_an_unseen_id() {
     let mut s = state();
     for id in [2, 3] {
         s.observation.visible_actors.push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             asset: None,
@@ -730,6 +746,7 @@ fn surfaces_and_unnamed_figures_use_asset_words_the_palette_holds() {
         ),
     ]);
     s.observation.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         name: String::new(),
@@ -772,6 +789,7 @@ fn surfaces_and_unnamed_figures_use_asset_words_the_palette_holds() {
 fn shared_asset_nouns_preserve_authored_names_and_parser_handles() {
     let mut s = state();
     s.observation.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         name: String::new(),
@@ -1708,6 +1726,7 @@ fn an_arbitrary_disclosed_ability_needs_no_lexicon_entry() {
     ]));
     let target = super::actor_target(42);
     s.observation.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: None,
@@ -1764,6 +1783,7 @@ fn phase5_supportive_verbs_select_self_or_an_explicit_disclosed_ally() {
     let neutral = super::actor_target(43);
     for (id, name) in [(ally, "companion"), (neutral, "stranger")] {
         s.observation.visible_actors.push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             asset: None,
@@ -2526,6 +2546,7 @@ fn examining_a_figure_names_only_its_disclosed_visible_equipment() {
         asset: None,
     };
     s.observation.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: vec![
             piece("body_armor", ItemClass::Armor, "ring mail"),

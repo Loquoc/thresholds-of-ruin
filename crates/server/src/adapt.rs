@@ -805,6 +805,26 @@ fn remembered_ground_charge(
     charges.get(&item.id).copied()
 }
 
+fn appearance_gender(gender: Option<s::creatures::Gender>) -> Option<p::AppearanceGender> {
+    gender.map(|variant| match variant {
+        s::creatures::Gender::Male => p::AppearanceGender::Male,
+        s::creatures::Gender::Female => p::AppearanceGender::Female,
+        s::creatures::Gender::Neither => p::AppearanceGender::Neither,
+    })
+}
+
+fn corpse_appearance(
+    source: &s::CorpseAppearance,
+    targets: &crate::wire_adapter::TargetScope,
+) -> p::CreatureAppearance {
+    p::CreatureAppearance {
+        seed: targets.appearance_seed(source.actor),
+        gender: appearance_gender(source.gender),
+        asset: source.asset.clone(),
+        worn: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn observation(
     view: s::Observation,
@@ -1204,11 +1224,11 @@ pub(crate) fn observation_keyed(
                     } else {
                         item_knowledge(item.knowledge)
                     },
-                    corpse: item.corpse.as_ref().map(|source| p::CreatureAppearance {
-                        seed: targets.appearance_seed(source.actor),
-                        asset: source.asset.clone(),
-                        worn: Vec::new(),
-                    }),
+                    corpse: item
+                        .corpse
+                        .as_ref()
+                        .filter(|_| item.identified && item.presentation.is_none())
+                        .map(|source| corpse_appearance(source, targets)),
                     class: item_class(item.class),
                     quantity: item.quantity,
                     appearance: item.appearance.clone(),
@@ -1265,6 +1285,13 @@ pub(crate) fn observation_keyed(
                     .presentation
                     .as_ref()
                     .map_or_else(|| actor.name.clone(), |value| value.name.to_string()),
+                gender: if actor.presentation.is_none()
+                    && actor.disclosure == s::perception::ActorDisclosure::Creature
+                {
+                    appearance_gender(actor.gender)
+                } else {
+                    None
+                },
                 appearance_seed: actor
                     .presentation
                     .as_ref()
@@ -1292,6 +1319,7 @@ pub(crate) fn observation_keyed(
         if cell.location == view.location && cell.offset != (w::Position { x: 0, y: 0, z: 0 }) {
             visible_actors.push(p::ActorView {
                 name: String::new(),
+                gender: appearance_gender(view.gender),
                 appearance_seed: Some(targets.appearance_seed(view.actor)),
                 description: String::new(),
                 id: targets.actor(view.actor),
@@ -1342,6 +1370,7 @@ pub(crate) fn observation_keyed(
         public_effects: Vec::new(),
         charts: vec![],
         self_appearance: Some(p::CreatureAppearance {
+            gender: appearance_gender(view.gender),
             seed: targets.appearance_seed(view.actor),
             asset: view.asset.clone(),
             worn: worn_views(&view.worn),
@@ -1388,11 +1417,11 @@ pub(crate) fn observation_keyed(
                     .parse()
                     .expect("validated simulation identity"),
                 knowledge: item_knowledge(item.knowledge),
-                corpse: item.corpse.as_ref().map(|source| p::CreatureAppearance {
-                    seed: targets.appearance_seed(source.actor),
-                    asset: source.asset.clone(),
-                    worn: Vec::new(),
-                }),
+                corpse: item
+                    .corpse
+                    .as_ref()
+                    .filter(|_| item.identified)
+                    .map(|source| corpse_appearance(source, targets)),
                 class: item_class(item.class),
                 quantity: item.quantity,
                 appearance: item.appearance.clone(),

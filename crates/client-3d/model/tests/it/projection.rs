@@ -68,6 +68,7 @@ fn upper_body_and_portal_images_do_not_replace_the_players_known_foot_position()
     let seed = AppearanceSeed::from_digest([27; 32]);
     // The own body outside the eye scene still wears what it discloses.
     observed.self_appearance = Some(CreatureAppearance {
+        gender: None,
         seed,
         asset: None,
         worn: vec![WornView {
@@ -217,21 +218,28 @@ fn projected_picture_sequence_waits_for_geometry_not_live_outcomes() {
 #[test]
 fn own_body_and_corpses_use_disclosed_appearance_without_parsing_names() {
     use tor_protocol::{
-        AppearanceSeed, CreatureAppearance, GroundItemView, PaletteBody, PaletteUpdate,
+        AppearanceGender, AppearanceSeed, CreatureAppearance, GroundItemView, PaletteBody,
+        PaletteUpdate,
     };
     let appearance = CreatureAppearance {
+        gender: Some(AppearanceGender::Neither),
         seed: AppearanceSeed::from_digest([23; 32]),
         worn: Vec::new(),
         asset: Some("creature.equine.authored".into()),
     };
     let mut observed = observation();
-    observed.visible_actors.clear();
+    let mut other = observed.visible_actors[0].clone();
+    other.gender = Some(AppearanceGender::Male);
+    observed.visible_actors = vec![other];
     observed.self_appearance = Some(appearance.clone());
     observed.ground_items.clear();
     observed.ground_items.push(GroundItemView {
         presentation: None,
         item: ItemView {
-            corpse: Some(appearance.clone()),
+            corpse: Some(CreatureAppearance {
+                gender: Some(AppearanceGender::Female),
+                ..appearance.clone()
+            }),
             class: ItemClass::Corpse,
             quantity: 1,
             id: ItemTarget::from_digest([13; 32]),
@@ -261,8 +269,19 @@ fn own_body_and_corpses_use_disclosed_appearance_without_parsing_names() {
     let projected = view(&from_observation(observed), &palette);
     let own = projected.actors.iter().find(|actor| actor.is_self).unwrap();
     assert_eq!(own.model, CreatureModel::Equine);
+    assert_eq!(own.gender, Some(AppearanceGender::Neither));
+    let other = projected
+        .actors
+        .iter()
+        .find(|actor| !actor.is_self)
+        .unwrap();
+    assert_eq!(other.gender, Some(AppearanceGender::Male));
     assert_eq!(own.appearance_seed, Some(appearance.seed));
     assert_eq!(projected.items[0].corpse_model, own.model);
+    assert_eq!(
+        projected.items[0].corpse_gender,
+        Some(AppearanceGender::Female)
+    );
     assert_eq!(projected.items[0].corpse_seed, own.appearance_seed);
 }
 
@@ -512,6 +531,7 @@ fn false_corpse_and_stair_models_keep_real_handles_and_item_mechanics() {
     o.visible_actors.clear();
     let real = ItemView {
         corpse: Some(CreatureAppearance {
+            gender: None,
             seed: AppearanceSeed::from_digest([28; 32]),
             worn: Vec::new(),
             asset: Some("creature.equine".into()),
@@ -559,6 +579,7 @@ fn false_corpse_and_stair_models_keep_real_handles_and_item_mechanics() {
     assert_eq!(false_item.model, ItemModel::Potion);
     assert_eq!(false_item.name, "silver flask");
     assert_eq!(false_item.corpse_seed, None);
+    assert_eq!(false_item.corpse_gender, None);
     assert_eq!(false_item.corpse_model, CreatureModel::Placeholder);
     assert!(false_item.description.is_empty());
     assert_eq!(false_item.id, real.id);

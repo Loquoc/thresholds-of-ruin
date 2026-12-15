@@ -14,6 +14,10 @@ use tor_world::{Location, RegionId, Shared};
 #[serde(deny_unknown_fields)]
 pub(crate) struct ActorRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
+    birth_gender: Option<crate::creatures::Gender>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    form_gender: Option<crate::creatures::Gender>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     natural_rest: Option<crate::natural_rest::LairRest>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     hallucination: Option<crate::hallucination_clock::HallucinationCadence>,
@@ -62,6 +66,10 @@ impl<'de> Deserialize<'de> for ActorRecord {
         #[serde(deny_unknown_fields)]
         struct Fields {
             #[serde(default)]
+            birth_gender: Option<crate::creatures::Gender>,
+            #[serde(default)]
+            form_gender: Option<crate::creatures::Gender>,
+            #[serde(default)]
             natural_rest: Option<crate::natural_rest::LairRest>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             hallucination: Option<crate::hallucination_clock::HallucinationCadence>,
@@ -106,6 +114,8 @@ impl<'de> Deserialize<'de> for ActorRecord {
         }
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         Ok(Self {
+            birth_gender: fields.birth_gender,
+            form_gender: fields.form_gender,
             natural_rest: fields.natural_rest,
             hallucination: fields.hallucination,
             guise: fields.guise,
@@ -150,6 +160,8 @@ struct CombatantRecord {
 impl ActorRecord {
     pub(crate) fn capture(actor: &Actor) -> Self {
         Self {
+            birth_gender: actor.birth_gender,
+            form_gender: actor.form_gender,
             natural_rest: actor.natural_rest,
             hallucination: actor.hallucination.clone(),
             guise: actor.guise.clone(),
@@ -204,6 +216,8 @@ impl ActorRecord {
             })
             .collect::<Result<Vec<_>, crate::checkpoint::PersistError>>()?;
         let state = Actor {
+            birth_gender: self.birth_gender,
+            form_gender: self.form_gender,
             natural_rest: self.natural_rest,
             hallucination: self.hallucination.clone(),
             guise: self.guise.clone(),
@@ -250,7 +264,25 @@ impl ActorRecord {
             asset: self.asset.clone(),
             substance: Default::default(),
         };
-        if state.natural_rest.is_some_and(|rest| !rest.valid())
+        let build = state
+            .combat
+            .as_ref()
+            .map(|combat| combat.creature().build());
+        // The stored catalog, not today's scenario source, determines whether
+        // each body had to choose a variant. Never reroll while restoring.
+        let valid_gender =
+            |value, choices: Option<&crate::creatures::GenderChoices>| match (value, choices) {
+                (None, None) => true,
+                (Some(gender), Some(choices)) => choices.as_slice().contains(&gender),
+                _ => false,
+            };
+        if !valid_gender(
+            state.birth_gender,
+            build.and_then(|build| build.birth_gender_choices()),
+        ) || !valid_gender(
+            state.form_gender,
+            build.and_then(|build| build.form_gender_choices()),
+        ) || state.natural_rest.is_some_and(|rest| !rest.valid())
             || !crate::hallucination_clock::valid_for(&state)
             || !state.readied_ambush.valid_for(&state)
             || !state.awareness.valid_for(&state)
@@ -296,6 +328,17 @@ mod public_plan_record_tests {
             serde_json::from_slice::<ActorRecord>(&bytes).unwrap(),
             record
         );
+        assert!(
+            value.get("birth_gender").is_none(),
+            "absent legacy value must not be rewritten as neither"
+        );
+        let mut invalid_gender = value.clone();
+        invalid_gender["birth_gender"] = serde_json::json!("female");
+        let invalid_gender: ActorRecord = serde_json::from_value(invalid_gender).unwrap();
+        assert!(matches!(
+            invalid_gender.restore(id, game.content.clone(), &BTreeMap::new()),
+            Err(crate::checkpoint::PersistError::ActorState { actor }) if actor == id
+        ));
         let fields = [
             "hallucination",
             "guise",

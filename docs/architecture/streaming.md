@@ -354,8 +354,8 @@ performance fixture) don't, so their measurements stay comparable.
   any more are frozen or detached only when a command's clock crosses a
   multiple of the scenario's `streaming.release_every` (1000 ticks by
   default), which settles every pin from the reference points. A period of 0
-  releases after every command. The period is saved with the scenario
-  (save format 102), so replay makes the same transitions.
+  releases after every command. The period is saved with the scenario, so replay
+  makes the same transitions.
 - **Revisions.** When a transition changes anything, each loaded actor's
   view is compared before and after, and only actors whose view changed get
   a new revision. So an update never discloses a change nobody could see,

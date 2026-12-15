@@ -1,4 +1,4 @@
-//! Source metadata and retained-source construction, never actor-name inference.
+//! Species presentation metadata and source-free retained construction.
 use crate::scenario_package::{resolve_source, Package};
 use serde_json::{json, Value};
 use tor_simulation::content_ids::SpeciesId;
@@ -154,4 +154,91 @@ fn saved_species_metadata_is_required_nullable_and_nested_tuple_is_closed() {
         .unwrap()
         .detection_appearance(&SpeciesId::new("rogue.human").unwrap())
         .is_none());
+}
+
+#[test]
+fn authored_gender_choices_survive_retained_source_without_turning_absence_into_neither() {
+    let original = package();
+    let mut value = serde_json::to_value(&original.manifest).unwrap();
+    let species = value["creatures"]["species"].as_object_mut().unwrap();
+    // Model a retained catalog written before this field existed for this species.
+    species
+        .get_mut("rogue.emu")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("gender_choices");
+    let manifest = serde_json::from_value(value).expect("species accepts explicit gender choices");
+    let edited = Package::from_parts_scripted(
+        manifest,
+        vec![],
+        &original.rules_source,
+        original.scripts.clone(),
+    )
+    .unwrap();
+    let retained = crate::storage::schema::scenario::encode_content_package(&edited).unwrap();
+    let reopened = crate::storage::schema::scenario::decode_content_package(&retained).unwrap();
+    assert!(reopened.directory.is_none());
+    assert_eq!(
+        crate::storage::schema::scenario::encode_content_package(&reopened).unwrap(),
+        retained
+    );
+    let output = serde_json::to_value(&reopened.manifest).unwrap();
+    let species = &output["creatures"]["species"];
+    assert_eq!(species["rogue.nymph"]["gender_choices"], json!(["female"]));
+    assert_eq!(
+        species["rogue.human"]["gender_choices"],
+        json!(["male", "female"])
+    );
+    assert_eq!(
+        species["rogue.venus_flytrap"]["gender_choices"],
+        json!(["neither"])
+    );
+    assert!(species["rogue.emu"].get("gender_choices").is_none());
+    use tor_simulation::creatures::Gender;
+    let content = reopened.content().unwrap();
+    let definitions = &content.catalog().species;
+    for id in ["rogue.nymph", "rogue.medusa"] {
+        let choices = definitions[&SpeciesId::new(id).unwrap()]
+            .gender_choices
+            .as_ref()
+            .unwrap();
+        for seed in [0, 42, u64::MAX] {
+            assert_eq!(choices.select(seed), Gender::Female);
+        }
+    }
+    let plant = &definitions[&SpeciesId::new("rogue.venus_flytrap").unwrap()];
+    assert_eq!(
+        plant.gender_choices.as_ref().unwrap().select(42),
+        Gender::Neither
+    );
+    assert!(definitions[&SpeciesId::new("rogue.emu").unwrap()]
+        .gender_choices
+        .is_none());
+}
+
+#[test]
+fn non_rogue_authored_species_choices_are_not_inferred_from_body_or_name() {
+    use tor_simulation::creatures::Gender;
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/haunted-chapel");
+    let chapel = crate::scenario_package::load(&root, 7, None, false)
+        .unwrap()
+        .package
+        .unwrap();
+    let content = chapel.content().unwrap();
+    let species = &content.catalog().species;
+    let ghost = &species[&SpeciesId::new("ghost").unwrap()];
+    let choices = ghost.gender_choices.as_ref().unwrap();
+    assert_eq!(choices.as_slice(), &[Gender::Male, Gender::Female]);
+    let selected: std::collections::BTreeSet<_> = (0..8).map(|seed| choices.select(seed)).collect();
+    assert_eq!(selected, [Gender::Male, Gender::Female].into());
+    assert_eq!(
+        species[&SpeciesId::new("human").unwrap()]
+            .gender_choices
+            .as_ref()
+            .unwrap()
+            .as_slice(),
+        &[Gender::Male, Gender::Female]
+    );
 }

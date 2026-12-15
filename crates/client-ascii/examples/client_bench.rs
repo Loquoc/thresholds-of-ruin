@@ -139,6 +139,7 @@ fn main() {
                             .open = open;
                         view.observation.visible_actors = if open {
                             vec![ActorView {
+                                gender: None,
                                 appearance_seed: None,
                                 worn: Vec::new(),
                                 asset: None,

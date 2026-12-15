@@ -186,6 +186,7 @@ class Native3DProcesses(ProcessTestCase):
             frame = self.act(player, {"type": "wait"})
         else:
             self.fail("seed 7 did not produce a ghost glimpse")
+        self.assertEqual(ghost["gender"], "male", "the fixed-seed, genuinely glimpsed ghost")
         player.stop()
         attacks = []
         def observe(message):
@@ -201,6 +202,9 @@ class Native3DProcesses(ProcessTestCase):
         initial = self.captured(window, lambda f: f["has_control"] and not f["busy"]
                                 and any(a["name"] == "ghost" and a["model_ready"] for a in f["actors"]))
         target = next(actor for actor in initial["actors"] if actor["name"] == "ghost")
+        self.assertEqual(target["target"], ghost["id"])
+        self.assertEqual(target["presented_plan"], "Biped")
+        self.assertEqual(target["presented_biped_body"], "masculine")
         self.assertTrue(target["hostile"], "the glimpsed ghost must be an attackable hostile")
         self.assertIsNotNone(target["screen"])
         mouse = self.native_mouse(window)
@@ -870,6 +874,11 @@ class Native3DProcesses(ProcessTestCase):
 
     def test_complete_peaceful_menagerie_renders_and_waits_without_hostility(self):
         self.server(scenario="peaceful-menagerie")
+        observer, headless = self.client()
+        disclosed = {row["name"]: row for row in headless["state"]["observation"]["visible_actors"]}
+        self.assertEqual(disclosed["nymph"]["gender"], "female")
+        self.assertEqual(disclosed["venus flytrap"]["gender"], "neither")
+        observer.stop()
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
             "--connect", self.address, "--capture", self.directory / "peaceful-hall",
@@ -882,6 +891,13 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(len(initial["actors"]), 27, "all 26 mob types and the visitor must be openly visible")
         self.assertIn("xeroc", {actor["name"] for actor in initial["actors"]})
         self.assertIn("phantom", {actor["name"] for actor in initial["actors"]})
+        shown = {actor["target"]: actor for actor in initial["actors"]}
+        nymph = shown[disclosed["nymph"]["id"]]
+        self.assertEqual(nymph["presented_plan"], "Biped")
+        self.assertEqual(nymph["presented_biped_body"], "feminine")
+        flytrap = shown[disclosed["venus flytrap"]["id"]]
+        self.assertEqual(flytrap["presented_plan"], "Rooted")
+        self.assertIsNone(flytrap["presented_biped_body"])
         native = self.native_keys(window)
         previous = initial
         for _ in range(3):

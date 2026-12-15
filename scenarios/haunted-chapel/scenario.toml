@@ -18,6 +18,7 @@ characters = [{ id = 1, asset = "creature.humanoid.human", anchor = "1/start", t
 stone = ["creature.undead.ghost.haunted-chapel"]
 
 [creatures.species.human]
+gender_choices = ["male", "female"]
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000 }
 kind = "humanoid"
 attributes = { strength = 1, speed = 0, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
@@ -26,6 +27,7 @@ modifiers = [{ scope = "always", op = { kind = "add", stat = { kind = "health" }
 
 # Native to the Ethereal Plane; it flies, so it never needs ether-gliding.
 [creatures.species.ghost]
+gender_choices = ["male", "female"]
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000 }
 kind = "undead"
 attributes = { strength = 0, speed = 0, intellect = 0, willpower = 2, awareness = 2, presence = 1 }
