@@ -1327,6 +1327,40 @@ class Native3DProcesses(ProcessTestCase):
             self.assertNotEqual(restored["joints"], initial["joints"], "the equipped model must actually animate")
 
     @model_generation.local
+    def test_long_locks_drape_to_the_shoulder_before_parting(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [576, 640],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 17,
+                        "body": {"woman": True, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [1.75, 1.22, 0],
+                         "target": [0, 1.17, 0], "fov_degrees": 35}],
+            "events": [], "captures": [{"tick": 1, "name": "drape", "camera": "side"}],
+        }
+        source = self.directory / "drape.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "drape"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "drape.png").read_bytes())
+        self.assertEqual((w, h), (576, 640))
+        # In profile the cool grey backdrop used to show through a large arch
+        # between the warm brown locks and the neck, just below the jaw.
+        gaps = []
+        for row in rows[348:372]:
+            def warm(x):
+                return row[x * stride] > row[x * stride + 2] + 2
+
+            hair = [x for x in range(170, 287) if warm(x)]
+            self.assertGreater(len(hair), 18)
+            gaps.append(sum(not warm(x) for x in range(hair[0], 287)))
+        self.assertLess(sum(gaps) / len(gaps), 12, gaps)
+
+    @model_generation.local
     def test_redressed_head_matches_a_cold_render_in_both_outfit_orders(self):
         from render_pixels import decode_png
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))

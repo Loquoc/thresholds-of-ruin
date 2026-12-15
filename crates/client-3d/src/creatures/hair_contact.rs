@@ -141,6 +141,7 @@ pub(super) struct HairState {
     support: super::visual_contact::Scene,
     scale: Vec3,
     controls: Vec<ControlCurve>,
+    radii: Vec<Vec<f32>>,
     last_frame: Option<(Affine3A, ContactDetail)>,
     settled: bool,
     rest_frame: Option<Affine3A>,
@@ -291,18 +292,22 @@ pub(super) fn spawn(
         assert!(curve.points.len() >= 2);
         assert_eq!(curve.points.len(), curve.attached.len());
     }
+    let frame = head * at.compute_affine();
     let mut hair = HairState {
         meshes: Vec::new(),
         support: super::visual_contact::Scene::new(support, contacts),
         scale,
         controls: curves.to_vec(),
+        radii: curves
+            .iter()
+            .map(|curve| lock_radii(curve, scale, frame))
+            .collect(),
         last_frame: None,
         settled: false,
         rest_frame: None,
         fitted: Vec::new(),
         fitted_rest: Vec::new(),
     };
-    let frame = head * at.compute_affine();
     assert_eq!(
         models.len(),
         curves.len(),
@@ -516,6 +521,83 @@ pub(super) fn apply(solved: HairSolve, meshes: &mut Assets<Mesh>, current: Conta
     reused
 }
 
+/// A lock flattens where it crosses the shoulder. Use its resting height
+/// so nodding cannot change its thickness. Keep the lower fall off the chest.
+fn lock_radii(curve: &ControlCurve, scale: Vec3, rest: Affine3A) -> Vec<f32> {
+    let thickness = scale.max_element() / anatomy::HIP_SCALE.min_element();
+    curve
+        .points
+        .iter()
+        .map(|&(point, radius)| {
+            let y = rest.transform_point3(point * scale).y / anatomy::HIP_SCALE.y;
+            let below = ((0.54 - y) / 0.15).clamp(0.0, 1.0);
+            let radius = radius * thickness;
+            radius * (0.70 + 0.30 * below) + 0.010 * below
+        })
+        .collect()
+}
+
+/// Ease the conservative arm proxy at shoulder height. Let the lock
+/// settle slightly into the sleeve without losing the torso surface.
+fn hair_distance(support: &super::visual_contact::Scene, p: Vec3) -> f32 {
+    let allowance = ((p.y - 0.50) * 0.75).clamp(0.0, 0.035);
+    support.distance_with_inset(p, allowance)
+}
+
+fn drape_rest(
+    curve: &ControlCurve,
+    points: &[Vec3],
+    radii: &[f32],
+    support: &crate::sdf::Sculpt,
+) -> Vec<Vec3> {
+    super::deformation::fit_surface_controls(
+        points,
+        radii,
+        &curve.attached,
+        curve.support_side,
+        |p, side, clearance| {
+            // Above the collar the fall still follows the cheek. A horizontal
+            // cast against the neck would force the locks apart at the jaw.
+            if side == SupportSide::Front && p.y > 0.48 {
+                return None;
+            }
+            geometry::torso_surface_hit_offset(
+                support,
+                p.x,
+                p.y,
+                side == SupportSide::Front,
+                clearance,
+            )
+        },
+    )
+}
+
+/// Ease sideways kinks in the initial fall before storing segment lengths.
+/// Keep the roots and tips, and let contact settle the adjusted centerline.
+fn fit_lock(
+    curve: &ControlCurve,
+    rest: &[Vec3],
+    radii: &[f32],
+    distance: impl Fn(Vec3) -> f32,
+) -> Vec<Vec3> {
+    let mut fitted = chain::fit(rest, radii, &curve.attached, &distance);
+    if curve.support_side == Some(SupportSide::Front) {
+        for _ in 0..2 {
+            let mut left = fitted[0];
+            for i in 1..fitted.len() - 1 {
+                let point = fitted[i];
+                if !curve.attached[i] {
+                    let middle = (left + fitted[i + 1]) * 0.5;
+                    fitted[i].x = point.x * 0.25 + middle.x * 0.75;
+                }
+                left = point;
+            }
+        }
+        return chain::fit(&fitted, radii, &curve.attached, distance);
+    }
+    fitted
+}
+
 /// Fit the hair to its head `frame` and body contacts, without touching any
 /// asset, so solves for many wearers can run side by side. None when there
 /// is nothing new to show: a paused clock, or a still and settled head.
@@ -556,6 +638,7 @@ pub(super) fn solve(
                 .collect()
         })
         .collect();
+    let movement = hair.rest_frame.map(|previous| frame * previous.inverse());
     let fitted: Vec<_> = hair
         .controls
         .iter()
@@ -563,22 +646,16 @@ pub(super) fn solve(
         .enumerate()
         .map(|(index, (source, targets))| {
             let pinned = &source.attached;
-            let radii: Vec<_> = source
-                .points
-                .iter()
-                .map(|(_, r)| {
-                    r * hair.scale.max_element() / anatomy::HIP_SCALE.min_element() + 0.020
-                })
-                .collect();
-            if let (Some(previous), Some(points), Some(rest)) = (
-                hair.rest_frame,
+            let radii = &hair.radii[index];
+            let distance = |p| hair_distance(&hair.support, p);
+            if let (Some(movement), Some(points), Some(rest)) = (
+                movement,
                 hair.fitted.get(index),
                 hair.fitted_rest.get(index),
             ) {
                 // Rest and history live in torso support space. Only socket
                 // targets follow head rotation; free history is never carried
                 // through a rigid head transform before the contact solve.
-                let movement = frame * previous.inverse();
                 let posed: Vec<_> = rest
                     .iter()
                     .map(|p| {
@@ -586,33 +663,18 @@ pub(super) fn solve(
                     })
                     .collect();
                 let target = super::deformation::hanging_targets(rest, &posed, pinned);
-                let distance = |p| hair.support.distance(p);
                 if detail == ContactDetail::Distant {
                     chain::advance::<{ chain::DISTANT }>(
-                        points, &target, rest, dt, &radii, pinned, distance,
+                        points, &target, rest, dt, radii, pinned, distance,
                     )
                 } else {
                     chain::advance::<{ chain::FULL }>(
-                        points, &target, rest, dt, &radii, pinned, distance,
+                        points, &target, rest, dt, radii, pinned, distance,
                     )
                 }
             } else {
-                let rest = super::deformation::fit_surface_controls(
-                    targets,
-                    &radii,
-                    pinned,
-                    source.support_side,
-                    |p, side, clearance| {
-                        geometry::torso_surface_hit_offset(
-                            &hair.support,
-                            p.x,
-                            p.y,
-                            side == SupportSide::Front,
-                            clearance,
-                        )
-                    },
-                );
-                chain::fit(&rest, &radii, pinned, |p| hair.support.distance(p))
+                let rest = drape_rest(source, targets, radii, &hair.support);
+                fit_lock(source, &rest, radii, distance)
             }
         })
         .collect();
@@ -659,7 +721,7 @@ pub(super) fn solve(
                 &part.triangles,
                 &edges,
                 &part.influence,
-                &|p| hair.support.distance(p),
+                &|p| hair_distance(&hair.support, p),
             );
             record_stage(&mut profile, 2, started);
         }
@@ -1406,12 +1468,10 @@ mod tests {
         let curves: Vec<_> = hair.controls.iter().enumerate().map(|(index, source)| {
             let pinned = &source.attached;
             let authored: Vec<_> = source.points.iter().map(|(p, _)| frame.transform_point3(*p * hair.scale) / anatomy::HIP_SCALE).collect();
-            let radii: Vec<_> = source.points.iter().map(|(_, r)| r * hair.scale.max_element() / anatomy::HIP_SCALE.min_element() + 0.020).collect();
-            let rest = super::deformation::fit_surface_controls(&authored, &radii, pinned, source.support_side, |p, side, clearance| {
-                geometry::torso_surface_hit_offset(&hair.support, p.x, p.y, side == SupportSide::Front, clearance)
-            });
-            let body = chain::fit(&rest, &radii, pinned, |p| hair.support.body.distance(p));
-            let full = chain::fit(&rest, &radii, pinned, |p| hair.support.distance(p));
+            let radii = &hair.radii[index];
+            let rest = drape_rest(source, &authored, radii, &hair.support);
+            let body = chain::fit(&rest, radii, pinned, |p| hair.support.body.distance(p));
+            let full = fit_lock(source, &rest, radii, |p| hair_distance(&hair.support, p));
             serde_json::json!({"index":index,"authored":arrays(&authored),"surface_fit":arrays(&rest),"support_side":format!("{:?}",source.support_side),"radii":radii,"pinned":pinned,"body_only":arrays(&body),"full_contact":arrays(&full),"current":arrays(&hair.fitted[index])})
         }).collect();
         let surfaces: Vec<_> = hair.meshes.iter().map(|part| {

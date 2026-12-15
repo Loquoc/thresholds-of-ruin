@@ -394,7 +394,21 @@ impl Scene {
         true
     }
     pub fn distance(&self, p: Vec3) -> f32 {
-        let mut best = self.body.distance(p);
+        self.nearest_posed(p, self.body.distance(p))
+    }
+
+    /// Allow soft material to settle into a posed sleeve, never into the torso.
+    pub(super) fn distance_with_inset(&self, p: Vec3, inset: f32) -> f32 {
+        let body = self.body.distance(p);
+        let closest = self.nearest_posed(p, body);
+        if closest < body && inset > 0.0 {
+            (closest + inset).min(body)
+        } else {
+            closest
+        }
+    }
+
+    fn nearest_posed(&self, p: Vec3, mut best: f32) -> f32 {
         for group in &self.groups {
             let cylinders = &self.posed[group.clone()];
             let local = cylinders[0].to_local.transform_point3(p);
@@ -693,6 +707,11 @@ mod tests {
                             scene.distance(point).to_bits(),
                             expected.to_bits(),
                             "point {point:?}"
+                        );
+                        let body = scene.body.distance(point);
+                        assert_eq!(
+                            scene.distance_with_inset(point, 0.035),
+                            (expected + 0.035).min(body)
                         );
                     }
                 }
