@@ -170,6 +170,44 @@ mod transport_tests {
     }
 
     #[test]
+    fn distant_turns_bound_contact_work_and_keep_the_shoulder_clear() {
+        let rest = std::array::from_fn::<_, 9, _>(|i| Vec3::NEG_Y * (i as f32 * 0.06));
+        let mut pinned = [false; 9];
+        pinned[0] = true;
+        let mut far = rest.to_vec();
+        let mut reference = far.clone();
+        let shoulder = |p: Vec3| p.distance(Vec3::new(0.10, -0.24, 0.0)) - 0.09;
+        let queries = std::cell::Cell::new(0);
+        let mut worst = 0.0_f32;
+        for tick in 1..=64 {
+            let shift = 0.045 * (std::f32::consts::TAU * tick as f32 / 32.0).sin();
+            let targets = rest.map(|p| p + Vec3::X * shift);
+            far = advance::<DISTANT>(&far, &targets, &rest, 0.025, &[0.01; 9], &pinned, |p| {
+                queries.set(queries.get() + 1);
+                shoulder(p)
+            });
+            reference = advance::<FULL>(
+                &reference, &targets, &rest, 0.025, &[0.01; 9], &pinned, shoulder,
+            );
+            assert_eq!(far[0], targets[0]);
+            for (&point, &ideal) in far.iter().zip(&reference) {
+                assert!(shoulder(point) >= 0.009, "{tick}: {point:?}");
+                worst = worst.max(point.distance(ideal));
+            }
+            for pair in far.windows(2) {
+                assert!((pair[0].distance(pair[1]) - 0.06).abs() < 0.005);
+            }
+        }
+        eprintln!("distant queries={} max drift={worst}", queries.get());
+        assert!(worst < 0.01);
+        assert!(
+            queries.get() < 64 * 160,
+            "{} field evaluations",
+            queries.get()
+        );
+    }
+
+    #[test]
     fn distant_lock_limits_field_queries_but_still_sweeps_the_predicted_motion() {
         let rest: Vec<_> = (0..9).map(|i| Vec3::NEG_Y * (i as f32 * 0.06)).collect();
         let mut targets = rest.clone();
@@ -403,6 +441,10 @@ fn solve<const PASSES: usize>(
         } else {
             (4, 1.0)
         };
+        // For distant locks the intermediate length iterations are only
+        // proposals. Sweep each free point once from its last safe position
+        // to the combined proposal before accepting any displacement.
+        let batch = animated && PASSES == DISTANT;
         for _ in 0..sweeps {
             for (i, &length) in lengths.iter().enumerate() {
                 let delta = points[i + 1] - points[i];
@@ -419,7 +461,7 @@ fn solve<const PASSES: usize>(
                         points[i] + correction,
                         radii[i],
                         distance,
-                        animated,
+                        animated && !batch,
                     );
                 }
                 if !pinned[i + 1] {
@@ -428,8 +470,15 @@ fn solve<const PASSES: usize>(
                         points[i + 1] - correction,
                         radii[i + 1],
                         distance,
-                        animated,
+                        animated && !batch,
                     );
+                }
+            }
+        }
+        if batch {
+            for i in 0..points.len() {
+                if !pinned[i] {
+                    points[i] = move_with_contact(before[i], points[i], radii[i], distance);
                 }
             }
         }
@@ -445,7 +494,14 @@ fn solve<const PASSES: usize>(
             if mobility == 0 {
                 continue;
             }
-            for t in [0.25, 0.5, 0.75] {
+            // Midpoints steer interim distant passes. Check both quarters
+            // as well on the final pass and before accepting convergence.
+            let samples: &[f32] = if batch && pass + 1 < PASSES {
+                &[0.5]
+            } else {
+                &[0.25, 0.5, 0.75]
+            };
+            for &t in samples {
                 let p = points[i].lerp(points[i + 1], t);
                 let radius = radii[i] + (radii[i + 1] - radii[i]) * t;
                 let weights = [1.0 - t, t];
@@ -466,6 +522,9 @@ fn solve<const PASSES: usize>(
                     }
                 }
             }
+        }
+        if batch && pass + 1 < PASSES {
+            continue;
         }
         // The initial fit becomes the permanent rest shape. Keep its exact
         // fixed-point rule, including the first pass for overlapping controls.
