@@ -70,7 +70,7 @@ pub(crate) enum CloakPolicy {
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RenderProfile {
-    /// Allow reduced rigid creature meshes at small projected sizes.
+    /// Allow reduced creature body meshes at small projected sizes.
     pub lod: bool,
     /// Stagger the hip panels of distant resting NPCs.
     pub pace_hips: bool,

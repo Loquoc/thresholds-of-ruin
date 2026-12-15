@@ -82,6 +82,64 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
     }
 }
 
+#[test]
+fn soft_grid_tracks_the_average_posed_surface_and_rejects_other_palettes() {
+    let mut mesh = sheet();
+    let n = mesh.count_vertices();
+    let joints = vec![[0, 1, 2, 3]; n];
+    let weights: Vec<_> = (0..n)
+        .map(|i| {
+            let t = (i % 65) as f32 / 128.;
+            [0.5 - t, t, 0.2, 0.3]
+        })
+        .collect();
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(joints.clone()),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights.clone());
+    let reduced = simplify(&mesh, CELL).expect("soft body grid").mesh;
+    let Some(VertexAttributeValues::Uint16x4(ids)) = reduced.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!()
+    };
+    assert!(ids.iter().all(|i| *i == [0, 1, 2, 3]));
+    let Some(VertexAttributeValues::Float32x4(blends)) =
+        reduced.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!()
+    };
+    let points = |m: &Mesh| {
+        let Some(VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!()
+        };
+        p.iter().copied().map(Vec3::from_array).collect::<Vec<_>>()
+    };
+    let pose = |p: Vec3, w: &[f32; 4]| p + Vec3::new(w[1], -w[2], w[3]) * 0.04;
+    let mut expected = HashMap::new();
+    for (p, w) in points(&mesh).into_iter().zip(&weights) {
+        let bin = expected
+            .entry((p / CELL).round().as_ivec3())
+            .or_insert((Vec3::ZERO, 0.));
+        bin.0 += pose(p, w);
+        bin.1 += 1.;
+    }
+    assert_eq!(blends.len(), reduced.count_vertices());
+    for (p, w) in points(&reduced).into_iter().zip(blends) {
+        let (sum, count) = expected[&(p / CELL).round().as_ivec3()];
+        assert!((w.iter().sum::<f32>() - 1.).abs() < 1e-6);
+        assert!(pose(p, w).distance(sum / count) < 1e-6);
+    }
+    let mut other = joints;
+    other[1] = [1, 0, 2, 3];
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(other),
+    );
+    assert!(simplify(&mesh, CELL).is_none());
+}
+
 fn sheet() -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::new();

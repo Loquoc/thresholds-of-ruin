@@ -453,7 +453,7 @@ The `baked_cave_materials` frame statistic counts materials with both textures
 bound and baked sampling enabled.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
-large, opaque rigid body meshes on two grids. The far grid uses 0.026 model
+large, opaque body meshes on two grids. The far grid uses 0.026 model
 units and the intermediate grid uses 0.011. Both start from the original
 mesh and preserve its bounds and material. Each reduction must remove at
 least two thirds of the vertices and triangles. The intermediate mesh must
@@ -470,8 +470,11 @@ the part keeps its original mesh until the far level is appropriate.
 Each level becomes eligible when one grid cell projects to less than 1.25
 physical pixels at the body center. It stays eligible until that cell reaches
 1.6 pixels. The renderer chooses the coarsest eligible level. The player and
-open portrait owner retain full resolution. Skinned and deforming surfaces,
-stand-ins and offline studies are unchanged. Use `full,lod=off` or
+open portrait owner retain full resolution. Soft body surfaces with a shared
+frame and up to three moving regions retain their original joints. Each grid
+cell averages the vertex weights so its center follows the average motion
+during breathing and movement. Cloth, hair, other skinning layouts, stand-ins
+and offline studies retain their existing geometry. Use `full,lod=off` or
 `low,lod=off` for the respective reference.
 
 The last sampled exploration view reports `mesh_detail` in frame stats.

@@ -218,12 +218,21 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
     rig.detail
         .select(25., &mut state.get_mut(&mut world).unwrap());
     let mut changed = 0;
+    let mut soft = 0;
     for &(entity, source, bounds) in &before {
         let node = world.entity(entity);
         let selected = node.get::<Mesh3d>().unwrap().0.id();
         if selected != source {
             assert!(node.contains::<BodySurface>());
-            assert!(!node.contains::<SkinnedMesh>());
+            if let Some(skin) = node.get::<SkinnedMesh>() {
+                assert_eq!(skin.joints.len(), 4);
+                assert!(skin
+                    .joints
+                    .iter()
+                    .any(|&e| world.get::<crate::props::SoftBone>(e).is_some()));
+                assert!(!node.contains::<bevy::camera::visibility::DynamicSkinnedMeshBounds>());
+                soft += 1;
+            }
             assert!(!node.contains::<crate::picking::LooseBounds>());
             let current = node.get::<Aabb>().unwrap();
             assert_eq!(current.center, bounds.unwrap().center);
@@ -236,7 +245,8 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
             changed += 1;
         }
     }
-    assert!(changed > 0);
+    assert!(changed > soft, "keep rigid reductions");
+    assert!(soft > 0, "dense soft body meshes still at full detail");
     rig.detail
         .select(150., &mut state.get_mut(&mut world).unwrap());
     for (entity, source, _) in before {

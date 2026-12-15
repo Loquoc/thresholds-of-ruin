@@ -1,4 +1,4 @@
-//! Distance detail for immutable, rigid surfaces on live creature rigs.
+//! Distance detail for rigid and soft body surfaces on live creature rigs.
 //! Fitting, picking, animation and joint placement always use the authored model.
 pub(super) mod rigid;
 use super::{BodySurface, Rig};
@@ -57,6 +57,22 @@ pub(super) fn pack_shading(mesh: &mut Mesh) {
     }
 }
 
+// props::skin uses one common frame and up to three translation-only
+// offsets. Each vertex has the same four joint slots, including padding.
+// Averaging their weights therefore preserves the mean posed position.
+// Other skins (cloth, rigid batches) cannot use this reduction.
+fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
+    let VertexAttributeValues::Uint16x4(ids) = mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)? else {
+        return None;
+    };
+    let VertexAttributeValues::Float32x4(weights) = mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)?
+    else {
+        return None;
+    };
+    (ids.len() == vertices && weights.len() == vertices && ids.iter().all(|&id| id == [0, 1, 2, 3]))
+        .then_some(weights.as_slice())
+}
+
 /// Collapse coincident grid cells within a single material. Average in the
 /// source's linear color space. The original index order preserves winding.
 fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
@@ -64,7 +80,6 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
     let full_triangles = source.len() / 3;
     if full_triangles < MIN_TRIANGLES
         || mesh.primitive_topology() != PrimitiveTopology::TriangleList
-        || mesh.attributes().count() != 3
     {
         return None;
     }
@@ -77,6 +92,11 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
     };
     let VertexAttributeValues::Float32x4(colors) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)? else {
         return None;
+    };
+    let weights = match mesh.attributes().count() {
+        3 => None,
+        5 => Some(soft_weights(mesh, positions.len())?),
+        _ => return None,
     };
     let mut cells = HashMap::with_capacity(positions.len() / 8);
     let mut clusters = Vec::<Cluster>::new();
@@ -103,6 +123,14 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
         bin.count += 1.0;
         remap.push(index as u32);
     }
+    let blends = weights.map(|weights| {
+        let mut sums = vec![Vec4::ZERO; clusters.len()];
+        for (&index, &w) in remap.iter().zip(weights) {
+            sums[index as usize] += Vec4::from_array(w);
+        }
+        sums
+    });
+    let mut reduced_weights = Vec::new();
     // Keep eligibility independent of compaction. Clustered layers can
     // land on the same three cells. Rotate only the lookup key, so we
     // preserve the first face verbatim and keep reversed faces distinct.
@@ -142,6 +170,14 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
                 positions.push((bin.position / bin.count).to_array());
                 normals.push(bin.normal.normalize_or(Vec3::Y).to_array());
                 colors.push((bin.color / bin.count).to_array());
+                if let Some(sums) = &blends {
+                    let sum = sums[index as usize];
+                    let total = sum.element_sum();
+                    if !total.is_finite() || total <= 0. {
+                        return None;
+                    }
+                    reduced_weights.push((sum / total).to_array());
+                }
             }
             indices.push(*slot);
         }
@@ -159,6 +195,13 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(indices);
+    if weights.is_some() {
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            VertexAttributeValues::Uint16x4(vec![[0, 1, 2, 3]; reduced_weights.len()]),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, reduced_weights);
+    }
     pack_shading(&mut mesh);
     let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes()?.len();
     Some(Reduced {
@@ -211,20 +254,28 @@ pub(super) fn prepare(
     sources: &mut Sources,
     models: &[(String, crate::props::Model)],
 ) -> Vec<Candidate> {
-    let cached: HashSet<_> = models
+    let cached: HashMap<_, _> = models
         .iter()
-        .flat_map(|(_, model)| model.parts.iter().map(|part| part.mesh.id()))
+        .flat_map(|(_, model)| {
+            model
+                .parts
+                .iter()
+                .map(|part| (part.mesh.id(), part.skinned))
+        })
         .collect();
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
-    let mut rigid = world.query_filtered::<(Entity, &Mesh3d), (
+    let mut surfaces = world.query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>), (
         With<BodySurface>,
         With<Aabb>,
-        Without<SkinnedMesh>,
+        Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
         Without<crate::picking::LooseBounds>,
         Without<bevy::light::NotShadowCaster>,
     )>();
-    for (entity, mesh) in rigid.iter(world) {
-        if cached.contains(&mesh.0.id()) {
+    for (entity, mesh, skin) in surfaces.iter(world) {
+        // Only cached ModelParts carry the fixed soft-body palette.
+        if cached.get(&mesh.0.id()) == Some(&skin.is_some())
+            && skin.is_none_or(|skin| skin.joints.len() == 4)
+        {
             nodes.entry(mesh.0.id()).or_default().push(entity);
         }
     }
