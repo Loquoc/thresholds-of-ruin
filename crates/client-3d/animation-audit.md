@@ -151,10 +151,15 @@ during the forward drive, before the changed recovery.
   and settle along a short arc. Multiplying an accumulated multi-turn angle
   by the fade would visibly rewind it. Use the same rest and quiet gates
   for independent Medusa and Aquator segments.
-- **Idle character**. Keep the deliberate Guardian robot stops, but check
-  the 46° head step at 60 Hz. The Emu and Jabberwock use rounded neck angles.
-  A quick eased dart with a hold can keep the alert character without a
-  single-frame jump. Check the Troll scratch against other arm gestures.
+- **Idle character**. The Guardian, ground birds and Jabberwock now ease
+  between held poses. The robot swivels at the torso so both feet remain
+  planted. Its largest joint change fell from 46.1°, 46.0° and 45.9° to
+  17.3°, 8.8° and 4.4° at 30, 60 and 120 Hz. The largest remaining change
+  is in a forearm. In a 60 Hz Windows close-up, the Emu's beak crossed the
+  same 17 pixels in steps of at most 4 pixels. The Jabberwock's jaw now
+  moves faster than its neck at all three rates. None of the 4,833 sampled
+  sequences had a larger peak rotation than in the lead-foot sweep.
+  The Troll scratch still needs review against other arm gestures.
 - **Hair and cloth**. In one live five-character lineup per family, median
   frame gaps were 16.7 ms for Warriors, Mages and Orcs, and 37.2 ms for
   Nymphs. Median hair work was 0.16, 11.44, 0 and 33.87 ms respectively.

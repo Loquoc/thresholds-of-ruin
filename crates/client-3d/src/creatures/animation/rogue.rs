@@ -948,9 +948,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
                     p.r(J::WingL, roll(-0.3 * f));
                 }
                 Style::Jabberwock => {
-                    // Jerks its head about and chatters its jaw.
-                    let jerk = ((time * 1.1).sin() * 4.0).round() * 0.1;
-                    p.r(J::Neck, turn(jerk * k));
+                    // Dart between fixed looks while the jaw chatters.
+                    let scan = stepped((time * 1.1).sin() * 4.0, 0.52) * 0.1;
+                    p.r(J::Neck, turn(scan * k));
                     let f = every(time, 5.0, 2.5, 3.6) * k;
                     p.r(J::Jaw, bow((0.35 + (time * 22.0).sin() * 0.25) * f));
                 }

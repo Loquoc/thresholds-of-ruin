@@ -2736,6 +2736,40 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
+    def test_emu_scans_in_short_darts_between_holds(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 60, "viewport": [384, 432],
+            "actors": [{"id": "mob", "model": "Emu", "seed": 42,
+                        "body": {"woman": False, "build": 1, "hair_tone": 2},
+                        "outfit": "native", "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "front", "position": [0.18, 0.86, 1.65],
+                         "target": [0, 0.50, 0.22], "fov_degrees": 24}],
+            "events": [],
+            "captures": [{"tick": tick, "name": f"idle{tick}", "camera": "front"}
+                         for tick in range(12, 23)],
+        }
+        source = self.directory / "scan.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "scan"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+
+        def beak(tick):
+            # The dark tip crosses the grey backdrop just left of the neck.
+            _, _, stride, rows = decode_png((output / f"idle{tick}.png").read_bytes())
+            return min(x for row in rows[302:311] for x in range(80, 160) if row[x * stride] < 80)
+
+        tips = [beak(tick) for tick in range(12, 23)]
+        self.assertGreater(tips[0] - tips[-1], 13, tips)
+        self.assertLessEqual(abs(tips[0] - tips[1]), 1, tips)
+        self.assertLessEqual(abs(tips[-1] - tips[-2]), 1, tips)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(tips, tips[1:])), 6, tips)
+
+    @model_generation.local
     def test_heavy_swing_and_thrust_recovery(self):
         from render_pixels import decode_png
 

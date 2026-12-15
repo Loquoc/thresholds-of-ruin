@@ -12,7 +12,7 @@ mod curves;
 mod foot_trajectory;
 pub use carriage::WalkingCarriage;
 pub(super) use curves::ease;
-use curves::envelope;
+use curves::{envelope, stepped};
 use foot_trajectory::beast_step;
 mod death;
 mod macarena;
@@ -2354,20 +2354,17 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 p.r(J::Head, Quat::from_rotation_y((time * 1.3).sin() * 0.8 * k));
             }
             (Style::Guardian, _) => {
-                // The robot.
-                let snap = |x: f32| x.sin().round();
-                p.r(J::ArmL, fwd((0.8 + 0.7 * snap(time * 2.0)) * k));
-                p.r(
-                    J::ForeL,
-                    fwd(1.57 * (0.5 + 0.5 * snap(time * 2.0 + 1.0)) * k),
-                );
-                p.r(J::ArmR, fwd((0.8 - 0.7 * snap(time * 2.0)) * k));
-                p.r(
-                    J::ForeR,
-                    fwd(1.57 * (0.5 - 0.5 * snap(time * 2.0 + 1.0)) * k),
-                );
-                p.r(J::Head, Quat::from_rotation_y(0.8 * snap(time * 1.5) * k));
-                p.r(J::Lift, Quat::from_rotation_y(0.35 * snap(time) * k));
+                // The robot locks each joint in turn. Swivel above the
+                // hips so the stone feet keep their grip on the floor.
+                let lock = |phase: f32| stepped(phase.sin(), 0.22);
+                let shoulder = lock(time * 2.0);
+                let elbow = lock(time * 2.0 + 1.0);
+                for (arm, fore, side) in [(J::ArmL, J::ForeL, 1.0), (J::ArmR, J::ForeR, -1.0)] {
+                    p.r(arm, fwd((0.8 + side * 0.7 * shoulder) * k));
+                    p.r(fore, fwd(PI * 0.25 * (1.0 + side * elbow) * k));
+                }
+                p.r(J::Head, Quat::from_rotation_y(0.8 * lock(time * 1.5) * k));
+                p.r(J::Torso, Quat::from_rotation_y(0.35 * lock(time) * k));
             }
             (Style::Hobgoblin, 1) => {
                 // A suspicious lookout: lean in, check one side, then the other.
@@ -2767,8 +2764,8 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
 /// Peck with the existing neck reach, but plant the toes before pitching the
 /// breast. Ease the support in and out while the load is still small.
 fn idle_ground_bird(p: &mut Pose, time: f32, weight: f32) -> f32 {
-    let jerk = ((time * 1.3).sin() * 4.0).round() * 0.08;
-    p.r(J::Neck, Quat::from_rotation_y(jerk * weight));
+    let scan = stepped((time * 1.3).sin() * 4.0, 0.52) * 0.08;
+    p.r(J::Neck, Quat::from_rotation_y(scan * weight));
     let f = every(time, 5.0, 2.8, 3.8) * weight;
     let peck = (time * 14.0).sin().max(0.0);
     p.r(J::Neck, bow((1.6 + 0.2 * peck) * f));
@@ -5527,6 +5524,38 @@ mod support_tests {
     #[test]
     fn hobgoblin_idle_leaves_held_items_at_rest() {
         assert_hobgoblin_fidget_keeps_right_grip(|p, rig| idle(p, rig, 3.75, 0.0, 1.0));
+    }
+
+    #[test]
+    fn guardian_robot_holds_its_stops_and_keeps_the_feet_planted() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Guardian, 7));
+        let sample = |time| {
+            let mut p = Pose::new();
+            antics(&mut p, &rig, time, 0, (time - 1.0) / 7.0, 1.0);
+            p
+        };
+        let locked = sample(3.0);
+        assert_eq!(
+            locked.rot[J::Head as usize],
+            sample(3.1).rot[J::Head as usize]
+        );
+        assert!((locked.rot[J::Head as usize] * Vec3::Z).x < -0.7);
+        assert!((sample(2.0).rot[J::Torso as usize] * Vec3::Z).x > 0.3);
+        for hz in [30, 60, 120] {
+            let mut previous = sample(1.0);
+            for i in 1..=7 * hz {
+                let p = sample(1.0 + i as f32 / hz as f32);
+                for joint in [J::Lift, J::Hips, J::LegL, J::LegR, J::FootL, J::FootR] {
+                    assert_eq!(p.rot[joint as usize], Quat::IDENTITY);
+                }
+                for joint in [J::Head, J::Torso, J::ArmL, J::ForeL, J::ArmR, J::ForeR] {
+                    let j = joint as usize;
+                    let speed = p.rot[j].angle_between(previous.rot[j]) * hz as f32;
+                    assert!(speed < 10.0, "{joint:?} at {hz} Hz: {speed} rad/s");
+                }
+                previous = p;
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,13 @@ pub(in super::super) fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Hold each integer pose and ease through the middle `width` of the
+/// interval to the next. Using floor keeps negative turns symmetric.
+pub(super) fn stepped(value: f32, width: f32) -> f32 {
+    let stop = value.floor();
+    stop + ease(0.5 + (value - stop - 0.5) / width)
+}
+
 /// Rise from 0 to 1 over [a, b], hold, then fall back over [c, d].
 pub(super) fn envelope(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
     if t < a || t > d {
@@ -23,6 +30,23 @@ pub(super) fn envelope(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stepped_motion_holds_each_stop_and_reverses_symmetrically() {
+        for width in [0.22, 0.52] {
+            for stop in -4..=4 {
+                let x = stop as f32;
+                assert_eq!(stepped(x - 0.2, width), x);
+                assert_eq!(stepped(x + 0.2, width), x);
+                assert_eq!(stepped(x + 0.5, width), x + 0.5);
+                for i in 0..100 {
+                    let t = x + i as f32 * 0.01;
+                    assert!(stepped(t, width) <= stepped(t + 0.01, width));
+                    assert!((stepped(t, width) + stepped(-t, width)).abs() < 0.00001);
+                }
+            }
+        }
+    }
 
     #[test]
     fn ease_clamps_and_retains_exact_quarter_stations() {
