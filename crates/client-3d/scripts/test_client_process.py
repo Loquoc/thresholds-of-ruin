@@ -1784,6 +1784,49 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
 
     @model_generation.local
+    def test_moving_jump_returns_to_the_walking_gait(self):
+        names = ("control", "jumper")
+        script = {
+            "version": 1, "hz": 50, "viewport": [640, 360],
+            "actors": [{"id": name, "model": "Human", "seed": 17, "body": {"woman": False, "hair": 0},
+                        "outfit": "native", "equipment": [], "position": [x, -0.5, -2.4], "yaw": 0}
+                       for name, x in zip(names, (-0.9, 0.9))],
+            "cameras": [{"id": "side", "position": [-4, 3, 7], "target": [0, 0.8, 1], "fov_degrees": 45}],
+            "events": [{"actor": name, "tick": 1, "operation": {"type": "velocity", "value": [0, 0, 2.96]}}
+                       for name in names],
+            "captures": [{"tick": t, "name": f"t{t}", "camera": "side"} for t in (*range(39, 47), 69, *range(92, 101))],
+        }
+        script["events"].append({"actor": "jumper", "tick": 40, "operation": {"type": "action", "name": "jump"}})
+        source = self.directory / "jump.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "jump"
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        frames = {s["tick"]: {a["id"]: a for a in s["actors"]} for s in report["captures"]}
+        self.assertEqual(frames[40]["jumper"]["action"], {"name": "Jump", "phase": 0.0})
+        self.assertIsNone(frames[98]["jumper"]["action"])
+        self.assertGreater(frames[69]["jumper"]["joints"]["Hips"][13] -
+                           frames[69]["control"]["joints"]["Hips"][13], 0.2)
+
+        def offset(tick, actor, joint):
+            joints = frames[tick][actor]["joints"]
+            return [a - b for a, b in zip(joints[joint][12:15], joints["Hips"][12:15])]
+
+        for joint in ("HandL", "HandR", "FootL", "FootR"):
+            for tick in (*range(40, 47), *range(93, 101)):
+                # The swing foot already moves up to 0.152 units per 20 ms
+                # at this speed. Check both sides of the handoff for spikes.
+                travel = math.dist(offset(tick - 1, "jumper", joint), offset(tick, "jumper", joint))
+                self.assertLess(travel, 0.18, (tick, joint, travel))
+            for tick in (40, 97, 98, 99):
+                with self.subTest(joint=joint, tick=tick):
+                    walk, jump = [math.dist(offset(tick - 1, a, joint), offset(tick, a, joint)) for a in names]
+                    self.assertLess(jump, walk + 0.06)
+
+    @model_generation.local
     def test_interrupted_motion_keeps_the_visible_hand_continuous(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         script = json.loads((CLIENT / "review-scripts/held-interrupt.json").read_text(encoding="utf-8"))

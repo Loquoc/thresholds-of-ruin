@@ -1864,7 +1864,11 @@ impl Anim {
         } else {
             None
         };
-        self.contacts = WalkContacts::default();
+        // A moving jump gathers from the existing stride. The pose system
+        // releases support on takeoff or immediately for unsupported rigs.
+        if action != Move::Jump || self.action.is_some() {
+            self.contacts = WalkContacts::default();
+        }
         self.action = Some((action, 0.0));
     }
 
