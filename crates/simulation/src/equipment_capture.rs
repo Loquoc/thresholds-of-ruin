@@ -206,7 +206,7 @@ impl FrozenEquipAllocation {
         sources: PlanSourceContext<'_>,
     ) -> Result<(), GameError> {
         let invalid = GameError::ItemUnavailable;
-        if !self.valid_shape(game.content.rules(), item, socket) || item.0 >= game.next_item_id {
+        if !self.valid_shape(game.content.rules(), item, socket) || !game.item_issued(item) {
             return Err(invalid);
         }
         let rules = game.content.rules();
@@ -235,7 +235,7 @@ impl FrozenEquipAllocation {
         let mut total = units.checked_mul(target_demand).ok_or(invalid)?;
         for row in &self.occupants {
             let other = slot_at(row.socket).ok_or(invalid)?;
-            if row.item.0 >= game.next_item_id
+            if !game.item_issued(row.item)
                 || !captured_profile_matches_surviving_item(
                     game,
                     row.item,

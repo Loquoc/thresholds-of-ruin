@@ -192,8 +192,10 @@ impl Game {
         if candidates.is_empty() {
             return Ok(None);
         }
-        let index = crate::quantity::QuantityRange::new(1, candidates.len() as u64)?
-            .sample(&mut self.rules_rng)?
+        let range = crate::quantity::QuantityRange::new(1, candidates.len() as u64)?;
+        let index = self
+            .draws
+            .with(crate::DrawOwner::Actor(actor), |rng| range.sample(rng))?
             - 1;
         Ok(Some(candidates[index as usize]))
     }

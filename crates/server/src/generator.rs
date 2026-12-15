@@ -19,9 +19,10 @@ use crate::Failure;
 /// The generator and version a region asks for.
 pub const ROOMS: &str = "rooms";
 pub const ROOMS_VERSION: u32 = 2;
-/// Identities each generated region may use, for actors and for items: a
-/// region's range starts at `base + (region - 1) * IDENTITY_STRIDE`.
+/// Actors and items each generated region may place. They take the first
+/// identities of the region's own namespace, inside its generated block.
 pub const IDENTITY_STRIDE: u64 = 256;
+const _: () = assert!(IDENTITY_STRIDE <= tor_simulation::identity::GENERATED);
 const MAX_ROOMS: u32 = 16;
 const MAX_PLACED: u32 = 64;
 /// Cells kept clear around each entry anchor, in each direction, so links of

@@ -1343,6 +1343,7 @@ mod tests {
         scenario.streaming = Some(crate::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         });
         let directory = tempfile::tempdir().unwrap();
         let mut engine = Engine::memory(scenario)

@@ -2058,11 +2058,33 @@ fn canonical_wraith_earned_regrowth_survives_source_free_service_reopen() {
             .hit_dice
             .total;
         if actual_hd == 2 {
-            assert!(events.iter().any(|event| matches!(event,
-                CombatEventView::Ability { caster: Some(caster), target: Some(target), ability,
-                    outcome: AbilityOutcome::Unaffected, strike: Some(0), .. }
-                    if *caster == w_target && *target == owner_view.self_target && ability.id == DRAIN)),
-                "ring mail absorbs this contact's damage without preventing its rider");
+            // Whether ring mail absorbs all of the contact's damage depends on
+            // the wraith's roll; either way the rider drains. The absorbed case
+            // is pinned by sequence_rider_zero_post_protection_primary_damage_still_qualifies.
+            let outcomes: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    CombatEventView::Ability {
+                        caster: Some(caster),
+                        target: Some(target),
+                        ability,
+                        outcome,
+                        strike: Some(0),
+                        ..
+                    } if *caster == w_target
+                        && *target == owner_view.self_target
+                        && ability.id == DRAIN =>
+                    {
+                        Some(*outcome)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let absorbed = match outcomes.as_slice() {
+                [AbilityOutcome::Unaffected] => true,
+                [AbilityOutcome::Applied] => false,
+                _ => panic!("one landed primary drain contact: {events:?}"),
+            };
             let drained = progress(&case.service, 160, 0, 1);
             let primary: Vec<_> = drained["game"]["events"]
                 .as_array()
@@ -2078,10 +2100,11 @@ fn canonical_wraith_earned_regrowth_survives_source_free_service_reopen() {
                 .collect();
             assert_eq!(primary.len(), 1, "one real primary, not an immunity bypass");
             assert_eq!(primary[0]["outcome"]["check"]["success"], true);
-            assert_eq!(
-                primary[0]["outcome"]["effects"],
-                json!([{"kind":"damage","amount":0}])
-            );
+            let effects = primary[0]["outcome"]["effects"].as_array().unwrap();
+            assert_eq!(effects.len(), 1, "{effects:?}");
+            assert_eq!(effects[0]["kind"], "damage");
+            let amount = effects[0]["amount"].as_u64().unwrap();
+            assert_eq!(amount == 0, absorbed, "{effects:?}");
             let build = &creature(&drained, OWNER)["build"];
             assert_eq!(build["hd"], json!([paid["hd"][0], paid["hd"][1]]));
             assert_eq!(owned_rows(build, "body"), owned_rows(&paid, "body"));
@@ -2234,4 +2257,60 @@ fn canonical_wraith_earned_regrowth_survives_source_free_service_reopen() {
     assert_eq!(lore(&case.service), 1);
     case.act(OWNER, json!({"type":"wait"}));
     progress(&case.service, 215, 200, 2);
+}
+
+#[test]
+fn executed_purchase_announces_its_changed_picture_before_resolving() {
+    // Protocol: changed observations precede their lifecycle updates. A
+    // purchase is private work with no disclosed entry: its visual outcome
+    // must reach the owner before the resolution, and the owner's client then
+    // fetches the changed sheet.
+    let mut service = Service::new(Engine::memory(scenario()).unwrap());
+    let mut owner = connect(&mut service, "owner", AccessRole::Player, ActorId(1));
+    control(&mut service, &mut owner);
+    let basis = page(&query(&mut service, &mut owner, json!({"kind":"overview"})))["basis"].clone();
+    let request = command(
+        &service,
+        owner.id,
+        json!({"type":"act",
+        "action":{"type":"purchase","basis":basis,"purchase":{"owner":"0","pool":"advancement",
+            "selection":{"kind":"skill_rank","skill":"perception"}}}}),
+    );
+    service.handle(owner.id, "purchase".into(), request);
+    assert!(drain(&mut owner).iter().any(|row| row["type"] == "ack"));
+    let own = |service: &Service| {
+        service
+            .engine
+            .observation(ActorId(1))
+            .unwrap()
+            .combat
+            .unwrap()
+            .own_stats
+    };
+    let before = own(&service);
+    service.step();
+    assert_ne!(
+        before,
+        own(&service),
+        "fixture purchase changes the owner's sheet"
+    );
+    let messages = drain(&mut owner);
+    let body = |row: &Value| row["update"]["body"].clone();
+    let resolved = messages
+        .iter()
+        .position(|row| {
+            body(row)["type"] == "intention" && body(row)["status"]["phase"] == "resolved"
+        })
+        .unwrap_or_else(|| panic!("purchase resolves: {messages:#?}"));
+    let pictured = messages
+        .iter()
+        .position(|row| body(row)["type"] == "outcome" && body(row)["visual_changed"] == true);
+    assert!(
+        pictured.is_some_and(|at| at < resolved),
+        "the changed sheet must precede its resolution: {:#?}",
+        messages
+            .iter()
+            .map(|row| body(row)["type"].clone())
+            .collect::<Vec<_>>()
+    );
 }

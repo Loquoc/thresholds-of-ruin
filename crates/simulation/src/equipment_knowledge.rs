@@ -388,8 +388,7 @@ impl Game {
         let owner = &self.actors[&actor];
         owner.known_equipment.0.len() <= MAX_EQUIPMENT_FACTS
             && owner.known_equipment.0.iter().all(|fact| {
-                fact.item.0 > 0
-                    && fact.item.0 < self.next_item_id
+                self.item_issued(fact.item)
                     && self.items.get(&fact.item).is_none_or(|item| {
                         if !item.spec.has_instance_condition() {
                             return false;

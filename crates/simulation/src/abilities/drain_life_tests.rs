@@ -254,13 +254,13 @@ fn admit(game: &mut Game, item: ItemId) -> crate::IntentionId {
 }
 fn complete(game: &mut Game, item: ItemId) -> crate::IntentionId {
     let tick = game.tick;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let intention = admit(game, item);
     let execution = game.execute_next_intention().unwrap();
     assert_eq!(execution.intention.id, intention);
     execution.outcome.unwrap();
     assert_eq!(game.tick, tick + 100);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     intention
 }
 #[test]
@@ -445,12 +445,12 @@ fn drain_life_zero_share_releases_genuine_guise_and_uses_only_authored_anonymous
             assert!(game.actors[&id].guise.appearance().is_some());
             assert!(game.actors[&id].awareness.alert.is_none());
         }
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let tick = game.tick;
         assert!(game
             .apply_effects(ActorId(1), &[crate::rules::Effect::DrainLife])
             .unwrap());
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert_eq!(game.tick, tick);
         for id in [ActorId(2), ActorId(3), ActorId(4)] {
             assert_eq!(game.health(id).unwrap().0, 3);
@@ -487,7 +487,7 @@ fn drain_life_snapshots_denominator_before_death_and_rolls_back_late_cleanup_fai
         .items
         .iter()
         .any(|(_, item)| item.spec.class == crate::ItemClass::Corpse));
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     // The successful control above is an actual paid device completion. This
     // failure isolates the direct effect transaction after staged life loss;

@@ -112,7 +112,8 @@ fn game_with_memory(
         .unwrap();
     game.refresh_navigation();
     edit(&game, |snapshot, pool| {
-        snapshot["rules_rng"] = json!(seed);
+        // Actor 2's own stream starts at `seed`; nothing else draws here.
+        snapshot["draws"]["streams"] = json!([[{"kind": "actor", "id": 2}, seed]]);
         let table = snapshot["actors"].as_u64().unwrap() as usize;
         crate::checkpoint_fixture::actor_mut(pool, table, "2")["combat"]["creature"]["nutrition"] = json!({"kind":"required","reserve":reserve,"elapsed":elapsed,"digestion_remainder":0,"regeneration_remainder":0});
     })
@@ -130,9 +131,7 @@ fn edit(game: &Game, change: impl FnOnce(&mut Value, &mut Value)) -> Game {
     .unwrap()
 }
 fn rng(game: &Game) -> u64 {
-    serde_json::to_value(game.checkpoint(&mut SharedState::default())).unwrap()["rules_rng"]
-        .as_u64()
-        .unwrap()
+    game.draw_state(tor_simulation::DrawOwner::Actor(ActorId(2)))
 }
 fn record(game: &Game, actor: u64) -> Value {
     serde_json::to_value(CreatureRecord::capture(
@@ -424,6 +423,13 @@ fn simultaneous_enrolled_actors_resolve_in_stable_actor_order() {
     let mut game = game(ZERO_WORD_SEED, 0, 0);
     game.configure_nutrition(ActorId(3), NutritionRequirement::Required)
         .unwrap();
+    // Each actor rolls from its own stream; start both at the zero-word anchor.
+    let mut game = edit(&game, |snapshot, _| {
+        snapshot["draws"]["streams"] = json!([
+            [{"kind": "actor", "id": 2}, ZERO_WORD_SEED],
+            [{"kind": "actor", "id": 3}, ZERO_WORD_SEED]
+        ]);
+    });
     until(&mut game, 100);
     let effects: Vec<_> = game
         .combat_events()
@@ -445,11 +451,13 @@ fn simultaneous_enrolled_actors_resolve_in_stable_actor_order() {
     assert_eq!(effects, vec![ActorId(2), ActorId(3)]);
     assert_eq!(record(&game, 2)["conditions"][0]["remaining"], 1100);
     assert_eq!(record(&game, 3)["conditions"][0]["remaining"], 1100);
-    assert_eq!(
-        rng(&game),
-        GAMMA.wrapping_mul(3),
-        "two chance/duration pairs in ActorId order"
-    );
+    for actor in [2, 3] {
+        assert_eq!(
+            game.draw_state(tor_simulation::DrawOwner::Actor(ActorId(actor))),
+            ZERO_WORD_SEED.wrapping_add(GAMMA.wrapping_mul(2)),
+            "one chance/duration pair for actor {actor}"
+        );
+    }
     assert_eq!(record(&game, 1)["nutrition"], json!({"kind":"exempt"}));
 }
 

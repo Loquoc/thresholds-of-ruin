@@ -332,7 +332,10 @@ mod tests {
                 // Reusing the reserved fresh ID without advancing the allocator
                 // must still be detected by the exact destination witness.
                 let forged = game.items[&ItemId(10)].clone();
-                game.items.insert(ItemId(game.next_item_id), forged);
+                let fresh = game
+                    .next_item_at(ItemLocation::Carried(ActorId(1)))
+                    .unwrap();
+                game.items.insert(fresh, forged);
             }
             let before = game.clone();
             assert_eq!(
@@ -1124,10 +1127,10 @@ impl Game {
         // discarding the already-paid sequence or its recovery cursor.
         // Destination contacts can draw from the same stream. Publish the
         // completed selection before contact, then return its evolved suffix.
-        self.rules_rng = *rng;
+        self.draws.store(crate::DrawOwner::Actor(actor), *rng);
         self.apply_outcome(outcome)?;
         self.sync_actor_lifecycle(actor)?;
-        *rng = self.rules_rng;
+        *rng = self.draws.stream(crate::DrawOwner::Actor(actor));
         Ok(Some(placement))
     }
 }

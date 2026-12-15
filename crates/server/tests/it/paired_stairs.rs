@@ -17,6 +17,7 @@ fn generated_pair_round_trip_survives_resume() {
         scenario.streaming = Some(Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         });
         let policy = SavePolicy {
             checkpoint_interval: interval,

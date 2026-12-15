@@ -58,8 +58,9 @@ def events_since(player, start):
 
 
 class RogueWraithProcesses(ProcessTestCase):
-    # Fixed v73 witness for the eight emus and survived autonomous Wraith drain.
-    seed = 2
+    # Fixed witness for the eight emus and survived autonomous Wraith drain,
+    # re-anchored for owner-keyed rules draws (scripts/rules_draws.py).
+    seed = 5
 
     def setUp(self):
         super().setUp()
@@ -251,7 +252,7 @@ class RogueWraithProcesses(ProcessTestCase):
         while True:
             targets = self.targets(current)
             if targets:
-                self.assertEqual(len(targets), 1, "The fixed bays must not create a simultaneous swarm")
+                self.assertEqual(len(targets), 1, f"The fixed bays must not create a simultaneous swarm: {targets}")
                 self.assertEqual(targets[0]["name"], name)
                 if cardinal_melee_candidate(targets[0]):
                     return current, targets[0]["id"]

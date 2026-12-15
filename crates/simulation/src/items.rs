@@ -81,7 +81,8 @@ pub(crate) struct PreparedTransfer {
     inherited: Option<(ActorId, crate::equipment_knowledge::InheritedEquipmentFact)>,
     destination: ItemLocation,
     quantity: u64,
-    expected_next_item_id: u64,
+    /// Item identities as prepared; a fresh result is the next one there.
+    expected_item_ids: crate::identity::IdentitySpace,
     condition_after: crate::armor::ItemCondition,
     crumble: bool,
     recovery_only: bool,
@@ -751,12 +752,7 @@ impl Game {
         let result = match merge {
             Some(id) if !item.spec.has_instance_condition() || pickup.is_some() => id,
             None if quantity == item.quantity => source,
-            _ => {
-                self.next_item_id
-                    .checked_add(1)
-                    .ok_or(GameError::IdentityExhausted)?;
-                ItemId(self.next_item_id)
-            }
+            _ => self.next_item_at(destination)?,
         };
         let inherited = knowledge_owner.and_then(|owner| {
             item.spec.has_instance_condition().then_some(())?;
@@ -775,7 +771,7 @@ impl Game {
             inherited,
             destination,
             quantity,
-            expected_next_item_id: self.next_item_id,
+            expected_item_ids: self.item_ids.clone(),
             condition_after,
             crumble: false,
             recovery_only: false,
@@ -785,7 +781,7 @@ impl Game {
         &mut self,
         plan: &PreparedTransfer,
     ) -> Result<(), GameError> {
-        if self.next_item_id != plan.expected_next_item_id
+        if self.item_ids != plan.expected_item_ids
             || self.items.get(&plan.source) != Some(&plan.expected_source)
             || plan
                 .merge
@@ -982,7 +978,8 @@ impl Game {
         }
         spec.validate_rules(self.content.rules())
             .map_err(|_| GameError::Rule(crate::abilities::RuleError::InvalidDefinition))?;
-        let mut rng = self.rules_rng;
+        let draw_owner = owner.map_or(crate::DrawOwner::Region(at.region), crate::DrawOwner::Actor);
+        let mut rng = self.draws.stream(draw_owner);
         let condition = spec
             .equipment_generation
             .map(|policy| {
@@ -1016,7 +1013,7 @@ impl Game {
                 entry.condition = condition;
             })
             .expect("placed item");
-        self.rules_rng = rng;
+        self.draws.store(draw_owner, rng);
         Ok(item)
     }
 
@@ -1149,7 +1146,7 @@ impl Game {
                 inherited: None,
                 destination: to,
                 quantity,
-                expected_next_item_id: self.next_item_id,
+                expected_item_ids: self.item_ids.clone(),
                 condition_after: source.condition,
                 crumble: true,
                 recovery_only: false,
@@ -1302,16 +1299,9 @@ impl Game {
             return Err(GameError::ItemUnavailable);
         }
         let fresh = source != result && merge != Some(result);
-        let next_item_id = if fresh {
-            if result != ItemId(self.next_item_id) || self.items.contains_key(&result) {
-                return Err(GameError::ItemUnavailable);
-            }
-            self.next_item_id
-                .checked_add(1)
-                .ok_or(GameError::IdentityExhausted)?
-        } else {
-            self.next_item_id
-        };
+        if fresh && (result != self.next_item_at(location)? || self.items.contains_key(&result)) {
+            return Err(GameError::ItemUnavailable);
+        }
         let (motion, orientation) = match (
             self.items
                 .get(&source)
@@ -1433,7 +1423,9 @@ impl Game {
                     location,
                 },
             );
-            self.next_item_id = next_item_id;
+            if fresh {
+                self.item_ids.reserve(result.0)?;
+            }
         }
         Ok(())
     }
@@ -1513,7 +1505,7 @@ mod tests {
             entry.motion.displacement = [0, 7, 0];
             entry.orientation = 7;
         });
-        let allocator = game.next_item_id;
+        let allocator = game.item_ids.clone();
         let before = game.clone();
 
         game.relocate_exact_item_in_candidate(item, source, destination)
@@ -1538,10 +1530,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![item, pile]
         );
-        assert_eq!(game.next_item_id, allocator);
+        assert_eq!(game.item_ids, allocator);
         assert_eq!(game.actors[&actor], before.actors[&actor]);
         assert_eq!(game.tick(), before.tick());
-        assert_eq!(game.rules_rng, before.rules_rng);
+        assert_eq!(game.draws.clone(), before.draws.clone());
     }
 
     #[test]
@@ -1569,7 +1561,7 @@ mod tests {
         assert_eq!(game.items[&item].orientation, 0);
         assert_eq!(game.items[&item].spec, before.items[&item].spec);
         assert_eq!(game.items[&item].quantity, before.items[&item].quantity);
-        assert_eq!(game.next_item_id, before.next_item_id);
+        assert_eq!(game.item_ids, before.item_ids);
         assert_eq!(game.actors[&carrier], before.actors[&carrier]);
     }
 
@@ -1594,7 +1586,7 @@ mod tests {
         assert_eq!(game.items[&item].motion, crate::MotionState::default());
         assert_eq!(game.items[&item].orientation, 0);
         assert_eq!(game.items[&item].spec, before.items[&item].spec);
-        assert_eq!(game.next_item_id, before.next_item_id);
+        assert_eq!(game.item_ids, before.item_ids);
         assert_eq!(game.items.len(), 1);
     }
 
@@ -1787,7 +1779,7 @@ mod tests {
             .relocate_exact_item_in_candidate(item, source, destination)
             .unwrap();
         assert_eq!(retried, control);
-        assert_eq!(retried.next_item_id, original.next_item_id);
+        assert_eq!(retried.item_ids, original.item_ids);
     }
 
     #[test]
@@ -1866,7 +1858,7 @@ mod tests {
             assert_eq!(old.items.len(), count as usize);
             assert_eq!(old.items[&ItemId(1)].quantity, 2);
             assert_eq!(game.items[&ItemId(1)].quantity, 1);
-            let taken = ItemId(count + 1);
+            let taken = old.next_item_at(ItemLocation::Carried(actor)).unwrap();
             assert_eq!(game.items[&taken].quantity, 1);
             assert_eq!(game.items[&taken].location, ItemLocation::Carried(actor));
             assert_eq!(game.items[&taken].spec, old.items[&ItemId(1)].spec);

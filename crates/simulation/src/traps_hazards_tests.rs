@@ -268,7 +268,7 @@ fn restored_contact_game(game: &Game) -> Game {
 fn plain_body_paid_trap_contacts_preserve_disclosure_and_reentry_without_creature_payloads() {
     for kind in nonspatial_trap_kinds() {
         let (mut game, actor) = plain_body_fixture();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         // Establish valid ordinary movement before introducing this trap.
         game.act(actor, crate::Action::Move(Direction::East))
             .unwrap();
@@ -297,7 +297,8 @@ fn plain_body_paid_trap_contacts_preserve_disclosure_and_reentry_without_creatur
             vec![1]
         );
         assert_eq!(
-            game.rules_rng, rng,
+            game.draws.clone(),
+            rng,
             "no invented creature check or payload roll"
         );
         assert!(game.creature(actor).is_none() && game.health(actor).is_none());
@@ -329,7 +330,7 @@ fn plain_body_paid_trap_contacts_preserve_disclosure_and_reentry_without_creatur
         game.act(actor, crate::Action::Move(Direction::East))
             .unwrap();
         assert_eq!((game.actors[&actor].location, game.tick), (at(2), 600));
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert_eq!(
             game.items.values().map(|item| item.quantity).sum::<u64>(),
             if arrow { 2 } else { 0 }
@@ -358,7 +359,7 @@ fn plain_body_known_teleport_trap_still_relocates_and_restores_without_repeat() 
     .unwrap();
     game.reveal_feature_family(actor, ConcealedFeatureId::Trap(1))
         .unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     let destination = game.actors[&actor].location;
@@ -374,7 +375,8 @@ fn plain_body_known_teleport_trap_still_relocates_and_restores_without_repeat() 
     );
     assert_eq!(game.tick, 100);
     assert_ne!(
-        game.rules_rng, rng,
+        game.draws.clone(),
+        rng,
         "real relocation still spends its destination draw"
     );
     assert!(game.creature(actor).is_none());
@@ -429,7 +431,7 @@ fn plain_body_known_trapdoor_still_opens_and_falls_with_loose_stock() {
     let item = game
         .place_item(at(2), "item.test.stone".parse().unwrap(), "stone".into())
         .unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(
@@ -446,7 +448,8 @@ fn plain_body_known_trapdoor_still_opens_and_falls_with_loose_stock() {
     assert!(matches!(game.items[&item].location,
         crate::ItemLocation::Ground(location) if location.region == target.region));
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(),
+        rng,
         "no fabricated avoidance or injury roll"
     );
     assert!(game.creature(actor).is_none() && game.health(actor).is_none());
@@ -571,9 +574,9 @@ fn reusable_arrow_misses_leave_real_ordinary_ammunition_and_do_not_repeat_in_pla
             .sum::<u64>()
     };
     assert_eq!(arrows(&game), 1);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.reconcile_trap_contacts(actor, None).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(arrows(&game), 1);
     game.teleport(actor, at(1)).unwrap();
     game.teleport(actor, at(2)).unwrap();
@@ -648,7 +651,7 @@ fn trap_damage_never_borrows_recipient_melee_damage_bonus() {
     ordinary.teleport(a, at(2)).unwrap();
     powerful.teleport(b, at(2)).unwrap();
     assert_eq!(ordinary.health(a), powerful.health(b));
-    assert_eq!(ordinary.rules_rng, powerful.rules_rng);
+    assert_eq!(ordinary.draws.clone(), powerful.draws.clone());
 }
 #[test]
 fn bear_anchor_survives_hover_but_real_separation_frees_without_a_second_timer() {
@@ -753,13 +756,13 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
         );
         game.teleport(actor, at(2)).unwrap();
         let persistent = condition("fixture_persistent_bear");
-        let rng_before_waiting = game.rules_rng;
+        let rng_before_waiting = game.draws.clone();
         game.take_script_report();
         for _ in 0..4 {
             attempt(&mut game, actor, crate::Action::Wait);
         }
         assert_eq!(game.tick, 400);
-        assert_eq!(game.rules_rng, rng_before_waiting);
+        assert_eq!(game.draws.clone(), rng_before_waiting);
         assert!(game.take_script_report().gameplay_narration.is_empty());
         let mut shared = crate::checkpoint::SharedState::default();
         let mut game = Game::restore_checkpoint(
@@ -774,7 +777,7 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
         );
         attempt(&mut game, actor, crate::Action::Move(Direction::West));
         assert_eq!(game.tick, 500);
-        assert_ne!(game.rules_rng, rng_before_waiting);
+        assert_ne!(game.draws.clone(), rng_before_waiting);
         assert_eq!(game.bear_trap_struggle(actor), !escapes);
         let report = game.take_script_report();
         assert_eq!(report.gameplay_narration.len(), 1);
@@ -783,13 +786,13 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
             [crate::scripting::MessageSegment::Text(line.into())]
         );
         if !escapes {
-            let after_failure = game.rules_rng;
+            let after_failure = game.draws.clone();
             attempt(&mut game, actor, crate::Action::Move(Direction::West));
             assert!(game.bear_trap_struggle(actor));
-            assert_ne!(game.rules_rng, after_failure);
-            let before_teleport = game.rules_rng;
+            assert_ne!(game.draws.clone(), after_failure);
+            let before_teleport = game.draws.clone();
             game.teleport(actor, at(3)).unwrap();
-            assert_eq!(game.rules_rng, before_teleport);
+            assert_eq!(game.draws.clone(), before_teleport);
         }
         assert!(game.actors[&actor].spatial_condition_anchors.0.is_empty());
         assert!(!game
@@ -834,7 +837,7 @@ fn bear_trap_uses_the_higher_escape_bonus_and_only_one_roll() {
         assert!(best.check.bonus > worst.check.bonus);
         // Find a deterministic, discriminating draw: only the better check
         // passes. Neither test path mutates the actual RNG until Move commits.
-        let mut stream = game.rules_rng;
+        let mut stream = game.draw_stream(actor);
         let (before, after) = (0..100)
             .find_map(|_| {
                 let before = stream;
@@ -845,7 +848,7 @@ fn bear_trap_uses_the_higher_escape_bonus_and_only_one_roll() {
                 (escapes && !weaker_escapes).then_some((before, stream))
             })
             .expect("enough rolls distinguish the better skill");
-        game.rules_rng = before;
+        game.pin_draws(actor, before);
         game.admit_intention(
             actor,
             crate::Action::Move(Direction::West),
@@ -854,7 +857,7 @@ fn bear_trap_uses_the_higher_escape_bonus_and_only_one_roll() {
         .unwrap();
         game.execute_next_intention().unwrap();
         assert!(!game.bear_trap_struggle(actor));
-        assert_eq!(game.rules_rng, after);
+        assert_eq!(game.draw_stream(actor), after);
     }
 }
 
@@ -1042,12 +1045,12 @@ fn teleport_trap_with_no_landing_does_not_claim_relocation() {
         },
     )
     .unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.take_script_report();
     game.reconcile_trap_contacts(actor, None).unwrap();
     assert_eq!(game.actors[&actor].location, at(1));
     assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.take_script_report().gameplay_narration.is_empty());
 }
 
@@ -1247,7 +1250,7 @@ fn poison_dart_hit_and_athletics_resistance_are_separate_and_loss_is_restorable_
             .attributes
             .get(Attribute::Strength);
         let health = game.health(actor).unwrap().0;
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(actor);
         crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
         let damage = crate::dice::DicePool::new(1, 4, 0)
             .unwrap()
@@ -1264,7 +1267,7 @@ fn poison_dart_hit_and_athletics_resistance_are_separate_and_loss_is_restorable_
             },
         )
         .unwrap();
-        assert_eq!(game.rules_rng, expected);
+        assert_eq!(game.draw_stream(actor), expected);
         assert!(game.health(actor).unwrap().0 < health);
         let _ = damage; // The damage pool's draw count is the contract here.
         assert_eq!(
@@ -1308,13 +1311,14 @@ fn environmental_check_uses_ordinary_incoming_edge_but_has_no_fabricated_opponen
     }]);
     game.apply_condition(actor, &condition("fixture_opponent"), actor, 100)
         .unwrap();
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(1, 0));
     assert!(!game
         .resolve_environmental_attack_in_transaction(actor, -100, &[], &[])
         .unwrap());
     assert_eq!(
-        game.rules_rng, expected,
+        game.draw_stream(actor),
+        expected,
         "one ordinary incoming advantage, no three VersusSource advantages"
     );
 }
@@ -1351,7 +1355,7 @@ fn trapdoor_contact_waits_for_exact_residency_without_spending_contact_or_openin
     // Stage just the committed physical placement; this isolates the contact
     // preflight from unrelated movement/discovery work in the outer transaction.
     game.actors.get_mut(&actor).unwrap().location = at(2);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.host_region_continuation = true;
     game.reconcile_trap_contacts(actor, None).unwrap();
     game.host_region_continuation = false;
@@ -1360,7 +1364,7 @@ fn trapdoor_contact_waits_for_exact_residency_without_spending_contact_or_openin
         game.trap_missing_regions(game.trap_region_boundary().unwrap()),
         BTreeSet::from([target.region])
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.actors[&actor].trap_contacts.ids().next().is_none());
     assert!(!game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
     assert!(matches!(
@@ -1619,12 +1623,12 @@ fn known_trap_avoidance_is_one_paid_entry_check_not_a_query_or_save_reroll() {
     let (mut game, actor) = fixture(vec![]);
     avoidable_mystery(&mut game, 0);
     learn_presence(&mut game, actor);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(game.actors[&actor].location, at(2));
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert_eq!(
         game.actors[&actor].trap_contacts.ids().collect::<Vec<_>>(),
         vec![1]
@@ -1641,7 +1645,7 @@ fn known_trap_avoidance_is_one_paid_entry_check_not_a_query_or_save_reroll() {
         game.scene(actor).unwrap();
         game.reconcile_trap_contacts(actor, None).unwrap();
     }
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(!game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
     game.act(actor, crate::Action::Move(Direction::West))
         .unwrap();
@@ -1649,7 +1653,8 @@ fn known_trap_avoidance_is_one_paid_entry_check_not_a_query_or_save_reroll() {
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(
-        game.rules_rng, expected,
+        game.draw_stream(actor),
+        expected,
         "a distinct paid re-entry gets one new attempt"
     );
 }
@@ -1658,15 +1663,15 @@ fn failed_known_trap_avoidance_triggers_without_refunding_the_entry() {
     let (mut game, actor) = fixture(vec![]);
     avoidable_mystery(&mut game, 100);
     learn_presence(&mut game, actor);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(game.actors[&actor].location, at(2));
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
     game.reconcile_trap_contacts(actor, None).unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
 }
 #[test]
 fn another_observers_knowledge_does_not_license_avoidance_and_forced_entry_gets_none() {
@@ -1685,18 +1690,18 @@ fn another_observers_knowledge_does_not_license_avoidance_and_forced_entry_gets_
         }
         // Ordinary action commit initializes passive observation before movement.
         // Account for that real first opportunity before isolating avoidance.
-        let mut after_observation = game.rules_rng;
+        let mut after_observation = game.draw_stream(actor);
         if !forced {
             game.capture_discovery_check(actor)
                 .unwrap()
                 .roll_at(&mut after_observation, true, 1);
         }
         game.initialize_discovery().unwrap();
-        assert_eq!(game.rules_rng, after_observation);
+        assert_eq!(game.draw_stream(actor), after_observation);
         if !forced {
             assert!(!game.feature_known(actor, ConcealedFeatureId::Trap(1)));
         }
-        let before = game.rules_rng;
+        let before = game.draws.clone();
         if forced {
             game.teleport(actor, at(2)).unwrap();
         } else {
@@ -1704,7 +1709,8 @@ fn another_observers_knowledge_does_not_license_avoidance_and_forced_entry_gets_
                 .unwrap();
         }
         assert_eq!(
-            game.rules_rng, before,
+            game.draws.clone(),
+            before,
             "no unilateral avoidance check without own knowledge and deliberate entry"
         );
         assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
@@ -1719,7 +1725,7 @@ fn ending_hover_over_a_known_trap_is_not_deliberate_movement_avoidance() {
         .unwrap();
     game.teleport(actor, at(2)).unwrap();
     assert!(!game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
-    let before = game.rules_rng;
+    let before = game.draws.clone();
     game.apply_effects(
         actor,
         &[crate::rules::Effect::RemoveCondition {
@@ -1727,7 +1733,7 @@ fn ending_hover_over_a_known_trap_is_not_deliberate_movement_avoidance() {
         }],
     )
     .unwrap();
-    assert_eq!(game.rules_rng, before);
+    assert_eq!(game.draws.clone(), before);
     assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
 }
 
@@ -1741,7 +1747,7 @@ fn athletics_resists_delivered_dart_poison_without_erasing_the_physical_hit() {
         .attributes
         .get(crate::attributes::Attribute::Strength);
     let health = game.health(actor).unwrap().0;
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
     crate::dice::DicePool::new(1, 4, 0)
         .unwrap()
@@ -1756,7 +1762,7 @@ fn athletics_resists_delivered_dart_poison_without_erasing_the_physical_hit() {
         },
     )
     .unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(game.health(actor).unwrap().0 < health);
     assert_eq!(
         game.creature(actor)
@@ -1771,7 +1777,7 @@ fn athletics_resists_delivered_dart_poison_without_erasing_the_physical_hit() {
 fn missed_dart_does_not_deliver_poison_or_roll_athletics() {
     let (mut game, actor) = fixture(vec![]);
     let before = game.health(actor).unwrap();
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
     game.apply_trap_contact(
         actor,
@@ -1782,7 +1788,7 @@ fn missed_dart_does_not_deliver_poison_or_roll_athletics() {
         },
     )
     .unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert_eq!(game.health(actor).unwrap(), before);
 }
 
@@ -1790,7 +1796,7 @@ fn missed_dart_does_not_deliver_poison_or_roll_athletics() {
 fn authored_gas_exposure_uses_athletics_and_failed_sleep_expires_at_200_active_ticks() {
     for difficulty in [0, 100] {
         let (mut game, actor) = fixture_with_resistance(vec![], difficulty);
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(actor);
         crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
         game.apply_trap_contact(
             actor,
@@ -1802,7 +1808,7 @@ fn authored_gas_exposure_uses_athletics_and_failed_sleep_expires_at_200_active_t
             },
         )
         .unwrap();
-        assert_eq!(game.rules_rng, expected);
+        assert_eq!(game.draw_stream(actor), expected);
         assert_eq!(
             game.creature(actor)
                 .unwrap()
@@ -1834,7 +1840,7 @@ fn gas_duration_roll_follows_resistance_and_uses_individual_ticks() {
         let (base, actor) = fixture_with_resistance(vec![], difficulty);
         for seed in 1..=20 {
             let mut game = base.clone();
-            game.rules_rng = seed;
+            game.pin_draws(actor, seed);
             game.actors.get_mut(&actor).unwrap().turn_ticks = NonZeroU64::new(75).unwrap();
             let mut expected = seed;
             crate::dice::roll_check(&mut expected, Edge::default());
@@ -1868,7 +1874,7 @@ fn gas_duration_roll_follows_resistance_and_uses_individual_ticks() {
                 .unwrap()
                 .conditions()
                 .has_active(&condition("fixture_sleep")));
-            assert_eq!(game.rules_rng, expected);
+            assert_eq!(game.draw_stream(actor), expected);
         }
     }
     assert!(seen.len() > 3 && seen.iter().all(|n| (400..=600).contains(n)));
@@ -1886,7 +1892,7 @@ fn poison_immunity_blocks_gas_without_a_check_but_does_not_classify_ordinary_sle
             },
         },
     }]);
-    let before = game.rules_rng;
+    let before = game.draws.clone();
     game.apply_trap_contact(
         actor,
         at(2),
@@ -1898,7 +1904,8 @@ fn poison_immunity_blocks_gas_without_a_check_but_does_not_classify_ordinary_sle
     )
     .unwrap();
     assert_eq!(
-        game.rules_rng, before,
+        game.draws.clone(),
+        before,
         "immunity precedes and prevents the Athletics check"
     );
     assert!(!game
@@ -1921,7 +1928,7 @@ fn poison_immunity_blocks_gas_without_a_check_but_does_not_classify_ordinary_sle
             .has_active(&condition("fixture_sleep")),
         "the condition name is not an exposure classification"
     );
-    assert_eq!(game.rules_rng, before);
+    assert_eq!(game.draws.clone(), before);
 }
 #[test]
 fn walking_into_an_already_open_known_trapdoor_falls_without_an_avoidance_roll() {
@@ -1962,11 +1969,12 @@ fn walking_into_an_already_open_known_trapdoor_falls_without_an_avoidance_roll()
     .unwrap();
     learn_presence(&mut game, actor);
     game.world.open_trapdoor(at(2)).unwrap();
-    let before = game.rules_rng;
+    let before = game.draws.clone();
     game.act(actor, crate::Action::Move(Direction::East))
         .unwrap();
     assert_eq!(
-        game.rules_rng, before,
+        game.draws.clone(),
+        before,
         "an open physical hole cannot be avoided by a pressure-plate check"
     );
     game.advance_physics(200).unwrap();
@@ -2016,7 +2024,7 @@ fn residency_continuation_preserves_pre_entry_avoidance_without_an_early_roll() 
     assert_eq!(eligible, BTreeSet::from([1]));
     let record = game.world.detach_region(target.region).unwrap();
     game.actors.get_mut(&actor).unwrap().location = at(2);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(actor);
     game.host_region_continuation = true;
     game.reconcile_trap_contacts_after_entry(actor, None, eligible.clone())
         .unwrap();
@@ -2024,13 +2032,13 @@ fn residency_continuation_preserves_pre_entry_avoidance_without_an_early_roll() 
     let boundary = game.trap_region_boundary().unwrap();
     assert_eq!(boundary.avoidable_traps, eligible);
     assert_eq!(boundary.orientation, 0);
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(game.actors[&actor].trap_contacts.ids().next().is_none());
     game.world.attach_region(record).unwrap();
     game.complete_region_transition(&crate::TransitionReport::default())
         .unwrap();
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(actor), expected);
     assert!(!game.region_transition_pending());
     assert!(game.trap_resolution.is_none());
     assert!(matches!(

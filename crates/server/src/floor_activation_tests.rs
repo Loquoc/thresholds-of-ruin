@@ -92,6 +92,7 @@ fn fixture_with_activation(activation: bool) -> Scenario {
         streaming: Some(crate::regions::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         }),
     }
 }
@@ -173,6 +174,7 @@ fn multi_member_foe_fixture(activation: bool) -> Scenario {
     scenario.streaming = Some(crate::regions::Streaming {
         active_radius: 0,
         load_radius: 6,
+        release_every: 0,
     });
     scenario
 }
@@ -402,10 +404,10 @@ fn speculative_preparation_and_published_visibility_do_not_activate_floor_two() 
     assert_eq!(decisions(&engine), first);
     let after_walk = authority(&engine);
     for field in [
-        "rules_rng",
-        "next_actor_id",
-        "next_item_id",
-        "next_door_id",
+        "draws",
+        "actor_ids",
+        "item_ids",
+        "door_ids",
         "scenario_policy",
     ] {
         assert_eq!(
@@ -488,14 +490,14 @@ fn revisit_preserves_skips_and_never_restocks_initial_items() {
     walk_to_port(&mut engine, 1, "down");
     step(&mut engine, Direction::Down);
     let second = floor(&engine, 2);
-    let allocated = authority(&engine)["game"]["next_item_id"].clone();
+    let allocated = authority(&engine)["game"]["item_ids"].clone();
     step(&mut engine, Direction::Up); // paired landing, ordinary entry
     assert_eq!(floor(&engine, 1), initial);
     assert_eq!(floor(&engine, 2), second);
     step(&mut engine, Direction::Down);
     assert_eq!(floor(&engine, 2), second);
     assert_eq!(
-        authority(&engine)["game"]["next_item_id"],
+        authority(&engine)["game"]["item_ids"],
         allocated,
         "revisits cannot allocate any replacement initial supplies"
     );

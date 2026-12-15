@@ -348,7 +348,9 @@ class OmittedRoomTopologyProcess(ProcessTestCase):
         self.run_topology_route(mazes=False, seed=0)
 
     def test_dark_maze_search_traversal_and_source_free_revisit_keep_real_cells(self):
-        self.run_topology_route(mazes=True, seed=2)
+        # Re-anchor this fixed route after the rules draws changed. Keep the
+        # paid Search, physical maze, action budget and source-free revisits.
+        self.run_topology_route(mazes=True, seed=4)
 
     def run_topology_route(self, *, mazes, seed):
         import json

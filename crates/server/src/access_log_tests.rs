@@ -1,0 +1,119 @@
+use super::*;
+use tor_simulation as s;
+
+fn regions(ids: &[u64]) -> BTreeSet<RegionId> {
+    ids.iter().copied().map(RegionId).collect()
+}
+
+/// A recorded commit that read and wrote `region` and appended an event.
+fn local(region: u64) -> CommitAccess {
+    CommitAccess {
+        reads: Some(ReadSet {
+            regions: regions(&[region]),
+            ..ReadSet::default()
+        }),
+        writes: WriteSet {
+            regions: regions(&[region]),
+            world: BTreeSet::from([WorldState::Events, WorldState::Tick]),
+        },
+    }
+}
+
+fn scanning() -> CommitAccess {
+    let mut access = local(1);
+    let reads = access.reads.as_mut().unwrap();
+    reads.scans.insert("somewhere.rs:1".into(), 3);
+    access
+}
+
+#[test]
+fn independent_commits_run_together_up_to_the_worker_count() {
+    let log: Vec<_> = (1..=4).map(local).collect();
+    assert_eq!(lookahead_rate(&log, 4), 4.0);
+    assert_eq!(lookahead_rate(&log, 2), 2.0);
+    assert_eq!(lookahead_rate(&log, 1), 1.0);
+}
+
+#[test]
+fn a_commit_waits_for_the_last_writer_of_what_it_read() {
+    let chain: Vec<_> = (0..4).map(|_| local(1)).collect();
+    assert_eq!(lookahead_rate(&chain, 4), 1.0);
+
+    // Region 2's second commit can run ahead of region 1's chain.
+    let log = vec![local(1), local(1), local(2), local(2)];
+    assert_eq!(lookahead_rate(&log, 4), 2.0);
+}
+
+#[test]
+fn barriers_wait_for_everything_and_everything_waits_for_them() {
+    let mut content = local(3);
+    content.writes.world.insert(WorldState::Content);
+    for barrier in [
+        scanning(),
+        content,
+        CommitAccess {
+            reads: None,
+            ..local(3)
+        },
+    ] {
+        let log = vec![local(1), local(2), barrier, local(1), local(2)];
+        assert_eq!(lookahead_rate(&log, 4), 5.0 / 3.0);
+    }
+    // Commit-ordered world-wide writes alone are not barriers.
+    let log = vec![local(1), local(2), local(3), local(4)];
+    assert_eq!(lookahead_rate(&log, 4), 4.0);
+}
+
+#[test]
+fn summary_counts_recorded_scanning_and_barrier_commits() {
+    let log = vec![
+        local(1),
+        scanning(),
+        CommitAccess {
+            reads: None,
+            ..local(2)
+        },
+    ];
+    let report = summary(&log);
+    assert_eq!(report["commits"], 3);
+    assert_eq!(report["recorded"], 2);
+    assert_eq!(report["unscanned"], 1);
+    assert_eq!(report["barriers"], 2);
+    assert_eq!(report["regions_written"], 2);
+    assert_eq!(report["scans_by_site"]["somewhere.rs:1"], 1);
+    assert_eq!(report["read_regions"]["1"], 2);
+    assert_eq!(report["world_writes"]["Events"], 3);
+    assert_eq!(summary(&[])["lookahead_commits_per_step"]["4"], 0.0);
+}
+
+#[test]
+fn only_a_begun_transaction_logs_its_reads() {
+    let _ = take();
+    let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let mut result = base.clone();
+    result
+        .spawn_actor(
+            tor_world::Location {
+                region: RegionId(1),
+                position: tor_world::Position { x: 1, y: 1, z: 0 },
+            },
+            std::num::NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+
+    begin();
+    commit(true, &base, &result);
+    // An abandoned recording is not credited to a later, unrecorded commit.
+    begin();
+    commit(false, &base, &result);
+    commit(true, &base, &result);
+
+    let log = take();
+    assert_eq!(log.len(), 3);
+    assert!(log[0].reads.is_some());
+    assert!(log[1].reads.is_none() && log[2].reads.is_none());
+    assert!(log
+        .iter()
+        .all(|access| access.writes.regions == regions(&[1])));
+    assert!(take().is_empty());
+}

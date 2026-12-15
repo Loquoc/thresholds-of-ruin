@@ -391,11 +391,8 @@ impl Game {
                 crate::abilities::RuleError::ConditionCapacity,
             ));
         }
-        if candidate.next_hold_id == 0 || candidate.next_hold_id == u64::MAX {
-            return Err(GameError::IdentityExhausted);
-        }
-        let id = HoldId(candidate.next_hold_id);
-        candidate.next_hold_id += 1;
+        let region = candidate.actors[&holder].location.region;
+        let id = HoldId(candidate.hold_ids.allocate(region)?);
         candidate
             .actors
             .get_mut(&target)
@@ -627,10 +624,10 @@ impl Game {
                 .is_none_or(|horizon| actor.active_since.checked_add(horizon).is_some())
             && actor.holds.incoming.iter().all(|slot| {
                 slot.holder() != id
-                    && slot.holder().0 < self.next_actor_id
+                    && self.actor_issued(slot.holder())
                     && match slot {
                         HoldSlot::Linked { link } => {
-                            link.id.0 < self.next_hold_id
+                            self.hold_issued(link.id)
                                 && actor.alive()
                                 && self.known_actor_region(link.holder).is_some()
                         }
@@ -639,8 +636,8 @@ impl Game {
             })
             && actor.holds.outgoing.iter().all(|link| {
                 link.target != id
-                    && link.id.0 < self.next_hold_id
-                    && link.target.0 < self.next_actor_id
+                    && self.hold_issued(link.id)
+                    && self.actor_issued(link.target)
                     && actor.alive()
                     && self.known_actor_region(link.target).is_some()
             })
@@ -676,7 +673,7 @@ impl Game {
                         && pending
                             .progress
                             .hold_binding()
-                            .is_none_or(|binding| binding.id.0 < self.next_hold_id)
+                            .is_none_or(|binding| self.hold_issued(binding.id))
                 })
                 && actor.holds.links().all(|link| {
                     ids.insert(link.id)
@@ -829,13 +826,13 @@ mod tests {
             .apply_linked_hold(ActorId(1), ActorId(2), policy())
             .unwrap()
             .unwrap();
-        let highwater = game.next_hold_id;
+        let highwater = game.hold_ids.clone();
         assert_eq!(
             game.apply_linked_hold(ActorId(1), ActorId(2), policy())
                 .unwrap(),
             Some(id)
         );
-        assert_eq!(game.next_hold_id, highwater);
+        assert_eq!(game.hold_ids, highwater);
         game.escape_linked_hold(ActorId(2), id).unwrap();
         game.actors.get_mut(&ActorId(2)).unwrap().combat = None;
         assert!(game
@@ -849,7 +846,7 @@ mod tests {
                 .unwrap(),
             None
         );
-        assert_eq!(game.next_hold_id, highwater);
+        assert_eq!(game.hold_ids, highwater);
         game.tick = 400;
         game.settle_actor_time(ActorId(2)).unwrap();
         assert!(game
@@ -961,7 +958,8 @@ mod tests {
         let mut oversized = serde_json::to_value(&game.actors[&ActorId(2)].holds).unwrap();
         oversized["incoming"][0]["link"]["escalation"] = serde_json::json!(HOLD_ESCALATION_MAX + 1);
         assert!(serde_json::from_value::<HoldBook>(oversized).is_err());
-        game.next_hold_id = u64::MAX;
+        let region = game.known_actor_region(ActorId(1)).unwrap();
+        game.hold_ids.exhaust(region);
         assert_eq!(
             game.apply_linked_hold(ActorId(1), ActorId(2), policy())
                 .unwrap(),
@@ -1067,7 +1065,7 @@ mod tests {
         let mut shared = crate::checkpoint::SharedState::default();
         let saved = game.checkpoint(&mut shared);
         let mut saved = serde_json::to_value(saved).unwrap();
-        saved["next_hold_id"] = serde_json::json!(id.0);
+        saved["hold_ids"] = serde_json::json!({ "0": id.0 });
         let saved = serde_json::from_value(saved).unwrap();
         assert!(Game::restore_checkpoint(saved, &shared, game.content().clone()).is_err());
     }

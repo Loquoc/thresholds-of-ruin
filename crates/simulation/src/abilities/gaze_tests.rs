@@ -155,7 +155,7 @@ fn mutual_sight_requires_real_eyes_in_both_directions_before_preparation() {
 fn mutual_sight_is_rechecked_at_completion_without_spending_a_check_roll() {
     let mut game = fixture();
     start(&mut game);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let source = game.actors[&ActorId(1)].location;
     game.set_cell_light(source, false).unwrap();
     game.tick = 100;
@@ -166,7 +166,7 @@ fn mutual_sight_is_rechecked_at_completion_without_spending_a_check_roll() {
         .conditions()
         .instances()
         .all(|entry| entry.condition != condition().id));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(
         game.creature(ActorId(1))
             .unwrap()
@@ -198,12 +198,13 @@ fn gaze_uses_presence_spellcasting_three_dice_and_own_seven_hundred_cooldown() {
             .remaining(&ability),
         700
     );
-    let mut expected_rng = game.rules_rng;
+    let mut expected_rng = game.draw_stream(ActorId(1));
     crate::dice::roll_check(&mut expected_rng, crate::dice::Edge::default());
     game.tick = 100;
     game.resolve_preparations().unwrap();
     assert_eq!(
-        game.rules_rng, expected_rng,
+        game.draw_stream(ActorId(1)),
+        expected_rng,
         "one ordinary unmodified 3d6 check"
     );
     assert_eq!(game.actors[&ActorId(1)].ready_at, 200);
@@ -406,12 +407,12 @@ fn confusion_does_not_redirect_or_recompile_a_paid_movement_ability() {
         .unwrap();
     assert!(game.preparation(actor).unwrap().active);
     assert_eq!(game.preparation(actor).unwrap().plan, frozen);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.tick = 100;
     game.resolve_preparations().unwrap();
     assert_eq!(
         game.actors[&actor].location.position,
         Position { x: 2, y: 1, z: 0 }
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }

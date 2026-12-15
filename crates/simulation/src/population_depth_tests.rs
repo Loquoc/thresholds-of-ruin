@@ -113,7 +113,7 @@ fn weighted_depth_gap_receipt_survives_revisit_and_checkpoint_without_rng_or_sto
         .unwrap();
     game.register_activation_scope(scope(2, vec![at(2, 2, 1)]))
         .unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
     game.teleport(ActorId(1), at(2, 0, 1)).unwrap();
     let records = game.activations_since(0).unwrap();
@@ -123,15 +123,15 @@ fn weighted_depth_gap_receipt_survives_revisit_and_checkpoint_without_rng_or_sto
             reason: SkipReason::NoEligibleContent
         }
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     let mut restored = Game::restore_checkpoint(snapshot, &shared, game.content.clone()).unwrap();
     restored.teleport(ActorId(1), at(1, 0, 1)).unwrap();
     restored.teleport(ActorId(1), at(2, 0, 1)).unwrap();
     assert_eq!(restored.activations_since(0).unwrap(), records);
-    assert_eq!(restored.next_item_id, game.next_item_id);
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.item_ids, game.item_ids);
+    assert_eq!(restored.draws.clone(), rng);
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn weighted_choices_do_not_change_count_cell_or_independent_supply_streams() {
     let heavier = configured(u32::MAX);
     assert_eq!(unit.activations_since(0), heavier.activations_since(0));
     assert_eq!(unit.items, heavier.items);
-    assert_eq!(unit.rules_rng, heavier.rules_rng);
+    assert_eq!(unit.draws.clone(), heavier.draws.clone());
 }
 
 #[test]

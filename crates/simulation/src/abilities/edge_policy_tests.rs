@@ -770,15 +770,15 @@ fn outgoing_edge_policy_consumes_selected_tokens_on_miss_or_cancel_and_preserves
             .unwrap();
         }
         let captured = plan(&game);
-        let before_rng = game.rules_rng;
+        let before_rng = game.draws.clone();
         game.start_work(captured, Some(intention)).unwrap();
         if cancelled {
             game.cancel_intention(ActorId(1), intention).unwrap();
-            assert_eq!(game.rules_rng, before_rng);
+            assert_eq!(game.draws.clone(), before_rng);
         } else {
             game.tick = 10;
             game.resolve_preparations().unwrap();
-            assert_ne!(game.rules_rng, before_rng);
+            assert_ne!(game.draws.clone(), before_rng);
         }
         let creature = game.creature(ActorId(1)).unwrap();
         let remaining: Vec<_> = creature.conditions().instances().collect();

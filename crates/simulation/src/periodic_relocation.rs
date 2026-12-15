@@ -325,15 +325,15 @@ impl Game {
             if self.actors.get(&id).is_none_or(|actor| !actor.alive()) {
                 break;
             }
-            let mut rng = self.rules_rng;
+            let mut rng = self.draws.stream(crate::DrawOwner::Actor(id));
             let hit =
                 crate::quantity::QuantityRange::new(1, u64::from(trial.policy.chance_denominator))?
                     .sample(&mut rng)?
                     == 1;
-            self.rules_rng = rng;
+            self.draws.store(crate::DrawOwner::Actor(id), rng);
             if hit {
                 self.relocate_random_in_transaction(id, &mut rng, false)?;
-                self.rules_rng = rng;
+                self.draws.store(crate::DrawOwner::Actor(id), rng);
             }
         }
         Ok(())

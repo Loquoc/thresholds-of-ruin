@@ -881,9 +881,9 @@ impl Game {
                 return Ok(opened);
             }
             TrapKind::Teleport {} => {
-                let mut rng = self.rules_rng;
+                let mut rng = self.draws.stream(crate::DrawOwner::Actor(actor));
                 let moved = self.relocate_teleport_trap(actor, &mut rng)?;
-                self.rules_rng = rng;
+                self.draws.store(crate::DrawOwner::Actor(actor), rng);
                 // The trap work queue processes landing contacts after this
                 // payload. Record feedback only for an accepted relocation.
                 if moved.is_some() {
@@ -914,7 +914,7 @@ impl Game {
                         .trap_ammunition(&ammunition)
                         .ok_or(GameError::InvalidLocation)?
                         .clone();
-                    self.place_item_stack(self.next_item_id, at, None, 1, spec)?;
+                    self.spawn_item_stack(at, None, 1, spec)?;
                 }
             }
             TrapKind::PoisonDart {

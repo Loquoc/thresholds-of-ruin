@@ -178,7 +178,7 @@ fn retrieval_source_is_bounded(carried: bool) {
     let population = game.floor_activation.clone();
     let objective = game.unique_retrieval.clone();
     let initial_records = records.len();
-    let next_item = game.next_item_id;
+    let next_item = game.item_ids.clone();
     game.tick = 400;
     let planned = game.settle_region_transition(&frontier);
     assert!(
@@ -208,7 +208,7 @@ fn retrieval_source_is_bounded(carried: bool) {
         "source acquisition never populates a floor"
     );
     assert_eq!(game.unique_retrieval, objective, "preload is not an entry");
-    assert_eq!(game.next_item_id, next_item);
+    assert_eq!(game.item_ids, next_item);
     assert_eq!(game.tick(), 400);
     assert_eq!(game.region_state(RegionId(8)), Some(RegionState::Frozen));
     assert_eq!(game.region_state(RegionId(10)), Some(RegionState::Detached));

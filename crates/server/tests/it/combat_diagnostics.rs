@@ -86,10 +86,18 @@ fn backend_numeric_capture_is_authorized_readonly_and_projects_actual_seeded_res
     let report = engine.inspect_combat_diagnostics(None).unwrap();
     assert!(report.validate().is_ok());
     assert!(!report.records.is_empty());
+    // A checkless self effect (Brace for Impact) resolves without rolling, so its
+    // record has no trace steps; every resolution against another actor does.
+    for record in &report.records {
+        assert!(
+            !record.trace.steps.is_empty() || record.actor == record.target,
+            "{record:?}"
+        );
+    }
     assert!(report
         .records
         .iter()
-        .all(|record| !record.trace.steps.is_empty()));
+        .any(|record| record.actor != record.target));
     assert!(report.records.iter().any(|record| record.charge.is_some()));
     assert!(report.records.iter().any(|record| record
         .trace

@@ -990,8 +990,7 @@ fn failed_second_supply_cost_preserves_first_stack_tokens_resources_rng_and_cool
     let before_creature = game.creature(actor).unwrap().into_owned();
     let before_tick = game.tick();
     let mut shared = tor_simulation::checkpoint::SharedState::default();
-    let before_rng =
-        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["rules_rng"].clone();
+    let before_rng = serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["draws"].clone();
     let failed = game.execute_next_intention().unwrap();
     assert_eq!(failed.intention.actor, actor);
     assert_eq!(
@@ -1001,7 +1000,7 @@ fn failed_second_supply_cost_preserves_first_stack_tokens_resources_rng_and_cool
     assert_eq!(game.creature(actor).unwrap().as_ref(), &before_creature);
     assert_eq!(game.tick(), before_tick);
     assert_eq!(
-        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["rules_rng"],
+        serde_json::to_value(game.checkpoint(&mut shared)).unwrap()["draws"],
         before_rng
     );
     assert!(game.preparation(actor).is_none());
@@ -1205,7 +1204,7 @@ fn reject_unissued_paid_source(offset: u64) {
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
     let mut value = serde_json::to_value((snapshot, shared)).unwrap();
-    let next = value[0]["next_item_id"].as_u64().unwrap();
+    let next = value[0]["item_ids"]["0"].as_u64().unwrap();
     let actors = value[0]["actors"].as_u64().unwrap() as usize;
     crate::checkpoint_fixture::actor_mut(&mut value[1], actors, &actor.0.to_string())["pending"]
         ["plan"]["supplies"]["items"][0]["item"] = json!(next + offset);

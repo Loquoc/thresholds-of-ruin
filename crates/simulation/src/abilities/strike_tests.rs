@@ -442,10 +442,10 @@ fn ordered_strikes_resume_reanchors_only_the_unfinished_work() {
     game.tick = 15;
     game.pause_preparation(crate::ActorId(1)).unwrap();
     let frozen = game.preparation(crate::ActorId(1)).unwrap().plan.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.tick = 25;
     game.start_work(frozen.clone(), Some(intention)).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.preparation(crate::ActorId(1)).unwrap().plan, frozen);
     for tick in [30, 40] {
         game.tick = tick;
@@ -561,9 +561,9 @@ fn ordered_strikes_target_leaves_then_returns_without_erasing_or_replaying_prefi
     distant.position.x = 4;
     game.teleport(ActorId(2), distant).unwrap();
     game.tick = 20;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.resolve_preparations().unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.health(ActorId(2)).unwrap().0, 97);
     assert_eq!(game.preparation(ActorId(1)).unwrap().next_strike(), Some(2));
     game.teleport(ActorId(2), home).unwrap();
@@ -1689,10 +1689,10 @@ fn ordered_strikes_frozen_or_detached_tail_preserves_cursor_and_shifts_commitmen
             )
             .unwrap();
         assert!(frozen.active.is_empty());
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         game.tick = 1015;
         game.resolve_preparations().unwrap();
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         let before = game.clone();
         assert!(game
             .cancel_intention_with_step(ActorId(1), intention, Some(tor_world::Direction::West))
@@ -1850,13 +1850,14 @@ fn ordered_strikes_death_ends_source_once_but_dead_target_keeps_tail_timing() {
             }],
         )
         .unwrap();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         for tick in [20, 30] {
             game.tick = tick;
             game.resolve_preparations().unwrap();
         }
         assert_eq!(
-            game.rules_rng, rng,
+            game.draws.clone(),
+            rng,
             "unavailable target tails never draw dice"
         );
         assert!(game.preparation(ActorId(1)).is_none());
@@ -2242,7 +2243,7 @@ fn ordered_strikes_failure_trigger_respects_whole_immunity_but_not_zero_componen
                 });
             },
         );
-        let before = game.rules_rng;
+        let before = game.draws.clone();
         game.tick = 10;
         game.resolve_preparations().unwrap();
         assert_eq!(
@@ -2250,7 +2251,7 @@ fn ordered_strikes_failure_trigger_respects_whole_immunity_but_not_zero_componen
             if whole_immune { 100 } else { 98 }
         );
         assert_eq!(
-            game.rules_rng == before,
+            game.draws.clone() == before,
             whole_immune,
             "whole immunity skips the primary roll and every branch trigger"
         );
@@ -3372,12 +3373,12 @@ fn public_plan_review_unavailable_target_has_no_attempt_but_preserves_source_and
         // Starting fresh history leaves the already paid gameplay prefix intact.
         game.host_region_continuation = true;
         game.begin_event_batch().unwrap();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         game.tick = 20;
         game.resolve_preparations().unwrap();
         game.seal_participant_events().unwrap();
         game.host_region_continuation = false;
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert_eq!(game.health(ActorId(2)).unwrap().0, 97);
         assert_eq!(game.preparation(ActorId(1)).unwrap().next_strike(), Some(2));
         let outcome = game
@@ -3491,7 +3492,7 @@ fn follow_up_strike_projection(target_moves: bool) -> crate::combat::DisclosedCo
     }
     game.host_region_continuation = true;
     game.begin_event_batch().unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.tick = 20;
     game.resolve_preparations().unwrap();
     game.seal_participant_events().unwrap();
@@ -3514,7 +3515,7 @@ fn follow_up_strike_projection(target_moves: bool) -> crate::combat::DisclosedCo
     assert_eq!(committed.result, OutcomeStatus::Miss);
     assert!(committed.effects.is_empty());
     if target_moves {
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert!(committed.check.is_none());
         assert_eq!(committed.participation.check, CheckParticipation::None);
         assert_eq!(
@@ -3524,7 +3525,7 @@ fn follow_up_strike_projection(target_moves: bool) -> crate::combat::DisclosedCo
             }
         );
     } else {
-        assert_ne!(game.rules_rng, rng);
+        assert_ne!(game.draws.clone(), rng);
         assert!(committed
             .check
             .is_some_and(|check| check.actor == CheckActor::User && !check.success));
@@ -3780,7 +3781,7 @@ fn public_plan_rider_review_unattempted_later_strike_and_unavailable_target_do_n
     let mut distant = game.actors[&ActorId(2)].location;
     distant.position.x = 4;
     game.teleport(ActorId(2), distant).unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.tick = 20;
     game.resolve_preparations().unwrap();
     let last = game
@@ -3798,7 +3799,7 @@ fn public_plan_rider_review_unattempted_later_strike_and_unavailable_target_do_n
     assert_eq!(last.result, super::OutcomeStatus::Miss);
     assert!(!last.target_rider_participated);
     assert!(last.check.is_none() && last.effects.is_empty());
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.combat_events().iter().filter(|event| matches!(event, crate::combat::CombatEvent::Resolved { outcome, .. } if outcome.ability.is_none())).count(), 0);
 }
 
@@ -3974,7 +3975,7 @@ fn fatal_opening_strike_growth_preserves_paid_frozen_tail_and_recovery() {
         stamina - 1
     );
     let earned = game.creature(ActorId(1)).unwrap().earned_progress().clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     for tick in [20, 30] {
         game.tick = tick;
         game.resolve_preparations().unwrap();
@@ -3982,7 +3983,8 @@ fn fatal_opening_strike_growth_preserves_paid_frozen_tail_and_recovery() {
     assert!(game.preparation(ActorId(1)).is_none());
     assert_eq!(game.actors[&ActorId(1)].ready_at, 50);
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(),
+        rng,
         "dead-target tail never rerolls the paid opening"
     );
     assert_eq!(
@@ -4164,12 +4166,12 @@ fn fatal_opening_growth_deactivating_its_grant_cancels_tail_without_erasing_debt
         "resolved prefix retains all remaining commitment and recovery debt"
     );
     let earned = owner.earned_progress().clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     for tick in [20, 30, 50] {
         game.tick = tick;
         game.resolve_preparations().unwrap();
     }
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(
         game.creature(ActorId(1)).unwrap().earned_progress(),
         &earned
@@ -4367,13 +4369,13 @@ fn exhausted_condition_generation_rolls_back_mixed_resolution_payment_and_rng() 
     game.actors.get_mut(&ActorId(2)).unwrap().combat = Some(
         crate::actor_creatures::CombatState::from_creature(identity, restored),
     );
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.with_effect_publication(|candidate| {
         candidate.tick = 10;
         candidate.resolve_preparations()
     })
     .unwrap();
-    assert_ne!(game.rules_rng, rng);
+    assert_ne!(game.draws.clone(), rng);
     assert!(game.creature(ActorId(2)).unwrap().health().injury() > 0);
     assert_eq!(
         game.creature(ActorId(2))

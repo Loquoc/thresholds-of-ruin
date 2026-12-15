@@ -318,7 +318,7 @@ fn pending_haste_dose_interval_one_deleted_source_reopen_preserves_payload_and_r
     let pending = wire.checkpoint();
     assert_eq!(nothing_actor(&pending, OWNER)["pending"]["active"], true);
     assert_eq!(nothing_actor(&pending, OWNER)["pending"]["remaining"], 100);
-    assert_eq!(pending["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(pending["game"]["draws"], before["game"]["draws"]);
     assert_eq!(nothing_items(&pending)["30"]["quantity"], 4);
     wire.service
         .engine

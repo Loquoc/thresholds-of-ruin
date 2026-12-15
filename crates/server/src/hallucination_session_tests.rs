@@ -557,7 +557,7 @@ fn pending_paid_dose_and_active_palette_reopen_interval_one_without_sources_befo
     assert!(cadence(&pending).is_null());
     assert_eq!(nothing_actor(&pending, OWNER)["pending"]["active"], true);
     assert_eq!(nothing_actor(&pending, OWNER)["pending"]["remaining"], 100);
-    assert_eq!(pending["game"]["rules_rng"], before["game"]["rules_rng"]);
+    assert_eq!(pending["game"]["draws"], before["game"]["draws"]);
     assert_eq!(nothing_items(&pending)["30"]["quantity"], 6);
     let pending_view = wire.service.engine.state(OWNER).unwrap();
     wire.service

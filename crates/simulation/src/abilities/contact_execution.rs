@@ -81,7 +81,7 @@ impl Game {
                 self.finish_combat_diagnostic(diagnostic, outcome);
             }
             RayResolution::Opposed { .. } => {
-                let mut rng = self.rules_rng;
+                let mut rng = self.draws.stream(crate::DrawOwner::Actor(ray.actor));
                 let threshold = if let Some(observer) = self
                     .combat_diagnostics
                     .as_mut()
@@ -91,7 +91,7 @@ impl Game {
                 } else {
                     super::resolve::resolve_ray_launch(ray, &mut rng, &mut ())
                 };
-                self.rules_rng = rng;
+                self.draws.store(crate::DrawOwner::Actor(ray.actor), rng);
                 let mut budget = super::resolve::StrikeBudget::ray(ray);
                 let outcome = self.resolve_ray_encounter(
                     ray,

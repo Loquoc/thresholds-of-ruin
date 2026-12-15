@@ -96,17 +96,18 @@ fn starting_equipment_precedes_initial_encounter_receipts_and_rng() {
     );
     let (before, actors) = facts(&game);
     assert_eq!(
-        before["rules_rng"], 42,
+        before["draws"],
+        json!({"root": 42, "streams": []}),
         "construction cannot spend encounter RNG"
     );
     assert_eq!(actors["2"]["awareness"]["contacts"], json!([]));
     package
         .initialize_selected_character_with_index(&mut game, &index)
         .unwrap();
-    assert_eq!(facts(&game).0["rules_rng"], 42);
+    assert_eq!(facts(&game).0["draws"], json!({"root": 42, "streams": []}));
     game.initialize_discovery().unwrap();
     let (published, actors) = facts(&game);
-    assert_ne!(published["rules_rng"], 42);
+    assert_ne!(published["draws"], json!({"root": 42, "streams": []}));
     assert_eq!(
         actors["2"]["awareness"]["contacts"]
             .as_array()

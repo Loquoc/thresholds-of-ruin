@@ -1023,7 +1023,7 @@ fn phase5_respec_lethal_preview_and_exhausted_action_boundary_preserve_ration_at
     let (game, proposal) = lethal_replacement();
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let mut snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
-    snapshot["next_item_id"] = json!(u64::MAX);
+    snapshot["item_ids"]["1"] = json!(1u64 << 32);
     let mut exhausted = Game::restore_checkpoint(
         serde_json::from_value(snapshot).unwrap(),
         &shared,
@@ -1806,7 +1806,7 @@ fn phase5_respec_post_spend_corpse_exhaustion_rolls_back_control_advancement_and
             .count(),
         1
     );
-    snapshot["next_item_id"] = json!(u64::MAX);
+    snapshot["item_ids"]["1"] = json!(1u64 << 32);
     let mut exhausted = restore(snapshot);
     let mut reopened = round_trip(&exhausted);
     for subject in [&mut exhausted, &mut reopened] {

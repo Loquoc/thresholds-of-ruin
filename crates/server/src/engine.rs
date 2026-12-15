@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 99;
+pub(crate) const ARCHIVE_VERSION: u32 = 102;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -515,6 +515,7 @@ mod observation_reuse_tests {
         scenario.streaming = Some(crate::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         });
         let mut engine = Engine::memory(scenario).unwrap();
         let actor = ActorId(1);
@@ -565,6 +566,7 @@ mod observation_reuse_tests {
         scenario.streaming = Some(crate::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         });
         let mut engine = Engine::memory(scenario).unwrap();
         let actor = ActorId(1);
@@ -636,6 +638,63 @@ mod observation_reuse_tests {
             serde_json::to_value(&engine.archive.records).unwrap()
         );
         assert_eq!(replayed.state(actor).unwrap(), expected);
+    }
+
+    /// Walking along the corridor loads each region as the player needs it,
+    /// but releases regions out of sight only on commands whose clock
+    /// crosses a multiple of the release period. Replay makes the same
+    /// transitions.
+    #[test]
+    fn regions_out_of_sight_are_released_only_on_the_streaming_schedule() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/streaming-corridor");
+        let mut scenario = crate::scenario_package::load(&root, 5, None, false).unwrap();
+        let every = crate::regions::RELEASE_EVERY;
+        scenario.streaming = Some(crate::Streaming {
+            active_radius: 0,
+            load_radius: 0,
+            release_every: every,
+        });
+        let mut engine = Engine::memory(scenario).unwrap();
+        let actor = ActorId(1);
+        let (mut grew, mut released) = (0, 0);
+        for step in 0..40 {
+            let before = engine.game.current_regions();
+            let tick = engine.game.tick();
+            engine
+                .command(
+                    "player",
+                    "test",
+                    actor,
+                    &format!("step-{step}"),
+                    &engine.branch().clone(),
+                    Command::AdmitIntention {
+                        expected_boundary: engine.causal_boundary(actor).unwrap(),
+                        action: Action::Move {
+                            direction: Direction::East,
+                        },
+                    },
+                )
+                .unwrap();
+            engine
+                .execute_intention_profiled(None, None, false)
+                .unwrap()
+                .unwrap();
+            let after = engine.game.current_regions();
+            let crossed = tick / every != engine.game.tick() / every;
+            let kept = before.loaded.is_subset(&after.loaded)
+                && before.active.iter().all(|r| after.active.contains(r));
+            assert!(
+                crossed || kept,
+                "step {step} released a region between scheduled releases"
+            );
+            grew += usize::from(!after.loaded.is_subset(&before.loaded));
+            released += usize::from(!kept);
+        }
+        assert!(grew > 0, "walking east loaded new regions");
+        assert!(released > 0, "a scheduled release let regions behind go");
+        let replayed = Engine::replay(engine.archive.clone(), None, None).unwrap();
+        assert_eq!(replayed.game, engine.game);
     }
 
     #[test]
@@ -1445,6 +1504,19 @@ fn user_message_facts(
 }
 
 impl Engine {
+    /// How the command that made `candidate` may change residency: regions
+    /// out of sight are released only on the streaming schedule. See
+    /// [`crate::regions::Streaming::release_every`].
+    fn residency_for(&self, candidate: &Candidate) -> crate::regions::Residency {
+        self.regions
+            .as_ref()
+            .map_or(crate::regions::Residency::Release, |regions| {
+                regions.residency_for(self.game.tick(), candidate.game.tick())
+            })
+    }
+}
+
+impl Engine {
     /// Script messages the committed transaction `result` shows `actor`.
     pub(crate) fn transaction_user_messages(
         &self,
@@ -2215,6 +2287,9 @@ struct Candidate {
     current_branch: BranchId,
     boundaries: VecDeque<Arc<Boundary>>,
     game: Game,
+    /// Whether this command or AI turn is recording its read set.
+    #[cfg(feature = "read-sets")]
+    recorded: bool,
 
     observations: BTreeMap<ActorId, Arc<CachedObservation>>,
     /// Region records this command's transition made.
@@ -2238,6 +2313,8 @@ impl Candidate {
             current_branch: engine.current_branch.clone(),
             boundaries: engine.boundaries.clone(),
             game,
+            #[cfg(feature = "read-sets")]
+            recorded: false,
 
             observations: BTreeMap::new(),
             made: Vec::new(),
@@ -2448,7 +2525,10 @@ impl Candidate {
     }
     /// Publish, then ask the preloader for what the next transitions are
     /// likely to need.
-    fn publish(self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
+    fn publish(mut self, engine: &mut Engine) -> Option<crate::regions::PreloadWork> {
+        self.game.commit_settled();
+        #[cfg(feature = "read-sets")]
+        crate::access_log::commit(self.recorded, &engine.game, &self.game);
         engine.current_branch = self.current_branch;
         let boundaries = std::mem::replace(&mut engine.boundaries, self.boundaries);
         let game = std::mem::replace(&mut engine.game, self.game);
@@ -2468,8 +2548,14 @@ impl Candidate {
         &mut self,
         regions: Option<&mut crate::regions::Regions>,
         profile: Option<&mut CommandProfile>,
+        residency: crate::regions::Residency,
     ) -> Result<(), Failure> {
-        self.transition_with(regions, std::collections::BTreeSet::new(), profile)
+        self.transition_with(
+            regions,
+            std::collections::BTreeSet::new(),
+            profile,
+            residency,
+        )
     }
 
     /// Load and activate the regions a wizard operation acts on first, so it
@@ -2519,7 +2605,7 @@ impl Candidate {
         if targets.is_empty() {
             return Ok(());
         }
-        self.transition_with(regions, targets, None)
+        self.transition_with(regions, targets, None, crate::regions::Residency::Grow)
     }
 
     fn transition_with(
@@ -2527,8 +2613,9 @@ impl Candidate {
         regions: Option<&mut crate::regions::Regions>,
         extra: std::collections::BTreeSet<tor_world::RegionId>,
         profile: Option<&mut CommandProfile>,
+        residency: crate::regions::Residency,
     ) -> Result<(), Failure> {
-        self.transition_with_observations(regions, extra, profile, true)
+        self.transition_with_observations(regions, extra, profile, true, residency)
     }
 
     /// Finish a provisional simulation handoff before taking any observer view.
@@ -2541,7 +2628,13 @@ impl Candidate {
         if !self.game.region_transition_pending() {
             return Ok(());
         }
-        self.transition_with_observations(regions, BTreeSet::new(), profile, false)?;
+        self.transition_with_observations(
+            regions,
+            BTreeSet::new(),
+            profile,
+            false,
+            crate::regions::Residency::Grow,
+        )?;
         if self.game.region_transition_pending() {
             return Err(invalid_archive());
         }
@@ -2554,6 +2647,7 @@ impl Candidate {
         extra: std::collections::BTreeSet<tor_world::RegionId>,
         mut profile: Option<&mut CommandProfile>,
         compare: bool,
+        residency: crate::regions::Residency,
     ) -> Result<(), Failure> {
         let Some(regions) = regions else {
             return Ok(());
@@ -2564,6 +2658,7 @@ impl Candidate {
             &mut self.made,
             extra,
             profile.is_some(),
+            residency,
         )?;
         let report = &work.report;
         if let Some(profile) = profile.as_deref_mut() {
@@ -5113,6 +5208,11 @@ impl Engine {
         let started = Instant::now();
         let mut candidate = Candidate::capture(self);
         candidate.game.begin_retrieval_transaction();
+        #[cfg(feature = "read-sets")]
+        {
+            crate::access_log::begin();
+            candidate.recorded = true;
+        }
         if let Some(profile) = profile {
             profile.rollback_capture += started.elapsed();
             profile.candidate_captures += 1;
@@ -5657,7 +5757,8 @@ impl Engine {
                 | Command::CancelIntention { step: None, .. }
                 | Command::ConfirmRogueQuit { .. }
         ) {
-            candidate.transition(self.regions.as_mut(), profile.as_deref_mut())?;
+            let residency = self.residency_for(&candidate);
+            candidate.transition(self.regions.as_mut(), profile.as_deref_mut(), residency)?;
         }
         let started = Instant::now();
         if matches!(
@@ -6552,8 +6653,9 @@ impl Candidate {
         {
             return Err(invalid());
         }
+        // Created during play, so it takes the region's identities.
         self.game
-            .place_item(adapt::location(*position), identity, name.into())
+            .place_item_in_region(adapt::location(*position), identity, name.into())
             .map_err(|_| invalid())
     }
 
@@ -6909,9 +7011,10 @@ impl Candidate {
                 turn_ticks,
             } => {
                 let duration = NonZeroU64::new(*turn_ticks).ok_or_else(invalid)?;
+                // Created during play, so it takes the region's identities.
                 let actor = self
                     .game
-                    .spawn_actor(adapt::location(*position), duration)
+                    .spawn_actor_in_region(adapt::location(*position), duration)
                     .map_err(|_| invalid())?;
 
                 WizardResult::ActorSpawned {

@@ -28,12 +28,12 @@ fn passive_guise_receipts_are_private_and_survive_encoded_restore() {
     for success in [true, false] {
         let mut game = disguised();
         let witness = spawn(&mut game, "fixture_perception_owner", at(1, 7, 3));
-        game.rules_rng = seed_for(&game, 4, success);
+        game.pin_draws(OWNER, seed_for(&game, 4, success));
         let subject = game.actors[&SUBJECT].clone();
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(OWNER);
         check(&game).roll_at(&mut expected, true, 4);
         game.reconcile_passive_discovery_for(OWNER).unwrap();
-        assert_eq!(game.rules_rng, expected);
+        assert_eq!(game.draw_stream(OWNER), expected);
         assert_eq!(game.guise_known(OWNER, SUBJECT), success);
         assert!(!game.guise_known(witness, SUBJECT));
         assert_eq!(attempts(&game, OWNER), 1);
@@ -51,7 +51,7 @@ fn passive_guise_receipts_are_private_and_survive_encoded_restore() {
         for _ in 0..3 {
             restored.reconcile_passive_discovery_for(OWNER).unwrap();
         }
-        assert_eq!(restored.rules_rng, expected);
+        assert_eq!(restored.draw_stream(OWNER), expected);
         assert_eq!(restored.guise_known(OWNER, SUBJECT), success);
         assert_eq!(restored.actors[&SUBJECT].guise, subject.guise);
     }
@@ -60,15 +60,15 @@ fn passive_guise_receipts_are_private_and_survive_encoded_restore() {
 #[test]
 fn first_adjacency_is_a_second_persisted_opportunity_not_a_reentry_reroll() {
     let mut game = disguised();
-    game.rules_rng = seed_for(&game, 4, false);
+    game.pin_draws(OWNER, seed_for(&game, 4, false));
     game.reconcile_passive_discovery_for(OWNER).unwrap();
     let mut game = checkpoint(&game);
     game.teleport(OWNER, at(1, 4, 2)).unwrap();
-    game.rules_rng = seed_for(&game, 1, false);
-    let mut expected = game.rules_rng;
+    game.pin_draws(OWNER, seed_for(&game, 1, false));
+    let mut expected = game.draw_stream(OWNER);
     check(&game).roll_at(&mut expected, true, 1);
     game.reconcile_passive_discovery_for(OWNER).unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
     let fact = game.actors[&OWNER]
         .discovery
         .fact(DiscoveryTarget::Guise(SUBJECT))
@@ -79,34 +79,34 @@ fn first_adjacency_is_a_second_persisted_opportunity_not_a_reentry_reroll() {
         game.teleport(OWNER, at(1, x, 2)).unwrap();
         game.reconcile_passive_discovery_for(OWNER).unwrap();
     }
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
 }
 
 #[test]
 fn initially_adjacent_uses_one_roll_and_marks_both_opportunities() {
     let mut game = disguised();
     game.teleport(OWNER, at(1, 4, 2)).unwrap();
-    game.rules_rng = seed_for(&game, 1, false);
-    let mut expected = game.rules_rng;
+    game.pin_draws(OWNER, seed_for(&game, 1, false));
+    let mut expected = game.draw_stream(OWNER);
     check(&game).roll_at(&mut expected, true, 1);
     game.initialize_discovery().unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
     let fact = game.actors[&OWNER]
         .discovery
         .fact(DiscoveryTarget::Guise(SUBJECT))
         .unwrap();
     assert!(fact.attempted && fact.adjacent_attempted);
     game.initialize_discovery().unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(OWNER), expected);
 }
 
 #[test]
 fn active_total_can_retry_failed_guise_without_global_reveal_or_an_extra_roll() {
     let mut game = disguised();
-    game.rules_rng = seed_for(&game, 4, false);
+    game.pin_draws(OWNER, seed_for(&game, 4, false));
     game.reconcile_passive_discovery_for(OWNER).unwrap();
     let threshold = game.actors[&SUBJECT].guise.concealment_total().unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.apply_discovery_total(OWNER, threshold - 1).unwrap();
     assert!(!game.guise_known(OWNER, SUBJECT));
     game.apply_discovery_total(OWNER, threshold).unwrap();
@@ -115,7 +115,7 @@ fn active_total_can_retry_failed_guise_without_global_reveal_or_an_extra_roll() 
         "initiating Perception wins ties"
     );
     assert_eq!(disclosed(&game, OWNER), ActorDisclosure::Creature);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.actors[&SUBJECT].guise.appearance().is_some());
     assert_eq!(game.actors[&SUBJECT].guise.ambush, AmbushState::Available);
 }
@@ -128,12 +128,12 @@ fn paid_and_ring_share_one_sample_without_global_reveal() {
         // paid/ring algorithms. A real paid publication also reconciles passive
         // discovery, unlike this direct periodic helper; it is not an extra
         // active Search roll and must not be omitted from the fixture baseline.
-        game.rules_rng = seed_for(&game, 4, false);
+        game.pin_draws(OWNER, seed_for(&game, 4, false));
         game.reconcile_passive_discovery_for(OWNER).unwrap();
         assert!(!game.guise_known(OWNER, SUBJECT));
         assert_eq!(attempts(&game, OWNER), 1);
         let threshold = game.actors[&SUBJECT].guise.concealment_total().unwrap();
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(OWNER);
         let captured = check(&game);
         let success = captured.sample(&mut expected).at(4) >= threshold;
         if periodic {
@@ -141,7 +141,7 @@ fn paid_and_ring_share_one_sample_without_global_reveal() {
         } else {
             paid(&mut game);
         }
-        assert_eq!(game.rules_rng, expected);
+        assert_eq!(game.draw_stream(OWNER), expected);
         assert_eq!(game.guise_known(OWNER, SUBJECT), success);
         assert!(game.actors[&SUBJECT].guise.appearance().is_some());
     }
@@ -150,14 +150,14 @@ fn paid_and_ring_share_one_sample_without_global_reveal() {
 #[test]
 fn passive_initialization_discovers_guises_without_world_features() {
     let mut game = disguised();
-    game.rules_rng = seed_for(&game, 4, true);
+    game.pin_draws(OWNER, seed_for(&game, 4, true));
     assert!(!game.world.has_concealed_features());
     game.initialize_discovery().unwrap();
     assert!(game.guise_known(OWNER, SUBJECT));
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.initialize_discovery().unwrap();
     game.observe(OWNER).unwrap();
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn active_distance_bands_retain_one_shared_sample_through_the_standard_cap() {
 #[test]
 fn recognition_not_failed_attempts_invalidates_identity_authority_witnesses() {
     let mut game = disguised();
-    game.rules_rng = seed_for(&game, 4, false);
+    game.pin_draws(OWNER, seed_for(&game, 4, false));
     let before = game.actors.visibility_epoch();
     game.reconcile_passive_discovery_for(OWNER).unwrap();
     assert_eq!(game.actors.visibility_epoch(), before);
@@ -196,17 +196,17 @@ fn guise_concealment_is_captured_once_and_queries_never_reroll_it() {
     let game = disguised();
     let total = game.actors[&SUBJECT].guise.concealment_total();
     assert!(total.is_some());
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     for _ in 0..3 {
         game.observe(OWNER).unwrap();
         game.observe(SUBJECT).unwrap();
     }
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let mut restored = checkpoint(&game);
     assert_eq!(restored.actors[&SUBJECT].guise.concealment_total(), total);
     restored.reveal_guise(SUBJECT).unwrap();
     assert_eq!(restored.actors[&SUBJECT].guise.concealment_total(), total);
-    assert_eq!(restored.rules_rng, rng);
+    assert_eq!(restored.draws.clone(), rng);
 }
 
 #[test]
@@ -254,12 +254,12 @@ fn successful_private_recognition_does_not_notify_or_activate_a_readied_predator
         .unwrap();
     let subject = game.actors[&SUBJECT].clone();
     let ai = game.combat.ai[&SUBJECT].clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.apply_discovery_total(OWNER, 1000).unwrap();
     assert!(game.guise_known(OWNER, SUBJECT));
     assert_eq!(game.actors[&SUBJECT], subject);
     assert_eq!(game.combat.ai[&SUBJECT], ai);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.choose_ai(SUBJECT).unwrap().action, crate::Action::Wait);
     assert!(game.actors[&SUBJECT].guise.appearance().is_some());
 }
@@ -290,7 +290,7 @@ fn environmental_attempt_reveals_on_hit_or_miss_but_not_immunity_or_private_reco
                 game.actors[&SUBJECT].guise, guise_before,
                 "private recognition does not notify the subject"
             );
-            let rng_before = game.rules_rng;
+            let rng_before = game.draws.clone();
             let applied = game
                 .with_recovery_transition(true, |candidate| {
                     candidate.resolve_environmental_attack_in_transaction(
@@ -307,7 +307,7 @@ fn environmental_attempt_reveals_on_hit_or_miss_but_not_immunity_or_private_reco
             assert_eq!(game.actors[&SUBJECT].guise.appearance().is_some(), immune,
                 "an actual attack check, including a miss, breaks guise; immunity skips the attempt");
             if immune {
-                assert_eq!(game.rules_rng, rng_before);
+                assert_eq!(game.draws.clone(), rng_before);
                 assert_eq!(game.actors[&SUBJECT].guise, guise_before);
             }
         }

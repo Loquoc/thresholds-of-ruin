@@ -376,5 +376,5 @@ fn carrier_drought_uses_initial_birth_before_floor_increment_and_resets_on_gener
     let before = game.clone();
     game.teleport(ActorId(1), at(1, 0, 1)).unwrap();
     assert_eq!(game.activation_count(), before.activation_count());
-    assert_eq!(game.next_item_id, before.next_item_id);
+    assert_eq!(game.item_ids, before.item_ids);
 }

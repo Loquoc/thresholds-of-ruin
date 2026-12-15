@@ -245,7 +245,7 @@ fn exact_outgoing_token_receipt_is_consumed_only_on_actual_exposure() {
                     .derived()
                     .attributes
                     .get(Attribute::Strength);
-                let mut expected = current.rules_rng;
+                let mut expected = current.draw_stream(ActorId(2));
                 if !immune {
                     roll_check(&mut expected, Edge::from_counts(1, 0));
                 }
@@ -255,7 +255,7 @@ fn exact_outgoing_token_receipt_is_consumed_only_on_actual_exposure() {
                     })
                     .unwrap();
                 assert_eq!(applied, !immune && dc == 100);
-                assert_eq!(current.rules_rng, expected);
+                assert_eq!(current.draw_stream(ActorId(2)), expected);
                 assert_eq!(
                     current
                         .creature(ActorId(2))
@@ -336,7 +336,7 @@ fn primary_damage_survives_resisted_or_immune_poison_rider() {
                 .derived()
                 .attributes
                 .get(Attribute::Strength);
-            let mut expected_rng = game.rules_rng;
+            let mut expected_rng = game.draw_stream(ActorId(1));
             if !immune {
                 roll_check(&mut expected_rng, Edge::default());
             }
@@ -355,7 +355,8 @@ fn primary_damage_survives_resisted_or_immune_poison_rider() {
                 strength - u16::from(!immune && dc == 100)
             );
             assert_eq!(
-                game.rules_rng, expected_rng,
+                game.draw_stream(ActorId(1)),
+                expected_rng,
                 "unconditional delivered rider has no second Physical attack"
             );
         }
@@ -420,7 +421,7 @@ fn poisoned_self_item_freezes_descriptor_spends_exact_unit_and_replays_resistanc
                 .derived()
                 .attributes
                 .get(Attribute::Strength);
-            let mut expected_rng = current.rules_rng;
+            let mut expected_rng = current.draw_stream(ActorId(1));
             roll_check(&mut expected_rng, Edge::default());
             current
                 .with_recovery_transition(true, |g| {
@@ -445,7 +446,7 @@ fn poisoned_self_item_freezes_descriptor_spends_exact_unit_and_replays_resistanc
                     .get(Attribute::Strength),
                 strength - u16::from(dc == 100)
             );
-            assert_eq!(current.rules_rng, expected_rng);
+            assert_eq!(current.draw_stream(ActorId(1)), expected_rng);
         }
         assert_eq!(game, restored);
     }
@@ -469,7 +470,7 @@ fn resistance_sources_and_rng_roll_back_with_hard_payload_failure() {
             },
         ];
         let snapshot = Snapshot::capture(&g.creature(ActorId(2)).unwrap());
-        let mut rng = g.rules_rng;
+        let mut rng = g.draw_stream(ActorId(1));
         let outcome = super::resolve::resolve_receipt(
             exposure(&effects, &[descriptor()]),
             &snapshot,
@@ -477,7 +478,7 @@ fn resistance_sources_and_rng_roll_back_with_hard_payload_failure() {
             &mut (),
             true,
         )?;
-        g.rules_rng = rng;
+        g.pin_draws(ActorId(1), rng);
         g.consume_resistance_tokens(&outcome.resistance_tokens)?;
         g.apply_outcome(outcome.outcome)
     });
@@ -594,7 +595,7 @@ fn actual_ray_primary_claim_cannot_be_reused_by_secondary_resistance() {
         let ray = plan.as_ray().unwrap();
         let mut budget = super::resolve::StrikeBudget::ray(ray);
         let mut activity = crate::lifecycle::DamageActivityGuard::default();
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(ActorId(1));
         if !immune {
             roll_check(&mut expected, Edge::from_counts(1, 0));
             if !dodges {
@@ -615,7 +616,8 @@ fn actual_ray_primary_claim_cannot_be_reused_by_secondary_resistance() {
             )
             .unwrap();
         assert_eq!(
-            game.rules_rng, expected,
+            game.draw_stream(ActorId(1)),
+            expected,
             "primary token must not lend an edge to resistance too"
         );
         assert_eq!(

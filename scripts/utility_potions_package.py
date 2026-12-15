@@ -8,6 +8,7 @@ import copy
 import tomllib
 
 from rogue_roster_package import PRODUCTION, encounter_sources
+from rules_draws import die
 
 
 def fixture():
@@ -90,15 +91,7 @@ def assert_sight(test, frame, identity):
 
 def fixture_roll(state, sides):
     """Independent SplitMix64 rejection draw from a saved or fixture-owned stream."""
-    mask = (1 << 64) - 1
-    while True:
-        state = (state + 0x9e3779b97f4a7c15) & mask
-        word = state
-        word = ((word ^ (word >> 30)) * 0xbf58476d1ce4e5b9) & mask
-        word = ((word ^ (word >> 27)) * 0x94d049bb133111eb) & mask
-        word ^= word >> 31
-        if word < mask - mask % sides:
-            return state, word % sides + 1
+    return die(state, sides)
 
 
 def extra_healing_roll(state):

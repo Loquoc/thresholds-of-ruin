@@ -363,14 +363,14 @@ fn paid_unavailable_chart_starts_full_lifetime_but_does_not_identify() {
             ..
         }]
     ));
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let due = start(&mut game, item);
     assert!(!game.monster_detection_active(OWNER));
     finish(&mut game, due);
     assert_eq!(remaining(&game), Some((0, 2000)));
     assert!(game.monster_detection_active(OWNER));
     assert_eq!(game.items[&item].quantity, 2);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(!game.actors[&OWNER].knowledge.contains(
         &"item.test.fixture-monster-chart"
             .parse::<crate::ItemIdentity>()

@@ -137,7 +137,11 @@ fn transfers_conserve_quantities_and_keep_deterministic_ids() {
     assert_eq!(view.tick, 51);
     assert_eq!(view.inventory[0].quantity, 3);
     let split = view.inventory[0].id;
-    assert_eq!(split, ItemId(103));
+    // A split stack is region 1's first runtime creation.
+    assert_eq!(
+        split,
+        ItemId((1 << 32) | (tor_simulation::identity::GENERATED + 1))
+    );
     game.act(
         actor,
         Action::Take {

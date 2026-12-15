@@ -63,6 +63,7 @@ fn fixture() -> (tempfile::TempDir, Service, Connection, BTreeSet<String>) {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = Engine::memory(scenario).unwrap();
     engine.enable_wizard().unwrap();

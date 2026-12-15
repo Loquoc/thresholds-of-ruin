@@ -432,6 +432,7 @@ impl Game {
         candidate.settle_aggravation()?;
         candidate.settle_periodic_searches()?;
         candidate.seal_participant_events()?;
+        candidate.commit_settled();
         *self = candidate;
         Ok((outcome, additional_outcomes))
     }
@@ -442,7 +443,10 @@ impl Game {
             let index = if choices.len() == 1 {
                 0
             } else {
-                crate::dice::uniform_below(&mut self.rules_rng, choices.len() as u64) as usize
+                self.draws
+                    .with(crate::DrawOwner::Actor(prepared.actor), |rng| {
+                        crate::dice::uniform_below(rng, choices.len() as u64) as usize
+                    })
             };
             let (to, orientation) = choices[index];
             let from = self.actors[&prepared.actor].location;
@@ -525,7 +529,12 @@ impl Game {
         else {
             return;
         };
-        if crate::dice::die(&mut self.rules_rng, chance.denominator) > chance.numerator {
+        let owner = crate::DrawOwner::Actor(prepared.actor);
+        if self
+            .draws
+            .with(owner, |rng| crate::dice::die(rng, chance.denominator))
+            > chance.numerator
+        {
             return;
         }
         // Fixed row-major actor-local 3x3, including stay. Geometry never changes
@@ -541,7 +550,8 @@ impl Game {
             Some(Direction::South),
             Some(Direction::SouthEast),
         ];
-        let selected = SAMPLES[usize::from(crate::dice::die(&mut self.rules_rng, 9) - 1)];
+        let selected =
+            SAMPLES[usize::from(self.draws.with(owner, |rng| crate::dice::die(rng, 9)) - 1)];
         prepared.touches.clear();
         let actor = &self.actors[&prepared.actor];
         let from = actor.location;
@@ -695,9 +705,9 @@ impl Game {
 
     fn validate_action_actor(&self, id: ActorId) -> Result<&crate::Actor, GameError> {
         let actor = self.actors.get(&id).ok_or(GameError::UnknownActor)?;
-        self.next_item_id
-            .checked_add(self.actors.len() as u64)
-            .ok_or(GameError::IdentityExhausted)?;
+        // An action can leave remains where it happens; refuse it up front
+        // once that region can issue no more items.
+        self.item_ids.next(actor.location.region)?;
         if actor.combat.as_ref().is_some_and(|c| c.hp() == 0) {
             return Err(GameError::UnknownActor);
         }

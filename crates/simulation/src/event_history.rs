@@ -532,8 +532,7 @@ impl Game {
         };
         effect.appearance == crate::combat::EffectAppearance::Missile
             && effect.delivery == crate::combat::EffectDelivery::Projectile
-            && object.subject.0 > 0
-            && object.subject.0 < self.next_item_id
+            && self.item_issued(object.subject)
             && object.ordinary.valid()
             && matches!(
                 object.ordinary.kind,
@@ -542,9 +541,7 @@ impl Game {
             && !object.observers.is_empty()
             && object.observers.len() <= crate::limits::EVENT_RECEIPTS
             && object.observers.iter().all(|(observer, phase)| {
-                observer.0 > 0
-                    && observer.0 < self.next_actor_id
-                    && phase.is_none_or(|phase| phase <= effect.tick)
+                self.actor_issued(*observer) && phase.is_none_or(|phase| phase <= effect.tick)
             })
     }
 
@@ -2184,12 +2181,14 @@ impl Game {
         )) {
             return false;
         }
-        if self.event_log.iter().any(|event| matches!(event, CombatEvent::Effect { effect }
-            if effect.actor.0 == 0 || effect.actor.0 >= self.next_actor_id || effect.tick > self.tick
-            || effect.target.is_some_and(|target| target.0 == 0 || target.0 >= self.next_actor_id)
+        if self.event_log.iter().any(|event| {
+            matches!(event, CombatEvent::Effect { effect }
+            if !self.actor_issued(effect.actor) || effect.tick > self.tick
+            || effect.target.is_some_and(|target| !self.actor_issued(target))
             || (effect.delivery == crate::combat::EffectDelivery::Target && effect.target.is_none())
             || !self.effect_object_origin_valid(effect)
-            || !self.effect_source_valid(effect) || !valid_segments(&effect.segments))) {
+            || !self.effect_source_valid(effect) || !valid_segments(&effect.segments))
+        }) {
             return false;
         }
         let provenance = self.event_log.iter().try_fold(0usize, |total, event| {
@@ -2210,8 +2209,7 @@ impl Game {
         let mut total = 0usize;
         let mut optional = 0usize;
         for (owner, row) in self.event_receipts.observers.iter() {
-            if owner.0 == 0
-                || owner.0 >= self.next_actor_id
+            if !self.actor_issued(*owner)
                 || (!self.has_actor(*owner) && !self.detached_actor(*owner))
                 || row.generation != self.event_receipts.generation
                 || row.through > self.event_receipts.sealed
@@ -2230,10 +2228,8 @@ impl Game {
                 if receipt.index >= row.through
                     || previous.is_some_and(|index| index >= receipt.index)
                     || self.event_log.get(receipt.index).map(EventKey::capture) != Some(key)
-                    || key.actor.0 == 0
-                    || key.actor.0 >= self.next_actor_id
-                    || key.target.0 == 0
-                    || key.target.0 >= self.next_actor_id
+                    || !self.actor_issued(key.actor)
+                    || !self.actor_issued(key.target)
                 {
                     return false;
                 }

@@ -262,12 +262,9 @@ impl Game {
         action: &Action,
     ) -> bool {
         binding.structurally_valid_for(action)
-            && binding
-                .items
-                .iter()
-                .all(|row| row.item.0 < self.next_item_id)
+            && binding.items.iter().all(|row| self.item_issued(row.item))
             && match binding.weapon {
-                Some(WeaponOperand::Equipped { item, .. }) => item.0 < self.next_item_id,
+                Some(WeaponOperand::Equipped { item, .. }) => self.item_issued(item),
                 _ => true,
             }
             && binding.preparation.is_none_or(|p| {

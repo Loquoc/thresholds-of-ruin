@@ -22,9 +22,19 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **94**, save format **99**, scenario format **38**,
+**Current formats:** protocol **94**, save format **102**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 99 retains
+Unsupported identities are rejected rather than migrated. Save format 102 adds
+the scenario's region release period (`streaming.release_every`). Format 101 keyed
+rules randomness by owner and allocates actor, item, door and hold identities
+from the creating region (see
+[structured identities](architecture/simulation.md#structured-identities)).
+For randomness, each actor, region and the world draws from its own
+stream derived from the game seed, so one actor's rolls no longer depend on
+how many other actors rolled first. The same seed therefore produces different
+rolls than in format 99. Finish existing format-99 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/dfe2eaf1a3191e8297f72c4a3bca74154b3dd97d/README.md#play-from-source).
+Save format 99 retains
 unattempted follow-up strikes, perceptible resistance, and the item label known
 by the character when use began. Protocol 94 carries the resulting action facts;
 update clients with the server. Finish existing format-98 games with the
@@ -214,6 +224,11 @@ The [server review](development/server-performance-review.md) preserves existing
 measurements; [documentation review findings](development/documentation-review.md#recommended-engineering-work)
 separate source-supported questions from demonstrated runtime defects.
 
+The proposed [parallel regions](plans/parallel-regions.md) plan runs regions'
+actions ahead on worker threads while keeping one commit order. It records the
+evidence, shared world-wide state and phases; implementation awaits milestone
+authorization.
+
 ### Ordered strike acceptance boundary
 
 The shared sequence kernel, adapters, ordinary controls and natural-melee riders
@@ -250,10 +265,11 @@ The accepted [action compositor plan](plans/action-compositor.md) adds a past-te
 `activity` outcome fact (the next protocol version) with category-only wind-up, follow-through
 and item-handling disclosure, a shared client beat/timeline compositor, and 3D
 playback of continuous moves, phase-mapped attacks and straight per-segment
-missiles. All three phases are implemented on the work branch: the activity
+missiles. All three phases are implemented on `main`: the activity
 fact, the shared compositor (with the text goal engine as its own beat
 policy), and 3D playback. Sequence follow-through is defined but not yet
-emitted.
+emitted, because the last strike of another actor's sequence is not disclosed
+to observers.
 
 ### Other scoped extensions
 

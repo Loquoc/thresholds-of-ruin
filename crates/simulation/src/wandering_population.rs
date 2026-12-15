@@ -255,7 +255,7 @@ impl Game {
                 (key.clone(), active)
             })
             .collect();
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::World);
         let wandering = self
             .floor_activation
             .as_mut()
@@ -278,7 +278,7 @@ impl Game {
                 return Err(GameError::Schedule(crate::ScheduleError::TimeExhausted));
             }
         }
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::World, rng);
         Ok(())
     }
 
@@ -316,13 +316,13 @@ impl Game {
             })
             .collect();
         for key in due {
-            let mut rng = self.rules_rng;
+            let mut rng = self.draws.stream(crate::DrawOwner::World);
             let succeeds = policy.chance.succeeds(&mut rng);
-            self.rules_rng = rng;
+            self.draws.store(crate::DrawOwner::World, rng);
             if succeeds {
                 self.spawn_living_population(&key, BirthOrigin::Wandering, None)?;
             }
-            let mut rng = self.rules_rng;
+            let mut rng = self.draws.stream(crate::DrawOwner::World);
             let remaining = if succeeds {
                 policy.delay(&mut rng)
             } else {
@@ -331,7 +331,7 @@ impl Game {
             self.tick
                 .checked_add(remaining)
                 .ok_or(GameError::Schedule(crate::ScheduleError::TimeExhausted))?;
-            self.rules_rng = rng;
+            self.draws.store(crate::DrawOwner::World, rng);
             self.floor_activation
                 .as_mut()
                 .unwrap()
@@ -425,7 +425,7 @@ impl Game {
         if choices.is_empty() {
             return Ok(None);
         }
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::World);
         let choice = weighted_choice(&mut rng, &choices, |choice| choice.weight);
         let body = choice.actor.body.clone().unwrap_or_default();
         let protagonist = plan.protagonist;
@@ -501,11 +501,11 @@ impl Game {
                 break;
             }
         }
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::World, rng);
         let Some(at) = at else {
             return Ok(None);
         };
-        let mut rng = self.rules_rng;
+        let mut rng = self.draws.stream(crate::DrawOwner::World);
         let seed = crate::dice::random_word(&mut rng);
         let build = choice
             .actor
@@ -520,7 +520,7 @@ impl Game {
         // Publish the build-seed draw before construction: configuring a
         // creature/AI may commit awareness draws of its own. Never replace
         // that advanced stream with this earlier local snapshot afterwards.
-        self.rules_rng = rng;
+        self.draws.store(crate::DrawOwner::World, rng);
         let (actor, _) = self.spawn_prepared_actor_in_candidate(
             &choice.actor,
             at,
@@ -599,8 +599,7 @@ impl Game {
                     })
             })
             && wandering.births.iter().all(|(id, birth)| {
-                id.0 > 0
-                    && id.0 < self.next_actor_id
+                self.actor_issued(*id)
                     && state.floors.contains_key(&birth.scope)
                     && !initial.contains(id)
             })

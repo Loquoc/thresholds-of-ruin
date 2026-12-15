@@ -3,7 +3,7 @@ import os
 import subprocess
 import unittest
 
-from process_harness import ProcessTestCase, TOKEN, SPECTATOR_TOKEN, WIZARD_TOKEN, load_fixture, non_graphical
+from process_harness import ProcessTestCase, TOKEN, SPECTATOR_TOKEN, WIZARD_TOKEN, load_fixture, non_graphical, spawned_actor
 
 
 class WizardProcesses(ProcessTestCase):
@@ -85,9 +85,10 @@ class WizardProcesses(ProcessTestCase):
         self.assertEqual(alternate["state"]["observation"]["tick"], '50')
         target = alternate["history"][-1]["id"]
         wizard.command("wizard actor 75 1 2 1 0")
-        second, _ = self.text(actor=2)
+        # Spawns during play take their region's identities.
+        second, _ = self.text(actor=spawned_actor(1))
         wizard.command("wait")
-        # A response on actor 1's socket does not mean actor 2 has consumed its
+        # A response on actor 1's socket does not mean the spawn has consumed its
         # pushed readiness revision. Establish that boundary before acting.
         self.assertNotIn("Server error", second.command("sync"))
         self.assertNotIn("Server error", second.command("wait"))

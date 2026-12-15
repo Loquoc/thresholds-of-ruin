@@ -182,16 +182,16 @@ impl Game {
         Ok(Plan::Escape(tor_world::Shared::new(plan)))
     }
     pub(crate) fn escape_plan_source_valid(&self, plan: &EscapePlan) -> bool {
-        plan.hold.0 < self.next_hold_id
-            && plan.actor.0 < self.next_actor_id
-            && plan.holder.0 < self.next_actor_id
+        self.hold_issued(plan.hold)
+            && self.actor_issued(plan.actor)
+            && self.actor_issued(plan.holder)
             && self
                 .linked_hold(plan.actor, plan.hold)
                 .is_none_or(|link| link.holder == plan.holder && link.policy == plan.policy)
             && plan
                 .tokens
                 .iter()
-                .all(|claim| claim.reservation.source.0 < self.next_actor_id)
+                .all(|claim| self.actor_issued(claim.reservation.source))
     }
     pub(crate) fn escape_plan_available(&self, plan: &EscapePlan) -> bool {
         !self.actor_frozen(plan.actor)
@@ -217,8 +217,9 @@ impl Game {
             self.apply_outcome(abandoned)?;
             return Ok(());
         }
-        let mut rng = self.rules_rng;
-        let success = crate::abilities::resolve_escape_check(&plan.check, &mut rng);
+        let success = self.draws.with(crate::DrawOwner::Actor(plan.actor), |rng| {
+            crate::abilities::resolve_escape_check(&plan.check, rng)
+        });
         if success && !self.escape_linked_hold(plan.actor, plan.hold)? {
             return Err(GameError::Rule(crate::abilities::RuleError::InvalidPlan));
         }
@@ -233,7 +234,6 @@ impl Game {
             .checked_add(plan.recovery)
             .ok_or(GameError::Schedule(crate::ScheduleError::TimeExhausted))?;
         self.apply_outcome(completion)?;
-        self.rules_rng = rng;
         self.push_event(
             crate::combat::CombatEvent::EscapeResolved {
                 actor: plan.actor,
@@ -441,7 +441,7 @@ mod tests {
                 crate::abilities::resolve_escape_check(&plan.check, &mut rng) == success
             })
             .expect("both opposed outcomes are reachable");
-        game.rules_rng = seed;
+        game.pin_draws(ActorId(1), seed);
         let outcome = game.act(ActorId(1), Action::Escape { hold }).unwrap();
         assert_eq!(outcome.kind, OutcomeKind::EscapeStarted { hold });
         assert_eq!(
@@ -565,9 +565,9 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_ne!(first, replacement);
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         game.resolve_preparations().unwrap();
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert!(game.preparation(ActorId(1)).is_none());
         assert_eq!(game.actors[&ActorId(1)].ready_at, game.tick);
         assert!(game.linked_hold(ActorId(1), replacement).is_some());
@@ -648,7 +648,8 @@ mod tests {
         )
         .is_err());
         let mut forged = (*plan).clone();
-        forged.hold = HoldId(game.next_hold_id);
+        let region = game.known_actor_region(forged.holder).unwrap();
+        forged.hold = HoldId(game.hold_ids.next(region).unwrap());
         assert!(!game.escape_plan_source_valid(&forged));
         let event = serde_json::json!({"EscapeResolved":{"actor":1,"hold":first.0,"success":true}});
         assert!(serde_json::from_value::<crate::combat::CombatEvent>(event).is_err());

@@ -94,12 +94,12 @@ fn read_consumes_without_eligible_gear_and_never_identifies_with_or_without_effe
             30,
             vec![effect(EquipmentAlteration::EnchantArmor)],
         );
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let tick = game.tick;
         execute(&mut game, Action::Read { item: page });
         assert!(!game.items.contains_key(&page));
         assert!(game.tick > tick);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert!(!game.actors[&ActorId(1)].knowledge.contains(
             &"item.test.fixture-gear-scroll"
                 .parse::<crate::ItemIdentity>()
@@ -321,7 +321,7 @@ fn paid_read_overflow_rolls_back_prior_weapon_draw_equipment_and_payment() {
         Err(GameError::Rule(crate::abilities::RuleError::InvalidPlan))
     );
     assert_eq!(game, before);
-    assert_eq!(game.rules_rng, before.rules_rng);
+    assert_eq!(game.draws.clone(), before.draws.clone());
     assert_eq!(game.items[&page].quantity, 1);
     assert_eq!(game.items[&blade].condition, before.items[&blade].condition);
     // The same paid operation succeeds when the later armor bound permits it,
@@ -349,10 +349,10 @@ fn paid_read_overflow_rolls_back_prior_weapon_draw_equipment_and_payment() {
         .unwrap()
         .set_equipment_in_context(sources, context)
         .unwrap();
-    let mut expected_rng = game.rules_rng;
+    let mut expected_rng = game.draw_stream(ActorId(1));
     let hit = crate::dice::random_word(&mut expected_rng) & 1 == 0;
     game.execute_next_intention().unwrap().outcome.unwrap();
-    assert_eq!(game.rules_rng, expected_rng);
+    assert_eq!(game.draw_stream(ActorId(1)), expected_rng);
     assert!(!game.items.contains_key(&page));
     assert_eq!(game.items[&blade].condition.hit_enchantment, i32::from(hit));
     assert_eq!(
@@ -439,15 +439,15 @@ fn weapon_enchantment_draws_once_only_for_eligible_weapon_and_uncurses() {
     let mut branches = std::collections::BTreeSet::new();
     for seed in 1..=32 {
         let mut game = fixture();
-        game.rules_rng = seed;
+        game.pin_draws(ActorId(1), seed);
         game.apply_effects(ActorId(1), std::slice::from_ref(&operation))
             .unwrap();
-        assert_eq!(game.rules_rng, seed);
+        assert_eq!(game.draw_stream(ActorId(1)), seed);
         let item = weapon(&mut game, 20);
         game.items
             .edit(item, |i| i.condition.cursed = true)
             .unwrap();
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(ActorId(1));
         let hit = crate::dice::random_word(&mut expected) & 1 == 0;
         game.apply_effects(ActorId(1), std::slice::from_ref(&operation))
             .unwrap();
@@ -455,7 +455,7 @@ fn weapon_enchantment_draws_once_only_for_eligible_weapon_and_uncurses() {
         assert!(!condition.cursed);
         assert_eq!(condition.hit_enchantment, i32::from(hit));
         assert_eq!(condition.damage_enchantment, i32::from(!hit));
-        assert_eq!(game.rules_rng, expected);
+        assert_eq!(game.draw_stream(ActorId(1)), expected);
         branches.insert(hit);
     }
     assert_eq!(branches.len(), 2);

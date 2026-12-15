@@ -149,7 +149,7 @@ class RogueSpearProcesses(ProcessTestCase):
         for field in ("plan", "hold", "origin", "intention", "progress", "item_payment", "remaining"):
             self.assertEqual(retained[field], pending[field], field)
         self.assertEqual(saved_paused["items"], saved["items"])
-        self.assertEqual(saved_paused["rules_rng"], saved["rules_rng"])
+        self.assertEqual(saved_paused["draws"], saved["draws"])
         self.probe.stop(); self.peer.stop(); game.stop(save=False)
         remove_sources(self, package)
         game = self.server("--checkpoint-interval", 1, seed=None)

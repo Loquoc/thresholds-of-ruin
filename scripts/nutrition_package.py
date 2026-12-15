@@ -11,7 +11,6 @@ from ruleset_sources import load_rules
 
 
 ROLLED_MEAL = {"kind": "rolled", "dice": {"count": 1, "sides": 400, "bonus": 1099}}
-ZERO_WORD_SEED = 0x61C8864680B583EB
 
 
 def observed_meal_complete(frame, item, initial_reserve):
@@ -139,7 +138,7 @@ def prepare_regeneration(test):
 def prepare_trigger(test, *, protection_ticks=None):
     """Ordinary automatic status content shared by acceptance and wire recording.
 
-    ZERO_WORD_SEED makes the first depletion apply 1100 active ticks of fainting.
+    ZERO_ROLL_SEED makes the first depletion apply 1100 active ticks of fainting.
     An exempt peer provides 100-tick input boundaries; optional protection lets
     the recorder reach both personal phases in the same short ordinary game.
     """

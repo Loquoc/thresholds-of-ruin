@@ -20,6 +20,7 @@ fn corridor() -> Scenario {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }
@@ -166,6 +167,7 @@ fn lighting_survives_eviction_checkpoint_journal_replay_and_rewind() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     for interval in [0, 4] {
         let save = directory.path().join(format!("lighting-{interval}.db"));
@@ -526,6 +528,7 @@ fn an_actor_a_client_controls_keeps_its_region_in_play() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let engine = Engine::memory(scenario).unwrap();
     assert!(
@@ -557,6 +560,7 @@ fn an_unseen_transition_leaves_other_observers_revisions_alone() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = Engine::memory(scenario).unwrap();
     let guard = ActorId(4);
@@ -628,6 +632,7 @@ fn development_save_pins_unvisited_authored_inputs_before_sources_disappear() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let save = directory.path().join("development.db");
     let engine = Engine::open(&save, scenario).unwrap();

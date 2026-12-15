@@ -513,7 +513,7 @@ fn a_newly_seen_other_actor_interrupts_before_another_step() {
             == service
                 .engine
                 .target_scope(ActorId(1))
-                .actor(tor_simulation::ActorId(2))));
+                .actor(tor_simulation::ActorId(spawned(4).0))));
     service.run_until_blocked();
     assert_eq!(service.engine.state(ActorId(1)).unwrap(), stopped);
 }
@@ -581,6 +581,12 @@ fn blocked_step_is_free() {
 }
 
 /// Connect a second player controlling a new actor at `x` in the corridor.
+/// The first actor the developer console spawns in `region`: spawns during
+/// play take that region's identities.
+fn spawned(region: u64) -> ActorId {
+    ActorId((region << 32) | (tor_simulation::identity::GENERATED + 1))
+}
+
 fn second_player(service: &mut Service, client: &mut Connection, x: i32) -> Connection {
     setup(service, client, &format!("actor 100 3 {x} 0 0"));
     let mut other = service
@@ -589,7 +595,7 @@ fn second_player(service: &mut Service, client: &mut Connection, x: i32) -> Conn
                 user: "other-user".into(),
                 token: "other".into(),
                 role: AccessRole::Player,
-                actors: BTreeSet::from([ActorId(2)]),
+                actors: BTreeSet::from([spawned(3)]),
             },
             "test".into(),
         )
@@ -597,7 +603,7 @@ fn second_player(service: &mut Service, client: &mut Connection, x: i32) -> Conn
     service.handle(
         other.id,
         "attach".into(),
-        Request::Attach { actor: ActorId(2) },
+        Request::Attach { actor: spawned(3) },
     );
     service.handle(other.id, "control".into(), Request::AcquireControl);
     drain(&mut other);
@@ -635,10 +641,10 @@ fn a_journey_waits_while_another_player_acts_and_then_continues() {
         (status.phase, status.completed_steps),
         (TravelPhase::Active, 1)
     );
-    assert_eq!(service.engine.next_actor(), Some(ActorId(2)));
+    assert_eq!(service.engine.next_actor(), Some(spawned(3)));
     assert!(matches!(service.step(), Step::Blocked));
     while service.travel_status[&ActorId(1)].phase == TravelPhase::Active {
-        act(&mut service, &mut other, ActorId(2), Action::Wait);
+        act(&mut service, &mut other, spawned(3), Action::Wait);
         service.run_until_blocked();
     }
     let status = &service.travel_status[&ActorId(1)];
@@ -662,10 +668,10 @@ fn another_players_action_can_interrupt_a_waiting_journey() {
     start(&mut service, &mut client, 4);
     service.run_until_blocked();
     assert_eq!(service.travel_status[&ActorId(1)].completed_steps, 1);
-    assert_eq!(service.engine.next_actor(), Some(ActorId(2)));
+    assert_eq!(service.engine.next_actor(), Some(spawned(3)));
     let door = service
         .engine
-        .observation(ActorId(2))
+        .observation(spawned(3))
         .unwrap()
         .visible_cells
         .iter()
@@ -674,7 +680,7 @@ fn another_players_action_can_interrupt_a_waiting_journey() {
     act(
         &mut service,
         &mut other,
-        ActorId(2),
+        spawned(3),
         Action::SetDoor { door, open: true },
     );
     service.run_until_blocked();
@@ -703,7 +709,7 @@ fn verify_closed_door_stop_history(checkpoint_interval: u64) {
     let engine = Engine::open_with_policy(&path, scenario.clone(), policy.clone()).unwrap();
     let (mut service, mut traveller) = corridor_fixture(engine);
     let actor = ActorId(1);
-    let closer = ActorId(2);
+    let closer = spawned(3);
     setup(&mut service, &mut traveller, "door 3 2 0 0 open");
     let mut other = second_player(&mut service, &mut traveller, 3);
     let mut spectator = connect(&mut service, AccessRole::Spectator);

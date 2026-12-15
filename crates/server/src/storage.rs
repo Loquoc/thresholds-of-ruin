@@ -403,7 +403,13 @@ struct Shared {
     #[cfg(test)]
     write_pause: Mutex<Option<WritePause>>,
     inputs: Arc<Mutex<InputOwnership>>,
+    /// Wakes the writer: new work it must schedule, a flush or shutdown.
     wake: Condvar,
+    /// Wakes flush waiters after each written or failed batch.
+    durable: Condvar,
+    /// Writer wake-ups the producer has issued, for tests of wake economy.
+    #[cfg(test)]
+    wakes: std::sync::atomic::AtomicUsize,
     policy: SavePolicy,
     save_id: String,
 }
@@ -567,6 +573,9 @@ impl Store {
             entry_key: Mutex::new(entry_key),
             policy,
             wake: Condvar::new(),
+            durable: Condvar::new(),
+            #[cfg(test)]
+            wakes: std::sync::atomic::AtomicUsize::new(0),
             state: Mutex::new(State {
                 appended,
                 pending: VecDeque::new(),
@@ -746,6 +755,7 @@ impl Store {
         // Writer lock order is State then InputOwnership. Readers acquire only
         // InputOwnership, briefly, and never acquire State or perform I/O there.
         shared.inputs.lock().unwrap().admit(sequence, &sources);
+        let first = s.pending.is_empty();
         s.pending.push_back(Pending {
             attachment,
             regions,
@@ -756,10 +766,30 @@ impl Store {
         });
         s.status.accepted_sequence = sequence;
         s.status.pending_bytes += len;
-        s.oldest.get_or_insert(now);
+        let oldest = *s.oldest.get_or_insert(now);
         s.last_activity = now;
-        shared.wake.notify_one();
+        // The writer waits without a deadline only for an empty queue, and
+        // otherwise sleeps until its batch falls due. Waking it costs a
+        // syscall per record, so wake it only when that schedule changes: for
+        // the first pending record, or when this record makes the batch due.
+        if first
+            || shared.policy.due(
+                now.saturating_duration_since(oldest),
+                Duration::ZERO,
+                s.status.pending_bytes,
+                s.force > s.status.durable_sequence,
+            )
+        {
+            Self::wake_writer(shared);
+        }
         Ok(len)
+    }
+    fn wake_writer(shared: &Shared) {
+        #[cfg(test)]
+        shared
+            .wakes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        shared.wake.notify_one();
     }
     fn check_admission(
         state: &mut State,
@@ -854,7 +884,7 @@ impl Store {
             if s.status.error.is_some() {
                 return Err(storage_failure());
             }
-            s = shared.wake.wait(s).unwrap();
+            s = shared.durable.wait(s).unwrap();
         }
         Ok(())
     }
@@ -875,6 +905,129 @@ impl Drop for Owner {
 #[cfg(test)]
 #[path = "storage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod writer_wake_tests {
+    use super::*;
+    use crate::engine::{Engine, Scenario};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    fn open(policy: SavePolicy) -> (tempfile::TempDir, Engine) {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = Engine::open_with_policy(
+            directory.path().join("wake.db"),
+            Scenario::two_room(42),
+            policy,
+        )
+        .unwrap();
+        (directory, engine)
+    }
+
+    fn append(store: &Store) {
+        store
+            .push_with_history_admission(
+                store.journal_frame(2, &()),
+                vec![],
+                vec![],
+                None::<fn() -> Checkpoint>,
+                (false, None),
+            )
+            .unwrap();
+    }
+
+    fn wakes(store: &Store) -> usize {
+        store.0.shared.wakes.load(Relaxed)
+    }
+
+    #[test]
+    fn appends_wake_the_writer_only_when_its_schedule_changes() {
+        // Not due for a minute: only the first pending record needs the writer.
+        let (_directory, engine) = open(SavePolicy {
+            checkpoint_interval: 0,
+            target_interval: Duration::from_secs(60),
+            max_unsaved_age: Duration::from_secs(120),
+            idle_interval: Duration::from_secs(60),
+            ..SavePolicy::default()
+        });
+        let store = engine.flush_handle().unwrap();
+        store.flush().unwrap();
+        let before = wakes(&store);
+        for _ in 0..3 {
+            append(&store);
+        }
+        assert_eq!(
+            wakes(&store) - before,
+            1,
+            "only the first pending record wakes the writer"
+        );
+        // A flush still writes the records that never woke it.
+        store.flush().unwrap();
+        let status = store.status();
+        assert_eq!(status.durable_sequence, status.accepted_sequence);
+    }
+
+    #[test]
+    fn an_append_that_makes_the_batch_due_wakes_the_writer() {
+        // Size the budget so one record is below the writer's three-quarter
+        // byte threshold and a second reaches it, long before any timed write.
+        let frame = {
+            let (_directory, engine) = open(SavePolicy::default());
+            let store = engine.flush_handle().unwrap();
+            let frame = store.journal_frame(2, &())(1).unwrap().len();
+            frame
+        };
+        let budget = frame * 8 / 3;
+        assert!(frame < budget * 3 / 4 && 2 * frame >= budget * 3 / 4);
+        let (_directory, engine) = open(SavePolicy {
+            checkpoint_interval: 0,
+            target_interval: Duration::from_secs(60),
+            max_unsaved_age: Duration::from_secs(120),
+            idle_interval: Duration::from_secs(60),
+            max_pending_bytes: budget,
+        });
+        let store = engine.flush_handle().unwrap();
+        store.flush().unwrap();
+        let before = wakes(&store);
+        append(&store);
+        append(&store);
+        assert_eq!(
+            wakes(&store) - before,
+            2,
+            "the second record made the batch due"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while store.status().durable_sequence < store.status().accepted_sequence {
+            assert!(Instant::now() < deadline, "the due batch was never written");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn records_that_did_not_wake_the_writer_still_become_durable_on_schedule() {
+        let (_directory, engine) = open(SavePolicy {
+            checkpoint_interval: 0,
+            target_interval: Duration::from_millis(20),
+            max_unsaved_age: Duration::from_millis(200),
+            idle_interval: Duration::ZERO,
+            ..SavePolicy::default()
+        });
+        let store = engine.flush_handle().unwrap();
+        store.flush().unwrap();
+        for _ in 0..3 {
+            append(&store);
+        }
+        let target = store.status().accepted_sequence;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // No flush: the writer's own deadline must save every record.
+        while store.status().durable_sequence < target {
+            assert!(
+                Instant::now() < deadline,
+                "unwoken records were never written"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
 
 #[cfg(test)]
 mod historical_admission_guard_tests {

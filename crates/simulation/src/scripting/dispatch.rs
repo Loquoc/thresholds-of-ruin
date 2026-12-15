@@ -771,11 +771,15 @@ impl Game {
                 name,
                 at,
             } => {
-                if *id != crate::ItemId(self.next_item_id) || name.len() > MAX_TEXT_BYTES {
+                let next = self
+                    .item_ids
+                    .next(at.region)
+                    .map_err(|_| "item identities are exhausted")?;
+                if *id != crate::ItemId(next) || name.len() > MAX_TEXT_BYTES {
                     return Err("unexpected item identity");
                 }
                 let placed = self
-                    .place_item(*at, identity.clone(), name.clone())
+                    .place_item_in_region(*at, identity.clone(), name.clone())
                     .map_err(|_| "item cannot be placed there")?;
                 if placed != *id {
                     return Err("unexpected item identity");

@@ -289,7 +289,7 @@ fn device_curse_is_instance_owned_and_remove_curse_does_not_widen_weapon_enchant
         .edit(item, |value| value.condition.cursed = true)
         .unwrap();
     let condition = game.items[&item].condition;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.apply_effects(
         ActorId(1),
         &[crate::rules::Effect::AlterEquipment {
@@ -303,7 +303,7 @@ fn device_curse_is_instance_owned_and_remove_curse_does_not_widen_weapon_enchant
     )
     .unwrap();
     assert_eq!(game.items[&item].condition, condition);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     execute(&mut game, Action::Unequip { item });
     assert_eq!(
         game.equipment(ActorId(1)).unwrap().get(&EquipmentSlotId(0)),

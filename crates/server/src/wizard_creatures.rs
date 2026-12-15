@@ -358,9 +358,12 @@ pub(crate) fn validate_birth_record(
         };
     };
     let regions = regions.ok_or_else(unavailable)?;
-    let (actor_floor, item_floor) = regions.named_birth_floors().ok_or_else(unavailable)?;
-    if actor.0 < actor_floor
-        || carried_item.is_some_and(|item| item < item_floor)
+    // A named birth and its carried item are born where it is placed.
+    let born = |id: u64| {
+        tor_simulation::identity::IdentitySpace::born_in(id, tor_world::RegionId(position.region))
+    };
+    if !born(actor.0)
+        || carried_item.is_some_and(|item| !born(item))
         || !record.named_spawn_receipt_matches(operation)
     {
         return Err(unavailable());

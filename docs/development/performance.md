@@ -308,8 +308,10 @@ claim about Rogue balance, successful earned-HD routes or release latency.
   states (at most 256 shared boundaries). World collections,
   items, and navigation use copy-on-write ownership. The per-actor tables (AI
   state, navigation and explored maps) and faction hostility are shared whole as
-  well as per entry, so copying a game does not visit every actor; a write
-  detaches only the table it changes. Waits construct no scenes;
+  well as per entry, so copying a game does not visit every actor. The actor,
+  AI, mutation-stamp, contribution and preparation tables are split into chunks
+  of 32 neighbouring identities, so a write copies the table's chunk handles
+  and one chunk rather than every entry. Waits construct no scenes;
   other actions build one scene per observation and reuse it. Region-keyed maps
   split each region into 16-column chunks, so editing a shared map copies one
   chunk and the region's chunk handles rather than the whole region.
@@ -1464,6 +1466,13 @@ positive prefix while still auditing the tail; unsupported execution shapes,
 failed intentions or an unavailable prefix reject. Compare equal execution counts
 and disclose the selection; equal prefix hashes do not qualify an incomplete
 load run. Preserve replay evidence separately from latency acceptance.
+
+Built with `--features read-sets`, the direct report adds `access_sets`: each
+measured commit's read and write regions, the call sites that scanned every
+region, world-wide writes, and an estimate of how many commits could run per
+step if workers ran ahead in commit order. Recording slows the run, so these
+builds are for the parallel-regions measurements only, never for latency.
+The [parallel-regions plan](../plans/parallel-regions.md) records the results.
 
 ### Bounded sustained activity proof
 
@@ -2907,8 +2916,12 @@ Parallel per-observer reads were
   state can be read safely from several threads, whether work counters and
   random draws stay identical for saves and replays, whether a kept choice
   matches the sequential one exactly, and what 4 shared cores actually gain.
-- **Parallel regions.** Unlinked regions rarely interact, but running them in
-  parallel would mean redesigning the game state's single time order.
+- **Parallel regions.** Investigated on December 13 without a prototype; see
+  the [parallel regions plan](../plans/parallel-regions.md). Keeping one commit
+  order and running regions' actions ahead, the traced `r20-ai100-s64` workload
+  models at up to 2.67×, limited by the serial commit. That holds only when
+  reads count the regions actually perceived; with the streaming pin sets,
+  every action conflicts with the one before it.
 
 The allocator change is measured and adopted above.
 

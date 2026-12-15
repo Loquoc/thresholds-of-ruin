@@ -9,11 +9,12 @@ import unittest
 from checkpoint_payload import authoritative_floor_activation, decode_checkpoint_payload
 from nutrition_package import ROLLED_MEAL, prepare, prepare_regeneration, prepare_rolled
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN, resource
+from rules_draws import ZERO_ROLL_SEED, actor_stream, advanced
 
 
-# Source-algebra anchor: the next SplitMix state and word are both zero, so
-# 1d400+1099 is exactly 1100. No test computes its expected result with the kernel.
-FIRST_MEAL_SEED = 0x61C8864680B583EB
+# Source-algebra anchor: actor 1's first word rolls 1 on 1d400, so 1d400+1099 is
+# exactly 1100. No test computes its expected result with the kernel.
+FIRST_MEAL_SEED = ZERO_ROLL_SEED
 
 
 def observation(frame):
@@ -167,7 +168,7 @@ class NutritionProcesses(ProcessTestCase):
                 self.assertIsNone(value["known_cursed"])
                 self.assertIsNone(value["known_protected"])
             for key, child in value.items():
-                self.assertNotIn(key, ("dice", "rules_rng", "raw_sample", "on_success", "on_failure"))
+                self.assertNotIn(key, ("dice", "draws", "raw_sample", "on_success", "on_failure"))
                 self.assert_no_meal_operand(child)
         elif isinstance(value, list):
             for child in value:
@@ -213,7 +214,7 @@ class NutritionProcesses(ProcessTestCase):
         self.assertEqual(next(item for item in observation(first)["inventory"]
                               if item["id"] == meal["id"])["quantity"], "1")
         saved = self.checkpoint(player)
-        self.assertEqual(saved["rules_rng"], 0)
+        self.assertEqual(actor_stream(saved, 1), advanced(FIRST_MEAL_SEED, "actor", 1, 1))
         self.assertEqual(saved["items"]["10"]["quantity"], 1)
         self.assertEqual(saved["items"]["10"]["holds"], [])
         self.assertEqual(saved["items"]["12"]["quantity"], 3)
@@ -234,7 +235,7 @@ class NutritionProcesses(ProcessTestCase):
         self.assertNotIn("10", completed["items"], "the physical source disappears before frozen effects finish")
         self.assertEqual(completed["items"]["12"]["quantity"], 3)
         self.assertEqual(completed["items"]["12"]["holds"], [])
-        self.assertNotEqual(completed["rules_rng"], saved["rules_rng"])
+        self.assertNotEqual(completed["draws"], saved["draws"])
         player.stop(); game.stop()
         self.server("--checkpoint-interval", 1, seed=None)
         player, restored = self.client()
@@ -255,7 +256,7 @@ class NutritionProcesses(ProcessTestCase):
         self.assertEqual(paused["intentions"][0]["phase"], "paused")
         frozen = self.checkpoint(player)
         pending = frozen["actors"]["1"]["pending"]
-        self.assertEqual(frozen["rules_rng"], FIRST_MEAL_SEED)
+        self.assertEqual(frozen["draws"], {"root": FIRST_MEAL_SEED, "streams": []})
         self.assertEqual(pending["plan"]["effects"], [{"kind": "nourish", "amount": ROLLED_MEAL}])
         self.assertEqual(pending["item_payment"], {"kind": "held", "refs": [{"cost_ordinal": 0, "item": 10}]})
         self.assertEqual(frozen["items"]["10"]["quantity"], 2)

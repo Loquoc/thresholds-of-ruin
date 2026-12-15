@@ -188,7 +188,7 @@ fn whole_primary_immunity_skips_push_but_zero_actual_damage_still_pushes() {
             1000,
         )
         .unwrap();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         start_push(&mut game);
         finish_push(&mut game);
         assert_eq!(game.health(target), Some((30, 30)));
@@ -196,7 +196,7 @@ fn whole_primary_immunity_skips_push_but_zero_actual_damage_still_pushes() {
             game.actors[&target].location,
             if whole { cell(4, 3, 3) } else { cell(5, 3, 3) }
         );
-        assert_eq!(game.rules_rng == rng, whole);
+        assert_eq!(game.draws.clone() == rng, whole);
         assert_eq!(game.actors[&source].ready_at, 150);
         assert_eq!(
             game.creature(source)
@@ -478,7 +478,7 @@ fn pushed_entry_allocates_stock_before_later_lethal_effect_in_the_same_batch() {
     game.activate_initial_floor().unwrap();
     crate::test_creatures::injure(&mut game, protagonist, 29).unwrap();
     assert_eq!(game.health(protagonist), Some((1, 30)));
-    let starting_item_id = game.next_item_id;
+    let starting_items = game.item_ids.clone();
     let stamina = |game: &crate::Game, actor| {
         game.creature(actor)
             .unwrap()
@@ -544,6 +544,9 @@ fn pushed_entry_allocates_stock_before_later_lethal_effect_in_the_same_batch() {
         panic!("entered floor must place stock");
     };
     assert_eq!(*location, stock_at);
+    // Stock and remains are issued from the entered region's namespace.
+    let region = location.region;
+    let starting_item_id = starting_items.next(region).unwrap();
     let corpse = game
         .items
         .iter()
@@ -627,5 +630,5 @@ fn pushed_entry_allocates_stock_before_later_lethal_effect_in_the_same_batch() {
     );
     game.activate_initial_floor().unwrap();
     assert_eq!(game.activations_since(0).unwrap(), records);
-    assert_eq!(game.next_item_id, starting_item_id + 2);
+    assert_eq!(game.item_ids.next(region).unwrap(), starting_item_id + 2);
 }

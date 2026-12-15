@@ -354,7 +354,7 @@ fn paid_projectile_reopens(delivery: ProjectileDeliveryKind) {
                 "pause preserves {field}"
             );
         }
-        for field in ["rules_rng", "tick"] {
+        for field in ["draws", "tick"] {
             assert_eq!(paused_state["game"][field], pending["game"][field]);
         }
         assert_eq!(

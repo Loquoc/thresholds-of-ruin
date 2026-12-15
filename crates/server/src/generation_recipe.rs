@@ -815,7 +815,7 @@ pub fn materialize(
         recipe,
         definitions,
         seed,
-        FeatureBases { doors: 1, traps: 1 },
+        FeatureBases { traps: 1 },
     )
 }
 

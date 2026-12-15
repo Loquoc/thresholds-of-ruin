@@ -366,7 +366,7 @@ fn eat_reserves_one_exact_unit_and_commits_nourishment_once() {
     let mut game = game(actor, -1, 0);
     food(&mut game, actor, 10, 2, 6);
     food(&mut game, actor, 11, 3, 9);
-    let rng = rules_rng(&game);
+    let rng = draws(&game);
     let id = game
         .admit_intention(actor, eat(10), IntentionOrigin::Human)
         .unwrap();
@@ -397,7 +397,7 @@ fn eat_reserves_one_exact_unit_and_commits_nourishment_once() {
         }
         assert_eq!(quantity(state, actor, 10), Some(1));
         assert_eq!(quantity(state, actor, 11), Some(3));
-        assert_eq!(rules_rng(state), rng, "fixed meals never draw");
+        assert_eq!(draws(state), rng, "fixed meals never draw");
         assert_eq!(nutrition(&state.creature(actor).unwrap())["reserve"], 6);
         assert_eq!(
             state.creature(actor).unwrap().health_recovery().nutrition(),
@@ -1108,8 +1108,10 @@ fn required_population_enrolls_at_birth_without_retroactive_nutrition() {
     let protagonist = ActorId(1);
     let mut game = population_game(tor_simulation::nutrition::NutritionRequirement::Required);
     rest(&mut game, 350);
+    let before = game.known_actor_ids();
     game.teleport(protagonist, at(2, 3)).unwrap();
-    let newborn = ActorId(3);
+    // Born in region 2, so from that region's identity namespace.
+    let newborn = *game.known_actor_ids().difference(&before).next().unwrap();
     assert_eq!(game.tick(), 350);
     assert_eq!(
         nutrition(&game.creature(protagonist).unwrap()),
@@ -1196,14 +1198,16 @@ fn population_checkpoint_pool_preserves_complete_nutrition_recipes() {
     // enrolls at its own activation time using that boundary's exact recipe.
     for (index, game) in restored.iter_mut().enumerate() {
         rest(game, 350);
+        let before = game.known_actor_ids();
         game.teleport(ActorId(1), at(2, 3)).unwrap();
+        let newborn = *game.known_actor_ids().difference(&before).next().unwrap();
         assert_eq!(game.tick(), 350);
         let expected = if index == 1 {
             json!({"kind": "exempt"})
         } else {
             required(8, 0)
         };
-        assert_eq!(nutrition(&game.creature(ActorId(3)).unwrap()), expected);
+        assert_eq!(nutrition(&game.creature(newborn).unwrap()), expected);
         let checkpoint = edit_checkpoint(game, |_, _| {});
         assert_eq!(&*game, &checkpoint);
     }
@@ -1245,10 +1249,9 @@ fn rolled(count: u16, sides: u16, bonus: i32) -> Value {
     json!({"kind":"rolled", "dice":{"count":count,"sides":sides,"bonus":bonus}})
 }
 
-fn rules_rng(game: &Game) -> u64 {
-    serde_json::to_value(game.checkpoint(&mut SharedState::default())).unwrap()["rules_rng"]
-        .as_u64()
-        .unwrap()
+/// Every owner's saved draw state; equal values mean nothing drew.
+fn draws(game: &Game) -> Value {
+    serde_json::to_value(game.checkpoint(&mut SharedState::default())).unwrap()["draws"].clone()
 }
 
 fn finish_eating(game: &mut Game, actor: ActorId) {
@@ -1383,14 +1386,15 @@ fn edible_and_frozen_amounts_reject_scalar_positional_duplicate_and_inexact_reco
 fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion() {
     use tor_simulation::dice::{DicePool, Edge};
     let actor = ActorId(1);
+    let stream = |game: &Game| game.draw_state(tor_simulation::DrawOwner::Actor(actor));
     let mut policy = policy();
     policy["maximum"] = json!(4000);
     let mut game = game_with_build(actor, -1, 27, build_with_policy(policy), 10);
     food_amount(&mut game, actor, 10, 1, rolled(1, 400, 1099));
-    let before_rng = rules_rng(&game);
+    let before_rng = stream(&game);
     game.admit_intention(actor, eat(10), IntentionOrigin::Human)
         .unwrap();
-    assert_eq!(rules_rng(&game), before_rng, "admission does not sample");
+    assert_eq!(stream(&game), before_rng, "admission does not sample");
     game.execute_next_intention().unwrap().outcome.unwrap();
     let plan = serde_json::to_value(game.preparation(actor).unwrap()).unwrap();
     assert_eq!(
@@ -1398,7 +1402,7 @@ fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion()
         json!([{"kind":"nourish","amount":rolled(1,400,1099)}])
     );
     assert_eq!(
-        rules_rng(&game),
+        stream(&game),
         before_rng,
         "preparation only freezes the operand"
     );
@@ -1407,7 +1411,7 @@ fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion()
     }
     let mut restored = edit_checkpoint(&game, |_, _| {});
     assert_eq!(
-        rules_rng(&restored),
+        stream(&restored),
         before_rng,
         "capture/restore/queries do not sample"
     );
@@ -1430,11 +1434,7 @@ fn rolled_meal_freezes_its_declaration_and_draws_only_at_successful_completion()
             nutrition(&state.creature(actor).unwrap()),
             required(sample as i32, 37)
         );
-        assert_eq!(
-            rules_rng(state),
-            expected_rng,
-            "one neutral pool resolution"
-        );
+        assert_eq!(stream(state), expected_rng, "one neutral pool resolution");
         assert_eq!(state.creature(actor).unwrap().health().current(), health);
         assert_eq!(state.creature(actor).unwrap().earned_progress(), &xp);
         assert_eq!(*state, edit_checkpoint(state, |_, _| {}));
@@ -1450,7 +1450,7 @@ fn rolled_meal_replacement_pause_resume_and_frozen_time_do_not_sample() {
     game.spawn_actor(at(1, 3), NonZeroU64::new(1).unwrap())
         .unwrap();
     food_amount(&mut game, actor, 10, 2, rolled(1, 4, 3));
-    let rng = rules_rng(&game);
+    let rng = draws(&game);
     let id = game
         .admit_intention(actor, eat(10), IntentionOrigin::Human)
         .unwrap();
@@ -1471,7 +1471,7 @@ fn rolled_meal_replacement_pause_resume_and_frozen_time_do_not_sample() {
     .unwrap();
     rest(&mut game, 500);
     game = edit_checkpoint(&game, |_, _| {});
-    assert_eq!(rules_rng(&game), rng);
+    assert_eq!(draws(&game), rng);
     assert_eq!(game.preparation(actor).unwrap().plan, frozen);
     game.transition_regions(
         &RegionTransition {
@@ -1483,7 +1483,7 @@ fn rolled_meal_replacement_pause_resume_and_frozen_time_do_not_sample() {
     .unwrap();
     let mut replaced = game.clone();
     game.resume_intention(actor, id).unwrap();
-    assert_eq!(rules_rng(&game), rng);
+    assert_eq!(draws(&game), rng);
     let mut resumed = edit_checkpoint(&game, |_, _| {});
     while resumed.next_intention_actor() != Some(actor) {
         resumed
@@ -1493,13 +1493,13 @@ fn rolled_meal_replacement_pause_resume_and_frozen_time_do_not_sample() {
     resumed.execute_next_intention().unwrap().outcome.unwrap();
     assert_eq!(resumed.preparation(actor).unwrap().plan, frozen);
     assert_eq!(
-        rules_rng(&resumed),
+        draws(&resumed),
         rng,
         "actual resume keeps the unsampled operand"
     );
     finish_eating(&mut resumed, actor);
     assert_eq!(quantity(&resumed, actor, 10), Some(1));
-    assert_ne!(rules_rng(&resumed), rng);
+    assert_ne!(draws(&resumed), rng);
     let before = replaced.clone();
     assert!(replaced.cancel_intention(actor, id).is_err());
     assert_eq!(replaced, before);
@@ -1511,7 +1511,7 @@ fn rolled_meal_replacement_pause_resume_and_frozen_time_do_not_sample() {
     replaced
         .act(actor, Action::Move(tor_world::Direction::East))
         .unwrap();
-    assert_eq!(rules_rng(&replaced), rng);
+    assert_eq!(draws(&replaced), rng);
     assert_eq!(quantity(&replaced, actor, 10), Some(2));
     assert!(replaced.preparation(actor).is_none());
 }
@@ -1564,7 +1564,7 @@ fn rolled_meal_starvation_tie_does_not_draw_or_consume_the_held_unit() {
     let mut game = game(actor, -2, 90);
     game.teleport(ActorId(2), at(1, 3)).unwrap();
     food_amount(&mut game, actor, 10, 1, rolled(1, 400, 1099));
-    let rng = rules_rng(&game);
+    let rng = draws(&game);
     game.admit_intention(actor, eat(10), IntentionOrigin::Human)
         .unwrap();
     game.execute_next_intention().unwrap().outcome.unwrap();
@@ -1572,7 +1572,7 @@ fn rolled_meal_starvation_tie_does_not_draw_or_consume_the_held_unit() {
     for state in [&mut game, &mut restored] {
         finish_eating(state, actor);
         assert!(!state.alive(actor));
-        assert_eq!(rules_rng(state), rng);
+        assert_eq!(draws(state), rng);
         assert!(state
             .observe(ActorId(2))
             .unwrap()
@@ -1811,7 +1811,7 @@ fn assert_rolled_meal_late_failure_is_atomic(charge_regeneration: bool) {
         .unwrap()
     };
     let mut control = restore(snapshot.clone());
-    let initial_rng = rules_rng(&control);
+    let initial_rng = draws(&control);
     control.control_arena(false, 0).unwrap();
     assert!(control.alive(actor));
     assert!(!control.alive(other));
@@ -1824,12 +1824,16 @@ fn assert_rolled_meal_late_failure_is_atomic(charge_regeneration: bool) {
         assert_eq!(control.creature(actor).unwrap().health().injury(), 2);
     }
     assert_ne!(
-        rules_rng(&control),
+        draws(&control),
         initial_rng,
         "earlier Eat resolved before later death cleanup"
     );
-    let next_item = snapshot["next_item_id"].clone();
-    snapshot["next_item_id"] = json!(u64::MAX);
+    let next_item = snapshot["item_ids"].clone();
+    // Exhaust every region's namespace: remains are issued where they fall.
+    snapshot["item_ids"] = (0..64u32)
+        .map(|namespace| (namespace.to_string(), json!(1u64 << 32)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
     let mut failed = restore(snapshot);
     let mut reopened = edit_checkpoint(&failed, |_, _| {});
     for state in [&mut failed, &mut reopened] {
@@ -1843,9 +1847,9 @@ fn assert_rolled_meal_late_failure_is_atomic(charge_regeneration: bool) {
             "outer transaction restores RNG, items, holds, actor state, timers and events"
         );
         assert_eq!(quantity(state, actor, 10), Some(1));
-        assert_eq!(rules_rng(state), initial_rng);
+        assert_eq!(draws(state), initial_rng);
         let mut retry = edit_checkpoint(state, |snapshot, _| {
-            snapshot["next_item_id"] = next_item.clone();
+            snapshot["item_ids"] = next_item.clone();
         });
         retry.control_arena(false, 0).unwrap();
         assert_eq!(
@@ -1870,7 +1874,8 @@ fn eating_at_full_reserve_or_while_exempt_still_consumes_one_unit_and_one_roll()
             });
         }
         food_amount(&mut game, actor, 10, 1, rolled(1, 400, 1099));
-        let mut expected_rng = rules_rng(&game);
+        let owner = tor_simulation::DrawOwner::Actor(actor);
+        let mut expected_rng = game.draw_state(owner);
         DicePool::new(1, 400, 1099)
             .unwrap()
             .roll(&mut expected_rng, Edge::default());
@@ -1879,7 +1884,7 @@ fn eating_at_full_reserve_or_while_exempt_still_consumes_one_unit_and_one_roll()
         game.execute_next_intention().unwrap().outcome.unwrap();
         finish_eating(&mut game, actor);
         assert_eq!(quantity(&game, actor, 10), None);
-        assert_eq!(rules_rng(&game), expected_rng);
+        assert_eq!(game.draw_state(owner), expected_rng);
         assert_eq!(
             nutrition(&game.creature(actor).unwrap()),
             if exempt {

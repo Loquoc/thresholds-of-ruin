@@ -1045,7 +1045,7 @@ impl Game {
                                         return invocation.valid() && matches!(definition.reach, crate::rules::Reach::Projectile);
                                     }
                                     let target = invocation.target(*actor);
-                                    if target.0 == 0 || target.0 >= self.next_actor_id {
+                                    if !self.actor_issued(target) {
                                         return false;
                                     }
                                     match definition.reach {
@@ -1058,11 +1058,11 @@ impl Game {
                                     }
                                 })
                         }
-                        IntentionWork::Action(Action::TouchApparentObject { subject, quantity }) => subject.0 > 0 && subject.0 < self.next_actor_id && quantity.is_none_or(|n| n == 1),
-                        IntentionWork::Action(Action::Escape { hold }) => hold.0 > 0 && hold.0 < self.next_hold_id,
+                        IntentionWork::Action(Action::TouchApparentObject { subject, quantity }) => self.actor_issued(subject) && quantity.is_none_or(|n| n == 1),
+                        IntentionWork::Action(Action::Escape { hold }) => self.hold_issued(hold),
                         IntentionWork::Action(Action::ExamineTrap { trap }) => trap != 0,
                         IntentionWork::Action(Action::SetDoor { door, .. }) => door != 0,
-                        IntentionWork::Action(Action::Identify {choice,item})=>self.intention_issued(choice)&&item.is_none_or(|id|id.0>0&&id.0<self.next_item_id),
+                        IntentionWork::Action(Action::Identify {choice,item})=>self.intention_issued(choice)&&item.is_none_or(|id|self.item_issued(id)),
                         IntentionWork::Action(Action::Equip { item, slot }) => {
                             item.0 > 0 && slot.0 < 64
                         }
@@ -1077,7 +1077,7 @@ impl Game {
                             Action::Take { item, quantity } | Action::Drop { item, quantity },
                         ) => item.0 != 0 && quantity.is_none_or(|quantity| quantity != 0),
                         IntentionWork::Action(Action::TransferBatch(batch)) => {
-                            batch.issued_operands(self.next_actor_id, self.next_item_id)
+                            batch.issued_operands(self)
                         }
                         IntentionWork::Action(Action::Move(_) | Action::Wait | Action::ReturnPlane) => true,
                         IntentionWork::AiDecision => entry.origin == IntentionOrigin::Autonomous,

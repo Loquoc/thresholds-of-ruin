@@ -82,7 +82,8 @@ queued work preserves the original intention identity.
 
 Publication replaces the engine's game and rewind history. A process that opts
 in, such as the `tor-server` binary, frees the replaced values on a bounded
-reclaim thread, falling back to the command thread when the queue is full.
+reclaim thread, handing them over in batches so the thread wakes once per
+batch, and falls back to the command thread when the queue is full.
 Freeing has no gameplay effect. Other engines free inline. The `tor-server`
 binary and the active-mob benchmark use the mimalloc allocator.
 

@@ -309,8 +309,7 @@ impl Game {
             let actor = &self.actors[&id];
             actor.motion.active_fall.is_some_and(|fall| {
                 actor.alive()
-                    && fall.owner.0 > 0
-                    && fall.owner.0 < self.next_actor_id
+                    && self.actor_issued(fall.owner)
                     && fall.episode < self.physics.next_fall_episode
                     && fall.started_at <= self.tick
                     && episodes.insert(fall.episode)
@@ -1345,28 +1344,30 @@ impl Game {
         } else {
             until
         };
-        let until = self
-            .actors
-            .iter()
-            .filter(|(id, _)| !self.actor_frozen(**id))
-            .filter_map(|(_, actor)| {
-                actor
-                    .search_clock
-                    .next_in(actor)
-                    .into_iter()
-                    .chain(actor.periodic_relocations.next_in(actor.alive()))
-                    .chain(crate::hallucination_clock::next_in(actor))
-                    .chain(actor.awareness.next_in(actor))
-                    .min()
-                    .and_then(|interval| actor.active_since.checked_add(interval))
-            })
-            .chain(self.next_wandering_event_tick())
-            .chain(self.next_fuel_expiry())
-            .min()
-            .map_or(until, |deadline| until.min(deadline));
+        let until = crate::read_set::schedule(|| {
+            self.actors
+                .iter()
+                .filter(|(id, _)| !self.actor_frozen(**id))
+                .filter_map(|(_, actor)| {
+                    actor
+                        .search_clock
+                        .next_in(actor)
+                        .into_iter()
+                        .chain(actor.periodic_relocations.next_in(actor.alive()))
+                        .chain(crate::hallucination_clock::next_in(actor))
+                        .chain(actor.awareness.next_in(actor))
+                        .min()
+                        .and_then(|interval| actor.active_since.checked_add(interval))
+                })
+                .chain(self.next_wandering_event_tick())
+                .chain(self.next_fuel_expiry())
+                .min()
+                .map_or(until, |deadline| until.min(deadline))
+        });
         if until <= self.tick {
             return Ok(self.tick);
         }
+        crate::read_set::clock_advance();
         self.retire_settled_falls();
         let moving = self.actors.values().any(|a| a.motion.velocity != [0; 3])
             || self.items.values().any(|i| i.motion.velocity != [0; 3]);
@@ -1398,7 +1399,7 @@ impl Game {
                     }
                 }
                 let mut active = false;
-                let original_item_ceiling = game.next_item_id;
+                let original_items = game.item_ids.clone();
                 let ids: Vec<_> = game.actors.keys().copied().collect();
                 for id in ids {
                     let a = &game.actors[&id];
@@ -1466,7 +1467,7 @@ impl Game {
                     // has no population receipt. Ordinary terminal behavior stays
                     // on its existing path when there is no pending entry.
                     .filter(|(id, _)| {
-                        !game.region_transition_pending() || id.0 < original_item_ceiling
+                        !game.region_transition_pending() || original_items.issued(id.0)
                     })
                     .filter_map(|(id, i)| {
                         matches!(i.location, ItemLocation::Ground(_)).then_some(*id)

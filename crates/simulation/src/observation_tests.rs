@@ -308,7 +308,7 @@ fn complete_observations_retain_personal_facts_without_expanding_inspection() {
     );
     assert_eq!(retained_stats.materialize(), expected_stats);
     assert_eq!(original.observe(OWNER).unwrap(), view);
-    assert_eq!(game.rules_rng, original.rules_rng);
+    assert_eq!(game.draws.clone(), original.draws.clone());
 }
 
 fn assert_direct_references_match_rows(game: &Game, observer: ActorId) {
@@ -527,7 +527,7 @@ fn shared_hearing_geometry_is_immutable_across_rejected_candidate_locations() {
         1
     );
     assert_eq!(game, original);
-    assert_eq!(game.rules_rng, rejected.rules_rng);
+    assert_eq!(game.draws.clone(), rejected.draws.clone());
 }
 
 #[test]
@@ -657,7 +657,7 @@ fn shared_scene_handles_are_immutable_across_rejected_candidate_witnesses() {
     assert_eq!(*restored_cells, expected);
     assert!(!Arc::ptr_eq(&candidate_cells, &restored_cells));
     assert_eq!(game, original);
-    assert_eq!(game.rules_rng, rejected.rules_rng);
+    assert_eq!(game.draws.clone(), rejected.draws.clone());
 }
 
 #[test]

@@ -281,7 +281,7 @@ fn fatal_loss_uses_ordinary_death_credit_and_skips_later_restoration() {
 #[test]
 fn late_corpse_failure_rolls_back_loss_rng_publication_and_paid_preparation() {
     let (mut game, _) = fatal_sequence();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.actors.get_mut(&ActorId(2)).unwrap().ready_at = game.tick;
     let before = game.clone();
     assert_eq!(
@@ -372,12 +372,13 @@ fn checked_loss_immunity_skips_its_draw_without_suppressing_the_primary() {
             });
         },
     );
-    let before_rng = game.rules_rng;
+    let before_rng = game.draws.clone();
     game.tick = 10;
     game.resolve_preparations().unwrap();
     assert_eq!(game.health(ActorId(2)), Some((97, 100)));
     assert_eq!(
-        game.rules_rng, before_rng,
+        game.draws.clone(),
+        before_rng,
         "fixed bite and immune rider consume no RNG"
     );
 }
@@ -565,7 +566,7 @@ fn source_loss_and_save_resume_preserve_captured_checks_amounts_holds_and_cooldo
     restored
         .start_work(original.plan.clone(), Some(intention))
         .unwrap();
-    let mut expected_rng = restored.rules_rng;
+    let mut expected_rng = restored.draw_stream(ActorId(1));
     let expected = resolve(
         original.plan.resolution().unwrap(),
         &Snapshot::capture(&restored.creature(ActorId(2)).unwrap()),
@@ -575,7 +576,7 @@ fn source_loss_and_save_resume_preserve_captured_checks_amounts_holds_and_cooldo
     .unwrap();
     restored.tick = 10;
     restored.resolve_preparations().unwrap();
-    assert_eq!(restored.rules_rng, expected_rng);
+    assert_eq!(restored.draw_stream(ActorId(1)), expected_rng);
     let actual = restored
         .combat_events()
         .iter()
@@ -629,7 +630,7 @@ fn item_game_from(creature: CreatureState, effects: Vec<Effect>) -> (crate::Game
     });
     let at = game.actors[&ActorId(1)].location;
     let item = game
-        .place_item_stack(game.next_item_id, at, Some(ActorId(1)), 1, potion)
+        .place_item_stack(game.next_setup_item_id(), at, Some(ActorId(1)), 1, potion)
         .unwrap();
     (game, item)
 }
@@ -721,7 +722,7 @@ fn late_item_failure_restores_consumed_item_rng_deficit_and_events_together() {
     )
     .unwrap();
     game.execute_next_intention().unwrap().outcome.unwrap();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.begin_survival_diagnostics(true);
     let before = game.clone();
     assert_eq!(
@@ -949,7 +950,7 @@ fn fatal_hit_die_drain_drops_inventory_attributes_owner_once_and_replays_sticky_
     let at = game.actors[&ActorId(2)].location;
     let carried = game
         .place_item_stack(
-            game.next_item_id,
+            game.next_setup_item_id(),
             at,
             Some(ActorId(2)),
             1,
@@ -1018,7 +1019,7 @@ fn fatal_hit_die_drain_drops_inventory_attributes_owner_once_and_replays_sticky_
 #[test]
 fn late_hit_die_fatal_failure_rolls_back_the_complete_paid_candidate() {
     let (mut game, _) = fatal_hit_die_sequence();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     game.actors.get_mut(&ActorId(2)).unwrap().ready_at = game.tick;
     let before = game.clone();
     assert_eq!(

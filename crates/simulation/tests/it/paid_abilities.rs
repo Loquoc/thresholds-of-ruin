@@ -463,7 +463,7 @@ fn paid_melee_probe_applies_the_shared_bonus_and_ray_matches_the_seeded_kernel()
     let expected = tor_simulation::abilities::resolve(
         plan.resolution().unwrap(),
         &super::abilities::snapshot(&game, target),
-        &mut game.seed(),
+        &mut game.draw_state(tor_simulation::DrawOwner::Actor(actor)),
         &mut (),
     )
     .unwrap();
@@ -675,7 +675,7 @@ fn fear_actions_apply_resist_or_ignore_the_effect_and_always_pay_resolution() {
             let expected = resolve(
                 plan.resolution().unwrap(),
                 &super::abilities::snapshot(&game, target),
-                &mut seed.clone(),
+                &mut game.draw_state(tor_simulation::DrawOwner::Actor(actor)),
                 &mut (),
             )
             .unwrap();

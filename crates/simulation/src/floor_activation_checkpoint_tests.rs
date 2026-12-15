@@ -138,12 +138,12 @@ fn checkpoint_population_pool_keeps_tick_and_identity_validation_per_boundary() 
     );
     assert_eq!(context.population_plan_validation_count(), 1);
     for (field, value) in [
-        ("tick", game.tick() - 1),
-        ("next_actor_id", 2),
-        ("next_item_id", 1),
+        ("tick", serde_json::json!(game.tick() - 1)),
+        ("actor_ids", serde_json::json!({ "0": 2 })),
+        ("item_ids", serde_json::json!({})),
     ] {
         let mut invalid = snapshot.clone();
-        invalid[field] = serde_json::json!(value);
+        invalid[field] = value;
         let invalid: Snapshot = serde_json::from_value(invalid).unwrap();
         assert_eq!(
             context.restore(invalid),

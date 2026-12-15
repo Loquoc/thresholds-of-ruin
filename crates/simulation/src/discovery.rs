@@ -658,7 +658,8 @@ impl Game {
         }
         let check = self.capture_discovery_check(actor)?;
         let mut knowledge = self.actors[&actor].discovery.clone();
-        let mut rng = self.rules_rng;
+        let owner = crate::DrawOwner::Actor(actor);
+        let mut rng = self.draws.stream(owner);
         for (feature, (dc, distance)) in candidates {
             let Some(dc) = dc else {
                 // An exposed open entrance is no longer concealed. Its identity
@@ -678,7 +679,7 @@ impl Game {
             .get_mut(&actor)
             .expect("validated observer")
             .discovery = knowledge;
-        self.rules_rng = rng;
+        self.draws.store(owner, rng);
         Ok(())
     }
     /// Authoritative environment changes may affect every loaded active observer.
@@ -836,10 +837,10 @@ impl Game {
             return Ok(());
         }
         let mut candidate = self.clone();
-        let mut rng = candidate.rules_rng;
-        let roll = check.sample(&mut rng);
+        let roll = candidate
+            .draws
+            .with(crate::DrawOwner::Actor(actor), |rng| check.sample(rng));
         candidate.apply_discovery_roll(actor, roll)?;
-        candidate.rules_rng = rng;
         *self = candidate;
         Ok(())
     }

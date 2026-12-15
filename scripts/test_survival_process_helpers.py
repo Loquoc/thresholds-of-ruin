@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from checkpoint_payload import encode_checkpoint_payload
 from nutrition_package import observed_meal_complete
+import rules_draws
 from status_condition_package import WORK, WOUND, actor_clock, checkpoint, condition_remaining, prepare
 
 
@@ -46,9 +47,9 @@ class SavedCheckpointHandles(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.save = Path(directory.name) / "saved facts #1.db"
-        self.expected = {"tick": 75, "rules_rng": 42, "actors": {"1": {"active_since": 50}},
+        self.expected = {"tick": 75, "draws": {"root": 42, "streams": []}, "actors": {"1": {"active_since": 50}},
                          "items": {}, "frozen_at": {"1": 50}}
-        value = {"game": {"tick": 75, "rules_rng": 42, "actors": 0, "items": 0, "lifecycle": 0},
+        value = {"game": {"tick": 75, "draws": {"root": 42, "streams": []}, "actors": 0, "items": 0, "lifecycle": 0},
                  "shared": {"actors": [{"1": 0}], "actor_records": [self.expected["actors"]["1"]], "items": [{}],
                             "lifecycles": [{"stamps": self.expected["frozen_at"]}]}}
         raw = json.dumps(value).encode("utf-8")
@@ -191,6 +192,28 @@ class StreamingSubjectContent(unittest.TestCase):
             self.assertTrue(wound["ai"]["hostile"])
             self.assertEqual(wound["strikes"]["strikes"][0]["on_success"][0]["damage"]["components"],
                              [{"category": "vital", "amount": {"kind": "fixed", "amount": 110}}])
+
+
+class RulesDrawOracle(unittest.TestCase):
+    # The Rust draw module asserts the same known answers (draws.rs).
+    def test_owner_stream_starts_match_the_engine_known_answers(self):
+        self.assertEqual(rules_draws.start(42, "actor", 1), 0x1631AD3075F9369F)
+        self.assertEqual(rules_draws.start(42, "region", 1), 0x0A11B701ABE23E20)
+        self.assertEqual(rules_draws.start(42, "world"), 0x8BAA3AAEA2AFDD77)
+
+    def test_zero_roll_seed_rolls_one_on_every_dividing_die(self):
+        state = rules_draws.start(rules_draws.ZERO_ROLL_SEED, "actor", 1)
+        for sides in (3, 8, 10, 400, 1000):
+            self.assertEqual(rules_draws.die(state, sides), (rules_draws.advanced(
+                rules_draws.ZERO_ROLL_SEED, "actor", 1, 1), 1))
+        self.assertEqual(rules_draws.die(rules_draws.advanced(rules_draws.ZERO_ROLL_SEED, "actor", 1, 1), 8)[1], 8)
+        self.assertNotEqual(rules_draws.die(rules_draws.start(rules_draws.ZERO_ROLL_SEED, "actor", 2), 400)[1], 1)
+
+    def test_saved_streams_default_to_the_owner_start(self):
+        game = {"draws": {"root": 42, "streams": [[{"kind": "actor", "id": 2}, 7]]}}
+        self.assertEqual(rules_draws.actor_stream(game, 2), 7)
+        self.assertEqual(rules_draws.actor_stream(game, 1), rules_draws.start(42, "actor", 1))
+        self.assertEqual(rules_draws.stream(game, "world"), rules_draws.start(42, "world"))
 
 
 if __name__ == "__main__":

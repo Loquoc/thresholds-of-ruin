@@ -165,7 +165,7 @@ fn partial_drops_allocate_consecutive_result_ids() {
     let second = game
         .place_item_stack(101, at, Some(actor), 4, second_spec)
         .unwrap();
-    let next = game.next_item_id;
+    let next = game.next_runtime_item_id(1);
     let plan = game
         .prepare_action(
             actor,
@@ -197,7 +197,7 @@ fn partial_drops_allocate_consecutive_result_ids() {
             quantity: 2
         }]
     );
-    assert_eq!(game.next_item_id, next + 2);
+    assert_eq!(game.next_runtime_item_id(1), next + 2);
     assert_eq!(game.items[&first].quantity, 2);
     assert_eq!(game.items[&second].quantity, 2);
     assert_eq!(game.items[&ItemId(next)].location, ItemLocation::Ground(at));
@@ -578,7 +578,7 @@ fn queued_projectile_recovery_revalidates_both_batch_positions_after_restore() {
         let mut stale = restore();
         // Controlled interleaving: a normal split consumes the former owner's
         // eligible arrow while preserving the same physical source identity.
-        let result = ItemId(stale.next_item_id);
+        let result = stale.next_item_at(ItemLocation::Carried(peer)).unwrap();
         stale
             .apply_transfer(pile, result, 1, ItemLocation::Carried(peer))
             .unwrap();

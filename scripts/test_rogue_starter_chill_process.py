@@ -54,9 +54,9 @@ class RogueStarterChillProcesses(ProcessTestCase):
         package = self.package()
         outcomes = []
         witness = None
-        # Shared actual-kit witness: seed 0 misses; seed 749 passes both checks.
+        # Shared actual-kit witness: seed 0 misses; seed 1 passes both checks.
         # These declared fixtures are not a seed-rate or survival sample.
-        for seed in (0, 749):
+        for seed in (0, 1):
             self.save = self.directory / f"starter-chill-{seed}.db"
             server = self.server(scenario=package, character=2, seed=seed)
             player, initial = self.client(actor=2)
@@ -107,7 +107,7 @@ class RogueStarterChillProcesses(ProcessTestCase):
             server.stop()
         self.assertIsNotNone(witness, f"No actual-kit freeze witness in bounded seed set: {outcomes}")
         self.assertEqual(outcomes, [{"seed": 0, "frozen_care": False},
-                                    {"seed": 749, "frozen_care": True}])
+                                    {"seed": 1, "frozen_care": True}])
         server, player, ice, initial, paused = witness
         self.assertTrue(any(row["phase"] == "paused" for row in paused["intentions"]))
         self.assertEqual(u64(paused["state"]["observation"]["combat"]["hp"]),

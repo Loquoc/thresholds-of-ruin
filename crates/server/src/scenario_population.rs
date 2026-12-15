@@ -1184,31 +1184,15 @@ impl Package {
         &self,
         seed: u64,
     ) -> Result<PopulationConfiguration<'_>, Failure> {
-        let (plan, actor_floor, item_floor) = if self.manifest.floor_activation.is_some() {
-            let index = self.index(seed)?;
-            let character = self
-                .manifest
-                .characters
-                .iter()
-                .find(|character| character.id == self.selected)
-                .ok_or_else(|| fail("Missing selected character"))?;
-            // Base construction allocates one ordinary item identity per
-            // selected loadout row before any initial population can run.
-            let item_floor = index
-                .ceilings
-                .1
-                .checked_add(character.loadout.len() as u64)
-                .ok_or_else(|| fail("Population item identity floor overflow"))?;
-            (self.population_plan(&index)?, index.ceilings.0, item_floor)
+        let plan = if self.manifest.floor_activation.is_some() {
+            self.population_plan(&self.index(seed)?)?
         } else {
-            (None, 1, 1)
+            None
         };
         Ok(PopulationConfiguration {
             package: self,
             seed,
             plan,
-            actor_floor,
-            item_floor,
             capabilities: self.capabilities(),
             expected_scopes: Default::default(),
             expected_room_space: Default::default(),
@@ -1331,8 +1315,10 @@ impl Package {
                 game.seed(),
                 &index.appearances,
             )?;
+            // The kit is scenario setup: its identities follow the authored
+            // reservations in the setup namespace, so population never aliases it.
             let item = game
-                .spawn_item_stack(at.expect("loadout location"), Some(actor), quantity, spec)
+                .spawn_setup_item_stack(at.expect("loadout location"), Some(actor), quantity, spec)
                 .map_err(|error| fail(format!("Character loadout: {error:?}")))?;
             if let Some(slot) = row.equipped_slot {
                 game.equip_authored(actor, item, tor_simulation::EquipmentSlotId(slot))
@@ -1363,8 +1349,6 @@ pub(crate) struct PopulationConfiguration<'a> {
     package: &'a Package,
     seed: u64,
     plan: Option<runtime::PopulationPlan>,
-    actor_floor: u64,
-    item_floor: u64,
     capabilities: runtime::ScenarioCapabilities,
     expected_scopes: std::cell::RefCell<BTreeMap<String, runtime::PreparedScope>>,
     // Only profiles containing clusters need a retained immutable room volume.
@@ -1422,8 +1406,9 @@ impl PopulationConfiguration<'_> {
     /// Bind historical receipts too: an abandoned branch may no longer retain
     /// the generated scope in the current Game, but its origin still belongs to
     /// the pinned family/profile, immutable placement geometry and population
-    /// identity range. Authored reservations and the selected kit are excluded
-    /// independently of whether their entities still exist.
+    /// identity range: born in its placement region, so authored, kit and
+    /// generated identities are excluded whether or not their entities still
+    /// exist.
     pub(crate) fn valid_record(&self, record: &runtime::FloorActivationRecord) -> bool {
         if !self.ensure_scope(&record.scope) {
             return false;
@@ -1435,10 +1420,14 @@ impl PopulationConfiguration<'_> {
             runtime::PlacementDecision::Placed {
                 location, entity, ..
             } => {
+                // A population origin is born where it is placed, never an
+                // authored, starting-kit or generated identity.
                 entity
                     .actor_birth()
-                    .is_none_or(|id| id.0 >= self.actor_floor)
-                    && entity.item_birth().is_none_or(|id| id.0 >= self.item_floor)
+                    .is_none_or(|id| IdentitySpace::born_in(id.0, location.region))
+                    && entity
+                        .item_birth()
+                        .is_none_or(|id| IdentitySpace::born_in(id.0, location.region))
                     && scope.cells.binary_search(location).is_ok()
                     && !scope.protected.contains(location)
             }

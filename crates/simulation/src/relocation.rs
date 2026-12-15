@@ -257,10 +257,10 @@ impl Game {
             .flatten();
         // A destination contact can itself draw (or relocate). Publish this
         // draw before entering it, then return the fully evolved stream.
-        self.rules_rng = *rng;
+        self.draws.store(crate::DrawOwner::Actor(actor), *rng);
         let moved =
             self.relocate_exact_in_transaction(actor, destination, preserve_completed_work)?;
-        *rng = self.rules_rng;
+        *rng = self.draws.stream(crate::DrawOwner::Actor(actor));
         if trap_cues && moved {
             use crate::combat::TeleportEndpoint::{Arrival, Departure};
             let arrival = self.capture_teleport_point(actor, destination.location);

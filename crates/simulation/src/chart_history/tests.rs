@@ -298,7 +298,7 @@ fn food_and_magic_attempt_changes_trigger_but_equal_attempts_bypass() {
 #[test]
 fn malformed_historical_only_world_is_rejected_without_current_world_dependency() {
     let (game, actor, root) = fixture();
-    assert!(game.world.checkpoint_valid(game.next_door_id));
+    assert!(game.world.checkpoint_valid(&|door| game.door_issued(door)));
     let mut value = serde_json::to_value(&*root.authority.world).unwrap();
     value["region_gravity"] = serde_json::json!({"999999":[2,0,0]});
     let invalid: World = serde_json::from_value(value).unwrap();
@@ -323,5 +323,5 @@ fn malformed_historical_only_world_is_rejected_without_current_world_dependency(
     let bytes = serde_json::to_vec(&stored).unwrap();
     let decoded: codec::LocalHistory = serde_json::from_slice(&bytes).unwrap();
     assert!(matches!(decoded.restore(), Err(Error::Source)));
-    assert!(game.world.checkpoint_valid(game.next_door_id));
+    assert!(game.world.checkpoint_valid(&|door| game.door_issued(door)));
 }

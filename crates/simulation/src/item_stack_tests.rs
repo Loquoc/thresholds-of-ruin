@@ -73,7 +73,7 @@ fn owned_transfer_skips_different_condition_and_preserves_exact_split_state() {
     game.items
         .edit(source, |item| item.condition.hit_enchantment = 2);
     let condition = game.items[&source].condition;
-    let expected = ItemId(game.next_item_id);
+    let expected = ItemId(game.next_runtime_item_id(1));
     let plan = game
         .prepare_owned_transfer(source, owner, recipient, 1)
         .unwrap();
@@ -146,7 +146,7 @@ fn take_and_drop_choose_only_equal_condition_stacks() {
             OutcomeKind::Taken { result, .. } | OutcomeKind::Dropped { result, .. } => result,
             _ => panic!("wrong transfer outcome"),
         };
-        assert_eq!(result, ItemId(game.next_item_id));
+        assert_eq!(result, ItemId(game.next_runtime_item_id(1)));
         game.apply_prepared_transfer(&outcome).unwrap();
         assert_eq!(game.items[&destination].quantity, 2);
         assert_eq!(game.items[&result].condition.damage_enchantment, -2);
@@ -245,7 +245,7 @@ fn ground_ammunition_merge_uses_fresh_identity_and_keeps_only_common_facts() {
         .unwrap();
     let observer_before = game.actors[&observer].known_equipment.clone();
     let old_owner = game.actors[&owner].known_equipment.clone();
-    let next = ItemId(game.next_item_id);
+    let next = ItemId(game.next_runtime_item_id(1));
     let plan = game
         .prepare_transfer(owner, source, Some(1), false)
         .unwrap();
@@ -358,7 +358,7 @@ fn ammunition_full_memory_does_not_block_split_or_mutate_existing_facts() {
             .learn_curse(ItemId(raw), true)
             .unwrap();
     }
-    game.next_item_id = 5000;
+    game.item_ids.reserve(4_999).unwrap();
     let before = game.actors[&owner].known_equipment.clone();
     let observer_before = game.actors[&observer].known_equipment.clone();
     let plan = game
@@ -384,7 +384,7 @@ fn ammunition_fresh_merge_rechecks_exact_witnesses_and_allocator_without_mutatio
     let before = game.clone();
     assert!(game.apply_owned_transfer(plan).is_err());
     assert_eq!(game, before);
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     assert_eq!(
         game.prepare_owned_transfer(source, owner, recipient, 1)

@@ -75,7 +75,7 @@ fn irrelevant_visibility_change_reconciles_without_detaching_unchanged_contacts(
     );
     let expected = game.clone();
     let contacts = game.actors[&OWNER].awareness.contacts.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let before = crate::diagnostics::work_counts();
     game.reconcile_awareness().unwrap();
     let after = crate::diagnostics::work_counts();
@@ -84,7 +84,7 @@ fn irrelevant_visibility_change_reconciles_without_detaching_unchanged_contacts(
         "reconciliation is semantically unchanged, including candidate snapshots"
     );
     assert_eq!(game.actors[&OWNER].awareness.contacts, contacts);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(
         after.awareness_observers_unaffected - before.awareness_observers_unaffected,
         1,
@@ -130,7 +130,7 @@ fn an_observer_with_no_one_to_be_hostile_toward_settles_without_projecting() {
     );
     game.combat.hostility.clear();
     move_bystander(&mut game);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let before = crate::diagnostics::work_counts();
     game.reconcile_awareness().unwrap();
     let after = crate::diagnostics::work_counts();
@@ -138,7 +138,7 @@ fn an_observer_with_no_one_to_be_hostile_toward_settles_without_projecting() {
         game.actors[&OWNER].awareness.contacts.is_empty(),
         "ended hostility clears the established contact"
     );
-    assert_eq!(game.rules_rng, rng, "no contest is rolled");
+    assert_eq!(game.draws.clone(), rng, "no contest is rolled");
     assert_eq!(after.perception_projections, before.perception_projections);
     assert_eq!(
         after.awareness_subject_candidates,
@@ -307,7 +307,11 @@ fn compact_awareness_reconciliation_matches_cold_contact_order_and_rng() {
         contacts.sort_by_key(|c| c.subject);
         cold.actors.get_mut(&OWNER).unwrap().awareness.contacts = contacts;
         game.reconcile_awareness().unwrap();
-        assert_eq!(game.rules_rng, cold.rules_rng, "same ordered contest draws");
+        assert_eq!(
+            game.draws.clone(),
+            cold.draws.clone(),
+            "same ordered contest draws"
+        );
         assert_eq!(
             game, cold,
             "canonical body-row oracle retains contacts and all rules state"
@@ -326,7 +330,7 @@ fn awareness_reconciliation_projects_actor_rows_without_full_observations() {
         .contacts
         .clear();
     game.lifecycle.awareness_contexts = Default::default();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let before = crate::diagnostics::work_counts();
     game.reconcile_awareness().unwrap();
     assert_eq!(
@@ -339,7 +343,7 @@ fn awareness_reconciliation_projects_actor_rows_without_full_observations() {
             lair_adjacent: false,
         }]
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let after = crate::diagnostics::work_counts();
     assert_eq!(
         after.perception_projections - before.perception_projections,
@@ -360,7 +364,7 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
         .awareness
         .contacts
         .clear();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     // Explicitly cold geometry/classification makes the work bound
     // independent of incidental fixture setup. Capture and fresh reference
     // revalidation may share the same exact visibility witness.
@@ -392,7 +396,7 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
         game.actors[&OWNER].awareness.alert_at(game.tick),
         Some(game.actors[&SUBJECT].location)
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.actors.visibility_epoch(), visibility);
     let after = crate::diagnostics::work_counts();
     assert_eq!(
@@ -426,7 +430,7 @@ fn unchanged_attack_listener_reuses_physical_hearing_geometry() {
     assert_eq!(repeated.cues[0].reference, first.cues[0].reference);
     assert!(repeated.cues[0].others.is_empty());
     assert_eq!(game, before_game);
-    assert_eq!(game.rules_rng, before_game.rules_rng);
+    assert_eq!(game.draws.clone(), before_game.draws.clone());
     let after = crate::diagnostics::work_counts();
     assert_eq!(
         after.hearing_scene_builds, before.hearing_scene_builds,
@@ -446,7 +450,7 @@ fn ordinary_approach_detects_without_lottery_or_query_mutation() {
     }
     assert_eq!(game, before);
     game.reconcile_awareness().unwrap();
-    assert_eq!(game.rules_rng, before.rules_rng);
+    assert_eq!(game.draws.clone(), before.draws.clone());
 }
 
 #[test]
@@ -500,7 +504,11 @@ fn tall_visible_subject_owns_one_contest_and_strict_checkpoint_receipt() {
     let mut expected = game.clone();
     let detected = expected.resolve_awareness_contest(OWNER, SUBJECT).unwrap();
     game.reconcile_awareness().unwrap();
-    assert_eq!(game.rules_rng, expected.rules_rng, "one actor, one contest");
+    assert_eq!(
+        game.draws.clone(),
+        expected.draws.clone(),
+        "one actor, one contest"
+    );
     let contacts = &game.actors[&OWNER].awareness.contacts;
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0].source_at, game.actors[&SUBJECT].location);
@@ -566,11 +574,12 @@ fn visible_upper_body_contact_uses_occluded_actor_anchor() {
     let contacts = &game.actors[&OWNER].awareness.contacts;
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0].source_at, game.actors[&SUBJECT].location);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.lifecycle.awareness_contexts = Default::default();
     game.reconcile_awareness().unwrap();
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(),
+        rng,
         "head-only receipt is still the same contact"
     );
 }
@@ -578,14 +587,14 @@ fn visible_upper_body_contact_uses_occluded_actor_anchor() {
 #[test]
 fn attempted_stealth_receipt_survives_queries_and_checkpoint() {
     let mut game = encounter(true);
-    let before = game.rules_rng;
+    let before = game.draws.clone();
     let receipt = game.actors[&OWNER].awareness.clone();
     for _ in 0..8 {
         game.observe(OWNER).unwrap();
         game.choose_ai(OWNER).unwrap();
         game.reconcile_awareness().unwrap();
     }
-    assert_eq!(game.rules_rng, before);
+    assert_eq!(game.draws.clone(), before);
     assert_eq!(game.actors[&OWNER].awareness, receipt);
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot =
@@ -594,7 +603,7 @@ fn attempted_stealth_receipt_survives_queries_and_checkpoint() {
     let shared = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
     let mut restored = Game::restore_checkpoint(snapshot, &shared, game.content().clone()).unwrap();
     restored.reconcile_awareness().unwrap();
-    assert_eq!(restored.rules_rng, before);
+    assert_eq!(restored.draws.clone(), before);
     assert_eq!(restored.actors[&OWNER].awareness, receipt);
 }
 
@@ -873,12 +882,13 @@ fn skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalen
         near,
     )
     .unwrap();
-    optimized.rules_rng = (0..512)
+    let seed = (0..512)
         .find(|&seed| {
             let mut rng = seed;
             check.roll(&mut rng, false) < 10 && check.roll(&mut rng, false) >= 10
         })
         .unwrap();
+    optimized.pin_draws(near, seed);
     let far_rest = optimized.actors[&far].natural_rest;
     let mut uncached = optimized.clone();
     for audible_wakes in [false, true] {
@@ -894,7 +904,7 @@ fn skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalen
         let reference = uncached.capture_attack_awareness(source, target).unwrap();
         optimized.apply_attack_awareness(fast).unwrap();
         uncached.apply_attack_awareness(reference).unwrap();
-        assert_eq!(optimized.rules_rng, uncached.rules_rng);
+        assert_eq!(optimized.draws.clone(), uncached.draws.clone());
         assert_eq!(optimized.actors[&near], uncached.actors[&near]);
         assert_eq!(optimized.actors[&far], uncached.actors[&far]);
         assert_eq!(optimized.actors[&far].natural_rest, far_rest);

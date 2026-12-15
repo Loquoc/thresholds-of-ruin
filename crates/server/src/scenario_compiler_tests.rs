@@ -125,6 +125,7 @@ fn authored_arena_runs_through_streaming_engine_at_zero_loading_radius() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = crate::Engine::memory(scenario).unwrap();
     for _ in 0..10 {
@@ -147,6 +148,7 @@ fn authored_arena_session_executes_without_a_player_controller() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut service = crate::session::Service::new(crate::Engine::memory(scenario).unwrap());
     let mut committed = 0;
@@ -181,6 +183,7 @@ fn arena_pins_keep_remote_participants_active_at_zero_radius() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let mut engine = crate::Engine::memory(scenario).unwrap();
     let mut acted = std::collections::BTreeSet::new();
