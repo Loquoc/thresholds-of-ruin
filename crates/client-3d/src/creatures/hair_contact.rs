@@ -418,7 +418,7 @@ pub(super) fn spawn(
 }
 
 pub(super) fn place(hair: &mut HairRig, frame: Affine3A, dt: f32, meshes: &mut Assets<Mesh>) {
-    place_profiled(hair, frame, dt, meshes, None);
+    place_group(std::iter::once((hair, frame)), dt, meshes, None);
 }
 
 fn record_stage(
@@ -431,22 +431,47 @@ fn record_stage(
     }
 }
 
-/// Optional latest-step CPU attribution: controls, deformation, constraints,
-/// and mesh writes/normals. Ordinary placement does not read the clock.
-pub(super) fn place_profiled(
-    hair: &mut HairRig,
-    frame: Affine3A,
+/// Each wearer owns its contact history. Fit those histories together,
+/// join before drawing, then update shared mesh assets in input order.
+/// Stage timings count work across wearers, while the caller times the frame.
+pub(super) fn place_group<'a>(
+    wearers: impl ExactSizeIterator<Item = (&'a mut HairRig, Affine3A)>,
     dt: f32,
     meshes: &mut Assets<Mesh>,
     mut profile: Option<&mut [std::time::Duration; 4]>,
 ) {
-    // A solve placed now supersedes one still running in the background.
-    if let Some(Some(earlier)) = hair.receive(true) {
-        apply(earlier, meshes, ContactDetail::Surface);
-    }
-    let Some(solved) = solve(hair, frame, dt, profile.is_some(), ContactDetail::Surface) else {
+    let timing = profile.is_some();
+    let mut jobs = wearers.map(|(hair, frame)| {
+        if let Some(Some(earlier)) = hair.receive(true) {
+            apply(earlier, meshes, ContactDetail::Surface);
+        }
+        (hair, frame)
+    });
+    // Construction and single-character reviews need no tasks or result list.
+    if jobs.len() <= 1 {
+        if let Some((hair, frame)) = jobs.next() {
+            if let Some(solved) = solve(hair, frame, dt, timing, ContactDetail::Surface) {
+                publish_surface(solved, meshes, &mut profile);
+            }
+        }
         return;
-    };
+    }
+    let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    let results = pool.scope(|scope| {
+        for (hair, frame) in jobs {
+            scope.spawn(async move { solve(hair, frame, dt, timing, ContactDetail::Surface) });
+        }
+    });
+    for solved in results.into_iter().flatten() {
+        publish_surface(solved, meshes, &mut profile);
+    }
+}
+
+fn publish_surface(
+    solved: HairSolve,
+    meshes: &mut Assets<Mesh>,
+    profile: &mut Option<&mut [std::time::Duration; 4]>,
+) {
     if let Some(profile) = profile.as_deref_mut() {
         for (total, stage) in profile.iter_mut().zip(solved.stages) {
             *total += stage;
@@ -454,7 +479,7 @@ pub(super) fn place_profiled(
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     apply(solved, meshes, ContactDetail::Surface);
-    record_stage(&mut profile, 3, started);
+    record_stage(profile, 3, started);
 }
 
 /// One contact solve's result: the new positions of each deforming hair
@@ -1215,6 +1240,49 @@ mod tests {
         assert!(solve(hair, frame, 0.0, false, ContactDetail::Surface).is_none());
         assert!(solve(hair, frame, 0.1, false, ContactDetail::Surface).is_some());
         assert!(solve(hair, frame, 0.1, false, ContactDetail::Surface).is_none());
+    }
+
+    #[test]
+    fn grouped_fits_publish_each_wearer_at_the_current_pose() {
+        let look = long_haired_woman();
+        let (mut world, mut first, mut library, mut meshes) =
+            super::super::rogue_tests::spawn_one(&look);
+        let parent = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut second = super::super::spawn(
+            &mut Commands::new(&mut queue, &world),
+            &mut library,
+            &mut meshes,
+            parent,
+            &look,
+        );
+        queue.apply(&mut world);
+        let a = first.hair.as_mut().unwrap();
+        let b = second.hair.as_mut().unwrap();
+        let rest = a.rest_frame.unwrap();
+        let left = rest * Affine3A::from_rotation_z(0.22);
+        let right = rest * Affine3A::from_rotation_x(-0.18);
+        let mut profile = [std::time::Duration::ZERO; 4];
+        place_group(
+            [(a, left), (b, right)].into_iter(),
+            0.02,
+            &mut meshes,
+            Some(&mut profile),
+        );
+        assert!(profile[0] > std::time::Duration::ZERO);
+        let (_, mut reference, _, mut assets) = super::super::rogue_tests::spawn_one(&look);
+        let serial = reference.hair.as_mut().unwrap();
+        for (actual, frame) in [
+            (first.hair.as_ref().unwrap(), left),
+            (second.hair.as_ref().unwrap(), right),
+        ] {
+            serial.reset_presentation();
+            place(serial, rest, 0.0, &mut assets);
+            place(serial, frame, 0.02, &mut assets);
+            assert!(!actual.is_away());
+            assert_eq!(actual.fitted, serial.fitted);
+            assert_eq!(positions(actual, &meshes), positions(serial, &assets));
+        }
     }
 
     #[test]

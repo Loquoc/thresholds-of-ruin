@@ -205,6 +205,36 @@ varies across runs. Profile full surface contact and per-lock field sampling
 next. Side views of the Human jump and Heavy swing and the five Nymphs
 retained the shoulder silhouette. Android verification remains compile-only.
 
+### Same-frame hair fitting across wearers
+
+In synchronous previews, independent wearers now fit their locks on
+Bevy's compute pool after posing. The client joins all jobs before updating
+mesh assets and drawing. One wearer still runs directly. Gameplay retains
+the separate background scheduler. Per-stage counters add work across
+wearers, while the lineup's hair timer measures elapsed wall time.
+
+Compared with `2a123dcb` on the same idle Windows host in optimized
+development builds. The live runs used `TOR_RENDER_PROFILE=full`,
+`TOR_LINEUP_TIMING=1` and `--women --family nymph --jump --capture-warmup 2`
+without capture or a forced clock. The fixed runs repeated the preceding
+50 Hz capture procedure. Each row compares the same five actors, with run
+order reversed for B. Samples use the same active-frame rule as above.
+
+| Jump playback | Frames before / after | Median hair ms | Gap p50 ms | p95 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Live A | 185 / 358 | 42.32 / 12.14 | 45.26 / 16.66 | 49.80 / 19.68 | 68.87 / 52.26 |
+| Live B | 185 / 351 | 43.86 / 12.99 | 46.93 / 16.74 | 52.50 / 21.75 | 69.88 / 45.92 |
+| Fixed A | 246 / 246 | 41.96 / 12.86 | 45.02 / 16.67 | 48.52 / 21.20 | 110.33 / 110.79 |
+| Fixed B | 246 / 246 | 42.18 / 12.16 | 45.15 / 16.70 | 49.36 / 23.68 | 111.24 / 110.12 |
+
+Live gaps above 33⅓ ms fell from 370 of 370 to 2 of 709. These are
+renderer intervals. They cannot establish how many refreshes the monitor
+displayed. The fixed captures still show a roughly 110 ms startup spike.
+The grouped-fit regression compares the exact control points and mesh
+positions with serial fitting. Both builds produced all seven expected
+images per fixed run. The largest RGB difference in pair A was one level
+per channel, also seen between baseline runs. Tablet timing is unmeasured.
+
 ## 4. Preserve species-specific silhouettes
 
 The [specialized poses](src/creatures/animation/rogue.rs) already give many

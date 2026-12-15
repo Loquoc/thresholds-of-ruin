@@ -505,11 +505,6 @@ pub fn animate(
                 hip_tolerance,
                 cloaks: fit_cloaks,
             },
-            if background {
-                HairWork::Defer
-            } else {
-                HairWork::Now
-            },
         );
         if let Some(frame) = hair {
             wearers.push(HairWearer {
@@ -524,20 +519,26 @@ pub fn animate(
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
         pacing.finish_frame(cloaked);
     }
-    solve_hair(
-        wearers,
-        parked_jobs,
-        dt,
-        &mut meshes,
-        profile.as_deref_mut(),
-    );
-}
-
-/// Whether a pose fits its hair at once or leaves it to the frame's budget.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HairWork {
-    Now,
-    Defer,
+    if background {
+        solve_hair(
+            wearers,
+            parked_jobs,
+            dt,
+            &mut meshes,
+            profile.as_deref_mut(),
+        );
+    } else if !wearers.is_empty() {
+        let started = profile.as_ref().map(|_| std::time::Instant::now());
+        super::hair_contact::place_group(
+            wearers
+                .iter_mut()
+                .map(|w| (w.rig.hair.as_mut().expect("hair wearer"), w.frame)),
+            dt,
+            &mut meshes,
+            profile.as_deref_mut().map(|p| &mut p.hair_phases),
+        );
+        record_phase(&mut profile.as_deref_mut(), 3, started);
+    }
 }
 
 struct HairWearer<'a> {
@@ -643,7 +644,7 @@ pub(crate) fn refresh_pose(
             anim.contacts = WalkContacts::default();
         }
         let supported = anim.contacts.rig.is_some() && anim.action.is_none() && anim.dead.is_none();
-        present_pose(
+        let frame = present_pose(
             &mut rig,
             &mut anim,
             fun,
@@ -658,8 +659,10 @@ pub(crate) fn refresh_pose(
                 hip_tolerance: 0.0,
                 cloaks: true,
             },
-            HairWork::Now,
         );
+        if let (Some(hair), Some(frame)) = (rig.hair.as_mut(), frame) {
+            super::hair_contact::place(hair, frame, 0.0, &mut meshes);
+        }
         commands.entity(entity).remove::<PoseRefresh>();
     }
 }
@@ -682,7 +685,6 @@ fn present_pose(
     joints: &mut Query<&mut Transform, Without<Rig>>,
     mut profile: Option<&mut MotionProfile>,
     fits: ClothFits,
-    hair_work: HairWork,
 ) -> Option<Affine3A> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
@@ -914,17 +916,7 @@ fn present_pose(
     if let (Some(head), Some(hair)) = (head, &mut rig.hair) {
         hair.set_contacts(contacts);
         if let Ok(drape) = joints.get(hair.entity) {
-            let frame = head * drape.compute_affine();
-            match hair_work {
-                HairWork::Now => super::hair_contact::place_profiled(
-                    hair,
-                    frame,
-                    dt,
-                    meshes,
-                    profile.as_deref_mut().map(|p| &mut p.hair_phases),
-                ),
-                HairWork::Defer => deferred = Some(frame),
-            }
+            deferred = Some(head * drape.compute_affine());
         }
     }
     record_phase(&mut profile, 3, started);
