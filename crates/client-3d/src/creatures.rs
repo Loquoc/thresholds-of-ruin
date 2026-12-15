@@ -1712,6 +1712,7 @@ pub struct Anim {
     pub carriage: WalkingCarriage,
     /// Play this antic from the start of the clock, for studies.
     pub antic: Option<u32>,
+    trick: Option<animation::AnticFrame>,
     // Refreshed during client inactivity for gestures needing both hands.
     holding_prop: bool,
 }
@@ -1721,6 +1722,7 @@ impl Anim {
         self.idle_cloak_wait = None;
         self.idle_hip_wait = None;
         self.cloak_skips = 0;
+        self.trick = None;
         self.last = at;
         self.speed = 0.0;
         self.contacts = WalkContacts::default();
@@ -1753,6 +1755,7 @@ impl Anim {
             cloak_skips: 0,
             carriage: WalkingCarriage::Native,
             antic: None,
+            trick: None,
             holding_prop: false,
         }
     }

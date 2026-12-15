@@ -144,13 +144,20 @@ during the forward drive, before the changed recovery.
   this sequence was 20.0°, 10.1° and 5.0° at 30, 60 and 120 Hz. The native
   capture confirmed that the fingers stay outside the cuff. The transition
   test also covers three additional seeds.
-- **Antic interruption**. Zoomies and several aerial or spinning antics
-  apply root translation or yaw at full strength even at tiny blend weights.
-  At quarter progress a 0.7-radius circular run already moves about 1.16
-  units. Blend position, retain the outgoing orientation on interruption
-  and settle along a short arc. Multiplying an accumulated multi-turn angle
-  by the fade would visibly rewind it. Use the same rest and quiet gates
-  for independent Medusa and Aquator segments.
+- **Antic interruption**. Interrupting the Quagga at quarter lap used to
+  move its root 1.164 units in one frame. [Antic playback](src/creatures/animation/antic_frame.rs)
+  now releases the last gesture over 0.25 seconds while the next action or
+  gait starts. Loops scale with the gesture weight. Spins settle along the
+  shortest arc. Serpents, Medusa's crown and Aquator tendrils use the same
+  gesture weight as the body. The separate two-handed dance retains its
+  immediate input cancellation.
+  At 30, 60 and 120 Hz the quarter and three-quarter lap interruptions
+  stayed below 9 units/s and 15 radians/s and settled within a third of a
+  second. A brief stop no longer restarts the lap. At 10 Hz the Leprechaun
+  completes all eight turns without reversing despite the 50 ms solver limit.
+  Across 4,833 uninterrupted sequences the recorded peak joint displacements
+  were unchanged and peak angle differences stayed below 0.02 degrees.
+  These are pose measurements, not frame-time measurements.
 - **Idle character**. The Guardian, ground birds and Jabberwock now ease
   between held poses. The robot swivels at the torso so both feet remain
   planted. Its largest joint change fell from 46.1°, 46.0° and 45.9° to

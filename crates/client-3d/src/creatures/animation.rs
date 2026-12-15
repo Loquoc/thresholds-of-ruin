@@ -7,6 +7,8 @@ use super::geometry::{
 use super::hair_contact::ContactDetail;
 use super::*;
 
+mod antic_frame;
+pub(super) use antic_frame::AnticFrame;
 mod carriage;
 mod curves;
 mod foot_trajectory;
@@ -426,6 +428,7 @@ pub fn animate(
             && anim.dead.is_none()
             && anim.fallen == 0.0
             && anim.rest > 0.99
+            && anim.trick.is_none()
             && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
         let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
@@ -750,7 +753,7 @@ fn present_pose(
     // Retained skirt layers must expose their current synchronized transform
     // before the robe/outer-panel contact solver consumes them.
     let started = profile.as_ref().map(|_| std::time::Instant::now());
-    place_segments(rig, anim, fun, joints);
+    place_segments(rig, anim, joints);
     swing_drapes(rig, anim, dt, joints);
     // The nape must counter-rotate on every pivot change, including on
     // frames where the CPU garment scheduler skips contact fitting.
@@ -1017,7 +1020,6 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Retain the blend for revival, but living layers stop when death starts.
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
-    let mut dance = None;
     let mut bird_plant = 0.0;
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
@@ -1028,24 +1030,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 idle(&mut p, rig, time, a.seed, calm);
             }
         }
-        if fun > 0.0 {
-            let (w, gag, progress) = antic(a, rig);
-            let k = w * calm * fun;
-            // Every woman has one more antic beside her kind's own: she
-            // flirts with whoever is watching.
-            let flirts = gag == 2
-                && rig.plan == Plan::Biped
-                && rig.humanoid.is_some_and(|body| body.bust.is_some())
-                && rig.style != Style::Zombie;
-            if k > 0.0 && gag == macarena::ID && macarena::eligible(rig, a) {
-                dance = Some((progress, k));
-            } else if w > 0.0 && flirts {
-                flirt(&mut p, a.time, progress, k);
-            } else if w > 0.0 && !rogue::antics(&mut p, rig, a.time, gag, progress, k) {
-                antics(&mut p, rig, a.time, gag, progress, k);
-            }
-        }
     }
+    let dance = antic_frame::apply(&mut p, rig, a, fun, calm, moving, dt);
     let world_walk = supported && (moving || a.contacts.rig.is_some());
     match rig.plan {
         Plan::Biped if rig.style.trailing_ghost() => {
@@ -2273,7 +2259,14 @@ fn spins(progress: f32, turns: f32) -> f32 {
 
 /// Little bits of fun while the player is away. `k` fades the gag in and
 /// out; `progress` runs 0 to 1 over it, for spins and laps that must close.
-fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
+fn antics(p: &mut Pose, rig: &Rig, frame: &mut AnticFrame) {
+    let AnticFrame {
+        time,
+        gag,
+        progress,
+        ..
+    } = *frame;
+    let k = frame.weight();
     let beat = time * TAU * 1.6;
     match rig.plan {
         Plan::Biped => match (rig.style, gag % 2) {
@@ -2281,10 +2274,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 // Twirls the staff like a baton.
                 p.r(J::ArmR, fwd(0.9 * k) * Quat::from_rotation_z(-0.3 * k));
                 p.r(J::ForeR, fwd(0.8 * k));
-                p.r(
-                    J::HandR,
-                    Quat::from_rotation_z(spins(progress, 6.0) * k.signum()),
-                );
+                p.r(J::HandR, Quat::from_rotation_z(frame.spin(6.0)));
                 p.r(J::Head, Quat::from_rotation_y(-0.3 * k) * bow(0.2 * k));
             }
             (Style::Caster, _) => {
@@ -2330,10 +2320,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 let toss = (time * 9.0).sin();
                 p.r(J::ArmR, fwd(0.7 * k));
                 p.r(J::ForeR, fwd((1.0 + 0.6 * toss) * k));
-                p.r(
-                    J::HandR,
-                    Quat::from_rotation_x(spins(progress, 9.0) * k.signum()),
-                );
+                p.r(J::HandR, Quat::from_rotation_x(frame.spin(9.0)));
                 p.r(J::ArmL, fwd(0.6 * k));
                 p.r(J::ForeL, fwd((1.0 - 0.6 * toss) * k));
                 p.r(J::Head, bow(-0.35 * k + 0.15 * toss * k));
@@ -2410,7 +2397,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
             }
             (Style::Vampire, 0) => {
                 // A swirling pirouette, cloak flared.
-                p.r(J::Lift, Quat::from_rotation_y(spins(progress, 3.0)));
+                p.r(J::Lift, Quat::from_rotation_y(frame.spin(3.0)));
                 p.o(J::Lift, Vec3::Y * 0.06 * k);
                 p.r(J::ArmL, Quat::from_rotation_z(1.3 * k));
                 p.r(J::ArmR, Quat::from_rotation_z(-1.3 * k));
@@ -2426,7 +2413,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
             _ => stretch(p, time, k),
         },
         Plan::Bird => match gag {
-            0 => zoomies(p, progress, 0.55, k),
+            0 => zoomies(p, frame, 0.55, 2.0),
             _ => {
                 // Head-bob dance with side steps.
                 let b = beat.sin();
@@ -2460,7 +2447,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 p.r(J::FRs, fwd(-1.5 * k));
                 p.r(J::Neck, bow(-0.4 * k));
             }
-            _ => zoomies(p, progress, 0.7, k),
+            _ => zoomies(p, frame, 0.7, 2.0),
         },
         Plan::Centaur => {
             // A hoof-stamping dance, arms high.
@@ -2475,7 +2462,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
         Plan::Serpent => {
             if gag != 0 {
                 // Chases its own tail.
-                p.r(J::Lift, Quat::from_rotation_y(spins(progress, 3.0)));
+                p.r(J::Lift, Quat::from_rotation_y(frame.spin(3.0)));
             }
         }
         Plan::Marker | Plan::Rooted => {}
@@ -2485,11 +2472,11 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 let a = spins(progress, 2.0);
                 p.o(
                     J::Lift,
-                    Vec3::new(0.0, (1.0 - a.cos()) * 0.45, a.sin() * 0.45),
+                    Vec3::new(0.0, (1.0 - a.cos()) * 0.45, a.sin() * 0.45) * k,
                 );
             }
             _ => {
-                p.r(J::Lift, Quat::from_rotation_y(spins(progress, 5.0)));
+                p.r(J::Lift, Quat::from_rotation_y(frame.spin(5.0)));
                 p.o(J::Lift, Vec3::Y * 0.4 * k);
             }
         },
@@ -2525,10 +2512,13 @@ fn stretch(p: &mut Pose, time: f32, k: f32) {
 }
 
 /// Racing round in a little circle, legs a blur.
-fn zoomies(p: &mut Pose, progress: f32, r: f32, k: f32) {
+fn zoomies(p: &mut Pose, frame: &mut AnticFrame, radius: f32, turns: f32) {
+    let progress = frame.progress;
+    let k = frame.weight();
+    let r = radius * k;
     let a = spins(progress, 2.0);
     p.o(J::Lift, Vec3::new((1.0 - a.cos()) * r, 0.0, a.sin() * r));
-    p.r(J::Lift, Quat::from_rotation_y(a));
+    p.r(J::Lift, Quat::from_rotation_y(frame.spin(turns)));
     let run = progress * 120.0;
     for (j, phase) in [
         (J::LegL, 0.0),
@@ -3876,17 +3866,17 @@ fn settled_ice_height(rotation: Quat) -> f32 {
 }
 
 /// Snakes and floaters place their pieces along paths rather than joints.
-fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transform, Without<Rig>>) {
+fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Without<Rig>>) {
     let (m, t) = a
         .action
         .filter(|_| a.dead.is_none())
         .map_or((None, 0.0), |(m, t)| (Some(m), t));
     let d = ease(a.death_fall());
     let alive = 1.0 - d;
-    let calm = (1.0 - ease(a.speed * 4.0))
-        * f32::from(u8::from(m.is_none() && a.dead.is_none() && !a.quiet));
-    let (w, gag, _) = antic(a, rig);
-    let spring = if gag == 0 { w * fun * calm } else { 0.0 };
+    let (gag, fun) = a
+        .trick
+        .map_or((0, 0.0), |frame| (frame.gag, frame.weight()));
+    let spring = if gag == 0 { fun } else { 0.0 };
     let attack_weights = |motion: Move, phase: f32| {
         let (gather, strike, active) = rogue::timing(motion, phase);
         if motion.offensive() {
@@ -3896,7 +3886,7 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
         }
     };
     let (gather, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
-    if rogue::place(rig, a, fun, joints) {
+    if rogue::place(rig, a, gag, fun, joints) {
         return;
     }
     match rig.plan {
@@ -4257,6 +4247,107 @@ pub fn soften<const PROPAGATED: bool>(
 mod support_tests {
     use super::*;
     use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn lap_entry_and_release_respect_pose_gates() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Quagga, 7));
+        let lift = J::Lift as usize;
+        let mut a = Anim::new(7, Vec3::ZERO);
+        a.time = 2.75;
+        a.antic = Some(2);
+        let faint = pose(&rig, &mut a, 0.001, 1.0 / 60.0, false, false);
+        assert!(faint.off[lift].length() < 0.002);
+        assert!(faint.rot[lift].angle_between(Quat::IDENTITY) < 0.001);
+        a.snap(Vec3::ZERO);
+        let active = pose(&rig, &mut a, 1.0, 0.016, false, false);
+        assert!(active.off[lift].length() > 1.1);
+        let held = pose(&rig, &mut a, 0.0, 0.0, false, false);
+        assert_eq!(active.off, held.off);
+        assert_eq!(active.rot, held.rot);
+        let moving = pose(&rig, &mut a, 1.0, 0.125, false, true);
+        assert!((moving.off[lift].length() - 0.582).abs() < 0.002);
+        a.quiet = true;
+        pose(&rig, &mut a, 1.0, 0.016, false, false);
+        assert!(a.trick.is_none());
+        a.quiet = false;
+        pose(&rig, &mut a, 1.0, 0.016, false, false);
+        a.dead = Some(0.0);
+        pose(&rig, &mut a, 1.0, 0.016, false, false);
+        assert!(a.trick.is_none());
+    }
+
+    #[test]
+    fn slow_frames_keep_every_turn_of_the_leprechaun_spin() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Leprechaun, 7));
+        let mut a = Anim::new(7, Vec3::ZERO);
+        a.antic = Some(1);
+        let mut last = Quat::IDENTITY;
+        let mut arc = 0.0;
+        for i in 0..=70 {
+            // 10 Hz rendering, with the solver step limited to 50 ms.
+            a.time = 1.0 + i as f32 / 10.0;
+            let next = pose(&rig, &mut a, 1.0, 0.05, false, false).rot[J::Lift as usize];
+            let forward = last.inverse() * next * Vec3::Z;
+            let step = forward.x.atan2(forward.z);
+            assert!(step >= -0.001, "spin reversed at frame {i}: {step}");
+            arc += step;
+            last = next;
+        }
+        assert!((arc - 8.0 * TAU).abs() < 0.05, "{arc}");
+    }
+
+    #[test]
+    fn brief_travel_does_not_restart_an_interrupted_lap() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Quagga, 7));
+        let mut a = Anim::new(7, Vec3::ZERO);
+        a.antic = Some(2);
+        let mut distance = 2.0;
+        for i in 0..=24 {
+            a.time = 2.75 + i as f32 / 60.0;
+            let moving = (1..=6).contains(&i);
+            let next = pose(&rig, &mut a, 1.0, 1.0 / 60.0, true, moving);
+            let offset = (next.off[J::Lift as usize] * Vec3::new(1.0, 0.0, 1.0)).length();
+            if i == 0 {
+                assert!(offset > 1.1);
+            } else {
+                assert!(
+                    offset <= distance + 0.001 && distance - offset < 0.16,
+                    "frame {i}: {distance} -> {offset}"
+                );
+            }
+            distance = offset;
+        }
+        assert!(distance < 0.01);
+    }
+
+    #[test]
+    fn interrupted_laps_return_by_the_short_arc() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Quagga, 7));
+        let lift = J::Lift as usize;
+        for hz in [30, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            for progress in [0.25, 0.75] {
+                let mut a = Anim::new(7, Vec3::ZERO);
+                a.antic = Some(2);
+                a.time = 1.0 + progress * 7.0;
+                let mut last = pose(&rig, &mut a, 1.0, dt, false, false);
+                assert!(last.off[lift].length() > 1.1);
+                let mut arc = 0.0;
+                for _ in 0..hz / 3 {
+                    a.time += dt;
+                    let next = pose(&rig, &mut a, 0.0, dt, false, false);
+                    let shift = next.off[lift].distance(last.off[lift]);
+                    assert!(shift < 9.0 * dt, "{hz} Hz shift {shift}");
+                    let angle = next.rot[lift].angle_between(last.rot[lift]);
+                    assert!(angle < 15.0 * dt, "{hz} Hz angle {angle}");
+                    arc += angle;
+                    last = next;
+                }
+                assert!(arc < 2.1 && last.rot[lift].angle_between(Quat::IDENTITY) < 0.01);
+                assert!(last.off[lift].length() < 0.01);
+            }
+        }
+    }
 
     #[test]
     fn idle_ground_bird_pecks_without_dragging_its_toes() {
@@ -4752,7 +4843,11 @@ mod support_tests {
                         lively.time = 4.0;
                         lively.antic = Some(gag);
                         let dancing = pose(&rig, &mut lively, 1.0, 0.0, false, false);
-                        let resting = pose(&rig, &mut lively, 0.0, 0.0, false, false);
+                        // A zero-time refresh preserves an interrupted gesture.
+                        // Compare with an independent non-performing actor.
+                        let mut baseline = Anim::new(7, Vec3::ZERO);
+                        baseline.time = lively.time;
+                        let resting = pose(&rig, &mut baseline, 0.0, 0.0, false, false);
                         assert!(
                             dancing.rot != resting.rot || dancing.off != resting.off,
                             "inactive antic fixture: {model:?}/{wardrobe:?}, gag={gag}"
@@ -4809,7 +4904,11 @@ mod support_tests {
                     lively.time = 4.0;
                     lively.antic = Some(gag);
                     let dancing = pose(&rig, &mut lively, 1.0, 0.0, false, false);
-                    let resting = pose(&rig, &mut lively, 0.0, 0.0, false, false);
+                    // A zero-time refresh preserves an interrupted gesture.
+                    // Compare with an independent non-performing actor.
+                    let mut baseline = Anim::new(7, Vec3::ZERO);
+                    baseline.time = lively.time;
+                    let resting = pose(&rig, &mut baseline, 0.0, 0.0, false, false);
                     assert!(
                         dancing.rot != resting.rot || dancing.off != resting.off,
                         "inactive antic fixture: {model:?}/{wardrobe:?}, gag={gag}"
@@ -5531,7 +5630,11 @@ mod support_tests {
         let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Guardian, 7));
         let sample = |time| {
             let mut p = Pose::new();
-            antics(&mut p, &rig, time, 0, (time - 1.0) / 7.0, 1.0);
+            antics(
+                &mut p,
+                &rig,
+                &mut AnticFrame::new(time, 0, (time - 1.0) / 7.0, 1.0),
+            );
             p
         };
         let locked = sample(3.0);
@@ -5562,7 +5665,11 @@ mod support_tests {
     fn hobgoblin_lookout_antic_leaves_held_items_at_rest() {
         for (progress, side) in [(0.3, 1.0), (0.65, -1.0)] {
             assert_hobgoblin_fidget_keeps_right_grip(|p, rig| {
-                antics(p, rig, 1.0 + 7.0 * progress, 1, progress, 1.0);
+                antics(
+                    p,
+                    rig,
+                    &mut AnticFrame::new(1.0 + 7.0 * progress, 1, progress, 1.0),
+                );
                 let forward = p.rot[J::Head as usize] * Vec3::Z;
                 assert!(forward.x * side > 0.50, "the lookout checks each side");
             });
