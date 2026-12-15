@@ -147,6 +147,22 @@ fn touched_actors_are_measured_from_the_last_commit() {
 }
 
 #[test]
+fn initial_inventory_settles_hunger_even_without_floor_population() {
+    let (mut game, actors) = corridor(&[(1, 2)]);
+    let actor = actors[0];
+    game.configure_nutrition(actor, crate::nutrition::NutritionRequirement::Required)
+        .unwrap();
+    game.place_item_stack(9_000, at(1, 2), Some(actor), 1, charm())
+        .unwrap();
+    assert_eq!(game.unsettled_carried_hunger(), [(actor, true)]);
+    let tick = game.tick();
+    game.activate_initial_floor().unwrap();
+    assert_eq!(game.tick(), tick);
+    assert!(game.actors.hunger_suspended(&actor));
+    game.commit_settled();
+}
+
+#[test]
 fn carried_hunger_is_reconciled_for_touched_actors_only() {
     let (mut game, actors) = corridor(&[(1, 2), (3, 4), (5, 6)]);
     for actor in &actors {

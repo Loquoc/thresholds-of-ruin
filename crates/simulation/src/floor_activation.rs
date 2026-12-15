@@ -1840,7 +1840,9 @@ impl Game {
     }
     pub fn activate_initial_floor(&mut self) -> Result<(), GameError> {
         let Some(state) = &self.floor_activation else {
-            return Ok(());
+            // Starting inventory must already agree with the actor's hunger
+            // clock even when no population entry runs the effect boundary.
+            return self.reconcile_carried_hunger();
         };
         let id = state.plan.protagonist;
         let to = self
