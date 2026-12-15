@@ -315,6 +315,13 @@ and stops it on exit. Other options:
   Frustum presence does not prove unoccluded pixels; inspect a captured view
   separately. Avoid screenshot readbacks during performance measurements.
   For example, `--scenario crates/client-3d/scenarios/crowd-hundred --distance 34 --seed 7 --frame-stats 10`.
+  For matched crowd measurements, create one benchmark save and wait for
+  its server to exit. Each new game has a separate cosmetic identity, even
+  with the same simulation seed. Give each run a fresh copy of that closed
+  `game.db` in a separate directory and replace `--seed 7` with
+  `--save PATH_TO_COPY`. Keep the scenario and camera fixed. Check
+  `frustum_creatures` and `mesh_detail.full_triangles` before comparing
+  timings when the set of eligible parts should be unchanged.
 - In live play, fitting loose hair against the body runs on background threads:
   each wearer's hair keeps its last fitted shape between solves, and free workers
   go to the wearers that have waited longest, sooner the nearer they are to the
