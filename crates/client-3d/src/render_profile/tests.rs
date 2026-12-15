@@ -7,6 +7,7 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
         RenderProfile::full(),
         RenderProfile {
             lod: true,
+            rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
@@ -87,6 +88,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
         ),
         Ok(RenderProfile {
             lod: false,
+            rigid_batches: None,
             pace_hips: false,
             scale: 0.67,
             adaptive_scale: false,

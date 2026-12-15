@@ -2438,6 +2438,17 @@ class Native3DProcesses(ProcessTestCase):
             self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
 
     @model_generation.local
+    def test_rigid_batch_override_reduces_meshes_with_the_same_lighting(self):
+        separate = self.hundred_crowd_stats(profile="low,rigid_batches=off")
+        combined = self.hundred_crowd_stats(profile="low,rigid_batches=on")
+        self.assertEqual(separate["shadowed_lights"], 0)
+        self.assertEqual(combined["shadowed_lights"], 0)
+        self.assertGreater(combined["skinned_meshes"], separate["skinned_meshes"])
+        self.assertLess(combined["mesh_entities"], separate["mesh_entities"] * 0.85)
+        for report in (separate, combined):
+            self.assertGreater(report["mesh_detail"]["reduced_parts"], 0)
+
+    @model_generation.local
     def test_low_profile_priority_sustains_cloak_fits_in_the_visible_hundred_crowd(self):
         report = self.hundred_crowd_stats(profile="low,cloaks=priority", seconds=4)
         frames = report["frames"]

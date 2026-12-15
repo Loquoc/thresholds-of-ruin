@@ -138,6 +138,22 @@ fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
 }
 
 #[test]
+fn rigid_batch_override_is_independent_of_the_lighting_passes() {
+    use crate::render_profile::RenderProfile;
+    let mode = |settings| Detail::for_npc(&RenderProfile::parse(false, settings).unwrap());
+    assert_eq!(mode("full,rigid_batches=off"), Detail::Reduced);
+    assert_eq!(mode("low,rigid_batches=on"), Detail::Batched);
+    assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
+    assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
+    assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
+    assert_eq!(
+        mode("low,rigid_batches=on,rigid_batches=auto"),
+        Detail::Reduced
+    );
+    assert!(RenderProfile::parse(true, "rigid_batches=sometimes").is_err());
+}
+
+#[test]
 fn small_rigid_surfaces_use_the_original_pick_frames_as_skin_joints() {
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     use bevy::mesh::VertexAttributeValues;

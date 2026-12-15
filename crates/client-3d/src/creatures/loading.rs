@@ -422,7 +422,10 @@ impl Detail {
         // The extra joint data and skin updates pay off when shadow and
         // occlusion prepasses also submit each part. Keep the single-pass
         // path on the lower-memory shared rigid meshes.
-        if profile.shadows && profile.ambient_occlusion {
+        if profile
+            .rigid_batches
+            .unwrap_or(profile.shadows && profile.ambient_occlusion)
+        {
             Self::Batched
         } else {
             Self::Reduced
