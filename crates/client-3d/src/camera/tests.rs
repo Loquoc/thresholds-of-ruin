@@ -2,6 +2,36 @@ use super::*;
 use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
+fn delayed_hurt_flash_follows_presentation_time_across_a_hitch() {
+    use crate::playback::Pace;
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Game>()
+        .insert_resource(Pace(0.5))
+        .add_systems(Update, torch_flicker);
+    let mut game = app.world_mut().resource_mut::<Game>();
+    game.schedule_hurt(0.5);
+    game.schedule_hurt(0.55);
+    let mut step = |ms, rate| {
+        app.world_mut().resource_mut::<Pace>().0 = rate;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(ms));
+        app.update();
+        app.world().resource::<Game>().hurt
+    };
+    for _ in 0..4 {
+        assert_eq!(step(200, 0.5), 0.0);
+    }
+    assert_eq!(step(200, 0.0), 0.0);
+    // Both contacts occur during one update. The later flash is 50 ms old.
+    assert!((step(200, 1.0) - 0.30).abs() < 1e-6);
+    assert!((step(100, 0.0) - 0.30).abs() < 1e-6);
+    assert!((step(200, 0.5) - 0.20).abs() < 1e-6);
+    assert_eq!(step(250, 1.0), 0.0);
+}
+
+#[test]
 fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_policy() {
     for shadow_maps_enabled in [true, false] {
         let mut app = App::new();

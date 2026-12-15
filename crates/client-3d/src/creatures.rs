@@ -1797,7 +1797,10 @@ impl Anim {
         if let Some(entry) = &mut self.death_entry {
             entry.impact_delay = delay;
         }
-        self.dead = self.dead.map(|wait| wait - delay);
+        // Negative phase advances at the collapse rate for every variant.
+        self.dead = self
+            .dead
+            .map(|wait| wait - delay / DeathMotion::Collapse.duration());
         true
     }
 

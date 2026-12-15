@@ -60,6 +60,37 @@ fn death_and_resurrection_while_dark_preserve_the_creatures_glow_state() {
 }
 
 #[test]
+fn dormant_lamps_leave_clustering_and_restore_their_previous_visibility() {
+    let mut app = App::new();
+    app.add_systems(Update, lamps);
+    let root = app.world_mut().spawn(Appearance::Remembered).id();
+    let lights = [
+        Visibility::Inherited,
+        Visibility::Visible,
+        Visibility::Hidden,
+    ]
+    .map(|visibility| {
+        let lamp = app
+            .world_mut()
+            .spawn((PointLight::default(), visibility, ChildOf(root)))
+            .id();
+        (lamp, visibility)
+    });
+    app.update();
+    for (lamp, _) in lights {
+        assert_eq!(
+            app.world().get::<Visibility>(lamp),
+            Some(&Visibility::Hidden)
+        );
+    }
+    app.world_mut().entity_mut(root).insert(Appearance::Lit);
+    app.update();
+    for (lamp, original) in lights {
+        assert_eq!(app.world().get::<Visibility>(lamp), Some(&original));
+    }
+}
+
+#[test]
 fn dark_roots_keep_pigments_and_suppress_lights_including_new_children() {
     let mut app = App::new();
     let mut materials = Assets::<StandardMaterial>::default();

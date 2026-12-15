@@ -277,20 +277,22 @@ offset in the 4,833-sequence sweep. Only these two species changed.
 
 ## 5. Put related effects on one clock
 
-These are code findings. Validate with live outcomes and playback pacing.
-
-- [Camera feedback](src/camera.rs) consumes pending hurt with unscaled
-  frame time. [Creature reactions](src/creatures/animation.rs) and
-  [effects](src/creatures/effects.rs) use presentation pace. At half speed
-  a 0.5-second flight can trigger the red flash half a second early.
-- [Death scheduling](src/creatures.rs) subtracts seconds from a normalized
-  pre-roll which [death timing](src/creatures/animation/death.rs) converts
-  back using 1.1 seconds. A 0.5-second delay adds 50 ms too much. Keep
-  pending impact time in seconds or convert once at the boundary.
-- Fallback Gaze returns 250 ms for a 320 ms bolt. Breath returns 300 ms.
-  Derive the arrival from the actual leading projectile. Fallback bolts
-  always request an impact even when the action did not land. Preserve
-  travel but suppress false contact cues. Keep authoritative paths separate.
+- [Hit feedback](src/camera.rs) counts down and fades on the same
+  presentation clock as creature reactions and flights. A frame spanning
+  multiple arrivals uses the age of the most recent one. A half-speed
+  scene test advances Gaze in 50 ms presentation steps. The torch stays
+  neutral through 800 ms and flashes at the first sample after the
+  820 ms arrival. Ambient flicker keeps its local clock.
+- [Death scheduling](src/creatures.rs) converts flight seconds to
+  [pre-roll phase](src/creatures/animation/death.rs) once. A 500 ms flight
+  previously added 550 ms. All three variants now preserve the ordinary
+  corridor-facing interval with or without a long frame crossing contact.
+- [Fallback effects](src/creatures/effects.rs) share the leading bolt's
+  320 ms flight duration. Drain starts at the victim, so it still reacts
+  at launch. Misses retain travel without an impact flash. Live Breath
+  continues to require disclosed geometry. Delayed effects and their lights
+  stay hidden until launch. Dark and extinguished lamps also leave the
+  visible set and recover their previous visibility on relighting.
 - [Camera update order](src/lib.rs) samples the camera before actor following.
   Check labels after camera propagation. Middle-drag and [pinch](src/render_profile/pointer.rs)
   can discard small per-frame deltas. Accumulate motion and compare identical

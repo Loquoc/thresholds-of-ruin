@@ -87,11 +87,14 @@ pub(super) fn effects(
     mut commands: Commands,
     game: Res<Game>,
     effects: Query<
-        (Entity, &Transform, Option<&Appearance>),
+        (Entity, &Transform, &Visibility, Option<&Appearance>),
         Or<(With<creatures::Bolt>, With<creatures::Fade>)>,
     >,
 ) {
-    for (entity, transform, previous) in &effects {
+    for (entity, transform, visibility, previous) in &effects {
+        if *visibility == Visibility::Hidden {
+            continue;
+        }
         let p = transform.translation;
         let position = Position {
             x: p.x.round() as i32 - game.offset.x,
@@ -498,20 +501,32 @@ pub(super) fn shade_models(
     );
 }
 
+pub(super) struct LampState {
+    source: f32,
+    applied: f32,
+    restore: Option<Visibility>,
+}
+
 /// Point lights must obey the same rule as their visible glowing meshes.
 pub(super) fn lamps(
     parents: Query<&ChildOf>,
     roots: Query<&Appearance>,
     dead: Query<&creatures::Snuffed>,
-    mut lights: Query<(Entity, &mut PointLight), Without<Torch>>,
-    mut levels: Local<HashMap<Entity, (f32, f32)>>,
+    mut lights: Query<(Entity, &mut PointLight, &mut Visibility), Without<Torch>>,
+    mut levels: Local<HashMap<Entity, LampState>>,
 ) {
     levels.retain(|entity, _| lights.contains(*entity));
-    for (entity, mut light) in &mut lights {
+    for (entity, mut light, mut visibility) in &mut lights {
         let (appearance, snuffed, _) = scope(entity, &parents, &roots, &dead);
-        let (source, applied) = levels
-            .entry(entity)
-            .or_insert((light.intensity, light.intensity));
+        let LampState {
+            source,
+            applied,
+            restore,
+        } = levels.entry(entity).or_insert(LampState {
+            source: light.intensity,
+            applied: light.intensity,
+            restore: None,
+        });
         if light.intensity != *applied && !snuffed {
             *source = light.intensity;
         }
@@ -524,5 +539,17 @@ pub(super) fn lamps(
             light.intensity = wanted;
         }
         *applied = wanted;
+        // Clustering uses visibility and range even when intensity is zero.
+        // Only undo suppression that this system owns.
+        if wanted == 0.0 {
+            if *visibility != Visibility::Hidden {
+                *restore = Some(*visibility);
+                *visibility = Visibility::Hidden;
+            }
+        } else if let Some(original) = restore.take() {
+            if *visibility == Visibility::Hidden {
+                *visibility = original;
+            }
+        }
     }
 }

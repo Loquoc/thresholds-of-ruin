@@ -862,10 +862,12 @@ struct Game {
 }
 
 impl Game {
+    const HURT_SECONDS: f32 = 0.35;
+
     /// Schedule the red hit flash to fire at the exact strike impact / flight arrival time.
     pub(crate) fn schedule_hurt(&mut self, delay: f32) {
         if delay <= 0.0 {
-            self.hurt = 0.35;
+            self.hurt = Self::HURT_SECONDS;
         } else {
             self.pending_hurts.push(delay);
         }

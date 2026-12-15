@@ -565,27 +565,26 @@ pub(super) fn follow_actors(
 
 pub(super) fn torch_flicker(
     time: Res<Time>,
+    pace: Option<Res<crate::playback::Pace>>,
     mut game: ResMut<Game>,
     mut torch: Query<(&mut PointLight, &mut Visibility), With<Torch>>,
 ) {
-    let dt = time.delta_secs();
-    let t = time.elapsed_secs();
-    let mut trigger_hurt = false;
-    game.pending_hurts.retain_mut(|remaining| {
-        *remaining -= dt;
-        if *remaining <= 0.0 {
-            trigger_hurt = true;
-            false
-        } else {
-            true
-        }
-    });
-    if trigger_hurt {
-        game.hurt = 0.35;
-    } else if game.hurt > 0.0 {
-        game.hurt = (game.hurt - dt).max(0.0);
+    // Keep ambient flicker on the local clock. Hits follow the flight,
+    // including any time left in the frame after the latest arrival.
+    let dt = crate::playback::Pace::of(pace, time.delta_secs());
+    if dt > 0.0 && (game.hurt > 0.0 || !game.pending_hurts.is_empty()) {
+        let mut hurt = (game.hurt - dt).max(0.0);
+        game.pending_hurts.retain_mut(|remaining| {
+            *remaining -= dt;
+            if *remaining <= 0.0 {
+                hurt = hurt.max(Game::HURT_SECONDS + *remaining);
+            }
+            *remaining > 0.0
+        });
+        game.hurt = hurt;
     }
-    let red = game.hurt / 0.35;
+    let t = time.elapsed_secs();
+    let red = game.hurt / Game::HURT_SECONDS;
     let flicker = 1.0 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() + 0.03 * (t * 5.3).cos();
     if let Ok((mut light, mut visibility)) = torch.single_mut() {
         let lit = game
