@@ -19,6 +19,16 @@ pub(super) fn timing(m: Move, t: f32) -> (f32, f32, f32) {
     (gather, strike, act)
 }
 
+/// Let large arcs read over about six frames at 60 Hz. Even a short
+/// attack keeps the first half of its windup for the warning pose.
+fn reach_timing(m: Move, t: f32) -> (f32, f32) {
+    let hit = m.impact();
+    let start = hit - (0.10 / m.duration()).clamp(0.10, hit * 0.48);
+    let gather = envelope(t, 0.0, hit * 0.5, start, hit);
+    let reach = envelope(t, start, hit, hit + 0.06, 1.0);
+    (gather, reach)
+}
+
 /// Raise folded wings into a mantle: the leading edge swings out level while
 /// the hand keeps the trailing skin or feathers hanging behind it.
 fn mantle(p: &mut Pose, k: f32) {
@@ -118,8 +128,13 @@ pub(super) fn flier_pose(
     let Some((m, t)) = action else {
         return;
     };
-    let (gather, strike, act) = timing(m, t);
     if m.offensive() {
+        let (gather, strike) = if bat {
+            let (gather, strike, _) = timing(m, t);
+            (gather, strike)
+        } else {
+            reach_timing(m, t)
+        };
         // Both climb and stoop. The kestrel strikes with its feet; the
         // bat keeps its feet trailing and snaps its fangs instead.
         p.o(
@@ -158,6 +173,7 @@ pub(super) fn flier_pose(
         }
     } else {
         // Flare: wings wide, body upright, hanging in the air.
+        let (_, _, act) = timing(m, t);
         p.r(J::Body, bow(-0.4 * act));
         p.r(J::WingL, roll(0.35 * act));
         p.r(J::WingR, roll(-0.35 * act));
@@ -328,16 +344,24 @@ pub(super) fn rooted_pose(p: &mut Pose, clock: f32, seed: f32, action: Option<(M
     // At rest the trap hangs a little open, breathing.
     let mut gape = 0.55 + 0.10 * (time * 0.8).sin();
     if let Some((m, t)) = action {
-        let (gather, strike, act) = timing(m, t);
         if m.offensive() {
+            let (gather, strike) = reach_timing(m, t);
             // Draw back gaping, then bend the stalk forward. Counter
             // pitch at the hinge so both lobes snap at the target instead
             // of burying the mouth in the ground at full extension.
             p.r(J::Neck, bow(-0.4 * gather + 0.45 * strike));
             p.r(J::Torso, bow(-0.25 * gather + 0.40 * strike));
             p.r(J::Head, bow(-0.58 * strike));
-            gape = (gape + 0.6 * gather) * (1.0 - strike);
+            // The stalk can already be uncoiling while the mouth is
+            // still fully open. Close from the displayed gape just once.
+            let opening = if t < m.impact() {
+                ease(t / (0.5 * m.impact()))
+            } else {
+                0.0
+            };
+            gape = (gape + 0.6 * opening).min(1.0) * (1.0 - strike);
         } else {
+            let (_, _, act) = timing(m, t);
             gape = gape.lerp(0.9, act);
         }
     }

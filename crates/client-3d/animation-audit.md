@@ -256,13 +256,24 @@ approaches. The shared 7% strike ramp lasts only 43.4 ms on a basic Strike.
 | Rig or family | What reads and what to check next |
 | --- | --- |
 | Emu | The head retracts before the peck and the toes stay visible. Keep the warning while smoothing the neck. |
-| Bat and Kestrel | The gather, compressed dive and braking wings read well. The Kestrel leg can move 44.6° in a 60 Hz Strike frame. Lead with the talons earlier and continue wing motion through delayed hits. |
+| Bat and Kestrel | The gather, compressed dive and braking wings read well. The Kestrel now leads with its talons earlier. Check wing motion through delayed hits. |
 | Dragon and Griffin | The raised skull and sustained open jaw distinguish breath. Griffin wings open for the call. Check both at gameplay scale with the effect visible. |
 | Jabberwock and Xeroc | Keep the late jaw warning and forward rake. Xeroc Strike peaks at 49.4° at a front hoof. Check contact release and its interrupted ambush. |
 | Aquator and Ice | The tips and fan shapes are more informative than the torso. Preserve their delayed recoil. Aquator Shove reached 78.9° at a hind shin in the forced sweep. Check which actions are actually dispatched. |
 | Serpents and Rattlesnake | The bite opens and closes clearly. The side capture crops the snout at extension. Widen the camera and measure jaw, tongue and segment paths separately. |
 | Equines and Centaur | Prioritize hoof drift through braking, rearing and turning. Keep the Centaur's independent spear aligned to the grip. |
-| Flytrap, Wisp and marker | Flytrap Bite moves the jaw 53.7° in a 60 Hz frame. Hold the warning, then accelerate into closure. Check the Wisp's independent motes and the marker's lack of anatomical gestures separately. |
+| Flytrap, Wisp and marker | The Flytrap now closes from the displayed gape independently of stalk recoil. Check the Wisp's independent motes and the marker's lack of anatomical gestures separately. |
+
+The [Kestrel and Flytrap](src/creatures/animation/rogue.rs) use about 100 ms
+for the approach while retaining the existing impact, hold and recovery.
+The shorter 90 ms trial increased peak motion in a few forced clips at
+30 Hz. The final curve did not increase any sampled peak joint angle or
+offset in the 4,833-sequence sweep. Only these two species changed.
+
+| Largest joint change per frame | 30 Hz | 60 Hz | 120 Hz |
+| --- | ---: | ---: | ---: |
+| Kestrel Strike, leg | 56.6° → 39.3° | 44.6° → 20.5° | 23.6° → 10.3° |
+| Flytrap Bite, jaw | 58.1° → 37.7° | 53.7° → 20.9° | 27.2° → 10.7° |
 
 ## 5. Put related effects on one clock
 

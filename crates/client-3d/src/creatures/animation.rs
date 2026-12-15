@@ -4277,6 +4277,44 @@ mod support_tests {
     }
 
     #[test]
+    fn kestrel_and_flytrap_show_the_approach_before_contact() {
+        for (model, joint, movement) in [
+            (CreatureModel::Kestrel, J::LegL, Move::Strike),
+            (CreatureModel::Flytrap, J::Jaw, Move::Bite(Accent::Teal)),
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
+            let hit = movement.impact() * movement.duration();
+            let sample = |seconds: f32| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.time = seconds;
+                a.action = Some((movement, seconds / movement.duration()));
+                pose(&rig, &mut a, 0.0, 0.0, false, false).rot[joint as usize]
+            };
+            let contact = sample(hit);
+            let warning = sample(hit - 0.10);
+            let span = warning.angle_between(contact);
+            assert!(span > 1.4, "{model:?} lost its warning: {span}");
+            let remaining = sample(hit - 0.05).angle_between(contact);
+            assert!((0.45..1.15).contains(&remaining), "{model:?} {remaining}");
+            for hz in [30, 60, 120] {
+                let dt = 1.0 / hz as f32;
+                for offset in [0.0, 0.25, 0.5, 0.75] {
+                    let mut t = hit - (0.12 / dt).ceil() * dt + offset * dt;
+                    let mut last = sample(t);
+                    while t < hit {
+                        t += dt;
+                        let next = sample(t);
+                        let speed = next.angle_between(last) / dt;
+                        assert!(speed < 28.0, "{model:?} {hz} Hz: {speed} rad/s");
+                        assert!(next.angle_between(contact) <= last.angle_between(contact) + 0.001);
+                        last = next;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn slow_frames_keep_every_turn_of_the_leprechaun_spin() {
         let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Leprechaun, 7));
         let mut a = Anim::new(7, Vec3::ZERO);
