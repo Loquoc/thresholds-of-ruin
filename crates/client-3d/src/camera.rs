@@ -456,17 +456,19 @@ pub(super) struct NameplateUi<'w, 's> {
     >,
 }
 
+type FollowedActor<'a> = (
+    &'a mut ActorBody,
+    &'a mut Transform,
+    Option<&'a Visibility>,
+    Option<(&'a creatures::Rig, &'a Anim)>,
+);
+
 pub(super) fn follow_actors(
     time: Res<Time>,
     game: Option<Res<crate::Game>>,
     ui: NameplateUi,
     mut layout: Local<Nameplates>,
-    mut bodies: Query<(
-        &mut ActorBody,
-        &mut Transform,
-        Option<&Visibility>,
-        Option<(&creatures::Rig, &Anim)>,
-    )>,
+    mut bodies: Query<FollowedActor<'_>>,
     mut labels: Query<(&mut Node, &mut Visibility, &ComputedNode), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {

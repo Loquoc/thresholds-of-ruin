@@ -75,6 +75,15 @@ pub(crate) fn anatomical_order(slot: &tor_protocol::EquipmentSlot) -> u8 {
     }
 }
 
+#[derive(Default, PartialEq)]
+pub(crate) struct PaperdollKey {
+    open: bool,
+    split: bool,
+    view: u64,
+    slot: Option<u16>,
+    selection: Option<ItemTarget>,
+}
+
 /// Rebuild the left-pane anatomical Paperdoll slots (each a drag-and-drop target
 /// and draggable when occupied) whenever the unified Inventory screen is open.
 pub(crate) fn draw_paperdoll(
@@ -84,7 +93,7 @@ pub(crate) fn draw_paperdoll(
     touch: Option<Res<crate::hud::TouchControls>>,
     framing: inventory::Framing,
     roots: Query<(Entity, &ChildOf), With<crate::portrait::PaperdollRoot>>,
-    mut built: Local<(bool, bool, u64, Option<u16>, Option<ItemTarget>)>,
+    mut built: Local<PaperdollKey>,
 ) {
     let open = panel.open && game.screen.is_none() && inventory::grid(&game);
     let tile_h = if touch.is_some() { 54.0 } else { 46.0 };
@@ -93,13 +102,13 @@ pub(crate) fn draw_paperdoll(
             let space = framing.portrait_space(&game);
             crate::portrait::split_preview(space.x, space.y, view.equipment.slots.len(), tile_h)
         });
-    let key = (
+    let key = PaperdollKey {
         open,
         split,
-        game.view_serial,
-        panel.equipment_slot,
-        panel.browser.selected(),
-    );
+        view: game.view_serial,
+        slot: panel.equipment_slot,
+        selection: panel.browser.selected(),
+    };
     if *built == key {
         return;
     }
@@ -533,6 +542,36 @@ pub(crate) fn draw(ui: &mut ChildSpawnerCommands, view: &View, panel: &Panel) {
 mod tests {
     use super::*;
     use tor_protocol::{EquipmentSlot, ItemClass, ItemInteractionView};
+
+    #[test]
+    fn paperdoll_rebuilds_when_layout_or_selection_changes_without_a_new_view() {
+        let shown = PaperdollKey {
+            open: true,
+            view: 7,
+            ..default()
+        };
+        assert!(
+            shown
+                != PaperdollKey {
+                    split: true,
+                    ..shown
+                }
+        );
+        assert!(
+            shown
+                != PaperdollKey {
+                    slot: Some(2),
+                    ..shown
+                }
+        );
+        assert!(
+            shown
+                != PaperdollKey {
+                    selection: Some(ItemTarget::from_digest([71; 32])),
+                    ..shown
+                }
+        );
+    }
 
     fn fixture() -> (View, Panel, ItemTarget) {
         let mut view = crate::test_support::view(1);

@@ -212,10 +212,16 @@ type AnimatedRig<'a> = (
     Has<Parked>,
 );
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct AnimationClock<'w> {
+    time: Res<'w, Time>,
+    pace: Option<Res<'w, crate::playback::Pace>>,
+    bored: Option<Res<'w, Boredom>>,
+}
+
 /// Advance all timers, but only pose creatures in the current presentation.
 pub fn animate(
-    (time, pace): (Res<Time>, Option<Res<crate::playback::Pace>>),
-    bored: Option<Res<Boredom>>,
+    clock: AnimationClock,
     mut profile: Option<ResMut<MotionProfile>>,
     game: Option<Res<crate::Game>>,
     mut rigs: Query<AnimatedRig<'_>>,
@@ -231,7 +237,7 @@ pub fn animate(
     }
     // Authored poses and effects share elapsed presentation time. A slow frame
     // must not let a projectile land before the matching hurt or death pose.
-    let elapsed = crate::playback::Pace::of(pace, time.delta_secs());
+    let elapsed = crate::playback::Pace::of(clock.pace, clock.time.delta_secs());
     // A held presentation frame must retain contact history and cloth transforms,
     // not re-evaluate the pose with a zero step.
     if elapsed <= 0.0 {
@@ -241,7 +247,7 @@ pub fn animate(
     let dt = elapsed.min(0.05);
 
     // Left alone for a minute, everyone starts to amuse themselves.
-    let fun = bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
+    let fun = clock.bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
     let eye = scheduling
         .camera
         .iter()

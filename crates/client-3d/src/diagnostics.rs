@@ -132,6 +132,12 @@ pub(super) struct RenderEvidence<'w, 's> {
     >,
 }
 
+type InstalledBody = (
+    With<Anim>,
+    Without<creatures::loading::PendingModel>,
+    Without<creatures::loading::LoadFailed>,
+);
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct RetainedCorpseEvidence<'w, 's> {
     bodies: Query<
@@ -143,11 +149,7 @@ struct RetainedCorpseEvidence<'w, 's> {
             &'static InheritedVisibility,
             Option<&'static crate::picking::Pick>,
         ),
-        (
-            With<Anim>,
-            Without<creatures::loading::PendingModel>,
-            Without<creatures::loading::LoadFailed>,
-        ),
+        InstalledBody,
     >,
 }
 
