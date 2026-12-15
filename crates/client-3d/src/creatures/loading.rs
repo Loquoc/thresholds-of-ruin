@@ -492,14 +492,16 @@ impl Generator {
         if let Some(hair) = &mut rig.hair {
             hair.batch(&mut world, &mut self.meshes);
         }
-        if mode == Detail::Batched {
+        let batches = if mode == Detail::Batched {
             detail::rigid::batch(
                 &mut world,
                 &mut self.meshes,
-                &self.library.materials,
+                &self.library,
                 rig.joint(J::Lift).expect("live rig root"),
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
         let mut used: HashSet<_> = world
             .query::<&Mesh3d>()
             .iter(&world)
@@ -513,13 +515,16 @@ impl Generator {
             },
         );
         world.entity_mut(root).insert(rig);
-        let models = self.library.prepared_models(&used);
+        let mut models = self.library.prepared_models(&used);
         let detail = if mode != Detail::Full {
             detail::prepare(&mut world, &self.meshes, &mut self.sources, &models)
         } else {
             Vec::new()
         };
         let meshes = self.export_meshes(used, &models, &detail);
+        // Move batch buffers out of the worker once. Only the renderer
+        // caches them, independently of each actor's joint palette.
+        models.extend(batches);
         let prepared = Prepared {
             detail,
             world,

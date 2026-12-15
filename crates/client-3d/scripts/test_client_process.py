@@ -2285,6 +2285,8 @@ class Native3DProcesses(ProcessTestCase):
             if not os.environ.get("TOR_RENDER_PROFILE"):
                 self.assertTrue(any(int(batch["parts"]) >= 3 for batch in rigid_batches),
                                 "live NPC limbs must share render meshes")
+                self.assertTrue(any(line.startswith("3d_rigid_batch_reuse ") for line in lines),
+                                "repeated articulated bodies should share their rigid mesh data")
             for batch in rigid_batches:
                 self.assertEqual(int(batch["vertex_bytes"]), 32 * int(batch["vertices"]))
             hair_batches = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_hair_batch locks=")]

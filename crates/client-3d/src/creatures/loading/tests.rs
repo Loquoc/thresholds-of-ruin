@@ -154,6 +154,41 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
 }
 
 #[test]
+fn repeated_rigid_batches_share_geometry_across_workers_but_keep_distinct_joints() {
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    let mut world = world();
+    let look = Look::of(CreatureModel::Quagga, 22);
+    let mut a = generator(&world);
+    let mut b = generator(&world);
+    let mut install = |generator: &mut Generator| {
+        let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+        let root = world.spawn_empty().id();
+        let rig = prepared.install(&mut world, root, &mut generator.sources);
+        let lift = rig.joint(J::Lift).unwrap();
+        world.entity_mut(root).insert(rig);
+        let batches: HashMap<_, _> = world
+            .query_filtered::<(&Mesh3d, &SkinnedMesh, &ChildOf), With<DynamicSkinnedMeshBounds>>()
+            .iter(&world)
+            .filter(|(_, _, parent)| parent.parent() == lift)
+            .map(|(mesh, skin, _)| (mesh.0.id(), skin.joints.clone()))
+            .collect();
+        assert!(!batches.is_empty());
+        batches
+    };
+    let first = install(&mut a);
+    for next in [install(&mut a), install(&mut b)] {
+        assert_eq!(first.len(), next.len());
+        for (mesh, joints) in &first {
+            let other = next
+                .get(mesh)
+                .expect("identical batch should reuse the mesh");
+            assert_eq!(joints.len(), other.len());
+            assert!(joints.iter().all(|entity| !other.contains(entity)));
+        }
+    }
+}
+
+#[test]
 fn small_rigid_surfaces_use_the_original_pick_frames_as_skin_joints() {
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     use bevy::mesh::VertexAttributeValues;

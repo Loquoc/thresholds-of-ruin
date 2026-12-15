@@ -765,6 +765,19 @@ pub(crate) fn profile_builds() -> bool {
 }
 
 impl PropLibrary {
+    /// A part's recipe and slot identify its geometry across workers.
+    /// Mesh IDs alone are local to a single asset collection.
+    pub(crate) fn part_recipes(&self) -> impl Iterator<Item = (AssetId<Mesh>, (&str, usize))> {
+        self.cache.iter().flat_map(|(key, entry)| {
+            entry
+                .model
+                .parts
+                .iter()
+                .enumerate()
+                .map(move |(slot, part)| (part.mesh.id(), (key.as_str(), slot)))
+        })
+    }
+
     /// Transfer only cached parts referenced by a prepared rig. Worker-local
     /// asset IDs never become IDs in the render world's asset collections.
     pub(crate) fn prepared_models(
@@ -795,6 +808,9 @@ impl PropLibrary {
             if let Some(cached) = self.cache.get_mut(key) {
                 self.clock += 1;
                 cached.last_used = self.clock;
+                if profile_builds() && key.starts_with("rigid-batch/") {
+                    eprintln!("3d_rigid_batch_reuse bytes={}", cached.payload_bytes);
+                }
                 assert_eq!(model.parts.len(), cached.model.parts.len());
                 for (source, target) in model.parts.iter().zip(&cached.model.parts) {
                     mapped.insert(source.mesh.id(), target.mesh.clone());
