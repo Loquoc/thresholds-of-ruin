@@ -148,6 +148,63 @@ mod transport_tests {
         assert!(field(carried[1]) >= 0.099);
     }
     #[test]
+    fn slight_socket_motion_settles_without_solving_down_to_float_precision() {
+        let rest: Vec<_> = (0..9).map(|i| Vec3::NEG_Y * (i as f32 * 0.06)).collect();
+        let mut targets = rest.clone();
+        targets[0].y += 0.001;
+        let mut pinned = [false; 9];
+        pinned[0] = true;
+        let count = std::cell::Cell::new(0);
+        let fitted = advance::<FULL>(&rest, &targets, &rest, 0.016, &[0.01; 9], &pinned, |_| {
+            count.set(count.get() + 1);
+            10.0
+        });
+        assert_eq!(fitted[0], targets[0]);
+        for (point, source) in fitted.iter().zip(&rest) {
+            assert!(
+                point.distance(*source + Vec3::Y * 0.001) < 0.00025,
+                "{point:?}"
+            );
+        }
+        assert!(count.get() < 900, "{} field evaluations", count.get());
+    }
+
+    #[test]
+    fn turning_lock_tracks_a_fully_relaxed_reference_without_accumulating_drift() {
+        let rest: Vec<_> = (0..9).map(|i| Vec3::NEG_Y * (i as f32 * 0.06)).collect();
+        let mut pinned = [false; 9];
+        pinned[0] = true;
+        let mut actual = rest.clone();
+        let mut reference = rest.clone();
+        for frame in 0..90 {
+            let mut targets = rest.clone();
+            targets[0].x = 0.04 * (frame as f32 * 0.15).sin();
+            let radii = [0.01; 9];
+            actual = advance::<FULL>(
+                &actual,
+                &targets,
+                &rest,
+                1.0 / 60.0,
+                &radii,
+                &pinned,
+                |_| 10.0,
+            );
+            // Same recovery in free space, with the exact initial-fit stopping rule.
+            for (p, target) in reference.iter_mut().zip(&targets) {
+                *p = p.lerp(*target, -(-1.0_f32).exp_m1());
+            }
+            reference[0] = targets[0];
+            reference = solve::<FULL>(&targets, &radii, &pinned, &reference, &rest, false, &|_| {
+                10.0
+            });
+            assert_eq!(actual[0], targets[0]);
+            for (a, b) in actual.iter().zip(&reference) {
+                assert!(a.distance(*b) < 0.001, "frame {frame}: {a:?} vs {b:?}");
+            }
+        }
+    }
+
+    #[test]
     fn settled_chain_does_not_repeat_distance_queries() {
         use std::cell::Cell;
         let rest = [Vec3::ZERO, Vec3::Y, Vec3::Y * 2.0];
@@ -263,6 +320,7 @@ fn solve<const PASSES: usize>(
     let mut points = initial.to_vec();
     let lengths: Vec<_> = rest.windows(2).map(|p| p[0].distance(p[1])).collect();
     let mut before = points.clone();
+    let mut settling = false;
     for _ in 0..PASSES {
         before.copy_from_slice(&points);
         // A few inexpensive length sweeps distribute contact along the lock.
@@ -329,14 +387,25 @@ fn solve<const PASSES: usize>(
                 }
             }
         }
-        // A complete pass is a deterministic function of these controls and the
-        // static field. An exact fixed point cannot improve with more passes.
-        // Compare bits (including signed zero); no clearance/strain tolerance is
-        // introduced, and overlapping stationary controls still get a full pass.
+        // The initial fit becomes the permanent rest shape. Keep its exact
+        // fixed-point rule, including the first pass for overlapping controls.
         if points.iter().zip(&before).all(|(after, before)| {
             after.to_array().map(f32::to_bits) == before.to_array().map(f32::to_bits)
         }) {
             break;
+        }
+        // For motion, require two whole passes with every control moving
+        // less than half the 0.1 mm contact margin. A single quiet
+        // pass can precede another contact as tension travels down the lock.
+        if animated {
+            let quiet = points
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| a.distance_squared(*b) < 0.00005 * 0.00005);
+            if quiet && settling {
+                break;
+            }
+            settling = quiet;
         }
     }
     points
