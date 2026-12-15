@@ -88,21 +88,24 @@ pub(crate) enum Field {
 }
 
 #[derive(Component)]
+#[require(NameplateObstacle)]
 pub(crate) enum StatusFrame {
     Readiness,
     Prompt,
     Location,
 }
 
-/// The dock and its contextual controls occlude world-space nameplates.
-#[derive(Component)]
-pub(crate) struct DockFootprint;
+/// Reserve this panel's measured bounds while it is visible.
+#[derive(Component, Default)]
+pub(crate) struct NameplateObstacle;
 
 #[derive(Component)]
+#[require(NameplateObstacle)]
 pub(crate) struct LogFrame;
 
 /// The folding settings/leave menu above the Menu button.
 #[derive(Component)]
+#[require(NameplateObstacle)]
 pub(crate) struct MenuList;
 
 /// Whether the settings/leave menu is unfolded.
@@ -443,6 +446,7 @@ pub(crate) fn setup(
             // Inline popover host (Projectile choice / RMB skill picker).
             root.spawn((
                 dock::PopoverContainer,
+                NameplateObstacle,
                 FocusPolicy::Pass,
                 Node {
                     flex_direction: FlexDirection::Column,
@@ -493,7 +497,7 @@ pub(crate) fn setup(
             // Status & contextual 1-tap pills above the dock.
             root.spawn((
                 dock::PillsContainer,
-                DockFootprint,
+                NameplateObstacle,
                 FocusPolicy::Pass,
                 Node {
                     flex_direction: FlexDirection::Row,
@@ -507,7 +511,7 @@ pub(crate) fn setup(
             ));
             // Main Diablo II Dock Bar: [HP Orb] [Secondary Bars / 1-0 Hotbar + RMB / Icons] [Resource Orb]
             root.spawn((
-                DockFootprint,
+                NameplateObstacle,
                 chrome::BlockWorld,
                 ControlState::default(),
                 chrome::frame(Node {
@@ -974,6 +978,11 @@ mod tests {
         for status in ["", "Moving", ""] {
             app.world_mut().resource_mut::<Game>().status = status.into();
             app.update();
+            let mut protected = app.world_mut().query_filtered::<Entity, (
+                With<NameplateObstacle>,
+                Or<(With<StatusFrame>, With<LogFrame>)>,
+            )>();
+            assert_eq!(protected.iter(app.world()).count(), 4);
             let mut frames = app.world_mut().query::<(&StatusFrame, &Visibility)>();
             assert_eq!(frames.iter(app.world()).count(), 3);
             for (frame, visibility) in frames.iter(app.world()) {

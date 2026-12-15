@@ -2950,6 +2950,25 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
 
+    def test_crowd_names_clear_visible_status_frames(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix),
+            "--scenario", CLIENT / "scenarios/crowd-hundred", "--seed", "7", "--distance", "9",
+            "--save-root", self.directory / "name-saves", "--capture", self.directory / "names",
+            "--capture-every", "1",
+        ], executable=executable)
+        started = self.frame(window, lambda f: f.get("type") == "local_server", seconds=90)
+        self.own_private_backend_cleanup(started["pid"])
+        frame = self.captured(window, lambda f: f["has_control"] and f["hud"]["status_bounds"]
+                              and any(a["label_bounds"] for a in f["actors"]))
+        for actor in frame["actors"]:
+            if actor["label_bounds"]:
+                left, top, right, bottom = actor["label_bounds"]
+                for x0, y0, x1, y1 in frame["hud"]["status_bounds"]:
+                    self.assertTrue(right <= x0 or left >= x1 or bottom <= y0 or top >= y1,
+                                    f"{actor['name']} overlaps status frame {[x0, y0, x1, y1]}")
+
     def test_bedrock_moss_has_small_colonies_and_quartz_tapers(self):
         from render_pixels import decode_png
 

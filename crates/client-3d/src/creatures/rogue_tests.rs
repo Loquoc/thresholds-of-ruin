@@ -187,6 +187,23 @@ fn spawn_mounted(
 }
 
 #[test]
+fn nameplates_follow_the_resting_head_when_turning() {
+    for model in [CreatureModel::Centaur, CreatureModel::Zombie] {
+        let look = Look::of(model, 17);
+        let (_, rig, _, _) = spawn_one(&look);
+        let offset = rig.nameplate_offset(0.);
+        assert!(offset.z > 0.1 * look.scale, "{model:?} {offset:?}");
+        assert_eq!(offset.xy(), Vec2::ZERO);
+        for (yaw, direction) in [
+            (std::f32::consts::FRAC_PI_2, Vec3::X),
+            (std::f32::consts::PI, Vec3::NEG_Z),
+        ] {
+            assert!(rig.nameplate_offset(yaw).distance(direction * offset.z) < 1e-5);
+        }
+    }
+}
+
+#[test]
 fn yeti_forearm_coat_keeps_volume_toward_the_resolved_wrist() {
     for woman in [false, true] {
         for build in 0..3 {

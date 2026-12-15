@@ -430,7 +430,7 @@ impl Nameplates {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct NameplateUi<'w, 's> {
     hover: Option<Res<'w, interact::Hover>>,
-    dock: Query<
+    panels: Query<
         'w,
         's,
         (
@@ -438,7 +438,7 @@ pub(super) struct NameplateUi<'w, 's> {
             &'static UiGlobalTransform,
             &'static InheritedVisibility,
         ),
-        With<crate::hud::DockFootprint>,
+        With<crate::hud::NameplateObstacle>,
     >,
 }
 
@@ -447,7 +447,12 @@ pub(super) fn follow_actors(
     game: Option<Res<crate::Game>>,
     ui: NameplateUi,
     mut layout: Local<Nameplates>,
-    mut bodies: Query<(&mut ActorBody, &mut Transform, Option<&Visibility>)>,
+    mut bodies: Query<(
+        &mut ActorBody,
+        &mut Transform,
+        Option<&Visibility>,
+        Option<(&creatures::Rig, &Anim)>,
+    )>,
     mut labels: Query<(&mut Node, &mut Visibility, &ComputedNode), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
@@ -469,7 +474,7 @@ pub(super) fn follow_actors(
         .map(|view| view.picture_sequence);
     let hovered = ui.hover.and_then(|h| h.cell);
     let viewport = camera.logical_viewport_size().unwrap_or_default();
-    for (mut body, mut transform, body_visibility) in &mut bodies {
+    for (mut body, mut transform, body_visibility, model) in &mut bodies {
         // Parked dormant actors stay hidden; never project or unhide their labels.
         if matches!(body_visibility, Some(Visibility::Hidden)) {
             if let Ok((_, mut visibility, _)) = labels.get_mut(body.label) {
@@ -498,15 +503,20 @@ pub(super) fn follow_actors(
             }
         }
         if let Ok((_, mut visibility, measured)) = labels.get_mut(body.label) {
-            let head = transform.translation + Vec3::Y * (body.height + 0.15);
+            let offset = model.map_or(Vec3::ZERO, |(rig, anim)| rig.nameplate_offset(anim.yaw));
+            let head = transform.translation + offset + Vec3::Y * (body.height + 0.15);
             // Layout sizes are physical pixels, projections are logical.
             // Wait for first layout rather than guessing from UTF-8 length.
             let size = measured.size() * measured.inverse_scale_factor();
+            // At steep angles the vertical world-space clearance projects to
+            // almost nothing. Keep a small screen-space gap above the crown.
+            let above = size.y + 6.0;
             let at = camera.world_to_viewport(eye, head).ok().filter(|at| {
                 !body.own
                     && !body.name.is_empty()
                     && size.min_element() > 0.0
-                    && at.cmpge(Vec2::ZERO).all()
+                    && at.x >= 0.0
+                    && at.y >= above
                     && at.cmple(viewport).all()
             });
             let Some(at) = at else {
@@ -514,7 +524,7 @@ pub(super) fn follow_actors(
                 continue;
             };
             let distance = eye.translation().distance(head);
-            let top_left = (at - Vec2::new(size.x * 0.5, size.y))
+            let top_left = (at - Vec2::new(size.x * 0.5, above))
                 .round()
                 .clamp(Vec2::ZERO, (viewport - size).max(Vec2::ZERO));
             let gap = if distance > 10.0 * body.height.max(1.0) {
@@ -533,7 +543,7 @@ pub(super) fn follow_actors(
             });
         }
     }
-    let obstacles = ui.dock.iter().filter_map(|(node, frame, visible)| {
+    let obstacles = ui.panels.iter().filter_map(|(node, frame, visible)| {
         let scale = node.inverse_scale_factor();
         (visible.get() && node.size().min_element() > 0.0)
             .then(|| Rect::from_center_size(frame.translation * scale, node.size() * scale))
