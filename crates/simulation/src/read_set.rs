@@ -120,7 +120,7 @@ pub(crate) fn unrecorded<R>(check: impl FnOnce() -> R) -> R {
     answer
 }
 
-/// The name [`clock_advance`] records its scan under.
+/// The name `clock_advance` records its scan under.
 pub const CLOCK_ADVANCE: &str = "clock advance";
 
 /// A clock advance: due work in every region, so a read of every region.

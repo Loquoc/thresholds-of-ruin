@@ -85,7 +85,7 @@ impl std::fmt::Debug for TransactionStart {
 
 impl Game {
     /// Commit this game: check, in debug builds, that it is settled, and
-    /// measure later [`Game::touched_actors`] calls from here. Hosts call
+    /// measure later `Game::touched_actors` calls from here. Hosts call
     /// this where they commit; see [`Game::debug_assert_settled`].
     pub fn commit_settled(&mut self) {
         self.debug_assert_settled();

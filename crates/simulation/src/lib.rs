@@ -1650,7 +1650,7 @@ impl Game {
     /// Check, in debug builds, what every committed game guarantees: no
     /// work is left queued for a later transaction, so a transaction's
     /// queues hold only its own work, and every reconciliation that visits
-    /// only a transaction's [touched actors](transaction) agrees with a sweep.
+    /// only a transaction's touched actors agrees with a sweep.
     /// [Read sets](read_set) rely on it. [`Game::commit_settled`] calls it.
     pub fn debug_assert_settled(&self) {
         #[cfg(debug_assertions)]
