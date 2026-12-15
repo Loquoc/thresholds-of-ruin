@@ -120,6 +120,15 @@ entry when a workaround, reproduction, or verified server fix becomes available.
 
 ## Publishing
 
+Use the repository's automatic CI plan for the exact PR head. A passing
+prose-only or selected-contract plan satisfies the merge gate when both
+required platform aggregates pass. Respect any escalation the plan selects.
+Before manually dispatching a workflow or expanding coverage beyond that
+plan, explain the specific gap, expected runner cost and available local
+checks. Ask the maintainer for explicit approval and wait for it. Permission
+to push, monitor CI or merge does not authorize an extra run. Check for
+existing runs before requesting another one.
+
 Before editing, publishing, or dispatching GitHub Actions, follow the
 [hosted CI usage review](docs/development/ci-usage.md). Review the current GitHub
 terms and the workflow's actual commands, dependencies, outbound destinations,
