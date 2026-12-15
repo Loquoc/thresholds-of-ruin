@@ -19,7 +19,7 @@ pub(super) struct Panel {
     last: Option<[Affine3A; 4]>,
     relief_last: Option<ReliefLegs>,
     pub leg_relief: Option<LegRelief>,
-    follow_belt: bool,
+    belt_radius: Option<f32>,
     front_swing: Option<Vec<f32>>,
 }
 impl Panel {
@@ -46,12 +46,21 @@ impl Panel {
             last: None,
             relief_last: None,
             leg_relief: None,
-            follow_belt: false,
+            belt_radius: None,
             front_swing: None,
         }
     }
     pub fn with_belt_anchor(mut self, follow_belt: bool) -> Self {
-        self.follow_belt = follow_belt;
+        // Only vertices with positive attachment can move with the torso.
+        // Use the full displacement even for a partially attached vertex.
+        self.belt_radius = follow_belt.then(|| {
+            self.rest
+                .iter()
+                .filter(|p| belt_attachment(p.y) > 0.0)
+                .map(|p| (*p * self.scale).length_squared())
+                .fold(0.0, f32::max)
+                .sqrt()
+        });
         self
     }
     pub fn with_front_swing(mut self, kind: Drape, amount: f32) -> Self {
@@ -94,18 +103,28 @@ impl Panel {
         if self.leg_relief.is_some() {
             return self.relief_last.is_none();
         }
-        if self.front_swing.is_some()
+        let legs_changed = [left, right] != legs;
+        if legs_changed
+            && self.front_swing.is_some()
             && [left, right, legs[0], legs[1]]
                 .iter()
                 .any(|leg| leg.transform_vector3(Vec3::NEG_Y).z > 0.04)
         {
             return false;
         }
-        let mut change = displacement(left, legs[0], self.rest_radius + roots[0].length()).max(
-            displacement(right, legs[1], self.rest_radius + roots[1].length()),
-        );
-        if self.follow_belt {
-            change = change.max(displacement(anchor, torso, self.rest_radius));
+        // The knee correction depends only on the legs. A stationary
+        // raised knee therefore contributes no motion to the panel.
+        let mut change = if legs_changed {
+            displacement(left, legs[0], self.rest_radius + roots[0].length()).max(displacement(
+                right,
+                legs[1],
+                self.rest_radius + roots[1].length(),
+            ))
+        } else {
+            0.0
+        };
+        if let Some(radius) = self.belt_radius {
+            change = change.max(displacement(anchor, torso, radius));
         }
         // Account for the moving drape node as well. Transform the error
         // back to scaled mesh space, with some room for floating point drift.
@@ -132,6 +151,10 @@ impl Panel {
         self.mesh = mesh(&self.mesh);
         self.invalidate();
     }
+}
+
+fn belt_attachment(y: f32) -> f32 {
+    animation::ease((y + 0.025) / 0.072)
 }
 
 fn follow(point: Vec3, roots: [Vec3; 2], legs: [Affine3A; 2]) -> Vec3 {
@@ -295,7 +318,7 @@ pub(super) fn place(
         let Some(transform) = frame(panel.entity) else {
             continue;
         };
-        let anchor = if panel.follow_belt {
+        let anchor = if panel.belt_radius.is_some() {
             torso_delta
         } else {
             Affine3A::IDENTITY
@@ -342,7 +365,7 @@ pub(super) fn place(
                     worn.z += weights[i] * swing;
                     // Keep room between successive rows when both knees rise.
                     // Otherwise the free hem can fold over the pinned yoke.
-                    if panel.follow_belt && rest.y < -0.04 {
+                    if panel.belt_radius.is_some() && rest.y < -0.04 {
                         let excess = (worn.y - (rest.y + (-0.04 - rest.y) * 0.48)).max(0.0);
                         worn.y -= excess;
                         // Slide down the raised thigh rather than cutting
@@ -350,8 +373,8 @@ pub(super) fn place(
                         worn.z += excess * swing;
                     }
                 }
-                if panel.follow_belt {
-                    let attach = animation::ease((p.y + 0.025) / 0.072);
+                if panel.belt_radius.is_some() {
+                    let attach = belt_attachment(p.y);
                     worn = worn.lerp(anchor.transform_point3(rest), attach);
                 }
                 inverse.transform_point3(worn).to_array()
@@ -400,6 +423,50 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_knee_swing_can_reuse_a_panel_but_a_moving_knee_needs_a_fit() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut panel = Panel::new(
+            Entity::PLACEHOLDER,
+            meshes.add(Mesh::from(Cuboid::default())),
+            Vec3::ONE,
+            &meshes,
+        )
+        .with_front_swing(Drape::Skirt(0.8), 0.1);
+        let still = Affine3A::IDENTITY;
+        let raised = Affine3A::from_quat(Quat::from_rotation_x(-0.4));
+        panel.last = Some([still, raised, still, still]);
+        panel.published_radius = panel.rest_radius;
+        let fits = |leg| panel.can_reuse([Vec3::ZERO; 2], [leg, still], still, still, 0.0015);
+        assert!(fits(raised));
+        assert!(!fits(Affine3A::from_quat(Quat::from_rotation_x(-0.4001))));
+    }
+
+    #[test]
+    fn torso_sway_only_needs_the_attached_waist_radius() {
+        let mut meshes = Assets::<Mesh>::default();
+        let points = [[0.10, 0.05, 0.0], [-0.12, 0.01, 0.0], [0.0, -0.9, 0.0]];
+        let mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.to_vec())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 3]);
+        let mut panel = Panel::new(Entity::PLACEHOLDER, meshes.add(mesh), Vec3::ONE, &meshes)
+            .with_belt_anchor(true);
+        let still = Affine3A::IDENTITY;
+        panel.last = Some([still; 4]);
+        panel.published_radius = panel.rest_radius;
+        let fits = |angle| {
+            panel.can_reuse(
+                [Vec3::ZERO; 2],
+                [still; 2],
+                Affine3A::from_quat(Quat::from_rotation_z(angle)),
+                still,
+                0.0015,
+            )
+        };
+        assert!(fits(0.009), "torso rotation cannot move the free hem");
+        assert!(!fits(0.02), "the attached seam exceeds the tolerance");
+    }
 
     #[test]
     fn motion_bound_is_tight_for_rigid_frames_and_conservative_for_scaled_frames() {
