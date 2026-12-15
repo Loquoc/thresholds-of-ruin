@@ -1485,6 +1485,7 @@ mod pile_tests {
                 class: tor_protocol::ItemClass::Potion,
                 description: String::new(),
                 corpse_seed: None,
+                corpse_gender: None,
                 corpse_model: tor_client_3d_model::CreatureModel::Placeholder,
             });
         }

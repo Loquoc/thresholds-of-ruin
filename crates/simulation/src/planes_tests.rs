@@ -422,6 +422,10 @@ fn a_cross_plane_striker_reaches_what_it_sees_and_glimpses_let_victims_strike_ba
         .iter()
         .any(|row| row.id == victim && row.location == cell(2, 2, 1)));
     assert!(game.attack_available(ghost, victim));
+    // Give this projection fixture a distinctive visible body. It is not
+    // a configured species choice, so remove it before checkpointing.
+    let female = Some(crate::creatures::Gender::Female);
+    game.actors.get_mut(&ghost).unwrap().birth_gender = female;
     // The victim can neither see nor strike the ghost yet.
     assert!(!game
         .observe(victim)
@@ -432,12 +436,14 @@ fn a_cross_plane_striker_reaches_what_it_sees_and_glimpses_let_victims_strike_ba
     assert!(!game.attack_available(victim, ghost));
     // A glimpse lets it, until the ghost next acts.
     assert!(game.open_glimpse(victim, ghost));
-    assert!(game
-        .observe(victim)
-        .unwrap()
+    let glimpse = game.observe(victim).unwrap();
+    let ghost_row = glimpse
         .visible_actors
         .iter()
-        .any(|row| row.id == ghost && row.location == cell(1, 1, 1)));
+        .find(|row| row.id == ghost && row.location == cell(1, 1, 1))
+        .expect("the glimpse discloses the real ghost");
+    assert_eq!(ghost_row.gender, female);
+    game.actors.get_mut(&ghost).unwrap().birth_gender = None;
     assert!(game.attack_available(victim, ghost));
     let mut shared = SharedState::default();
     let snapshot = game.checkpoint(&mut shared);

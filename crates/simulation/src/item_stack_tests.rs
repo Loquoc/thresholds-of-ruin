@@ -57,6 +57,7 @@ fn stack_keys_reject_each_distinct_per_unit_field_and_nonstackable_items() {
                 changed.corpse = Some(crate::CorpseAppearance {
                     actor: ActorId(9),
                     asset: None,
+                    gender: None,
                 })
             }
             9 => changed.spec.stackable = false,

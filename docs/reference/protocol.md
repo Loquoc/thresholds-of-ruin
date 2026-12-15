@@ -358,7 +358,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":94,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":95,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -406,13 +406,18 @@ the actor. Disconnecting releases control. Switching actors requires reconnectin
 
 Typed strike wording extends to witnesses with both combatants disclosed at the
 time of the event. Anonymous attacks do not identify their source, and visual
-effects do not choose strike wording. Protocol 94 distinguishes an unattempted
+effects do not choose strike wording. The protocol distinguishes an unattempted
 follow-up strike from a rolled miss and carries the character's item-use label
 from the start of the action. Its archive retains those facts and perceptible
 resistance feedback. Character-private Travel stops and controller-private
 pickup refusals use `private_narration` with recipient `local`. Live underfoot,
 pickup and drop messages and History share committed, character-known labels,
 limited to facts that apply to each item's actual capabilities.
+
+A genuinely disclosed creature and its identified remains can carry an assigned
+`gender` appearance value: `male`, `female`, or `neither`. Omission means no
+assigned variant was disclosed, not `neither`. False appearances and unidentified
+remains do not disclose the real variant.
 
 The `set_auto_pickup` request is for the current controller. It takes the
 current input context and branch, a nonzero increasing settings revision

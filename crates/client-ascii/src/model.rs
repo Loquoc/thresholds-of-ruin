@@ -2049,6 +2049,7 @@ impl App {
                     targets.insert(
                         0,
                         ActorView {
+                            gender: None,
                             appearance_seed: None,
                             worn: Vec::new(),
                             asset: None,

@@ -1543,6 +1543,7 @@ fn bump_app(change: impl FnOnce(&mut Observation)) -> App {
 fn bump_actor(view: &mut Observation, id: u64, z: i32, hostile: bool) {
     let kestrel = id == 2;
     view.visible_actors.push(ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: Some(

@@ -17,6 +17,7 @@ fn palette(assets: &[&str]) -> Palette {
 
 fn actor(asset: Option<&str>, name: &str) -> ActorView {
     ActorView {
+        gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         id: ActorTarget::from_digest([7; 32]),

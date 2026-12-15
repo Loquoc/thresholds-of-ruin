@@ -478,6 +478,7 @@ mod tests {
                 view.items.push(GroundItem {
                     surface: ItemSurface::Neutral,
                     corpse_seed: None,
+                    corpse_gender: None,
                     model: ItemModel::Ring,
                     corpse_model: CreatureModel::Placeholder,
                     id: ItemTarget::from_digest([(index * 5 + n) as u8; 32]),
@@ -819,6 +820,7 @@ mod tests {
             view.items.push(GroundItem {
                 surface: tor_client_3d_model::ItemSurface::Neutral,
                 corpse_seed: None,
+                corpse_gender: None,
                 model: ItemModel::Ring,
                 corpse_model: CreatureModel::Placeholder,
                 id: ItemTarget::from_digest([n; 32]),

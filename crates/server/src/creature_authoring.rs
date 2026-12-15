@@ -601,6 +601,8 @@ impl<'de> Deserialize<'de> for DetectionAppearance {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Species {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gender_choices: Option<s::creatures::GenderChoices>,
     #[serde(default)]
     pub detection_appearance: Option<DetectionAppearance>,
     pub behavior: BehaviorPolicy,
@@ -621,6 +623,8 @@ impl<'de> Deserialize<'de> for Species {
         #[serde(deny_unknown_fields)]
         struct Fields {
             #[serde(default)]
+            gender_choices: Option<s::creatures::GenderChoices>,
+            #[serde(default)]
             detection_appearance: Option<DetectionAppearance>,
             #[serde(default)]
             behavior: BehaviorPolicy,
@@ -637,6 +641,7 @@ impl<'de> Deserialize<'de> for Species {
         }
         let fields: Fields = named_map(d)?;
         Ok(Self {
+            gender_choices: fields.gender_choices,
             detection_appearance: fields.detection_appearance,
             behavior: fields.behavior,
             displacement: fields.displacement,
@@ -928,6 +933,7 @@ impl Catalog {
                 let id = SpeciesId::new(id)
                     .map_err(|_| invalid(format!("Invalid species ID {id:?}")))?;
                 let compiled = s::creatures::Species {
+                    gender_choices: author.gender_choices.clone(),
                     behavior: author.behavior.compile(),
                     displacement: author.displacement.map(DisplacementProfile::compile),
                     id: id.clone(),

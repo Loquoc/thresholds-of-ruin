@@ -115,6 +115,7 @@ mod tests {
         assert_eq!(select_hold(&view, &format!("#{first}")).unwrap(), first);
         let holder = ActorTarget::from_digest([4; 32]);
         view.visible_actors.push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             id: holder,

@@ -165,6 +165,7 @@ fn identifying_a_corpse_refreshes_its_cached_recipe_without_rebuilding_unchanged
         .push(tor_client_3d_model::GroundItem {
             surface: tor_client_3d_model::ItemSurface::Neutral,
             corpse_seed: None,
+            corpse_gender: None,
             model: ItemModel::Corpse,
             corpse_model: CreatureModel::Placeholder,
             id,
@@ -274,15 +275,6 @@ fn project(
     >,
 ) {
     align(&mut commands, &mut game, &view.0);
-    let died = view
-        .0
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            Happening::Died(id) => Some(*id),
-            _ => None,
-        })
-        .collect();
     build_actors(
         &mut commands,
         &mut game,
@@ -293,7 +285,6 @@ fn project(
         &view.0,
         &mut bodies,
         &mut actor_states,
-        &died,
     );
     game.pending.extend(view.0.events.iter().cloned());
     build_items(&mut commands, &mut game, &mut library, &mut meshes, &view.0);
@@ -302,8 +293,21 @@ fn project(
 
 #[test]
 fn only_the_same_cosmetic_identity_in_the_same_3d_cell_reuses_a_fallen_body() {
-    use tor_protocol::{AppearanceSeed, ItemTarget};
-    for (height, seed, expected) in [(3, 19, false), (0, 37, false), (0, 19, true)] {
+    use tor_protocol::{AppearanceGender, AppearanceSeed, ItemTarget};
+    let male = Some(AppearanceGender::Male);
+    for (height, seed, model, gender, expected) in [
+        (3, 19, CreatureModel::Placeholder, male, false),
+        (0, 37, CreatureModel::Placeholder, male, false),
+        (0, 19, CreatureModel::Equine, male, false),
+        (
+            0,
+            19,
+            CreatureModel::Placeholder,
+            Some(AppearanceGender::Female),
+            false,
+        ),
+        (0, 19, CreatureModel::Placeholder, male, true),
+    ] {
         let mut app = app(CreatureModel::Placeholder);
         update(&mut app);
         let entity = *app
@@ -317,7 +321,11 @@ fn only_the_same_cosmetic_identity_in_the_same_3d_cell_reuses_a_fallen_body() {
             id: ActorTarget::from_digest([4; 32]),
             entity,
             cell: IVec3::new(1, 0, 0),
-            appearance_seed: Some(AppearanceSeed::from_digest([19; 32])),
+            appearance: creatures::BodyAppearance::new(
+                CreatureModel::Placeholder,
+                Some(AppearanceSeed::from_digest([19; 32])),
+                male,
+            ),
             age: 0.0,
             holds: false,
             claimed: false,
@@ -329,8 +337,9 @@ fn only_the_same_cosmetic_identity_in_the_same_3d_cell_reuses_a_fallen_body() {
             .push(tor_client_3d_model::GroundItem {
                 surface: tor_client_3d_model::ItemSurface::Neutral,
                 model: ItemModel::Corpse,
-                corpse_model: CreatureModel::Placeholder,
+                corpse_model: model,
                 corpse_seed: Some(AppearanceSeed::from_digest([seed; 32])),
+                corpse_gender: gender,
                 id: ItemTarget::from_digest([8; 32]),
                 name: "first name corpse".into(),
                 class: ItemClass::Corpse,
@@ -347,7 +356,7 @@ fn only_the_same_cosmetic_identity_in_the_same_3d_cell_reuses_a_fallen_body() {
         assert_eq!(
             app.world().resource::<Game>().dying[0].holds,
             expected,
-            "height={height}, seed={seed}"
+            "height={height}, seed={seed}, model={model:?}, gender={gender:?}"
         );
     }
 }
@@ -355,6 +364,7 @@ fn only_the_same_cosmetic_identity_in_the_same_3d_cell_reuses_a_fallen_body() {
 fn app(model: CreatureModel) -> App {
     let actor = Actor {
         appearance_seed: None,
+        gender: None,
         id: ActorTarget::from_digest([4; 32]),
         model,
         wearing: Default::default(),
@@ -1288,6 +1298,7 @@ fn centaur_fall_does_not_replace_removed_equipment_with_a_decorative_spear() {
                 fixture.0.items.push(tor_client_3d_model::GroundItem {
                     surface: ItemSurface::Neutral,
                     corpse_seed: None,
+                    corpse_gender: None,
                     corpse_model: CreatureModel::Placeholder,
                     model,
                     id: drop_id,
@@ -1334,6 +1345,7 @@ fn cosmetic_item_models_never_reuse_real_corpse_rigs_or_acquire_cell_picks() {
             .push(tor_client_3d_model::GroundItem {
                 surface: tor_client_3d_model::ItemSurface::Neutral,
                 corpse_seed: None,
+                corpse_gender: None,
                 corpse_model: CreatureModel::Placeholder,
                 model,
                 id,
@@ -1430,6 +1442,7 @@ fn ordinary_corpse_rig_and_real_pick_return_after_a_cosmetic_item_is_cured() {
     let corpse = tor_client_3d_model::GroundItem {
         surface: tor_client_3d_model::ItemSurface::Neutral,
         corpse_seed: Some(seed),
+        corpse_gender: None,
         corpse_model: CreatureModel::Equine,
         model: ItemModel::Corpse,
         id,
@@ -1469,8 +1482,8 @@ fn ordinary_corpse_rig_and_real_pick_return_after_a_cosmetic_item_is_cured() {
                 "ordinary corpse uses a rig, not a generic prop"
             );
             let body = &game.corpses[&id];
-            assert_eq!(body.model, CreatureModel::Equine);
-            assert_eq!(body.appearance_seed, Some(seed));
+            assert_eq!(body.appearance.model, CreatureModel::Equine);
+            assert_eq!(body.appearance.seed, Some(seed));
             let rig = app.world().get::<creatures::Rig>(body.entity).unwrap();
             assert_eq!(rig.plan, creatures::Plan::Quadruped);
             // Equine's head is articulated at Snout, unlike the Head joint in
@@ -1694,7 +1707,7 @@ fn mixed_disclosed_gear_refits_the_boots_when_only_plate_is_removed() {
             body.appearance_key,
             Look::of(
                 CreatureModel::Human,
-                creatures::individual(body.appearance_seed)
+                creatures::individual(body.appearance.seed)
             )
             .equipped(equipment)
             .key,
@@ -1886,6 +1899,7 @@ fn ground_stack_scene_transitions_preserve_disclosed_targets_and_remove_old_root
         .map(|i| tor_client_3d_model::GroundItem {
             surface: tor_client_3d_model::ItemSurface::Neutral,
             corpse_seed: None,
+            corpse_gender: None,
             corpse_model: CreatureModel::Placeholder,
             model: [ItemModel::Coins, ItemModel::Ring, ItemModel::Scroll][i as usize % 3],
             id: ItemTarget::from_digest([i; 32]),
@@ -2089,6 +2103,7 @@ fn identifying_or_recounting_a_ground_item_does_not_change_its_pose() {
             position: Position { x: 1, y: 0, z: 0 },
             reachable: true,
             corpse_seed: None,
+            corpse_gender: None,
             corpse_model: CreatureModel::Placeholder,
         });
     update(&mut app);
@@ -2313,7 +2328,7 @@ fn undropped_body_survives_its_first_half_second_of_fade() {
         id: ActorTarget::from_digest([4; 32]),
         entity,
         cell: IVec3::ZERO,
-        appearance_seed: None,
+        appearance: creatures::BodyAppearance::new(CreatureModel::Placeholder, None, None),
         age: 2.5,
         holds: false,
         claimed: false,
@@ -2340,7 +2355,7 @@ fn dramatic_death_is_not_removed_by_the_old_corpse_deadline() {
             id: ActorTarget::from_digest([4; 32]),
             entity,
             cell: IVec3::ZERO,
-            appearance_seed: None,
+            appearance: creatures::BodyAppearance::new(CreatureModel::Placeholder, None, None),
             age: 2.05,
             holds,
             claimed: false,
@@ -2389,7 +2404,7 @@ fn a_dramatic_death_finishes_before_cleanup_at_normal_and_low_frame_rates() {
             id,
             entity,
             cell: IVec3::ZERO,
-            appearance_seed: None,
+            appearance: creatures::BodyAppearance::new(CreatureModel::Placeholder, None, None),
             age: 0.0,
             holds: false,
             claimed: false,
@@ -2447,7 +2462,7 @@ fn a_late_corpse_item_claim_stops_the_fade_and_removal_does_not_restart_it() {
         id: ActorTarget::from_digest([4; 32]),
         entity,
         cell: IVec3::ZERO,
-        appearance_seed: None,
+        appearance: creatures::BodyAppearance::new(CreatureModel::Placeholder, None, None),
         age: 2.5,
         holds: false,
         claimed: false,

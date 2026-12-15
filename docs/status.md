@@ -22,9 +22,14 @@ running fresh integration and requiring both platform gates. See the
 for measured run time, not projected savings. Narrower domain-specific test
 selection remains future work.
 
-**Current formats:** protocol **94**, save format **102**, scenario format **38**,
+**Current formats:** protocol **95**, save format **103**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 102 adds
+Unsupported identities are rejected rather than migrated. Save format 103 preserves
+server-assigned birth and polymorph appearances; protocol 95 also carries the
+disclosed appearance for visible figures and identified remains. Update clients
+with the server. Finish existing format-102 games with the
+[previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/17f1f6763755a7b3756cb0f050e313e0f7705ff6/README.md#play-from-source).
+Save format 102 adds
 the scenario's region release period (`streaming.release_every`). Format 101 keyed
 rules randomness by owner and allocates actor, item, door and hold identities
 from the creating region (see
@@ -36,8 +41,7 @@ rolls than in format 99. Finish existing format-99 games with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/dfe2eaf1a3191e8297f72c4a3bca74154b3dd97d/README.md#play-from-source).
 Save format 99 retains
 unattempted follow-up strikes, perceptible resistance, and the item label known
-by the character when use began. Protocol 94 carries the resulting action facts;
-update clients with the server. Finish existing format-98 games with the
+by the character when use began. Finish existing format-98 games with the
 [previous build](https://github.com/Loquoc/thresholds-of-ruin/blob/3d32bd48b36c2285b36c2fa5ca92ff66ced40e3e/README.md#play-from-source).
 Save format 98 journals
 each AI turn as one record that admits and executes its decision, rather than a

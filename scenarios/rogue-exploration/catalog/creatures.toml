@@ -2,6 +2,7 @@
 namespace = "rogue"
 
 [creatures.species."rogue.human"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "human", asset = "creature.humanoid.human" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, flee_percent = 25 }
 kind = "humanoid"
@@ -10,6 +11,7 @@ displacement = { size = "medium", anchored = false }
 melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 4, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.emu"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "emu", asset = "creature.bird.emu" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "animal"
@@ -19,6 +21,7 @@ displacement = { size = "medium", anchored = false }
 melee = { skill = "light_weaponry", bonus = 0, wind_up = 100, recovery = 100, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.snake"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "snake", asset = "creature.serpent.snake" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "animal"
@@ -31,6 +34,7 @@ melee = { skill = "light_weaponry", bonus = 0, wind_up = 100, recovery = 100, st
 # Venomous is eligibility only. VN1 owns the separate checked poison rider;
 # the unmodified natural bite has no poison descriptor. Other snake values are provisional.
 [creatures.species."rogue.rattlesnake"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "rattlesnake", asset = "creature.serpent.rattlesnake" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "animal"
@@ -46,6 +50,7 @@ melee = { skill = "light_weaponry", bonus = 0, wind_up = 100, recovery = 100, st
 # Damage dice and purchase ordinals follow the accepted roster. Other numbers
 # are provisional inputs for paired arena tuning, not an AC or XP conversion.
 [creatures.species."rogue.hobgoblin"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "hobgoblin", asset = "creature.goblin.hobgoblin" }
 # Authored tool use includes reachable doors; Rogue still forbids NPC stairs.
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, flee_percent = 25 }
@@ -70,6 +75,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.zombie"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "zombie", asset = "creature.undead.zombie" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "undead"
@@ -92,6 +98,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.quagga"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "quagga", asset = "creature.equine.quagga" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "animal"
@@ -124,6 +131,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.centaur"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "centaur", asset = "creature.centaur" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, flee_percent = 25 }
 kind = "monstrous_humanoid"
@@ -164,6 +172,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.yeti"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "yeti", asset = "creature.ape.yeti" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = false, care = true, equipment = false, loot = true, flee_percent = 25 }
 kind = "giant"
@@ -198,6 +207,7 @@ riders = []
 # T: purchased RG1/NA1/NA2; flags only provide eligibility. Attributes, defense,
 # body and timing are provisional TOR inputs, not a calibrated AC/XP conversion.
 [creatures.species."rogue.troll"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "troll", asset = "creature.troll" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, flee_percent = 25 }
 kind = "giant"
@@ -238,6 +248,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.black_unicorn"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "black unicorn", asset = "creature.equine.unicorn.black" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "magical_beast"
@@ -283,6 +294,7 @@ riders = []
 # a fake damage effect; purchased CH1 supplies its separate signature ability.
 # Attributes, defense mapping and action timings remain provisional TOR tuning.
 [creatures.species."rogue.ice_monster"]
+gender_choices = ["neither"]
 detection_appearance = { name = "ice monster", asset = "creature.elemental.ice" }
 behavior = { disposition = "passive", idle = "wait", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "elemental"
@@ -295,6 +307,7 @@ melee = { skill = "light_weaponry", bonus = 0, wind_up = 100, recovery = 100, st
 # V: accepted 1d10 natural strike; DR1/RG1 are purchased on actual racial rows.
 # All other values are provisional TOR inputs, not a reference AC/XP conversion.
 [creatures.species."rogue.vampire"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "vampire", asset = "creature.undead.vampire" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, flee_percent = 25 }
 kind = "undead"
@@ -320,6 +333,7 @@ riders = []
 # W: five undead HD; DR2 is paid at HD1 with no prerequisite parent.
 # Body/attributes/defense/timing are provisional TOR inputs, not AC/XP conversion.
 [creatures.species."rogue.wraith"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "wraith", asset = "creature.undead.wraith" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "undead"
@@ -346,6 +360,7 @@ riders = []
 # the pinned roster; keen category, attributes, defense, body and timing are
 # provisional TOR tuning, not an original Rogue AC/XP or damage-type conversion.
 [creatures.species."rogue.jabberwock"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "jabberwock", asset = "creature.jabberwock" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "aberration"
@@ -380,6 +395,7 @@ riders = []
 # remain provisional TOR inputs, not a source AC or XP conversion.
 
 [creatures.species."rogue.bat"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "bat", asset = "creature.bat" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "animal"
@@ -390,6 +406,7 @@ modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "f
 melee = { skill = "light_weaponry", bonus = 0, wind_up = 100, recovery = 100, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.kestrel"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "kestrel", asset = "creature.bird.kestrel" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "animal"
@@ -400,6 +417,7 @@ modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "f
 melee = { skill = "light_weaponry", bonus = 0, wind_up = 100, recovery = 100, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 4, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.venus_flytrap"]
+gender_choices = ["neither"]
 detection_appearance = { name = "venus flytrap", asset = "creature.plant.venus.flytrap" }
 behavior = { disposition = "mean", idle = "wait", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "plant"
@@ -410,6 +428,7 @@ modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "s
 melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 100, recovery = 100, strikes = [{ cancellable = true, offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "hold_damage", category = "impact" }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.griffin"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "griffin", asset = "creature.griffin" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "magical_beast"
@@ -421,6 +440,7 @@ melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 100, recovery = 100, st
 
 # Shared trickster/gold policies; physical tuning remains provisional.
 [creatures.species."rogue.leprechaun"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "leprechaun", asset = "creature.fey.leprechaun" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = true, care = false, equipment = false, loot = false, gold = true, flee_percent = 25 }
 kind = "fey"
@@ -441,6 +461,7 @@ riders = []
 
 # Shared trickster/gold policies; physical tuning remains provisional.
 [creatures.species."rogue.nymph"]
+gender_choices = ["female"]
 detection_appearance = { name = "nymph", asset = "creature.fey.nymph" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = true, care = false, equipment = false, loot = false, gold = false, flee_percent = 25 }
 kind = "fey"
@@ -461,6 +482,7 @@ riders = []
 
 # Shared trickster/gold policies; physical tuning remains provisional.
 [creatures.species."rogue.orc"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "orc", asset = "creature.humanoid.orc" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, gold = true, flee_percent = 25 }
 kind = "humanoid"
@@ -484,6 +506,7 @@ riders = []
 # Incorporeal/shapechanger labels grant no immunity, wall passing or re-hiding.
 
 [creatures.species."rogue.medusa"]
+gender_choices = ["female"]
 detection_appearance = { name = "medusa", asset = "creature.medusa" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = true, care = true, equipment = true, loot = true, flee_percent = 25 }
 kind = "monstrous_humanoid"
@@ -522,6 +545,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.phantom"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "phantom", asset = "creature.undead.phantom" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "undead"
@@ -544,6 +568,7 @@ descriptors = []
 riders = []
 
 [creatures.species."rogue.xeroc"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "xeroc", asset = "creature.xeroc" }
 behavior = { disposition = "passive", idle = "wait", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "aberration"
@@ -568,6 +593,7 @@ riders = []
 # A: one admitted zero-damage contact; the purchased CO1 owns corrosion.
 # Body, attributes and timing are provisional TOR inputs.
 [creatures.species."rogue.aquator"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "aquator", asset = "creature.aquator" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "aberration"
@@ -593,6 +619,7 @@ riders = []
 # baseline plus owned HD4/8 choices reaches the approved starting value 3.
 # Remaining attributes, body and timing are provisional TOR tuning inputs.
 [creatures.species."rogue.dragon"]
+gender_choices = ["male", "female"]
 detection_appearance = { name = "dragon", asset = "creature.dragon" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000, doors = false, care = false, equipment = false, loot = false, flee_percent = 25 }
 kind = "dragon"

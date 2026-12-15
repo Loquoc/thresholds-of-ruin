@@ -183,3 +183,184 @@ fn wall_clock_quit_deadline_is_independent_of_animation_clamping() {
         .any(|event| event.is_success()));
     assert!(fixture.screenshots().is_empty());
 }
+
+#[test]
+fn only_a_matching_visible_installed_corpse_counts_as_render_evidence() {
+    use bevy::ecs::system::{RunSystemOnce, SystemState};
+    use tor_client_3d_model::{Focus, GroundItem, ItemSurface};
+
+    let mut world = World::new();
+    let mut materials = Assets::<StandardMaterial>::default();
+    world.insert_resource(PropLibrary::new(PropMaterials::new(&mut materials)));
+    world.init_resource::<Assets<Mesh>>();
+    let (ready, pending) = world
+        .run_system_once(
+            |mut commands: Commands,
+             mut library: ResMut<PropLibrary>,
+             mut meshes: ResMut<Assets<Mesh>>| {
+                let ready = creatures::corpse::spawn_corpse(
+                    &mut commands,
+                    &mut library,
+                    &mut meshes,
+                    CreatureModel::Equine,
+                    Vec3::X,
+                    0.0,
+                    7,
+                );
+                let pending = creatures::corpse::request_corpse(
+                    &mut commands,
+                    &mut library,
+                    &mut meshes,
+                    creatures::BodyAppearance::new(CreatureModel::Equine, None, None),
+                    Vec3::X,
+                    0.0,
+                );
+                (ready, pending)
+            },
+        )
+        .unwrap();
+    for entity in [ready, pending] {
+        world.entity_mut(entity).insert((
+            InheritedVisibility::VISIBLE,
+            GlobalTransform::from_translation(Vec3::X),
+        ));
+    }
+    assert!(world.get::<ActorBody>(ready).is_none());
+    assert!(
+        world.get::<creatures::Rig>(pending).is_some(),
+        "pending stand-in has a rig"
+    );
+    let id = tor_protocol::ItemTarget::from_digest([27; 32]);
+    let seed = Some(tor_protocol::AppearanceSeed::from_digest([19; 32]));
+    let appearance = creatures::BodyAppearance::new(CreatureModel::Equine, seed, None);
+    let mut game = Game::default();
+    game.corpses.insert(
+        id,
+        CachedCorpse {
+            entity: ready,
+            cell: IVec3::X,
+            appearance,
+        },
+    );
+    let mut view = crate::test_support::view(0);
+    view.items.push(GroundItem {
+        id,
+        model: ItemModel::Corpse,
+        surface: ItemSurface::Neutral,
+        corpse_model: CreatureModel::Equine,
+        corpse_seed: seed,
+        corpse_gender: None,
+        name: "equine corpse".into(),
+        class: tor_protocol::ItemClass::Corpse,
+        quantity: 1,
+        description: String::new(),
+        position: Position { x: 1, y: 0, z: 0 },
+        reachable: true,
+    });
+    let mut state = SystemState::<RetainedCorpseEvidence>::new(&mut world);
+    let center = |point: Vec3| (point.x == 1.0).then_some([0.5, 0.5]);
+    let rows = state.get(&world).unwrap().collect(&game, &view, center);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["target"], serde_json::json!(id));
+    assert_eq!(rows[0]["source"], "fresh_corpse");
+    assert_eq!(rows[0]["render_entity"], serde_json::json!(ready.to_bits()));
+    assert_eq!(rows[0]["presented_plan"], "Quadruped");
+    assert_eq!(rows[0]["presented_biped_body"], serde_json::Value::Null);
+    assert!(state
+        .get(&world)
+        .unwrap()
+        .collect(&game, &view, |_| Some([2., 0.5]))
+        .is_empty());
+
+    game.corpses.get_mut(&id).unwrap().entity = pending;
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    // Failure may leave the stand-in, but it must not qualify as installed.
+    world
+        .entity_mut(pending)
+        .remove::<creatures::loading::PendingModel>()
+        .insert(creatures::loading::LoadFailed);
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    game.corpses.get_mut(&id).unwrap().entity = ready;
+    view.items[0].position.x = 2;
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    view.items[0].position.x = 1;
+    view.items[0].corpse_gender = Some(tor_protocol::AppearanceGender::Female);
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    view.items[0].corpse_gender = None;
+    assert!(state
+        .get(&world)
+        .unwrap()
+        .collect(&game, &crate::test_support::view(0), center)
+        .is_empty());
+    let cached = game.corpses.remove(&id).unwrap();
+    let actor = ActorTarget::from_digest([31; 32]);
+    game.dying.push(DeadBody {
+        id: actor,
+        entity: ready,
+        cell: IVec3::X,
+        appearance,
+        age: 0.,
+        holds: true,
+        claimed: true,
+    });
+    // A matching, held body is not evidence without its actual item pick.
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    let wrong = tor_protocol::ItemTarget::from_digest([28; 32]);
+    world
+        .entity_mut(ready)
+        .insert(crate::picking::Pick(Focus::Item(wrong)));
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    world
+        .entity_mut(ready)
+        .insert(crate::picking::Pick(Focus::Item(id)));
+    let rows = state.get(&world).unwrap().collect(&game, &view, center);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["target"], serde_json::json!(id));
+    assert_eq!(rows[0]["source"], "fallen_actor");
+    assert_eq!(rows[0]["actor"], serde_json::json!(actor));
+    assert_eq!(rows[0]["render_entity"], serde_json::json!(ready.to_bits()));
+    assert_eq!(rows[0]["presented_plan"], "Quadruped");
+    game.dying[0].holds = false;
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    game.dying.clear();
+    game.corpses.insert(id, cached);
+    world.entity_mut(ready).insert(InheritedVisibility::HIDDEN);
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+    world
+        .entity_mut(ready)
+        .insert(InheritedVisibility::VISIBLE)
+        .remove::<creatures::Rig>();
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
+}
+
+#[test]
+fn capture_reports_proportions_from_the_installed_rig() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let mut materials = Assets::<StandardMaterial>::default();
+    world.insert_resource(PropLibrary::new(PropMaterials::new(&mut materials)));
+    world.init_resource::<Assets<Mesh>>();
+    let (masculine, feminine) = world
+        .run_system_once(
+            |mut commands: Commands,
+             mut library: ResMut<PropLibrary>,
+             mut meshes: ResMut<Assets<Mesh>>| {
+                let mut build = |woman| {
+                    let look =
+                        creatures::Look::preview_adjusted(CreatureModel::Human, 7, |variant| {
+                            variant.woman = woman;
+                            variant.beard = false;
+                        });
+                    let root = commands.spawn(Transform::default()).id();
+                    let rig =
+                        creatures::spawn(&mut commands, &mut library, &mut meshes, root, &look);
+                    (rig.plan, rig.biped_body_diagnostics())
+                };
+                (build(false), build(true))
+            },
+        )
+        .unwrap();
+    assert_eq!(masculine, (creatures::Plan::Biped, Some("masculine")));
+    assert_eq!(feminine, (creatures::Plan::Biped, Some("feminine")));
+}

@@ -28,6 +28,7 @@ pub enum SourceId {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Species {
+    pub gender_choices: Option<super::GenderChoices>,
     pub behavior: crate::behavior::BehaviorPolicy,
     pub displacement: Option<super::DisplacementProfile>,
     pub id: SpeciesId,

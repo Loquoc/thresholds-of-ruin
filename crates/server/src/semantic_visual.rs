@@ -36,6 +36,7 @@ pub(crate) fn same_picture_inputs(before: PictureInputs<'_>, after: PictureInput
         location,
         region,
         asset,
+        gender,
         worn,
         visible_cells,
         ground_items,
@@ -51,6 +52,7 @@ pub(crate) fn same_picture_inputs(before: PictureInputs<'_>, after: PictureInput
         && location == &after.location
         && region == &after.region
         && asset == &after.asset
+        && gender == &after.gender
         && worn == &after.worn
         && visible_cells == &after.visible_cells
         && ground_items == &after.ground_items

@@ -302,14 +302,6 @@ pub(super) fn receive(
         } else {
             crate::playback::walking_from(&view, &game, &bodies)
         };
-        let died: HashSet<ActorTarget> = view
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                Happening::Died(id) => Some(*id),
-                _ => None,
-            })
-            .collect();
         let actors_started = profile_started.map(|_| Instant::now());
         if let Some(generics) = generics.as_deref_mut() {
             generics.set_palette(&view.palette_creatures);
@@ -324,7 +316,6 @@ pub(super) fn receive(
             &view,
             &mut bodies,
             &mut actor_states,
-            &died,
         );
         crate::playback::start_walks(&game, view.picture_sequence, timed, &walking, &mut bodies);
         let actors_ms = actors_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
@@ -440,6 +431,7 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     game.cave = CaveWorld::default();
     game.door_leaves.clear();
     game.pending.clear();
+    game.revealed_deaths.clear();
     // Scheduled playback belongs to the old frame; it cannot be mapped into this one.
     game.playback.reset();
     for (_, effect) in game.public_effects.drain() {
@@ -1068,17 +1060,26 @@ fn build_actors(
         ),
         With<ActorBody>,
     >,
-    died: &HashSet<ActorTarget>,
 ) {
     let present: HashSet<ActorTarget> = view.actors.iter().map(|a| a.id).collect();
     let mut fallen = Vec::new();
     let mut parked = Vec::new();
     let view_serial = game.view_serial;
+    // The outcome and new picture may commit independently, even in different
+    // playback generations. Keep only death cues for currently installed actors.
+    for event in &view.events {
+        if let Happening::Died(id) = event {
+            if game.actors.contains_key(id) {
+                game.revealed_deaths.insert(*id);
+            }
+        }
+    }
+    let revealed_deaths = &mut game.revealed_deaths;
     game.actors.retain(|id, entity| {
         let keep = present.contains(id);
         if !keep {
             let hand = game.hands.remove(entity);
-            if died.contains(id) {
+            if revealed_deaths.remove(id) {
                 if let Ok(body) = bodies.get(*entity) {
                     commands.entity(body.label).despawn();
                     game.labels.remove(&body.label);
@@ -1096,7 +1097,7 @@ fn build_actors(
                         id: *id,
                         entity: *entity,
                         cell,
-                        appearance_seed: body.appearance_seed,
+                        appearance: body.appearance,
                         age: 0.0,
                         holds: false,
                         claimed: false,
@@ -1125,7 +1126,7 @@ fn build_actors(
                         *id,
                         crate::DormantActor {
                             entity: *entity,
-                            model: body.model,
+                            model: body.appearance.model,
                             hand,
                             last_seen: view_serial,
                         },
@@ -1200,6 +1201,8 @@ fn build_actors(
         };
         let mut at = goal;
         let mut walk = crate::playback::Walk::default();
+        let appearance =
+            creatures::BodyAppearance::new(actor.model, actor.appearance_seed, actor.gender);
         let existing = match game.actors.get(&actor.id).copied() {
             Some(entity) => Some((entity, None)),
             None => game
@@ -1211,8 +1214,7 @@ fn build_actors(
             let from_dormant = dormant_hand.is_some();
             if let Ok(mut body) = bodies.get_mut(entity) {
                 // Held weapons follow the hand; only worn pieces rebuild the body.
-                if body.model == actor.model
-                    && body.appearance_seed == actor.appearance_seed
+                if body.appearance == appearance
                     && creatures::Equipment::disclosed(&body.wearing)
                         == creatures::Equipment::disclosed(&actor.wearing)
                 {
@@ -1274,9 +1276,8 @@ fn build_actors(
             commands.entity(entity).try_despawn();
             game.hands.remove(&entity);
         }
-        let individual = creatures::individual(actor.appearance_seed);
-        let look = Look::of(actor.model, individual)
-            .equipped(creatures::Equipment::disclosed(&actor.wearing));
+        let (individual, look) = appearance.resolve();
+        let look = look.equipped(creatures::Equipment::disclosed(&actor.wearing));
         let name = if actor.is_self {
             String::new()
         } else {
@@ -1314,9 +1315,8 @@ fn build_actors(
             .spawn((
                 lit,
                 ActorBody {
-                    appearance_seed: actor.appearance_seed,
+                    appearance,
                     appearance_key: look.key.clone(),
-                    model: actor.model,
                     wearing: actor.wearing,
                     hostile: actor.hostile,
                     goal,
@@ -1595,7 +1595,8 @@ pub(super) fn react(
                     continue;
                 };
                 let armed = caster_body.wearing.weapons.iter().any(Option::is_some);
-                let action = Move::for_ability(&id, strike).for_body(caster_body.model, armed);
+                let action =
+                    Move::for_ability(&id, strike).for_body(caster_body.appearance.model, armed);
                 let from = (caster_body.goal, caster_body.height);
                 let to = target_entity
                     .filter(|_| !self_targeted)
@@ -1863,11 +1864,13 @@ fn build_items(
             kinds_by_cell.get(&at).map_or(0, |kinds| kinds.len() as u32),
         );
         if item.model == ItemModel::Corpse {
+            let appearance = creatures::BodyAppearance::new(
+                item.corpse_model,
+                item.corpse_seed,
+                item.corpse_gender,
+            );
             if let Some(body) = game.dying.iter_mut().find(|d| {
-                !d.holds
-                    && d.cell == at
-                    && item.corpse_seed.is_some()
-                    && d.appearance_seed == item.corpse_seed
+                !d.holds && d.cell == at && appearance.seed.is_some() && d.appearance == appearance
             }) {
                 body.holds = true;
                 lit.apply(commands, body.entity);
@@ -1877,11 +1880,11 @@ fn build_items(
                 continue;
             }
             seen_corpses.insert(item.id);
-            if let Some(body) = game.corpses.get(&item.id).filter(|body| {
-                body.cell == at
-                    && body.model == item.corpse_model
-                    && body.appearance_seed == item.corpse_seed
-            }) {
+            if let Some(body) = game
+                .corpses
+                .get(&item.id)
+                .filter(|body| body.matches(at, appearance))
+            {
                 lit.apply(commands, body.entity);
                 continue;
             }
@@ -1893,10 +1896,9 @@ fn build_items(
                 commands,
                 library,
                 meshes,
-                item.corpse_model,
+                appearance,
                 grounded,
                 lying_yaw(game, grounded),
-                creatures::individual(item.corpse_seed),
             );
             commands.entity(entity).insert((
                 lit,
@@ -1916,8 +1918,7 @@ fn build_items(
                 CachedCorpse {
                     entity,
                     cell: at,
-                    model: item.corpse_model,
-                    appearance_seed: item.corpse_seed,
+                    appearance,
                 },
             );
             continue;
@@ -2285,6 +2286,7 @@ mod residency_tests {
     fn actor(id: u8, model: CreatureModel, pos: Position, is_self: bool) -> Actor {
         Actor {
             appearance_seed: None,
+            gender: None,
             model,
             wearing: Wearing::default(),
             attire: Default::default(),
@@ -2381,11 +2383,50 @@ mod residency_tests {
             view,
             &mut bodies,
             &mut actor_states,
-            &HashSet::new(),
         );
         game.view = Some(view.clone());
         game.view_serial += 1;
         state.apply(world);
+    }
+
+    #[test]
+    fn death_outcome_before_a_new_picture_reuses_the_departing_actor_rig() {
+        let mut world = test_world();
+        let mob_id = ActorTarget::from_digest([2; 32]);
+        let unknown = ActorTarget::from_digest([3; 32]);
+        let mut picture = crate::test_support::view(1);
+        picture.visible = vec![cell("mat-0", 0)];
+        picture.actors = vec![
+            actor(1, CreatureModel::Human, Position { x: 0, y: 0, z: 0 }, true),
+            actor(2, CreatureModel::Orc, Position { x: 2, y: 0, z: 0 }, false),
+        ];
+        apply_view(&mut world, &picture);
+        let original = world.resource::<Game>().actors[&mob_id];
+        world
+            .entity_mut(original)
+            .remove::<creatures::loading::PendingModel>();
+
+        // A semantic outcome discloses death while retaining the old picture.
+        picture.events = vec![Happening::Died(mob_id), Happening::Died(unknown)];
+        apply_view(&mut world, &picture);
+        assert_eq!(world.resource::<Game>().actors[&mob_id], original);
+        assert_eq!(
+            world.resource::<Game>().revealed_deaths,
+            HashSet::from([mob_id])
+        );
+
+        // The later picture removes the actor, but does not repeat the cue.
+        picture.events.clear();
+        picture.activity.generation += 1;
+        picture.actors.retain(|actor| actor.id != mob_id);
+        apply_view(&mut world, &picture);
+        let game = world.resource::<Game>();
+        assert!(!game.actors.contains_key(&mob_id));
+        assert!(!game.dormant_actors.contains_key(&mob_id));
+        assert!(game.revealed_deaths.is_empty());
+        assert_eq!(game.dying.len(), 1);
+        assert_eq!(game.dying[0].id, mob_id);
+        assert_eq!(game.dying[0].entity, original);
     }
 
     #[test]
@@ -2410,6 +2451,10 @@ mod residency_tests {
             .entity_mut(mob_entity)
             .remove::<creatures::loading::PendingModel>();
 
+        // A pending cue from the old presentation must not turn a
+        // disappearance in the other plane into a death there.
+        world.resource_mut::<Game>().revealed_deaths.insert(mob_id);
+
         // Plane shift to Ethereal (discontinuous cell keys, same session/branch):
         // player is present on Ethereal; Orc stays on Material.
         let mut ethereal = crate::test_support::view(2);
@@ -2423,6 +2468,7 @@ mod residency_tests {
         apply_view(&mut world, &ethereal);
 
         let game = world.resource::<Game>();
+        assert!(game.revealed_deaths.is_empty());
         assert_eq!(
             game.actors.get(&player_id).copied(),
             Some(player_entity),
@@ -2489,9 +2535,8 @@ mod residency_tests {
             let ring = world.spawn_empty().id();
             let entity = world
                 .spawn(ActorBody {
-                    appearance_seed: None,
+                    appearance: crate::creatures::BodyAppearance::new(model, None, None),
                     appearance_key: String::new(),
-                    model,
                     wearing: Wearing::default(),
                     hostile: true,
                     goal: Vec3::ZERO,

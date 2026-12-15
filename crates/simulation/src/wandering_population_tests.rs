@@ -838,3 +838,60 @@ fn full_game_floor_clock_freezes_through_checkpoint_and_resumes_same_fraction() 
     assert!(resumed.world.region(RegionId(2)).is_none());
     assert!(resumed.activation_state_valid());
 }
+
+#[test]
+fn mixed_species_birth_uses_the_full_region_identity_after_restore() {
+    use crate::creatures::Gender;
+    let mut species = crate::test_creatures::species();
+    species.gender_choices =
+        Some(serde_json::from_value(serde_json::json!(["male", "female"])).unwrap());
+    let mut game = configured_with_content(
+        true,
+        crate::test_creatures::content_with(species.clone(), vec![]),
+    );
+    let build = crate::test_creatures::build(species);
+    let definition = PreparedActor {
+        build: Some(crate::creatures::record::BuildRecord::capture(&build)),
+        nutrition: crate::nutrition::NutritionRequirement::Exempt,
+        identity: Some(crate::CreatureIdentity {
+            corpse_identity: "item.corpse.test.wanderer".parse().unwrap(),
+            name: "wanderer".into(),
+            faction: "neutral".into(),
+        }),
+        anatomy: None,
+        body: None,
+        ai: None,
+        known_identities: vec![],
+        velocity: None,
+        asset: None,
+    };
+    let mut births = Vec::new();
+    for (region, expected_id, gender) in [
+        (1, 4_294_968_321, Gender::Male),
+        (3, 12_884_902_913, Gender::Female),
+    ] {
+        let location = Location {
+            region: RegionId(region),
+            ..at(4, 1)
+        };
+        let actor = game
+            .spawn_standalone_creature(
+                &definition,
+                location,
+                NonZeroU64::new(100).unwrap(),
+                |s, _| s,
+            )
+            .unwrap();
+        assert_eq!(actor, ActorId(expected_id));
+        assert_eq!(game.actors[&actor].birth_gender, Some(gender));
+        births.push((actor, gender));
+    }
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snapshot = game.checkpoint(&mut shared);
+    let mut context = crate::checkpoint::RestoreContext::new(&shared, game.content.clone());
+    context.bind_spatial_roots(&[&snapshot]).unwrap();
+    let restored = context.restore(snapshot).unwrap();
+    for (actor, gender) in births {
+        assert_eq!(restored.actors[&actor].birth_gender, Some(gender));
+    }
+}

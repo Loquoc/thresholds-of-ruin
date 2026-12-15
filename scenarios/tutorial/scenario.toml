@@ -12,6 +12,7 @@ characters = [{ id = 1, anchor = "1/start", turn_ticks = 100, creature = { corps
 
 # The player's body: one plain humanoid hit die, no hunger.
 [creatures.species.student]
+gender_choices = ["male", "female"]
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 1000 }
 kind = "humanoid"
 attributes = { strength = 0, speed = 0, intellect = 0, willpower = 0, awareness = 0, presence = 0 }

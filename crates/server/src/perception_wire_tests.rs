@@ -52,6 +52,7 @@ fn contact(observation: &mut s::Observation, disclosure: ActorDisclosure) {
             String::new()
         },
         asset: (disclosure == ActorDisclosure::Creature).then(|| "private_species_asset".into()),
+        gender: None,
         worn: Vec::new(),
     });
 }
@@ -1590,4 +1591,81 @@ fn undisclosed_equipment_leaves_no_worn_field_on_the_wire() {
     let wire = projected(view, scene, &scope);
     assert!(wire["visible_actors"][0].get("worn").is_none(), "{wire}");
     assert!(wire["self_appearance"].get("worn").is_none(), "{wire}");
+}
+
+#[test]
+fn body_gender_is_sent_only_for_a_genuine_appearance() {
+    use s::creatures::Gender;
+    let (mut view, scene, scope) = fixture();
+    view.gender = Some(Gender::Neither);
+    contact(&mut view, ActorDisclosure::Creature);
+    view.visible_actors[0].gender = Some(Gender::Female);
+    let true_wire = projected(view.clone(), scene.clone(), &scope);
+    assert_eq!(true_wire["visible_actors"][0]["gender"], "female");
+    assert_eq!(true_wire["self_appearance"]["gender"], "neither");
+
+    // The adapter is the last disclosure boundary, even if a source row
+    // accidentally retained a true-body value alongside an apparent figure.
+    view.visible_actors[0].presentation = Some(s::appearance_catalog::CreaturePresentation {
+        name: "illusory creature".into(),
+        asset: Some("illusory_asset".into()),
+        seed: 7,
+    });
+    let masked = projected(view.clone(), scene.clone(), &scope);
+    assert!(masked["visible_actors"][0].get("gender").is_none());
+    assert_eq!(masked["visible_actors"][0]["asset"], "illusory_asset");
+
+    contact(&mut view, ActorDisclosure::AnonymousContact);
+    view.visible_actors[0].gender = Some(Gender::Male);
+    let anonymous = projected(view, scene, &scope);
+    assert!(anonymous["visible_actors"][0].get("gender").is_none());
+    assert!(anonymous["visible_actors"][0]
+        .get("appearance_seed")
+        .is_none());
+}
+
+#[test]
+fn identified_remains_use_their_frozen_gender_and_unidentified_remains_omit_it() {
+    use s::creatures::Gender;
+    let (mut view, scene, scope) = fixture();
+    view.ground_items.push(s::GroundItemView {
+        identity: "item.corpse.fixture.subject".parse().unwrap(),
+        knowledge: Default::default(),
+        presentation: None,
+        corpse: Some(s::CorpseAppearance {
+            actor: SUBJECT,
+            asset: Some("frozen_body".into()),
+            gender: Some(Gender::Male),
+        }),
+        class: s::ItemClass::Corpse,
+        description: String::new(),
+        id: s::ItemId(55),
+        name: "body".into(),
+        quantity: 1,
+        appearance: "body".into(),
+        identified: true,
+        known_supply: None,
+        known_currency: None,
+        supply_reachable: false,
+        location: view.location,
+        asset: None,
+    });
+    contact(&mut view, ActorDisclosure::Creature);
+    view.visible_actors[0].gender = Some(Gender::Female);
+    let encoded = projected(view.clone(), scene.clone(), &scope);
+    assert_eq!(encoded["visible_actors"][0]["gender"], "female");
+    assert_eq!(
+        encoded["ground_items"][0]["item"]["corpse"]["gender"],
+        "male"
+    );
+    assert_eq!(
+        encoded["ground_items"][0]["item"]["corpse"]["seed"],
+        encoded["visible_actors"][0]["appearance_seed"]
+    );
+
+    let corpse = &mut view.ground_items[0];
+    corpse.identified = false;
+    corpse.identity = "item.corpse.unknown".parse().unwrap();
+    let encoded = projected(view, scene, &scope);
+    assert!(encoded["ground_items"][0]["item"].get("corpse").is_none());
 }

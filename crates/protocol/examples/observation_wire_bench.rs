@@ -69,6 +69,7 @@ fn views(count: usize, case: &str) -> (StateView, StateView) {
             },
         });
         o.visible_actors.push(ActorView {
+            gender: None,
             appearance_seed: None,
             worn: Vec::new(),
             name: format!("actor {index}"),

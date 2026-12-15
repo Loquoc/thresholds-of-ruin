@@ -575,12 +575,7 @@ impl crate::Actor {
     /// artwork comes only from its current authored species, never a guessed ID.
     pub(crate) fn current_body_asset(&self) -> Option<String> {
         if let Some(creature) = self.combat.as_ref().map(|combat| combat.creature()) {
-            if creature
-                .build()
-                .base_body_package()
-                .zip(creature.build().active_body_package())
-                .is_some_and(|(base, active)| base.id != active.id)
-            {
+            if creature.build().has_replacement_body() {
                 return creature
                     .build()
                     .content()
@@ -591,6 +586,19 @@ impl crate::Actor {
         }
         self.asset.clone()
     }
+    /// The visible body can differ from the creature's immutable birth gender.
+    pub(crate) fn current_body_gender(&self) -> Option<crate::creatures::Gender> {
+        if self
+            .combat
+            .as_ref()
+            .is_some_and(|combat| combat.creature().build().has_replacement_body())
+        {
+            self.form_gender
+        } else {
+            self.birth_gender
+        }
+    }
+
     /// Effective Awareness governs nonvisual disclosure, not genuine sight.
     /// The source table is in feet; the user's explicit adaptation caps every
     /// tier, including 9+, at the unchanged ordinary sight limit.
@@ -650,6 +658,8 @@ pub struct SupplyView {
 pub struct CorpseAppearance {
     pub actor: ActorId,
     pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gender: Option<crate::creatures::Gender>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -705,6 +715,8 @@ pub struct ActorView {
     pub id: ActorId,
     pub location: Location,
     pub asset: Option<String>,
+    /// The current body's gender, only when its true form is disclosed.
+    pub gender: Option<crate::creatures::Gender>,
     /// Visibly worn and held items; empty unless its true form is disclosed.
     pub worn: Vec<WornView>,
 }
@@ -849,6 +861,8 @@ pub struct Observation {
     pub region: Region,
     /// The observer's own asset, for views of itself from another angle.
     pub asset: Option<String>,
+    /// The observer's current body gender, for views of itself.
+    pub gender: Option<crate::creatures::Gender>,
     /// What the observer visibly wears and holds, as onlookers see it.
     pub worn: Vec<WornView>,
     /// Immutable raw cells may share storage; edits detach this view's copy.
@@ -1562,6 +1576,7 @@ impl Game {
             tick: self.tick,
             location: actor.location,
             asset: actor.current_body_asset(),
+            gender: actor.current_body_gender(),
             worn: self.worn_view(actor),
             region: self
                 .world
@@ -1594,7 +1609,9 @@ impl Game {
                 cells,
                 &perceived,
                 |other_id, disclosure, other| {
-                    let worn = if disclosure == crate::perception::ActorDisclosure::Creature {
+                    let true_form = disclosure == crate::perception::ActorDisclosure::Creature;
+                    let gender = true_form.then(|| other.current_body_gender()).flatten();
+                    let worn = if true_form {
                         self.worn_view(other)
                     } else {
                         Vec::new()
@@ -1602,16 +1619,15 @@ impl Game {
                     move |location| ActorView {
                         presentation: None,
                         disclosure,
-                        name: if disclosure == crate::perception::ActorDisclosure::Creature {
+                        name: if true_form {
                             projected_actor_name(actor, other).to_owned()
                         } else {
                             String::new()
                         },
                         id: other_id,
                         location,
-                        asset: (disclosure == crate::perception::ActorDisclosure::Creature)
-                            .then(|| other.current_body_asset())
-                            .flatten(),
+                        asset: true_form.then(|| other.current_body_asset()).flatten(),
+                        gender,
                         worn: worn.clone(),
                     }
                 },
@@ -1658,6 +1674,7 @@ impl Game {
                     id: other_id,
                     location,
                     asset: other.current_body_asset(),
+                    gender: other.current_body_gender(),
                     worn: self.worn_view(other),
                 });
             }

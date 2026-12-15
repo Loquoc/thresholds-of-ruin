@@ -171,6 +171,7 @@ fn update(sequence: u64, names: &[&str], carrier: Carrier) -> ServerMessage {
     if !matches!(carrier, Carrier::Cells) {
         state.observation.visible_cells.clear();
         let body = CreatureAppearance {
+            gender: None,
             seed: AppearanceSeed::from_digest([9; 32]),
             worn: Vec::new(),
             asset: Some(names[0].into()),
