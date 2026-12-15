@@ -8,6 +8,31 @@ use super::animation::publication::within_tolerance;
 use super::*;
 use bevy::mesh::VertexAttributeValues;
 
+// Only the central strip follows both thighs. Bound each leg's influence
+// in scaled hip coordinates once, before the first pose is sampled.
+#[derive(Clone, Copy)]
+struct LegBounds {
+    min: Vec3,
+    max: Vec3,
+}
+
+impl LegBounds {
+    fn displacement(self, root: Vec3, old: Affine3A, new: Affine3A) -> f32 {
+        let delta = new.matrix3 - old.matrix3;
+        let center = (self.min + self.max) * 0.5 - root;
+        let extent = (self.max - self.min) * 0.5;
+        // Enclose the transformed box component by component. Translation
+        // and rotation may cancel at its center, even for a large panel.
+        let shift = delta * center + Vec3::from(new.translation - old.translation);
+        (shift.abs() + delta.abs() * extent).length()
+    }
+}
+
+struct BeltBounds {
+    radius: f32,
+    max_weight: f32,
+}
+
 pub(super) struct Panel {
     entity: Entity,
     mesh: Handle<Mesh>,
@@ -19,7 +44,8 @@ pub(super) struct Panel {
     last: Option<[Affine3A; 4]>,
     relief_last: Option<ReliefLegs>,
     pub leg_relief: Option<LegRelief>,
-    belt_radius: Option<f32>,
+    belt: Option<BeltBounds>,
+    thighs: [Option<LegBounds>; 2],
     front_swing: Option<Vec<f32>>,
 }
 impl Panel {
@@ -35,6 +61,24 @@ impl Panel {
         else {
             panic!("garment normals");
         };
+        let mut thighs: [Option<LegBounds>; 2] = [None; 2];
+        for &point in points {
+            let rest = Vec3::from_array(point) * scale;
+            if rest.y >= 0.0 {
+                continue;
+            }
+            let side = thigh_blend(rest.x);
+            for (bounds, weight) in thighs.iter_mut().zip([side, 1.0 - side]) {
+                if weight > 0.0 {
+                    let b = bounds.get_or_insert(LegBounds {
+                        min: rest,
+                        max: rest,
+                    });
+                    b.min = b.min.min(rest);
+                    b.max = b.max.max(rest);
+                }
+            }
+        }
         Self {
             entity,
             mesh,
@@ -46,20 +90,26 @@ impl Panel {
             last: None,
             relief_last: None,
             leg_relief: None,
-            belt_radius: None,
+            belt: None,
+            thighs,
             front_swing: None,
         }
     }
     pub fn with_belt_anchor(mut self, follow_belt: bool) -> Self {
-        // Only vertices with positive attachment can move with the torso.
-        // Use the full displacement even for a partially attached vertex.
-        self.belt_radius = follow_belt.then(|| {
-            self.rest
-                .iter()
-                .filter(|p| belt_attachment(p.y) > 0.0)
-                .map(|p| (*p * self.scale).length_squared())
-                .fold(0.0, f32::max)
-                .sqrt()
+        self.belt = follow_belt.then(|| {
+            let mut radius_sq = 0.0_f32;
+            let mut max_weight = 0.0_f32;
+            for &p in &self.rest {
+                let weight = belt_attachment(p.y);
+                if weight > 0.0 {
+                    radius_sq = radius_sq.max((p * self.scale).length_squared());
+                    max_weight = max_weight.max(weight);
+                }
+            }
+            BeltBounds {
+                radius: radius_sq.sqrt(),
+                max_weight,
+            }
         });
         self
     }
@@ -114,17 +164,19 @@ impl Panel {
         }
         // The knee correction depends only on the legs. A stationary
         // raised knee therefore contributes no motion to the panel.
-        let mut change = if legs_changed {
-            displacement(left, legs[0], self.rest_radius + roots[0].length()).max(displacement(
-                right,
-                legs[1],
-                self.rest_radius + roots[1].length(),
-            ))
-        } else {
-            0.0
-        };
-        if let Some(radius) = self.belt_radius {
-            change = change.max(displacement(anchor, torso, radius));
+        let mut change = 0.0_f32;
+        if legs_changed {
+            for (i, old) in [left, right].into_iter().enumerate() {
+                if let Some(bounds) = self.thighs[i] {
+                    change = change.max(bounds.displacement(roots[i], old, legs[i]));
+                }
+            }
+        }
+        if let Some(belt) = &self.belt {
+            // Every vertex blends the thigh and belt displacements. The
+            // worst blend lies at either zero or the largest attachment.
+            let sway = displacement(anchor, torso, belt.radius);
+            change += (sway - change).max(0.0) * belt.max_weight;
         }
         // Account for the moving drape node as well. Transform the error
         // back to scaled mesh space, with some room for floating point drift.
@@ -157,13 +209,17 @@ fn belt_attachment(y: f32) -> f32 {
     animation::ease((y + 0.025) / 0.072)
 }
 
+fn thigh_blend(x: f32) -> f32 {
+    animation::ease((x + 0.04) / 0.08)
+}
+
 fn follow(point: Vec3, roots: [Vec3; 2], legs: [Affine3A; 2]) -> Vec3 {
     let weight = animation::ease(-point.y / 0.08);
     if weight == 0.0 {
         return point;
     }
     // Only vertices in the narrow strip between the thighs need both legs.
-    let side = animation::ease((point.x + 0.04) / 0.08);
+    let side = thigh_blend(point.x);
     let posed = |i: usize| legs[i].transform_point3(point - roots[i]);
     let thigh = if side == 0.0 {
         posed(1)
@@ -318,7 +374,7 @@ pub(super) fn place(
         let Some(transform) = frame(panel.entity) else {
             continue;
         };
-        let anchor = if panel.belt_radius.is_some() {
+        let anchor = if panel.belt.is_some() {
             torso_delta
         } else {
             Affine3A::IDENTITY
@@ -360,12 +416,12 @@ pub(super) fn place(
                     follow(rest, roots, legs)
                 };
                 if let Some(weights) = swing_weights {
-                    let side = animation::ease((rest.x + 0.04) / 0.08);
+                    let side = thigh_blend(rest.x);
                     let swing = right_swing + (left_swing - right_swing) * side;
                     worn.z += weights[i] * swing;
                     // Keep room between successive rows when both knees rise.
                     // Otherwise the free hem can fold over the pinned yoke.
-                    if panel.belt_radius.is_some() && rest.y < -0.04 {
+                    if panel.belt.is_some() && rest.y < -0.04 {
                         let excess = (worn.y - (rest.y + (-0.04 - rest.y) * 0.48)).max(0.0);
                         worn.y -= excess;
                         // Slide down the raised thigh rather than cutting
@@ -373,7 +429,7 @@ pub(super) fn place(
                         worn.z += excess * swing;
                     }
                 }
-                if panel.belt_radius.is_some() {
+                if panel.belt.is_some() {
                     let attach = belt_attachment(p.y);
                     worn = worn.lerp(anchor.transform_point3(rest), attach);
                 }
@@ -466,6 +522,49 @@ mod tests {
         };
         assert!(fits(0.009), "torso rotation cannot move the free hem");
         assert!(!fits(0.02), "the attached seam exceeds the tolerance");
+    }
+
+    #[test]
+    fn thigh_bounds_include_the_blended_strip_but_exclude_the_opposite_hem() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                vec![[-0.1, -0.9, 0.], [0.1, -0.1, 0.], [-0.01, -0.3, 0.]],
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 3]);
+        let mut panel = Panel::new(Entity::PLACEHOLDER, meshes.add(mesh), Vec3::ONE, &meshes);
+        let still = Affine3A::IDENTITY;
+        panel.last = Some([still; 4]);
+        panel.published_radius = panel.rest_radius;
+        let turn = Affine3A::from_quat(Quat::from_rotation_x(0.004));
+        let fits = |legs, limit| panel.can_reuse([Vec3::ZERO; 2], legs, still, still, limit);
+        assert!(fits([turn, still], 0.0015));
+        assert!(!fits([turn, still], 0.0008));
+        assert!(!fits([still, turn], 0.0015));
+    }
+
+    #[test]
+    fn partially_attached_seam_can_reuse_small_belt_translations() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                vec![[-0.1, 0., 0.], [0.1, 0., 0.], [0., -0.5, 0.]],
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 3]);
+        let mut panel = Panel::new(Entity::PLACEHOLDER, meshes.add(mesh), Vec3::ONE, &meshes)
+            .with_belt_anchor(true);
+        let still = Affine3A::IDENTITY;
+        panel.last = Some([still; 4]);
+        panel.published_radius = panel.rest_radius;
+        for shift in [0.004, 0.008] {
+            let torso = Affine3A::from_translation(Vec3::X * shift);
+            assert_eq!(
+                panel.can_reuse([Vec3::ZERO; 2], [still; 2], torso, still, 0.0015),
+                belt_attachment(0.) * shift < 0.0015
+            );
+        }
     }
 
     #[test]
