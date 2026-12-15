@@ -2846,6 +2846,32 @@ class Native3DProcesses(ProcessTestCase):
             self.assertGreater(fingers, minimum, f"tucked fingers at tick {tick}")
 
     @model_generation.local
+    def test_quagga_lap_stays_visible_in_both_close_views(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        captures = self.directory / "quagga-lap"
+        captures.mkdir()
+        window = self.launch("tor-client-3d", [
+            "--antic", "2", "--family", "quagga", "--capture-warmup", "0.1",
+            "--review-step-hz", "50", "--capture", captures,
+        ], executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        for view in ("line", "close-a", "close-b"):
+            image = captures / f"00-{view}-quagga.png"
+            width, height, stride, rows = decode_png(image.read_bytes())
+            # The ochre coat stands out against the grey cave. A complete
+            # screenshot can still show only the starting position.
+            coat = 0
+            for y in range(24, 136):
+                row = rows[y * height // 160]
+                for x in range(32, 224):
+                    i = (x * width // 256) * stride
+                    if row[i] - row[i + 2] > 40:
+                        coat += 1
+            self.assertGreater(coat, 100, view)
+
+    @model_generation.local
     def test_macarena_alternates_elbows_and_completes_the_turning_hop(self):
         from render_pixels import decode_png
 
