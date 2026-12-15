@@ -191,3 +191,41 @@ fn a_change_after_residency_settled_counts_even_once_committed() {
         "the move came after residency was last settled"
     );
 }
+
+#[test]
+fn an_observer_moving_within_its_region_may_need_a_newly_seen_region() {
+    let mut game = Game::region_corridor(42, 5, crate::test_creatures::content());
+    let actor = game
+        .spawn_actor(at(3, 4), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        actor,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    game.add_reference_point(crate::ReferencePoint {
+        target: crate::ReferenceTarget::Actor(actor),
+        active_radius: Some(0),
+        load_radius: Some(0),
+        observes: true,
+    })
+    .unwrap();
+    game.freeze_region_for_body_return_test(RegionId(5))
+        .unwrap();
+    assert!(game.residency_holds(&RegionTransition::default()));
+    game.mark_residency_settled();
+    assert!(!game.residency_may_grow());
+
+    // Stepping deeper into region 3 brings frozen region 5 into view. The
+    // point stays in its region and the actor's own pins stay resident, so
+    // only the observer's scene asks for it.
+    game.actors.get_mut(&actor).unwrap().location = at(3, 8);
+    let current = game.current_regions();
+    assert!(game.actor_pins_resident(actor, &current));
+    assert!(
+        !game.residency_holds(&RegionTransition::default()),
+        "the observer now sees frozen region 5"
+    );
+    assert!(game.residency_may_grow());
+}
