@@ -83,6 +83,10 @@ extended muzzle from two views before and immediately after a death cue.
 The fangs should stay out briefly rather than snapping back into the shell;
 the ordinary fall owns the pose once the lunge has released.
 
+The [held equipment audit](../held-equipment-audit.md) explains how to compare
+[interrupted actions](held-interrupt.json), [prop silhouettes](held-lineup.json)
+and [attachment motion across rigs](held-rigs.json).
+
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,
