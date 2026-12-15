@@ -337,6 +337,7 @@ pub(super) fn receive(
             &died,
         );
         crate::playback::start_walks(&game, view.picture_sequence, timed, &walking, &mut bodies);
+        crate::playback::pace_travel(&mut game, &view, &mut bodies);
         let actors_ms = actors_started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         let items_started = profile_started.map(|_| Instant::now());
         build_items(&mut commands, &mut game, &mut library, &mut meshes, &view);

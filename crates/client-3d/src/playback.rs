@@ -63,6 +63,9 @@ const KNOWN_SPANS: usize = 16;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Walk {
     legs: VecDeque<Path>,
+    /// Limit for extending an estimated mob step across player turns.
+    /// Only a new disclosure can advance this deadline.
+    bridge_until: Option<f64>,
     /// Spans recently walked, so a late report of a finished one is known.
     known: VecDeque<(u64, usize)>,
     finished: Option<FinishedLeg>,
@@ -157,6 +160,10 @@ impl Walk {
                 leg.end = leg.end.max(leg.start + length);
             }
         }
+        self.bridge_until = leg
+            .own_frame
+            .is_none()
+            .then_some(leg.end + CONTINUE_SECONDS);
         self.legs.push_back(leg);
     }
 
@@ -205,11 +212,52 @@ impl Walk {
     /// A later report of a span this body already walks: retime its end if it
     /// is still queued. Returns whether the span was already known.
     pub fn retime(&mut self, span: (u64, usize), end: f64) -> bool {
-        if let Some(queued) = self.legs.iter_mut().find(|queued| queued.span == span) {
-            queued.end = end.max(queued.start);
+        if let Some(tail) = self.legs.back().filter(|leg| leg.span == span) {
+            // The end report may arrive after its simulation tick. Preserve
+            // the last displayed position when changing a playing leg's pace.
+            if let Some(limit) = &mut self.bridge_until {
+                *limit = limit.max(end + CONTINUE_SECONDS);
+            }
+            if end != tail.end && self.shown_at.is_none_or(|now| end > now) {
+                self.stretch_last(end.max(tail.start));
+            }
+            return true;
+        }
+        if self.legs.iter().any(|leg| leg.span == span) {
+            // The following leg already fixes this one's handoff time.
             return true;
         }
         self.known.contains(&span)
+    }
+
+    /// Evidence of another step can extend a previous estimate. Never
+    /// infer a destination or restart a stationary actor from a pending view.
+    fn expect_step(&mut self, key: (u64, usize), gate: f64) {
+        let Some(limit) = &mut self.bridge_until else {
+            return;
+        };
+        if !self.known.contains(&key)
+            && self
+                .legs
+                .back()
+                .is_some_and(|leg| leg.span.0 == key.0 && gate - leg.end <= CONTINUE_SECONDS)
+        {
+            *limit = limit.max(gate);
+        }
+    }
+
+    /// During travel the next picture becomes available on the player
+    /// boundary. Keep an estimated mob leg moving to that sample, within
+    /// the same short gap that would join two already disclosed legs.
+    fn bridge_to(&mut self, generation: u64, gate: f64, skips: u64) {
+        let Some(leg) = self.legs.back() else { return };
+        if leg.skips == skips
+            && leg.span.0 == generation
+            && gate > leg.end
+            && self.bridge_until.is_some_and(|limit| gate <= limit)
+        {
+            self.stretch_last(gate);
+        }
     }
 
     /// The pose at `now`, dropping finished legs. A fast-forward finishes all.
@@ -231,6 +279,14 @@ impl Walk {
             && !self.walking_now
             && self.walked_at.is_some_and(|at| now - at < CONTINUE_SECONDS)
         {
+            if crate::props::profile_builds() {
+                eprintln!(
+                    "3d_walk_pause now={now:.4} previous={:?} finished={:?} next={:?}",
+                    self.walked_at,
+                    self.finished,
+                    self.legs.front()
+                );
+            }
             self.stops += 1;
         }
         if walking {
@@ -373,6 +429,8 @@ struct Governor {
     /// How late steps have lately been disclosed, in presentation seconds:
     /// the latest lateness, decaying over `LATENESS_MEMORY_SECONDS`.
     lateness: f64,
+    /// Deadline for the travel picture currently being shown.
+    travel_end: Option<f64>,
 }
 
 impl Governor {
@@ -388,7 +446,18 @@ impl Governor {
         self.wall = Some(wall);
         self.lateness *= (-elapsed / LATENESS_MEMORY_SECONDS).exp();
         let target = if open {
-            (1.0 - self.supply_rate(clock, now)).max(self.buffer_slowing(clock, now))
+            // Until the first two observations arrive there is no measured
+            // supply rate. Ease off when a travel step is about to finish
+            // without a buffered successor, even on a long frame.
+            let reserve = self.travel_end.filter(|end| *end > now).map_or(0.0, |end| {
+                let remaining = (end - now - elapsed).max(0.0);
+                (1.0 - remaining / tor_client_3d_model::playback::STANDARD_STEP_SECONDS)
+                    .clamp(0.0, 1.0)
+                    * (1.0 - MIN_RATE)
+            });
+            (1.0 - self.supply_rate(clock, now))
+                .max(self.buffer_slowing(clock, now))
+                .max(reserve)
         } else {
             0.0
         };
@@ -646,6 +715,7 @@ impl Playback {
 
     /// Make everything already scheduled due now.
     pub fn skip(&mut self) {
+        self.governor.travel_end = None;
         self.clock.skip(self.now);
         for (due, _) in &mut self.scheduled {
             *due = due.min(self.now);
@@ -776,6 +846,52 @@ pub(crate) fn release(
     game.pending.extend(due);
 }
 
+/// A mob's next action can be reported before the picture discloses
+/// its new cell. Keep the displayed leg moving to the player boundary
+/// even when this picture already inferred the mob's end tick.
+pub(crate) fn pace_travel(game: &mut Game, current: &View, bodies: &mut Query<&mut ActorBody>) {
+    if game.journey.is_none() {
+        return;
+    }
+    let Some(gate) = bodies
+        .iter()
+        .find(|body| body.own)
+        .and_then(|body| body.walk.legs.back())
+        .filter(|leg| leg.skips == game.playback.skips)
+        .map(|leg| leg.end)
+    else {
+        return;
+    };
+    game.playback.governor.travel_end = Some(gate);
+    // A disclosed continuation can follow a slower step than our estimate.
+    // Its destination remains private to the pending picture until commit.
+    if let Some(next) = game.presentation_queue.front().filter(|view| {
+        view.has_control
+            && view.activity.generation == game.playback.generation
+            && view.context == current.context
+            && view.branch == current.branch
+    }) {
+        for (index, span) in &next.activity.spans {
+            if !matches!(span.kind, SpanKind::Step { .. }) {
+                continue;
+            }
+            let Some(mut body) = game
+                .actors
+                .get(&span.actor)
+                .and_then(|entity| bodies.get_mut(*entity).ok())
+            else {
+                continue;
+            };
+            body.walk
+                .expect_step((next.activity.generation, *index), gate);
+        }
+    }
+    for mut body in bodies {
+        body.walk
+            .bridge_to(game.playback.generation, gate, game.playback.skips);
+    }
+}
+
 /// Before a view moves bodies: the goals they were walking from.
 pub(crate) fn walking_from(
     view: &View,
@@ -861,6 +977,9 @@ pub(crate) fn start_walks(
         };
         let Some(start) = own
             .and_then(|_| body.walk.origin(game.playback.now, picture))
+            // The picture may have moved a mob before its step was
+            // reported. Continue from the actual queued endpoint.
+            .or_else(|| body.walk.legs.back().map(|leg| leg.to))
             .or_else(|| from.get(&timed.span.actor).copied())
         else {
             continue;
@@ -870,6 +989,11 @@ pub(crate) fn start_walks(
             None => body.goal,
         };
         if start.distance_squared(to) < 1e-6 {
+            // Conversely, the step can arrive before its new cell. Keep
+            // moving toward the last known cell until the picture catches up.
+            if let Some(limit) = &mut body.walk.bridge_until {
+                *limit = limit.max(timed.end);
+            }
             continue;
         }
         body.walk.push(Path {
@@ -1246,6 +1370,71 @@ mod tests {
         assert_eq!(playback.now, next);
         playback.advance(1.3, false);
         assert!(playback.now > next);
+    }
+
+    #[test]
+    fn unbuffered_travel_eases_through_an_expensive_frame_without_stalling() {
+        let mut playback = Playback::default();
+        playback.advance(1.0, false);
+        playback.governor.travel_end = Some(1.445);
+        for wall in [1.016, 1.246, 1.458] {
+            let previous = playback.now;
+            playback.advance(wall, true);
+            assert!(playback.now > previous);
+        }
+        assert!(playback.now < 1.445, "the second picture can still join");
+        let slow = playback.pace();
+        playback.advance(1.6, false);
+        assert!(playback.pace() > slow && playback.pace() <= 1.0);
+    }
+
+    #[test]
+    fn a_new_disclosure_extends_a_slow_mob_but_repeated_reports_do_not() {
+        let mut walk = Walk::default();
+        walk.push(leg(0.0, 1.0, 1.325, 0));
+        walk.bridge_to(1, 1.65, 0);
+        for key in [(1, 0), (2, 1)] {
+            walk.expect_step(key, 1.975);
+            walk.bridge_to(1, 1.975, 0);
+            assert_eq!(walk.legs[0].end, 1.65);
+        }
+        walk.expect_step((1, 1), 1.975);
+        walk.bridge_to(1, 1.975, 0);
+        assert_eq!(walk.legs[0].end, 1.975);
+        walk.expect_step((1, 2), 2.6);
+        walk.bridge_to(1, 2.6, 0);
+        assert_eq!(walk.at(2.0, 0), Pose::Free);
+    }
+
+    #[test]
+    fn a_mob_bridges_to_the_player_without_rewinding_or_revealing_its_goal() {
+        let mut walk = Walk::default();
+        walk.push(leg(0.0, 1.0, 1.325, 0));
+        let shown = walk.at(1.15, 0);
+        walk.retime((1, 0), 1.325);
+        walk.bridge_to(2, 1.364, 0);
+        walk.bridge_to(1, 1.9, 0);
+        walk.bridge_to(1, 1.364, 1);
+        assert_eq!(walk.legs[0].end, 1.325);
+        walk.bridge_to(1, 1.364, 0);
+        walk.bridge_to(1, 1.85, 0);
+        assert_eq!(walk.legs[0].end, 1.364, "the limit never slides");
+        assert_eq!(walk.at(1.15, 0), shown);
+        let Pose::At(at) = walk.at(1.35, 0) else {
+            panic!("premature pause")
+        };
+        assert!(at.x < 1.0);
+        walk.retime((1, 0), 1.325);
+        walk.push(leg(1.0, 1.364, 1.689, 1));
+        assert_eq!(walk.at(1.364, 0), Pose::At(Vec3::X));
+        assert_eq!((walk.legs_walked, walk.stops), (2, 0));
+        let shown = walk.at(1.5, 0);
+        walk.retime((1, 1), 1.8);
+        assert_eq!(
+            walk.at(1.5, 0),
+            shown,
+            "a late duration cannot rewind motion"
+        );
     }
 
     #[test]
