@@ -105,11 +105,20 @@ selection, live model loading, network effects and prolonged-idle scheduling.
 | High | [Appearance](model/src/appearance.rs#L421) preserves two slots and both surfaces. [Live display](src/scene.rs#L2181) chooses the first equipped weapon or wand in inventory order for self and only slot zero for others. [Animation](src/scene.rs#L1608) counts either slot. | Resolve one visual loadout per actor. Preserve structured slot identity [before conversion to text](model/src/observation.rs#L428). Test reversed inventory, slot one alone, both slots, surface-only swaps and aliases with an empty primary. Verify current scenario reachability separately. |
 | High | [Biped hands](src/creatures/geometry/biped.rs#L2127) enlarge all child geometry by 1.22. Centaurs have a separate pivot. The sampled hand-to-torso scale ratios were 1.22 for Human, Ghost and Troll and 1.00 for Centaur. | Separate hand mesh styling from prop scale. Keep intentional actor scale. Check the same asset on several builds before changing existing proportions. |
 | High | Hand shape depends on style and gloves at construction. A bare trailing ghost can display an open right hand while occupied. [Item transforms](src/props.rs#L1210) use fixed rotation and one shared palm target. Mace still uses the generic fallback. | Cache open and closed hand variants independently of the torso. Switch on occupancy without rebuilding the figure. Check visible mesh contact in front and side views, including gloves and redress. |
-| Medium | [Worker completion](src/creatures/loading.rs#L689) triggers a [full view clone and reconciliation](src/scene.rs#L2164) on each qualifying installation. The normal view update already reconciles attachments. | Retain small desired descriptors keyed by actor and update only a completed rig. Preserve unchanged entity reuse and surface invalidation. Count clones, scanned actors and spawned entities during crowd entry before claiming a timing win. |
+| Fixed | [Worker completion](src/creatures/loading.rs#L689) used to clone the entire view and reconcile every hand. | [Install just the ready hand](src/scene.rs#L2190) using current primary appearance or borrowed player inventory. A loader-only regression covers late surface changes and empty primaries with conflicting aliases. Frame-time savings remain unmeasured. |
 | Medium | [Death handling](src/scene.rs#L1091) marks an existing hand. An unfinished rig has none and later installation checks live membership. | Force completion after death and during redress. Verify a late cosmetic never reappears on the fallen model alongside a dropped prop. |
 | Medium | [Cosmetic effects](src/creatures/effects.rs#L343) approximate a hand from height and direction using [goal positions](src/scene.rs#L1610). | Check a moving, turning actor at effect launch. For local effects sample the current posed marker and preserve disclosed flight paths and arrival times. |
 | Medium | [Idle occupancy](src/creatures/animation.rs#L277) checks the right hand only. Some antics rotate the wrist repeatedly. Shield-themed gestures exist, but no dedicated consumer of the disclosed shield field surfaced in the 3D renderer. | Exercise prolonged idle with each occupied side, swaps during antics and empty hands. Require the intended visible accessory or select a neutral variant. Verify actual shield disclosures before adding geometry. |
 | Lower | [Unresolved worn assets](model/src/appearance.rs#L436) fall back to RingMail for every class except Weapon. | Check whether unknown wand appearances can reach a hand slot. Use a neutral class-appropriate fallback and avoid implying undisclosed information. |
+
+## Live inventory follow-up
+
+The Windows equipment process test now opens the unified inventory with
+**I**. F6 requests control transfer. At 1766 × 928, the old vertical stack
+allocated a 715 × 180 texture to the model. Placing the twelve slots beside
+the preview gave it 318 × 468 pixels. The portrait remains attached to the
+live character through rotation, removal and re-equipping. Smaller panes
+retain the stacked layout. Tablet layout and GPU cost still need device checks.
 
 ## Implementation and verification order
 

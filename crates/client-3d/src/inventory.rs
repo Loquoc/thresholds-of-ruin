@@ -31,6 +31,15 @@ pub(crate) struct Framing<'w, 's> {
     >,
 }
 impl Framing<'_, '_> {
+    pub(crate) fn portrait_space(&self, game: &Game) -> Vec2 {
+        self.window.single().map_or(Vec2::ZERO, |window| {
+            Vec2::new(
+                window.width() * (1. - self.coverage(game)) - 32.,
+                window.height(),
+            )
+        })
+    }
+
     pub(crate) fn coverage(&self, game: &Game) -> f32 {
         let character = game.screen == Some(crate::screen::Screen::Advancement);
         if !character && (!self.panel.open || game.screen.is_some()) {

@@ -944,7 +944,7 @@ class Native3DProcesses(ProcessTestCase):
         ], executable=executable)
         initial = self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
         native = self.native_keys(window)
-        opened = self.tap(window, native, "F6", lambda frame: (frame.get("inventory_browser") or {}).get("page") == "Equipment")
+        opened = self.tap(window, native, "i", lambda frame: (frame.get("inventory_browser") or {}).get("page") == "Inventory")
         self.assertTrue(opened["equipment_slots"], "the fixture must disclose actual equipment slots")
         portrait = self.captured(window, lambda frame: (frame.get("portrait") or {}).get("active") and not frame["portrait"]["pending"] and frame["portrait"]["mesh_parts"] > 0)
         self.assert_live_portrait(portrait, initial)
@@ -961,7 +961,13 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(selected["inventory_browser"]["comparison_slot"], slot["index"])
         slot_controls = [control for control in selected["inventory_browser"]["controls"] if control["control"].startswith("Socket(")]
         self.assertEqual(len(slot_controls), len(selected["equipment_slots"]), "all declared socket controls must be laid out")
-        _, height = struct.unpack(">II", Path(selected["png"]).read_bytes()[16:24])
+        width, height = struct.unpack(">II", Path(selected["png"]).read_bytes()[16:24])
+        portrait_right, portrait_bottom = selected["portrait"]["bounds"][2:]
+        for control in slot_controls:
+            left, top = (center - size / (2 * extent) for center, size, extent in
+                         zip(control["screen"], control["size"], (width, height)))
+            self.assertTrue(left >= portrait_right or top >= portrait_bottom,
+                            f"{control['control']} overlaps the live portrait")
         slot_bottom = max(control["screen"][1] + control["size"][1] / (2 * height) for control in slot_controls)
         self.assertLess(slot_bottom, 0.57, "the slot grid must leave the opening viewport's lower area for item comparisons")
         viewport = selected["panel_viewport"]
@@ -992,10 +998,10 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(restored["revision"], removed["revision"])
         self.assertEqual(restored["equipment_slots"][slot["index"]]["occupant"], target)
         inventory = self.tap(window, native, "Tab", lambda frame: frame["inventory_browser"]["page"] == "Inventory")
-        self.captured(window, lambda frame: not frame["portrait"]["active"])
+        self.assertTrue(inventory["portrait"]["active"])
         self.assertEqual(inventory["revision"], restored["revision"])
         self.assertTrue(inventory["has_control"], "Tab inside the panel must not transfer actor control")
-        self.tap(window, native, "Escape", lambda frame: not frame["panel_open"])
+        self.tap(window, native, "Escape", lambda frame: not frame["panel_open"] and not frame["portrait"]["active"])
         native("Escape", True)
         self.assertEqual(window.child.wait(timeout=30), 0)
 

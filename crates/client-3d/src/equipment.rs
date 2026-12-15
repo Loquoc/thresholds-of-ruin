@@ -82,12 +82,20 @@ pub(crate) fn draw_paperdoll(
     game: Res<crate::Game>,
     panel: Res<Panel>,
     touch: Option<Res<crate::hud::TouchControls>>,
-    roots: Query<Entity, With<crate::portrait::PaperdollRoot>>,
-    mut built: Local<(bool, u64, Option<u16>, Option<ItemTarget>)>,
+    framing: inventory::Framing,
+    roots: Query<(Entity, &ChildOf), With<crate::portrait::PaperdollRoot>>,
+    mut built: Local<(bool, bool, u64, Option<u16>, Option<ItemTarget>)>,
 ) {
     let open = panel.open && game.screen.is_none() && inventory::grid(&game);
+    let tile_h = if touch.is_some() { 54.0 } else { 46.0 };
+    let split = open
+        && game.view.as_ref().is_some_and(|view| {
+            let space = framing.portrait_space(&game);
+            crate::portrait::split_preview(space.x, space.y, view.equipment.slots.len(), tile_h)
+        });
     let key = (
         open,
+        split,
         game.view_serial,
         panel.equipment_slot,
         panel.browser.selected(),
@@ -96,10 +104,16 @@ pub(crate) fn draw_paperdoll(
         return;
     }
     *built = key;
-    let Ok(root) = roots.single() else {
+    let Ok((root, parent)) = roots.single() else {
         return;
     };
-    commands.entity(root).despawn_related::<Children>();
+    commands
+        .entity(parent.parent())
+        .insert(crate::portrait::preview_row(split));
+    commands
+        .entity(root)
+        .insert(crate::portrait::slots_node(split))
+        .despawn_related::<Children>();
     if !open {
         return;
     }
@@ -109,7 +123,6 @@ pub(crate) fn draw_paperdoll(
     if view.equipment.slots.is_empty() {
         return;
     }
-    let tile_h = if touch.is_some() { 54.0 } else { 46.0 };
     let comparison = comparison_slot(view, &panel);
     let mut ordered: Vec<(u16, &tor_protocol::EquipmentSlot)> = view
         .equipment
@@ -122,12 +135,12 @@ pub(crate) fn draw_paperdoll(
 
     commands.entity(root).with_children(|ui| {
         ui.spawn((
-            Text::new("EQUIPPED PAPERDOLL  (drag gear here)"),
+            Text::new("EQUIPMENT  (drag gear here)"),
             chrome::text(14.0, chrome::GOLD),
         ));
         ui.spawn(Node {
             display: Display::Grid,
-            grid_template_columns: RepeatedGridTrack::flex(3, 1.0),
+            grid_template_columns: RepeatedGridTrack::flex(if split { 2 } else { 3 }, 1.0),
             column_gap: Val::Px(5.0),
             row_gap: Val::Px(5.0),
             width: Val::Percent(100.0),

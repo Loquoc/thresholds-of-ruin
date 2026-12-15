@@ -68,6 +68,41 @@ impl Portrait {
 #[derive(Component)]
 pub(crate) struct PaperdollRoot;
 
+/// The preview and equipment share the space between the title and controls.
+/// Only split it when two columns of slots fit beside a useful portrait.
+pub(crate) fn split_preview(width: f32, height: f32, slots: usize, tile_height: f32) -> bool {
+    let rows = slots.div_ceil(2) as f32;
+    let grid_height = rows * (tile_height + 5.) + 28.;
+    // Outer pane insets, heading, footer, and the HUD below the pane.
+    slots != 0 && width >= 520. && height >= 380. + grid_height
+}
+
+pub(crate) fn preview_row(split: bool) -> Node {
+    Node {
+        flex_direction: if split {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
+        flex_grow: 1.,
+        flex_basis: Val::Px(0.),
+        min_height: Val::Px(0.),
+        column_gap: Val::Px(8.),
+        row_gap: Val::Px(8.),
+        ..default()
+    }
+}
+
+pub(crate) fn slots_node(split: bool) -> Node {
+    Node {
+        width: Val::Percent(if split { 54. } else { 100. }),
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(6.),
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
 fn wanted(game: &Game, panel: &Panel) -> bool {
     match game.screen {
         Some(crate::screen::Screen::Advancement) => {
@@ -158,28 +193,20 @@ pub(crate) fn setup(
                     ..default()
                 },
             ));
-            ui.spawn((
-                Picture,
-                ImageNode::new(image.clone()),
-                Node {
-                    width: Val::Percent(100.),
-                    flex_grow: 1.,
-                    flex_basis: Val::Px(0.),
-                    flex_shrink: 1.,
-                    min_height: Val::Px(0.),
-                    ..default()
-                },
-            ));
-            ui.spawn((
-                PaperdollRoot,
-                Node {
-                    width: Val::Percent(100.),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(6.),
-                    flex_shrink: 0.,
-                    ..default()
-                },
-            ));
+            ui.spawn(preview_row(false)).with_children(|row| {
+                row.spawn((
+                    Picture,
+                    ImageNode::new(image.clone()),
+                    Node {
+                        flex_grow: 1.,
+                        flex_basis: Val::Px(0.),
+                        min_width: Val::Px(0.),
+                        min_height: Val::Px(0.),
+                        ..default()
+                    },
+                ));
+                row.spawn((PaperdollRoot, slots_node(false)));
+            });
             ui.spawn((
                 Field::Status,
                 Text::new(""),
@@ -346,6 +373,16 @@ mod tests {
             app.world().resource::<Panel>()
         ));
         assert!(receiver.try_recv().is_err(), "preview rotation is local");
+    }
+
+    #[test]
+    fn split_preview_reserves_space_for_both_the_figure_and_every_slot() {
+        assert!(split_preview(600., 742., 12, 46.));
+        assert!(split_preview(600., 800., 12, 54.));
+        assert!(!split_preview(480., 800., 12, 46.));
+        assert!(!split_preview(600., 650., 12, 54.));
+        assert!(!split_preview(600., 742., 16, 46.));
+        assert!(!split_preview(600., 742., 0, 46.));
     }
 
     #[test]
@@ -745,7 +782,6 @@ pub(crate) struct Pane<'w, 's> {
     roots: Query<'w, 's, (&'static mut Node, &'static mut Visibility), With<Root>>,
     pictures: Query<'w, 's, &'static ComputedNode, With<Picture>>,
     fields: Query<'w, 's, (&'static Field, &'static mut Text)>,
-    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -761,9 +797,7 @@ pub(crate) fn update(
     mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), PortraitView>,
     framing: crate::inventory::Framing,
 ) {
-    let available = pane.windows.single().map_or(0., |window| {
-        window.width() * (1. - framing.coverage(&game)) - 32.
-    });
+    let available = framing.portrait_space(&game).x;
     let show = wanted(&game, &panel) && available >= 180.;
     if let Ok((mut node, mut visibility)) = pane.roots.single_mut() {
         if show && node.width != Val::Px(available) {
