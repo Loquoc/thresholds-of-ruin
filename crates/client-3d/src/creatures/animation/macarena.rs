@@ -201,6 +201,30 @@ mod tests {
     }
 
     #[test]
+    fn leprechaun_toss_blends_into_the_dance_without_reversing_the_wrist() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Leprechaun, 7));
+        for hz in [30, 60, 120] {
+            for seed in [7, 11, 23, 42] {
+                let mut anim = Anim::new(seed, Vec3::ZERO);
+                anim.antic = Some(ID);
+                let mut last = None;
+                for frame in 0..=9 * hz {
+                    anim.time = frame as f32 / hz as f32;
+                    let hand = pose(&rig, &mut anim, 1.0, 0.0, false, false).rot[J::HandR as usize];
+                    if let Some(previous) = last {
+                        let speed = hand.angle_between(previous) * hz as f32;
+                        assert!(
+                            speed < 9.0,
+                            "seed {seed} at {hz} Hz, frame {frame}: {speed} rad/s"
+                        );
+                    }
+                    last = Some(hand);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn macarena_is_continuous_through_entry_hop_and_exit() {
         let (_, rig, _, _) = spawn_one(&dancer());
         let mut anim = Anim::new(7, Vec3::ZERO);

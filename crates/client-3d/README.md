@@ -12,7 +12,7 @@ hardware or software graphics adapter. Normal windowed play is unchanged.
 In live play the camera lowers walls that stand between it and the character's
 visible floor, creatures, or items. Doorways and stairs keep their usual models.
 A narrow edge of a disclosed ceiling can show attached formations where it
-meets a wall. Rotate the camera with Q or E to inspect the room from another side.
+meets a wall. Rotate the camera with F2 or F3 to inspect the room from another side.
 
 Windows defaults to Direct3D 12 for live play and both offline showcases.
 All three modes use single-sample rendering and Bevy's built-in FXAA.
@@ -59,6 +59,9 @@ Use an optimized client for art review and launch-time comparisons; procedural
 sculpting is substantially more expensive in an unoptimized development build.
 For scripted compositions, deterministic captures and one-window looping playback,
 see [scripted model review](review-scripts/README.md).
+
+See the [animation audit](animation-audit.md) for measured joint changes,
+transition issues, rendered examples and the next validation steps.
 
 Offline review modes run without a server. Create the destination directory
 before using `--capture DIR`; the screenshot writer expects it to exist.
@@ -163,8 +166,10 @@ and stops it on exit. Other options:
 - `--lineups` (with `--capture DIR`) shows five individuals of each creature
   side by side, women and men alternating among people, with close-ups of
   the first two individuals. `--family NAME[,NAME...]` limits the line-ups to
-  the named creatures, as the bestiary labels them (for example
-  `--lineups --family "dragon,venus flytrap"`).
+  the named creatures in bestiary order. Names are case-insensitive, so
+  `--lineups --family "Dragon,Venus Flytrap"` uses the labels `dragon` and
+  `venus flytrap` in capture filenames. An empty or unknown name stops the
+  command before the window opens.
   `--women` lines up only women among people, standing closer and framed as
   a figure study; `--jump` has each individual jump on the spot in turn;
   `--lively` keeps their idle stances and fidgets; `--antic N` has them all
@@ -278,6 +283,9 @@ and stops it on exit. Other options:
   then times every frame for SECS with presentation unsynchronized, prints one
   `3d_frame_stats` JSON line and exits. Use `--frame-stats-vsync SECS` instead
   to keep the normal game window's synchronized presentation setting.
+  `models_ready_ms` measures elapsed time from the first game view to the
+  start of the final uninterrupted period with no pending or failed models.
+  It excludes the settling wait. A scene ready on its first update reports zero.
   `present_mode` records the requested Bevy window mode. `over_60hz` and
   `over_30hz` count timed frame intervals longer than 1/60 and 1/30 second.
   Each interval counts once per exceeded budget regardless of its length.
@@ -322,6 +330,13 @@ and stops it on exit. Other options:
   Frustum presence does not prove unoccluded pixels; inspect a captured view
   separately. Avoid screenshot readbacks during performance measurements.
   For example, `--scenario crates/client-3d/scenarios/crowd-hundred --distance 34 --seed 7 --frame-stats 10`.
+  For matched crowd measurements, create one benchmark save and wait for
+  its server to exit. Each new game has a separate cosmetic identity, even
+  with the same simulation seed. Give each run a fresh copy of that closed
+  `game.db` in a separate directory and replace `--seed 7` with
+  `--save PATH_TO_COPY`. Keep the scenario and camera fixed. Check
+  `frustum_creatures` and `mesh_detail.full_triangles` before comparing
+  timings when the set of eligible parts should be unchanged.
 - In live play, fitting loose hair against the body runs on background threads:
   each wearer's hair keeps its last fitted shape between solves, and free workers
   go to the wearers that have waited longest, sooner the nearer they are to the
@@ -406,6 +421,7 @@ An unknown name, setting or value stops the client with an error.
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
+| `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
@@ -428,6 +444,11 @@ the visible brick courses and paving joints to determine where soil collects.
 `directional_casters` in the frame report counts body mesh candidates per
 cascade at the last visibility update. A mesh may occur in multiple maps.
 The field is null without a unique active view and shadow-casting key.
+For each map, the renderer clips the camera slice to visible receiver heights
+and compares caster bounds perpendicular to the sunlight. Offscreen casters
+can still reach the floor. `directional_casters_rejected` counts individual
+mesh submissions removed from nonempty slices in that update, including
+scenery. It excludes entire slices skipped above or below the room.
 
 Detailed models sample grain and weave at each vertex's original position,
 interpolated across the visible surface. The pattern follows moving parts,
@@ -448,22 +469,36 @@ The `baked_cave_materials` frame statistic counts materials with both textures
 bound and baked sampling enabled.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
-large, opaque rigid body meshes on a 0.026-unit grid. Each part keeps its
-original bounds and material. A reduced mesh must remove at least two thirds
-of the vertices and triangles. The live rigs share at most 32 MiB of additional
-raw vertex and index data. Parts without budget stay at full resolution.
-This limit excludes the worker's temporary buffers and renderer overhead.
-The switch uses the projected size of one grid cell at the body center.
-Below 1.25 physical pixels it selects reduced detail. At 1.6 pixels it restores
-the original. The player and open portrait owner retain full resolution.
-Skinned and deforming surfaces, stand-ins and offline studies are unchanged.
-Use `full,lod=off` or `low,lod=off` for the respective reference.
+large, opaque body meshes on two grids. The far grid uses 0.026 model
+units and the intermediate grid uses 0.011. Both start from the original
+mesh and preserve its bounds and material. Each reduction must remove at
+least two thirds of the vertices and triangles. The intermediate mesh must
+also retain more triangles than the far mesh. When multiple triangles
+collapse to the same three cells, the worker keeps one face per winding
+and drops unused vertices. This preserves thin surfaces seen from either
+side without drawing identical faces again in the shadow and depth passes.
+
+The live rigs share up to 32 MiB of reduced vertex and index data, including
+at most 16 MiB of intermediate meshes. This excludes temporary generation
+buffers and renderer overhead. If the intermediate mesh is unavailable,
+the part keeps its original mesh until the far level is appropriate.
+
+Each level becomes eligible when one grid cell projects to less than 1.25
+physical pixels at the body center. It stays eligible until that cell reaches
+1.6 pixels. The renderer chooses the coarsest eligible level. The player and
+open portrait owner retain full resolution. Soft body surfaces with a shared
+frame and up to three moving regions retain their original joints. Each grid
+cell averages the vertex weights so its center follows the average motion
+during breathing and movement. Cloth, hair, other skinning layouts, stand-ins
+and offline studies retain their existing geometry. Use `full,lod=off` or
+`low,lod=off` for the respective reference.
 
 The last sampled exploration view reports `mesh_detail` in frame stats.
 `full_triangles` and `selected_triangles` count the original and active meshes
 for eligible visible parts, once per instance. `reduced_parts` counts active
-replacements. `resident_bytes` counts each live reduced asset once across rigs,
-including offscreen rigs. These are mesh counts before clipping and exclude
+replacements, including the subset reported by `intermediate_parts`.
+`resident_bytes` counts each live reduced asset once across rigs, including
+offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.
 
 Free-hanging cloaks and high-back panels use the same GPU skinning path.
@@ -499,13 +534,13 @@ in place. Other changes use Bevy's normal mesh allocation path. The
 frame rate, mean and slowest frame, time spent in the game's own update, the
 current scale and how much is on screen.
 
-Two settings were measured on a desktop GPU and deliberately left out of `full`:
-
-- `noise=baked` shortened the typical frame by about a quarter in an ordinary
-  room, but it changes the rock: wall strata are smoother and floor cracks run
-  straighter. It stays opt-in until the baked pattern matches.
-- `scheduling=serial` made no measurable difference with one creature or with
-  a hundred. On the Android tablet it roughly doubled the frame rate.
+The Windows desktop and tablet defaults run the game systems in sequence
+on the game thread and render systems in sequence on the render thread.
+The two threads still overlap. Other desktops use parallel scheduling.
+To compare frame scheduling with the same loading policy, compare
+`full,scheduling=parallel` and `full,scheduling=serial` on copies of the
+same save. To isolate model loading, keep scheduling fixed and change
+`parallel_models`.
 
 Offline review modes and scripted captures always draw with `full` on desktop,
 so reference images do not depend on the environment.
@@ -619,7 +654,8 @@ These focused commands are not substitutes for the independent maintenance gate 
 
 Arrows, numpad or vi keys (`hjklyubn`) move relative to the camera. Combine
 two arrows for a diagonal or hold to repeat. F2/F3 turn the camera in
-45-degree steps. The mouse wheel zooms. Space waits, and PageUp/PageDown
+45-degree steps. Drag horizontally with the middle mouse button or two
+fingers to turn. The mouse wheel and two-finger pinch control zoom. Space waits, and PageUp/PageDown
 or `<`/`>` climb and descend. F7 requests a return to your home plane when
 available. Tab toggles the overlay map. M opens the map and journal,
 I opens the pack, and A opens the usable items filter. F6 or Ctrl+Tab takes control. Esc closes the pack or
@@ -999,11 +1035,14 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   stand-in remains visible and selectable while preparation runs; movement,
   input and disclosed state continue updating. Completed results replace only
   the stand-in, preserving the actor's current animation and position. Obsolete
-  results are discarded after disappearance or appearance replacement. Each
-  ready figure replaces its egg on the next update, without waiting for the
-  remaining queue. One job runs at a time; the worker and render caches each
-  retain the existing idle bounds and collect dropped assets. Within those
-  bounds the worker favors recently used shared equine parts up to a quarter
+  results are discarded after disappearance or appearance replacement. The
+  player loads first, then on-screen creatures, nearest first in each group.
+  At most one completed rig is installed per update. With `parallel_models=on`,
+  pools with three or more asynchronous compute threads can prepare two live models at
+  once. The second worker drops its cache when the queue drains. The tablet
+  profile and smaller pools retain one worker. Each worker keeps its own
+  mesh IDs and detail cache together through installation. Within the existing
+  cache bounds each worker favors recently used shared equine parts up to a quarter
   of the idle byte and key budgets. Unique deformation meshes move directly
   to the prepared rig, while cached sources remain available for reuse. A failed job
   retains its egg and reports an error. Offline art reviews and the model

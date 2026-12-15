@@ -322,11 +322,18 @@ fn every_bestiary_creature_has_a_model_and_families_filter_the_line_ups() {
         assert_eq!(row_start(row) + i, index);
     }
     let diagnostics = Diagnostics {
-        families: vec!["venus flytrap".into(), "dragon".into()],
+        families: parse_families(" Venus Flytrap, DRAGON, dragon ").unwrap(),
         ..default()
     };
     assert_eq!(roster(&diagnostics), vec!["dragon", "venus flytrap"]);
     assert_eq!(roster(&Diagnostics::default()), names);
+    assert_eq!(
+        parse_families("warrior, Nymph").unwrap(),
+        ["Warrior", "nymph"]
+    );
+    for invalid in ["", " ", "nymph,", "Mage, ,dragon", "Warrior,unknown"] {
+        assert!(parse_families(invalid).is_err(), "{invalid:?}");
+    }
 }
 
 #[test]
@@ -427,4 +434,37 @@ fn pending_lineup_capture_holds_the_actual_action_pose_and_resumes_after_readbac
         app.world().get::<Anim>(actor).unwrap().action.unwrap().1 > phase,
         "animation resumes once readback completes"
     );
+}
+
+#[test]
+fn beast_antic_framing_contains_the_lap_at_different_aspects_and_angles() {
+    for aspect_ratio in [0.75, 1.6, 2.0] {
+        let lens = PerspectiveProjection {
+            aspect_ratio,
+            ..default()
+        };
+        let tan_y = (lens.fov * 0.5).tan();
+        let projection = Projection::Perspective(lens);
+        for angle in [0.0, 0.8, 1.57] {
+            let diagnostics = Diagnostics {
+                azimuth: Some(angle),
+                ..default()
+            };
+            let (focus, offset) = beast_antic_camera(3.4, 1.7, &projection, &diagnostics);
+            let eye = focus + Quat::from_rotation_y(angle) * offset;
+            let view = Transform::from_translation(eye).looking_at(focus, Vec3::Y);
+            for step in 0..=32 {
+                let phase = std::f32::consts::TAU * step as f32 / 32.0;
+                let at = Vec3::new(3.4, -0.5, 1.2)
+                    + Quat::from_rotation_y(-0.45)
+                        * Vec3::new(1.0 - phase.cos(), 0.0, phase.sin())
+                        * 0.7;
+                for point in [at, at + Vec3::Y * 1.7] {
+                    let local = view.rotation.inverse() * (point - eye);
+                    assert!(local.y.abs() < -local.z * tan_y);
+                    assert!(local.x.abs() < -local.z * tan_y * aspect_ratio);
+                }
+            }
+        }
+    }
 }

@@ -1755,6 +1755,7 @@ pub struct Anim {
     ghost_climb: f32,
     contacts: WalkContacts,
     strike_entry: Option<StrikeEntryTransfer>,
+    transition: animation::transition::Transition,
     last: Vec3,
     time: f32,
     seed: f32,
@@ -1784,6 +1785,7 @@ pub struct Anim {
     pub carriage: WalkingCarriage,
     /// Play this antic from the start of the clock, for studies.
     pub antic: Option<u32>,
+    trick: Option<animation::AnticFrame>,
     // Refreshed during client inactivity for gestures needing both hands.
     holding_prop: bool,
 }
@@ -1793,6 +1795,8 @@ impl Anim {
         self.idle_cloak_wait = None;
         self.idle_hip_wait = None;
         self.cloak_skips = 0;
+        self.trick = None;
+        self.transition = Default::default();
         self.last = at;
         self.speed = 0.0;
         self.contacts = WalkContacts::default();
@@ -1808,6 +1812,7 @@ impl Anim {
             ghost_climb: 0.0,
             contacts: WalkContacts::default(),
             strike_entry: None,
+            transition: Default::default(),
             last: at,
             time: 0.0,
             seed: rand(seed, 2) * 10.0,
@@ -1825,6 +1830,7 @@ impl Anim {
             cloak_skips: 0,
             carriage: WalkingCarriage::Native,
             antic: None,
+            trick: None,
             holding_prop: false,
         }
     }
@@ -1839,7 +1845,16 @@ impl Anim {
         }
     }
 
+    pub(crate) fn cancel_action(&mut self) {
+        if self.action.take().is_some() {
+            self.transition.begin(None);
+        }
+    }
+
     pub fn act(&mut self, action: Move) {
+        if self.action.is_some() {
+            self.transition.begin(Some(action));
+        }
         self.strike_entry = if self.action.is_none() {
             self.contacts
                 .strike_entry
@@ -1866,7 +1881,10 @@ impl Anim {
         if let Some(entry) = &mut self.death_entry {
             entry.impact_delay = delay;
         }
-        self.dead = self.dead.map(|wait| wait - delay);
+        // Negative phase advances at the collapse rate for every variant.
+        self.dead = self
+            .dead
+            .map(|wait| wait - delay / DeathMotion::Collapse.duration());
         true
     }
 
@@ -1883,6 +1901,7 @@ impl Anim {
             ghost_bank: self.ghost_bank,
             action: self.action,
         });
+        self.transition = Default::default();
         self.death_motion = motion;
         self.dead = Some(if face_corridor { -0.35 } else { 0.0 });
         self.action = None;

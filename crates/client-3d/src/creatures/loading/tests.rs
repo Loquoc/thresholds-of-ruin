@@ -33,7 +33,7 @@ fn finish(world: &mut World) {
     loop {
         poll(world);
         if world.query::<&PendingModel>().iter(world).next().is_none()
-            && world.resource::<ModelLoading>().task.is_none()
+            && !world.resource::<ModelLoading>().busy()
         {
             break;
         }
@@ -218,12 +218,21 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
     rig.detail
         .select(25., &mut state.get_mut(&mut world).unwrap());
     let mut changed = 0;
+    let mut soft = 0;
     for &(entity, source, bounds) in &before {
         let node = world.entity(entity);
         let selected = node.get::<Mesh3d>().unwrap().0.id();
         if selected != source {
             assert!(node.contains::<BodySurface>());
-            assert!(!node.contains::<SkinnedMesh>());
+            if let Some(skin) = node.get::<SkinnedMesh>() {
+                assert_eq!(skin.joints.len(), 4);
+                assert!(skin
+                    .joints
+                    .iter()
+                    .any(|&e| world.get::<crate::props::SoftBone>(e).is_some()));
+                assert!(!node.contains::<bevy::camera::visibility::DynamicSkinnedMeshBounds>());
+                soft += 1;
+            }
             assert!(!node.contains::<crate::picking::LooseBounds>());
             let current = node.get::<Aabb>().unwrap();
             assert_eq!(current.center, bounds.unwrap().center);
@@ -236,7 +245,8 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
             changed += 1;
         }
     }
-    assert!(changed > 0);
+    assert!(changed > soft, "keep rigid reductions");
+    assert!(soft > 0, "dense soft body meshes still at full detail");
     rig.detail
         .select(150., &mut state.get_mut(&mut world).unwrap());
     for (entity, source, _) in before {
@@ -357,12 +367,9 @@ fn a_cold_request_immediately_shows_the_egg_without_building_the_creature() {
 fn an_unfinished_job_does_not_block_updates_or_start_another_crowd_job() {
     let mut world = world();
     let pool = bevy::tasks::TaskPool::new();
-    world.insert_resource(ModelLoading {
-        generator: None,
-        task: Some(
-            pool.spawn(async { bevy::tasks::futures_lite::future::pending::<Finished>().await }),
-        ),
-    });
+    world.insert_resource(ModelLoading::with_task(pool.spawn(async {
+        bevy::tasks::futures_lite::future::pending::<Finished>().await
+    })));
     for _ in 0..101 {
         let e = world.spawn_empty().id();
         request_in(&mut world, e, &Look::of(CreatureModel::Human, 17));
@@ -379,7 +386,11 @@ fn an_unfinished_job_does_not_block_updates_or_start_another_crowd_job() {
         "eggs share a single mesh"
     );
     assert!(
-        world.resource::<ModelLoading>().generator.is_none(),
+        world
+            .resource::<ModelLoading>()
+            .workers
+            .iter()
+            .all(|w| w.generator.is_none()),
         "the busy worker was not replaced"
     );
 }
@@ -395,19 +406,16 @@ fn disappearance_and_replacement_discard_the_old_completion() {
         let mut generator = generator(&world);
         let prepared = generator.prepare(&Look::of(CreatureModel::Human, 17));
         let pool = bevy::tasks::TaskPool::new();
-        world.insert_resource(ModelLoading {
-            generator: None,
-            task: Some(pool.spawn(async move {
-                Finished {
-                    generator,
-                    job: Job::Live {
-                        entity: parent,
-                        egg,
-                    },
-                    result: Ok(prepared),
-                }
-            })),
-        });
+        world.insert_resource(ModelLoading::with_task(pool.spawn(async move {
+            Finished {
+                generator,
+                job: Job::Live {
+                    entity: parent,
+                    egg,
+                },
+                result: Ok(prepared),
+            }
+        })));
         world.entity_mut(parent).despawn();
         let replacement = replace.then(|| {
             let e = world.spawn_empty().id();
@@ -477,19 +485,16 @@ fn failed_generation_keeps_the_egg_and_does_not_poison_the_next_request() {
     let egg = world.get::<PendingModel>(parent).unwrap().egg;
     let generator = generator(&world);
     let pool = bevy::tasks::TaskPool::new();
-    world.insert_resource(ModelLoading {
-        generator: None,
-        task: Some(pool.spawn(async move {
-            Finished {
-                generator,
-                job: Job::Live {
-                    entity: parent,
-                    egg,
-                },
-                result: Err("injected preparation failure".into()),
-            }
-        })),
-    });
+    world.insert_resource(ModelLoading::with_task(pool.spawn(async move {
+        Finished {
+            generator,
+            job: Job::Live {
+                entity: parent,
+                egg,
+            },
+            result: Err("injected preparation failure".into()),
+        }
+    })));
     let deadline = Instant::now() + Duration::from_secs(5);
     while world.get::<LoadFailed>(parent).is_none() {
         poll(&mut world);
@@ -889,6 +894,94 @@ fn a_model_finishing_after_death_keeps_death_state_and_registers_no_live_hand() 
 }
 
 #[test]
+fn model_concurrency_is_independent_of_frame_scheduling() {
+    use crate::render_profile::RenderProfile;
+    for scheduling in ["serial", "parallel"] {
+        for (name, limit) in [
+            ("low", 1),
+            ("full", 2),
+            ("full,parallel_models=off", 1),
+            ("low,parallel_models=on", 2),
+        ] {
+            let profile =
+                RenderProfile::parse(false, &format!("{name},scheduling={scheduling}")).unwrap();
+            assert_eq!(
+                worker_limit(Some(&profile), 8),
+                limit,
+                "{name} {scheduling}"
+            );
+            assert_eq!(worker_limit(Some(&profile), 2), 1);
+        }
+    }
+}
+
+#[test]
+fn desktop_workers_install_one_rig_per_update_and_release_the_extra_cache() {
+    use crate::render_profile::RenderProfile;
+    assert_eq!(worker_limit(Some(&RenderProfile::low()), 8), 1);
+    assert_eq!(worker_limit(Some(&RenderProfile::full()), 2), 1);
+    assert_eq!(worker_limit(Some(&RenderProfile::full()), 3), 2);
+    let mut world = world();
+    for seed in [1, 2, 3] {
+        let root = world.spawn_empty().id();
+        request_in(&mut world, root, &Look::of(CreatureModel::Emu, seed));
+    }
+    poll_workers(&mut world, 2);
+    let workers = &world.resource::<ModelLoading>().workers;
+    assert!(workers.iter().all(|worker| worker.actor.is_some()));
+    assert_ne!(workers[0].actor, workers[1].actor);
+    let mut remaining = 3;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while remaining > 0 {
+        poll_workers(&mut world, 2);
+        let count = world.query::<&PendingModel>().iter(&world).count();
+        assert!(remaining - count <= 1);
+        remaining = count;
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let loading = world.resource::<ModelLoading>();
+    assert!(!loading.busy());
+    assert!(loading.workers[1].generator.is_none());
+    assert_eq!(world.query::<&LoadFailed>().iter(&world).count(), 0);
+}
+
+#[test]
+fn nearby_creatures_load_before_distant_ones_even_when_spawned_last() {
+    let mut world = world();
+    let mut ids = [world.spawn_empty().id(), world.spawn_empty().id()];
+    ids.sort_by_key(|id| id.to_bits());
+    let [far, near] = ids;
+    for (root, distance) in [(far, 12.0), (near, 1.5)] {
+        request_in(&mut world, root, &Look::of(CreatureModel::Emu, 17));
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance: crate::creatures::BodyAppearance::new(CreatureModel::Emu, None, None),
+            appearance_key: String::new(),
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::X * distance,
+            walk: default(),
+            own: false,
+            label: Entity::PLACEHOLDER,
+            ring: Entity::PLACEHOLDER,
+            name: String::new(),
+            height: 1.8,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while world.get::<PendingModel>(near).is_some() {
+        poll(&mut world);
+        assert!(
+            world.get::<PendingModel>(far).is_some(),
+            "the distant actor overtook the nearby one"
+        );
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    finish(&mut world);
+}
+
+#[test]
 fn the_player_is_built_before_other_pending_live_models() {
     let mut world = world();
     let mut ids = [world.spawn_empty().id(), world.spawn_empty().id()];
@@ -949,10 +1042,7 @@ fn a_ready_model_replaces_its_egg_on_the_next_poll_while_others_are_queued() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(1));
     }
-    world.insert_resource(ModelLoading {
-        generator: None,
-        task: Some(task),
-    });
+    world.insert_resource(ModelLoading::with_task(task));
     poll(&mut world);
     assert!(world.get::<PendingModel>(first).is_none());
     assert_eq!(world.get::<Rig>(first).unwrap().plan, Plan::Biped);
@@ -962,7 +1052,7 @@ fn a_ready_model_replaces_its_egg_on_the_next_poll_while_others_are_queued() {
         "ready creatures must not wait for the whole queue"
     );
     assert!(
-        world.resource::<ModelLoading>().task.is_some(),
+        world.resource::<ModelLoading>().busy(),
         "the next creature can already prepare"
     );
 }

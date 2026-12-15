@@ -236,11 +236,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 diagnostics.wardrobe_cycle = Some(value()?.parse()?);
             }
             "--family" => {
-                diagnostics.families = value()?
-                    .split(',')
-                    .map(|name| name.trim().to_string())
-                    .filter(|name| !name.is_empty())
-                    .collect();
+                diagnostics.families = bestiary::parse_families(&value()?)?;
             }
             "--jump" => {
                 bestiary = true;
@@ -305,7 +301,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                      tor-client-3d --connect 127.0.0.1:PORT [--actor 1] [--observe]  (token from TOR_SERVER_TOKEN)\n\
                      Windowless live capture: --connect ADDRESS --observe --capture-headless --capture DIR [--quit-after SECS]\n\
                      Offline: --bestiary or --gallery [--azimuth DEGREES]\n\
-                     Model review: --lineups [--women] [--jump] [--lively] [--antic N] [--turn DEGREES] [--bust-study contours|volumes] or --fallen-lineups [--capture DIR]\n\
+                     Model review: --lineups [--family NAME[,NAME...]] [--women] [--jump] [--lively] [--antic N] [--turn DEGREES] [--bust-study contours|volumes] or --fallen-lineups [--capture DIR]\n\
                      Wardrobe: --outfit NAME [--wear helm] [--wear boots] [--wear cloak] [--wear breastplate] [--wardrobe-cycle SECS]\n\
                      Motion review: --travel-study [--capture DIR --capture-every SECS]\n\
                      Without --connect it starts a private server with a fresh save.\n{HELP}"
@@ -357,12 +353,20 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         );
     }
     if diagnostics.capture_headless {
-        if connect.is_none() || !observe || gallery || bestiary || menu || diagnostics.capture.is_none() {
+        if connect.is_none()
+            || !observe
+            || gallery
+            || bestiary
+            || menu
+            || diagnostics.capture.is_none()
+        {
             return Err("--capture-headless requires --connect, --observe and --capture".into());
         }
         let seconds = diagnostics.quit_after.get_or_insert(30.0);
         if !seconds.is_finite() || !(1.0..=120.0).contains(seconds) {
-            return Err("--capture-headless requires --quit-after between 1 and 120 seconds".into());
+            return Err(
+                "--capture-headless requires --quit-after between 1 and 120 seconds".into(),
+            );
         }
     }
     if gallery {
@@ -452,207 +456,213 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         ));
     }
     app.add_plugins(plugins)
-    .add_plugins(startup::PresentationPlugin)
-    .add_plugins(surface::ProceduralMaterialPlugin)
-    .add_systems(Update, camera::update_mist_sky)
-    .insert_resource(ClearColor(FOG))
-    .insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.5, 0.6, 0.85),
-        brightness: 190.0,
-        ..default()
-    })
-    .insert_resource(Net(network.clone()))
-    .insert_resource(splash)
-    .insert_resource(CameraRig {
-        distance: diagnostics.distance.unwrap_or(8.5),
-        ..default()
-    })
-    .insert_resource(creatures::Boredom(if diagnostics.bored {
-        creatures::BORED_AFTER - 5.0
-    } else {
-        0.0
-    }))
-    .insert_resource(frame_stats::FrameStats::new(
-        diagnostics.frame_stats.unwrap_or(0.0),
-    ))
-    // Live play fits loose hair on background threads, keeping frames free of it.
-    .insert_resource(creatures::HairSolving::Background)
-    .insert_resource(diagnostics)
-    .insert_resource(Game {
-        busy: true,
-        ..default()
-    })
-    .init_resource::<interact::Hover>()
-    .init_resource::<interact::Panel>()
-    .init_resource::<interact::Pursuit>()
-    .init_resource::<playback::Pace>()
-    .init_resource::<creatures::loading::GenericStandIns>()
-    .insert_resource(settings::Settings::load(settings::Settings::default_path()))
-    .init_resource::<loot_labels::LootLabels>()
-    .init_resource::<pile_picker::PilePicker>()
-    .insert_resource(autoplay::Autoplay::new(autoplay, hunt))
-    .add_systems(
-        Startup,
-        (
-            startup::renderer_ready,
-            chrome::setup,
-            setup,
-            portrait::setup,
-            hud::setup,
-            drag::setup,
-            interact::setup,
-            screen::setup,
-            character::setup,
-            minimap::setup,
-            map_journal::setup,
-            cursor::setup,
-        )
-            .chain(),
-    )
-    .add_systems(
-        PreUpdate,
-        (
-            chrome::controls::update.after(bevy::ui::UiSystems::Focus),
-            playtest_capture::keyboard.after(bevy::input::InputSystems),
-            hud::touch_keys
-                .after(bevy::input::InputSystems)
-                .run_if(resource_exists::<hud::TouchControls>),
-        ),
-    )
-    .add_systems(Last, playtest_capture::capture)
-    .add_systems(
-        Update,
-        (
+        .add_plugins(startup::PresentationPlugin)
+        .add_plugins(surface::ProceduralMaterialPlugin)
+        .add_systems(Update, camera::update_mist_sky)
+        .insert_resource(ClearColor(FOG))
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.5, 0.6, 0.85),
+            brightness: 190.0,
+            ..default()
+        })
+        .insert_resource(Net(network.clone()))
+        .insert_resource(splash)
+        .insert_resource(CameraRig {
+            distance: diagnostics.distance.unwrap_or(8.5),
+            ..default()
+        })
+        .insert_resource(creatures::Boredom(if diagnostics.bored {
+            creatures::BORED_AFTER - 5.0
+        } else {
+            0.0
+        }))
+        .insert_resource(frame_stats::FrameStats::new(
+            diagnostics.frame_stats.unwrap_or(0.0),
+        ))
+        // Live play fits loose hair on background threads, keeping frames free of it.
+        .insert_resource(creatures::HairSolving::Background)
+        .insert_resource(diagnostics)
+        .insert_resource(Game {
+            busy: true,
+            ..default()
+        })
+        .init_resource::<interact::Hover>()
+        .init_resource::<interact::Panel>()
+        .init_resource::<interact::Pursuit>()
+        .init_resource::<playback::Pace>()
+        .init_resource::<creatures::loading::GenericStandIns>()
+        .insert_resource(settings::Settings::load(settings::Settings::default_path()))
+        .init_resource::<loot_labels::LootLabels>()
+        .init_resource::<pile_picker::PilePicker>()
+        .insert_resource(autoplay::Autoplay::new(autoplay, hunt))
+        .add_systems(
+            Startup,
             (
-                receive.run_if(startup::ready_for_scene),
-                creatures::loading::poll,
-                scene::evict_dormant,
-                startup::fit_window,
-                startup::tick,
-            )
-                .chain(),
-            (
-                playback::release,
-                react,
-                settings::resume_travel,
-                settings::toggles,
-            )
-                .chain(),
-            (
-                pile_picker::update,
-                interact::keys,
-                hud::buttons,
-                dock::buttons,
-                loot_labels::clicks,
-            )
-                .chain()
-                .run_if(session::has_input),
-            (
-                (progression::sync, progression::controls).chain(),
-                (
-                    map_journal::route::sync,
-                    map_journal::route::keyboard,
-                    map_journal::route::pointer,
-                    map_journal::route::buttons,
-                    map_journal::keyboard,
-                )
-                    .chain(),
-                (screen::typing, character::buttons, map_journal::buttons).chain(),
-                (
-                    screen::show,
-                    map_journal::show,
-                    map_journal::route::draw,
-                    character::show,
-                    progression::draw,
-                    progression::focus,
-                )
-                    .chain(),
-            )
-                .chain(),
-            (
-                drag::update,
-                inventory::controls,
-                inventory::typing,
-                portrait::controls,
-                interact::panel,
-                equipment::draw_paperdoll,
-                chrome::skin,
-                chrome::scroll,
-            )
-                .chain(),
-            interact::panel_buttons,
-            input.run_if(session::has_input),
-            interact::hover,
-            interact::click.run_if(session::has_input),
-            interact::pursue,
-            interact::show_hover,
-            rig_camera,
-            update_cave_params,
-            follow_actors,
-            creatures::animate,
-            creatures::soften::<false>,
-            creatures::snuff,
-            creatures::effects,
-            tend_the_dead,
-            (
-                animate_props,
-                torch_flicker,
-                // A dark copy loses the authored handle used to look up the
-                // model shader. Resolve new rigs before shading this view.
-                lighting::effects.before(surface::upgrade_model_materials),
-                lighting::shade.after(surface::upgrade_model_materials),
-                lighting::shade_models,
-                lighting::lamps,
-                dock::reconcile,
-                dock::draw,
-                hud::update,
-                loot_labels::show,
-                pile_picker::draw,
+                startup::renderer_ready,
+                chrome::setup,
+                setup,
+                portrait::setup,
+                hud::setup,
+                drag::setup,
+                interact::setup,
+                screen::setup,
+                character::setup,
+                minimap::setup,
+                map_journal::setup,
+                cursor::setup,
             )
                 .chain(),
         )
-            .chain(),
-    )
-    .add_systems(
-        Update,
-        (
-            demo,
-            portrait::update.after(lighting::lamps),
-            creatures::detail::update.after(portrait::update),
-            autoplay::run,
-            autoplay::hunt,
-            minimap::toggle.after(inventory::typing),
-            minimap::show.after(minimap::toggle),
-            minimap::draw.after(minimap::show),
-            hud::fade_log,
-            boredom,
-            cursor::update,
-        ),
-    )
-    .add_systems(
-        PostUpdate,
-        shadow_slices::trim
-            .after(bevy::light::SimulationLightSystems::CheckLightVisibility)
-            .before(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
-    )
-    .add_systems(
-        PostUpdate,
-        frame_stats::frame_stats
-            .after(bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
-            .run_if(|diagnostics: Res<Diagnostics>| diagnostics.frame_stats.is_some()),
-    )
-    .add_systems(
-        PostUpdate,
-        scene::prefer_disclosed_weapon
-            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
-    )
-    // Capture the transforms and propagated UI visibility of the frame that
-    // the renderer is about to extract, including a menu folded this update.
-    .add_systems(Last, (capture, props::maintain_cache));
+        .add_systems(
+            PreUpdate,
+            (
+                chrome::controls::update.after(bevy::ui::UiSystems::Focus),
+                playtest_capture::keyboard.after(bevy::input::InputSystems),
+                hud::touch_keys
+                    .after(bevy::input::InputSystems)
+                    .run_if(resource_exists::<hud::TouchControls>),
+            ),
+        )
+        .add_systems(Last, playtest_capture::capture)
+        .add_systems(
+            Update,
+            (
+                (
+                    receive.run_if(startup::ready_for_scene),
+                    creatures::loading::poll,
+                    scene::evict_dormant,
+                    startup::fit_window,
+                    startup::tick,
+                )
+                    .chain(),
+                (
+                    playback::release,
+                    react,
+                    settings::resume_travel,
+                    settings::toggles,
+                )
+                    .chain(),
+                (
+                    pile_picker::update,
+                    interact::keys,
+                    hud::buttons,
+                    dock::buttons,
+                    loot_labels::clicks,
+                )
+                    .chain()
+                    .run_if(session::has_input),
+                (
+                    (progression::sync, progression::controls).chain(),
+                    (
+                        map_journal::route::sync,
+                        map_journal::route::keyboard,
+                        map_journal::route::pointer,
+                        map_journal::route::buttons,
+                        map_journal::keyboard,
+                    )
+                        .chain(),
+                    (screen::typing, character::buttons, map_journal::buttons).chain(),
+                    (
+                        screen::show,
+                        map_journal::show,
+                        map_journal::route::draw,
+                        character::show,
+                        progression::draw,
+                        progression::focus,
+                    )
+                        .chain(),
+                )
+                    .chain(),
+                (
+                    drag::update,
+                    inventory::controls,
+                    inventory::typing,
+                    portrait::controls,
+                    interact::panel,
+                    equipment::draw_paperdoll,
+                    chrome::skin,
+                    chrome::scroll,
+                )
+                    .chain(),
+                interact::panel_buttons,
+                input.run_if(session::has_input),
+                interact::hover,
+                interact::click.run_if(session::has_input),
+                interact::pursue,
+                interact::show_hover,
+                rig_camera,
+                update_cave_params,
+                follow_actors,
+                creatures::animate,
+                creatures::soften::<false>,
+                creatures::snuff,
+                creatures::effects,
+                tend_the_dead,
+                (
+                    animate_props,
+                    torch_flicker,
+                    // A dark copy loses the authored handle used to look up the
+                    // model shader. Resolve new rigs before shading this view.
+                    lighting::effects.before(surface::upgrade_model_materials),
+                    lighting::shade.after(surface::upgrade_model_materials),
+                    lighting::shade_models,
+                    lighting::lamps,
+                    dock::reconcile,
+                    dock::draw,
+                    hud::update,
+                    loot_labels::show,
+                    pile_picker::draw,
+                )
+                    .chain(),
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                demo,
+                portrait::update.after(lighting::lamps),
+                creatures::detail::update.after(portrait::update),
+                autoplay::run,
+                autoplay::hunt,
+                minimap::toggle.after(inventory::typing),
+                minimap::show.after(minimap::toggle),
+                minimap::draw.after(minimap::show),
+                hud::fade_log,
+                boredom,
+                cursor::update,
+            ),
+        )
+        .add_systems(
+            PostUpdate,
+            shadow_slices::trim
+                .after(bevy::light::SimulationLightSystems::CheckLightVisibility)
+                .before(
+                    bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible,
+                ),
+        )
+        .add_systems(
+            PostUpdate,
+            frame_stats::frame_stats
+                .after(
+                    bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible,
+                )
+                .run_if(|diagnostics: Res<Diagnostics>| diagnostics.frame_stats.is_some()),
+        )
+        .add_systems(
+            PostUpdate,
+            scene::prefer_disclosed_weapon
+                .before(bevy::transform::TransformSystems::Propagate)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+        )
+        // Capture the transforms and propagated UI visibility of the frame that
+        // the renderer is about to extract, including a menu folded this update.
+        .add_systems(Last, (capture, props::maintain_cache));
     install_shutdown(&mut app);
     // Timing frames also attributes the animation work in them.
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());
+        app.init_resource::<shadow_slices::Rejected>();
         frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
@@ -734,7 +744,7 @@ pub(crate) struct Diagnostics {
     /// Line up women alike but for one aspect of their chest.
     bust_study: Option<BustStudy>,
     /// Limit line-ups to these creatures, by their bestiary names.
-    families: Vec<String>,
+    families: Vec<&'static str>,
     /// What the bestiary's humanoids wear at first.
     outfit: creatures::Wardrobe,
     /// Independent visual equipment for offline composition review.
@@ -898,10 +908,12 @@ struct Game {
 }
 
 impl Game {
+    const HURT_SECONDS: f32 = 0.35;
+
     /// Schedule the red hit flash to fire at the exact strike impact / flight arrival time.
     pub(crate) fn schedule_hurt(&mut self, delay: f32) {
         if delay <= 0.0 {
-            self.hurt = 0.35;
+            self.hurt = Self::HURT_SECONDS;
         } else {
             self.pending_hurts.push(delay);
         }
@@ -1295,7 +1307,10 @@ fn setup(
     if diagnostics.capture_headless {
         use bevy::render::render_resource::{TextureFormat, TextureUsages};
         let mut image = Image::new_target_texture(
-            CAPTURE_WIDTH, CAPTURE_HEIGHT, TextureFormat::Rgba8UnormSrgb, None,
+            CAPTURE_WIDTH,
+            CAPTURE_HEIGHT,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
         );
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let handle = images.add(image);

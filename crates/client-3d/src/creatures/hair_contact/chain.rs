@@ -26,12 +26,7 @@ fn memoized(distance: impl Fn(Vec3) -> f32) -> impl Fn(Vec3) -> f32 {
     let known = std::cell::RefCell::new(bevy::platform::collections::HashMap::new());
     move |p: Vec3| {
         let key = p.to_array().map(f32::to_bits);
-        if let Some(&value) = known.borrow().get(&key) {
-            return value;
-        }
-        let value = distance(p);
-        known.borrow_mut().insert(key, value);
-        value
+        *known.borrow_mut().entry(key).or_insert_with(|| distance(p))
     }
 }
 
@@ -132,8 +127,46 @@ mod transport_tests {
                 assert!(point.distance(Vec3::new(0.10, -0.24, 0.0)) >= 0.099);
             }
         }
-        assert!(worst < 0.003, "drift {worst}");
-        assert!(work * 2 < baseline, "queries {work}/{baseline}");
+        assert!(worst < 0.002, "drift {worst}");
+        assert!(work * 100 < baseline * 42, "queries {work}/{baseline}");
+    }
+
+    #[test]
+    fn long_lock_keeps_its_length_and_follows_fast_turns_at_low_frame_rates() {
+        // The tip must catch up even when the root moves farther than a
+        // segment per frame. Include contact on one side of the swing.
+        let rest = std::array::from_fn::<_, 16, _>(|i| Vec3::NEG_Y * (0.032 * i as f32));
+        let mut pinned = [false; 16];
+        pinned[0] = true;
+        let field = |p: Vec3| p.distance(Vec3::new(0.10, -0.24, 0.0)) - 0.09;
+        for hz in [15, 30, 60] {
+            let dt = 1.0 / hz as f32;
+            let mut fitted = rest.to_vec();
+            let mut reference = rest.to_vec();
+            for tick in 1..=hz {
+                let phase = std::f32::consts::TAU * tick as f32 / hz as f32;
+                let targets = rest.map(|p| p + Vec3::X * (0.12 * phase.sin()));
+                fitted =
+                    advance::<MOTION>(&fitted, &targets, &rest, dt, &[0.01; 16], &pinned, field);
+                reference =
+                    advance::<FULL>(&reference, &targets, &rest, dt, &[0.01; 16], &pinned, field);
+                assert_eq!(fitted[0], targets[0]);
+                for (p, ideal) in fitted.iter().zip(&reference) {
+                    assert!(
+                        p.distance(*ideal) < 0.026,
+                        "{hz} Hz frame {tick}: {p:?} vs {ideal:?}"
+                    );
+                    assert!(field(*p) >= 0.009, "{hz} Hz frame {tick}: {p:?}");
+                }
+                for pair in fitted.windows(2) {
+                    let length = pair[0].distance(pair[1]);
+                    assert!(
+                        (length - 0.032).abs() < 0.005,
+                        "{hz} Hz frame {tick}: {length}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -360,10 +393,17 @@ fn solve<const PASSES: usize>(
     let lengths: Vec<_> = rest.windows(2).map(|p| p[0].distance(p[1])).collect();
     let mut before = points.clone();
     let mut settling = false;
-    for _ in 0..PASSES {
+    for pass in 0..PASSES {
         before.copy_from_slice(&points);
-        // A few inexpensive length sweeps distribute contact along the lock.
-        for _ in 0..4 {
+        // Successive over-relaxation propagates tension down a moving lock
+        // faster. Finish with ordinary sweeps to remove residual stretch.
+        // Keep construction and the full reference solve unchanged.
+        let (sweeps, relaxation) = if animated && PASSES != FULL && pass + 1 < PASSES {
+            (2, 1.6)
+        } else {
+            (4, 1.0)
+        };
+        for _ in 0..sweeps {
             for (i, &length) in lengths.iter().enumerate() {
                 let delta = points[i + 1] - points[i];
                 let current = delta.length();
@@ -371,7 +411,8 @@ fn solve<const PASSES: usize>(
                 if current < 1e-7 || mobility == 0 {
                     continue;
                 }
-                let correction = delta * ((current - length) / current / mobility as f32);
+                let correction =
+                    delta * ((current - length) / current / mobility as f32) * relaxation;
                 if !pinned[i] {
                     points[i] = apply_movement(
                         points[i],

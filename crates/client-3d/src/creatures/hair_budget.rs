@@ -9,8 +9,8 @@ use bevy::prelude::Resource;
 /// Where hair contact solves run.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum HairSolving {
-    /// Every frame, on the main thread, before the frame is drawn: exact
-    /// and deterministic, for tests, benchmarks and still reviews.
+    /// Finish every wearer before drawing the frame. Independent solves
+    /// can run together, but publication stays synchronous and ordered.
     #[default]
     Inline,
     /// On background threads, written when finished: for play.

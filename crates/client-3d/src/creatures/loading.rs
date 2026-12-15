@@ -301,24 +301,35 @@ impl GenericStandIns {
 
 #[derive(Resource, Default)]
 pub(crate) struct ModelLoading {
+    workers: [Worker; 2],
+    next_install: usize,
+}
+
+/// Each worker owns its mesh asset IDs and corresponding detail sources.
+/// They must stay paired through installation, even after another job finishes.
+#[derive(Default)]
+struct Worker {
     generator: Option<Generator>,
     task: Option<Task<Finished>>,
+    actor: Option<Entity>,
 }
 
 impl ModelLoading {
     pub(crate) fn busy(&self) -> bool {
-        self.task.is_some()
+        self.workers.iter().any(|w| w.task.is_some())
     }
-}
 
-#[cfg(test)]
-impl ModelLoading {
+    #[cfg(test)]
+    fn with_task(task: Task<Finished>) -> Self {
+        let mut loading = Self::default();
+        loading.workers[0].task = Some(task);
+        loading
+    }
+
+    #[cfg(test)]
     pub(crate) fn blocked_for_tests() -> Self {
         let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-        Self {
-            generator: None,
-            task: Some(pool.spawn(bevy::tasks::futures_lite::future::pending())),
-        }
+        Self::with_task(pool.spawn(bevy::tasks::futures_lite::future::pending()))
     }
 }
 
@@ -654,142 +665,238 @@ impl Prepared {
     }
 }
 
-/// Poll once; never wait for geometry. One active job bounds CPU contention and
-/// completed-result memory, including when an entire crowd enters the view.
-pub(crate) fn poll(world: &mut World) {
-    let mut loading = world.remove_resource::<ModelLoading>().unwrap_or_default();
-    let mut installed_live = false;
-    if let Some(task) = &mut loading.task {
-        if let Some(finished) =
-            bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))
-        {
-            loading.task = None;
-            loading.generator = Some(finished.generator);
-            match finished.job {
-                Job::Live { entity, egg } => {
-                    let current = world
-                        .get::<PendingModel>(entity)
-                        .is_some_and(|p| p.egg == egg);
-                    if current {
-                        match finished.result {
-                            Ok(prepared) => {
-                                installed_live = true;
-                                let generator =
-                                    loading.generator.as_mut().expect("completed worker");
-                                let rig = prepared.install(world, entity, &mut generator.sources);
-                                let hand = rig.joint(J::HandR);
-                                world.entity_mut(egg).despawn();
+impl Worker {
+    fn take_ready(&mut self) -> Option<Finished> {
+        let task = self.task.as_mut()?;
+        let done = bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))?;
+        self.task = None;
+        self.actor = None;
+        Some(done)
+    }
+
+    fn install(&mut self, world: &mut World, finished: Finished) -> bool {
+        let mut installed_live = false;
+        self.generator = Some(finished.generator);
+        match finished.job {
+            Job::Live { entity, egg } => {
+                let current = world
+                    .get::<PendingModel>(entity)
+                    .is_some_and(|p| p.egg == egg);
+                if current {
+                    match finished.result {
+                        Ok(prepared) => {
+                            installed_live = true;
+                            let generator = self.generator.as_mut().expect("completed worker");
+                            let rig = prepared.install(world, entity, &mut generator.sources);
+                            let hand = rig.joint(J::HandR);
+                            world.entity_mut(egg).despawn();
+                            world
+                                .entity_mut(entity)
+                                .remove::<(PendingModel, LoadFailed, Snuffed)>()
+                                .insert(rig);
+                            if let Some(hand) = hand {
                                 world
-                                    .entity_mut(entity)
-                                    .remove::<(PendingModel, LoadFailed, Snuffed)>()
-                                    .insert(rig);
-                                if let Some(hand) = hand.filter(|_| {
-                                    world
-                                        .resource::<crate::Game>()
-                                        .actors
-                                        .values()
-                                        .any(|&e| e == entity)
-                                }) {
-                                    world
-                                        .resource_mut::<crate::Game>()
-                                        .hands
-                                        .insert(entity, hand);
-                                    world
-                                        .run_system_cached(crate::scene::refresh_held)
-                                        .expect("ready-hand reconciliation");
-                                }
+                                    .run_system_cached_with(
+                                        crate::scene::install_hand,
+                                        (entity, hand),
+                                    )
+                                    .expect("ready-hand reconciliation");
                             }
-                            Err(message) => {
-                                error!("Creature model preparation failed: {message}");
-                                world
-                                    .entity_mut(entity)
-                                    .remove::<PendingModel>()
-                                    .insert(LoadFailed);
-                            }
+                        }
+                        Err(message) => {
+                            error!("Creature model preparation failed: {message}");
+                            world
+                                .entity_mut(entity)
+                                .remove::<PendingModel>()
+                                .insert(LoadFailed);
                         }
                     }
                 }
-                Job::Generic { model, base_scale } => match finished.result {
-                    Ok(prepared) => {
-                        let clock =
-                            world
-                                .get_resource_mut::<GenericStandIns>()
-                                .map_or(1, |mut g| {
-                                    g.clock += 1;
-                                    g.clock
-                                });
-                        let template =
-                            GenericTemplate::from_prepared(prepared, world, base_scale, clock);
-                        if let Some(mut generics) = world.get_resource_mut::<GenericStandIns>() {
-                            generics.insert(model, template);
-                        }
-                    }
-                    Err(message) => {
-                        error!("Generic stand-in preparation failed for {model:?}: {message}");
-                    }
-                },
             }
+            Job::Generic { model, base_scale } => match finished.result {
+                Ok(prepared) => {
+                    let clock = world
+                        .get_resource_mut::<GenericStandIns>()
+                        .map_or(1, |mut g| {
+                            g.clock += 1;
+                            g.clock
+                        });
+                    let template =
+                        GenericTemplate::from_prepared(prepared, world, base_scale, clock);
+                    if let Some(mut generics) = world.get_resource_mut::<GenericStandIns>() {
+                        generics.insert(model, template);
+                    }
+                }
+                Err(message) => {
+                    error!("Generic stand-in preparation failed for {model:?}: {message}");
+                }
+            },
+        }
+
+        installed_live
+    }
+
+    fn start(&mut self, world: &World, job: Job, look: Look) {
+        self.actor = match job {
+            Job::Live { entity, .. } => Some(entity),
+            Job::Generic { .. } => None,
+        };
+        let mode = match job {
+            Job::Live { entity, .. }
+                if world
+                    .get::<crate::ActorBody>(entity)
+                    .is_some_and(|b| !b.own) =>
+            {
+                world
+                    .get_resource::<crate::render_profile::RenderProfile>()
+                    .map_or(Detail::Full, Detail::for_npc)
+            }
+            _ => Detail::Full,
+        };
+        let generator = self.generator.take();
+        let materials = world.resource::<PropLibrary>().materials.clone();
+        let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        self.task = Some(pool.spawn(async move {
+            let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                generator.prepare_with_detail(&look, mode)
+            }))
+            .map_err(|panic| {
+                panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "unknown worker panic".into())
+            });
+            if result.is_err() {
+                generator.collect();
+            }
+            Finished {
+                generator,
+                job,
+                result,
+            }
+        }));
+    }
+}
+
+fn next_live(world: &mut World, loading: &ModelLoading) -> Option<(Job, Look)> {
+    let mut candidates = world.query::<(Entity, &PendingModel, Option<&crate::ActorBody>)>();
+    candidates.iter(world).next()?;
+    let camera = world
+        .query_filtered::<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>()
+        .single(world)
+        .ok();
+    let focus = world
+        .get_resource::<crate::Game>()
+        .map_or(Vec3::ZERO, |game| crate::world(game.feet_world));
+    candidates
+        .iter(world)
+        .filter(|(entity, _, _)| !loading.workers.iter().any(|w| w.actor == Some(*entity)))
+        .min_by_key(|(entity, _, body)| {
+            let Some(body) = body else {
+                return (3, u32::MAX, entity.to_bits());
+            };
+            let center = body.goal + Vec3::Y * body.height * 0.5;
+            let visible = camera.is_some_and(|(camera, eye)| {
+                camera.world_to_viewport(eye, center).is_ok_and(|at| {
+                    camera
+                        .logical_viewport_rect()
+                        .is_some_and(|rect| rect.contains(at))
+                })
+            });
+            // Non-negative squared distances sort in floating-point bit order.
+            let rank = if body.own {
+                0
+            } else if visible {
+                1
+            } else {
+                2
+            };
+            (
+                rank,
+                body.goal.distance_squared(focus).to_bits(),
+                entity.to_bits(),
+            )
+        })
+        .map(|(entity, pending, _)| {
+            (
+                Job::Live {
+                    entity,
+                    egg: pending.egg,
+                },
+                pending.look.clone(),
+            )
+        })
+}
+
+/// Keep one async thread available for hair, independent of the frame scheduler.
+/// Tablets and small pools retain a single generator and its cache.
+fn worker_limit(profile: Option<&crate::render_profile::RenderProfile>, threads: usize) -> usize {
+    if threads >= 3 && profile.is_some_and(|p| p.parallel_models) {
+        2
+    } else {
+        1
+    }
+}
+
+pub(crate) fn poll(world: &mut World) {
+    let threads = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).thread_num();
+    let limit = worker_limit(world.get_resource(), threads);
+    poll_workers(world, limit);
+}
+
+fn poll_workers(world: &mut World, limit: usize) {
+    let mut loading = world.remove_resource::<ModelLoading>().unwrap_or_default();
+    // Spend at most one installation per frame, alternating when both finish.
+    let mut installed_live = false;
+    for offset in 0..loading.workers.len() {
+        let index = (loading.next_install + offset) % loading.workers.len();
+        let worker = &mut loading.workers[index];
+        if let Some(done) = worker.take_ready() {
+            installed_live = worker.install(world, done);
+            loading.next_install = 1 - index;
+            break;
         }
     }
-    if loading.task.is_none() {
-        // Live visible actors always take strict priority over idle pre-warming.
-        let next_live = world
-            .query::<(Entity, &PendingModel, Option<&crate::ActorBody>)>()
-            .iter(world)
-            // Build the camera subject first, even when a crowd spawned before it.
-            .min_by_key(|(e, _, body)| (!body.is_some_and(|b| b.own), e.to_bits()))
-            .map(|(e, p, _)| {
-                (
-                    Job::Live {
-                        entity: e,
-                        egg: p.egg,
-                    },
-                    p.look.clone(),
-                )
-            });
-        let next = next_live.or_else(|| {
-            let model = world.get_resource::<GenericStandIns>()?.next_to_warm()?;
+    // Give the player exclusive priority at startup. Never queue a second
+    // copy of an active actor or prewarm while live work is outstanding.
+    for index in 0..limit {
+        if loading.workers[index].task.is_some() {
+            continue;
+        }
+        if loading
+            .workers
+            .iter()
+            .filter_map(|w| w.actor)
+            .any(|e| world.get::<crate::ActorBody>(e).is_some_and(|b| b.own))
+        {
+            break;
+        }
+        if let Some((job, look)) = next_live(world, &loading) {
+            if crate::props::profile_builds() {
+                eprintln!("3d_model_dispatch worker={index} limit={limit}");
+            }
+            loading.workers[index].start(world, job, look);
+        } else {
+            break;
+        }
+    }
+    if loading.workers[1].task.is_none() {
+        // Never retain a second source cache after draining the crowd.
+        loading.workers[1].generator = None;
+    }
+    if !loading.busy() {
+        if let Some(model) = world
+            .get_resource::<GenericStandIns>()
+            .and_then(GenericStandIns::next_to_warm)
+        {
             let look = Look::of(model, 0);
-            let base_scale = look.scale;
-            Some((Job::Generic { model, base_scale }, look))
-        });
-        if let Some((job, look)) = next {
-            let mode = match job {
-                Job::Live { entity, .. }
-                    if world
-                        .get::<crate::ActorBody>(entity)
-                        .is_some_and(|b| !b.own) =>
-                {
-                    world
-                        .get_resource::<crate::render_profile::RenderProfile>()
-                        .map_or(Detail::Full, Detail::for_npc)
-                }
-                _ => Detail::Full,
+            let job = Job::Generic {
+                model,
+                base_scale: look.scale,
             };
-            let generator = loading.generator.take();
-            let materials = world.resource::<PropLibrary>().materials.clone();
-            let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-            loading.task = Some(pool.spawn(async move {
-                let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    generator.prepare_with_detail(&look, mode)
-                }))
-                .map_err(|panic| {
-                    panic
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                        .unwrap_or_else(|| "unknown worker panic".into())
-                });
-                if result.is_err() {
-                    generator.collect();
-                }
-                Finished {
-                    generator,
-                    job,
-                    result,
-                }
-            }));
+            loading.workers[0].start(world, job, look);
         }
     }
     if !installed_live {

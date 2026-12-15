@@ -428,14 +428,29 @@ fn everyone() -> Vec<&'static str> {
         .collect()
 }
 
+/// Resolve labels before opening the window so a typo cannot silently
+/// omit a requested family from a capture set.
+pub(super) fn parse_families(value: &str) -> Result<Vec<&'static str>, String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .map(|name| {
+            if name.is_empty() {
+                return Err("empty name in --family".to_owned());
+            }
+            ROWS.iter()
+                .flat_map(|row| row.iter().copied())
+                .find(|label| label.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("unknown --family name {name}"))
+        })
+        .collect()
+}
+
 /// The line-up roster: everyone, or only the families asked for by name.
 fn roster(diagnostics: &Diagnostics) -> Vec<&'static str> {
     everyone()
         .into_iter()
-        .filter(|name| {
-            diagnostics.families.is_empty()
-                || diagnostics.families.iter().any(|family| family == name)
-        })
+        .filter(|name| diagnostics.families.is_empty() || diagnostics.families.contains(name))
         .collect()
 }
 
@@ -1275,17 +1290,24 @@ fn lineup(
         let (focus, offset) = if diagnostics.fallen_lineups {
             fallen_lineup_camera(&state, t, projection, &diagnostics)
         } else if close {
-            // Each of the first two in turn, the upper body filling the frame.
             let x = 3.4
                 + if t > 3.0 {
                     lineup_spacing(&diagnostics)
                 } else {
                     0.0
                 };
-            (
-                Vec3::new(x, -0.5 + height * 0.78, 1.2),
-                Vec3::new(0.0, 0.22, 1.0) * (height * 0.75).max(1.1),
-            )
+            if diagnostics.antic.is_some()
+                && (BEASTS.contains(&name) || ROGUE_BEASTS.contains(&name))
+            {
+                // A waist-up portrait can put the camera inside a running
+                // beast. Keep a fixed shot so the viewer can read the lap.
+                beast_antic_camera(x, height, projection, &diagnostics)
+            } else {
+                (
+                    Vec3::new(x, -0.5 + height * 0.78, 1.2),
+                    Vec3::new(0.0, 0.22, 1.0) * (height * 0.75).max(1.1),
+                )
+            }
         } else if diagnostics.women {
             // A figure study: the five upper bodies side by side.
             (
@@ -1444,7 +1466,41 @@ fn fallen_lineup_camera(
     };
     let focus = (bounds.0 + bounds.1) * 0.5;
     let half = (bounds.1 - bounds.0) * 0.5;
-    let base_direction = Vec3::new(0.0, 0.7, 1.0).normalize();
+    fit_lineup_view(
+        focus,
+        half,
+        Vec3::new(0.0, 0.7, 1.0),
+        projection,
+        diagnostics,
+    )
+}
+
+fn beast_antic_camera(
+    x: f32,
+    height: f32,
+    projection: &Projection,
+    diagnostics: &Diagnostics,
+) -> (Vec3, Vec3) {
+    // Allow for a 1.4-unit lap diameter plus the body, and vertical
+    // excursions by small fliers. No per-frame mesh bounds or camera chase.
+    let height = height.max(1.25);
+    fit_lineup_view(
+        Vec3::new(x, -0.5 + height * 0.5, 1.2),
+        Vec3::new(1.8, height * 0.5, 1.35),
+        Vec3::new(0.0, 0.18, 1.0),
+        projection,
+        diagnostics,
+    )
+}
+
+fn fit_lineup_view(
+    focus: Vec3,
+    half: Vec3,
+    direction: Vec3,
+    projection: &Projection,
+    diagnostics: &Diagnostics,
+) -> (Vec3, Vec3) {
+    let base_direction = direction.normalize();
     let direction = Quat::from_rotation_y(diagnostics.azimuth.unwrap_or(0.0)) * base_direction;
     let right = Vec3::Y.cross(direction).normalize();
     let up = direction.cross(right);

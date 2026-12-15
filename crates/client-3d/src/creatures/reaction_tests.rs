@@ -141,6 +141,41 @@ fn known_techniques_keep_distinct_motions_even_with_the_same_caption() {
 }
 
 #[test]
+fn slow_gaze_reaches_the_player_before_the_torch_flashes() {
+    let (mut app, _, target) = scene("rogue.confusing_gaze", "Gaze", true, true);
+    app.world_mut().get_mut::<ActorBody>(target).unwrap().own = true;
+    app.world_mut()
+        .resource_mut::<Game>()
+        .pending
+        .push(Happening::Hurt(ActorTarget::from_digest([12; 32])));
+    app.init_resource::<Time>()
+        .insert_resource(crate::playback::Pace(0.5))
+        .add_systems(
+            Update,
+            (effects, crate::camera::torch_flicker)
+                .chain()
+                .after(crate::scene::react),
+        );
+    let mut bolts = app.world_mut().query::<&Bolt>();
+    // Each 100 ms frame advances the presentation by 50 ms. The gaze
+    // launches at 500 ms and arrives at 820 ms.
+    for frame in 1..=17 {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(100));
+        app.update();
+        let game = app.world().resource::<Game>();
+        if frame < 17 {
+            assert_eq!(bolts.iter(app.world()).count(), 1);
+            assert_eq!(game.hurt, 0.0, "early flash on frame {frame}");
+        } else {
+            assert_eq!(bolts.iter(app.world()).count(), 0);
+            assert!((game.hurt - 0.32).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
 fn a_disclosed_harm_witness_animates_at_the_effects_arrival() {
     let (mut app, _, target_entity) = scene("spark_lance_fire", "A technique", true, true);
     let target = ActorTarget::from_digest([12; 32]);
@@ -311,7 +346,7 @@ fn a_death_waits_for_the_disclosed_flight_that_caused_it() {
         .dead
         .unwrap();
     assert!(
-        (dead - (-0.35 - travel)).abs() < 1e-5,
+        (DeathMotion::Collapse.advance(dead, travel) + 0.35).abs() < 1e-5,
         "death phase {dead} must wait {travel}s for the bolt"
     );
     // A death that follows in a later batch still waits for the flight.

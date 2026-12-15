@@ -358,6 +358,142 @@ fn concept_silhouettes_fit_wall_feet_and_travel_lanes() {
 }
 
 #[test]
+fn cave_build_does_not_run_unrelated_pool_jobs_on_the_calling_thread() {
+    use std::{sync::Barrier, thread, time::Duration};
+    let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(2).build();
+    // Arrange for unrelated work to be at the head of the global queue
+    // when the scene starts a batch. No elapsed-time threshold is asserted.
+    let started = std::sync::Arc::new(Barrier::new(3));
+    for _ in 0..2 {
+        let started = started.clone();
+        pool.spawn(async move {
+            started.wait();
+            thread::sleep(Duration::from_millis(75));
+        })
+        .detach();
+    }
+    started.wait();
+    let unrelated = pool.spawn(async { thread::current().id() });
+    let mut published = Vec::new();
+    CaveWorld::default().build_on(&pool, &[IVec3::X, IVec3::ZERO], |chunk, _| {
+        published.push(chunk)
+    });
+    assert_eq!(published, [IVec3::X, IVec3::ZERO]);
+    assert_ne!(bevy::tasks::block_on(unrelated), thread::current().id());
+}
+
+#[test]
+fn batched_chunks_match_serial_geometry_on_cold_and_warm_seams() {
+    let mut cave = CaveWorld::default();
+    let solid = Solid {
+        key: 7,
+        seen: true,
+        lit: true,
+    };
+    let cells = [-1, 0, CHUNK - 1, CHUNK].map(|x| (IVec3::X * x, solid));
+    cave.update(cells.into(), HashMap::new(), HashSet::new());
+    let chunks = [IVec3::X, IVec3::ZERO, IVec3::NEG_X, IVec3::Y];
+    let positions = |built: ChunkMeshes| {
+        built.rock.map(|mesh| {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("missing positions")
+            };
+            points.clone()
+        })
+    };
+    let expected = chunks.map(|chunk| (chunk, positions(cave.build(chunk))));
+    assert!(expected[..3].iter().all(|(_, rock)| rock.is_some()));
+    assert!(expected[3].1.is_none());
+    let edges = std::mem::take(&mut cave.edges.0);
+    assert!(!edges.is_empty());
+    let samples = std::mem::take(&mut cave.displacement);
+    assert!(!samples.is_empty());
+    for _ in 0..2 {
+        let mut actual = Vec::new();
+        cave.build_chunks(&chunks, |chunk, built| {
+            actual.push((chunk, positions(built)))
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(cave.displacement, samples);
+        assert_eq!(cave.edges.0, edges);
+    }
+}
+
+#[test]
+fn cached_edges_follow_incident_topology_styles_and_floor_pins() {
+    let mut world = CaveWorld::default();
+    let cell = IVec3::NEG_X;
+    let adjacent = IVec3::ZERO;
+    let solid = Solid {
+        key: 7,
+        seen: true,
+        lit: true,
+    };
+    let mut solids = HashMap::from([(cell, solid)]);
+    let open = HashMap::from([(cell + IVec3::Y, Appearance::Lit)]);
+    let chunk = chunk_of(cell);
+    let positions = |world: &mut CaveWorld| {
+        let mesh = world.build(chunk).rock.unwrap();
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing positions")
+        };
+        points.clone()
+    };
+    let compare = |world: &mut CaveWorld| {
+        let warm = positions(world);
+        world.edges.0.clear();
+        assert_eq!(
+            warm,
+            positions(world),
+            "warm geometry differs from a fresh build"
+        );
+        warm
+    };
+    world.update(solids.clone(), open.clone(), HashSet::new());
+    let isolated = positions(&mut world);
+    let smooth = world.edges.0.clone();
+    world.update(
+        solids.clone(),
+        HashMap::from([(cell + IVec3::Y, Appearance::Unlit)]),
+        HashSet::new(),
+    );
+    assert_eq!(
+        world.edges.0, smooth,
+        "light changes reuse the same edge samples"
+    );
+    solids.insert(adjacent, solid);
+    world.update(solids.clone(), open.clone(), HashSet::new());
+    let joined = compare(&mut world);
+    assert_ne!(isolated, joined);
+    world.update_styles(
+        HashMap::from([(
+            adjacent,
+            CaveStyle {
+                form: CaveForm::Coursed,
+                ..default()
+            },
+        )]),
+        HashMap::new(),
+    );
+    assert_ne!(compare(&mut world), joined);
+    world.update_styles(HashMap::new(), HashMap::new());
+    assert_eq!(compare(&mut world), joined);
+    world.update(
+        solids.clone(),
+        open.clone(),
+        HashSet::from([adjacent + IVec3::Y]),
+    );
+    assert_ne!(compare(&mut world), joined);
+    solids.remove(&adjacent);
+    world.update(solids, open, HashSet::new());
+    assert_eq!(compare(&mut world), isolated);
+}
+
+#[test]
 fn mixed_forms_share_edge_vertices_across_chunks() {
     let left = IVec3::new(CHUNK - 1, 0, 0);
     let right = left + IVec3::X;
@@ -618,7 +754,10 @@ fn moving_a_blocker_refreshes_the_other_side_of_the_chunk_seam() {
                     },
                     Vec3::ONE,
                     CaveStyle::default(),
-                    true,
+                    &mut ChunkScratch {
+                        blocked: true,
+                        ..default()
+                    },
                     Some(&mut grid),
                 );
                 grid
@@ -702,6 +841,32 @@ fn open_or_item_changes_keep_the_solid_index() {
         world.update(world.solids.clone(), open.clone(), blocked);
         assert_eq!(world.chunk_solids[&chunk].capacity(), capacity);
     }
+}
+
+#[test]
+fn light_changes_only_rebuild_chunks_that_read_the_changed_coverage() {
+    let mut world = CaveWorld::default();
+    let air = IVec3::ZERO;
+    let floor = air - IVec3::Y;
+    let wall = air - IVec3::X;
+    let solid = Solid {
+        seen: true,
+        lit: true,
+        key: 12,
+    };
+    let mut solids = HashMap::from([(floor, solid), (wall, solid), (floor - IVec3::X, solid)]);
+    let open = HashMap::from([(air, Appearance::Lit)]);
+    world.update(solids.clone(), open.clone(), HashSet::new());
+    solids.get_mut(&floor).unwrap().lit = false;
+    assert_eq!(
+        world.update(solids.clone(), open, HashSet::new()),
+        HashSet::from([chunk_of(floor)])
+    );
+    let unlit = HashMap::from([(air, Appearance::Unlit)]);
+    assert_eq!(
+        world.update(solids, unlit, HashSet::new()),
+        HashSet::from([chunk_of(air), chunk_of(floor), chunk_of(wall)])
+    );
 }
 
 #[test]
@@ -3608,7 +3773,7 @@ fn generated_calcite_footprint_intersects_its_sculpted_floor_triangles() {
         },
         Vec3::ONE,
         style,
-        false,
+        &mut ChunkScratch::default(),
         Some(&mut grid),
     );
     let height = |p: Vec3| {

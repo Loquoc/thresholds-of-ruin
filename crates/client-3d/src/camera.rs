@@ -45,12 +45,26 @@ type ActorLabelFilter = (With<Label>, Without<ActorBody>);
 #[cfg(test)]
 mod tests;
 
+/// Carry partial compass steps across frames, including a change of direction.
+#[derive(Default)]
+pub(crate) struct OrbitDrag(f32);
+
+impl OrbitDrag {
+    pub(crate) fn steps(&mut self, dx: f32, pixels: f32) -> i32 {
+        self.0 += dx;
+        let steps = (self.0 / pixels).trunc();
+        self.0 -= steps * pixels;
+        steps as i32
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     motion_events: Option<Res<Messages<MouseMotion>>>,
     mut motion_cursor: Local<bevy::ecs::message::MessageCursor<MouseMotion>>,
+    mut orbit: Local<OrbitDrag>,
     mut wheel: MessageReader<MouseWheel>,
     time: Res<Time>,
     net: Res<Net>,
@@ -60,6 +74,7 @@ pub(super) fn input(
 ) {
     // Typed advancement commands neither turn the camera nor move.
     if game.screen.is_some() || ui.keyboard(&game, &keys) {
+        *orbit = default();
         wheel.clear();
         if let Some(events) = motion_events.as_deref() {
             let _ = motion_cursor.read(events).count();
@@ -75,17 +90,16 @@ pub(super) fn input(
         rig.facing += 1;
     }
     if let Some(events) = motion_events.as_deref() {
-        if mouse
+        let dragging = mouse
             .as_deref()
-            .is_some_and(|m| m.pressed(MouseButton::Middle))
-            && !ui.pointer()
-        {
-            let dx: f32 = motion_cursor.read(events).map(|e| e.delta.x).sum();
-            if dx.abs() > 14.0 {
-                rig.facing += if dx > 0.0 { 1 } else { -1 };
+            .filter(|m| m.pressed(MouseButton::Middle) && !ui.pointer());
+        if dragging.is_none_or(|m| m.just_pressed(MouseButton::Middle)) {
+            *orbit = default();
+        }
+        for event in motion_cursor.read(events) {
+            if dragging.is_some() {
+                rig.facing += orbit.steps(event.delta.x, 14.);
             }
-        } else {
-            let _ = motion_cursor.read(events).count();
         }
     }
     if ui.pointer() {
@@ -565,27 +579,26 @@ pub(super) fn follow_actors(
 
 pub(super) fn torch_flicker(
     time: Res<Time>,
+    pace: Option<Res<crate::playback::Pace>>,
     mut game: ResMut<Game>,
     mut torch: Query<(&mut PointLight, &mut Visibility), With<Torch>>,
 ) {
-    let dt = time.delta_secs();
-    let t = time.elapsed_secs();
-    let mut trigger_hurt = false;
-    game.pending_hurts.retain_mut(|remaining| {
-        *remaining -= dt;
-        if *remaining <= 0.0 {
-            trigger_hurt = true;
-            false
-        } else {
-            true
-        }
-    });
-    if trigger_hurt {
-        game.hurt = 0.35;
-    } else if game.hurt > 0.0 {
-        game.hurt = (game.hurt - dt).max(0.0);
+    // Keep ambient flicker on the local clock. Hits follow the flight,
+    // including any time left in the frame after the latest arrival.
+    let dt = crate::playback::Pace::of(pace, time.delta_secs());
+    if dt > 0.0 && (game.hurt > 0.0 || !game.pending_hurts.is_empty()) {
+        let mut hurt = (game.hurt - dt).max(0.0);
+        game.pending_hurts.retain_mut(|remaining| {
+            *remaining -= dt;
+            if *remaining <= 0.0 {
+                hurt = hurt.max(Game::HURT_SECONDS + *remaining);
+            }
+            *remaining > 0.0
+        });
+        game.hurt = hurt;
     }
-    let red = game.hurt / 0.35;
+    let t = time.elapsed_secs();
+    let red = game.hurt / Game::HURT_SECONDS;
     let flicker = 1.0 + 0.06 * (t * 11.0).sin() + 0.04 * (t * 23.7).sin() + 0.03 * (t * 5.3).cos();
     if let Ok((mut light, mut visibility)) = torch.single_mut() {
         let lit = game

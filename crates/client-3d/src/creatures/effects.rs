@@ -5,6 +5,8 @@ use std::time::Duration;
 // ---------------------------------------------------------------------------
 // Effects: bolts, flashes, shockwaves and wards.
 
+const FALLBACK_FLIGHT: Duration = Duration::from_millis(320);
+
 #[derive(Component)]
 pub struct Bolt {
     from: Vec3,
@@ -108,7 +110,7 @@ fn effect_form(
     clippy::too_many_arguments,
     reason = "effect construction receives its asset stores and trajectory together"
 )]
-pub fn bolt(
+fn bolt(
     commands: &mut Commands,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
@@ -117,6 +119,7 @@ pub fn bolt(
     accent: Accent,
     delay: f32,
     wobble: f32,
+    landed: bool,
 ) {
     let model = sphere(library, meshes, accent);
     commands
@@ -128,13 +131,13 @@ pub fn bolt(
                 elapsed: Duration::ZERO,
                 wobble,
                 accent,
-                duration: Duration::from_millis(320),
+                duration: FALLBACK_FLIGHT,
                 arc: true,
-                impact: true,
+                impact: landed,
                 physical: false,
             },
             Transform::from_translation(from).with_scale(Vec3::ZERO),
-            Visibility::default(),
+            Visibility::Hidden,
         ))
         .with_children(|p| {
             model.attach(p);
@@ -166,7 +169,7 @@ pub fn flash(
                 base: size * 0.2,
             },
             Transform::from_translation(at).with_scale(Vec3::ZERO),
-            Visibility::default(),
+            Visibility::Hidden,
         ))
         .with_children(|p| model.attach(p));
 }
@@ -189,7 +192,7 @@ pub fn shockwave(
                 base: 0.15,
             },
             Transform::from_translation(at).with_scale(Vec3::ZERO),
-            Visibility::default(),
+            Visibility::Hidden,
         ))
         .with_children(|p| model.attach(p));
 }
@@ -214,7 +217,7 @@ pub fn ward(
                 },
                 Transform::from_translation(at + Vec3::Y * (0.3 + k as f32 * 0.5))
                     .with_scale(Vec3::ZERO),
-                Visibility::default(),
+                Visibility::Hidden,
             ))
             .with_children(|p| model.attach(p));
     }
@@ -225,14 +228,14 @@ pub fn effects(
     time: Res<Time>,
     mut library: ResMut<PropLibrary>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut bolts: Query<(Entity, &mut Bolt, &mut Transform), Without<Fade>>,
-    mut fades: Query<(Entity, &mut Fade, &mut Transform), Without<Bolt>>,
+    mut bolts: Query<(Entity, &mut Bolt, &mut Transform, &mut Visibility), Without<Fade>>,
+    mut fades: Query<(Entity, &mut Fade, &mut Transform, &mut Visibility), Without<Bolt>>,
     pace: Option<Res<crate::playback::Pace>>,
 ) {
     // Flights play at the presentation pace, like every other animation.
     let delta = time.delta().mul_f32(crate::playback::Pace::of(pace, 1.0));
     let dt = delta.as_secs_f32();
-    for (e, mut bolt, mut transform) in &mut bolts {
+    for (e, mut bolt, mut transform, mut visibility) in &mut bolts {
         let travel_dt = if !bolt.delay.is_zero() {
             if delta < bolt.delay {
                 bolt.delay -= delta;
@@ -244,6 +247,8 @@ pub fn effects(
         } else {
             delta
         };
+        // Zero scale alone leaves child lights active during windup.
+        visibility.set_if_neq(Visibility::Inherited);
         bolt.elapsed += travel_dt;
         let t = (bolt.elapsed.as_secs_f32() / bolt.duration.as_secs_f32()).min(1.0);
         let side = (bolt.to - bolt.from).cross(Vec3::Y).normalize_or_zero();
@@ -277,7 +282,7 @@ pub fn effects(
             }
         }
     }
-    for (e, mut fade, mut transform) in &mut fades {
+    for (e, mut fade, mut transform, mut visibility) in &mut fades {
         fade.t += dt;
         if fade.t < 0.0 {
             continue;
@@ -287,6 +292,7 @@ pub fn effects(
             commands.entity(e).despawn();
             continue;
         }
+        visibility.set_if_neq(Visibility::Inherited);
         let size = fade.base + fade.grow * ease(k);
         let thin = 1.0 - k * k;
         transform.scale = Vec3::new(size, size * thin.max(0.05), size);
@@ -316,7 +322,7 @@ fn halo(
                 base: size * 0.4,
             },
             Transform::from_translation(at).with_scale(Vec3::ZERO),
-            Visibility::default(),
+            Visibility::Hidden,
         ))
         .with_children(|p| model.attach(p));
 }
@@ -420,8 +426,9 @@ pub fn stage(
                 accent,
                 impact,
                 0.0,
+                landed,
             );
-            0.32
+            FALLBACK_FLIGHT.as_secs_f32()
         }
         Move::Hex => {
             bolt(
@@ -433,8 +440,9 @@ pub fn stage(
                 Accent::Violet,
                 impact,
                 0.2,
+                landed,
             );
-            0.32
+            FALLBACK_FLIGHT.as_secs_f32()
         }
         Move::Breath(accent) => {
             // A stream poured from the open jaw.
@@ -449,9 +457,10 @@ pub fn stage(
                     accent,
                     impact + k as f32 * 0.07,
                     0.1,
+                    landed,
                 );
             }
-            0.3
+            FALLBACK_FLIGHT.as_secs_f32()
         }
         Move::Gaze => {
             // The eyes kindle, and the stare crosses to the target's eyes.
@@ -474,8 +483,9 @@ pub fn stage(
                 Accent::Violet,
                 impact,
                 0.0,
+                landed,
             );
-            0.25
+            FALLBACK_FLIGHT.as_secs_f32()
         }
         Move::Drain => {
             // The life leaves the target and flows back into the caster.
@@ -489,6 +499,7 @@ pub fn stage(
                     Accent::Ember,
                     impact + k as f32 * 0.12,
                     0.12,
+                    landed,
                 );
             }
             0.0
@@ -509,9 +520,9 @@ pub fn stage(
         let (accent, size) = match action {
             Move::Touch(accent) => (accent, 0.55),
             Move::Bite(accent) => (accent, 0.4),
-            Move::Breath(accent) => (accent, 0.5),
             Move::Bash | Move::Shove => (Accent::Gold, 0.35),
-            Move::Cast(_) | Move::Hex | Move::Drain | Move::Fear | Move::Gaze => {
+            // Flights already flash at arrival. Fear has its own halo.
+            Move::Breath(_) | Move::Cast(_) | Move::Hex | Move::Drain | Move::Fear | Move::Gaze => {
                 (Accent::White, 0.0)
             }
             _ => (Accent::White, 0.32),
@@ -633,7 +644,7 @@ pub fn stage_authoritative(
                     base: size * 0.2,
                 },
                 Transform::from_translation(at).with_scale(Vec3::ZERO),
-                Visibility::default(),
+                Visibility::Hidden,
             ))
             .with_children(|p| model.attach(p));
     };
@@ -680,7 +691,7 @@ pub fn stage_authoritative(
                     physical: object_model.is_some(),
                 },
                 Transform::from_translation(from).with_scale(Vec3::ZERO),
-                Visibility::default(),
+                Visibility::Hidden,
             ))
             .with_children(|p| model.attach(p));
     }
@@ -692,6 +703,122 @@ mod authoritative_tests {
     use crate::{props::PropMaterials, Game};
     use tor_client_3d_model::Happening;
     use tor_protocol::{EffectAppearance, EffectCue, EffectDelivery, EffectTiming, Position};
+
+    #[test]
+    fn fallback_reaction_follows_the_leading_bolt_and_misses_never_flash() {
+        for landed in [true, false] {
+            for action in [
+                Move::Gaze,
+                Move::Breath(Accent::Ember),
+                Move::Cast(Accent::Travel),
+                Move::Hex,
+                Move::Drain,
+            ] {
+                let mut world = World::new();
+                let mut materials = Assets::<StandardMaterial>::default();
+                let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+                let arrival = stage(
+                    &mut world.commands(),
+                    &mut library,
+                    &mut Assets::default(),
+                    action,
+                    (Vec3::ZERO, 1.0),
+                    Some((Vec3::X, 1.0)),
+                    landed,
+                )
+                .unwrap();
+                world.flush();
+                let bolts = world.query::<&Bolt>().iter(&world).collect::<Vec<_>>();
+                assert!(!bolts.is_empty());
+                let first = bolts.iter().min_by_key(|b| b.delay).unwrap();
+                let expected = if action == Move::Drain {
+                    // Drain originates at the target.
+                    first.delay
+                } else {
+                    first.delay + first.duration
+                };
+                assert!(
+                    (arrival - expected.as_secs_f32()).abs() < 1e-6,
+                    "{action:?}: {arrival}"
+                );
+                assert!(bolts.iter().all(|bolt| bolt.impact == landed), "{action:?}");
+                if matches!(action, Move::Breath(_)) {
+                    assert_eq!(
+                        world.query::<&Fade>().iter(&world).count(),
+                        0,
+                        "breath should not flash on the target at launch"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn delayed_effect_roots_hide_the_light_and_mesh_until_launch() {
+        let mut app = App::new();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+        let mut meshes = Assets::default();
+        stage(
+            &mut app.world_mut().commands(),
+            &mut library,
+            &mut meshes,
+            Move::Gaze,
+            (Vec3::ZERO, 1.0),
+            Some((Vec3::X, 1.0)),
+            false,
+        );
+        app.world_mut().flush();
+        app.init_resource::<Time>()
+            .insert_resource(library)
+            .insert_resource(meshes)
+            .add_systems(Update, effects);
+        let world = app.world_mut();
+        let (bolt, children) = world
+            .query_filtered::<(Entity, &Children), With<Bolt>>()
+            .single(world)
+            .unwrap();
+        assert!(children
+            .iter()
+            .any(|e| world.get::<PointLight>(e).is_some()));
+        let halo = world
+            .query_filtered::<Entity, With<Fade>>()
+            .single(world)
+            .unwrap();
+        for (ms, bolt_visible, halo_visible) in [
+            (0, false, false),
+            (250, false, false),
+            (125, false, true),
+            (125, true, true),
+            (0, true, true),
+        ] {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(ms));
+            app.update();
+            for (entity, visible) in [(bolt, bolt_visible), (halo, halo_visible)] {
+                assert_eq!(
+                    *app.world().get::<Visibility>(entity).unwrap(),
+                    if visible {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    }
+                );
+            }
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(320));
+        app.update();
+        let world = app.world_mut();
+        assert!(world.get::<Bolt>(bolt).is_none());
+        assert_eq!(
+            world.query::<&Fade>().iter(world).count(),
+            1,
+            "a miss leaves only the caster halo"
+        );
+    }
 
     #[test]
     fn delayed_bolt_uses_the_remainder_of_its_starting_frame() {
@@ -725,12 +852,17 @@ mod authoritative_tests {
                         physical: false,
                     },
                     Transform::from_scale(Vec3::ZERO),
+                    Visibility::Hidden,
                 ))
                 .id();
             app.update();
             let transform = app.world().get::<Transform>(entity).unwrap();
             assert!((transform.translation.x - expected_x).abs() < 1e-6);
             assert_eq!(transform.scale.x > 0.0, visible);
+            assert_eq!(
+                app.world().get::<Visibility>(entity) == Some(&Visibility::Inherited),
+                visible
+            );
         }
     }
 
@@ -757,6 +889,7 @@ mod authoritative_tests {
                     physical: false,
                 },
                 Transform::from_scale(Vec3::ZERO),
+                Visibility::Hidden,
             ));
         }
         for tick in 1..16 {

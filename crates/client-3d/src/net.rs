@@ -45,6 +45,8 @@ pub struct Network {
     /// A view carrying the observer's own step, gathering the same turn's
     /// updates that follow it, and when it began waiting.
     stepping: Option<(Box<View>, Instant)>,
+    /// Give each travel picture time to gather the other actors' turns.
+    travelling: bool,
     ready: bool,
     capturing: bool,
     closed: bool,
@@ -63,6 +65,7 @@ impl Network {
                 events,
                 held: None,
                 stepping: None,
+                travelling: false,
                 ready: false,
                 capturing: false,
                 closed: false,
@@ -98,6 +101,7 @@ impl Network {
             return Err("Waiting for the current request");
         }
         self.ready = false;
+        self.travelling = matches!(command.command, Cmd::Travel(_));
         self.commands
             .try_send(command)
             .map_err(|_| "Connection is not accepting input")
@@ -112,8 +116,12 @@ impl Network {
     /// never earlier: readiness must follow the views that precede it.
     fn deliver(&mut self, event: Event) -> Event {
         match &event {
-            Event::Ready => self.ready = true,
+            Event::Ready => {
+                self.travelling = false;
+                self.ready = true;
+            }
             Event::Fatal(_) => {
+                self.travelling = false;
                 self.ready = false;
                 self.fatal_reported = true;
             }
@@ -139,7 +147,12 @@ impl Network {
         // An own step's view waits for what follows it in the same turn.
         if let Some((view, since)) = self.stepping.take() {
             let (view, ended) = self.gather(view);
-            if ended || since.elapsed() >= STEP_GATHER {
+            let limit = if self.travelling {
+                TRAVEL_GATHER
+            } else {
+                STEP_GATHER
+            };
+            if ended || since.elapsed() >= limit {
                 batch.push(Event::View(view));
             } else {
                 self.stepping = Some((view, since));
@@ -191,6 +204,12 @@ impl Network {
             match self.events.try_recv() {
                 Ok(Event::View(newer)) if mergeable(&view, &newer) => {
                     view = merge(view, newer);
+                }
+                // Start the next turn's deadline at read-ahead, including
+                // the time spent presenting this one. Readiness stays ordered.
+                Ok(Event::View(next)) if self.travelling && carries_own_step(&next) => {
+                    self.stepping = Some((next, Instant::now()));
+                    return (view, true);
                 }
                 Ok(other) => {
                     self.held = Some(other);
@@ -258,6 +277,9 @@ impl Drop for Network {
 /// relays a turn's updates back to back, so this is only a bound for a stalled
 /// stream; it stays well inside the presentation lookahead.
 const STEP_GATHER: Duration = Duration::from_millis(60);
+/// Each travel step can precede several partial observations. Gather
+/// until the following step or Ready, with a hard bound for a stalled stream.
+const TRAVEL_GATHER: Duration = Duration::from_millis(500);
 
 fn carries_own_step(view: &View) -> bool {
     view.activity.spans.iter().any(|(_, span)| {
@@ -1148,6 +1170,13 @@ mod tests {
 
     #[test]
     fn an_aimed_device_takes_the_next_direction_instead_of_a_step() {
+        use bevy::prelude::KeyCode;
+        for forward in [KeyCode::ArrowUp, KeyCode::Numpad8, KeyCode::KeyK] {
+            assert_forward_tap_aims(forward);
+        }
+    }
+
+    fn assert_forward_tap_aims(forward: bevy::prelude::KeyCode) {
         use bevy::prelude::{App, ButtonInput, KeyCode, Time, Update};
         let (mut network, mut commands, events) = Network::channels();
         events.send(Event::Ready).unwrap();
@@ -1174,8 +1203,8 @@ mod tests {
         // A tap pressed and released within one slow frame still counts.
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.press(KeyCode::KeyW);
-            keys.release(KeyCode::KeyW);
+            keys.press(forward);
+            keys.release(forward);
         }
         app.update();
         let sent = commands.try_recv().expect("the aim is sent");
@@ -1300,6 +1329,37 @@ mod tests {
         assert!(!network.ready, "readiness follows the view it trails");
         assert!(matches!(network.frame_events().as_slice(), [Event::Ready]));
         assert!(network.ready);
+    }
+
+    #[test]
+    fn travel_gathers_a_slow_first_turn_but_releases_on_the_following_step() {
+        let (mut network, _commands, events) = Network::channels();
+        events.send(Event::Ready).unwrap();
+        network.next_event().unwrap();
+        network
+            .try_command(crate::test_support::input(Cmd::Travel("cell:1".into())))
+            .unwrap();
+        events.send(Event::View(stepping(1, 1, true))).unwrap();
+        assert!(network.frame_events().is_empty());
+        network.stepping.as_mut().unwrap().1 -= STEP_GATHER;
+        events.send(Event::View(stepping(2, 2, false))).unwrap();
+        assert!(network.frame_events().is_empty());
+        events.send(Event::View(stepping(3, 3, true))).unwrap();
+        assert!(
+            matches!(network.frame_events().as_slice(), [Event::View(view)] if view.revision == 2 && view.activity.spans.len() == 2)
+        );
+        // A second turn can also arrive in pieces. Count its wait from
+        // read-ahead and enforce the same bound even if the stream stalls.
+        network.stepping.as_mut().unwrap().1 -= STEP_GATHER;
+        assert!(network.frame_events().is_empty());
+        events.send(Event::View(stepping(4, 4, false))).unwrap();
+        network.stepping.as_mut().unwrap().1 -= TRAVEL_GATHER;
+        assert!(
+            matches!(network.frame_events().as_slice(), [Event::View(view)] if view.revision == 4 && view.activity.spans.len() == 2)
+        );
+        events.send(Event::Ready).unwrap();
+        assert!(matches!(network.frame_events().as_slice(), [Event::Ready]));
+        assert!(!network.travelling);
     }
 
     #[test]

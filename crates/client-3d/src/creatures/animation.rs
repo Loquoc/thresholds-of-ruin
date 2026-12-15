@@ -7,18 +7,21 @@ use super::geometry::{
 use super::hair_contact::ContactDetail;
 use super::*;
 
+mod antic_frame;
+pub(super) use antic_frame::AnticFrame;
 mod carriage;
 mod curves;
 mod foot_trajectory;
 pub use carriage::WalkingCarriage;
 pub(super) use curves::ease;
-use curves::envelope;
+use curves::{envelope, stepped};
 use foot_trajectory::beast_step;
 mod death;
 mod macarena;
 pub use death::DeathMotion;
 pub(super) mod publication;
 mod rogue;
+pub(super) mod transition;
 
 // ---------------------------------------------------------------------------
 // Posing.
@@ -293,6 +296,9 @@ pub fn animate(
         let large_step = distance > 0.5 || (ghost && delta.y.abs() > 0.5);
         let placed = first
             || (large_step && !body.is_some_and(|body| body.walk.continues_between(last, at)));
+        if placed {
+            anim.transition = Default::default();
+        }
         let step = if placed || anim.dead.is_some() {
             0.0
         } else {
@@ -426,6 +432,7 @@ pub fn animate(
             && anim.dead.is_none()
             && anim.fallen == 0.0
             && anim.rest > 0.99
+            && anim.trick.is_none()
             && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
         let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
@@ -495,6 +502,7 @@ pub fn animate(
             &mut anim,
             fun,
             dt,
+            elapsed,
             supported,
             moving,
             &mut meshes,
@@ -504,11 +512,6 @@ pub fn animate(
                 hips: fit_hips,
                 hip_tolerance,
                 cloaks: fit_cloaks,
-            },
-            if background {
-                HairWork::Defer
-            } else {
-                HairWork::Now
             },
         );
         if let Some(frame) = hair {
@@ -524,20 +527,26 @@ pub fn animate(
     if let Some(pacing) = scheduling.cloaks.as_deref_mut() {
         pacing.finish_frame(cloaked);
     }
-    solve_hair(
-        wearers,
-        parked_jobs,
-        dt,
-        &mut meshes,
-        profile.as_deref_mut(),
-    );
-}
-
-/// Whether a pose fits its hair at once or leaves it to the frame's budget.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HairWork {
-    Now,
-    Defer,
+    if background {
+        solve_hair(
+            wearers,
+            parked_jobs,
+            dt,
+            &mut meshes,
+            profile.as_deref_mut(),
+        );
+    } else if !wearers.is_empty() {
+        let started = profile.as_ref().map(|_| std::time::Instant::now());
+        super::hair_contact::place_group(
+            wearers
+                .iter_mut()
+                .map(|w| (w.rig.hair.as_mut().expect("hair wearer"), w.frame)),
+            dt,
+            &mut meshes,
+            profile.as_deref_mut().map(|p| &mut p.hair_phases),
+        );
+        record_phase(&mut profile.as_deref_mut(), 3, started);
+    }
 }
 
 struct HairWearer<'a> {
@@ -643,10 +652,11 @@ pub(crate) fn refresh_pose(
             anim.contacts = WalkContacts::default();
         }
         let supported = anim.contacts.rig.is_some() && anim.action.is_none() && anim.dead.is_none();
-        present_pose(
+        let frame = present_pose(
             &mut rig,
             &mut anim,
             fun,
+            0.0,
             0.0,
             supported,
             false,
@@ -658,8 +668,10 @@ pub(crate) fn refresh_pose(
                 hip_tolerance: 0.0,
                 cloaks: true,
             },
-            HairWork::Now,
         );
+        if let (Some(hair), Some(frame)) = (rig.hair.as_mut(), frame) {
+            super::hair_contact::place(hair, frame, 0.0, &mut meshes);
+        }
         commands.entity(entity).remove::<PoseRefresh>();
     }
 }
@@ -676,13 +688,13 @@ fn present_pose(
     anim: &mut Anim,
     fun: f32,
     dt: f32,
+    elapsed: f32,
     supported: bool,
     moving: bool,
     meshes: &mut Assets<Mesh>,
     joints: &mut Query<&mut Transform, Without<Rig>>,
     mut profile: Option<&mut MotionProfile>,
     fits: ClothFits,
-    hair_work: HairWork,
 ) -> Option<Affine3A> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
@@ -695,7 +707,8 @@ fn present_pose(
         }
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
-    let pose = pose(rig, anim, fun, dt, supported, moving);
+    let mut pose = pose(rig, anim, fun, dt, supported, moving);
+    transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
     if dt > 0.0 {
         let braking = rig.style == Style::Hobgoblin && anim.contacts.settle.is_some();
         anim.contacts.strike_entry = if supported && (moving || braking) {
@@ -748,7 +761,7 @@ fn present_pose(
     // Retained skirt layers must expose their current synchronized transform
     // before the robe/outer-panel contact solver consumes them.
     let started = profile.as_ref().map(|_| std::time::Instant::now());
-    place_segments(rig, anim, fun, joints);
+    place_segments(rig, anim, joints);
     swing_drapes(rig, anim, dt, joints);
     // The nape must counter-rotate on every pivot change, including on
     // frames where the CPU garment scheduler skips contact fitting.
@@ -914,17 +927,7 @@ fn present_pose(
     if let (Some(head), Some(hair)) = (head, &mut rig.hair) {
         hair.set_contacts(contacts);
         if let Ok(drape) = joints.get(hair.entity) {
-            let frame = head * drape.compute_affine();
-            match hair_work {
-                HairWork::Now => super::hair_contact::place_profiled(
-                    hair,
-                    frame,
-                    dt,
-                    meshes,
-                    profile.as_deref_mut().map(|p| &mut p.hair_phases),
-                ),
-                HairWork::Defer => deferred = Some(frame),
-            }
+            deferred = Some(head * drape.compute_affine());
         }
     }
     record_phase(&mut profile, 3, started);
@@ -1025,7 +1028,6 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Retain the blend for revival, but living layers stop when death starts.
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
-    let mut dance = None;
     let mut bird_plant = 0.0;
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
@@ -1036,24 +1038,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 idle(&mut p, rig, time, a.seed, calm);
             }
         }
-        if fun > 0.0 {
-            let (w, gag, progress) = antic(a, rig);
-            let k = w * calm * fun;
-            // Every woman has one more antic beside her kind's own: she
-            // flirts with whoever is watching.
-            let flirts = gag == 2
-                && rig.plan == Plan::Biped
-                && rig.humanoid.is_some_and(|body| body.bust.is_some())
-                && rig.style != Style::Zombie;
-            if k > 0.0 && gag == macarena::ID && macarena::eligible(rig, a) {
-                dance = Some((progress, k));
-            } else if w > 0.0 && flirts {
-                flirt(&mut p, a.time, progress, k);
-            } else if w > 0.0 && !rogue::antics(&mut p, rig, a.time, gag, progress, k) {
-                antics(&mut p, rig, a.time, gag, progress, k);
-            }
-        }
     }
+    let dance = antic_frame::apply(&mut p, rig, a, fun, calm, moving, dt);
     let world_walk = supported && (moving || a.contacts.rig.is_some());
     match rig.plan {
         Plan::Biped if rig.style.trailing_ghost() => {
@@ -1934,12 +1920,18 @@ const HERO_STRIKE_REAR_PICKUP: f32 = 0.92;
 
 /// A lead step has an explicit landing and a separate recovery pickup. Its
 /// planted middle never follows the moving pelvis, and it returns exactly home.
-fn action_step(t: f32, impact: f32, staged_recovery: bool) -> (f32, f32) {
+fn action_step(t: f32, m: Move, staged_recovery: bool) -> (f32, f32) {
+    let impact = m.impact();
     let land = (impact - 0.08).max(0.14);
-    let (recover, end) = if staged_recovery {
-        HERO_STRIKE_LEAD_RETURN
-    } else {
-        ((impact + 0.38).clamp(0.78, 0.86), 0.985)
+    // Let the lead foot follow the recovering hips. Land while support
+    // is still at full weight so the final knee bend can unwind separately.
+    let (recover, end) = match m {
+        Move::Strike if staged_recovery => HERO_STRIKE_LEAD_RETURN,
+        Move::Heavy => (0.70, ACTION_SUPPORT_OUT),
+        Move::Thrust | Move::Bash | Move::Shove | Move::Hook | Move::Touch(_) => {
+            (0.60, ACTION_SUPPORT_OUT)
+        }
+        _ => ((impact + 0.38).clamp(0.78, 0.86), 0.985),
     };
     contact_step(t, 0.035, land, recover, end)
 }
@@ -2149,7 +2141,7 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
     // Stage only the Hero's normal strike. Finish the lead return after
     // impact, before allowing the rear foot to leave its support.
     let staged_recovery = m == Move::Strike && rig.style == Style::Hero;
-    let (advance, pickup) = action_step(t, m.impact(), staged_recovery);
+    let (advance, pickup) = action_step(t, m, staged_recovery);
     let (leg, shin, foot) = BIPED_LEGS[lead];
     let length = rig.rest[shin as usize].length() + rig.rest[foot as usize].length();
     let family = if rig.style == Style::Zombie { 0.8 } else { 1.0 };
@@ -2277,7 +2269,14 @@ fn spins(progress: f32, turns: f32) -> f32 {
 
 /// Little bits of fun while the player is away. `k` fades the gag in and
 /// out; `progress` runs 0 to 1 over it, for spins and laps that must close.
-fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
+fn antics(p: &mut Pose, rig: &Rig, frame: &mut AnticFrame) {
+    let AnticFrame {
+        time,
+        gag,
+        progress,
+        ..
+    } = *frame;
+    let k = frame.weight();
     let beat = time * TAU * 1.6;
     match rig.plan {
         Plan::Biped => match (rig.style, gag % 2) {
@@ -2285,10 +2284,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 // Twirls the staff like a baton.
                 p.r(J::ArmR, fwd(0.9 * k) * Quat::from_rotation_z(-0.3 * k));
                 p.r(J::ForeR, fwd(0.8 * k));
-                p.r(
-                    J::HandR,
-                    Quat::from_rotation_z(spins(progress, 6.0) * k.signum()),
-                );
+                p.r(J::HandR, Quat::from_rotation_z(frame.spin(6.0)));
                 p.r(J::Head, Quat::from_rotation_y(-0.3 * k) * bow(0.2 * k));
             }
             (Style::Caster, _) => {
@@ -2334,10 +2330,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 let toss = (time * 9.0).sin();
                 p.r(J::ArmR, fwd(0.7 * k));
                 p.r(J::ForeR, fwd((1.0 + 0.6 * toss) * k));
-                p.r(
-                    J::HandR,
-                    Quat::from_rotation_x(spins(progress, 9.0) * k.signum()),
-                );
+                p.r(J::HandR, Quat::from_rotation_x(frame.spin(9.0)));
                 p.r(J::ArmL, fwd(0.6 * k));
                 p.r(J::ForeL, fwd((1.0 - 0.6 * toss) * k));
                 p.r(J::Head, bow(-0.35 * k + 0.15 * toss * k));
@@ -2358,20 +2351,17 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 p.r(J::Head, Quat::from_rotation_y((time * 1.3).sin() * 0.8 * k));
             }
             (Style::Guardian, _) => {
-                // The robot.
-                let snap = |x: f32| x.sin().round();
-                p.r(J::ArmL, fwd((0.8 + 0.7 * snap(time * 2.0)) * k));
-                p.r(
-                    J::ForeL,
-                    fwd(1.57 * (0.5 + 0.5 * snap(time * 2.0 + 1.0)) * k),
-                );
-                p.r(J::ArmR, fwd((0.8 - 0.7 * snap(time * 2.0)) * k));
-                p.r(
-                    J::ForeR,
-                    fwd(1.57 * (0.5 - 0.5 * snap(time * 2.0 + 1.0)) * k),
-                );
-                p.r(J::Head, Quat::from_rotation_y(0.8 * snap(time * 1.5) * k));
-                p.r(J::Lift, Quat::from_rotation_y(0.35 * snap(time) * k));
+                // The robot locks each joint in turn. Swivel above the
+                // hips so the stone feet keep their grip on the floor.
+                let lock = |phase: f32| stepped(phase.sin(), 0.22);
+                let shoulder = lock(time * 2.0);
+                let elbow = lock(time * 2.0 + 1.0);
+                for (arm, fore, side) in [(J::ArmL, J::ForeL, 1.0), (J::ArmR, J::ForeR, -1.0)] {
+                    p.r(arm, fwd((0.8 + side * 0.7 * shoulder) * k));
+                    p.r(fore, fwd(PI * 0.25 * (1.0 + side * elbow) * k));
+                }
+                p.r(J::Head, Quat::from_rotation_y(0.8 * lock(time * 1.5) * k));
+                p.r(J::Torso, Quat::from_rotation_y(0.35 * lock(time) * k));
             }
             (Style::Hobgoblin, 1) => {
                 // A suspicious lookout: lean in, check one side, then the other.
@@ -2417,7 +2407,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
             }
             (Style::Vampire, 0) => {
                 // A swirling pirouette, cloak flared.
-                p.r(J::Lift, Quat::from_rotation_y(spins(progress, 3.0)));
+                p.r(J::Lift, Quat::from_rotation_y(frame.spin(3.0)));
                 p.o(J::Lift, Vec3::Y * 0.06 * k);
                 p.r(J::ArmL, Quat::from_rotation_z(1.3 * k));
                 p.r(J::ArmR, Quat::from_rotation_z(-1.3 * k));
@@ -2433,7 +2423,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
             _ => stretch(p, time, k),
         },
         Plan::Bird => match gag {
-            0 => zoomies(p, progress, 0.55, k),
+            0 => zoomies(p, frame, 0.55, 2.0),
             _ => {
                 // Head-bob dance with side steps.
                 let b = beat.sin();
@@ -2467,7 +2457,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 p.r(J::FRs, fwd(-1.5 * k));
                 p.r(J::Neck, bow(-0.4 * k));
             }
-            _ => zoomies(p, progress, 0.7, k),
+            _ => zoomies(p, frame, 0.7, 2.0),
         },
         Plan::Centaur => {
             // A hoof-stamping dance, arms high.
@@ -2482,7 +2472,7 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
         Plan::Serpent => {
             if gag != 0 {
                 // Chases its own tail.
-                p.r(J::Lift, Quat::from_rotation_y(spins(progress, 3.0)));
+                p.r(J::Lift, Quat::from_rotation_y(frame.spin(3.0)));
             }
         }
         Plan::Marker | Plan::Rooted => {}
@@ -2492,11 +2482,11 @@ fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) {
                 let a = spins(progress, 2.0);
                 p.o(
                     J::Lift,
-                    Vec3::new(0.0, (1.0 - a.cos()) * 0.45, a.sin() * 0.45),
+                    Vec3::new(0.0, (1.0 - a.cos()) * 0.45, a.sin() * 0.45) * k,
                 );
             }
             _ => {
-                p.r(J::Lift, Quat::from_rotation_y(spins(progress, 5.0)));
+                p.r(J::Lift, Quat::from_rotation_y(frame.spin(5.0)));
                 p.o(J::Lift, Vec3::Y * 0.4 * k);
             }
         },
@@ -2532,10 +2522,13 @@ fn stretch(p: &mut Pose, time: f32, k: f32) {
 }
 
 /// Racing round in a little circle, legs a blur.
-fn zoomies(p: &mut Pose, progress: f32, r: f32, k: f32) {
+fn zoomies(p: &mut Pose, frame: &mut AnticFrame, radius: f32, turns: f32) {
+    let progress = frame.progress;
+    let k = frame.weight();
+    let r = radius * k;
     let a = spins(progress, 2.0);
     p.o(J::Lift, Vec3::new((1.0 - a.cos()) * r, 0.0, a.sin() * r));
-    p.r(J::Lift, Quat::from_rotation_y(a));
+    p.r(J::Lift, Quat::from_rotation_y(frame.spin(turns)));
     let run = progress * 120.0;
     for (j, phase) in [
         (J::LegL, 0.0),
@@ -2771,8 +2764,8 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
 /// Peck with the existing neck reach, but plant the toes before pitching the
 /// breast. Ease the support in and out while the load is still small.
 fn idle_ground_bird(p: &mut Pose, time: f32, weight: f32) -> f32 {
-    let jerk = ((time * 1.3).sin() * 4.0).round() * 0.08;
-    p.r(J::Neck, Quat::from_rotation_y(jerk * weight));
+    let scan = stepped((time * 1.3).sin() * 4.0, 0.52) * 0.08;
+    p.r(J::Neck, Quat::from_rotation_y(scan * weight));
     let f = every(time, 5.0, 2.8, 3.8) * weight;
     let peck = (time * 14.0).sin().max(0.0);
     p.r(J::Neck, bow((1.6 + 0.2 * peck) * f));
@@ -2835,6 +2828,14 @@ fn ghost_hover(p: &mut Pose, time: f32, seed: f32, speed: f32, bank: f32, free_a
             p.r(fore, fwd(bend));
         }
     }
+}
+
+/// Blend directly from anticipation to contact. Independent ramps can
+/// briefly return a limb to rest in the middle of the swing.
+fn attack_phases(m: Move, t: f32, ready: f32, hold: f32) -> (f32, f32) {
+    let drive = ease((t - ready) / (m.impact() - ready));
+    let windup = ease(t / ready) * (1.0 - drive);
+    (windup, drive * (1.0 - ease((t - hold) / (1.0 - hold))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3005,12 +3006,11 @@ fn biped_pose(
             );
         }
         Move::Heavy => {
-            let up = envelope(t, 0.0, 0.45, 0.45, 0.48);
-            let slam = envelope(t, 0.45, 0.56, 0.7, 1.0);
+            let (up, slam) = attack_phases(m, t, 0.35, 0.7);
             for (arm, fore, hand) in [(J::ArmL, J::ForeL, J::HandL), (J::ArmR, J::ForeR, J::HandR)]
             {
-                p.r(arm, fwd(-2.7 * up + 1.0 * slam));
-                p.r(fore, fwd(0.5 * up));
+                p.r(arm, fwd(2.48 * up + slam));
+                p.r(fore, fwd(0.22 * up));
                 p.r(hand, fwd(-0.4 * up + 1.1 * slam));
             }
             p.r(J::ArmL, Quat::from_rotation_z(-0.3 * (up + slam)));
@@ -3025,8 +3025,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.4 * slam));
         }
         Move::Cast(_) => {
-            let gather = envelope(t, 0.0, 0.4, 0.42, 0.5);
-            let release = envelope(t, 0.42, 0.5, 0.65, 1.0);
+            let (gather, release) = attack_phases(m, t, 0.29, 0.65);
             p.r(
                 J::ArmR,
                 fwd(0.9 * gather + 1.5 * release) * Quat::from_rotation_z(-0.2 * gather),
@@ -3070,8 +3069,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.5 * k));
         }
         Move::Thrust => {
-            let draw = envelope(t, 0.0, 0.3, 0.3, 0.34);
-            let lunge = envelope(t, 0.32, 0.4, 0.55, 1.0);
+            let (draw, lunge) = attack_phases(m, t, 0.17, 0.55);
             p.r(
                 J::ArmR,
                 fwd(-0.5 * draw + 1.45 * lunge) * Quat::from_rotation_z(-0.15 * draw),
@@ -3101,8 +3099,7 @@ fn biped_pose(
             } else {
                 (J::ArmR, J::ForeR, J::HandR, 1.0)
             };
-            let cross = envelope(t, 0.0, 0.3, 0.3, 0.33);
-            let sweep = envelope(t, 0.32, 0.42, 0.55, 1.0);
+            let (cross, sweep) = attack_phases(m, t, 0.18, 0.55);
             p.r(
                 arm,
                 fwd(0.9 * cross + 1.1 * sweep)
@@ -3118,26 +3115,30 @@ fn biped_pose(
             p.r(J::LegL, fwd(0.3 * sweep));
         }
         Move::Hook => {
-            let low = envelope(t, 0.0, 0.35, 0.4, 0.8);
-            let rip = envelope(t, 0.38, 0.48, 0.55, 1.0);
-            p.o(J::Lift, Vec3::new(0.0, -0.18 * low, 0.25 * rip));
+            // Sweep the bent arm forward from the side. Keep part of the
+            // crouch through contact rather than rising under the elbow.
+            let (low, rip) = attack_phases(m, t, 0.23, 0.55);
+            let crouch = low + 0.67 * rip;
+            p.o(J::Lift, Vec3::new(0.0, -0.18 * crouch, 0.25 * rip));
             p.r(
                 J::ArmR,
-                fwd(0.3 * low + 0.9 * rip) * Quat::from_rotation_z(-0.9 * low + 1.1 * rip),
+                fwd(0.3 * low + 1.17 * rip) * Quat::from_rotation_z(-0.9 * low + 0.4 * rip),
             );
             p.r(J::ForeR, fwd(0.4 * low + 0.8 * rip));
-            p.r(J::HandR, fwd(0.9 * low) * Quat::from_rotation_y(1.2 * rip));
+            p.r(
+                J::HandR,
+                fwd(0.9 * low + 0.7 * rip) * Quat::from_rotation_y(1.2 * rip),
+            );
             p.r(
                 J::Torso,
-                Quat::from_rotation_y(0.5 * low - 0.6 * rip) * bow(0.35 * low),
+                Quat::from_rotation_y(0.5 * low - 0.32 * rip) * bow(0.35 * crouch),
             );
-            p.r(J::LegL, fwd(0.6 * low));
-            p.r(J::ShinL, fwd(-0.9 * low));
-            p.r(J::ShinR, fwd(-0.6 * low));
+            p.r(J::LegL, fwd(0.6 * crouch));
+            p.r(J::ShinL, fwd(-0.9 * crouch));
+            p.r(J::ShinR, fwd(-0.6 * crouch));
         }
         Move::Bash => {
-            let set = envelope(t, 0.0, 0.3, 0.3, 0.33);
-            let punch = envelope(t, 0.32, 0.42, 0.55, 1.0);
+            let (set, punch) = attack_phases(m, t, 0.21, 0.55);
             p.r(
                 J::ArmL,
                 fwd(0.8 * set + 1.45 * punch) * Quat::from_rotation_z(-0.45 * set - 0.2 * punch),
@@ -3156,8 +3157,7 @@ fn biped_pose(
             p.r(J::LegR, fwd(-0.4 * punch));
         }
         Move::Shove => {
-            let load = envelope(t, 0.0, 0.32, 0.32, 0.35);
-            let drive = envelope(t, 0.34, 0.45, 0.6, 1.0);
+            let (load, drive) = attack_phases(m, t, 0.23, 0.6);
             for (arm, fore) in [(J::ArmL, J::ForeL), (J::ArmR, J::ForeR)] {
                 p.r(arm, fwd(0.7 * load + 1.5 * drive));
                 p.r(fore, fwd(1.3 * load - 0.2 * drive));
@@ -3201,8 +3201,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.3 * k));
         }
         Move::Fear => {
-            let draw = envelope(t, 0.0, 0.3, 0.3, 0.35);
-            let cry = envelope(t, 0.33, 0.42, 0.75, 1.0);
+            let (draw, cry) = attack_phases(m, t, 0.22, 0.75);
             p.r(
                 J::ArmL,
                 fwd(-0.4 * cry - 0.2 * draw) * Quat::from_rotation_z(1.3 * cry + 0.3 * draw),
@@ -3248,9 +3247,11 @@ fn biped_pose(
             p.o(J::Lift, step);
         }
         Move::Touch(_) => {
-            let coil = envelope(t, 0.0, 0.3, 0.3, 0.35);
-            let reach = envelope(t, 0.33, 0.45, 0.6, 1.0);
-            p.r(J::ArmR, fwd(0.3 * coil + 1.45 * reach));
+            // Unfold the elbow as the shoulder advances. A slight arc
+            // keeps the hand up between the bent and extended poses.
+            let (coil, reach) = attack_phases(m, t, 0.23, 0.6);
+            let arc = 0.32 * coil * reach;
+            p.r(J::ArmR, fwd(0.3 * coil + 1.45 * reach + arc));
             p.r(J::ForeR, fwd(1.2 * coil));
             p.r(
                 J::Torso,
@@ -3881,17 +3882,17 @@ fn settled_ice_height(rotation: Quat) -> f32 {
 }
 
 /// Snakes and floaters place their pieces along paths rather than joints.
-fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transform, Without<Rig>>) {
+fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Without<Rig>>) {
     let (m, t) = a
         .action
         .filter(|_| a.dead.is_none())
         .map_or((None, 0.0), |(m, t)| (Some(m), t));
     let d = ease(a.death_fall());
     let alive = 1.0 - d;
-    let calm = (1.0 - ease(a.speed * 4.0))
-        * f32::from(u8::from(m.is_none() && a.dead.is_none() && !a.quiet));
-    let (w, gag, _) = antic(a, rig);
-    let spring = if gag == 0 { w * fun * calm } else { 0.0 };
+    let (gag, fun) = a
+        .trick
+        .map_or((0, 0.0), |frame| (frame.gag, frame.weight()));
+    let spring = if gag == 0 { fun } else { 0.0 };
     let attack_weights = |motion: Move, phase: f32| {
         let (gather, strike, active) = rogue::timing(motion, phase);
         if motion.offensive() {
@@ -3901,7 +3902,7 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
         }
     };
     let (gather, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
-    if rogue::place(rig, a, fun, joints) {
+    if rogue::place(rig, a, gag, fun, joints) {
         return;
     }
     match rig.plan {
@@ -4264,6 +4265,145 @@ mod support_tests {
     use crate::creatures::rogue_tests::spawn_one;
 
     #[test]
+    fn lap_entry_and_release_respect_pose_gates() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Quagga, 7));
+        let lift = J::Lift as usize;
+        let mut a = Anim::new(7, Vec3::ZERO);
+        a.time = 2.75;
+        a.antic = Some(2);
+        let faint = pose(&rig, &mut a, 0.001, 1.0 / 60.0, false, false);
+        assert!(faint.off[lift].length() < 0.002);
+        assert!(faint.rot[lift].angle_between(Quat::IDENTITY) < 0.001);
+        a.snap(Vec3::ZERO);
+        let active = pose(&rig, &mut a, 1.0, 0.016, false, false);
+        assert!(active.off[lift].length() > 1.1);
+        let held = pose(&rig, &mut a, 0.0, 0.0, false, false);
+        assert_eq!(active.off, held.off);
+        assert_eq!(active.rot, held.rot);
+        let moving = pose(&rig, &mut a, 1.0, 0.125, false, true);
+        assert!((moving.off[lift].length() - 0.582).abs() < 0.002);
+        a.quiet = true;
+        pose(&rig, &mut a, 1.0, 0.016, false, false);
+        assert!(a.trick.is_none());
+        a.quiet = false;
+        pose(&rig, &mut a, 1.0, 0.016, false, false);
+        a.dead = Some(0.0);
+        pose(&rig, &mut a, 1.0, 0.016, false, false);
+        assert!(a.trick.is_none());
+    }
+
+    #[test]
+    fn kestrel_and_flytrap_show_the_approach_before_contact() {
+        for (model, joint, movement) in [
+            (CreatureModel::Kestrel, J::LegL, Move::Strike),
+            (CreatureModel::Flytrap, J::Jaw, Move::Bite(Accent::Teal)),
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
+            let hit = movement.impact() * movement.duration();
+            let sample = |seconds: f32| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.time = seconds;
+                a.action = Some((movement, seconds / movement.duration()));
+                pose(&rig, &mut a, 0.0, 0.0, false, false).rot[joint as usize]
+            };
+            let contact = sample(hit);
+            let warning = sample(hit - 0.10);
+            let span = warning.angle_between(contact);
+            assert!(span > 1.4, "{model:?} lost its warning: {span}");
+            let remaining = sample(hit - 0.05).angle_between(contact);
+            assert!((0.45..1.15).contains(&remaining), "{model:?} {remaining}");
+            for hz in [30, 60, 120] {
+                let dt = 1.0 / hz as f32;
+                for offset in [0.0, 0.25, 0.5, 0.75] {
+                    let mut t = hit - (0.12 / dt).ceil() * dt + offset * dt;
+                    let mut last = sample(t);
+                    while t < hit {
+                        t += dt;
+                        let next = sample(t);
+                        let speed = next.angle_between(last) / dt;
+                        assert!(speed < 28.0, "{model:?} {hz} Hz: {speed} rad/s");
+                        assert!(next.angle_between(contact) <= last.angle_between(contact) + 0.001);
+                        last = next;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slow_frames_keep_every_turn_of_the_leprechaun_spin() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Leprechaun, 7));
+        let mut a = Anim::new(7, Vec3::ZERO);
+        a.antic = Some(1);
+        let mut last = Quat::IDENTITY;
+        let mut arc = 0.0;
+        for i in 0..=70 {
+            // 10 Hz rendering, with the solver step limited to 50 ms.
+            a.time = 1.0 + i as f32 / 10.0;
+            let next = pose(&rig, &mut a, 1.0, 0.05, false, false).rot[J::Lift as usize];
+            let forward = last.inverse() * next * Vec3::Z;
+            let step = forward.x.atan2(forward.z);
+            assert!(step >= -0.001, "spin reversed at frame {i}: {step}");
+            arc += step;
+            last = next;
+        }
+        assert!((arc - 8.0 * TAU).abs() < 0.05, "{arc}");
+    }
+
+    #[test]
+    fn brief_travel_does_not_restart_an_interrupted_lap() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Quagga, 7));
+        let mut a = Anim::new(7, Vec3::ZERO);
+        a.antic = Some(2);
+        let mut distance = 2.0;
+        for i in 0..=24 {
+            a.time = 2.75 + i as f32 / 60.0;
+            let moving = (1..=6).contains(&i);
+            let next = pose(&rig, &mut a, 1.0, 1.0 / 60.0, true, moving);
+            let offset = (next.off[J::Lift as usize] * Vec3::new(1.0, 0.0, 1.0)).length();
+            if i == 0 {
+                assert!(offset > 1.1);
+            } else {
+                assert!(
+                    offset <= distance + 0.001 && distance - offset < 0.16,
+                    "frame {i}: {distance} -> {offset}"
+                );
+            }
+            distance = offset;
+        }
+        assert!(distance < 0.01);
+    }
+
+    #[test]
+    fn interrupted_laps_return_by_the_short_arc() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Quagga, 7));
+        let lift = J::Lift as usize;
+        for hz in [30, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            for progress in [0.25, 0.75] {
+                let mut a = Anim::new(7, Vec3::ZERO);
+                a.antic = Some(2);
+                a.time = 1.0 + progress * 7.0;
+                let mut last = pose(&rig, &mut a, 1.0, dt, false, false);
+                assert!(last.off[lift].length() > 1.1);
+                let mut arc = 0.0;
+                for _ in 0..hz / 3 {
+                    a.time += dt;
+                    let next = pose(&rig, &mut a, 0.0, dt, false, false);
+                    let shift = next.off[lift].distance(last.off[lift]);
+                    assert!(shift < 9.0 * dt, "{hz} Hz shift {shift}");
+                    let angle = next.rot[lift].angle_between(last.rot[lift]);
+                    assert!(angle < 15.0 * dt, "{hz} Hz angle {angle}");
+                    arc += angle;
+                    last = next;
+                }
+                assert!(arc < 2.1 && last.rot[lift].angle_between(Quat::IDENTITY) < 0.01);
+                assert!(last.off[lift].length() < 0.01);
+            }
+        }
+    }
+
+    #[test]
     fn idle_ground_bird_pecks_without_dragging_its_toes() {
         let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Emu, 49));
         let at = |time| {
@@ -4586,15 +4726,60 @@ mod support_tests {
     }
 
     #[test]
+    fn lead_foot_lands_before_the_knees_release_support() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
+        let anim = Anim::new(7, Vec3::ZERO);
+        let legs = walk_legs(&rig, &anim);
+        let rest = biped_rest_contacts(&rig);
+        for m in [
+            Move::Heavy,
+            Move::Thrust,
+            Move::Bash,
+            Move::Shove,
+            Move::Hook,
+            Move::Touch(Accent::Travel),
+        ] {
+            let sample = |t| {
+                let mut p = Pose::new();
+                biped_pose(
+                    &mut p,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    Some((m, t)),
+                    WalkingCarriage::Native,
+                );
+                grounded_action(&mut p, &rig, &anim, m, t);
+                [0, 1].map(|i| posed_ankle(&p, &rig, legs[i].unwrap()))
+            };
+            let contact = sample(m.impact());
+            let minimum = if m == Move::Hook { 0.13 } else { 0.15 };
+            assert!(contact[0].z > rest[0].z + minimum);
+            let start = if m == Move::Heavy { 0.70 } else { 0.60 };
+            assert!(sample(start)[0].distance(contact[0]) < 0.001);
+            let middle = sample((start + ACTION_SUPPORT_OUT) * 0.5);
+            assert!((middle[0].z - (contact[0].z + rest[0].z) * 0.5).abs() < 0.001);
+            assert!(middle[0].y > rest[0].y + 0.04);
+            for step in 0..=32 {
+                let t = start + (ACTION_SUPPORT_OUT - start) * step as f32 / 32.0;
+                let feet = sample(t);
+                assert!(feet[1].distance(rest[1]) < 0.001, "{m:?} rear at {t}");
+                assert!(feet[0].y >= rest[0].y - 0.001, "{m:?} lead at {t}");
+            }
+            assert!(sample(ACTION_SUPPORT_OUT)[0].distance(rest[0]) < 0.001);
+        }
+    }
+
+    #[test]
     fn hero_strike_stages_recovery_without_changing_impact() {
-        let impact = Move::Strike.impact();
         assert_eq!(Move::Strike.duration(), 0.62);
         for step in 0..=1000 {
             let t = step as f32 / 1000.0;
-            let (advance, lead_lift) = action_step(t, impact, true);
+            let (advance, lead_lift) = action_step(t, Move::Strike, true);
             let rear_lift = hero_strike_rear_phase(t).map_or(0.0, hero_strike_rear_lift);
             if t <= 0.715 {
-                assert_eq!((advance, lead_lift), action_step(t, impact, false));
+                assert_eq!((advance, lead_lift), action_step(t, Move::Strike, false));
             }
             if rear_lift > 0.0 {
                 assert_eq!((advance, lead_lift), (0.0, 0.0));
@@ -4720,7 +4905,11 @@ mod support_tests {
                         lively.time = 4.0;
                         lively.antic = Some(gag);
                         let dancing = pose(&rig, &mut lively, 1.0, 0.0, false, false);
-                        let resting = pose(&rig, &mut lively, 0.0, 0.0, false, false);
+                        // A zero-time refresh preserves an interrupted gesture.
+                        // Compare with an independent non-performing actor.
+                        let mut baseline = Anim::new(7, Vec3::ZERO);
+                        baseline.time = lively.time;
+                        let resting = pose(&rig, &mut baseline, 0.0, 0.0, false, false);
                         assert!(
                             dancing.rot != resting.rot || dancing.off != resting.off,
                             "inactive antic fixture: {model:?}/{wardrobe:?}, gag={gag}"
@@ -4777,7 +4966,11 @@ mod support_tests {
                     lively.time = 4.0;
                     lively.antic = Some(gag);
                     let dancing = pose(&rig, &mut lively, 1.0, 0.0, false, false);
-                    let resting = pose(&rig, &mut lively, 0.0, 0.0, false, false);
+                    // A zero-time refresh preserves an interrupted gesture.
+                    // Compare with an independent non-performing actor.
+                    let mut baseline = Anim::new(7, Vec3::ZERO);
+                    baseline.time = lively.time;
+                    let resting = pose(&rig, &mut baseline, 0.0, 0.0, false, false);
                     assert!(
                         dancing.rot != resting.rot || dancing.off != resting.off,
                         "inactive antic fixture: {model:?}/{wardrobe:?}, gag={gag}"
@@ -5112,6 +5305,135 @@ mod support_tests {
     }
 
     #[test]
+    fn biped_attacks_reach_contact_without_snapping_through_rest() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
+        let sample = |m, t| {
+            let mut p = Pose::new();
+            biped_pose(
+                &mut p,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                Some((m, t)),
+                WalkingCarriage::Native,
+            );
+            p
+        };
+        for arm in [J::ArmL, J::ArmR] {
+            let raised = sample(Move::Heavy, 0.35).rot[arm as usize] * Vec3::NEG_Y;
+            assert!(raised.y > 0.65 && raised.z > 0.4, "{raised:?}");
+        }
+        for m in [
+            Move::Heavy,
+            Move::Thrust,
+            Move::Combo(false),
+            Move::Combo(true),
+            Move::Bash,
+            Move::Shove,
+            Move::Cast(Accent::Ember),
+            Move::Touch(Accent::Travel),
+            Move::Touch(Accent::Amber),
+            Move::Fear,
+            Move::Hook,
+        ] {
+            let contact = sample(m, m.impact());
+            let held = sample(m, m.impact() + 0.05);
+            assert!(contact.off[J::Lift as usize].z > 0.1);
+            for j in [
+                J::ArmL,
+                J::ArmR,
+                J::ForeL,
+                J::ForeR,
+                J::HandL,
+                J::HandR,
+                J::Torso,
+            ] {
+                assert!(
+                    contact.rot[j as usize].angle_between(held.rot[j as usize]) < 0.002,
+                    "{m:?}"
+                );
+            }
+            for hz in [30.0, 60.0, 120.0] {
+                let dt = 1.0 / (hz * m.duration());
+                // Half-frame offsets catch peaks between samples.
+                for i in 0..(2.0 / dt).ceil() as usize {
+                    let t = i as f32 * dt * 0.5;
+                    let a = sample(m, t);
+                    let b = sample(m, (t + dt).min(1.0));
+                    for (joint, (from, to)) in a.rot.iter().zip(b.rot).enumerate() {
+                        let speed = from.angle_between(to) * hz;
+                        assert!(
+                            speed < 32.0,
+                            "{m:?} joint {joint} at {t} and {hz} Hz: {speed} rad/s"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quick_gestures_keep_the_hand_in_motion_through_the_cue() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
+        let a = Anim::new(7, Vec3::ZERO);
+        let sample = |m, t| {
+            let mut p = Pose::new();
+            biped_pose(
+                &mut p,
+                &rig,
+                0.,
+                0.,
+                0.,
+                Some((m, t)),
+                WalkingCarriage::Native,
+            );
+            grounded_action(&mut p, &rig, &a, m, t);
+            let mut hand = Vec3::ZERO;
+            for joint in [J::HandR, J::ForeR, J::ArmR, J::Torso, J::Hips, J::Lift] {
+                let i = joint as usize;
+                hand = rig.rest[i] + p.off[i] + p.rot[i] * hand;
+            }
+            (hand, p)
+        };
+        let touch = Move::Touch(Accent::Travel);
+        let mut fastest = 0.0_f32;
+        for m in [touch, Move::Hook, Move::Fear] {
+            for hz in [30., 60., 120.] {
+                let dt = 1. / (hz * m.duration());
+                let mut angle = 0.0_f32;
+                let mut step = 0.0_f32;
+                for i in 0..(4. / dt).ceil() as usize {
+                    let t = i as f32 * dt * 0.25;
+                    let (from, p) = sample(m, t);
+                    let (to, q) = sample(m, (t + dt).min(1.));
+                    step = step.max(from.distance(to));
+                    for j in [J::ArmR, J::ForeR, J::Torso] {
+                        angle = angle.max(p.rot[j as usize].angle_between(q.rot[j as usize]));
+                    }
+                }
+                eprintln!(
+                    "{m:?} {hz} Hz: wrist {step:.3}, angle {:.1}",
+                    angle.to_degrees()
+                );
+                fastest = fastest.max(step * hz);
+            }
+        }
+        let ready = sample(touch, 0.23).0;
+        let contact = sample(touch, touch.impact()).0;
+        assert!(contact.z > ready.z + 0.4);
+        for i in 0..=32 {
+            let t = 0.23 + (touch.impact() - 0.23) * i as f32 / 32.;
+            let wrist = sample(touch, t).0;
+            assert!(
+                wrist.y > ready.y.min(contact.y) - 0.04,
+                "dropped at {t}: {wrist:?}"
+            );
+        }
+        assert!(fastest < 15., "{fastest} units/s");
+    }
+
+    #[test]
     fn strike_keeps_its_reach_without_a_one_frame_snap() {
         let look = Look::with_choice(
             CreatureModel::Human,
@@ -5430,10 +5752,50 @@ mod support_tests {
     }
 
     #[test]
+    fn guardian_robot_holds_its_stops_and_keeps_the_feet_planted() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Guardian, 7));
+        let sample = |time| {
+            let mut p = Pose::new();
+            antics(
+                &mut p,
+                &rig,
+                &mut AnticFrame::new(time, 0, (time - 1.0) / 7.0, 1.0),
+            );
+            p
+        };
+        let locked = sample(3.0);
+        assert_eq!(
+            locked.rot[J::Head as usize],
+            sample(3.1).rot[J::Head as usize]
+        );
+        assert!((locked.rot[J::Head as usize] * Vec3::Z).x < -0.7);
+        assert!((sample(2.0).rot[J::Torso as usize] * Vec3::Z).x > 0.3);
+        for hz in [30, 60, 120] {
+            let mut previous = sample(1.0);
+            for i in 1..=7 * hz {
+                let p = sample(1.0 + i as f32 / hz as f32);
+                for joint in [J::Lift, J::Hips, J::LegL, J::LegR, J::FootL, J::FootR] {
+                    assert_eq!(p.rot[joint as usize], Quat::IDENTITY);
+                }
+                for joint in [J::Head, J::Torso, J::ArmL, J::ForeL, J::ArmR, J::ForeR] {
+                    let j = joint as usize;
+                    let speed = p.rot[j].angle_between(previous.rot[j]) * hz as f32;
+                    assert!(speed < 10.0, "{joint:?} at {hz} Hz: {speed} rad/s");
+                }
+                previous = p;
+            }
+        }
+    }
+
+    #[test]
     fn hobgoblin_lookout_antic_leaves_held_items_at_rest() {
         for (progress, side) in [(0.3, 1.0), (0.65, -1.0)] {
             assert_hobgoblin_fidget_keeps_right_grip(|p, rig| {
-                antics(p, rig, 1.0 + 7.0 * progress, 1, progress, 1.0);
+                antics(
+                    p,
+                    rig,
+                    &mut AnticFrame::new(1.0 + 7.0 * progress, 1, progress, 1.0),
+                );
                 let forward = p.rot[J::Head as usize] * Vec3::Z;
                 assert!(forward.x * side > 0.50, "the lookout checks each side");
             });

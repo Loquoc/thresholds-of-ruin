@@ -364,6 +364,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn flight_wait_is_in_seconds_for_every_death_motion() {
+        for motion in [
+            DeathMotion::Collapse,
+            DeathMotion::Stagger,
+            DeathMotion::Dramatic,
+        ] {
+            for corridor in [false, true] {
+                let mut anim = Anim::new(7, Vec3::ZERO);
+                assert!(anim.die(corridor, 0.5));
+                let initial = anim.dead.unwrap();
+                let ordinary = if corridor { -0.35 } else { 0.0 };
+                let arrival = motion.advance(initial, 0.5);
+                assert!((arrival - ordinary).abs() < 1e-6, "{motion:?}: {arrival}");
+                let long_frame = motion.advance(initial, 1.0);
+                let expected = motion.advance(ordinary, 0.5);
+                assert!((long_frame - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
     fn death_selection_weights_and_lengths_are_explicit() {
         use DeathMotion::*;
         let mut counts = [0; 3];

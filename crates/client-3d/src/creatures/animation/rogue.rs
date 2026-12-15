@@ -19,6 +19,16 @@ pub(super) fn timing(m: Move, t: f32) -> (f32, f32, f32) {
     (gather, strike, act)
 }
 
+/// Let large arcs read over about six frames at 60 Hz. Even a short
+/// attack keeps the first half of its windup for the warning pose.
+fn reach_timing(m: Move, t: f32) -> (f32, f32) {
+    let hit = m.impact();
+    let start = hit - (0.10 / m.duration()).clamp(0.10, hit * 0.48);
+    let gather = envelope(t, 0.0, hit * 0.5, start, hit);
+    let reach = envelope(t, start, hit, hit + 0.06, 1.0);
+    (gather, reach)
+}
+
 /// Raise folded wings into a mantle: the leading edge swings out level while
 /// the hand keeps the trailing skin or feathers hanging behind it.
 fn mantle(p: &mut Pose, k: f32) {
@@ -118,8 +128,13 @@ pub(super) fn flier_pose(
     let Some((m, t)) = action else {
         return;
     };
-    let (gather, strike, act) = timing(m, t);
     if m.offensive() {
+        let (gather, strike) = if bat {
+            let (gather, strike, _) = timing(m, t);
+            (gather, strike)
+        } else {
+            reach_timing(m, t)
+        };
         // Both climb and stoop. The kestrel strikes with its feet; the
         // bat keeps its feet trailing and snaps its fangs instead.
         p.o(
@@ -158,6 +173,7 @@ pub(super) fn flier_pose(
         }
     } else {
         // Flare: wings wide, body upright, hanging in the air.
+        let (_, _, act) = timing(m, t);
         p.r(J::Body, bow(-0.4 * act));
         p.r(J::WingL, roll(0.35 * act));
         p.r(J::WingR, roll(-0.35 * act));
@@ -328,16 +344,24 @@ pub(super) fn rooted_pose(p: &mut Pose, clock: f32, seed: f32, action: Option<(M
     // At rest the trap hangs a little open, breathing.
     let mut gape = 0.55 + 0.10 * (time * 0.8).sin();
     if let Some((m, t)) = action {
-        let (gather, strike, act) = timing(m, t);
         if m.offensive() {
+            let (gather, strike) = reach_timing(m, t);
             // Draw back gaping, then bend the stalk forward. Counter
             // pitch at the hinge so both lobes snap at the target instead
             // of burying the mouth in the ground at full extension.
             p.r(J::Neck, bow(-0.4 * gather + 0.45 * strike));
             p.r(J::Torso, bow(-0.25 * gather + 0.40 * strike));
             p.r(J::Head, bow(-0.58 * strike));
-            gape = (gape + 0.6 * gather) * (1.0 - strike);
+            // The stalk can already be uncoiling while the mouth is
+            // still fully open. Close from the displayed gape just once.
+            let opening = if t < m.impact() {
+                ease(t / (0.5 * m.impact()))
+            } else {
+                0.0
+            };
+            gape = (gape + 0.6 * opening).min(1.0) * (1.0 - strike);
         } else {
+            let (_, _, act) = timing(m, t);
             gape = gape.lerp(0.9, act);
         }
     }
@@ -871,7 +895,12 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
             let f = every(time, 6.0, 3.0, 4.6) * k;
             p.r(J::ArmR, fwd(0.6 * f));
             p.r(J::ForeR, fwd(0.9 * f));
-            p.r(J::HandR, Quat::from_rotation_x(f * TAU * 2.0));
+            // The coin can turn over, the wrist cannot. Cock it before
+            // release, then flick the fingers up and relax as the hand lowers.
+            // Keep the arc short so blending to a dance never flips direction.
+            let cock = every(time, 6.0, 3.18, 3.56) * k;
+            let flick = every(time, 6.0, 3.48, 3.94) * k;
+            p.r(J::HandR, fwd(0.45 * f - 0.16 * cock + 0.38 * flick));
             p.r(J::Head, bow(-0.3 * f));
             false
         }
@@ -943,9 +972,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
                     p.r(J::WingL, roll(-0.3 * f));
                 }
                 Style::Jabberwock => {
-                    // Jerks its head about and chatters its jaw.
-                    let jerk = ((time * 1.1).sin() * 4.0).round() * 0.1;
-                    p.r(J::Neck, turn(jerk * k));
+                    // Dart between fixed looks while the jaw chatters.
+                    let scan = stepped((time * 1.1).sin() * 4.0, 0.52) * 0.1;
+                    p.r(J::Neck, turn(scan * k));
                     let f = every(time, 5.0, 2.5, 3.6) * k;
                     p.r(J::Jaw, bow((0.35 + (time * 22.0).sin() * 0.25) * f));
                 }
@@ -970,7 +999,14 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
 // ---------------------------------------------------------------------------
 // Antics while the player is away: true when handled here.
 
-pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32, k: f32) -> bool {
+pub(super) fn antics(p: &mut Pose, rig: &Rig, frame: &mut AnticFrame) -> bool {
+    let AnticFrame {
+        time,
+        gag,
+        progress,
+        ..
+    } = *frame;
+    let k = frame.weight();
     let beat = time * TAU * 1.6;
     match (rig.style, gag % 2) {
         (Style::Orc, 0) => {
@@ -1009,7 +1045,7 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
         }
         (Style::Leprechaun, _) => {
             // Spins so fast it all but vanishes, then bows.
-            p.r(J::Lift, turn(spins(progress, 8.0)));
+            p.r(J::Lift, turn(frame.spin(8.0)));
             p.r(J::ArmL, roll(1.2 * k));
             p.r(J::ArmR, roll(-1.2 * k));
             let bow_out = ease((progress - 0.85) / 0.15) * k;
@@ -1017,7 +1053,7 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
         }
         (Style::Nymph, 0) => {
             // A turning dance, arms raised.
-            p.r(J::Lift, turn(spins(progress, 3.0)));
+            p.r(J::Lift, turn(frame.spin(3.0)));
             p.o(J::Lift, Vec3::Y * 0.04 * beat.sin().abs() * k);
             p.r(J::ArmL, roll((2.4 + 0.2 * beat.sin()) * k));
             p.r(J::ArmR, roll(-(2.0 - 0.2 * beat.sin()) * k));
@@ -1039,7 +1075,7 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
         }
         (Style::Phantom, 0) | (Style::Wraith, 0) => {
             // Rises and drifts round in a slow circle.
-            p.r(J::Lift, turn(spins(progress, 1.0)));
+            p.r(J::Lift, turn(frame.spin(1.0)));
             p.o(J::Lift, Vec3::Y * (0.32 + (time * 1.3).sin() * 0.05) * k);
             p.r(J::ArmL, roll(0.9 * k) * fwd(0.3 * k));
             p.r(J::ArmR, roll(-0.9 * k) * fwd(0.3 * k));
@@ -1073,13 +1109,13 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
             let a = spins(progress, 1.0);
             p.o(
                 J::Lift,
-                Vec3::new(0.0, (1.0 - a.cos()) * 0.4, a.sin() * 0.4),
+                Vec3::new(0.0, (1.0 - a.cos()) * 0.4, a.sin() * 0.4) * k,
             );
-            p.r(J::Lift, Quat::from_rotation_x(-a));
+            p.r(J::Lift, Quat::from_rotation_x(-frame.spin(1.0)));
         }
         (Style::Bat | Style::Kestrel, _) => {
             // A barrel roll, then another.
-            p.r(J::Lift, Quat::from_rotation_z(spins(progress, 2.0)));
+            p.r(J::Lift, Quat::from_rotation_z(frame.spin(2.0)));
             p.o(J::Lift, Vec3::Y * 0.2 * k);
         }
         (Style::Flytrap, 0) => {
@@ -1132,7 +1168,7 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
         }
         (Style::Xeroc, 0) => {
             // Spins on its shell.
-            p.r(J::Lift, turn(spins(progress, 3.0)));
+            p.r(J::Lift, turn(frame.spin(3.0)));
             p.o(J::Lift, Vec3::Y * 0.05 * beat.sin().abs() * k);
             p.r(J::Jaw, bow(0.5 * k));
         }
@@ -1142,10 +1178,16 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
             p.r(J::Head, bow(-0.15 * k));
         }
         (Style::Dragon | Style::Griffin | Style::Jabberwock | Style::Aquator, _) => {
-            zoomies(p, progress, 0.6, k);
-            if rig.style == Style::Aquator {
-                p.r(J::Lift, turn(spins(progress, 1.0)));
-            }
+            zoomies(
+                p,
+                frame,
+                0.6,
+                if rig.style == Style::Aquator {
+                    3.0
+                } else {
+                    2.0
+                },
+            );
         }
         _ => return false,
     }
@@ -1158,6 +1200,7 @@ pub(super) fn antics(p: &mut Pose, rig: &Rig, time: f32, gag: u32, progress: f32
 pub(super) fn place(
     rig: &Rig,
     a: &Anim,
+    gag: u32,
     fun: f32,
     joints: &mut Query<&mut Transform, Without<Rig>>,
 ) -> bool {
@@ -1172,8 +1215,6 @@ pub(super) fn place(
         (g, if m.offensive() { s } else { 0.0 })
     });
     let time = a.time + a.seed * 2.3;
-    let (w, gag, _) = antic(a, rig);
-    let fun = w * fun * f32::from(u8::from(m.is_none() && a.dead.is_none()));
     match rig.style {
         Style::Medusa => {
             let (gather, strike, aiming) =

@@ -2,6 +2,144 @@ use super::*;
 use bevy::ecs::system::SystemState;
 use bevy::mesh::Indices;
 
+#[test]
+fn collapsed_faces_keep_first_winding_and_drop_unused_cells() {
+    let mut mesh = sheet();
+    // Different source vertices occupy the same three cells. The second
+    // triangle rotates the first, while the third exposes its back.
+    mesh.insert_indices(Indices::U32(
+        [0, 325, 330, 326, 331, 1, 0, 330, 325]
+            .into_iter()
+            .chain([10, 11, 10].repeat(4096))
+            .collect(),
+    ));
+    let reduced = simplify(&mesh, CELL).unwrap();
+    assert_eq!(reduced.triangles, 2);
+    assert_eq!(reduced.mesh.count_vertices(), 3);
+    let indices: Vec<_> = reduced.mesh.indices().unwrap().iter().collect();
+    assert_eq!(indices, [0, 1, 2, 0, 2, 1]);
+    assert_eq!(mesh.count_vertices(), 65 * 65);
+}
+
+#[test]
+fn generated_body_grids_keep_every_distinct_oriented_face() {
+    use crate::creatures::{spawn, CreatureModel, Look};
+    use crate::props::{PropLibrary, PropMaterials};
+    let mut world = World::new();
+    let mut materials = Assets::default();
+    let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+    let mut meshes = Assets::default();
+    for model in [CreatureModel::Hobgoblin, CreatureModel::Human] {
+        let root = world.spawn_empty().id();
+        spawn(
+            &mut world.commands(),
+            &mut library,
+            &mut meshes,
+            root,
+            &Look::of(model, 22),
+        );
+        world.flush();
+    }
+    // Compare oriented grid cells, independently of vertex numbering.
+    let faces = |mesh: &Mesh, cell: f32| {
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!()
+        };
+        let cells: Vec<_> = points
+            .iter()
+            .map(|&p| (Vec3::from_array(p) / cell).round().as_ivec3().to_array())
+            .collect();
+        let mut corners = mesh.indices().unwrap().iter().map(|i| cells[i]);
+        let mut unique = HashSet::new();
+        let mut count = 0;
+        while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
+            if a != b && b != c && c != a {
+                count += 1;
+                unique.insert([a, b, c].min([b, c, a]).min([c, a, b]));
+            }
+        }
+        (count, unique)
+    };
+    for cell in [CELL, MID_CELL] {
+        let mut before = 0;
+        let mut after = 0;
+        for (_, mesh) in meshes.iter() {
+            let Some(reduced) = simplify(mesh, cell) else {
+                continue;
+            };
+            let (count, expected) = faces(mesh, cell);
+            let (kept, actual) = faces(&reduced.mesh, cell);
+            assert_eq!(kept, reduced.triangles);
+            assert_eq!(kept, actual.len());
+            assert!(expected == actual, "changed the oriented surface at {cell}");
+            before += count;
+            after += kept;
+        }
+        eprintln!("body grid {cell}: {before} -> {after}");
+        assert!(after > 0 && after <= before);
+    }
+}
+
+#[test]
+fn soft_grid_tracks_the_average_posed_surface_and_rejects_other_palettes() {
+    let mut mesh = sheet();
+    let n = mesh.count_vertices();
+    let joints = vec![[0, 1, 2, 3]; n];
+    let weights: Vec<_> = (0..n)
+        .map(|i| {
+            let t = (i % 65) as f32 / 128.;
+            [0.5 - t, t, 0.2, 0.3]
+        })
+        .collect();
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(joints.clone()),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights.clone());
+    let reduced = simplify(&mesh, CELL).expect("soft body grid").mesh;
+    let Some(VertexAttributeValues::Uint16x4(ids)) = reduced.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!()
+    };
+    assert!(ids.iter().all(|i| *i == [0, 1, 2, 3]));
+    let Some(VertexAttributeValues::Float32x4(blends)) =
+        reduced.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!()
+    };
+    let points = |m: &Mesh| {
+        let Some(VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!()
+        };
+        p.iter().copied().map(Vec3::from_array).collect::<Vec<_>>()
+    };
+    let pose = |p: Vec3, w: &[f32; 4]| p + Vec3::new(w[1], -w[2], w[3]) * 0.04;
+    let mut expected = HashMap::new();
+    for (p, w) in points(&mesh).into_iter().zip(&weights) {
+        let bin = expected
+            .entry((p / CELL).round().as_ivec3())
+            .or_insert((Vec3::ZERO, 0.));
+        bin.0 += pose(p, w);
+        bin.1 += 1.;
+    }
+    assert_eq!(blends.len(), reduced.count_vertices());
+    for (p, w) in points(&reduced).into_iter().zip(blends) {
+        let (sum, count) = expected[&(p / CELL).round().as_ivec3()];
+        assert!((w.iter().sum::<f32>() - 1.).abs() < 1e-6);
+        assert!(pose(p, w).distance(sum / count) < 1e-6);
+    }
+    let mut other = joints;
+    other[1] = [1, 0, 2, 3];
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(other),
+    );
+    assert!(simplify(&mesh, CELL).is_none());
+}
+
 fn sheet() -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
@@ -30,7 +168,7 @@ fn sheet() -> Mesh {
 #[test]
 fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
     let mut mesh = sheet();
-    let reduced = simplify(&mesh).unwrap();
+    let reduced = simplify(&mesh, CELL).unwrap();
     assert!(reduced.triangles < reduced.full_triangles / 4);
     let VertexAttributeValues::Float32x3(p) =
         reduced.mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
@@ -58,7 +196,7 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
         assert!((b - a).cross(c - a).z > 0.);
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; mesh.count_vertices()]);
-    assert!(simplify(&mesh).is_none());
+    assert!(simplify(&mesh, CELL).is_none());
     let mut translucent = sheet();
     let Some(VertexAttributeValues::Float32x4(colors)) =
         translucent.attribute_mut(Mesh::ATTRIBUTE_COLOR)
@@ -66,7 +204,7 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
         panic!("missing colors")
     };
     colors[0][3] = 0.5;
-    assert!(simplify(&translucent).is_none());
+    assert!(simplify(&translucent, CELL).is_none());
 }
 
 #[test]
@@ -110,7 +248,7 @@ fn packing_preserves_hdr_pigments_positions_and_cpu_inputs() {
 
 #[test]
 fn reduced_mesh_keeps_full_positions_and_compact_shading() {
-    let reduced = simplify(&sheet()).unwrap();
+    let reduced = simplify(&sheet(), CELL).unwrap();
     assert_eq!(
         reduced.mesh.get_vertex_buffer_size(),
         24 * reduced.mesh.count_vertices()
@@ -129,7 +267,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     let full = world.resource_mut::<Assets<Mesh>>().add(sheet());
     let install = |world: &mut World, cost: Option<usize>| {
         let id = world.spawn(Mesh3d(full.clone())).id();
-        let mut reduced = simplify(&sheet()).unwrap();
+        let mut reduced = simplify(&sheet(), CELL).unwrap();
         if let Some(cost) = cost {
             reduced.bytes = cost;
         }
@@ -139,7 +277,10 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
             vec![Candidate {
                 source: full.id(),
                 nodes: vec![id],
-                geometry: Geometry::New(Box::new(reduced)),
+                geometry: Geometry::New(Box::new(Reductions {
+                    far: reduced,
+                    mid: None,
+                })),
             }],
             &mut Sources::default(),
             &[(id, id)].into(),
@@ -151,8 +292,8 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     assert!(rejected.parts.is_empty());
     let (a, mut first) = install(&mut world, None);
     let (b, second) = install(&mut world, None);
-    let far = first.parts[0].1.far.clone();
-    assert_eq!(far, second.parts[0].1.far);
+    let far = first.parts[0].1.far.handle.clone();
+    assert_eq!(far, second.parts[0].1.far.handle);
     let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
     for (pixels, reduced) in [
         (55., false),
@@ -173,4 +314,64 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     assert!(world.resource::<Registry>().0[&full.id()]
         .upgrade()
         .is_none());
+}
+
+#[test]
+fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
+    let mut world = World::new();
+    world.init_resource::<Assets<Mesh>>();
+    let install = |world: &mut World, bytes| {
+        let source = sheet();
+        let far = simplify(&source, CELL).unwrap();
+        let mut mid = simplify(&source, MID_CELL).unwrap();
+        assert!(mid.triangles > far.triangles && mid.triangles * 3 <= mid.full_triangles);
+        mid.bytes = bytes;
+        let full = world.resource_mut::<Assets<Mesh>>().add(source);
+        let id = world.spawn(Mesh3d(full.clone())).id();
+        let mut levels = Levels::default();
+        levels.install(
+            world,
+            vec![Candidate {
+                source: full.id(),
+                nodes: vec![id],
+                geometry: Geometry::New(Box::new(Reductions {
+                    far,
+                    mid: Some(mid),
+                })),
+            }],
+            &mut Sources::default(),
+            &[(id, id)].into(),
+            &[(full.id(), full)].into(),
+        );
+        (id, levels)
+    };
+    let (id, mut levels) = install(&mut world, MID_BUDGET);
+    let (_, fallback) = install(&mut world, 1);
+    assert!(fallback.parts[0].1.mid.is_none());
+    let variants = levels.parts[0].1.clone();
+    let full = &variants.full;
+    let far = &variants.far.handle;
+    let mid = &variants.mid.as_ref().unwrap().handle;
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    for (pixels, expected) in [
+        (130., full),
+        (90., mid),
+        (130., mid),
+        (150., full),
+        (35., far),
+        (55., far),
+        (80., mid),
+        (55., mid),
+        (35., far),
+        (f32::INFINITY, full),
+    ] {
+        levels.select(pixels, &mut state.get_mut(&mut world).unwrap());
+        assert_eq!(&world.get::<Mesh3d>(id).unwrap().0, expected);
+        assert_eq!(levels.distant(), expected != full);
+    }
+    // A replacement installed by another system is no longer ours to switch.
+    let other = fallback.parts[0].1.full.clone();
+    world.get_mut::<Mesh3d>(id).unwrap().0 = other.clone();
+    levels.select(80., &mut state.get_mut(&mut world).unwrap());
+    assert_eq!(world.get::<Mesh3d>(id).unwrap().0, other);
 }

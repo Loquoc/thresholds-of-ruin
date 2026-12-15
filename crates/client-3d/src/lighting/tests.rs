@@ -1,5 +1,139 @@
 use super::*;
 
+#[derive(Resource, Default)]
+pub(super) struct ShadeVisits(pub(super) usize);
+
+fn visits(app: &mut App) -> usize {
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<ShadeVisits>().0)
+}
+
+#[test]
+fn local_appearance_changes_only_resolve_affected_materials() {
+    let mut app = App::new();
+    let mut assets = Assets::<StandardMaterial>::default();
+    let library = PropLibrary::new(PropMaterials::new(&mut assets));
+    let source = assets.add(StandardMaterial::default());
+    app.insert_resource(assets)
+        .insert_resource(library)
+        .init_resource::<ShadeVisits>()
+        .add_systems(Update, shade);
+    let world = app.world_mut();
+    for _ in 0..1024 {
+        world.spawn((Appearance::Lit, MeshMaterial3d(source.clone())));
+    }
+    let root = world
+        .spawn((Appearance::Lit, MeshMaterial3d(source.clone())))
+        .id();
+    let joint = world.spawn(ChildOf(root)).id();
+    let part = world
+        .spawn((MeshMaterial3d(source.clone()), ChildOf(joint)))
+        .id();
+    assert_eq!(visits(&mut app), 1026);
+    assert_eq!(visits(&mut app), 0);
+    app.world_mut()
+        .entity_mut(root)
+        .insert(Appearance::Remembered);
+    assert_eq!(visits(&mut app), 2, "one light transition");
+    for entity in [root, part] {
+        assert!(app.world().get::<NotShadowCaster>(entity).is_some());
+        assert_ne!(
+            app.world()
+                .get::<MeshMaterial3d<StandardMaterial>>(entity)
+                .unwrap()
+                .0,
+            source
+        );
+    }
+    let other = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial::default());
+    app.world_mut()
+        .entity_mut(part)
+        .insert(MeshMaterial3d(other.clone()));
+    app.world_mut()
+        .entity_mut(root)
+        .insert((Appearance::Lit, CorpseOpacity(0.6)));
+    assert_eq!(
+        visits(&mut app),
+        2,
+        "material, fade and illumination overlap"
+    );
+    app.world_mut().entity_mut(root).remove::<CorpseOpacity>();
+    assert_eq!(visits(&mut app), 2, "end of fade");
+    assert!(app.world().get::<NotShadowCaster>(part).is_none());
+    assert_eq!(
+        app.world()
+            .get::<MeshMaterial3d<StandardMaterial>>(part)
+            .unwrap()
+            .0,
+        other
+    );
+    app.world_mut()
+        .entity_mut(root)
+        .insert(creatures::Snuffed::default());
+    assert_eq!(visits(&mut app), 2);
+    app.world_mut()
+        .entity_mut(root)
+        .remove::<creatures::Snuffed>();
+    assert_eq!(visits(&mut app), 2);
+    app.world_mut().despawn(root);
+    assert_eq!(visits(&mut app), 0, "deleted subtree");
+}
+
+#[test]
+fn model_shading_keeps_nested_appearance_boundaries_on_removal() {
+    use crate::surface::{ModelExtension, ModelMaterial, SurfaceRecipe};
+    let mut app = App::new();
+    let mut assets = Assets::<ModelMaterial>::default();
+    let source = assets.add(ModelMaterial {
+        base: StandardMaterial::default(),
+        extension: ModelExtension {
+            params: SurfaceRecipe::WOOL.to_surface_params(false, false),
+            noise: None,
+        },
+    });
+    app.insert_resource(assets)
+        .init_resource::<ShadeVisits>()
+        .add_systems(Update, shade_models);
+    let world = app.world_mut();
+    let root = world.spawn(Appearance::Lit).id();
+    let nested = world.spawn((Appearance::Lit, ChildOf(root))).id();
+    let part = world
+        .spawn((MeshMaterial3d(source.clone()), ChildOf(nested)))
+        .id();
+    let sibling = world
+        .spawn((MeshMaterial3d(source.clone()), ChildOf(root)))
+        .id();
+    assert_eq!(visits(&mut app), 2);
+    app.world_mut()
+        .entity_mut(root)
+        .insert(Appearance::Remembered);
+    assert_eq!(visits(&mut app), 1);
+    assert!(app.world().get::<NotShadowCaster>(sibling).is_some());
+    assert!(app.world().get::<NotShadowCaster>(part).is_none());
+    app.world_mut().entity_mut(nested).remove::<Appearance>();
+    assert_eq!(visits(&mut app), 1);
+    assert!(app.world().get::<NotShadowCaster>(part).is_some());
+    app.world_mut().entity_mut(nested).insert(Appearance::Lit);
+    assert_eq!(visits(&mut app), 1);
+    assert!(app.world().get::<NotShadowCaster>(part).is_none());
+    assert_eq!(
+        app.world()
+            .get::<MeshMaterial3d<ModelMaterial>>(part)
+            .unwrap()
+            .0,
+        source
+    );
+    // Removing the inner boundary while relighting the outer one leaves
+    // the part lit. Its unchanged handle must still be resolved only once.
+    app.world_mut().entity_mut(nested).remove::<Appearance>();
+    app.world_mut().entity_mut(root).insert(Appearance::Lit);
+    assert_eq!(visits(&mut app), 2);
+    assert!(app.world().get::<NotShadowCaster>(sibling).is_none());
+}
+
 #[test]
 fn death_and_resurrection_while_dark_preserve_the_creatures_glow_state() {
     let mut app = App::new();
@@ -57,6 +191,37 @@ fn death_and_resurrection_while_dark_preserve_the_creatures_glow_state() {
         app.world().get::<PointLight>(lamp).unwrap().intensity,
         123.0
     );
+}
+
+#[test]
+fn dormant_lamps_leave_clustering_and_restore_their_previous_visibility() {
+    let mut app = App::new();
+    app.add_systems(Update, lamps);
+    let root = app.world_mut().spawn(Appearance::Remembered).id();
+    let lights = [
+        Visibility::Inherited,
+        Visibility::Visible,
+        Visibility::Hidden,
+    ]
+    .map(|visibility| {
+        let lamp = app
+            .world_mut()
+            .spawn((PointLight::default(), visibility, ChildOf(root)))
+            .id();
+        (lamp, visibility)
+    });
+    app.update();
+    for (lamp, _) in lights {
+        assert_eq!(
+            app.world().get::<Visibility>(lamp),
+            Some(&Visibility::Hidden)
+        );
+    }
+    app.world_mut().entity_mut(root).insert(Appearance::Lit);
+    app.update();
+    for (lamp, original) in lights {
+        assert_eq!(app.world().get::<Visibility>(lamp), Some(&original));
+    }
 }
 
 #[test]

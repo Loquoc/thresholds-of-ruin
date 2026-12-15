@@ -49,8 +49,15 @@ fn normalize_touches(
 #[derive(Default)]
 struct MultiTouch {
     held: Option<u64>,
-    pinch_distance: Option<f32>,
-    orbit_center_x: Option<f32>,
+    gesture: Option<Gesture>,
+}
+
+struct Gesture {
+    fingers: [u64; 2],
+    distance: f32,
+    zooming: bool,
+    center_x: f32,
+    orbit: crate::camera::OrbitDrag,
 }
 
 fn touch(
@@ -61,7 +68,7 @@ fn touch(
     mut state: Local<MultiTouch>,
     drag: Option<ResMut<crate::drag::DragState>>,
 ) {
-    if state.held.is_none() && state.pinch_distance.is_none() && !touches.any_just_pressed() {
+    if state.held.is_none() && state.gesture.is_none() && touches.iter().next().is_none() {
         return;
     }
     let Ok(mut window) = windows.single_mut() else {
@@ -85,26 +92,39 @@ fn touch(
         let b = second.position();
         let dist = a.distance(b);
         let center_x = (a.x + b.x) * 0.5;
-        if let (Some(prev_dist), Some(rig)) = (state.pinch_distance, rig.as_deref_mut()) {
-            let delta = dist - prev_dist;
-            if delta.abs() > 1.5 {
-                rig.distance = (rig.distance - delta * 0.035).clamp(4.0, 32.0);
+        let mut fingers = [first.id(), second.id()];
+        fingers.sort_unstable();
+        // Never bridge two different finger pairs. A third finger can
+        // change iteration order even while the first two stay in place.
+        if pressed.next().is_some() {
+            state.gesture = None;
+            return;
+        }
+        if let (Some(previous), Some(rig)) = (state.gesture.as_mut(), rig.as_deref_mut()) {
+            if previous.fingers == fingers && !touches.any_just_pressed() {
+                let delta = dist - previous.distance;
+                // Reject initial jitter only. Once pinching, even subpixel
+                // movement belongs to the gesture.
+                if previous.zooming || delta.abs() > 1.5 {
+                    rig.distance = (rig.distance - delta * 0.035).clamp(4.0, 32.0);
+                    previous.distance = dist;
+                    previous.zooming = true;
+                }
+                rig.facing += previous.orbit.steps(center_x - previous.center_x, 36.);
+                previous.center_x = center_x;
+                return;
             }
         }
-        if let (Some(prev_x), Some(rig)) = (state.orbit_center_x, rig.as_deref_mut()) {
-            let dx = center_x - prev_x;
-            if dx.abs() > 36.0 {
-                rig.facing += if dx > 0.0 { 1 } else { -1 };
-                state.orbit_center_x = Some(center_x);
-            }
-        } else {
-            state.orbit_center_x = Some(center_x);
-        }
-        state.pinch_distance = Some(dist);
+        state.gesture = Some(Gesture {
+            fingers,
+            distance: dist,
+            zooming: false,
+            center_x,
+            orbit: default(),
+        });
         return;
     }
-    state.pinch_distance = None;
-    state.orbit_center_x = None;
+    state.gesture = None;
 
     match state.held {
         None => {
@@ -199,6 +219,55 @@ mod tests {
             let mouse = app.world().resource::<ButtonInput<MouseButton>>();
             assert!(!mouse.pressed(MouseButton::Left));
             assert!(!mouse.just_released(MouseButton::Left));
+        }
+    }
+
+    #[test]
+    fn two_finger_gestures_keep_small_moves_and_restart_on_replacement() {
+        for frames in [1, 4, 30, 60, 120] {
+            let mut app = App::new();
+            app.add_plugins(InputPlugin)
+                .init_resource::<crate::CameraRig>();
+            install(&mut app);
+            let window = app
+                .world_mut()
+                .spawn((Window::default(), PrimaryWindow))
+                .id();
+            let event = |id, phase, x| TouchInput {
+                window,
+                phase,
+                position: Vec2::new(x, 300.),
+                id,
+                force: None,
+            };
+            for i in 0..=frames {
+                let phase = if i == 0 {
+                    TouchPhase::Started
+                } else {
+                    TouchPhase::Moved
+                };
+                let t = i as f32 / frames as f32;
+                app.world_mut()
+                    .write_message(event(1, phase, 200. + 50. * t));
+                app.world_mut()
+                    .write_message(event(2, phase, 400. + 110. * t));
+                app.update();
+            }
+            let rig = app.world().resource::<crate::CameraRig>();
+            assert!(
+                (rig.distance - 11.9).abs() < 0.001,
+                "{frames} frames: {}",
+                rig.distance
+            );
+            assert_eq!(rig.facing, 2, "{frames} frames");
+            app.world_mut()
+                .write_message(event(1, TouchPhase::Ended, 250.));
+            app.world_mut()
+                .write_message(event(3, TouchPhase::Started, 100.));
+            app.update();
+            let rig = app.world().resource::<crate::CameraRig>();
+            assert_eq!(rig.facing, 2);
+            assert!((rig.distance - 11.9).abs() < 0.001);
         }
     }
 

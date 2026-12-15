@@ -17,6 +17,8 @@ pub(crate) const STALL_MS: f32 = 250.0;
 #[derive(Resource)]
 pub(crate) struct FrameStats {
     measure_secs: f32,
+    first_view: Option<f32>,
+    models_ready_ms: Option<f32>,
     /// When the scene last stalled (or first appeared), in real seconds.
     settling_since: Option<f32>,
     /// When timing began.
@@ -48,6 +50,8 @@ impl FrameStats {
     pub(crate) fn new(measure_secs: f32) -> Self {
         Self {
             measure_secs,
+            first_view: None,
+            models_ready_ms: None,
             settling_since: None,
             timing_since: None,
             worst_settling_ms: 0.0,
@@ -242,6 +246,7 @@ impl FrustumWindow {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Timings<'w> {
+    rejected: Option<Res<'w, shadow_slices::Rejected>>,
     cave_materials: Option<Res<'w, Assets<crate::cave::CaveMaterial>>>,
     motion: Option<Res<'w, creatures::MotionProfile>>,
     pipeline: Option<ResMut<'w, pipeline::MainClock>>,
@@ -268,12 +273,20 @@ pub(crate) fn frame_stats(
     if game.view.is_none() {
         return;
     }
+    let first_view = *stats.first_view.get_or_insert(now);
     if !drawn.unfinished.is_empty() {
         let worst = stats.worst_settling_ms.max(frame_ms);
-        *stats = FrameStats::new(stats.measure_secs);
+        // Only discard a measurement if the scene had become ready.
+        if stats.models_ready_ms.is_some() {
+            *stats = FrameStats::new(stats.measure_secs);
+            stats.first_view = Some(first_view);
+        }
         stats.worst_settling_ms = worst;
         return;
     }
+    stats
+        .models_ready_ms
+        .get_or_insert((now - first_view) * 1000.0);
     if stats.timing_since.is_none() {
         let since = *stats.settling_since.get_or_insert(now);
         stats.worst_settling_ms = stats.worst_settling_ms.max(frame_ms);
@@ -331,6 +344,7 @@ pub(crate) fn frame_stats(
             "p95_ms": summary.p95_ms,
             "p99_ms": summary.p99_ms,
             "max_ms": summary.max_ms,
+            "models_ready_ms": stats.models_ready_ms,
             "worst_settling_ms": stats.worst_settling_ms,
             "creatures": drawn.bodies.iter().count(),
             "frustum_creatures": {
@@ -349,6 +363,7 @@ pub(crate) fn frame_stats(
             }),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
+            "directional_casters_rejected": timings.rejected.as_deref().map(|count| count.0),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
@@ -691,10 +706,17 @@ mod tests {
             !app.world().resource::<FrameStats>().frames_ms.is_empty(),
             "ready-scene positive control must reach timing"
         );
+        let ready = app
+            .world()
+            .resource::<FrameStats>()
+            .models_ready_ms
+            .unwrap();
+        assert!((ready - 12_000.).abs() < 1., "ready after {ready} ms");
         app.world_mut().spawn(creatures::loading::LoadFailed);
         app.update();
         let stats = app.world().resource::<FrameStats>();
         assert!(stats.timing_since.is_none());
+        assert!(stats.models_ready_ms.is_none());
         assert!(
             stats.frames_ms.is_empty(),
             "a failed model cannot leave a qualified timing window"

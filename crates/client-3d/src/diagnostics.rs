@@ -77,6 +77,7 @@ pub(super) struct RenderEvidence<'w, 's> {
             &'static InheritedVisibility,
         ),
     >,
+    rig: Option<Res<'w, crate::CameraRig>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     inventory_controls: Query<
         'w,
@@ -251,6 +252,7 @@ pub(super) fn capture(
         hud_menu,
         status_frames,
         hud_buttons,
+        rig,
         mouse,
         inventory_controls,
         panel_buttons,
@@ -389,18 +391,21 @@ pub(super) fn capture(
         .as_ref()
         .filter(|game| game.screen.is_some())
         .map(|game| game.typed.clone());
-    let window_size = window.single().map_or_else(|_| {
-        if diagnostics.capture_headless {
-            Vec2::new(crate::CAPTURE_WIDTH as f32, crate::CAPTURE_HEIGHT as f32)
-        } else {
-            Vec2::ONE
-        }
-    }, |window| {
-        Vec2::new(
-            window.physical_width() as f32,
-            window.physical_height() as f32,
-        )
-    });
+    let window_size = window.single().map_or_else(
+        |_| {
+            if diagnostics.capture_headless {
+                Vec2::new(crate::CAPTURE_WIDTH as f32, crate::CAPTURE_HEIGHT as f32)
+            } else {
+                Vec2::ONE
+            }
+        },
+        |window| {
+            Vec2::new(
+                window.physical_width() as f32,
+                window.physical_height() as f32,
+            )
+        },
+    );
     let bounds = |node: &ComputedNode, transform: &UiGlobalTransform| {
         let rect = ui_bounds(node, transform);
         let min = rect.min / window_size;
@@ -412,6 +417,7 @@ pub(super) fn capture(
         "gpu_readback": true, "png": path, "keys": pressed, "actors": actors, "retained_corpses": corpses,
         "captures_in_flight": diagnostics.pending_shots,
         "mouse": pressed_mouse,
+        "camera_facing": rig.as_ref().map(|r| r.facing),
         "status": game.as_ref().map(|game| &game.status),
         "shown_snapshot": view.map(|view| &view.shown.snapshot),
         "world_feet": game.as_ref().map(|game| game.feet_world.to_array()),

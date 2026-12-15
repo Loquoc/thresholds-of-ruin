@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1280,576],
+  "actors": [
+    {"id":"model0","model":"Human","seed":17,"body":{"woman":false,"hair":0},"outfit":"commoner","equipment":[],"position":[-2.5,-0.5,0],"yaw":70,"held_item":"Greatsword"},
+    {"id":"model1","model":"Human","seed":17,"body":{"woman":false,"hair":0},"outfit":"commoner","equipment":[],"position":[0,-0.5,0],"yaw":70,"held_item":"Greatsword"},
+    {"id":"model2","model":"Human","seed":17,"body":{"woman":false,"hair":0},"outfit":"commoner","equipment":[],"position":[2.5,-0.5,0],"yaw":70,"held_item":"Greatsword"}
+  ],
+  "cameras": [
+    {"id":"front","position":[0,1,5.8],"target":[0,0.6,0],"fov_degrees":36}
+  ],
+  "events": [
+    {"tick":5,"actor":"model0","operation":{"type":"action","name":"strike"}},
+    {"tick":5,"actor":"model1","operation":{"type":"action","name":"strike"}},
+    {"tick":5,"actor":"model2","operation":{"type":"action","name":"strike"}},
+    {"tick":19,"actor":"model1","operation":{"type":"action","name":"heavy"}},
+    {"tick":19,"actor":"model2","operation":{"type":"action","name":"cancel"}}
+  ],
+  "captures": [
+    {"tick":15,"name":"t15","camera":"front"},
+    {"tick":16,"name":"t16","camera":"front"},
+    {"tick":17,"name":"t17","camera":"front"},
+    {"tick":18,"name":"t18","camera":"front"},
+    {"tick":19,"name":"t19","camera":"front"},
+    {"tick":20,"name":"t20","camera":"front"},
+    {"tick":21,"name":"t21","camera":"front"},
+    {"tick":22,"name":"t22","camera":"front"},
+    {"tick":23,"name":"t23","camera":"front"},
+    {"tick":24,"name":"t24","camera":"front"}
+  ]
+}

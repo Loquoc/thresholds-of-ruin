@@ -960,7 +960,7 @@ class Native3DProcesses(ProcessTestCase):
         ], executable=executable)
         initial = self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
         native = self.native_keys(window)
-        opened = self.tap(window, native, "F6", lambda frame: (frame.get("inventory_browser") or {}).get("page") == "Equipment")
+        opened = self.tap(window, native, "i", lambda frame: (frame.get("inventory_browser") or {}).get("page") == "Inventory")
         self.assertTrue(opened["equipment_slots"], "the fixture must disclose actual equipment slots")
         portrait = self.captured(window, lambda frame: (frame.get("portrait") or {}).get("active") and not frame["portrait"]["pending"] and frame["portrait"]["mesh_parts"] > 0)
         self.assert_live_portrait(portrait, initial)
@@ -977,7 +977,13 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(selected["inventory_browser"]["comparison_slot"], slot["index"])
         slot_controls = [control for control in selected["inventory_browser"]["controls"] if control["control"].startswith("Socket(")]
         self.assertEqual(len(slot_controls), len(selected["equipment_slots"]), "all declared socket controls must be laid out")
-        _, height = struct.unpack(">II", Path(selected["png"]).read_bytes()[16:24])
+        width, height = struct.unpack(">II", Path(selected["png"]).read_bytes()[16:24])
+        portrait_right, portrait_bottom = selected["portrait"]["bounds"][2:]
+        for control in slot_controls:
+            left, top = (center - size / (2 * extent) for center, size, extent in
+                         zip(control["screen"], control["size"], (width, height)))
+            self.assertTrue(left >= portrait_right or top >= portrait_bottom,
+                            f"{control['control']} overlaps the live portrait")
         slot_bottom = max(control["screen"][1] + control["size"][1] / (2 * height) for control in slot_controls)
         self.assertLess(slot_bottom, 0.57, "the slot grid must leave the opening viewport's lower area for item comparisons")
         viewport = selected["panel_viewport"]
@@ -1008,10 +1014,10 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(restored["revision"], removed["revision"])
         self.assertEqual(restored["equipment_slots"][slot["index"]]["occupant"], target)
         inventory = self.tap(window, native, "Tab", lambda frame: frame["inventory_browser"]["page"] == "Inventory")
-        self.captured(window, lambda frame: not frame["portrait"]["active"])
+        self.assertTrue(inventory["portrait"]["active"])
         self.assertEqual(inventory["revision"], restored["revision"])
         self.assertTrue(inventory["has_control"], "Tab inside the panel must not transfer actor control")
-        self.tap(window, native, "Escape", lambda frame: not frame["panel_open"])
+        self.tap(window, native, "Escape", lambda frame: not frame["panel_open"] and not frame["portrait"]["active"])
         native("Escape", True)
         self.assertEqual(window.child.wait(timeout=30), 0)
 
@@ -1252,6 +1258,31 @@ class Native3DProcesses(ProcessTestCase):
         errors = [line for line in window.stdout_path.read_text(encoding="utf-8").splitlines()
                   if "ERROR" in line and any(term in line.lower() for term in ("shader", "pipeline", "wgpu"))]
         self.assertFalse(errors, "\n".join(errors)[-2500:])
+
+    @model_generation.local
+    def test_lineup_family_case_preserves_the_requested_captures(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        captures = self.directory / "family-case"
+        captures.mkdir()
+        window = self.launch("tor-client-3d", [
+            "--women", "--family", "Nymph", "--jump", "--capture", captures,
+            "--capture-warmup", "1", "--review-step-hz", "50",
+        ], executable=executable, capture_stderr=True, extra_env={"TOR_LINEUP_TIMING": "1"})
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        self.assertEqual({p.name for p in captures.glob("*.png")},
+                         {f"00-{view}-nymph.png" for view in ("line", "close-a", "close-b")})
+        frames = self.lineup_timings(window.stdout_path.read_text(encoding="utf-8"))
+        self.assertTrue(any(len(f["phases"]) == 5 and any(p is not None for p in f["phases"])
+                            and f["motion_ms"]["hair"] > 0 for f in frames))
+
+    @non_graphical
+    def test_unknown_lineup_family_is_rejected(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        result = subprocess.run([executable, "--lineups", "--family", "missing-family"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, encoding="utf-8")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--family", result.stdout)
+        self.assertIn("missing-family", result.stdout)
 
     @model_generation.local
     def test_rogue_family_lineups_render_their_own_bodies_and_finish(self):
@@ -1530,6 +1561,28 @@ class Native3DProcesses(ProcessTestCase):
             self.assertNotEqual(images[view + "-walk"], images[view + "-heavy"])
 
     @model_generation.local
+    def test_centaur_replacement_tracks_the_animated_model_in_rendered_frames(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        source = CLIENT / "review-scripts/held-rigs.json"
+        output = self.directory / "held-rigs"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "complete")
+        frames = {shot["tick"]: next(a for a in shot["actors"] if a["id"] == "rig1")
+                  for shot in report["captures"]}
+        self.assertEqual(len(frames), 24)
+        for tick, actor in frames.items():
+            # The asset's local X axis maps to the authored joint's local Z.
+            # Both matrices include the same inherited scale.
+            self.assertLess(math.dist(actor["held_transform"][:3], actor["joints"]["CentaurSpear"][8:11]),
+                            0.0001, f"visible prop separated from the animation at tick {tick}")
+        # Ensure the scene actually exercises a rotation distinct from the hand.
+        pose = frames[17]["joints"]
+        self.assertGreater(math.dist(pose["HandR"][8:11], pose["CentaurSpear"][8:11]), 0.2)
+
+    @model_generation.local
     def test_centaur_rider_builds_present_and_keep_the_grip_during_motion(self):
         from render_pixels import decode_png
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
@@ -1729,6 +1782,44 @@ class Native3DProcesses(ProcessTestCase):
             with self.subTest(part=part):
                 matches = [line for line in builds if f'/{part}"' in line]
                 self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
+
+    @model_generation.local
+    def test_interrupted_motion_keeps_the_visible_hand_continuous(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = json.loads((CLIENT / "review-scripts/held-interrupt.json").read_text(encoding="utf-8"))
+        # Follow the recovery past the end of the transition, including the release frame.
+        script["captures"].extend({"tick": t, "name": f"t{t}", "camera": "front"} for t in range(25, 31))
+        source = self.directory / "interrupt.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "interrupt"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        frames = {s["tick"]: {a["id"]: a for a in s["actors"]} for s in report["captures"]}
+        self.assertEqual(frames[19]["model1"]["action"], {"name": "Heavy", "phase": 0.0})
+        self.assertIsNone(frames[19]["model2"]["action"])
+
+        def rotation_step(a, b):
+            # World matrix columns include the actor and hand scales.
+            trace = sum(a[i] * b[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10))
+            trace /= math.hypot(*a[:3]) * math.hypot(*b[:3])
+            return math.degrees(math.acos(max(-1, min(1, (trace - 1) / 2))))
+
+        for actor in ("model1", "model2"):
+            hands = [frames[t][actor]["joints"]["HandR"] for t in range(18, 31)]
+            steps = [rotation_step(a, b) for a, b in zip(hands, hands[1:])]
+            # The uninterrupted control already turns 46 degrees per tick.
+            self.assertLess(max(steps), 50, (actor, steps))
+            self.assertGreater(sum(steps), 65, (actor, steps))
+            for joint in ("Hips", "FootL", "FootR"):
+                positions = [frames[t][actor]["joints"][joint][12:15] for t in range(18, 31)]
+                travel = [math.dist(a, b) for a, b in zip(positions, positions[1:])]
+                # The control advances 0.049 units on this tick. Releasing a
+                # planted foot used to move it 0.163 units in one frame.
+                self.assertLess(max(travel), 0.075, (actor, joint, travel))
+                if joint == "FootR":
+                    self.assertLess(max(math.dist(p, positions[0]) for p in positions), 0.012)
 
     @model_generation.local
     def test_humanoid_strike_moves_the_hand_through_the_swing(self):
@@ -2062,6 +2153,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertTrue(re.search(r"3d_model_materials count=[1-9]", log))
         self.assertEqual(re.findall(r"3d_late_materials count=(\d+)", log), [],
                          "new procedural surfaces must be upgraded before darkness is applied")
+        self.assertGreater(report["models_ready_ms"], 0)
         self.assertEqual(report["creatures"], 25, "the character and the crowd's 24 creatures")
         self.assertEqual(report["posed_rigs"], 25)
         self.assertEqual(report["frustum_creatures"], {
@@ -2233,6 +2325,21 @@ class Native3DProcesses(ProcessTestCase):
                 native("Escape", False)
 
     @model_generation.local
+    def test_low_profile_selects_intermediate_body_meshes(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
+            "--save-root", self.directory / "medium-saves", "--seed", "7", "--distance", "13", "--frame-stats", "2",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"})
+        report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(window.child.wait(timeout=40), 0)
+        detail = report["mesh_detail"]
+        self.assertGreater(detail["selected_triangles"], 0)
+        self.assertLess(detail["selected_triangles"], detail["full_triangles"])
+        self.assertGreater(detail["intermediate_parts"], 0)
+        self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)
+
+    @model_generation.local
     def test_close_crowd_skips_unreachable_far_shadows(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
@@ -2246,6 +2353,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(report["cloak_fit_frames"], report["frames"])
         self.assertGreater(report["hair_idle_deferrals"], 0)
         self.assertGreater(report["hair_chain_solves"], 0)
+        self.assertGreater(report["directional_casters_rejected"], 0)
         near, _, far = report["directional_casters"]
         self.assertGreater(near, 0)
         self.assertEqual(far, 0)
@@ -2709,6 +2817,190 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(image.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
                 self.assertGreater(image.stat().st_size, 4096)
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
+
+    @model_generation.local
+    def test_emu_scans_in_short_darts_between_holds(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 60, "viewport": [384, 432],
+            "actors": [{"id": "mob", "model": "Emu", "seed": 42,
+                        "body": {"woman": False, "build": 1, "hair_tone": 2},
+                        "outfit": "native", "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "front", "position": [0.18, 0.86, 1.65],
+                         "target": [0, 0.50, 0.22], "fov_degrees": 24}],
+            "events": [],
+            "captures": [{"tick": tick, "name": f"idle{tick}", "camera": "front"}
+                         for tick in range(12, 23)],
+        }
+        source = self.directory / "scan.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "scan"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+
+        def beak(tick):
+            # The dark tip crosses the grey backdrop just left of the neck.
+            _, _, stride, rows = decode_png((output / f"idle{tick}.png").read_bytes())
+            return min(x for row in rows[302:311] for x in range(80, 160) if row[x * stride] < 80)
+
+        tips = [beak(tick) for tick in range(12, 23)]
+        self.assertGreater(tips[0] - tips[-1], 13, tips)
+        self.assertLessEqual(abs(tips[0] - tips[1]), 1, tips)
+        self.assertLessEqual(abs(tips[-1] - tips[-2]), 1, tips)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(tips, tips[1:])), 6, tips)
+
+    @model_generation.local
+    def test_quick_gestures_keep_a_visible_continuous_hand_path(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        actions = [(5, "rogue.freezing_touch"), (50, "rogue.fear"), (110, "dislocating_strike")]
+        ticks = [*range(13, 23), *range(60, 72), *range(118, 130)]
+        script = {
+            "version": 1, "hz": 50, "viewport": [384, 432],
+            "actors": [{"id": "actor", "model": "Human", "seed": 17,
+                        "body": {"woman": False, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [-8, 2.9, 0.86],
+                         "target": [0, 0.4, 0.22], "fov_degrees": 43},
+                        {"id": "front", "position": [0, 3, 8],
+                         "target": [0, 0.4, 0], "fov_degrees": 43}],
+            "events": [{"tick": tick, "actor": "actor", "operation": {"type": "action", "name": name}}
+                       for tick, name in actions],
+            "captures": [{"tick": tick, "name": f"pose-{tick}", "camera": "side" if tick < 50 else "front"}
+                         for tick in ticks],
+        }
+        source = self.directory / "gestures.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "gestures"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "complete")
+        hands = {s["tick"]: s["actors"][0]["joints"]["HandR"][12:15] for s in manifest["captures"]}
+        self.assertEqual(sorted(hands), ticks)
+        for tick in ticks:
+            if tick - 1 in hands:
+                self.assertLess(math.dist(hands[tick - 1], hands[tick]), 0.15, tick)
+
+        # At gameplay size the hand should extend past the chest without
+        # retreating to the hip. Warm skin and cloth stand out from grey.
+        def front_edge(tick):
+            _, _, stride, rows = decode_png((output / f"pose-{tick}.png").read_bytes())
+            return max(x for row in rows[196:228] for x in range(140, 260)
+                       if row[x * stride] > row[x * stride + 2] + 20)
+
+        edges = [front_edge(tick) for tick in range(13, 23)]
+        self.assertGreater(edges[-1] - edges[0], 18, edges)
+        self.assertTrue(all(b >= a - 2 for a, b in zip(edges, edges[1:])), edges)
+        self.assertLess(hands[69][0], hands[60][0] - 0.12)
+        self.assertGreater(hands[125][1], hands[118][1] + 0.12)
+
+    @model_generation.local
+    def test_heavy_swing_and_thrust_recovery(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [384, 432],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 17,
+                        "body": {"woman": False, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [2.5, 0.55, 1.5],
+                         "target": [0, 0.45, 0.17], "fov_degrees": 43}],
+            "events": [{"tick": tick, "actor": "wearer", "operation": {"type": "action", "name": name}}
+                       for tick, name in [(5, "heavy"), (66, "thrust")]],
+            "captures": [{"tick": tick, "name": name, "camera": "side"}
+                         for tick, name in [(5, "rest"), (21, "raised"), (30, "contact"),
+                                            (80, "extended"), (85, "returning"), (89, "landed")]],
+        }
+        source = self.directory / "swing.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "swing"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+
+        def silhouette_top(name):
+            # Ignore isolated edge pixels against the dark sky.
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            return next(y for y, row in enumerate(rows)
+                        if sum(row[x * stride] > 75 for x in range(100, 310)) >= 6)
+
+        rest = silhouette_top("rest")
+        self.assertLess(silhouette_top("raised"), rest - 10)
+        self.assertGreater(silhouette_top("contact"), rest + 30)
+
+        def toe(name):
+            # The leading brown boot moves right toward rest in this view.
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            return min(x for row in rows[382:417] for x in range(100, 245)
+                       if row[x * stride] > row[x * stride + 2] + 18)
+
+        start, middle, end = map(toe, ("extended", "returning", "landed"))
+        self.assertGreater(middle - start, 8)
+        self.assertGreater(end - middle, 8)
+        self.assertLess(abs(end - toe("rest")), 4)
+
+    @model_generation.local
+    def test_leprechaun_keeps_his_fingers_outside_the_cuff_during_the_toss(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [384, 432],
+            "actors": [{"id": "wearer", "model": "Leprechaun", "seed": 7,
+                        "body": {"woman": False}, "outfit": "native", "equipment": [],
+                        "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "hand", "position": [-1.0, 0.42, 1.37],
+                         "target": [-0.14, 0.29, 0.1], "fov_degrees": 33}],
+            "events": [],
+            "captures": [{"tick": tick, "name": f"raising{tick}", "camera": "hand"}
+                         for tick in (67, 69)],
+        }
+        source = self.directory / "toss.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "toss"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        # The fingers extend to screen right of the palm as it rises
+        # against the green coat. A backwards flip tucks them into the cuff.
+        for tick, minimum in [(67, 35), (69, 120)]:
+            _, _, stride, rows = decode_png((output / f"raising{tick}.png").read_bytes())
+            fingers = sum(row[x * stride] > row[x * stride + 1] + 15
+                          for row in rows[334:355] for x in range(202, 218))
+            self.assertGreater(fingers, minimum, f"tucked fingers at tick {tick}")
+
+    @model_generation.local
+    def test_quagga_lap_stays_visible_in_both_close_views(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        captures = self.directory / "quagga-lap"
+        captures.mkdir()
+        window = self.launch("tor-client-3d", [
+            "--antic", "2", "--family", "quagga", "--capture-warmup", "0.1",
+            "--review-step-hz", "50", "--capture", captures,
+        ], executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        for view in ("line", "close-a", "close-b"):
+            image = captures / f"00-{view}-quagga.png"
+            width, height, stride, rows = decode_png(image.read_bytes())
+            # The ochre coat stands out against the grey cave. A complete
+            # screenshot can still show only the starting position.
+            coat = 0
+            for y in range(24, 136):
+                row = rows[y * height // 160]
+                for x in range(32, 224):
+                    i = (x * width // 256) * stride
+                    if row[i] - row[i + 2] > 40:
+                        coat += 1
+            self.assertGreater(coat, 100, view)
 
     @model_generation.local
     def test_macarena_alternates_elbows_and_completes_the_turning_hop(self):
@@ -3879,6 +4171,47 @@ class Native3DProcesses(ProcessTestCase):
                     subprocess.run(["xdotool", "mousedown" if down else "mouseup", "1"], check=True, timeout=10)
 
         return mouse
+
+    def test_middle_drag_accumulates_small_native_movements(self):
+        self.server(scenario=ROOT / "scenarios/two-room")
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "orbit", "--capture-every", "0.2",
+        ], executable=executable)
+        self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
+        mouse = self.native_mouse(window)
+        mouse((0.5, 0.4))
+        self.captured(window)
+        if os.name == "nt":
+            import ctypes
+            send = ctypes.WinDLL("user32", use_last_error=True).mouse_event
+
+            def middle(down):
+                send(0x0020 if down else 0x0040, 0, 0, 0, 0)
+
+            def move():
+                send(0x0001, 5, 0, 0, 0)
+        else:
+            def middle(down):
+                subprocess.run(["xdotool", "mousedown" if down else "mouseup", "2"], check=True, timeout=10)
+
+            def move():
+                subprocess.run(["xdotool", "mousemove_relative", "5", "0"], check=True, timeout=10)
+
+        try:
+            middle(True)
+            start = self.captured(window, lambda f: "Middle" in f["mouse"])
+            # Each motion is smaller than one compass step. Wait for a
+            # separate presented frame so they cannot arrive as one batch.
+            for _ in range(4):
+                move()
+                self.captured(window)
+        finally:
+            middle(False)
+        end = self.captured(window, lambda f: "Middle" not in f["mouse"])
+        self.assertEqual(end["camera_facing"], start["camera_facing"] + 1)
+        self.assertEqual(end["revision"], start["revision"])
+        self.escape_window(window, self.native_keys(window))
 
     def test_mouse_picks_the_presented_item_and_inventory_keys_do_not_exit_early(self):
         self.server(scenario=self.fallback_package())

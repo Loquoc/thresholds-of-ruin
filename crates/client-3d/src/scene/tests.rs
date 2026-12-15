@@ -66,7 +66,7 @@ fn resisted_gaze_and_fear_keep_cues_without_scheduling_a_dodge() {
         ),
     ] {
         let mut app = app(model);
-        app.add_systems(Update, react.after(refresh_held));
+        app.add_systems(Update, react.after(creatures::loading::poll));
         let target = ActorTarget::from_digest([7; 32]);
         let caster = {
             let mut fixture = app.world_mut().resource_mut::<Fixture>();
@@ -416,10 +416,7 @@ fn app(model: CreatureModel) -> App {
             crystal_mat: default(),
             hostile_ring: default(),
         })
-        .add_systems(
-            Update,
-            (project, creatures::loading::poll, refresh_held).chain(),
-        );
+        .add_systems(Update, (project, creatures::loading::poll).chain());
     app
 }
 
@@ -476,6 +473,103 @@ fn repeated_body_cells_create_one_rig_and_one_label() {
         1,
         "deferred body creation must not leak a second label"
     );
+}
+
+#[test]
+fn late_hands_use_the_latest_primary_even_when_empty_without_another_view() {
+    let mut app = app(CreatureModel::Human);
+    let world = app.world_mut();
+    let second = ActorTarget::from_digest([8; 32]);
+    let first = {
+        let mut fixture = world.resource_mut::<Fixture>();
+        let primary = fixture.0.actors[0].clone();
+        let mut other = primary.clone();
+        other.id = second;
+        other.position.x += 2;
+        other.wearing.weapons[0] = Some(ItemModel::Wand);
+        fixture.0.actors.push(other);
+        primary.id
+    };
+    world.run_system_cached(project).unwrap();
+    let root = world.resource::<Game>().actors[&first];
+    assert!(world
+        .get::<creatures::loading::PendingModel>(root)
+        .is_some());
+    {
+        let mut fixture = world.resource_mut::<Fixture>();
+        fixture.0.actors[1].wearing.weapon_surfaces[0] = ItemSurface::Wand(2);
+        let mut alias = fixture.0.actors[0].clone();
+        alias.position.z += 1;
+        alias.wearing.weapons[0] = Some(ItemModel::Mace);
+        fixture.0.actors.push(alias);
+    }
+    world.run_system_cached(project).unwrap();
+    // Only the loader may run now. Replaying project every frame would
+    // conceal a missed attachment when the server sends no further view.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while world
+        .query::<&creatures::loading::PendingModel>()
+        .iter(world)
+        .next()
+        .is_some()
+    {
+        creatures::loading::poll(world);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "model preparation timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for replay in [false, true] {
+        if replay {
+            world.run_system_cached(project).unwrap();
+        }
+        let game = world.resource::<Game>();
+        assert!(
+            !game.held.contains_key(&game.hands[&root]),
+            "alias overrode empty primary"
+        );
+        let other = game.hands[&game.actors[&second]];
+        let (appearance, child) = game.held[&other];
+        assert_eq!(appearance, (ItemModel::Wand, ItemSurface::Wand(2)));
+        assert_eq!(world.get::<ChildOf>(child).unwrap().parent(), other);
+    }
+}
+
+#[test]
+fn every_disclosed_cell_contributes_to_a_cached_figures_lighting() {
+    use lighting::Appearance;
+    let mut app = app(CreatureModel::Placeholder);
+    let world = app.world_mut();
+    let id = {
+        let mut fixture = world.resource_mut::<Fixture>();
+        let mut upper = fixture.0.actors[0].clone();
+        upper.position.z += 1;
+        let id = upper.id;
+        fixture.0.actors.push(upper);
+        id
+    };
+    world.run_system_cached(project).unwrap();
+    let root = world.resource::<Game>().actors[&id];
+    assert_eq!(world.get::<Appearance>(root), Some(&Appearance::Unlit));
+    {
+        let mut fixture = world.resource_mut::<Fixture>();
+        let mut cell = fixture.0.visible[0].clone();
+        cell.position.z += 1;
+        cell.key = "upper".into();
+        fixture.0.visible.push(cell);
+    }
+    for (lower, upper, expected) in [
+        (true, true, Appearance::Lit),
+        (false, true, Appearance::Unlit),
+        (true, false, Appearance::Unlit),
+    ] {
+        let mut fixture = world.resource_mut::<Fixture>();
+        fixture.0.visible[0].lit = lower;
+        fixture.0.visible[1].lit = upper;
+        world.run_system_cached(project).unwrap();
+        assert_eq!(world.get::<Appearance>(root), Some(&expected));
+    }
 }
 
 #[test]
@@ -1151,20 +1245,9 @@ fn held_one(app: &App) -> (Entity, (ItemModel, Entity)) {
         .unwrap()
 }
 
-fn present_held(
-    mut commands: Commands,
-    mut game: ResMut<Game>,
-    mut library: ResMut<PropLibrary>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    view: Res<Fixture>,
-) {
-    update_held(&mut commands, &mut game, &mut library, &mut meshes, &view.0);
-}
-
 #[test]
 fn other_figures_hold_their_disclosed_weapon_and_nothing_when_none_is_disclosed() {
     let mut app = app(CreatureModel::Human);
-    app.add_systems(Update, present_held.after(project));
     update(&mut app);
     assert!(
         app.world().resource::<Game>().held.is_empty(),
@@ -1197,8 +1280,7 @@ fn other_figures_hold_their_disclosed_weapon_and_nothing_when_none_is_disclosed(
 #[test]
 fn centaur_disclosed_weapon_replaces_its_authored_spear_without_rebuilding() {
     let mut app = app(CreatureModel::Centaur);
-    app.add_systems(Update, present_held.after(project))
-        .add_systems(PostUpdate, prefer_disclosed_weapon);
+    app.add_systems(PostUpdate, prefer_disclosed_weapon);
     update(&mut app);
     let body = *app
         .world()
@@ -1260,10 +1342,94 @@ fn centaur_disclosed_weapon_replaces_its_authored_spear_without_rebuilding() {
 }
 
 #[test]
+fn centaur_replacement_inherits_only_matching_cosmetic_motion() {
+    let mut app = app(CreatureModel::Centaur);
+    app.add_systems(PostUpdate, prefer_disclosed_weapon);
+    update(&mut app);
+    let id = app.world().resource::<Fixture>().0.actors[0].id;
+    let root = app.world().resource::<Game>().actors[&id];
+    let pivot = app
+        .world()
+        .get::<creatures::Rig>(root)
+        .unwrap()
+        .joint(J::CentaurSpear)
+        .unwrap();
+    for kind in [ItemModel::Spear, ItemModel::Staff, ItemModel::Spear] {
+        app.world_mut().resource_mut::<Fixture>().0.actors[0]
+            .wearing
+            .weapons[0] = Some(kind);
+        for angle in [0.7, -0.4, 0.0] {
+            let turn = Quat::from_rotation_x(angle);
+            app.world_mut()
+                .get_mut::<Transform>(pivot)
+                .unwrap()
+                .rotation = turn;
+            app.update();
+            let (_, (_, prop)) = held_one(&app);
+            let world = app.world();
+            assert_eq!(world.get::<Visibility>(pivot), Some(&Visibility::Hidden));
+            let visible = world.get::<Transform>(prop).unwrap();
+            let rest = crate::props::held_transform(kind);
+            let expected = if kind == ItemModel::Spear {
+                Transform::from_rotation(turn) * rest
+            } else {
+                rest
+            };
+            assert!(
+                visible.rotation.abs_diff_eq(expected.rotation, 1e-5),
+                "{kind:?} lost the animated pose"
+            );
+            assert!(visible.translation.abs_diff_eq(expected.translation, 1e-5));
+        }
+    }
+}
+
+#[test]
+fn centaur_finishing_after_death_preserves_the_last_disclosed_appearance() {
+    for equipped in [false, true] {
+        let mut app = app(CreatureModel::Centaur);
+        app.add_systems(PostUpdate, prefer_disclosed_weapon);
+        let id = {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let actor = &mut fixture.0.actors[0];
+            actor.wearing.weapons[0] = equipped.then_some(ItemModel::Staff);
+            actor.id
+        };
+        app.world_mut().run_system_cached(project).unwrap();
+        let root = app.world().resource::<Game>().actors[&id];
+        assert!(app
+            .world()
+            .get::<creatures::loading::PendingModel>(root)
+            .is_some());
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            fixture.0.actors.clear();
+            fixture.0.events.push(Happening::Died(id));
+        }
+        update(&mut app);
+        let world = app.world();
+        let game = world.resource::<Game>();
+        assert_eq!(game.dying[0].entity, root);
+        assert!(!game.hands.contains_key(&root));
+        assert!(game.held.is_empty());
+        let cosmetic = world
+            .get::<creatures::Rig>(root)
+            .unwrap()
+            .joint(J::CentaurSpear)
+            .unwrap();
+        assert_eq!(
+            world.get::<Visibility>(cosmetic) == Some(&Visibility::Hidden),
+            equipped,
+            "late geometry changed the fallen figure's appearance"
+        );
+    }
+}
+
+#[test]
 fn centaur_fall_does_not_replace_removed_equipment_with_a_decorative_spear() {
     for weapon in [None, Some(ItemModel::Mace)] {
         let mut app = app(CreatureModel::Centaur);
-        app.add_systems(Update, react.after(refresh_held))
+        app.add_systems(Update, react.after(creatures::loading::poll))
             .add_systems(PostUpdate, prefer_disclosed_weapon);
         let id = {
             let mut fixture = app.world_mut().resource_mut::<Fixture>();
@@ -1517,17 +1683,7 @@ fn ordinary_corpse_rig_and_real_pick_return_after_a_cosmetic_item_is_cured() {
 
 #[test]
 fn live_sword_swaps_align_handles_and_clear_unequipped_meshes() {
-    fn present(
-        mut commands: Commands,
-        mut game: ResMut<Game>,
-        mut library: ResMut<PropLibrary>,
-        mut meshes: ResMut<Assets<Mesh>>,
-        view: Res<Fixture>,
-    ) {
-        update_held(&mut commands, &mut game, &mut library, &mut meshes, &view.0);
-    }
     let mut app = app(CreatureModel::Human);
-    app.add_systems(Update, present.after(project));
     {
         let mut fixture = app.world_mut().resource_mut::<Fixture>();
         fixture.0.actors[0].is_self = true;
@@ -1788,7 +1944,6 @@ fn mixed_disclosed_gear_refits_the_boots_when_only_plate_is_removed() {
 #[test]
 fn a_weapon_change_alone_keeps_the_rig() {
     let mut app = app(CreatureModel::Human);
-    app.add_systems(Update, present_held.after(project));
     update(&mut app);
     let body = |app: &App| {
         *app.world()
@@ -2001,17 +2156,7 @@ fn pile_representatives_are_bounded_and_independent_of_observation_or_fixture_or
 
 #[test]
 fn disclosed_equipped_devices_render_for_self_and_clear_when_removed() {
-    fn present(
-        mut commands: Commands,
-        mut game: ResMut<Game>,
-        mut library: ResMut<PropLibrary>,
-        mut meshes: ResMut<Assets<Mesh>>,
-        view: Res<Fixture>,
-    ) {
-        update_held(&mut commands, &mut game, &mut library, &mut meshes, &view.0);
-    }
     let mut app = app(CreatureModel::Human);
-    app.add_systems(Update, present.after(project));
     {
         let mut view = app.world_mut().resource_mut::<Fixture>();
         view.0.actors[0].is_self = true;
@@ -2990,7 +3135,7 @@ fn basic_melee_uses_a_ghost_touch_only_with_no_disclosed_weapon() {
         (CreatureModel::Human, false, Move::Strike),
     ] {
         let mut app = app(model);
-        app.add_systems(Update, react.after(refresh_held));
+        app.add_systems(Update, react.after(creatures::loading::poll));
         let caster = {
             let mut fixture = app.world_mut().resource_mut::<Fixture>();
             let actor = &mut fixture.0.actors[0];

@@ -87,11 +87,14 @@ pub(super) fn effects(
     mut commands: Commands,
     game: Res<Game>,
     effects: Query<
-        (Entity, &Transform, Option<&Appearance>),
+        (Entity, &Transform, &Visibility, Option<&Appearance>),
         Or<(With<creatures::Bolt>, With<creatures::Fade>)>,
     >,
 ) {
-    for (entity, transform, previous) in &effects {
+    for (entity, transform, visibility, previous) in &effects {
+        if *visibility == Visibility::Hidden {
+            continue;
+        }
         let p = transform.translation;
         let position = Position {
             x: p.x.round() as i32 - game.offset.x,
@@ -247,20 +250,29 @@ impl<M: ShadeMaterial> MaterialShadeState<M> {
     }
 }
 
+/// Scene changes shared by the standard and procedural material passes.
+/// Each pass has its own removal cursors and reuses its traversal storage.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct ShadeScene<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    children: Query<'w, 's, &'static Children>,
+    roots: Query<'w, 's, &'static Appearance>,
+    dead: Query<'w, 's, &'static creatures::Snuffed>,
+    fading: Query<'w, 's, &'static CorpseOpacity>,
+    changed: Query<'w, 's, Entity, Or<(Changed<Appearance>, Changed<CorpseOpacity>)>>,
+    removed: RemovedComponents<'w, 's, Appearance>,
+    ended_fades: RemovedComponents<'w, 's, CorpseOpacity>,
+    dirty: Local<'s, Vec<Entity>>,
+    stack: Local<'s, Vec<Entity>>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn shade_with<M: ShadeMaterial>(
     commands: &mut Commands,
     assets: &mut Assets<M>,
-    parents: &Query<&ChildOf>,
-    roots: &Query<&Appearance>,
-    changed_roots: &Query<(), Changed<Appearance>>,
+    scene: &mut ShadeScene,
+    snuff_changes: impl Iterator<Item = Entity>,
     removed_materials: &mut RemovedComponents<MeshMaterial3d<M>>,
-    dead: &Query<&creatures::Snuffed>,
-    dead_changed: bool,
-    fading: &Query<&CorpseOpacity>,
-    changed_fades: &Query<Entity, Changed<CorpseOpacity>>,
-    ended_fades: &mut RemovedComponents<CorpseOpacity>,
-    children: &Query<&Children>,
     materials: &mut Query<
         (Entity, &mut MeshMaterial3d<M>, Has<NotShadowCaster>),
         Without<HostileRing>,
@@ -269,26 +281,51 @@ fn shade_with<M: ShadeMaterial>(
     make_dark: impl FnOnce(&mut Assets<M>) -> Handle<M>,
     resolve_snuff: impl Fn(bool, &Handle<M>) -> Option<Handle<M>>,
 ) {
-    let materials_removed = removed_materials.read().count() > 0;
-    let fading_ended = ended_fades.read().count() > 0;
-    let refresh = !changed_roots.is_empty() || dead_changed || fading_ended;
-    let changed = refresh
-        || materials
-            .iter_mut()
-            .any(|(_, material, _)| material.is_changed());
-    if !changed && !materials_removed && changed_fades.is_empty() {
-        return;
+    let ShadeScene {
+        parents,
+        children,
+        roots,
+        dead,
+        fading,
+        changed,
+        removed,
+        ended_fades,
+        dirty,
+        stack,
+    } = scene;
+    let mut prune = false;
+    for entity in removed_materials.read() {
+        // A remove and reinsert in one frame can still own suppressed shadows.
+        if !materials.contains(entity) {
+            state.meshes.remove(&entity);
+            prune = true;
+        }
     }
-    let dark = state.dark.get_or_insert_with(|| make_dark(assets)).clone();
-    if refresh || materials_removed {
-        state.meshes.retain(|entity, _| materials.contains(*entity));
+    if prune {
         state
             .readable
             .retain(|(source, _), _| assets.contains(*source));
     }
-    if fading_ended {
+    dirty.clear();
+    dirty.extend(removed.read());
+    dirty.extend(snuff_changes);
+    let before_fades = dirty.len();
+    dirty.extend(ended_fades.read());
+    if dirty.len() != before_fades {
         state.fades.retain(|(root, _), _| fading.contains(*root));
     }
+    if materials.is_empty() {
+        return;
+    }
+    // On first publication each mesh already has a changed material.
+    if state.meshes.is_empty() {
+        dirty.clear();
+    } else {
+        dirty.extend(changed.iter());
+        dirty.sort_unstable();
+        dirty.dedup();
+    }
+    let dark = state.dark.get_or_insert_with(|| make_dark(assets)).clone();
     let mut visits = 0usize;
     let mut apply = |entity, mut material: Mut<MeshMaterial3d<M>>, shadowless: bool| {
         visits += 1;
@@ -336,25 +373,38 @@ fn shade_with<M: ShadeMaterial>(
             material.0 = wanted;
         }
     };
-    if changed {
-        // Installing one asynchronously prepared rig changes its materials,
-        // but leaves the lighting of every existing rig alone.
-        for (entity, material, shadowless) in materials.iter_mut() {
-            if refresh || material.is_changed() {
-                apply(entity, material, shadowless);
-            }
+    // Check the component ticks once. New rigs and authored replacements
+    // need resolution even when their parent has stayed in the same light.
+    for (entity, material, shadowless) in materials.iter_mut() {
+        if material.is_changed() {
+            apply(entity, material, shadowless);
         }
     }
-    if !refresh {
-        // Normal dissolve frames touch only the affected rigs, not the dungeon.
-        for root in changed_fades {
-            for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
-                if let Ok((_, material, shadowless)) = materials.get_mut(entity) {
+    for &root in dirty.iter() {
+        stack.push(root);
+        while let Some(entity) = stack.pop() {
+            if let Ok((_, material, shadowless)) = materials.get_mut(entity) {
+                if !material.is_changed() {
                     apply(entity, material, shadowless);
                 }
             }
+            if let Ok(nodes) = children.get(entity) {
+                // scope() stops at the nearest Appearance. A nested root
+                // owns its descendants and gets its own pass if it changed.
+                // Removed boundaries may also be queued independently.
+                stack.extend(nodes.iter().filter(|child| {
+                    !roots.contains(*child)
+                        && (dirty.len() == 1 || dirty.binary_search(child).is_err())
+                }));
+            }
         }
     }
+    #[cfg(test)]
+    commands.queue(move |world: &mut World| {
+        if let Some(mut count) = world.get_resource_mut::<tests::ShadeVisits>() {
+            count.0 += visits;
+        }
+    });
     if props::profile_builds() && visits > 0 {
         eprintln!("3d_shade visits={visits}");
     }
@@ -367,17 +417,10 @@ pub(super) fn shade(
     mut commands: Commands,
     library: Res<PropLibrary>,
     mut assets: ResMut<Assets<StandardMaterial>>,
-    parents: Query<&ChildOf>,
-    roots: Query<&Appearance>,
-    changed_roots: Query<(), Changed<Appearance>>,
+    mut scene: ShadeScene,
     mut removed_materials: RemovedComponents<MeshMaterial3d<StandardMaterial>>,
-    dead: Query<&creatures::Snuffed>,
-    changed_dead: Query<(), Changed<creatures::Snuffed>>,
+    changed_dead: Query<Entity, Changed<creatures::Snuffed>>,
     mut removed_dead: RemovedComponents<creatures::Snuffed>,
-    fading: Query<&CorpseOpacity>,
-    changed_fades: Query<Entity, Changed<CorpseOpacity>>,
-    mut ended_fades: RemovedComponents<CorpseOpacity>,
-    children: Query<&Children>,
     mut materials: Query<
         (
             Entity,
@@ -400,20 +443,12 @@ pub(super) fn shade(
             eprintln!("3d_late_materials count={late}");
         }
     }
-    let dead_changed = !changed_dead.is_empty() || removed_dead.read().count() > 0;
     shade_with(
         &mut commands,
         &mut assets,
-        &parents,
-        &roots,
-        &changed_roots,
+        &mut scene,
+        changed_dead.iter().chain(removed_dead.read()),
         &mut removed_materials,
-        &dead,
-        dead_changed,
-        &fading,
-        &changed_fades,
-        &mut ended_fades,
-        &children,
         &mut materials,
         &mut state,
         |assets| {
@@ -438,15 +473,8 @@ pub(super) fn shade(
 pub(super) fn shade_models(
     mut commands: Commands,
     mut assets: ResMut<Assets<crate::surface::ModelMaterial>>,
-    parents: Query<&ChildOf>,
-    roots: Query<&Appearance>,
-    changed_roots: Query<(), Changed<Appearance>>,
+    mut scene: ShadeScene,
     mut removed_materials: RemovedComponents<MeshMaterial3d<crate::surface::ModelMaterial>>,
-    dead: Query<&creatures::Snuffed>,
-    fading: Query<&CorpseOpacity>,
-    changed_fades: Query<Entity, Changed<CorpseOpacity>>,
-    mut ended_fades: RemovedComponents<CorpseOpacity>,
-    children: Query<&Children>,
     mut materials: Query<
         (
             Entity,
@@ -469,16 +497,9 @@ pub(super) fn shade_models(
     shade_with(
         &mut commands,
         &mut assets,
-        &parents,
-        &roots,
-        &changed_roots,
+        &mut scene,
+        std::iter::empty(),
         &mut removed_materials,
-        &dead,
-        false,
-        &fading,
-        &changed_fades,
-        &mut ended_fades,
-        &children,
         &mut materials,
         &mut state,
         |assets| {
@@ -498,20 +519,32 @@ pub(super) fn shade_models(
     );
 }
 
+pub(super) struct LampState {
+    source: f32,
+    applied: f32,
+    restore: Option<Visibility>,
+}
+
 /// Point lights must obey the same rule as their visible glowing meshes.
 pub(super) fn lamps(
     parents: Query<&ChildOf>,
     roots: Query<&Appearance>,
     dead: Query<&creatures::Snuffed>,
-    mut lights: Query<(Entity, &mut PointLight), Without<Torch>>,
-    mut levels: Local<HashMap<Entity, (f32, f32)>>,
+    mut lights: Query<(Entity, &mut PointLight, &mut Visibility), Without<Torch>>,
+    mut levels: Local<HashMap<Entity, LampState>>,
 ) {
     levels.retain(|entity, _| lights.contains(*entity));
-    for (entity, mut light) in &mut lights {
+    for (entity, mut light, mut visibility) in &mut lights {
         let (appearance, snuffed, _) = scope(entity, &parents, &roots, &dead);
-        let (source, applied) = levels
-            .entry(entity)
-            .or_insert((light.intensity, light.intensity));
+        let LampState {
+            source,
+            applied,
+            restore,
+        } = levels.entry(entity).or_insert(LampState {
+            source: light.intensity,
+            applied: light.intensity,
+            restore: None,
+        });
         if light.intensity != *applied && !snuffed {
             *source = light.intensity;
         }
@@ -524,5 +557,17 @@ pub(super) fn lamps(
             light.intensity = wanted;
         }
         *applied = wanted;
+        // Clustering uses visibility and range even when intensity is zero.
+        // Only undo suppression that this system owns.
+        if wanted == 0.0 {
+            if *visibility != Visibility::Hidden {
+                *restore = Some(*visibility);
+                *visibility = Visibility::Hidden;
+            }
+        } else if let Some(original) = restore.take() {
+            if *visibility == Visibility::Hidden {
+                *visibility = original;
+            }
+        }
     }
 }

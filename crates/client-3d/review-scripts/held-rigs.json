@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1280,576],
+  "actors": [
+    {"id":"rig0","model":"Human","seed":17,"outfit":"native","equipment":[],"position":[-3.375,-0.5,0],"yaw":30,"body":{"woman":false,"hair":0},"held_item":"Spear"},
+    {"id":"rig1","model":"Centaur","seed":17,"outfit":"native","equipment":[],"position":[-1.125,-0.5,0],"yaw":30,"body":{"woman":false,"hair":0},"held_item":"Spear"},
+    {"id":"rig2","model":"Ghost","seed":17,"outfit":"native","equipment":[],"position":[1.125,-0.5,0],"yaw":30,"body":{"woman":false,"hair":0},"held_item":"Spear"},
+    {"id":"rig3","model":"Troll","seed":17,"outfit":"native","equipment":[],"position":[3.375,-0.5,0],"yaw":30,"body":{"woman":false,"hair":0},"held_item":"Spear"}
+  ],
+  "cameras": [
+    {"id":"front","position":[0,1.5,7.5],"target":[0,0.6,0],"fov_degrees":36}
+  ],
+  "events": [
+    {"tick":5,"actor":"rig0","operation":{"type":"action","name":"strike"}},
+    {"tick":5,"actor":"rig1","operation":{"type":"action","name":"strike"}},
+    {"tick":5,"actor":"rig2","operation":{"type":"action","name":"strike"}},
+    {"tick":5,"actor":"rig3","operation":{"type":"action","name":"strike"}},
+    {"tick":65,"actor":"rig0","operation":{"type":"action","name":"heavy"}},
+    {"tick":65,"actor":"rig1","operation":{"type":"action","name":"heavy"}},
+    {"tick":65,"actor":"rig2","operation":{"type":"action","name":"heavy"}},
+    {"tick":65,"actor":"rig3","operation":{"type":"action","name":"heavy"}},
+    {"tick":125,"actor":"rig0","operation":{"type":"action","name":"thrust"}},
+    {"tick":125,"actor":"rig1","operation":{"type":"action","name":"thrust"}},
+    {"tick":125,"actor":"rig2","operation":{"type":"action","name":"thrust"}},
+    {"tick":125,"actor":"rig3","operation":{"type":"action","name":"thrust"}},
+    {"tick":185,"actor":"rig0","operation":{"type":"action","name":"jump"}},
+    {"tick":185,"actor":"rig1","operation":{"type":"action","name":"jump"}},
+    {"tick":185,"actor":"rig2","operation":{"type":"action","name":"jump"}},
+    {"tick":185,"actor":"rig3","operation":{"type":"action","name":"jump"}}
+  ],
+  "captures": [
+    {"tick":0,"name":"t0","camera":"front"},
+    {"tick":5,"name":"t5","camera":"front"},
+    {"tick":10,"name":"t10","camera":"front"},
+    {"tick":14,"name":"t14","camera":"front"},
+    {"tick":17,"name":"t17","camera":"front"},
+    {"tick":20,"name":"t20","camera":"front"},
+    {"tick":24,"name":"t24","camera":"front"},
+    {"tick":30,"name":"t30","camera":"front"},
+    {"tick":65,"name":"t65","camera":"front"},
+    {"tick":75,"name":"t75","camera":"front"},
+    {"tick":83,"name":"t83","camera":"front"},
+    {"tick":89,"name":"t89","camera":"front"},
+    {"tick":95,"name":"t95","camera":"front"},
+    {"tick":100,"name":"t100","camera":"front"},
+    {"tick":125,"name":"t125","camera":"front"},
+    {"tick":135,"name":"t135","camera":"front"},
+    {"tick":140,"name":"t140","camera":"front"},
+    {"tick":145,"name":"t145","camera":"front"},
+    {"tick":155,"name":"t155","camera":"front"},
+    {"tick":185,"name":"t185","camera":"front"},
+    {"tick":195,"name":"t195","camera":"front"},
+    {"tick":205,"name":"t205","camera":"front"},
+    {"tick":215,"name":"t215","camera":"front"},
+    {"tick":225,"name":"t225","camera":"front"}
+  ]
+}

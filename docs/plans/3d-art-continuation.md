@@ -456,12 +456,15 @@ lower source counts do not establish uniformly faster construction.
 
 Live creature and found-corpse preparation now runs off the update thread,
 including fitting, hair and the articulated rig. Egg-shaped stand-ins retain
-movement and selection while work runs; each completed model replaces its egg
-on the next update without waiting for the remaining queue or a new server view.
+movement and selection while work runs. One completed model can replace its egg
+per update without waiting for the remaining queue or a new server view.
 Obsolete results are discarded, current movement/death state is preserved, and
-weapon attachment reconciles when a hand becomes ready. One job bounds background
-contention and completed payloads; both source caches retain their idle bounds,
-with worker asset bookkeeping collected through Bevy's maintenance systems.
+weapon attachment reconciles when a hand becomes ready. The player loads first,
+followed by visible creatures ordered by distance. Parallel profiles with at
+least three asynchronous compute threads can run two live preparation jobs.
+The extra worker releases its source cache when it runs out of work. Smaller
+pools and the tablet profile keep one job. Bevy's maintenance systems collect
+worker asset bookkeeping.
 Native debug/release client checks cover movement while loading, replacement and
 101 finished camera bodies. Quitting during unfinished work also passes locally.
 Frame timing waits for finished models before settling; this responsiveness work

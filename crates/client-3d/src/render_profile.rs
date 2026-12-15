@@ -70,7 +70,7 @@ pub(crate) enum CloakPolicy {
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RenderProfile {
-    /// Allow reduced rigid creature meshes at small projected sizes.
+    /// Allow reduced creature body meshes at small projected sizes.
     pub lod: bool,
     /// Stagger the hip panels of distant resting NPCs.
     pub pace_hips: bool,
@@ -89,6 +89,8 @@ pub(crate) struct RenderProfile {
     /// Live key light cascades. Both counts cover the same near and far limits.
     pub cascades: usize,
     pub scheduling: Scheduling,
+    /// Allow a second background model generator when the pool has room.
+    pub parallel_models: bool,
     pub cloaks: CloakPolicy,
     /// Keep the game and render threads on the fastest cores, where the host
     /// can and the cores differ.
@@ -110,7 +112,14 @@ impl RenderProfile {
             antialiasing: true,
             shadows: true,
             cascades: 3,
-            scheduling: Scheduling::Parallel,
+            // On Windows the cost of scheduling many short systems exceeds
+            // their overlap. The pipelined renderer still runs alongside play.
+            scheduling: if cfg!(target_os = "windows") {
+                Scheduling::Serial
+            } else {
+                Scheduling::Parallel
+            },
+            parallel_models: true,
             cloaks: CloakPolicy::Auto,
             pin_threads: false,
         }
@@ -131,6 +140,7 @@ impl RenderProfile {
             shadows: false,
             cascades: 3,
             scheduling: Scheduling::Serial,
+            parallel_models: false,
             cloaks: CloakPolicy::Interval(2),
             pin_threads: true,
         }
@@ -200,6 +210,7 @@ impl RenderProfile {
                         _ => return Err(invalid()),
                     };
                 }
+                "parallel_models" => profile.parallel_models = switch()?,
                 "scheduling" => {
                     profile.scheduling = match value {
                         "parallel" => Scheduling::Parallel,

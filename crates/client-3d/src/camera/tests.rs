@@ -2,6 +2,77 @@ use super::*;
 use bevy::asset::{AssetEvent, AssetPlugin};
 
 #[test]
+fn middle_drag_keeps_motion_across_frames_and_resets_between_drags() {
+    for frames in [1, 4, 30, 60, 120] {
+        let (net, _commands) = crate::net::test_channel();
+        let mut app = App::new();
+        app.insert_resource(net)
+            .init_resource::<Game>()
+            .init_resource::<CameraRig>()
+            .init_resource::<crate::interact::Panel>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time>()
+            .add_message::<MouseMotion>()
+            .add_message::<MouseWheel>()
+            .add_systems(Update, input);
+        let mut drag = |held: bool, dx| {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            if held {
+                mouse.press(MouseButton::Middle);
+            } else {
+                mouse.release(MouseButton::Middle);
+            }
+            app.world_mut().write_message(MouseMotion {
+                delta: Vec2::new(dx, 0.),
+            });
+            app.update();
+            app.world().resource::<CameraRig>().facing
+        };
+        for _ in 0..frames {
+            drag(true, 60. / frames as f32);
+        }
+        assert_eq!(drag(true, 0.), 4, "{frames} frames");
+        assert_eq!(drag(true, 11.), 5);
+        assert_eq!(drag(true, -30.), 3);
+        assert_eq!(drag(false, -50.), 3);
+        assert_eq!(drag(true, -13.), 3);
+        assert_eq!(drag(true, -2.), 2);
+    }
+}
+
+#[test]
+fn delayed_hurt_flash_follows_presentation_time_across_a_hitch() {
+    use crate::playback::Pace;
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Game>()
+        .insert_resource(Pace(0.5))
+        .add_systems(Update, torch_flicker);
+    let mut game = app.world_mut().resource_mut::<Game>();
+    game.schedule_hurt(0.5);
+    game.schedule_hurt(0.55);
+    let mut step = |ms, rate| {
+        app.world_mut().resource_mut::<Pace>().0 = rate;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(ms));
+        app.update();
+        app.world().resource::<Game>().hurt
+    };
+    for _ in 0..4 {
+        assert_eq!(step(200, 0.5), 0.0);
+    }
+    assert_eq!(step(200, 0.0), 0.0);
+    // Both contacts occur during one update. The later flash is 50 ms old.
+    assert!((step(200, 1.0) - 0.30).abs() < 1e-6);
+    assert!((step(100, 0.0) - 0.30).abs() < 1e-6);
+    assert!((step(200, 0.5) - 0.20).abs() < 1e-6);
+    assert_eq!(step(250, 1.0), 0.0);
+}
+
+#[test]
 fn dark_torch_leaves_light_visibility_and_recovers_without_changing_shadow_policy() {
     for shadow_maps_enabled in [true, false] {
         let mut app = App::new();
