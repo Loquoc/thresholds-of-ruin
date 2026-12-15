@@ -562,3 +562,14 @@ process, server, renderer or benchmark, reaches no network destination and
 produces no artifact. No workflow commands, runners, triggers, permissions,
 dependencies, caches, retention or budgets change. Updated only the reviewed
 `ci_test_contracts.py` hash after this source review.
+
+## December 15 parallel-regions test ownership review
+
+The maintainer approved the registration of two existing Python test owners in
+PR #226. `SpawnedIdentity` exercises region-keyed ID arithmetic in memory;
+`VampireSettleTests` uses synthetic client frames to check that combat settlement
+waits for the matching picture. These tests do not launch a child process,
+server, or window, use the network, or produce artifacts. No workflow commands,
+jobs, runners, triggers, permissions, dependencies, caches, artifact retention,
+or time budgets change. The existing full qualification requirements still
+apply. Only the reviewed `ci_test_contracts.py` hash was refreshed.
