@@ -416,6 +416,11 @@ the visible brick courses and paving joints to determine where soil collects.
 `directional_casters` in the frame report counts body mesh candidates per
 cascade at the last visibility update. A mesh may occur in multiple maps.
 The field is null without a unique active view and shadow-casting key.
+For each map, the renderer clips the camera slice to visible receiver heights
+and compares caster bounds perpendicular to the sunlight. Offscreen casters
+can still reach the floor. `directional_casters_rejected` counts individual
+mesh submissions removed from nonempty slices in that update, including
+scenery. It excludes entire slices skipped above or below the room.
 
 Detailed models sample grain and weave at each vertex's original position,
 interpolated across the visible surface. The pattern follows moving parts,

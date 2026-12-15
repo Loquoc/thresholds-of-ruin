@@ -242,6 +242,7 @@ impl FrustumWindow {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Timings<'w> {
+    rejected: Option<Res<'w, shadow_slices::Rejected>>,
     cave_materials: Option<Res<'w, Assets<crate::cave::CaveMaterial>>>,
     motion: Option<Res<'w, creatures::MotionProfile>>,
     pipeline: Option<ResMut<'w, pipeline::MainClock>>,
@@ -349,6 +350,7 @@ pub(crate) fn frame_stats(
             }),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
+            "directional_casters_rejected": timings.rejected.as_deref().map(|count| count.0),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
