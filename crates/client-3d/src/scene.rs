@@ -95,6 +95,7 @@ type TransientEffects = Or<(With<creatures::Bolt>, With<creatures::Fade>)>;
 )]
 pub(super) fn receive(
     mut commands: Commands,
+    time: Res<Time>,
     net: Res<Net>,
     mut game: ResMut<Game>,
     mut bodies: Query<&mut ActorBody>,
@@ -172,8 +173,17 @@ pub(super) fn receive(
             }
         }
     }
+    let frame_end = if !game.presentation_queue.is_empty()
+        && bodies.iter().any(|body| body.own && body.walk.walking())
+    {
+        game.playback.buffered_frame_end(time.elapsed_secs_f64())
+    } else {
+        game.playback.now
+    };
     while let Some(next) = game.presentation_queue.front() {
-        let own_walking = bodies.iter().any(|b| b.own && b.walk.walking());
+        let own_walking = bodies
+            .iter()
+            .any(|body| body.own && body.walk.holds_view(frame_end, game.playback.skips));
         let commit_now = game.view.is_none()
             || game.flush_presentation
             || !next.has_control

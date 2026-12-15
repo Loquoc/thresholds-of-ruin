@@ -278,6 +278,14 @@ impl Walk {
             && leg.at(now, leg.skips).0.distance_squared(to) < TOLERANCE_SQUARED
     }
 
+    /// Receive runs before follow_actors removes completed legs. Admit the
+    /// next picture on the frame that reaches the endpoint, never mid-leg.
+    pub(crate) fn holds_view(&self, frame_end: f64, skips: u64) -> bool {
+        self.legs
+            .back()
+            .is_some_and(|leg| !leg.at(frame_end, skips).1)
+    }
+
     /// Whether a leg is still queued or playing.
     pub fn walking(&self) -> bool {
         !self.legs.is_empty()
@@ -548,6 +556,8 @@ pub(crate) struct Playback {
     pub now: f64,
     pub skips: u64,
     governor: Governor,
+    /// Frame endpoint reserved while admitting buffered pictures.
+    buffered_end: Option<f64>,
     paces: StepPaces,
     /// The timeline generation the span records below belong to.
     generation: u64,
@@ -567,10 +577,24 @@ pub(crate) struct Timed {
 }
 
 impl Playback {
+    /// Reserve the next sample without moving the scheduling origin. This
+    /// lets the next disclosed leg join the old one before it is popped.
+    /// A queued picture means playback has supply even if this commit
+    /// drains the queue before release runs.
+    pub(crate) fn buffered_frame_end(&mut self, wall: f64) -> f64 {
+        let end = self.now + self.governor.advance(wall, false, &self.clock, self.now);
+        self.buffered_end = Some(end);
+        end
+    }
+
     /// Advance presentation to real time `wall`. While the server is still
     /// sending this beat (`open`), the governor may slow it to half speed
     /// instead of letting it stop.
     pub fn advance(&mut self, wall: f64, open: bool) {
+        if let Some(end) = self.buffered_end.take() {
+            self.now = end;
+            return;
+        }
         if self.governor.wall.is_none() {
             self.now = self.now.max(wall);
         }
@@ -1201,6 +1225,55 @@ mod tests {
         assert!(!walk.continues_between(b, c), "different leg");
         assert_eq!(walk.at(1.375, 1), Pose::Free);
         assert!(!walk.continues_between(c, Vec3::X * 2.0), "fast-forward");
+    }
+
+    #[test]
+    fn buffered_boundary_uses_the_paced_sample_once_even_if_the_queue_drains() {
+        let mut playback = Playback::default();
+        playback.advance(1.0, false);
+        playback.governor.slow = 0.5;
+        let end = playback.buffered_frame_end(1.1);
+        assert!(end > 1.05 && end < 1.1);
+        assert_eq!(playback.now, 1.0, "preserve the scheduling origin");
+        let mut walk = Walk::default();
+        walk.push(leg(0.0, 1.0, 1.1, 0));
+        assert!(walk.holds_view(end, 0));
+        playback.advance(1.1, true);
+        assert_eq!(playback.now, end);
+        let next = playback.buffered_frame_end(1.2);
+        assert!(!walk.holds_view(next, 0));
+        playback.advance(1.2, true);
+        assert_eq!(playback.now, next);
+        playback.advance(1.3, false);
+        assert!(playback.now > next);
+    }
+
+    #[test]
+    fn buffered_view_hands_off_on_the_frame_the_leg_finishes() {
+        for boundary in [1.25, 1.28] {
+            let mut walk = Walk::default();
+            walk.push(leg(0.0, 1.0, 1.25, 0));
+            assert_eq!(walk.at(1.125, 0), Pose::At(Vec3::X * 0.5));
+            assert!(
+                walk.holds_view(1.24, 0),
+                "keep the previous picture mid-step"
+            );
+            assert!(
+                !walk.holds_view(boundary, 0),
+                "admit the next view before sampling"
+            );
+            walk.push(leg(1.0, 1.25, 1.5, 1));
+            assert!(
+                walk.holds_view(boundary, 0),
+                "do not drain past the next leg"
+            );
+            let Pose::At(position) = walk.at(boundary, 0) else {
+                panic!("walk stopped")
+            };
+            assert!((position.x - (boundary as f32 - 1.0) * 4.0).abs() < 1e-5);
+            assert_eq!((walk.legs_walked, walk.stops), (2, 0));
+            assert!(!walk.holds_view(boundary, 1), "explicit fast forward");
+        }
     }
 
     #[test]
