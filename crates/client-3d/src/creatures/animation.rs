@@ -708,7 +708,7 @@ fn present_pose(
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let mut pose = pose(rig, anim, fun, dt, supported, moving);
-    anim.transition.apply(rig, &mut pose, elapsed, joints);
+    transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
     if dt > 0.0 {
         let braking = rig.style == Style::Hobgoblin && anim.contacts.settle.is_some();
         anim.contacts.strike_entry = if supported && (moving || braking) {

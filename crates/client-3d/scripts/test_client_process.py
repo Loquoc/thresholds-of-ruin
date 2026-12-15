@@ -1768,6 +1768,14 @@ class Native3DProcesses(ProcessTestCase):
             # The uninterrupted control already turns 46 degrees per tick.
             self.assertLess(max(steps), 50, (actor, steps))
             self.assertGreater(sum(steps), 65, (actor, steps))
+            for joint in ("Hips", "FootL", "FootR"):
+                positions = [frames[t][actor]["joints"][joint][12:15] for t in range(18, 31)]
+                travel = [math.dist(a, b) for a, b in zip(positions, positions[1:])]
+                # The control advances 0.049 units on this tick. Releasing a
+                # planted foot used to move it 0.163 units in one frame.
+                self.assertLess(max(travel), 0.075, (actor, joint, travel))
+                if joint == "FootR":
+                    self.assertLess(max(math.dist(p, positions[0]) for p in positions), 0.012)
 
     @model_generation.local
     def test_humanoid_strike_moves_the_hand_through_the_swing(self):

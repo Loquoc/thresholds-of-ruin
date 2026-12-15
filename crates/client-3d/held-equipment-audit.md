@@ -11,11 +11,11 @@ below. Use a fresh output directory per run. Left to right follows actor order.
 These are animation probes. The script can pair an item with any action,
 including combinations the server might never select.
 
-### 1. Interrupted actions visibly snap
+### 1. Interrupted actions visibly snap (fixed for the captured cases)
 
 [Interruption scene](review-scripts/held-interrupt.json) plays the same
 animation on three identical humans at 50 Hz. Compare t18 and t19. The left
-figure continues, the middle starts Heavy and the right cancels. The latter
+figure continues, the middle starts Heavy and the right cancels. In the original build the latter
 two suddenly straighten and the prop drops across the image.
 
 | Transition | HandR travel in world units | HandR rotation in 20 ms |
@@ -39,6 +39,21 @@ Keep the incoming cue clock, foot contacts and authoritative events intact.
 Exclude teleports and rig replacement from stale pose reuse. Test repeated
 interruptions at several phases and frame rates. Compare maximum angular
 steps to the uninterrupted motion and check the new cue still arrives on time.
+
+**Windows follow-up.** The [transition](src/creatures/animation/transition.rs)
+reads the displayed local transforms during interruptions. It eases toward
+the incoming clip over at most 140 ms, finishing by the new cue. Stationary
+bipeds also transfer their pelvis and ankle targets through the leg solver.
+Walking retains its existing contact logic.
+
+The native regression extends the scene through t30. Across both replacement
+and cancellation, the largest 20 ms hand rotation from t18 through t30 was
+37.7°, matching the control. The maximum hip step fell from 0.144 to 0.049
+world units and the returning foot's largest step fell from 0.163 to 0.035.
+The supporting foot remained within 0.003 units of its t18 position. Action
+names and phases matched the original at every common sample. The scalar
+transition was also checked at 30, 50, 60 and 120 Hz. These measurements cover
+pose continuity, not display frame pacing or Android performance.
 
 ### 2. Centaur replacement loses part of the animation
 
