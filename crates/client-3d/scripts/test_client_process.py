@@ -2950,6 +2950,40 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
 
+    def test_bedrock_moss_has_small_colonies_and_quartz_tapers(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix),
+            "--scenario", CLIENT / "scenarios/menagerie", "--seed", "7", "--distance", "9",
+            "--save-root", self.directory / "bedrock-saves", "--capture", self.directory / "bedrock",
+            "--capture-every", "1",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "full"})
+        started = self.frame(window, lambda f: f.get("type") == "local_server", seconds=90)
+        self.own_private_backend_cleanup(started["pid"])
+        frame = self.captured(window, lambda f: f["has_control"] and any(
+            a["is_self"] and a["model_ready"] for a in f["actors"]))
+        width, height, channels, rows = decode_png(Path(frame["png"]).read_bytes())
+
+        # Two exposed patches in the fixed camera, away from labels and actors.
+        def rgb(x, y):
+            i = channels * (width // 2 + round(x * height / 928))
+            return rows[height // 2 + round(y * height / 928)][i:i+3]
+
+        def green(x, y):
+            r, g, _ = rgb(x, y)
+            return g - r
+
+        # The green channel relative to red separates moss from shadow.
+        # Second differences ignore a smooth wash over an entire rock.
+        moss = [(x, y) for y in range(-104, -66) for x in range(184, 267)]
+        self.assertGreater(sum(green(x, y) > 0 for x, y in moss), len(moss) // 6)
+        textured = sum(abs(green(x-3, y) + green(x+3, y) - 2 * green(x, y)) >= 7 for x, y in moss)
+        self.assertGreater(textured, len(moss) // 80, "moss lacks small-scale variation")
+        seam = [rgb(x, y)[1] for x in range(58, 166) for y in range(10, 66)]
+        self.assertLess(sum(g > 152 for g in seam), len(seam) // 25, "broad white quartz band")
+
     def test_tablet_cave_shader_lights_the_menagerie_floor(self):
         from render_pixels import awareness_luminance, decode_png
 
