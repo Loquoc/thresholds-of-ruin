@@ -980,17 +980,17 @@ fn rebuild_chunks(
     cave_materials: &mut Assets<CaveMaterial>,
     dirty: HashSet<IVec3>,
 ) {
-    for chunk in dirty {
+    let dirty: Vec<_> = dirty.into_iter().collect();
+    game.cave.build_chunks(&dirty, |chunk, built| {
         if let Some(entity) = game.chunks.remove(&chunk) {
             commands.entity(entity).despawn();
         }
-        let built = game.cave.build(chunk);
         if built.rock.is_none()
             && built.styled_rock.is_empty()
             && built.mixed_rock.is_empty()
             && built.lights.is_empty()
         {
-            continue;
+            return;
         }
         let mixed_handles: Vec<(Handle<CaveMaterial>, Mesh)> = built
             .mixed_rock
@@ -1039,7 +1039,7 @@ fn rebuild_chunks(
             })
             .id();
         game.chunks.insert(chunk, entity);
-    }
+    });
 }
 
 /// Feet of a creature standing in a cell: on top of the solid cell below.

@@ -1280,6 +1280,14 @@ pub struct CaveWorld {
     floor_pins: neighborhood::FloorPins,
 }
 
+/// A chunk sees the last published cache plus its own newly sampled points.
+/// Neighbouring tasks can sample a shared edge independently and agree exactly.
+#[derive(Default)]
+struct ChunkScratch {
+    blocked: bool,
+    samples: HashMap<IVec3, Vec3>,
+}
+
 const DIRS: [IVec3; 6] = [
     IVec3::X,
     IVec3::NEG_X,
@@ -1922,25 +1930,72 @@ impl CaveWorld {
     }
 
     /// Displacement at a lattice point, identical for every face sharing it.
-    fn displaced(&mut self, lattice: IVec3) -> Vec3 {
+    fn displaced(&self, lattice: IVec3, scratch: &mut ChunkScratch) -> Vec3 {
         let p = lattice.as_vec3() / (2.0 * N as f32);
-        let d = *self
-            .displacement
-            .entry(lattice)
-            .or_insert_with(|| displacement(p));
+        let d = self.displacement.get(&lattice).copied().unwrap_or_else(|| {
+            *scratch
+                .samples
+                .entry(lattice)
+                .or_insert_with(|| displacement(p))
+        });
         p + d
     }
 
     pub fn build(&mut self, chunk: IVec3) -> ChunkMeshes {
-        let cells: Vec<(IVec3, Solid)> = self.chunk_solids.get(&chunk).cloned().unwrap_or_default();
-        let chunk_has_nearby_blocked = self.floor_pins.near(chunk);
+        let mut scratch = ChunkScratch::default();
+        let meshes = self.build_geometry(chunk, &mut scratch);
+        self.displacement.extend(scratch.samples);
+        meshes
+    }
+
+    /// Keep mesh generation on the shared compute pool. Publish in input order
+    /// on the caller and bound temporary meshes even on a full scene change.
+    pub(super) fn build_chunks(
+        &mut self,
+        chunks: &[IVec3],
+        mut publish: impl FnMut(IVec3, ChunkMeshes),
+    ) {
+        if chunks.is_empty() {
+            return;
+        }
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let width = pool.thread_num().clamp(1, 8);
+        for batch in chunks.chunks(width) {
+            if let &[chunk] = batch {
+                publish(chunk, self.build(chunk));
+                continue;
+            }
+            let world = &*self;
+            let results = pool.scope(|scope| {
+                for &chunk in batch {
+                    scope.spawn(async move {
+                        let mut scratch = ChunkScratch::default();
+                        let meshes = world.build_geometry(chunk, &mut scratch);
+                        (chunk, meshes, scratch.samples)
+                    });
+                }
+            });
+            for (chunk, meshes, samples) in results {
+                self.displacement.extend(samples);
+                publish(chunk, meshes);
+            }
+        }
+    }
+
+    fn build_geometry(&self, chunk: IVec3, scratch: &mut ChunkScratch) -> ChunkMeshes {
+        let cells = self
+            .chunk_solids
+            .get(&chunk)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        scratch.blocked = self.floor_pins.near(chunk);
         let mut builders =
             std::array::from_fn::<Builder, { CaveSurface::COUNT }, _>(|_| Builder::default());
         let mut mixed_builders: HashMap<MixKey, Builder> = HashMap::new();
         let mut crystals = [Builder::default(), Builder::default()];
         let mut lights = Vec::new();
         let mut cap_edges = Vec::new();
-        for (cell, solid) in cells {
+        for &(cell, solid) in cells {
             let cell_style = self.cell_styles.get(&cell).copied().unwrap_or_default();
             let tint = cell_style.tint();
             let appearance = Appearance::terrain(solid.seen, solid.lit);
@@ -1995,7 +2050,7 @@ impl CaveWorld {
                     SurfaceFace { cell, direction: d },
                     effective_style.tint(),
                     effective_style,
-                    chunk_has_nearby_blocked,
+                    scratch,
                     if d == IVec3::Y
                         && active_mix.is_some_and(|(key, _)| {
                             landmarks::Intrusion::at(key) == Some(landmarks::Intrusion::Calcite)
@@ -2218,18 +2273,21 @@ impl CaveWorld {
             SurfaceFace { cell, direction: d },
             dim,
             style,
-            has_blocked,
+            &mut ChunkScratch {
+                blocked: has_blocked,
+                ..default()
+            },
             None,
         );
     }
 
     fn face_with_blocked(
-        &mut self,
+        &self,
         out: &mut Builder,
         surface_face: SurfaceFace,
         dim: Vec3,
         style: CaveStyle,
-        chunk_has_nearby_blocked: bool,
+        scratch: &mut ChunkScratch,
         save_grid: Option<&mut FaceGrid>,
     ) {
         let SurfaceFace { cell, direction: d } = surface_face;
@@ -2346,13 +2404,14 @@ impl CaveWorld {
                     self.edge_displacement(cell, lattice, style)
                 };
                 let on_floor_plane = (lattice.y + N).rem_euclid(2 * N) == 0;
-                let pin = if on_floor_plane && chunk_has_nearby_blocked {
+                let pin = if on_floor_plane && scratch.blocked {
                     self.floor_pins.scale(lattice)
                 } else {
                     1.0
                 };
                 let mut pos = if amount > 0.0 {
-                    let mut organic = self.displaced(lattice) + self.organic_blend(lattice);
+                    let mut organic =
+                        self.displaced(lattice, scratch) + self.organic_blend(lattice);
                     // Smoothly pin vertical floor undulation around doors/stairs
                     // using a lattice-only falloff so adjacent cells stay watertight.
                     if pin < 1.0 && on_floor_plane {
@@ -2365,7 +2424,7 @@ impl CaveWorld {
                 pos += self.floor_biome_wobble(lattice, pin);
                 if interior {
                     if is_cut {
-                        let organic = self.displaced(lattice);
+                        let organic = self.displaced(lattice, scratch);
                         pos = flat.lerp(organic, 0.2);
                     } else if has_ribs {
                         let phase = (i as f32 / N as f32) * std::f32::consts::TAU;
@@ -2589,7 +2648,7 @@ impl CaveWorld {
             && d == IVec3::Y
             && self.open.contains_key(&front)
         {
-            let pin = if chunk_has_nearby_blocked {
+            let pin = if scratch.blocked {
                 self.floor_pins.scale(center)
             } else {
                 1.0
@@ -2691,7 +2750,7 @@ impl CaveWorld {
     /// Floor dressing: crystal clusters and stalagmites against walls,
     /// rubble anywhere. Chosen by the cell's identity, never by chance.
     fn decorate(
-        &mut self,
+        &self,
         rock: &mut Builder,
         crystals: &mut [Builder; 2],
         lights: &mut Vec<(Vec3, Glow)>,

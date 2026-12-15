@@ -358,6 +358,42 @@ fn concept_silhouettes_fit_wall_feet_and_travel_lanes() {
 }
 
 #[test]
+fn batched_chunks_match_serial_geometry_on_cold_and_warm_seams() {
+    let mut cave = CaveWorld::default();
+    let solid = Solid {
+        key: 7,
+        seen: true,
+        lit: true,
+    };
+    let cells = [-1, 0, CHUNK - 1, CHUNK].map(|x| (IVec3::X * x, solid));
+    cave.update(cells.into(), HashMap::new(), HashSet::new());
+    let chunks = [IVec3::X, IVec3::ZERO, IVec3::NEG_X, IVec3::Y];
+    let positions = |built: ChunkMeshes| {
+        built.rock.map(|mesh| {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("missing positions")
+            };
+            points.clone()
+        })
+    };
+    let expected = chunks.map(|chunk| (chunk, positions(cave.build(chunk))));
+    assert!(expected[..3].iter().all(|(_, rock)| rock.is_some()));
+    assert!(expected[3].1.is_none());
+    let samples = std::mem::take(&mut cave.displacement);
+    assert!(!samples.is_empty());
+    for _ in 0..2 {
+        let mut actual = Vec::new();
+        cave.build_chunks(&chunks, |chunk, built| {
+            actual.push((chunk, positions(built)))
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(cave.displacement, samples);
+    }
+}
+
+#[test]
 fn mixed_forms_share_edge_vertices_across_chunks() {
     let left = IVec3::new(CHUNK - 1, 0, 0);
     let right = left + IVec3::X;
@@ -618,7 +654,10 @@ fn moving_a_blocker_refreshes_the_other_side_of_the_chunk_seam() {
                     },
                     Vec3::ONE,
                     CaveStyle::default(),
-                    true,
+                    &mut ChunkScratch {
+                        blocked: true,
+                        ..default()
+                    },
                     Some(&mut grid),
                 );
                 grid
@@ -3608,7 +3647,7 @@ fn generated_calcite_footprint_intersects_its_sculpted_floor_triangles() {
         },
         Vec3::ONE,
         style,
-        false,
+        &mut ChunkScratch::default(),
         Some(&mut grid),
     );
     let height = |p: Vec3| {
