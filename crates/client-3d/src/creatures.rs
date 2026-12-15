@@ -1712,6 +1712,8 @@ pub struct Anim {
     pub carriage: WalkingCarriage,
     /// Play this antic from the start of the clock, for studies.
     pub antic: Option<u32>,
+    // Refreshed during client inactivity for gestures needing both hands.
+    holding_prop: bool,
 }
 
 impl Anim {
@@ -1751,6 +1753,7 @@ impl Anim {
             cloak_skips: 0,
             carriage: WalkingCarriage::Native,
             antic: None,
+            holding_prop: false,
         }
     }
 

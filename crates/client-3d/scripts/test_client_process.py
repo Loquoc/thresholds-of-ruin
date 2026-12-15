@@ -2695,6 +2695,48 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
+    def test_macarena_alternates_elbows_and_completes_the_turning_hop(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        captures = self.directory / "macarena"
+        captures.mkdir()
+        window = self.launch("tor-client-3d", [
+            "--antic", "3", "--family", "Warrior", "--women", "--outfit", "commoner",
+            "--capture-warmup", "0.1", "--review-step-hz", "50", "--capture-every", "0.19",
+            "--capture", captures,
+        ], executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        frames = sorted(captures.glob("*-motion-*.png"))
+        self.assertGreater(float(frames[-1].name.split("-")[2]), 8.0)
+
+        def sample(index):
+            width, height, stride, rows = decode_png(frames[index].read_bytes())
+
+            # Sample in normalized screen space. Tan sleeves stand out from
+            # the cool stone behind the head and above the horizon.
+            def warm(x, y):
+                start = (x * width // 320) * stride
+                r, g, b = rows[y * height // 180][start:start + 3]
+                return r > b + 22 and g > b + 10 and r > 68
+
+            return warm
+
+        def elbows(index):
+            warm = sample(index)
+            return tuple(sum(warm(x, y) for x in range(left, left + 40)
+                             for y in range(52, 83)) > 320 for left in (100, 180))
+
+        self.assertEqual([elbows(i) for i in (17, 19, 21, 23, 25)],
+                         [(False, False), (True, False), (True, True), (False, True), (False, False)])
+
+        def crown(index):
+            warm = sample(index)
+            return min(y for y in range(45, 125) for x in range(145, 175) if warm(x, y))
+
+        self.assertLess(crown(36) + 3, min(crown(35), crown(37)))
+
+    @model_generation.local
     def test_skinned_lineup_has_no_depth_prepass_speckles(self):
         from render_pixels import dark_fraction
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))

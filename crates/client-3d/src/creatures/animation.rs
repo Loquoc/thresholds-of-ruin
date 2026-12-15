@@ -15,6 +15,7 @@ pub(super) use curves::ease;
 use curves::envelope;
 use foot_trajectory::beast_step;
 mod death;
+mod macarena;
 pub use death::DeathMotion;
 pub(super) mod publication;
 mod rogue;
@@ -213,6 +214,7 @@ pub fn animate(
     (time, pace): (Res<Time>, Option<Res<crate::playback::Pace>>),
     bored: Option<Res<Boredom>>,
     mut profile: Option<ResMut<MotionProfile>>,
+    game: Option<Res<crate::Game>>,
     mut rigs: Query<AnimatedRig<'_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut joints: Query<&mut Transform, Without<Rig>>,
@@ -270,6 +272,12 @@ pub fn animate(
     *scheduling.idle_slot = (slot + 1) % 3;
     let mut parked_jobs = 0;
     for (entity, mut rig, mut anim, root, body, parked) in &mut rigs {
+        if fun > 0.0 {
+            anim.holding_prop = game.as_ref().is_some_and(|game| {
+                rig.joint(J::HandR)
+                    .is_some_and(|hand| game.held.contains_key(&hand))
+            });
+        }
         // Actor roots are unparented. Their current Transform already includes
         // this Update's interpolation; GlobalTransform still describes last frame.
         let at = root.translation;
@@ -418,7 +426,7 @@ pub fn animate(
             && anim.dead.is_none()
             && anim.fallen == 0.0
             && anim.rest > 0.99
-            && (fun == 0.0 || antic(&anim).0 == 0.0);
+            && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
         let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
         let eligible = idle_outfit && detail != ContactDetail::Surface;
@@ -1017,6 +1025,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Retain the blend for revival, but living layers stop when death starts.
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
+    let mut dance = None;
     let mut bird_plant = 0.0;
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
@@ -1028,7 +1037,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             }
         }
         if fun > 0.0 {
-            let (w, gag, progress) = antic(a);
+            let (w, gag, progress) = antic(a, rig);
             let k = w * calm * fun;
             // Every woman has one more antic beside her kind's own: she
             // flirts with whoever is watching.
@@ -1036,7 +1045,9 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 && rig.plan == Plan::Biped
                 && rig.humanoid.is_some_and(|body| body.bust.is_some())
                 && rig.style != Style::Zombie;
-            if w > 0.0 && flirts {
+            if k > 0.0 && gag == macarena::ID && macarena::eligible(rig, a) {
+                dance = Some((progress, k));
+            } else if w > 0.0 && flirts {
                 flirt(&mut p, a.time, progress, k);
             } else if w > 0.0 && !rogue::antics(&mut p, rig, a.time, gag, progress, k) {
                 antics(&mut p, rig, a.time, gag, progress, k);
@@ -1086,6 +1097,9 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 grounded_walk(&mut p, rig, a);
             }
         }
+    }
+    if let Some((progress, weight)) = dance {
+        macarena::perform(&mut p, rig, progress, weight);
     }
     // Reactions, shared by every plan.
     p.r(J::Lift, Quat::from_rotation_x(-0.28 * hurt));
@@ -2181,7 +2195,7 @@ pub struct Boredom(pub f32);
 
 /// Where a creature is in its round of antics: how far into one (a weight
 /// that ramps in and out), which gag, and its progress from 0 to 1.
-fn antic(a: &Anim) -> (f32, u32, f32) {
+fn antic(a: &Anim, rig: &Rig) -> (f32, u32, f32) {
     const PERIOD: f32 = 12.0;
     const START: f32 = 1.0;
     const END: f32 = 8.0;
@@ -2191,9 +2205,10 @@ fn antic(a: &Anim) -> (f32, u32, f32) {
     };
     let t = local.rem_euclid(PERIOD);
     let round = (local / PERIOD).floor() as i64;
+    let slots = if macarena::eligible(rig, a) { 4 } else { 3 };
     let gag = a
         .antic
-        .unwrap_or((round + a.seed as i64).rem_euclid(3) as u32);
+        .unwrap_or((round + a.seed as i64).rem_euclid(slots) as u32);
     let w = ease((t - START) / 0.7) * ease((END - t) / 0.7);
     (w, gag, ((t - START) / (END - START)).clamp(0.0, 1.0))
 }
@@ -3875,7 +3890,7 @@ fn place_segments(rig: &Rig, a: &Anim, fun: f32, joints: &mut Query<&mut Transfo
     let alive = 1.0 - d;
     let calm = (1.0 - ease(a.speed * 4.0))
         * f32::from(u8::from(m.is_none() && a.dead.is_none() && !a.quiet));
-    let (w, gag, _) = antic(a);
+    let (w, gag, _) = antic(a, rig);
     let spring = if gag == 0 { w * fun * calm } else { 0.0 };
     let attack_weights = |motion: Move, phase: f32| {
         let (gather, strike, active) = rogue::timing(motion, phase);
@@ -4698,7 +4713,7 @@ mod support_tests {
                     .dressed(wardrobe);
                 let (_, rig, _, _) = spawn_one(&look);
                 for death in [0.0, 0.5, 1.0] {
-                    for gag in 0..3 {
+                    for gag in 0..=macarena::ID {
                         // Explicitly select an active antic and establish that it
                         // actually moves this living fixture before testing death.
                         let mut lively = Anim::new(7, Vec3::ZERO);
