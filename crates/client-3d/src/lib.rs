@@ -612,6 +612,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     .add_systems(
         PostUpdate,
         scene::prefer_disclosed_weapon
+            .before(bevy::transform::TransformSystems::Propagate)
             .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
     )
     // Capture the transforms and propagated UI visibility of the frame that

@@ -253,6 +253,7 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
         .add_systems(
             PostUpdate,
             crate::scene::prefer_disclosed_weapon
+                .before(bevy::transform::TransformSystems::Propagate)
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         )
         .add_systems(Last, (track_drawn_meshes, capture).chain());
@@ -816,6 +817,7 @@ fn capture(
     mut camera: Query<(&mut Transform, &mut Projection), With<ReviewCamera>>,
     actors: Query<(&ActorState, &Anim, &Transform, &Rig, &Children), Without<ReviewCamera>>,
     joints: Query<&GlobalTransform>,
+    held: Query<(&ChildOf, &GlobalTransform), With<crate::scene::HeldItemProp>>,
     skins: Query<(&Mesh3d, &bevy::mesh::skinning::SkinnedMesh)>,
     meshes: Res<Assets<Mesh>>,
     mut exit: MessageWriter<AppExit>,
@@ -897,7 +899,9 @@ fn capture(
         "id":actor.spec.id,"composition":actor.spec,"resolved_key":actor.spec.look().unwrap().key,
         "position":transform.translation.to_array(),"yaw":anim.yaw,"root_children":children.len(),
         "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
-        "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR].into_iter().filter_map(|joint| {
+        "held_transform":rig.joint(J::HandR).and_then(|hand|held.iter().find(|(parent,_)|parent.parent()==hand)
+            .map(|(_,transform)|transform.to_matrix().to_cols_array())),
+        "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;
             let matrix=joints.get(entity).ok()?.to_matrix().to_cols_array();
             Some((format!("{joint:?}"),json!(matrix)))

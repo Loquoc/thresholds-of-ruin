@@ -1090,6 +1090,7 @@ fn build_actors(
     let mut fallen = Vec::new();
     let mut parked = Vec::new();
     let view_serial = game.view_serial;
+    let previous_view = game.view.as_ref();
     game.actors.retain(|id, entity| {
         let keep = present.contains_key(id);
         if !keep {
@@ -1101,6 +1102,19 @@ fn build_actors(
                     commands.entity(body.ring).insert(Visibility::Hidden);
                     if let Some(hand) = hand {
                         commands.entity(hand).insert(FallenGrip);
+                    }
+                    if body.model == CreatureModel::Centaur
+                        && actor_states
+                            .get(*entity)
+                            .is_ok_and(|(_, _, _, pending)| pending)
+                        && (if body.own {
+                            previous_view.and_then(own_prop)
+                        } else {
+                            worn_prop(&body.wearing)
+                        })
+                        .is_some()
+                    {
+                        commands.entity(*entity).insert(SuppressLateCosmetic);
                     }
                     commands.entity(*entity).remove::<crate::picking::Pick>();
                     let cell = IVec3::new(
@@ -2193,24 +2207,33 @@ pub(super) fn install_hand(
     mut game: ResMut<Game>,
     mut library: ResMut<PropLibrary>,
     mut meshes: ResMut<Assets<Mesh>>,
-    bodies: Query<&ActorBody>,
-    picks: Query<&crate::picking::Pick>,
+    bodies: Query<(&ActorBody, Option<&crate::picking::Pick>)>,
+    suppressed: Query<&creatures::Rig, With<SuppressLateCosmetic>>,
 ) {
-    let live = match picks.get(entity).map(|pick| &pick.0) {
-        Ok(tor_client_3d_model::Focus::Actor(id)) => game.actors.get(id) == Some(&entity),
+    if let Ok(rig) = suppressed.get(entity) {
+        if let Some(cosmetic) = rig.joint(J::CentaurSpear) {
+            commands.entity(cosmetic).insert(Visibility::Hidden);
+            commands.entity(hand).insert(FallenGrip);
+        }
+        commands.entity(entity).remove::<SuppressLateCosmetic>();
+        return;
+    }
+    let Ok((body, pick)) = bodies.get(entity) else {
         // Standalone rigs can be registered without a scene body or pick.
-        Err(_) if !bodies.contains(entity) => game.actors.values().any(|&e| e == entity),
-        _ => false,
+        if game.actors.values().any(|&e| e == entity) {
+            game.hands.insert(entity, hand);
+        }
+        return;
     };
-    if !live {
+    let Some(tor_client_3d_model::Focus::Actor(id)) = pick.map(|pick| &pick.0) else {
+        return;
+    };
+    if game.actors.get(id) != Some(&entity) {
         return;
     }
     if let Some(old) = game.hands.insert(entity, hand) {
         game.held.remove(&old);
     }
-    let Ok(body) = bodies.get(entity) else {
-        return;
-    };
     let desired = if body.own {
         game.view.as_ref().and_then(own_prop)
     } else {
@@ -2254,22 +2277,39 @@ fn update_held(
 /// A Centaur's authored spear is part of its cosmetic look, not evidence of
 /// equipment. Its grip must never show both that spear and a disclosed item.
 pub(crate) fn prefer_disclosed_weapon(
-    mut spears: Query<(&ChildOf, &mut Visibility), With<creatures::AuthoredCentaurSpear>>,
-    grips: Query<&Children, (Changed<Children>, Without<FallenGrip>)>,
-    held: Query<(), With<HeldItemProp>>,
+    mut spears: Query<
+        (&ChildOf, Ref<Transform>, &mut Visibility),
+        With<creatures::AuthoredCentaurSpear>,
+    >,
+    grips: Query<Ref<Children>, Without<FallenGrip>>,
+    mut held: Query<(&HeldItemProp, &mut Transform), Without<creatures::AuthoredCentaurSpear>>,
 ) {
-    for (grip, mut visibility) in &mut spears {
+    for (grip, motion, mut visibility) in &mut spears {
         let Ok(children) = grips.get(grip.parent()) else {
             continue;
         };
-        let wanted = if children.iter().any(|child| held.contains(child)) {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
+        if !children.is_changed() && !motion.is_changed() {
+            continue;
+        }
+        let Some(child) = children.iter().find(|&child| held.contains(child)) else {
+            visibility.set_if_neq(Visibility::Inherited);
+            continue;
         };
-        visibility.set_if_neq(wanted);
+        visibility.set_if_neq(Visibility::Hidden);
+        // The animated cosmetic and its replacement are siblings. Compose
+        // from the model's rest transform so corrections never accumulate.
+        // Other items keep their own pose and only follow the hand.
+        if let Ok((prop, mut transform)) = held.get_mut(child) {
+            if prop.0 == ItemModel::Spear {
+                transform.set_if_neq(*motion * crate::props::held_transform(prop.0));
+            }
+        }
     }
 }
+
+/// A pending rig can outlive the disclosure that hid its cosmetic.
+#[derive(Component)]
+pub(super) struct SuppressLateCosmetic;
 
 /// Freeze the cosmetic grip on the retained body. Actual equipment still
 /// leaves the hand normally and is only shown on the floor if disclosed.
@@ -2277,7 +2317,7 @@ pub(crate) fn prefer_disclosed_weapon(
 pub(crate) struct FallenGrip;
 
 #[derive(Component)]
-pub(crate) struct HeldItemProp;
+pub(crate) struct HeldItemProp(ItemModel);
 
 /// Shared attachment for disclosed equipped props and bounded review fixtures.
 pub(crate) fn spawn_held_item(
@@ -2293,7 +2333,7 @@ pub(crate) fn spawn_held_item(
         .spawn((
             crate::props::held_transform(kind),
             Visibility::default(),
-            HeldItemProp,
+            HeldItemProp(kind),
         ))
         .with_children(|parent| model.attach(parent))
         .id();

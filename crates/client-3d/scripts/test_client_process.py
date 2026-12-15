@@ -1545,6 +1545,28 @@ class Native3DProcesses(ProcessTestCase):
             self.assertNotEqual(images[view + "-walk"], images[view + "-heavy"])
 
     @model_generation.local
+    def test_centaur_replacement_tracks_the_animated_model_in_rendered_frames(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        source = CLIENT / "review-scripts/held-rigs.json"
+        output = self.directory / "held-rigs"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "complete")
+        frames = {shot["tick"]: next(a for a in shot["actors"] if a["id"] == "rig1")
+                  for shot in report["captures"]}
+        self.assertEqual(len(frames), 24)
+        for tick, actor in frames.items():
+            # The asset's local X axis maps to the authored joint's local Z.
+            # Both matrices include the same inherited scale.
+            self.assertLess(math.dist(actor["held_transform"][:3], actor["joints"]["CentaurSpear"][8:11]),
+                            0.0001, f"visible prop separated from the animation at tick {tick}")
+        # Ensure the scene actually exercises a rotation distinct from the hand.
+        pose = frames[17]["joints"]
+        self.assertGreater(math.dist(pose["HandR"][8:11], pose["CentaurSpear"][8:11]), 0.2)
+
+    @model_generation.local
     def test_centaur_rider_builds_present_and_keep_the_grip_during_motion(self):
         from render_pixels import decode_png
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))

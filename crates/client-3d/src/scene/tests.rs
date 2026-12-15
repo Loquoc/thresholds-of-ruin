@@ -1332,6 +1332,90 @@ fn centaur_disclosed_weapon_replaces_its_authored_spear_without_rebuilding() {
 }
 
 #[test]
+fn centaur_replacement_inherits_only_matching_cosmetic_motion() {
+    let mut app = app(CreatureModel::Centaur);
+    app.add_systems(PostUpdate, prefer_disclosed_weapon);
+    update(&mut app);
+    let id = app.world().resource::<Fixture>().0.actors[0].id;
+    let root = app.world().resource::<Game>().actors[&id];
+    let pivot = app
+        .world()
+        .get::<creatures::Rig>(root)
+        .unwrap()
+        .joint(J::CentaurSpear)
+        .unwrap();
+    for kind in [ItemModel::Spear, ItemModel::Staff, ItemModel::Spear] {
+        app.world_mut().resource_mut::<Fixture>().0.actors[0]
+            .wearing
+            .weapons[0] = Some(kind);
+        for angle in [0.7, -0.4, 0.0] {
+            let turn = Quat::from_rotation_x(angle);
+            app.world_mut()
+                .get_mut::<Transform>(pivot)
+                .unwrap()
+                .rotation = turn;
+            app.update();
+            let (_, (_, prop)) = held_one(&app);
+            let world = app.world();
+            assert_eq!(world.get::<Visibility>(pivot), Some(&Visibility::Hidden));
+            let visible = world.get::<Transform>(prop).unwrap();
+            let rest = crate::props::held_transform(kind);
+            let expected = if kind == ItemModel::Spear {
+                Transform::from_rotation(turn) * rest
+            } else {
+                rest
+            };
+            assert!(
+                visible.rotation.abs_diff_eq(expected.rotation, 1e-5),
+                "{kind:?} lost the animated pose"
+            );
+            assert!(visible.translation.abs_diff_eq(expected.translation, 1e-5));
+        }
+    }
+}
+
+#[test]
+fn centaur_finishing_after_death_preserves_the_last_disclosed_appearance() {
+    for equipped in [false, true] {
+        let mut app = app(CreatureModel::Centaur);
+        app.add_systems(PostUpdate, prefer_disclosed_weapon);
+        let id = {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let actor = &mut fixture.0.actors[0];
+            actor.wearing.weapons[0] = equipped.then_some(ItemModel::Staff);
+            actor.id
+        };
+        app.world_mut().run_system_cached(project).unwrap();
+        let root = app.world().resource::<Game>().actors[&id];
+        assert!(app
+            .world()
+            .get::<creatures::loading::PendingModel>(root)
+            .is_some());
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            fixture.0.actors.clear();
+            fixture.0.events.push(Happening::Died(id));
+        }
+        update(&mut app);
+        let world = app.world();
+        let game = world.resource::<Game>();
+        assert_eq!(game.dying[0].entity, root);
+        assert!(!game.hands.contains_key(&root));
+        assert!(game.held.is_empty());
+        let cosmetic = world
+            .get::<creatures::Rig>(root)
+            .unwrap()
+            .joint(J::CentaurSpear)
+            .unwrap();
+        assert_eq!(
+            world.get::<Visibility>(cosmetic) == Some(&Visibility::Hidden),
+            equipped,
+            "late geometry changed the fallen figure's appearance"
+        );
+    }
+}
+
+#[test]
 fn centaur_fall_does_not_replace_removed_equipment_with_a_decorative_spear() {
     for weapon in [None, Some(ItemModel::Mace)] {
         let mut app = app(CreatureModel::Centaur);

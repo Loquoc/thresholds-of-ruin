@@ -65,6 +65,7 @@ pub(super) fn apply(
         J::ArmR,
         J::ForeR,
         J::HandR,
+        J::CentaurSpear,
     ] {
         let Some(previous) = rig.joint(joint).and_then(|id| joints.get(id).ok()) else {
             continue;

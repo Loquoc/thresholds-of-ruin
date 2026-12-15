@@ -55,23 +55,28 @@ names and phases matched the original at every common sample. The scalar
 transition was also checked at 30, 50, 60 and 120 Hz. These measurements cover
 pose continuity, not display frame pacing or Android performance.
 
-### 2. Centaur replacement loses part of the animation
+### 2. Centaur replacement loses part of the animation (fixed)
 
 Run [rig comparison](review-scripts/held-rigs.json) twice, removing
 `held_item` from every actor in a temporary copy for the second run.
-The centaur still has its authored cosmetic in that control. At t17 its
-disclosed replacement projects upward across the face while the original
-projects below the hand. The two right-hand matrices match exactly at **24
+The centaur still has its authored cosmetic in that control. Before the fix, at t17 the
+disclosed replacement projected upward across the face while the original
+projected below the hand. The two right-hand matrices match exactly at **24
 of 24** samples. A hand-only regression would pass.
 
 [The authored child](src/creatures/geometry/quadruped.rs#L456) has its own
 [animated joint](src/creatures/animation.rs#L3546).
-[Visibility reconciliation](src/scene.rs#L2222) hides that child. The new
-visible child is its sibling and misses the correction. Put the shared
-presentation motion on a common socket, with per-model rest transforms below
-it. Apply matching motion to equivalent props and give unrelated props their
-own policy. Test the visible child's world orientation through the whole clip,
-one visible model after each swap, then removal and fall.
+[Visibility reconciliation](src/scene.rs#L2279) now applies the animated
+joint's local motion to the matching replacement before world transforms
+propagate. It recomputes from the asset's rest transform whenever the joint
+or attachment changes. Other items retain their own placement.
+
+The native test compares the replacement's world orientation with the
+animated reference at all 24 samples. On Windows the t17 difference fell
+from 65.7° to below 0.001°. The largest discrepancy in the full sequence
+also stayed below 0.001°. The original reference for the replacement uses
+its former fixed attachment relative to the recorded hand. Every previously
+recorded body joint and action phase matched across all four figures.
 
 The same paired runs gave identical right-hand transforms at all 24 samples
 for Human and Troll. Ghost changed at seven Strike samples, consistent with
@@ -105,8 +110,8 @@ selection, live model loading, network effects and prolonged-idle scheduling.
 | High | [Appearance](model/src/appearance.rs#L421) preserves two slots and both surfaces. [Live display](src/scene.rs#L2181) chooses the first equipped weapon or wand in inventory order for self and only slot zero for others. [Animation](src/scene.rs#L1608) counts either slot. | Resolve one visual loadout per actor. Preserve structured slot identity [before conversion to text](model/src/observation.rs#L428). Test reversed inventory, slot one alone, both slots, surface-only swaps and aliases with an empty primary. Verify current scenario reachability separately. |
 | High | [Biped hands](src/creatures/geometry/biped.rs#L2127) enlarge all child geometry by 1.22. Centaurs have a separate pivot. The sampled hand-to-torso scale ratios were 1.22 for Human, Ghost and Troll and 1.00 for Centaur. | Separate hand mesh styling from prop scale. Keep intentional actor scale. Check the same asset on several builds before changing existing proportions. |
 | High | Hand shape depends on style and gloves at construction. A bare trailing ghost can display an open right hand while occupied. [Item transforms](src/props.rs#L1210) use fixed rotation and one shared palm target. Mace still uses the generic fallback. | Cache open and closed hand variants independently of the torso. Switch on occupancy without rebuilding the figure. Check visible mesh contact in front and side views, including gloves and redress. |
-| Fixed | [Worker completion](src/creatures/loading.rs#L689) used to clone the entire view and reconcile every hand. | [Install just the ready hand](src/scene.rs#L2190) using current primary appearance or borrowed player inventory. A loader-only regression covers late surface changes and empty primaries with conflicting aliases. Frame-time savings remain unmeasured. |
-| Medium | [Death handling](src/scene.rs#L1091) marks an existing hand. An unfinished rig has none and later installation checks live membership. | Force completion after death and during redress. Verify a late cosmetic never reappears on the fallen model alongside a dropped prop. |
+| Fixed | [Worker completion](src/creatures/loading.rs#L689) used to clone the entire view and reconcile every hand. | [Install just the ready hand](src/scene.rs#L2204) using current primary appearance or borrowed player inventory. A loader-only regression covers late surface changes and empty primaries with conflicting aliases. Frame-time savings remain unmeasured. |
+| Fixed | [Death handling](src/scene.rs#L1106) could expose a hidden cosmetic when a centaur finished loading after death. | Preserve suppression through [late installation](src/scene.rs#L2204). Regression tests cover both empty and occupied cases without registering a live hand on the fallen body. |
 | Medium | [Cosmetic effects](src/creatures/effects.rs#L343) approximate a hand from height and direction using [goal positions](src/scene.rs#L1610). | Check a moving, turning actor at effect launch. For local effects sample the current posed marker and preserve disclosed flight paths and arrival times. |
 | Medium | [Idle occupancy](src/creatures/animation.rs#L277) checks the right hand only. Some antics rotate the wrist repeatedly. Shield-themed gestures exist, but no dedicated consumer of the disclosed shield field surfaced in the 3D renderer. | Exercise prolonged idle with each occupied side, swaps during antics and empty hands. Require the intended visible accessory or select a neutral variant. Verify actual shield disclosures before adding geometry. |
 | Lower | [Unresolved worn assets](model/src/appearance.rs#L436) fall back to RingMail for every class except Weapon. | Check whether unknown wand appearances can reach a hand slot. Use a neutral class-appropriate fallback and avoid implying undisclosed information. |
@@ -122,8 +127,8 @@ retain the stacked layout. Tablet layout and GPU cost still need device checks.
 
 ## Implementation and verification order
 
-1. Add failing continuity and visible-child tests first. Fix the two measured
-   defects independently. Keep [the shared live and review attachment path](src/review_script.rs#L508).
+1. Continuity and visible-child regressions now cover the two measured
+   defects. Keep [the shared live and review attachment path](src/review_script.rs#L508).
 2. Separate slot identity, visual sockets and hand geometry. Keep attachment
    descriptors small, reuse meshes across wardrobes and avoid per-frame
    vertex queries or full-body regeneration. Exercise the live process with
@@ -139,7 +144,7 @@ retain the stacked layout. Tablet layout and GPU cost still need device checks.
 
 The three saved scripts produced 58 frames on Windows. A second run reproduced
 all recorded joint matrices. The additional control contributed 24 frames.
-The existing focused Rust and native tests passed, including the centaur,
-held-item bestiary and humanoid animation checks. Their coverage does not
-establish visible prop continuity. Android, live multi-observer play and
+The original focused Rust and native tests passed, including the centaur,
+held-item bestiary and humanoid animation checks. The new native comparison also
+checks visible prop motion on the centaur. Android, live multi-observer play and
 exhaustive mesh intersection testing remain unverified.
