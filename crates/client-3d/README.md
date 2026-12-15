@@ -84,6 +84,18 @@ presented milestone images. `startup_splash` JSON diagnostics identify those
 software presentations separately from the game's GPU screenshot evidence.
 Offline reviews and model-workload benchmarks retain their existing startup.
 
+To capture a running server without a display server, use a local
+observer connection with the normal `TOR_SERVER_TOKEN`:
+
+```sh
+tor-client-3d --connect 127.0.0.1:PORT --actor 1 --observe \
+  --capture-headless --capture ./frames --capture-every 2 --quit-after 60
+```
+
+This uses the live gameplay renderer and writes local PNGs. It does not test
+desktop windowing or native input. The client requires a render adapter (a
+software adapter is sufficient) and exits after 30 seconds by default.
+
 ### Standalone menu
 
 `--menu` plays without a separate server process, as the Android app does:

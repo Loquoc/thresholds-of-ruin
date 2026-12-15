@@ -259,7 +259,7 @@ fn only_a_matching_visible_installed_corpse_counts_as_render_evidence() {
     });
     let mut state = SystemState::<RetainedCorpseEvidence>::new(&mut world);
     let center = |point: Vec3| (point.x == 1.0).then_some([0.5, 0.5]);
-    let rows = state.get(&world).collect(&game, &view, center);
+    let rows = state.get(&world).unwrap().collect(&game, &view, center);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["target"], serde_json::json!(id));
     assert_eq!(rows[0]["source"], "fresh_corpse");
@@ -268,26 +268,28 @@ fn only_a_matching_visible_installed_corpse_counts_as_render_evidence() {
     assert_eq!(rows[0]["presented_biped_body"], serde_json::Value::Null);
     assert!(state
         .get(&world)
+        .unwrap()
         .collect(&game, &view, |_| Some([2., 0.5]))
         .is_empty());
 
     game.corpses.get_mut(&id).unwrap().entity = pending;
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     // Failure may leave the stand-in, but it must not qualify as installed.
     world
         .entity_mut(pending)
         .remove::<creatures::loading::PendingModel>()
         .insert(creatures::loading::LoadFailed);
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     game.corpses.get_mut(&id).unwrap().entity = ready;
     view.items[0].position.x = 2;
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     view.items[0].position.x = 1;
     view.items[0].corpse_gender = Some(tor_protocol::AppearanceGender::Female);
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     view.items[0].corpse_gender = None;
     assert!(state
         .get(&world)
+        .unwrap()
         .collect(&game, &crate::test_support::view(0), center)
         .is_empty());
     let cached = game.corpses.remove(&id).unwrap();
@@ -302,16 +304,16 @@ fn only_a_matching_visible_installed_corpse_counts_as_render_evidence() {
         claimed: true,
     });
     // A matching, held body is not evidence without its actual item pick.
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     let wrong = tor_protocol::ItemTarget::from_digest([28; 32]);
     world
         .entity_mut(ready)
         .insert(crate::picking::Pick(Focus::Item(wrong)));
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     world
         .entity_mut(ready)
         .insert(crate::picking::Pick(Focus::Item(id)));
-    let rows = state.get(&world).collect(&game, &view, center);
+    let rows = state.get(&world).unwrap().collect(&game, &view, center);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["target"], serde_json::json!(id));
     assert_eq!(rows[0]["source"], "fallen_actor");
@@ -319,16 +321,16 @@ fn only_a_matching_visible_installed_corpse_counts_as_render_evidence() {
     assert_eq!(rows[0]["render_entity"], serde_json::json!(ready.to_bits()));
     assert_eq!(rows[0]["presented_plan"], "Quadruped");
     game.dying[0].holds = false;
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     game.dying.clear();
     game.corpses.insert(id, cached);
     world.entity_mut(ready).insert(InheritedVisibility::HIDDEN);
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
     world
         .entity_mut(ready)
         .insert(InheritedVisibility::VISIBLE)
         .remove::<creatures::Rig>();
-    assert!(state.get(&world).collect(&game, &view, center).is_empty());
+    assert!(state.get(&world).unwrap().collect(&game, &view, center).is_empty());
 }
 
 #[test]

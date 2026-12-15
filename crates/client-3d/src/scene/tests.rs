@@ -275,15 +275,6 @@ fn project(
     >,
 ) {
     align(&mut commands, &mut game, &view.0);
-    let died = view
-        .0
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            Happening::Died(id) => Some(*id),
-            _ => None,
-        })
-        .collect();
     build_actors(
         &mut commands,
         &mut game,
@@ -294,7 +285,6 @@ fn project(
         &view.0,
         &mut bodies,
         &mut actor_states,
-        &died,
     );
     game.pending.extend(view.0.events.iter().cloned());
     build_items(&mut commands, &mut game, &mut library, &mut meshes, &view.0);

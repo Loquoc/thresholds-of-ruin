@@ -154,6 +154,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             "--save-root" => save_root = PathBuf::from(value()?),
             "--seed" => seed = Some(value()?.parse()?),
             "--server-bin" => server_bin = PathBuf::from(value()?),
+            "--capture-headless" => diagnostics.capture_headless = true,
             "--capture" => diagnostics.capture = Some(PathBuf::from(value()?)),
             "--capture-warmup" => {
                 let seconds: f32 = value()?.parse()?;
@@ -302,6 +303,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                     "tor-client-3d --menu [--scenario-root DIR] [--save-root DIR] [--touch-controls]  (standalone: title, menu, private server in this process)\n\
                      tor-client-3d [--scenario DIR] [--save FILE | --save-root DIR] [--seed N] [--server-bin EXE]\n\
                      tor-client-3d --connect 127.0.0.1:PORT [--actor 1] [--observe]  (token from TOR_SERVER_TOKEN)\n\
+                     Windowless live capture: --connect ADDRESS --observe --capture-headless --capture DIR [--quit-after SECS]\n\
                      Offline: --bestiary or --gallery [--azimuth DEGREES]\n\
                      Model review: --lineups [--women] [--jump] [--lively] [--antic N] [--turn DEGREES] [--bust-study contours|volumes] or --fallen-lineups [--capture DIR]\n\
                      Wardrobe: --outfit NAME [--wear helm] [--wear boots] [--wear cloak] [--wear breastplate] [--wardrobe-cycle SECS]\n\
@@ -354,6 +356,15 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 .into(),
         );
     }
+    if diagnostics.capture_headless {
+        if connect.is_none() || !observe || gallery || bestiary || menu || diagnostics.capture.is_none() {
+            return Err("--capture-headless requires --connect, --observe and --capture".into());
+        }
+        let seconds = diagnostics.quit_after.get_or_insert(30.0);
+        if !seconds.is_finite() || !(1.0..=120.0).contains(seconds) {
+            return Err("--capture-headless requires --quit-after between 1 and 120 seconds".into());
+        }
+    }
     if gallery {
         gallery::run(diagnostics);
         return Ok(());
@@ -374,7 +385,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             save_root.clone(),
         )
     });
-    let mut splash = if standalone.is_some() {
+    let mut splash = if standalone.is_some() || diagnostics.capture_headless {
         startup::Splash::inert()
     } else {
         startup::Splash::start(diagnostics.capture.as_deref())?
@@ -411,8 +422,9 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
 
     let shown_at_once = standalone.is_some();
     let mut app = App::new();
-    app.add_plugins(graphics::plugins().set(WindowPlugin {
-        primary_window: Some(Window {
+    let windowless = diagnostics.capture_headless;
+    let mut plugins = graphics::plugins().set(WindowPlugin {
+        primary_window: (!windowless).then(|| Window {
             title: "Thresholds of Ruin — 3D prototype".into(),
             resolution: WindowResolution::new(1440, 900),
             // The standalone title is drawn in this window, so it shows at once.
@@ -426,8 +438,20 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             },
             ..default()
         }),
+        exit_condition: if windowless {
+            bevy::window::ExitCondition::DontExit
+        } else {
+            WindowPlugin::default().exit_condition
+        },
         ..default()
-    }))
+    });
+    if windowless {
+        plugins = plugins.disable::<bevy::winit::WinitPlugin>();
+        app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_millis(16),
+        ));
+    }
+    app.add_plugins(plugins)
     .add_plugins(startup::PresentationPlugin)
     .add_plugins(surface::ProceduralMaterialPlugin)
     .add_systems(Update, camera::update_mist_sky)
@@ -668,6 +692,8 @@ pub(crate) enum BustStudy {
 #[derive(Resource, Default)]
 pub(crate) struct Diagnostics {
     capture: Option<PathBuf>,
+    capture_headless: bool,
+    capture_image: Option<Handle<Image>>,
     demo: bool,
     quit_after: Option<f32>,
     distance: Option<f32>,
@@ -819,6 +845,9 @@ struct Game {
     corpses: HashMap<tor_protocol::ItemTarget, CachedCorpse>,
     /// Combat events due to be acted out now.
     pending: Vec<Happening>,
+    // An outcome may announce death before the next picture removes the actor.
+    // Only active actor IDs may enter this set; departure consumes the cue.
+    revealed_deaths: HashSet<ActorTarget>,
     /// Presentation timing for the beat timeline.
     playback: playback::Playback,
     /// The journey the player last asked for, kept to resume excused interruptions.
@@ -1197,8 +1226,13 @@ struct Torch;
 #[derive(Component)]
 struct Label;
 
+const CAPTURE_WIDTH: u32 = 1440;
+const CAPTURE_HEIGHT: u32 = 900;
+
 fn setup(
     mut commands: Commands,
+    mut diagnostics: ResMut<Diagnostics>,
+    mut images: ResMut<Assets<Image>>,
     profile: Res<render_profile::RenderProfile>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -1241,7 +1275,7 @@ fn setup(
     commands.insert_resource(palette);
     commands.insert_resource(PropLibrary::new(PropMaterials::new(&mut materials)));
 
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         IsDefaultUiCamera,
         crate::graphics::camera_antialiasing(),
@@ -1258,6 +1292,16 @@ fn setup(
         },
         Transform::from_xyz(0.0, 10.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    if diagnostics.capture_headless {
+        use bevy::render::render_resource::{TextureFormat, TextureUsages};
+        let mut image = Image::new_target_texture(
+            CAPTURE_WIDTH, CAPTURE_HEIGHT, TextureFormat::Rgba8UnormSrgb, None,
+        );
+        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        let handle = images.add(image);
+        camera.insert(bevy::camera::RenderTarget::Image(handle.clone().into()));
+        diagnostics.capture_image = Some(handle);
+    }
     commands.spawn((
         Torch,
         PointLight {
