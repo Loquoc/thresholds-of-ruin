@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 103;
+pub(crate) const ARCHIVE_VERSION: u32 = 104;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -905,19 +905,8 @@ impl Failure {
     }
 
     pub(crate) fn batch_transfer_refusal(error: tor_simulation::GameError) -> Option<Self> {
-        let message = match error {
-            tor_simulation::GameError::InvalidQuantity => {
-                "A selected quantity is unavailable. Check the amounts and try again."
-            }
-            tor_simulation::GameError::StackQuantityOverflow => {
-                crate::journal::RecordedRefusal::PickupStackCapacity.player_message()
-            }
-            tor_simulation::GameError::ItemUnavailable => {
-                "A selected item is unavailable. Refresh the selection and try again."
-            }
-            _ => return None,
-        };
-        Some(Self::new(ErrorCode::InvalidAction, message))
+        crate::journal::RecordedRefusal::for_transfer_error(error)
+            .map(|detail| Self::new(ErrorCode::InvalidAction, detail.player_message()))
     }
 
     pub(crate) fn simulation_failure(error: tor_simulation::GameError) -> Option<Self> {
@@ -2412,18 +2401,30 @@ impl Candidate {
                 .flatten();
             let build = |cells: &[tor_simulation::CellView],
                          exits: &[tor_simulation::ExitView],
-                         items: &[tor_simulation::GroundItemView]| {
+                         items: &[tor_simulation::GroundItemView],
+                         charge_facts: &[(tor_simulation::ItemId, u16)]| {
                 #[cfg(debug_assertions)]
                 if let Some(reuse) = &reuse {
-                    let full = crate::map_memory::appearance_inputs(cells, exits, items, terrain);
+                    let full = crate::map_memory::appearance_inputs(
+                        cells,
+                        exits,
+                        items,
+                        charge_facts,
+                        terrain,
+                    );
                     assert!(
                         reuse.agrees(&full),
                         "reused explored appearance differs from the current projection"
                     );
                 }
-                crate::map_memory::appearance_inputs_except(cells, exits, items, terrain, |at| {
-                    reuse.as_ref().is_some_and(|reuse| reuse.covers(at))
-                })
+                crate::map_memory::appearance_inputs_except(
+                    cells,
+                    exits,
+                    items,
+                    charge_facts,
+                    terrain,
+                    |at| reuse.as_ref().is_some_and(|reuse| reuse.covers(at)),
+                )
             };
             let (inputs, scene) = match self.observations.get(&actor) {
                 Some(view) => {
@@ -2436,6 +2437,7 @@ impl Candidate {
                             &observation.visible_cells,
                             &observation.exits,
                             &observation.ground_items,
+                            &observation.remembered_charge_facts,
                         ),
                         view.scene.clone(),
                     )
@@ -2449,7 +2451,12 @@ impl Candidate {
                             .observe_map_shared_scene(SimActor(actor.0))
                             .map_err(|_| invalid_archive())?
                     };
-                    let inputs = build(&view.visible_cells, &view.exits, &view.ground_items);
+                    let inputs = build(
+                        &view.visible_cells,
+                        &view.exits,
+                        &view.ground_items,
+                        &view.remembered_charge_facts,
+                    );
                     if let Some(profile) = profile.as_deref_mut() {
                         profile.perception += started.elapsed();
                         profile.map_appearance_projections += 1;
@@ -4156,11 +4163,11 @@ impl Engine {
 
     /// Resolve a completion against its original item start on this branch.
     /// A missing committed source must not guess from the current inventory.
-    fn completed_item_name(
+    fn completed_item_label(
         &self,
         actor: ActorId,
         completion: &tor_simulation::ItemCompletionView,
-    ) -> Option<String> {
+    ) -> Option<tor_protocol::OutcomeName> {
         let start = self
             .history_index
             .item_start(self.branch(), completion.intention?)?;
@@ -4178,9 +4185,9 @@ impl Engine {
         if adapt::work(action)? != completion.work {
             return None;
         }
-        // The completion references the original noun. Settlement effects and
-        // any newly learned knowledge have separate authorized outcomes.
-        Some(record.item_presentation.as_ref()?.text.clone())
+        // Preserve the facts captured at the original start. Recipient-level
+        // disclosure runs later; settlement discoveries are separate outcomes.
+        Some(record.item_presentation.as_ref()?.disclose(true))
     }
 
     /// Outcome facts derive only from the observer's retained view, the
@@ -4204,7 +4211,7 @@ impl Engine {
                     |completion| {
                         if completion.intention.is_some() {
                             tor_protocol::OutcomeCompletionName::Committed(
-                                self.completed_item_name(actor, completion),
+                                self.completed_item_label(actor, completion),
                             )
                         } else {
                             tor_protocol::OutcomeCompletionName::Observation
@@ -4376,13 +4383,14 @@ impl Engine {
         actor: ActorId,
         window: tor_protocol::MapWindow,
     ) -> Result<crate::PreparedMapProjection, Failure> {
-        self.explored_map_at(&self.presentation_boundary(), actor, window)
+        self.explored_map_at(&self.presentation_boundary(), actor, window, true)
     }
     pub fn explored_map_at(
         &self,
         boundary: &PresentationBoundary,
         actor: ActorId,
         window: tor_protocol::MapWindow,
+        include_private_item_facts: bool,
     ) -> Result<crate::PreparedMapProjection, Failure> {
         let game = self.presentation_game(boundary)?;
         let normal = tor_protocol::MapWindow::normal();
@@ -4428,7 +4436,14 @@ impl Engine {
             cells: projection
                 .cells
                 .into_iter()
-                .map(|c| crate::map_memory::wire_cell(c, &self.archive.view_salt, actor))
+                .map(|c| {
+                    crate::map_memory::wire_cell(
+                        c,
+                        &self.archive.view_salt,
+                        actor,
+                        include_private_item_facts,
+                    )
+                })
                 .collect(),
             complete: projection.complete,
             ambiguous: projection.ambiguous,
@@ -4683,8 +4698,13 @@ impl Engine {
                     narration.extend(feedback.take(remaining).map(|fact| match fact {
                         tor_simulation::scripting::CommittedActionFeedback::StrikeUnavailable {
                             strike,
+                            reason,
                             ..
-                        } => tor_protocol::describe_unavailable_strike("You", strike),
+                        } => tor_protocol::describe_unavailable_strike(
+                            "You",
+                            strike,
+                            reason.map(adapt::strike_unavailable_reason),
+                        ),
                     }));
                     if let (Some(recorded), HistoryContent::Action { event, .. }) = (
                         record

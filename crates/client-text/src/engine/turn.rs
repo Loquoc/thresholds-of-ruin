@@ -683,7 +683,7 @@ fn object(goal: &Goal, scene: &Scene) -> String {
                             .map(|o| o.quantity)
                             .sum::<u64>() =>
                 {
-                    Some(prose::counted(*q, &r.name))
+                    Some(prose::ItemNoun(&r.name).counted(*q))
                 }
                 (Some(r), _) => Some(r.the()),
                 (None, _) => None,

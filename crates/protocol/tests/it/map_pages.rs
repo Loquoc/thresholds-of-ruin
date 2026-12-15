@@ -100,6 +100,8 @@ fn appearance_response() -> Value {
         asset: None,
     });
     p.cells[0].ground_items.push(MapItemAppearance {
+        knowledge: Default::default(),
+        last_known_charges: None,
         presentation: None,
         class: ItemClass::Potion,
         description: "A red flask".into(),

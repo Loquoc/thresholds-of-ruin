@@ -944,14 +944,24 @@ fn combat_lines_are_written_from_events_and_disclosed_names() {
     assert_eq!(
         line(CombatEventView::StrikeUnavailable {
             caster: after.self_target,
-            strike: 1
+            strike: 1,
+            reason: None,
         }),
         "You couldn't complete strike 2."
     );
     assert_eq!(
         line(CombatEventView::StrikeUnavailable {
+            caster: after.self_target,
+            strike: 1,
+            reason: Some(tor_protocol::StrikeUnavailableReason::MeleeOutOfReach),
+        }),
+        "You couldn't complete strike 2: the target was out of reach."
+    );
+    assert_eq!(
+        line(CombatEventView::StrikeUnavailable {
             caster: tor_protocol::ActorTarget::from_digest([2; 32]),
             strike: 1,
+            reason: None,
         }),
         "The ruin scout couldn't complete strike 2."
     );
@@ -1457,4 +1467,110 @@ fn disclosed_plain_natural_strikes_do_not_label_hidden_riders_or_number_flurries
         assert_eq!(lines[0].text, expected);
         assert_eq!(lines[0].topic, Topic::Combat(event));
     }
+}
+
+#[test]
+fn committed_completion_lines_use_start_facts_and_only_new_receipts() {
+    let wand = ItemTarget::from_digest([19; 32]);
+    let mail = ItemTarget::from_digest([21; 32]);
+    let recovered = ItemTarget::from_digest([22; 32]);
+    let completed = |action, label| OutcomeItemCompletion {
+        action,
+        name: OutcomeCompletionName::Committed(label),
+    };
+    let equip = |item| Action::Equip { item, slot: 1 };
+    let mut before =
+        OutcomeObservation::from(&crate::test_support::portable_light_observation(false));
+    let mut after = before.clone();
+
+    // These inventory rows intentionally disagree with the original paid work.
+    // Neither a current qualifier nor a similarly named item may supply it.
+    after.inventory.extend([
+        OutcomeItemName {
+            id: wand,
+            name: OutcomeName::physical("ash wand".into(), ItemKnowledge::default(), Some(8)),
+        },
+        OutcomeItemName {
+            id: mail,
+            name: OutcomeName::physical(
+                "mail".into(),
+                ItemKnowledge {
+                    buc: BucStatus::Cursed,
+                    ..ItemKnowledge::default()
+                },
+                None,
+            ),
+        },
+        OutcomeItemName {
+            id: recovered,
+            name: OutcomeName::bare("current item name".into(), OutcomeNameFallback::Item),
+        },
+    ]);
+    let zap = completed(
+        Action::Zap {
+            item: wand,
+            aim: DeviceAim::SelfTarget {},
+        },
+        Some(OutcomeName::physical(
+            "ash wand".into(),
+            ItemKnowledge::default(),
+            Some(0),
+        )),
+    );
+    before.interactions = Some(OutcomeInteractions {
+        completed: vec![zap.clone()],
+        refused: vec![],
+        curse_blocked: vec![],
+    });
+    after.interactions = Some(OutcomeInteractions {
+        completed: vec![
+            zap,
+            completed(
+                equip(mail),
+                Some(OutcomeName::physical(
+                    "mail".into(),
+                    ItemKnowledge {
+                        buc: BucStatus::Uncursed,
+                        enchantments: KnownEnchantments {
+                            armor: Some(0),
+                            ..KnownEnchantments::default()
+                        },
+                        ..ItemKnowledge::default()
+                    },
+                    None,
+                )),
+            ),
+            // A committed receipt without a usable start stays generic.
+            completed(equip(recovered), None),
+        ],
+        refused: vec![],
+        curse_blocked: vec![],
+    });
+    let stamp = |batch, through| EventProvenance { batch, through };
+    let finished = |old, new, start, end| {
+        let outcome = OutcomeFacts::capture_compact_causal(old, new, None, start, end).unwrap();
+        let bytes = serde_json::to_vec(&outcome).unwrap();
+        let decoded: OutcomeFacts = serde_json::from_slice(&bytes).unwrap();
+        decoded.validate_at(new.tick).unwrap();
+        assert_eq!(decoded, outcome);
+        assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+        outcome_lines(&decoded)
+            .into_iter()
+            .filter(|line| line.topic == Topic::Finished)
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        finished(&before, &after, stamp(6, 1), stamp(6, 3)),
+        [
+            "You finish equipping the uncursed +0 mail.",
+            "You finish equipping the item."
+        ]
+    );
+    assert!(finished(&after, &after, stamp(6, 3), stamp(6, 3)).is_empty());
+    assert_eq!(
+        finished(&after, &before, stamp(6, 3), stamp(7, 1)),
+        ["You zap the ash wand [last known charges: 0]."],
+        "a new batch can legitimately repeat a prior receipt at the same tick"
+    );
 }

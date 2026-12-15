@@ -299,11 +299,19 @@ record!(MapItemAppearance {
     #[serde(deserialize_with = "text::<_,80>")]
     appearance: String,
     identified: bool,
+    #[serde(default, skip_serializing_if = "knowledge_is_empty")]
+    knowledge: crate::ItemKnowledge,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_known_charges: Option<u16>,
     #[serde(with = "crate::integers::unsigned")]
     quantity: u64,
     #[serde(deserialize_with = "asset")]
     asset: Option<String>,
 });
+fn knowledge_is_empty(knowledge: &crate::ItemKnowledge) -> bool {
+    *knowledge == crate::ItemKnowledge::default()
+}
+
 impl MapItemAppearance {
     /// Check a remembered appearance, not a current actionable item. In
     /// particular, an ordinary named appearance needs a positive quantity.
@@ -315,6 +323,7 @@ impl MapItemAppearance {
     ///     presentation: None, class: ItemClass::Misc,
     ///     description: "A smooth stone".into(), name: "stone".into(),
     ///     appearance: "stone".into(), identified: false, quantity: 1, asset: None,
+    ///     knowledge: Default::default(), last_known_charges: None,
     /// };
     /// assert!(item.validate().is_ok());
     /// item.quantity = 0;
@@ -333,6 +342,10 @@ impl MapItemAppearance {
                     && self.asset.is_none()
             })
             && self.quantity > 0
+            && self.knowledge.valid()
+            && (self.identified || self.last_known_charges.is_none())
+            && (self.presentation.is_none()
+                || (knowledge_is_empty(&self.knowledge) && self.last_known_charges.is_none()))
             && self.description.len() <= MAX_MAP_PAGE_BYTES
             && valid_asset(&self.asset)
         {

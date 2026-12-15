@@ -1473,6 +1473,13 @@ impl Game {
             .transpose()
             .map_err(|_| invalid())
     }
+    pub(super) fn reach_participants_available(&self, actor: ActorId, target: ActorId) -> bool {
+        !self.actor_frozen(actor)
+            && !self.actor_frozen(target)
+            && self
+                .creature(target)
+                .is_some_and(|creature| !creature.health().dead())
+    }
     pub(super) fn target_in_reach_snapshot(
         &self,
         actor: ActorId,
@@ -1480,12 +1487,7 @@ impl Game {
         reach: &Reach,
         sight: Option<&[tor_world::SightCell]>,
     ) -> bool {
-        if self.actor_frozen(actor)
-            || self.actor_frozen(target)
-            || self
-                .creature(target)
-                .is_none_or(|creature| creature.health().dead())
-        {
+        if !self.reach_participants_available(actor, target) {
             return false;
         }
         match reach {

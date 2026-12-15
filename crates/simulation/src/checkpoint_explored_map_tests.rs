@@ -33,6 +33,8 @@ fn appearance(material: &str) -> Shared<MapAppearance> {
             asset: Some("door/closed".into()),
         }),
         ground_items: vec![MapItemAppearance {
+            knowledge: Default::default(),
+            last_known_charges: None,
             presentation: None,
             class: crate::ItemClass::Potion,
             description: "a blue bottle".into(),

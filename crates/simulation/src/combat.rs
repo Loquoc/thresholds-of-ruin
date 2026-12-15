@@ -231,6 +231,14 @@ impl Injury {
     }
 }
 
+/// A perceptible cause of a scheduled primary that never ran.
+/// This classification never names a target or assigns blame for movement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrikeUnavailableReason {
+    MeleeOutOfReach,
+}
+
 /// Historical upper bound on naming the source of a resolved activity.
 /// This is publication metadata, independent of the authoritative Outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -438,6 +446,7 @@ pub enum DisclosedCombatEvent {
     StrikeUnavailable {
         caster: ActorId,
         strike: u16,
+        reason: Option<StrikeUnavailableReason>,
     },
     /// A personally experienced standalone condition, without hidden provenance.
     Condition {
@@ -502,6 +511,8 @@ pub enum CombatEvent {
         source_disclosure: SourceAbilityDisclosure,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         contact_cue: Option<ContactCue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unavailable_reason: Option<StrikeUnavailableReason>,
     },
     SequenceEnded {
         actor: ActorId,
@@ -544,6 +555,7 @@ type ResolvedStrikeFields = (
     Option<u16>,
     SourceAbilityDisclosure,
     Option<ContactCue>,
+    Option<StrikeUnavailableReason>,
 );
 
 fn deserialize_resolved<'de, D: serde::Deserializer<'de>>(
@@ -558,6 +570,8 @@ fn deserialize_resolved<'de, D: serde::Deserializer<'de>>(
         source_disclosure: SourceAbilityDisclosure,
         #[serde(default)]
         contact_cue: Option<ContactCue>,
+        #[serde(default)]
+        unavailable_reason: Option<StrikeUnavailableReason>,
     }
     let f: Fields = crate::bounded::named_map(d)?;
     if f.outcome.ability.is_none() && f.source_disclosure != SourceAbilityDisclosure::Public {
@@ -575,7 +589,28 @@ fn deserialize_resolved<'de, D: serde::Deserializer<'de>>(
             "contact cue requires a hostile primary",
         ));
     }
-    Ok((f.outcome, f.strike, f.source_disclosure, f.contact_cue))
+    if f.unavailable_reason.is_some()
+        && (f.strike.is_none()
+            || f.outcome.actor == f.outcome.target
+            || f.outcome.ability.is_none()
+            || f.source_disclosure != SourceAbilityDisclosure::Public
+            || f.outcome.participation
+                != crate::abilities::AttemptedParticipation::blocked(
+                    None,
+                    crate::abilities::UnselectedReason::UnavailableTarget,
+                ))
+    {
+        return Err(serde::de::Error::custom(
+            "unavailability reason requires an unattempted primary",
+        ));
+    }
+    Ok((
+        f.outcome,
+        f.strike,
+        f.source_disclosure,
+        f.contact_cue,
+        f.unavailable_reason,
+    ))
 }
 
 fn deserialize_curse_blocked<'de, D: serde::Deserializer<'de>>(
@@ -668,6 +703,16 @@ impl CombatWorld {
             ai: Default::default(),
         }
     }
+}
+
+/// Result of the ordinary melee availability authority. An endpoint miss
+/// includes the scene's disclosure restriction; it does not identify motion,
+/// an intervening body, or a cause the observer is entitled to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AttackReach {
+    Reachable,
+    NoDisclosedEndpoint,
+    Unavailable,
 }
 
 impl Game {
@@ -1020,6 +1065,10 @@ impl Game {
     }
 
     pub fn attack_available(&self, actor: ActorId, target: ActorId) -> bool {
+        self.attack_reach(actor, target) == AttackReach::Reachable
+    }
+
+    pub(crate) fn attack_reach(&self, actor: ActorId, target: ActorId) -> AttackReach {
         // These gates stay live even when geometry is retained. In particular,
         // a non-combat actor is "alive" for other systems but cannot make contact.
         if actor == target
@@ -1030,22 +1079,30 @@ impl Game {
                     .is_none_or(|combat| combat.hp() == 0)
             })
         {
-            return false;
+            return AttackReach::Unavailable;
         }
         if self.across_planes(actor, target) {
             // Contact across planes runs from the counterpart placement, which
             // depends on the target; local awareness there discloses touch.
-            return self.melee_reachable_in_scene(actor, target, &[]);
+            return if self.melee_reachable_in_scene(actor, target, &[]) {
+                AttackReach::Reachable
+            } else {
+                AttackReach::Unavailable
+            };
         }
         let Ok(snapshot) = self.scene_snapshot_shared(actor) else {
-            return false;
+            return AttackReach::Unavailable;
         };
         let target = &self.actors[&target];
         let Some(body) = self.body_cells(target.location, target.orientation, &target.body) else {
-            return false;
+            return AttackReach::Unavailable;
         };
         let endpoints = snapshot.contact_locations(self, actor);
-        body.iter().any(|(at, _)| endpoints.contains(at))
+        if body.iter().any(|(at, _)| endpoints.contains(at)) {
+            AttackReach::Reachable
+        } else {
+            AttackReach::NoDisclosedEndpoint
+        }
     }
     pub(crate) fn attack_available_in_scene(
         &self,

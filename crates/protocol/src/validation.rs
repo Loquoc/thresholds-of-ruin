@@ -232,10 +232,13 @@ impl StateView {
                             crate::CombatEventView::Effect { .. } => !event.valid_effect(o.tick),
                             crate::CombatEventView::Ability { ability, .. } => !ability.valid(),
                             crate::CombatEventView::Condition { condition } => !condition.valid(),
+                            crate::CombatEventView::StrikeUnavailable {
+                                reason: Some(_), ..
+                            } => true,
                             crate::CombatEventView::UnseenAbility { .. }
                             | crate::CombatEventView::AnonymousAbility { .. }
                             | crate::CombatEventView::Interrupted { .. }
-                            | crate::CombatEventView::StrikeUnavailable { .. }
+                            | crate::CombatEventView::StrikeUnavailable { reason: None, .. }
                             | crate::CombatEventView::EscapeResolved { .. }
                             | crate::CombatEventView::Died { .. } => false,
                         }

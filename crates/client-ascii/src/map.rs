@@ -419,6 +419,8 @@ pub(crate) fn appearance_cells(o: &Observation) -> Vec<RememberedMapCell> {
                 .into_iter()
                 .flatten()
                 .map(|g| MapItemAppearance {
+                    knowledge: Default::default(),
+                    last_known_charges: None,
                     presentation: g.presentation.clone(),
                     class: g.item.class,
                     name: g.item.name.clone(),

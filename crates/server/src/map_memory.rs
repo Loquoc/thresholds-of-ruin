@@ -22,6 +22,7 @@ pub(crate) fn inputs(
         &view.visible_cells,
         &view.exits,
         &view.ground_items,
+        &view.remembered_charge_facts,
         terrain,
     )
 }
@@ -30,9 +31,17 @@ pub(crate) fn appearance_inputs(
     visible_cells: &[s::CellView],
     exits: &[s::ExitView],
     ground_items: &[s::GroundItemView],
+    charge_facts: &[(s::ItemId, u16)],
     terrain: crate::adapt::Terrain<'_>,
 ) -> Vec<s::MapCellInput> {
-    appearance_inputs_except(visible_cells, exits, ground_items, terrain, |_| false)
+    appearance_inputs_except(
+        visible_cells,
+        exits,
+        ground_items,
+        charge_facts,
+        terrain,
+        |_| false,
+    )
 }
 
 /// Inputs for the cells `omit` does not exclude, in location order.
@@ -40,15 +49,25 @@ pub(crate) fn appearance_inputs_except(
     visible_cells: &[s::CellView],
     exits: &[s::ExitView],
     ground_items: &[s::GroundItemView],
+    charge_facts: &[(s::ItemId, u16)],
     terrain: crate::adapt::Terrain<'_>,
     omit: impl Fn(tor_world::Location) -> bool,
 ) -> Vec<s::MapCellInput> {
+    let charges: BTreeMap<_, _> = charge_facts.iter().copied().collect();
     let mut items: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for item in ground_items {
         items
             .entry(item.location)
             .or_default()
             .push(s::MapItemAppearance {
+                knowledge: if item.presentation.is_none() {
+                    item.knowledge
+                } else {
+                    Default::default()
+                },
+                last_known_charges: (item.identified && item.presentation.is_none())
+                    .then(|| charges.get(&item.id).copied())
+                    .flatten(),
                 presentation: item.presentation.clone(),
                 class: item.class,
                 description: item.description.clone(),
@@ -108,6 +127,7 @@ pub(crate) fn wire_cell(
     cell: s::ProjectedMapCell,
     salt: &str,
     actor: p::ActorId,
+    include_private_item_facts: bool,
 ) -> p::RememberedMapCell {
     let a = &cell.appearance;
     p::RememberedMapCell {
@@ -140,6 +160,14 @@ pub(crate) fn wire_cell(
             .ground_items
             .iter()
             .map(|i| p::MapItemAppearance {
+                knowledge: if include_private_item_facts {
+                    crate::adapt::item_knowledge(i.knowledge)
+                } else {
+                    Default::default()
+                },
+                last_known_charges: include_private_item_facts
+                    .then_some(i.last_known_charges)
+                    .flatten(),
                 presentation: i
                     .presentation
                     .as_ref()

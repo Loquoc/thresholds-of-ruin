@@ -686,15 +686,20 @@ class AsciiInteractionProcesses(ProcessTestCase):
             return frame["state"]["observation"]
 
         start_tick = int(view(initial)["tick"])
-        mail = next(item["id"] for item in view(initial)["inventory"] if item["name"] == "mail")
+        armor, = [item for item in view(initial)["inventory"] if item["name"] == "mail"]
+        # The server identifies the selected character's authored starting kit.
+        self.assertEqual(armor["knowledge"]["buc"], "item.buc.uncursed")
+        self.assertEqual(armor["knowledge"]["enchantments"]["armor"], 0)
+        mail = armor["id"]
         # W always asks, even with one eligible armor item.
         asking = press("W", "wear")
         self.assertEqual(view(asking), view(initial), "opening a selection costs no turn")
         equipped = press("Return", "enter", wait_for_ready=True, wait_for_admission=True)
         self.assertEqual(next(item for item in view(equipped)["interactions"]["inventory"] if item["item"] == mail)["equipped_slot"], 1)
         self.assertEqual(int(view(equipped)["tick"]), start_tick + 300)
-        self.assertEqual(equipped["messages"]["turn"].count("You finish equipping the mail."), 1)
-        self.assertEqual(equipped["messages"]["turn"], "You finish equipping the mail.")
+        # The armor was known before equip; coalescing must preserve its known
+        # label without inventing a separate discovery.
+        self.assertEqual(equipped["messages"]["turn"], "You finish equipping the uncursed +0 mail.")
         selected = press("T", "take_off")
         self.assertEqual(view(selected), view(equipped), "opening a selection costs no turn")
         self.assertEqual(len(selected["item_rows"]), 1, "T excludes equipped weapons and accessories")

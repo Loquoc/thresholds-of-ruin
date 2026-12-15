@@ -748,6 +748,9 @@ impl EventOrigin {
         self.ability_disclosure = self.ability_disclosure.restricted_by(ceiling);
         self
     }
+    pub(crate) fn identified_target(&self) -> bool {
+        self.source_target == Some(ActorReferenceKind::Creature)
+    }
     pub(crate) fn cap_contact_target(&mut self) {
         self.source_target = self.source_target.map(|_| ActorReferenceKind::Contact);
     }
@@ -1985,6 +1988,7 @@ impl Game {
                     strike,
                     source_disclosure,
                     contact_cue,
+                    unavailable_reason,
                 } => {
                     outcome.ability.as_ref()?;
                     let contact_prose = (*contact_cue == Some(crate::combat::ContactCue::Bite)
@@ -2019,6 +2023,13 @@ impl Game {
                         .then_some(DisclosedCombatEvent::StrikeUnavailable {
                             caster: outcome.actor,
                             strike,
+                            reason: if outcome.actor == observer
+                                && receipt.target == Some(ActorReferenceKind::Creature)
+                            {
+                                *unavailable_reason
+                            } else {
+                                None
+                            },
                         });
                     }
                     if *source_disclosure != SourceAbilityDisclosure::Public

@@ -3,11 +3,25 @@ use super::*;
 
 /// Neutral wording for a strike that never ran, not a rolled miss.
 /// The caller supplies only an already-disclosed subject.
-pub fn describe_unavailable_strike(subject: &str, strike: u16) -> String {
+pub fn describe_unavailable_strike(
+    subject: &str,
+    strike: u16,
+    reason: Option<StrikeUnavailableReason>,
+) -> String {
+    let explanation = match reason {
+        Some(StrikeUnavailableReason::MeleeOutOfReach) => ": the target was out of reach",
+        None => "",
+    };
     format!(
-        "{subject} couldn't complete strike {}.",
+        "{subject} couldn't complete strike {}{explanation}.",
         u32::from(strike) + 1
     )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrikeUnavailableReason {
+    MeleeOutOfReach,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -249,9 +263,14 @@ pub enum CombatEventView {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prose: Option<StrikeProse>,
     },
-    /// A scheduled primary did not attempt contact. The source is disclosed;
-    /// the target, ability identity, and more specific cause are not conveyed.
-    StrikeUnavailable { caster: ActorTarget, strike: u16 },
+    /// A scheduled primary did not attempt contact. A cause is only supplied to
+    /// the acting character's authorized attachment; there is no target ID.
+    StrikeUnavailable {
+        caster: ActorTarget,
+        strike: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<StrikeUnavailableReason>,
+    },
     /// The observer's own standalone status; no hidden causer is disclosed.
     Condition { condition: crate::ContentRef },
     /// The observer's own attack preparation was interrupted.

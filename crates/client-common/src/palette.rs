@@ -464,7 +464,8 @@ mod tests {
             found,
             BTreeSet::from(["item.potion.false", "item.wand.false"])
         );
-        let remembered = crate::map_memory::appearance(&o.visible_cells[0], &[&o.ground_items[0]]);
+        let remembered =
+            crate::map_memory::appearance(&o, &o.visible_cells[0], &[&o.ground_items[0]]);
         let rows = [remembered];
         assert_eq!(map_assets(&rows).collect::<BTreeSet<_>>(), found);
         let mut palette = Palette::default();

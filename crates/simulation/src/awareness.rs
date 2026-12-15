@@ -1817,7 +1817,7 @@ mod unavailable_attack_tests {
         let origin = game.capture_event_origin(SUBJECT, target);
         let count = game.event_log.len();
         let receipt = game
-            .publish_unavailable_primary(outcome.clone(), 0, origin)
+            .publish_unavailable_primary(outcome.clone(), 0, origin, None)
             .unwrap();
         game.seal_participant_events().unwrap();
         assert_eq!(game.event_log.len(), count + 1);

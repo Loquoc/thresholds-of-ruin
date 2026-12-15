@@ -262,7 +262,7 @@ pub(crate) fn sights(state: &dyn ScenicView) -> Vec<(String, String, String)> {
         seen.push((
             format!("item:{}", item.item.id),
             with_last_known_charges(
-                prose::counted(item.item.quantity, &safe(&display_ground_name(item))),
+                prose::ItemNoun(&safe(&display_ground_name(item))).counted(item.item.quantity),
                 ground_charges(o, item),
             ),
             whereabouts(item.position),
@@ -549,10 +549,11 @@ fn things_sentences(state: &dyn ScenicView, place: &Place) -> Vec<String> {
             let phrases: Vec<String> = names
                 .iter()
                 .map(|((name, charges), n)| {
-                    let phrase = match (told.insert((name.clone(), *charges)), n) {
-                        (true, _) => prose::counted(*n, name),
-                        (false, 1) => format!("another {name}"),
-                        (false, n) => format!("{} more {}", prose::number(*n), prose::plural(name)),
+                    let noun = prose::ItemNoun(name);
+                    let phrase = if told.insert((name.clone(), *charges)) {
+                        noun.counted(*n)
+                    } else {
+                        noun.more(*n)
                     };
                     with_last_known_charges(phrase, *charges)
                 })

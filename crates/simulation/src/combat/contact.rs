@@ -151,13 +151,23 @@ impl HitContact {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MeleeContact {
     Unreachable,
+    NoDisclosedEndpoint,
     Ambiguous,
     Selected(Box<HitContact>),
 }
 impl MeleeContact {
-    pub(crate) fn reachable(&self) -> bool {
-        !matches!(self, Self::Unreachable)
+    #[cfg(test)]
+    fn reachable(&self) -> bool {
+        self.reach() == super::AttackReach::Reachable
     }
+    pub(crate) fn reach(&self) -> super::AttackReach {
+        match self {
+            Self::Selected(_) | Self::Ambiguous => super::AttackReach::Reachable,
+            Self::NoDisclosedEndpoint => super::AttackReach::NoDisclosedEndpoint,
+            Self::Unreachable => super::AttackReach::Unavailable,
+        }
+    }
+
     pub(crate) fn current_away(
         &self,
         game: &Game,
@@ -308,7 +318,11 @@ impl<'a> ContactQuery<'a> {
                 };
             }
         }
-        MeleeContact::Unreachable
+        if !self.coexisting && !self.disclosed_targets.is_empty() {
+            MeleeContact::NoDisclosedEndpoint
+        } else {
+            MeleeContact::Unreachable
+        }
     }
 }
 

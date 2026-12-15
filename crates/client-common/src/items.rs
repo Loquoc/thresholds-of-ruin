@@ -470,8 +470,11 @@ pub fn label_with_charges(mut label: String, charges: Option<ChargeLabel>) -> St
 
 pub use tor_protocol::annotate_last_known_charges as with_last_known_charges;
 
-pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> &str {
-    item.presentation.as_ref().map_or(&item.name, object_name)
+pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> Cow<'_, str> {
+    if let Some(presentation) = &item.presentation {
+        return Cow::Borrowed(object_name(presentation));
+    }
+    disclosed_name(&item.name, item.knowledge, None)
 }
 
 /// Cell targeting retains the same disclosed device admission and never guesses

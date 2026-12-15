@@ -1542,6 +1542,32 @@ fn combat_event_view(
     targets: &crate::wire_adapter::TargetScope,
     frame_anchors: &std::collections::BTreeMap<p::Position, String>,
 ) -> Option<p::CombatEventView> {
+    combat_event_projection(event, targets, frame_anchors, CombatProjection::Picture)
+}
+
+#[derive(Clone, Copy)]
+enum CombatProjection {
+    Picture,
+    // Trusted semantic cache only; the session still applies attachment role.
+    Outcome,
+}
+
+pub(crate) fn strike_unavailable_reason(
+    reason: s::combat::StrikeUnavailableReason,
+) -> p::StrikeUnavailableReason {
+    match reason {
+        s::combat::StrikeUnavailableReason::MeleeOutOfReach => {
+            p::StrikeUnavailableReason::MeleeOutOfReach
+        }
+    }
+}
+
+fn combat_event_projection(
+    event: s::combat::DisclosedCombatEvent,
+    targets: &crate::wire_adapter::TargetScope,
+    frame_anchors: &std::collections::BTreeMap<p::Position, String>,
+    projection: CombatProjection,
+) -> Option<p::CombatEventView> {
     use s::combat::DisclosedCombatEvent as E;
     let id = |actor: s::ActorId| targets.actor(actor);
     Some(match event {
@@ -1702,9 +1728,17 @@ fn combat_event_view(
             strike,
             prose: prose.map(strike_prose),
         },
-        E::StrikeUnavailable { caster, strike } => p::CombatEventView::StrikeUnavailable {
+        E::StrikeUnavailable {
+            caster,
+            strike,
+            reason,
+        } => p::CombatEventView::StrikeUnavailable {
             caster: id(caster),
             strike,
+            reason: match projection {
+                CombatProjection::Picture => None,
+                CombatProjection::Outcome => reason.map(strike_unavailable_reason),
+            },
         },
         E::Condition { id, name } => p::CombatEventView::Condition {
             condition: p::ContentRef {
@@ -2155,6 +2189,37 @@ mod ordered_strike_privacy_tests {
     use super::*;
 
     #[test]
+    fn generic_picture_drops_private_strike_reason_before_transport() {
+        let caster = s::ActorId(1);
+        let scope = crate::wire_adapter::TargetScope::new(uuid::Uuid::nil(), caster);
+        let event = s::combat::DisclosedCombatEvent::StrikeUnavailable {
+            caster,
+            strike: 1,
+            reason: Some(s::combat::StrikeUnavailableReason::MeleeOutOfReach),
+        };
+        let anchors = Default::default();
+        let picture = combat_event_view(event.clone(), &scope, &anchors).unwrap();
+        let outcome =
+            combat_event_projection(event, &scope, &anchors, CombatProjection::Outcome).unwrap();
+        assert_eq!(
+            picture,
+            p::CombatEventView::StrikeUnavailable {
+                caster: scope.actor(caster),
+                strike: 1,
+                reason: None,
+            }
+        );
+        assert_eq!(
+            outcome,
+            p::CombatEventView::StrikeUnavailable {
+                caster: scope.actor(caster),
+                strike: 1,
+                reason: Some(p::StrikeUnavailableReason::MeleeOutOfReach),
+            }
+        );
+    }
+
+    #[test]
     fn ordered_strikes_disclosure_maps_actual_ordinal_without_hidden_source_facts() {
         let scope = crate::wire_adapter::TargetScope::new(uuid::Uuid::nil(), s::ActorId(1));
         for caster in [None, Some(s::ActorId(2))] {
@@ -2262,7 +2327,7 @@ pub fn wire_device_aim(aim: a::DeviceAim) -> p::DeviceAim {
     }
 }
 
-fn item_knowledge(value: s::ItemKnowledge) -> p::ItemKnowledge {
+pub(crate) fn item_knowledge(value: s::ItemKnowledge) -> p::ItemKnowledge {
     p::ItemKnowledge {
         buc: match value.buc {
             s::BucStatus::Unknown => p::BucStatus::Unknown,

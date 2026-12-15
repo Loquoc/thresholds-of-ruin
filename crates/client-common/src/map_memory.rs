@@ -40,7 +40,11 @@ pub(crate) struct MapMemory {
     pub coverage: Option<MapWindow>,
 }
 
-pub(crate) fn appearance(cell: &CellView, items: &[&GroundItemView]) -> RememberedMapCell {
+pub(crate) fn appearance(
+    view: &Observation,
+    cell: &CellView,
+    items: &[&GroundItemView],
+) -> RememberedMapCell {
     RememberedMapCell {
         object_presentation: cell.object_presentation.clone(),
         key: cell.key.clone(),
@@ -63,6 +67,12 @@ pub(crate) fn appearance(cell: &CellView, items: &[&GroundItemView]) -> Remember
         ground_items: items
             .iter()
             .map(|g| MapItemAppearance {
+                knowledge: if g.presentation.is_none() {
+                    g.item.knowledge
+                } else {
+                    Default::default()
+                },
+                last_known_charges: crate::items::ground_charges(view, g),
                 presentation: g.presentation.clone(),
                 class: g.item.class,
                 description: g.item.description.clone(),
@@ -229,7 +239,11 @@ impl MapMemory {
         }
         for cell in &view.visible_cells {
             let known = RememberedCell {
-                appearance: appearance(cell, items.get(&cell.position).map_or(&[], Vec::as_slice)),
+                appearance: appearance(
+                    view,
+                    cell,
+                    items.get(&cell.position).map_or(&[], Vec::as_slice),
+                ),
                 last_seen_tick: Some(view.tick),
                 last_seen_revision: Some(revision),
             };

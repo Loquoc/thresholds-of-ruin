@@ -9,7 +9,7 @@ use serde::{de, Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 
 /// Known blessing/curse classification. No blessed behavior is defined here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum BucStatus {
     #[default]
     #[serde(rename = "item.buc.unknown")]
@@ -31,7 +31,7 @@ impl<'de> Deserialize<'de> for BucStatus {
 }
 
 /// Enchantments the observer has learned, not the item's undisclosed modifiers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct KnownEnchantments {
     pub hit: Option<i32>,
     pub damage: Option<i32>,
@@ -40,7 +40,7 @@ pub struct KnownEnchantments {
 }
 
 /// Condition facts last learned by this observer; not authoritative condition.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct KnownItemCondition {
     pub corrosion: Option<u32>,
     pub armor_deterioration: Option<u32>,
@@ -49,7 +49,7 @@ pub struct KnownItemCondition {
 
 /// Observer knowledge only. Construct this from the existing disclosure boundary,
 /// never by copying unknown fields from the authoritative item record.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct ItemKnowledge {
     pub buc: BucStatus,
     pub enchantments: KnownEnchantments,

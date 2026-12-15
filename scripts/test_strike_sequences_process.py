@@ -93,7 +93,7 @@ def prefix(frame):
     return progress is not None and progress["completed"] == 1
 
 
-class StrikeSequenceProcesses(ProcessTestCase):
+class StrikeSequenceFixture(ProcessTestCase):
     def sequence_peer_wait(self, target):
         # The owner's lifecycle does not synchronize this independent socket.
         current = self.request(target, {"type": "snapshot"})
@@ -102,6 +102,48 @@ class StrikeSequenceProcesses(ProcessTestCase):
         self.assertTrue(current["readiness"]["admission"])
         self.assertIsNone(self.act(target, {"type": "wait"})["error"])
 
+    def settle_unavailable_follow_ups(self, player, initial, target, target_initial):
+        sentinel = next(actor["id"] for actor in initial["state"]["observation"]["visible_actors"]
+                        if actor["name"] == "Sequence sentinel")
+        admitted = self.act(player, {"type": "use_ability", "id": "triple_strike",
+            "invocation": {"aim": {"kind": "actor_target", "target": sentinel}, "weapon": {"kind": "default"}}})
+        self.assertIsNone(admitted["error"])
+        self.sequence_peer_wait(target)
+        first = self.frame(player, prefix)
+        self.assertEqual(combat(first)["sequence"]["completed"], 1)
+        before = self.request(target, {"type": "snapshot"})
+        self.assertEqual(u64(combat(before)["hp"]), u64(combat(target_initial)["hp"]) - 1)
+        self.assertTrue(before["state"]["observation"]["ready"])
+        retreat = self.act(target, {"type": "move", "direction": "east"})
+        self.assertIsNone(retreat["error"])
+        self.assertNotEqual(underfoot(retreat["state"])["key"], underfoot(before["state"])["key"])
+
+        def later(frame):
+            if not frame.get("state"):
+                return False
+            return event(frame, 1) is not None or any(
+                cue["type"] == "strike_unavailable" and cue["strike"] == 1
+                for cue in combat(frame)["events"]
+            )
+
+        follow_up = self.frame(player, later)
+        self.assertIsNone(event(follow_up, 1), "an unattempted follow-up is not a resolved miss")
+        self.assertEqual(u64(combat(self.request(target, {"type": "snapshot"}))["hp"]),
+                         u64(combat(before)["hp"]))
+        return follow_up
+
+    def one_history_row(self, client, *, before=None, branch=None):
+        request = {"type": "history", "before": before, "limit": 1}
+        if branch is not None:
+            request.update(type="history_branch", branch=branch)
+        client.write(json.dumps({"type": "request", "request": request}))
+        result = self.frame(client, lambda frame: (frame.get("message") or {}).get("type")
+                            in {"history", "error"})["message"]
+        self.frame(client, lambda frame: frame["type"] == "ready")
+        return result
+
+
+class StrikeSequenceProcesses(StrikeSequenceFixture):
     def resume_with_peer_wait(self, player, target, identity):
         def active(frame):
             self.assertIsNone(frame["error"])
@@ -316,41 +358,21 @@ class StrikeSequenceProcesses(ProcessTestCase):
         self.server(scenario=package)
         player, initial = self.client()
         target, target_initial = self.client(actor=2)
-        script, _ = self.text_client(SPECTATOR_TOKEN, observe=True)
+        owner, player_welcome = self.text_client(observe=True)
+        script, spectator_welcome = self.text_client(SPECTATOR_TOKEN, observe=True)
         adventure, _ = self.adventure(SPECTATOR_TOKEN)
+        self.assertIn("Attached to actor 1.", player_welcome)
+        self.assertNotIn("Spectator access is read-only.", player_welcome)
+        self.assertIn("Attached to actor 1.", spectator_welcome)
+        self.assertIn("Spectator access is read-only.", spectator_welcome)
         self.settle_unavailable_follow_ups(player, initial, target, target_initial)
-        script.until(lambda line: "couldn't complete strike 2." in line)
+        for client, suffix in ((owner, ": the target was out of reach."), (script, ".")):
+            text = client.until(lambda line: f"couldn't complete strike 3{suffix}" in line)
+            for strike in (2, 3):
+                self.assertEqual(text.count(f"couldn't complete strike {strike}{suffix}"), 1, text)
+            if client is script:
+                self.assertNotIn("the target was out of reach", text)
         adventure.until(lambda line: "couldn't complete strike 2." in line)
-
-    def settle_unavailable_follow_ups(self, player, initial, target, target_initial):
-        sentinel = next(actor["id"] for actor in initial["state"]["observation"]["visible_actors"]
-                        if actor["name"] == "Sequence sentinel")
-        admitted = self.act(player, {"type": "use_ability", "id": "triple_strike",
-            "invocation": {"aim": {"kind": "actor_target", "target": sentinel}, "weapon": {"kind": "default"}}})
-        self.assertIsNone(admitted["error"])
-        self.sequence_peer_wait(target)
-        first = self.frame(player, prefix)
-        self.assertEqual(combat(first)["sequence"]["completed"], 1)
-        before = self.request(target, {"type": "snapshot"})
-        self.assertEqual(u64(combat(before)["hp"]), u64(combat(target_initial)["hp"]) - 1)
-        self.assertTrue(before["state"]["observation"]["ready"])
-        retreat = self.act(target, {"type": "move", "direction": "east"})
-        self.assertIsNone(retreat["error"])
-        self.assertNotEqual(underfoot(retreat["state"])["key"], underfoot(before["state"])["key"])
-
-        def later(frame):
-            if not frame.get("state"):
-                return False
-            return event(frame, 1) is not None or any(
-                cue["type"] == "strike_unavailable" and cue["strike"] == 1
-                for cue in combat(frame)["events"]
-            )
-
-        follow_up = self.frame(player, later)
-        self.assertIsNone(event(follow_up, 1), "an unattempted follow-up is not a resolved miss")
-        self.assertEqual(u64(combat(self.request(target, {"type": "snapshot"}))["hp"]),
-                         u64(combat(before)["hp"]))
-        return follow_up
 
     def test_unattempted_strike_in_history_after_journal_replay(self):
         self.check_history(checkpoint_interval=0)
@@ -363,16 +385,6 @@ class StrikeSequenceProcesses(ProcessTestCase):
 
     def test_ai_turn_settles_unattempted_strikes_before_checkpoint_reload(self):
         self.check_history(checkpoint_interval=1, autonomous_settler=True)
-
-    def one_history_row(self, client, *, before=None, branch=None):
-        request = {"type": "history", "before": before, "limit": 1}
-        if branch is not None:
-            request.update(type="history_branch", branch=branch)
-        client.write(json.dumps({"type": "request", "request": request}))
-        result = self.frame(client, lambda frame: (frame.get("message") or {}).get("type")
-                            in {"history", "error"})["message"]
-        self.frame(client, lambda frame: frame["type"] == "ready")
-        return result
 
     def check_history(self, *, checkpoint_interval, autonomous_settler=False):
         package = sequence_package(self, autonomous=False, autonomous_settler=autonomous_settler)
@@ -409,8 +421,10 @@ class StrikeSequenceProcesses(ProcessTestCase):
         original = next(row["entry"]["content"]["intention"] for row in records
                         if row["entry"]["actor"] == 1 and row["entry"]["content"]["type"] == "intention_started")
         self.assertEqual(detail, [{"kind": "strike_unavailable", "actor": 1,
-                                   "intention": original, "strike": ordinal} for ordinal in (1, 2)])
-        phrases = [f"You couldn't complete strike {number}." for number in (2, 3)]
+                                   "intention": original, "strike": ordinal,
+                                   "reason": "melee_out_of_reach"} for ordinal in (1, 2)])
+        phrases = [f"You couldn't complete strike {number}: the target was out of reach."
+                   for number in (2, 3)]
         phrase = phrases[0]
         page = self.one_history_row(player)["page"]
         private, = page["entries"]
@@ -453,8 +467,65 @@ class StrikeSequenceProcesses(ProcessTestCase):
                          [[1, 1], [1, 1]], (live, reopened))
 
 
-class NativeStrikeSequenceProcesses(ProcessTestCase):
+class NativeStrikeSequenceProcesses(StrikeSequenceFixture):
     graphical = True
+
+    def test_native_striker_explanation_matches_committed_history_not_spectator(self):
+        self.server(scenario=sequence_package(self, autonomous=False))
+        player, initial = self.client()
+        target, target_initial = self.client(actor=2)
+        owner, owner_initial = self.window(observe=True)
+        spectator, spectator_initial = self.window(token=SPECTATOR_TOKEN, observe=True)
+        striker = initial["state"]["observation"]["self_target"]
+        self.assertIsNotNone(striker)
+        for first, role in ((owner_initial, "player"), (spectator_initial, "spectator")):
+            self.assertEqual(first["role"], role)
+            self.assertEqual(first["state"]["observation"]["self_target"], striker)
+            self.assertFalse(first["has_control"])
+            self.assertFalse(first["can_admit_intention"])
+
+        self.settle_unavailable_follow_ups(player, initial, target, target_initial)
+
+        def prose(frame):
+            messages = frame["messages"]
+            return " ".join([*messages["log"], messages["turn"]])
+
+        opened = []
+        for window in (owner, spectator):
+            frame = self.ascii_frame(window, lambda f: not f["busy"]
+                                     and "couldn't complete strike 3" in prose(f))
+            self.assertTrue(frame["window_open"])
+            self.assertGreater(frame["presented_unix_ns"], 0)
+            self.assertFalse(frame["has_control"])
+            opened.append(frame)
+
+        owner_frame, spectator_frame = opened
+        owner_prose, spectator_prose = map(prose, opened)
+        expected = [f"You couldn't complete strike {strike}: the target was out of reach."
+                    for strike in (2, 3)]
+        for strike, line in zip((2, 3), expected, strict=True):
+            neutral = f"couldn't complete strike {strike}."
+            self.assertEqual(owner_prose.count(line), 1, owner_prose)
+            self.assertNotIn(f"{line} (x", owner_prose)
+            self.assertNotIn(neutral, owner_prose)
+            self.assertEqual(spectator_prose.count(neutral), 1, spectator_prose)
+            self.assertNotIn(f"{neutral} (x", spectator_prose)
+        self.assertNotIn("the target was out of reach", spectator_prose)
+        history, = self.one_history_row(player)["page"]["entries"]
+        self.assertEqual(history["narration"], expected)
+
+        # The frame's message buffer may have wrapped this line onto a later
+        # page. Read presented rows, paging locally without controlling the PC.
+        drawn = []
+        for _ in range(8):
+            drawn.extend(row.removesuffix(" --More--") for row in owner_frame["messages"]["shown"])
+            if not owner_frame["messages"]["more"]:
+                break
+            owner_frame = self.key(owner, "enter", wait_for_simulation=False)
+            self.assertFalse(owner_frame["has_control"])
+        self.assertIn(expected[0], " ".join(" ".join(drawn).split()))
+        self.assertIn("couldn't complete strike 3.",
+                      " ".join(" ".join(spectator_frame["messages"]["shown"]).split()))
 
     def test_native_escape_between_enemy_strikes_presents_unavailable_and_preserves_health(self):
         package = sequence_package(self, autonomous=True)

@@ -172,7 +172,7 @@ impl ClientState {
                     .iter()
                     .filter(|i| i.position == position)
                     .collect();
-                crate::map_memory::appearance(cell, &items)
+                crate::map_memory::appearance(view, cell, &items)
             })
             .or_else(|| {
                 let viewport = MapWindow::normal().checked_translate(view.position)?;

@@ -254,6 +254,8 @@ fn cosmetic_memory_is_exact_and_strict_not_reselected_on_restore() {
     };
     let mut appearance = blank_map();
     appearance.ground_items.push(MapItemAppearance {
+        knowledge: Default::default(),
+        last_known_charges: None,
         presentation: Some(sample),
         class: crate::ItemClass::Weapon,
         description: String::new(),

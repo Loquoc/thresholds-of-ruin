@@ -1,4 +1,5 @@
 use super::*;
+use crate::combat::{contact::MeleeContact, AttackReach, StrikeUnavailableReason};
 use crate::{Game, GameError};
 
 /// Live execution witnesses, separate from the immutable paid plan operands.
@@ -332,11 +333,28 @@ impl Game {
                     self.melee_contact_in_scene(ability.actor, ability.target, &scene)
                 })
         });
-        let reachable = contact.as_ref().map_or_else(
-            || self.target_in_reach_snapshot(ability.actor, ability.target, &ability.reach, None),
-            crate::combat::contact::MeleeContact::reachable,
+        let reach = contact.as_ref().map_or_else(
+            || {
+                if matches!(ability.reach, crate::rules::Reach::Melee) {
+                    if self.reach_participants_available(ability.actor, ability.target) {
+                        self.attack_reach(ability.actor, ability.target)
+                    } else {
+                        AttackReach::Unavailable
+                    }
+                } else if self.target_in_reach_snapshot(
+                    ability.actor,
+                    ability.target,
+                    &ability.reach,
+                    None,
+                ) {
+                    AttackReach::Reachable
+                } else {
+                    AttackReach::Unavailable
+                }
+            },
+            MeleeContact::reach,
         );
-        if !reachable {
+        if reach != AttackReach::Reachable {
             let outcome = Outcome {
                 resistance: None,
                 actor: ability.actor,
@@ -363,8 +381,16 @@ impl Game {
             }
             let awareness =
                 self.capture_unavailable_attack_awareness(outcome.actor, outcome.target)?;
+            let reason = (reach == AttackReach::NoDisclosedEndpoint
+                && matches!(ability.reach, crate::rules::Reach::Melee)
+                && matches!(
+                    ability.invocation.aim,
+                    AbilityAim::ActorTarget { target } if target == ability.target
+                )
+                && origin.identified_target())
+            .then_some(StrikeUnavailableReason::MeleeOutOfReach);
             let receipt =
-                self.publish_unavailable_primary(outcome.clone(), index as u16, origin)?;
+                self.publish_unavailable_primary(outcome.clone(), index as u16, origin, reason)?;
             self.seal_participant_events()?;
             self.provoke_from_strike(&outcome, receipt, awareness)?;
             return Ok(outcome);

@@ -1,0 +1,26 @@
+{
+ "client_count": 81,
+ "client_parts": [
+  "wire-v96/client-000-f9ce3916c0e7492843e3ff51f3ebddb299e853c0d7012c139021252e0235ac33.json"
+ ],
+ "fixture_format": "wire-parts-v1",
+ "protocol": 96,
+ "server_count": 103,
+ "server_parts": [
+  "wire-v96/server-000-5273fd6d8542913e79bfb4c806b66ed2f38ac889f687a708db453853e316c94c.json",
+  "wire-v96/server-001-3a29886c07f2af9c87acd278c10a332f64bd90a826a828964ba44e4a46eb6e5c.json",
+  "wire-v96/server-002-186fc97ad656fbc42be5d1eb23a0a3d15f1eb9b7f312ff8471aa5082e8bef943.json",
+  "wire-v96/server-003-084c8aca612249268fe0debf6e875746b5b1b5cea4a44b1ef2f6de1e1d8f579a.json",
+  "wire-v96/server-004-567439278af311828686762c983b5d592965e31d5a001da0f62263d6ed960a06.json",
+  "wire-v96/server-005-209d7c39a5b1bbeeae8ccc57e1491d41ebd9fa331ba187aa491668f208d29445.json",
+  "wire-v96/server-006-f629b57f1c07646d2d113832baa47daff5e0071575277c467c7b0bcd0521b665.json",
+  "wire-v96/server-007-e7709e6daaa9815cd9eb370ead41a31ec83a8bee86f6bff070fd0758784c9752.json",
+  "wire-v96/server-008-e340bb0881e28d5c511b11169b2bf16496f64446a399e2e8dec18ea09c817d78.json",
+  "wire-v96/server-009-4c55930a2430ca8269093996f7a41dd3f8b6b67b914e926eb2d3495ce630d5ff.json",
+  "wire-v96/server-010-408ee1d1d1e539c91409f07afe67e0332c3260aa55f908d8cc140e5692d74e01.json",
+  "wire-v96/server-011-0da2dc35578c2e0785ef30eed130b775bfacec80ce701bc44d91fc2f125b80fb.json",
+  "wire-v96/server-012-0376d9437a88b4107632ac287a2feea4b4ca89f2608f4f329ad0c1feeb9cb367.json",
+  "wire-v96/server-013-ebecbdec873ac2dabd545b68abb7766965c16f369660594b741e9c7bb0320e01.json",
+  "wire-v96/server-014-d251a8dda95f474057873914dbae53df641da94676387bfa749ee86e26b1994b.json"
+ ]
+}

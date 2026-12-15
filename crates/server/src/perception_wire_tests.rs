@@ -1519,6 +1519,7 @@ fn hallucination_map_acquisition_freezes_payload_without_granting_stair_facts() 
         },
         "salt",
         p::ActorId(1),
+        true,
     );
     assert!(wire.object_presentation.is_none());
     let known_wire = crate::map_memory::wire_cell(
@@ -1529,6 +1530,7 @@ fn hallucination_map_acquisition_freezes_payload_without_granting_stair_facts() 
         },
         "salt",
         p::ActorId(1),
+        true,
     );
     assert_eq!(
         known_wire.object_presentation.as_ref().unwrap().name,
@@ -1668,4 +1670,75 @@ fn identified_remains_use_their_frozen_gender_and_unidentified_remains_omit_it()
     corpse.identity = "item.corpse.unknown".parse().unwrap();
     let encoded = projected(view, scene, &scope);
     assert!(encoded["ground_items"][0]["item"].get("corpse").is_none());
+}
+
+#[test]
+fn remembered_floor_freezes_private_qualifiers_per_item_without_targets() {
+    let (mut view, _, _) = fixture();
+    let at = view.location;
+    let mut known = s::GroundItemView {
+        identity: "item.wand.test".parse().unwrap(),
+        knowledge: s::ItemKnowledge {
+            buc: s::BucStatus::Cursed,
+            ..Default::default()
+        },
+        presentation: None,
+        corpse: None,
+        class: s::ItemClass::Wand,
+        description: String::new(),
+        id: s::ItemId(400),
+        name: "wand of light".into(),
+        quantity: 1,
+        appearance: "ash wand".into(),
+        identified: true,
+        known_supply: None,
+        known_currency: None,
+        supply_reachable: false,
+        location: at,
+        asset: None,
+    };
+    view.ground_items.clear();
+    view.ground_items.push(known.clone());
+    known.id = s::ItemId(401);
+    known.knowledge = Default::default();
+    view.ground_items.push(known);
+    view.remembered_charge_facts.push((s::ItemId(400), 0));
+    let terrain = |_: tor_world::RegionId| [None, None, None];
+    let captured = crate::map_memory::inputs(&view, &terrain)
+        .into_iter()
+        .find(|cell| cell.location == at)
+        .unwrap();
+    view.remembered_charge_facts.clear();
+    view.ground_items.clear();
+    let restored: s::MapAppearance =
+        serde_json::from_value(serde_json::to_value(captured.appearance).unwrap()).unwrap();
+    let project = |include_private| {
+        crate::map_memory::wire_cell(
+            s::ProjectedMapCell {
+                location: at,
+                position: tor_world::Position { x: 0, y: 0, z: 0 },
+                appearance: tor_world::Shared::new(restored.clone()),
+            },
+            "salt",
+            p::ActorId(1),
+            include_private,
+        )
+    };
+    let owner = project(true);
+    let spectator = project(false);
+    assert_eq!(owner.ground_items[0].last_known_charges, Some(0));
+    assert_eq!(owner.ground_items[0].knowledge.buc, p::BucStatus::Cursed);
+    assert_eq!(owner.ground_items[1].last_known_charges, None);
+    assert_eq!(
+        spectator.ground_items,
+        vec![owner.ground_items[1].clone(); 2]
+    );
+    for wire in [owner, spectator] {
+        let encoded = serde_json::to_value(&wire).unwrap();
+        assert!(encoded["ground_items"][0].get("id").is_none());
+        assert_eq!(
+            serde_json::from_value::<p::RememberedMapCell>(encoded).unwrap(),
+            wire
+        );
+    }
 }
