@@ -77,8 +77,20 @@ launch. Thrust's largest root step at 60 Hz fell from 0.255 to 0.130 units.
 | Cast, Ember | 21.7 | 10.9 | 5.6 | Right hand |
 
 Against `8ae5b70a`, 528 of 4,833 sequence summaries changed. All changes
-were in the six edited moves and no peak joint angle increased. Check
-the supporting legs in Heavy, Bash and Shove next, particularly at recovery.
+were in the six edited moves and no peak joint angle increased.
+
+### Lead foot recovery
+
+A second pass moved the return step earlier in Heavy, Thrust, Bash and
+Shove. The lead boot now lands before leg support fades at 92% of each
+clip. The rear ankle stays planted during the step. The 50 Hz Windows
+Thrust capture shows the boot moving 22 pixels back by 76% of the clip,
+where it previously stayed at full reach.
+
+Compared with `3e6ed8cc`, the Human peak at 60 Hz fell from 20.5° to
+14.1° for Heavy and from 19.3° to 17.1° for Bash. No sequence peak rose
+in the 4,833-case sweep. Shove still peaks at 24.6° in the rear shin
+during the forward drive, before the changed recovery.
 
 ### Remaining checks
 

@@ -2696,7 +2696,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
-    def test_heavy_swing_passes_above_the_head(self):
+    def test_heavy_swing_and_thrust_recovery(self):
         from render_pixels import decode_png
 
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
@@ -2707,9 +2707,11 @@ class Native3DProcesses(ProcessTestCase):
                         "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
             "cameras": [{"id": "side", "position": [2.5, 0.55, 1.5],
                          "target": [0, 0.45, 0.17], "fov_degrees": 43}],
-            "events": [{"tick": 5, "actor": "wearer", "operation": {"type": "action", "name": "heavy"}}],
+            "events": [{"tick": tick, "actor": "wearer", "operation": {"type": "action", "name": name}}
+                       for tick, name in [(5, "heavy"), (66, "thrust")]],
             "captures": [{"tick": tick, "name": name, "camera": "side"}
-                         for tick, name in [(5, "rest"), (21, "raised"), (30, "contact")]],
+                         for tick, name in [(5, "rest"), (21, "raised"), (30, "contact"),
+                                            (80, "extended"), (85, "returning"), (89, "landed")]],
         }
         source = self.directory / "swing.json"
         source.write_text(json.dumps(script), encoding="utf-8")
@@ -2727,6 +2729,17 @@ class Native3DProcesses(ProcessTestCase):
         rest = silhouette_top("rest")
         self.assertLess(silhouette_top("raised"), rest - 10)
         self.assertGreater(silhouette_top("contact"), rest + 30)
+
+        def toe(name):
+            # The leading brown boot moves right toward rest in this view.
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            return min(x for row in rows[382:417] for x in range(100, 245)
+                       if row[x * stride] > row[x * stride + 2] + 18)
+
+        start, middle, end = map(toe, ("extended", "returning", "landed"))
+        self.assertGreater(middle - start, 8)
+        self.assertGreater(end - middle, 8)
+        self.assertLess(abs(end - toe("rest")), 4)
 
     @model_generation.local
     def test_leprechaun_keeps_his_fingers_outside_the_cuff_during_the_toss(self):

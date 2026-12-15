@@ -1934,12 +1934,16 @@ const HERO_STRIKE_REAR_PICKUP: f32 = 0.92;
 
 /// A lead step has an explicit landing and a separate recovery pickup. Its
 /// planted middle never follows the moving pelvis, and it returns exactly home.
-fn action_step(t: f32, impact: f32, staged_recovery: bool) -> (f32, f32) {
+fn action_step(t: f32, m: Move, staged_recovery: bool) -> (f32, f32) {
+    let impact = m.impact();
     let land = (impact - 0.08).max(0.14);
-    let (recover, end) = if staged_recovery {
-        HERO_STRIKE_LEAD_RETURN
-    } else {
-        ((impact + 0.38).clamp(0.78, 0.86), 0.985)
+    // Let the lead foot follow the recovering hips. Land while support
+    // is still at full weight so the final knee bend can unwind separately.
+    let (recover, end) = match m {
+        Move::Strike if staged_recovery => HERO_STRIKE_LEAD_RETURN,
+        Move::Heavy => (0.70, ACTION_SUPPORT_OUT),
+        Move::Thrust | Move::Bash | Move::Shove => (0.60, ACTION_SUPPORT_OUT),
+        _ => ((impact + 0.38).clamp(0.78, 0.86), 0.985),
     };
     contact_step(t, 0.035, land, recover, end)
 }
@@ -2149,7 +2153,7 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
     // Stage only the Hero's normal strike. Finish the lead return after
     // impact, before allowing the rear foot to leave its support.
     let staged_recovery = m == Move::Strike && rig.style == Style::Hero;
-    let (advance, pickup) = action_step(t, m.impact(), staged_recovery);
+    let (advance, pickup) = action_step(t, m, staged_recovery);
     let (leg, shin, foot) = BIPED_LEGS[lead];
     let length = rig.rest[shin as usize].length() + rig.rest[foot as usize].length();
     let family = if rig.style == Style::Zombie { 0.8 } else { 1.0 };
@@ -4588,15 +4592,52 @@ mod support_tests {
     }
 
     #[test]
+    fn lead_foot_lands_before_the_knees_release_support() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
+        let anim = Anim::new(7, Vec3::ZERO);
+        let legs = walk_legs(&rig, &anim);
+        let rest = biped_rest_contacts(&rig);
+        for m in [Move::Heavy, Move::Thrust, Move::Bash, Move::Shove] {
+            let sample = |t| {
+                let mut p = Pose::new();
+                biped_pose(
+                    &mut p,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    Some((m, t)),
+                    WalkingCarriage::Native,
+                );
+                grounded_action(&mut p, &rig, &anim, m, t);
+                [0, 1].map(|i| posed_ankle(&p, &rig, legs[i].unwrap()))
+            };
+            let contact = sample(m.impact());
+            assert!(contact[0].z > rest[0].z + 0.15);
+            let start = if m == Move::Heavy { 0.70 } else { 0.60 };
+            assert!(sample(start)[0].distance(contact[0]) < 0.001);
+            let middle = sample((start + ACTION_SUPPORT_OUT) * 0.5);
+            assert!((middle[0].z - (contact[0].z + rest[0].z) * 0.5).abs() < 0.001);
+            assert!(middle[0].y > rest[0].y + 0.04);
+            for step in 0..=32 {
+                let t = start + (ACTION_SUPPORT_OUT - start) * step as f32 / 32.0;
+                let feet = sample(t);
+                assert!(feet[1].distance(rest[1]) < 0.001, "{m:?} rear at {t}");
+                assert!(feet[0].y >= rest[0].y - 0.001, "{m:?} lead at {t}");
+            }
+            assert!(sample(ACTION_SUPPORT_OUT)[0].distance(rest[0]) < 0.001);
+        }
+    }
+
+    #[test]
     fn hero_strike_stages_recovery_without_changing_impact() {
-        let impact = Move::Strike.impact();
         assert_eq!(Move::Strike.duration(), 0.62);
         for step in 0..=1000 {
             let t = step as f32 / 1000.0;
-            let (advance, lead_lift) = action_step(t, impact, true);
+            let (advance, lead_lift) = action_step(t, Move::Strike, true);
             let rear_lift = hero_strike_rear_phase(t).map_or(0.0, hero_strike_rear_lift);
             if t <= 0.715 {
-                assert_eq!((advance, lead_lift), action_step(t, impact, false));
+                assert_eq!((advance, lead_lift), action_step(t, Move::Strike, false));
             }
             if rear_lift > 0.0 {
                 assert_eq!((advance, lead_lift), (0.0, 0.0));
