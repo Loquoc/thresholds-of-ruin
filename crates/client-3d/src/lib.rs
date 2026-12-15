@@ -231,11 +231,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 diagnostics.wardrobe_cycle = Some(value()?.parse()?);
             }
             "--family" => {
-                diagnostics.families = value()?
-                    .split(',')
-                    .map(|name| name.trim().to_string())
-                    .filter(|name| !name.is_empty())
-                    .collect();
+                diagnostics.families = bestiary::parse_families(&value()?)?;
             }
             "--jump" => {
                 bestiary = true;
@@ -299,7 +295,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                      tor-client-3d [--scenario DIR] [--save FILE | --save-root DIR] [--seed N] [--server-bin EXE]\n\
                      tor-client-3d --connect 127.0.0.1:PORT [--actor 1] [--observe]  (token from TOR_SERVER_TOKEN)\n\
                      Offline: --bestiary or --gallery [--azimuth DEGREES]\n\
-                     Model review: --lineups [--women] [--jump] [--lively] [--antic N] [--turn DEGREES] [--bust-study contours|volumes] or --fallen-lineups [--capture DIR]\n\
+                     Model review: --lineups [--family NAME[,NAME...]] [--women] [--jump] [--lively] [--antic N] [--turn DEGREES] [--bust-study contours|volumes] or --fallen-lineups [--capture DIR]\n\
                      Wardrobe: --outfit NAME [--wear helm] [--wear boots] [--wear cloak] [--wear breastplate] [--wardrobe-cycle SECS]\n\
                      Motion review: --travel-study [--capture DIR --capture-every SECS]\n\
                      Without --connect it starts a private server with a fresh save.\n{HELP}"
@@ -705,7 +701,7 @@ pub(crate) struct Diagnostics {
     /// Line up women alike but for one aspect of their chest.
     bust_study: Option<BustStudy>,
     /// Limit line-ups to these creatures, by their bestiary names.
-    families: Vec<String>,
+    families: Vec<&'static str>,
     /// What the bestiary's humanoids wear at first.
     outfit: creatures::Wardrobe,
     /// Independent visual equipment for offline composition review.

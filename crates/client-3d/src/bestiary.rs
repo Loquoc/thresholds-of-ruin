@@ -428,14 +428,29 @@ fn everyone() -> Vec<&'static str> {
         .collect()
 }
 
+/// Resolve labels before opening the window so a typo cannot silently
+/// omit a requested family from a capture set.
+pub(super) fn parse_families(value: &str) -> Result<Vec<&'static str>, String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .map(|name| {
+            if name.is_empty() {
+                return Err("empty name in --family".to_owned());
+            }
+            ROWS.iter()
+                .flat_map(|row| row.iter().copied())
+                .find(|label| label.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("unknown --family name {name}"))
+        })
+        .collect()
+}
+
 /// The line-up roster: everyone, or only the families asked for by name.
 fn roster(diagnostics: &Diagnostics) -> Vec<&'static str> {
     everyone()
         .into_iter()
-        .filter(|name| {
-            diagnostics.families.is_empty()
-                || diagnostics.families.iter().any(|family| family == name)
-        })
+        .filter(|name| diagnostics.families.is_empty() || diagnostics.families.contains(name))
         .collect()
 }
 

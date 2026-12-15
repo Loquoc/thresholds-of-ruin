@@ -154,8 +154,10 @@ and stops it on exit. Other options:
 - `--lineups` (with `--capture DIR`) shows five individuals of each creature
   side by side, women and men alternating among people, with close-ups of
   the first two individuals. `--family NAME[,NAME...]` limits the line-ups to
-  the named creatures, as the bestiary labels them (for example
-  `--lineups --family "dragon,venus flytrap"`).
+  the named creatures in bestiary order. Names are case-insensitive, so
+  `--lineups --family "Dragon,Venus Flytrap"` uses the labels `dragon` and
+  `venus flytrap` in capture filenames. An empty or unknown name stops the
+  command before the window opens.
   `--women` lines up only women among people, standing closer and framed as
   a figure study; `--jump` has each individual jump on the spot in turn;
   `--lively` keeps their idle stances and fidgets; `--antic N` has them all

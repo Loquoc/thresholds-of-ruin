@@ -1238,6 +1238,31 @@ class Native3DProcesses(ProcessTestCase):
         self.assertFalse(errors, "\n".join(errors)[-2500:])
 
     @model_generation.local
+    def test_lineup_family_case_preserves_the_requested_captures(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        captures = self.directory / "family-case"
+        captures.mkdir()
+        window = self.launch("tor-client-3d", [
+            "--women", "--family", "Nymph", "--jump", "--capture", captures,
+            "--capture-warmup", "1", "--review-step-hz", "50",
+        ], executable=executable, capture_stderr=True, extra_env={"TOR_LINEUP_TIMING": "1"})
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        self.assertEqual({p.name for p in captures.glob("*.png")},
+                         {f"00-{view}-nymph.png" for view in ("line", "close-a", "close-b")})
+        frames = self.lineup_timings(window.stdout_path.read_text(encoding="utf-8"))
+        self.assertTrue(any(len(f["phases"]) == 5 and any(p is not None for p in f["phases"])
+                            and f["motion_ms"]["hair"] > 0 for f in frames))
+
+    @non_graphical
+    def test_unknown_lineup_family_is_rejected(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        result = subprocess.run([executable, "--lineups", "--family", "missing-family"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, encoding="utf-8")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--family", result.stdout)
+        self.assertIn("missing-family", result.stdout)
+
+    @model_generation.local
     def test_rogue_family_lineups_render_their_own_bodies_and_finish(self):
         """Shared humanoid contours, fitted adult eyes and Rogue recipes reach
         real GPU frames, including a glowing vampire, feathered and membrane-winged

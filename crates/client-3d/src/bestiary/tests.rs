@@ -322,11 +322,18 @@ fn every_bestiary_creature_has_a_model_and_families_filter_the_line_ups() {
         assert_eq!(row_start(row) + i, index);
     }
     let diagnostics = Diagnostics {
-        families: vec!["venus flytrap".into(), "dragon".into()],
+        families: parse_families(" Venus Flytrap, DRAGON, dragon ").unwrap(),
         ..default()
     };
     assert_eq!(roster(&diagnostics), vec!["dragon", "venus flytrap"]);
     assert_eq!(roster(&Diagnostics::default()), names);
+    assert_eq!(
+        parse_families("warrior, Nymph").unwrap(),
+        ["Warrior", "nymph"]
+    );
+    for invalid in ["", " ", "nymph,", "Mage, ,dragon", "Warrior,unknown"] {
+        assert!(parse_families(invalid).is_err(), "{invalid:?}");
+    }
 }
 
 #[test]
