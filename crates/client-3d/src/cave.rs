@@ -2014,12 +2014,21 @@ impl CaveWorld {
     pub(super) fn build_chunks(
         &mut self,
         chunks: &[IVec3],
-        mut publish: impl FnMut(IVec3, ChunkMeshes),
+        publish: impl FnMut(IVec3, ChunkMeshes),
     ) {
         if chunks.is_empty() {
             return;
         }
         let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        self.build_on(pool, chunks, publish);
+    }
+
+    fn build_on(
+        &mut self,
+        pool: &bevy::tasks::TaskPool,
+        chunks: &[IVec3],
+        mut publish: impl FnMut(IVec3, ChunkMeshes),
+    ) {
         let width = pool.thread_num().clamp(1, 8);
         for batch in chunks.chunks(width) {
             if let &[chunk] = batch {
@@ -2027,13 +2036,18 @@ impl CaveWorld {
                 continue;
             }
             let world = &*self;
-            let results = pool.scope(|scope| {
-                for &chunk in batch {
-                    scope.spawn(async move {
-                        let mut scratch = ChunkScratch::default();
-                        let meshes = world.build_geometry(chunk, &mut scratch);
-                        (chunk, meshes, scratch)
-                    });
+            // The scene cannot advance until this batch is published. Give
+            // its thread one chunk and avoid borrowing unrelated global jobs
+            // that could keep it busy long after every mesh has finished.
+            let results = pool.scope_with_executor(false, None, |scope| {
+                let build = |chunk| async move {
+                    let mut scratch = ChunkScratch::default();
+                    let meshes = world.build_geometry(chunk, &mut scratch);
+                    (chunk, meshes, scratch)
+                };
+                scope.spawn_on_scope(build(batch[0]));
+                for &chunk in &batch[1..] {
+                    scope.spawn(build(chunk));
                 }
             });
             for (chunk, meshes, scratch) in results {

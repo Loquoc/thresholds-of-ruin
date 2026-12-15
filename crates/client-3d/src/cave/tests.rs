@@ -358,6 +358,31 @@ fn concept_silhouettes_fit_wall_feet_and_travel_lanes() {
 }
 
 #[test]
+fn cave_build_does_not_run_unrelated_pool_jobs_on_the_calling_thread() {
+    use std::{sync::Barrier, thread, time::Duration};
+    let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(2).build();
+    // Arrange for unrelated work to be at the head of the global queue
+    // when the scene starts a batch. No elapsed-time threshold is asserted.
+    let started = std::sync::Arc::new(Barrier::new(3));
+    for _ in 0..2 {
+        let started = started.clone();
+        pool.spawn(async move {
+            started.wait();
+            thread::sleep(Duration::from_millis(75));
+        })
+        .detach();
+    }
+    started.wait();
+    let unrelated = pool.spawn(async { thread::current().id() });
+    let mut published = Vec::new();
+    CaveWorld::default().build_on(&pool, &[IVec3::X, IVec3::ZERO], |chunk, _| {
+        published.push(chunk)
+    });
+    assert_eq!(published, [IVec3::X, IVec3::ZERO]);
+    assert_ne!(bevy::tasks::block_on(unrelated), thread::current().id());
+}
+
+#[test]
 fn batched_chunks_match_serial_geometry_on_cold_and_warm_seams() {
     let mut cave = CaveWorld::default();
     let solid = Solid {
