@@ -2,16 +2,44 @@
 use bevy::{prelude::*, window::PrimaryWindow};
 
 /// The screen size and scale factor before the surface was shrunk.
+#[cfg(any(target_os = "android", test))]
 #[derive(Resource, Default)]
 pub(super) struct Native(pub(super) Option<(UVec2, f32)>);
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<Native>().add_systems(
+    #[cfg(any(target_os = "android", test))]
+    app.init_resource::<Native>();
+    app.add_systems(
         PreUpdate,
-        touch
-            .after(bevy::input::InputSystems)
-            .before(bevy::ui::UiSystems::Focus),
+        (
+            #[cfg(any(target_os = "android", test))]
+            normalize_touches.before(bevy::input::InputSystems),
+            touch
+                .after(bevy::input::InputSystems)
+                .before(bevy::ui::UiSystems::Focus),
+        ),
     );
+}
+
+/// Winit divides native pixels by the drawing surface's current DPI.
+/// Convert once when each event arrives, before Bevy retains the position.
+/// A held finger may have no new event when the governor changes scale.
+#[cfg(any(target_os = "android", test))]
+fn normalize_touches(
+    native: Res<Native>,
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    mut events: MessageMutator<bevy::input::touch::TouchInput>,
+) {
+    let (Some((size, _)), Ok((id, window))) = (native.0, windows.single()) else {
+        events.clear();
+        return;
+    };
+    let scale = window.physical_size().as_vec2() / size.as_vec2();
+    for event in events.read() {
+        if event.window == id {
+            event.position *= scale;
+        }
+    }
 }
 
 /// Multi-touch gesture & pointer bridge for tablet targets:
@@ -27,7 +55,6 @@ struct MultiTouch {
 
 fn touch(
     touches: Res<Touches>,
-    native: Res<Native>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut rig: Option<ResMut<crate::CameraRig>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
@@ -79,23 +106,17 @@ fn touch(
     state.pinch_distance = None;
     state.orbit_center_x = None;
 
-    // Winit already divided the native tap by the current window scale factor.
-    // Match the actual surface size, including startup before shrink takes effect
-    // and the last frame before a governor adjustment or resize.
-    let scale = native.0.map_or(Vec2::ONE, |(size, _)| {
-        window.physical_size().as_vec2() / size.as_vec2()
-    });
     match state.held {
         None => {
             if let Some(finger) = touches.iter_just_pressed().next() {
                 state.held = Some(finger.id());
-                window.set_cursor_position(Some(finger.position() * scale));
+                window.set_cursor_position(Some(finger.position()));
                 mouse.press(MouseButton::Left);
             }
         }
         Some(id) => match touches.get_pressed(id) {
             Some(finger) => {
-                let point = finger.position() * scale;
+                let point = finger.position();
                 if window.cursor_position() != Some(point) {
                     window.set_cursor_position(Some(point));
                 }
@@ -179,6 +200,61 @@ mod tests {
             assert!(!mouse.pressed(MouseButton::Left));
             assert!(!mouse.just_released(MouseButton::Left));
         }
+    }
+
+    #[test]
+    fn changing_surface_scale_does_not_move_held_touches_or_zoom_the_camera() {
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .init_resource::<crate::CameraRig>();
+        install(&mut app);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut().resource_mut::<Native>().0 = Some((UVec2::new(1600, 900), 2.0));
+        let resize = |app: &mut App, width, height, dpi| {
+            let mut win = app.world_mut().get_mut::<Window>(window).unwrap();
+            win.resolution.set_scale_factor_override(Some(dpi));
+            win.resolution.set_physical_resolution(width, height);
+        };
+        let event = |id, phase, x, dpi| TouchInput {
+            window,
+            phase,
+            id,
+            force: None,
+            position: Vec2::new(x, 360.) / dpi,
+        };
+        resize(&mut app, 800, 450, 1.);
+        app.world_mut()
+            .write_message(event(1, TouchPhase::Started, 600., 1.));
+        app.update();
+        resize(&mut app, 720, 405, 0.9);
+        app.update();
+        let point = app
+            .world()
+            .get::<Window>(window)
+            .unwrap()
+            .cursor_position()
+            .unwrap();
+        assert!(point.distance(Vec2::new(300., 180.)) < 0.01, "{point:?}");
+        app.world_mut()
+            .write_message(event(2, TouchPhase::Started, 1000., 0.9));
+        app.update();
+        let distance = app.world().resource::<crate::CameraRig>().distance;
+        resize(&mut app, 640, 360, 0.8);
+        // Only one finger reports an event after the governor changes size.
+        app.world_mut()
+            .write_message(event(2, TouchPhase::Moved, 1000., 0.8));
+        app.update();
+        let rig = app.world().resource::<crate::CameraRig>();
+        assert_eq!(rig.distance, distance);
+        assert_eq!(rig.facing, 0);
+        app.world_mut()
+            .write_message(event(2, TouchPhase::Moved, 1040., 0.8));
+        app.update();
+        let rig = app.world().resource::<crate::CameraRig>();
+        assert!((rig.distance - (distance - 20. * 0.035)).abs() < 0.001);
     }
 
     #[test]

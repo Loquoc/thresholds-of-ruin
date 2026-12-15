@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn contextual_recovery_late_settlement_failure_keeps_world_and_all_clocks_atomic() {
         let mut game = expiry_boundary_game();
-        game.next_item_id = u64::MAX;
+        game.exhaust_item_identities();
         let before = game.clone();
         assert_eq!(
             game.set_region_light(RegionId(1), false),
@@ -440,7 +440,7 @@ mod tests {
     fn contextual_recovery_nutrition_settlement_reconciles_expiry_death_atomically() {
         use crate::health_recovery::RecoveryNutrition;
         let mut rejected = expiry_boundary_game();
-        rejected.next_item_id = u64::MAX;
+        rejected.exhaust_item_identities();
         let before = rejected.clone();
         assert_eq!(
             rejected.set_recovery_nutrition(ActorId(2), RecoveryNutrition::Normal),
@@ -544,7 +544,7 @@ mod tests {
                 })
                 .collect(),
         );
-        game.next_actor_id = OWNERS + 1;
+        game.actor_ids.reserve(OWNERS).unwrap();
         assert_eq!(
             game.actors.contextual_recovery_owners().count(),
             OWNERS as usize

@@ -277,7 +277,9 @@ class RogueCarrierProcesses(ProcessTestCase):
         # This is the existing authored HD16 mechanism, not a depth21 starter
         # survival claim. Visible signature primaries do not disclose the raw
         # rider; the shared sequence/Service owners assert its threshold/once.
-        self.generated_carrier("jabberwock", 0, 21, 2, "rogue.ration", ability="rending_pair")
+        # Seed 0 stopped sampling the pair once region-keyed identities
+        # re-keyed the draws; seed 1 is the first that does.
+        self.generated_carrier("jabberwock", 1, 21, 2, "rogue.ration", ability="rending_pair")
 
 
 class RogueCarrierObserverTests(unittest.TestCase):
@@ -292,7 +294,7 @@ class RogueCarrierObserverTests(unittest.TestCase):
             ("test_generated_troll_acquires_unprovoked_and_retains_stock_through_death_and_restart",
              ("troll", 1, 13, 3, "rogue.ration"), {"passive": False}),
             ("test_generated_jabberwock_retaliates_with_rending_pair_and_retains_stock_after_restart",
-             ("jabberwock", 0, 21, 2, "rogue.ration"), {"ability": "rending_pair"}),
+             ("jabberwock", 1, 21, 2, "rogue.ration"), {"ability": "rending_pair"}),
         ):
             with self.subTest(method=method), patch.object(driver, "generated_carrier") as witness:
                 getattr(driver, method)()

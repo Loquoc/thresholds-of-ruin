@@ -190,7 +190,9 @@ fn long_hair_profile(seed: u64, seat_rear_roots: bool) -> Vec<Strand> {
                     (0.112 * r.max(0.62), 0.122 * r.max(0.62))
                 } else {
                     let below = (HAIR_SCALP_END_Y - y) / (HAIR_SCALP_END_Y - reach);
-                    (lerp(0.112 * 0.62, 0.15, below), lerp(0.138, 0.105, below))
+                    // Carry the width at the ears down to the nape instead
+                    // of pinching the rear locks inward below the scalp.
+                    (lerp(0.108, 0.15, below), lerp(0.138, 0.105, below))
                 };
                 // Slow, broad waves: the fall moves as one sheet of hair.
                 let wave = (y * 9.0 + phase).sin() * 0.014 * s;
@@ -210,27 +212,29 @@ fn long_hair_profile(seed: u64, seat_rear_roots: bool) -> Vec<Strand> {
         });
     }
     for side in [-1.0f32, 1.0] {
-        // Two locks spilling forward over each shoulder onto the chest, as
-        // on the sheets: down past the ear, over the collarbone, and down.
-        for (k, (depth, reach)) in [(0.03f32, -0.25f32), (-0.01, -0.21)]
+        // Keep both locks alongside the cheek to the base of the neck.
+        // Stagger the turn onto the chest so they fall in overlapping layers.
+        for (k, reach) in [-0.25, -0.21].into_iter().enumerate() {
+            let phase = rand(seed, 70 + k as u32 + side.max(0.0) as u32 * 4) * TAU;
+            let layer = k as f32;
+            let path = [
+                (0.097, 0.22, 0.00),
+                (0.107, 0.145, 0.018),
+                (0.110, 0.073, 0.025),
+                (0.099, -0.010, 0.034),
+                (0.102, -0.060, 0.084),
+                (0.108, -0.108, 0.128),
+                (0.111, -0.158, 0.144),
+                (0.110, reach, 0.146),
+            ]
             .into_iter()
             .enumerate()
-        {
-            let phase = rand(seed, 70 + k as u32 + side.max(0.0) as u32 * 4) * TAU;
-            let path: Vec<Vec3> = (0..=6)
-                .map(|i| {
-                    let s = i as f32 / 6.0;
-                    let y = lerp(0.22, reach, s);
-                    let wave = (y * 10.0 + phase).sin() * 0.012 * s;
-                    // Forward over the shoulder once past the jaw.
-                    let over = ((s - 0.4) / 0.6).clamp(0.0, 1.0);
-                    Vec3::new(
-                        side * (0.097 + 0.035 * s.powf(0.7) - 0.02 * over + wave),
-                        y,
-                        depth - 0.03 * (1.0 - s) * (1.0 - s) + 0.1 * over * over,
-                    )
-                })
-                .collect();
+            .map(|(i, (x, y, z))| {
+                let t = i as f32 / 7.0;
+                let wave = (y * 10.0 + phase).sin() * 0.012 * t;
+                Vec3::new(side * (x + wave + 0.017 * t * layer), y, z - 0.036 * layer)
+            })
+            .collect::<Vec<_>>();
             strands.push(Strand {
                 attached: path.iter().map(|p| p.y > HAIR_SCALP_END_Y).collect(),
                 support_side: Some(super::deformation::SupportSide::Front),
@@ -547,12 +551,19 @@ fn authored_hanging_lock(p: &mut Parts, l: &Look, strand: &Strand) {
     let seed = hair_seed(l, 0);
     // Linear subdivision stays inside the authored control envelope. Spline
     // overshoot would require a larger collider than the recipe advertises.
+    // A fitted brim compresses each ring nonlinearly. Keep its denser
+    // sampling to preserve clearance through the transition.
+    let (steps, sides) = if uses_uncovered_hair_profile(l) {
+        (2, 16)
+    } else {
+        (4, 20)
+    };
     let mut path = Vec::new();
     let mut radii = Vec::new();
     let last = strand.path.len() - 1;
     for (segment, pair) in strand.path.windows(2).enumerate() {
-        for step in 0..4 {
-            let u = step as f32 / 4.0;
+        for step in 0..steps {
+            let u = step as f32 / steps as f32;
             let t0 = segment as f32 / last as f32;
             let t1 = (segment + 1) as f32 / last as f32;
             let radius = |t: f32| strand.root + (strand.tip - strand.root) * t * t;
@@ -569,7 +580,7 @@ fn authored_hanging_lock(p: &mut Parts, l: &Look, strand: &Strand) {
     p.matte.tube_framed(
         &path,
         &radii,
-        20,
+        sides,
         &|normal, at, _| color * hair_sheen(at, normal, seed),
         None,
     );
@@ -1509,8 +1520,8 @@ mod hanging_pigment_tests {
         };
         let mut actual = Parts::default();
         authored_hanging_lock(&mut actual, &look, &strand);
-        let path: Vec<_> = (0..=4).map(|i| start.lerp(end, i as f32 / 4.0)).collect();
-        let radii = vec![Vec2::splat(0.03); 5];
+        let path = [start, start.lerp(end, 0.5), end];
+        let radii = [Vec2::splat(0.03); 3];
         let mut expected = Parts::default();
         let smooth = expected.matte.smooth;
         let sides = expected.matte.sides_mul;
@@ -1519,7 +1530,7 @@ mod hanging_pigment_tests {
         expected.matte.tube_framed(
             &path,
             &radii,
-            20,
+            16,
             &|outward, position, _| {
                 hair_color(&look) * hair_sheen(position, outward, hair_seed(&look, 0))
             },

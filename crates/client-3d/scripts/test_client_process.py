@@ -1343,6 +1343,77 @@ class Native3DProcesses(ProcessTestCase):
             self.assertNotEqual(restored["joints"], initial["joints"], "the equipped model must actually animate")
 
     @model_generation.local
+    def test_belted_tunic_stays_closed_over_the_jump(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [576, 640],
+            "actors": [{"id": "jumper", "model": "Human", "seed": 17,
+                        "body": {"woman": True, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "front", "position": [0, 0.91, 2],
+                         "target": [0, 0.87, 0], "fov_degrees": 27}],
+            "events": [{"tick": 1, "actor": "jumper", "operation": {"type": "action", "name": "jump"}}],
+            "captures": [{"tick": tick, "name": name, "camera": "front"}
+                         for tick, name in [(12, "crouch"), (30, "tuck"), (48, "landing")]],
+        }
+        source = self.directory / "tunic.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "tunic"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "tuck.png").read_bytes())
+        self.assertEqual((w, h), (576, 640))
+        # The buckle locates the raised waist. A dark horizontal opening
+        # beneath it exposes the interior of the model at the apex.
+        self.assertGreater(rows[268][288 * stride] - rows[268][288 * stride + 2], 65)
+        gap = sum(row[x * stride] < 65 for row in rows[280:289] for x in range(240, 336))
+        self.assertLess(gap, 100, "open waist under the buckle")
+        # Brown trousers have less blue relative to red than the tan cloth.
+        # The left panel stays clear of the shadow cast by the hands.
+        for name, top in [("crouch", 542), ("tuck", 321), ("landing", 538)]:
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            exposed = sum(row[x * stride + 2] < 0.66 * row[x * stride]
+                          for row in rows[top:top + 16] for x in range(209, 229))
+            self.assertLess(exposed, 30, f"exposed trousers during {name}")
+
+    @model_generation.local
+    def test_long_locks_drape_to_the_shoulder_before_parting(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [576, 640],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 17,
+                        "body": {"woman": True, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [1.75, 1.22, 0],
+                         "target": [0, 1.17, 0], "fov_degrees": 35}],
+            "events": [], "captures": [{"tick": 1, "name": "drape", "camera": "side"}],
+        }
+        source = self.directory / "drape.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "drape"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "drape.png").read_bytes())
+        self.assertEqual((w, h), (576, 640))
+        # In profile the cool grey backdrop used to show through a large arch
+        # between the warm brown locks and the neck, just below the jaw.
+        gaps = []
+        for row in rows[348:372]:
+            def warm(x):
+                return row[x * stride] > row[x * stride + 2] + 2
+
+            hair = [x for x in range(170, 287) if warm(x)]
+            self.assertGreater(len(hair), 18)
+            gaps.append(sum(not warm(x) for x in range(hair[0], 287)))
+        self.assertLess(sum(gaps) / len(gaps), 12, gaps)
+
+    @model_generation.local
     def test_redressed_head_matches_a_cold_render_in_both_outfit_orders(self):
         from render_pixels import decode_png
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
@@ -1660,6 +1731,33 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
 
     @model_generation.local
+    def test_humanoid_strike_moves_the_hand_through_the_swing(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [480, 640],
+            "actors": [{"id": "actor", "model": "Human", "seed": 7, "body": {"woman": False},
+                        "outfit": "native", "equipment": [], "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [-3, 1, 0], "target": [0, 1, 0], "fov_degrees": 45}],
+            "events": [{"tick": 1, "actor": "actor", "operation": {"type": "action", "name": "strike"}}],
+            "captures": [{"tick": t, "name": f"swing-{t}", "camera": "side"} for t in range(8, 18)],
+        }
+        source = self.directory / "swing.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "swing"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0, window.stdout_path.read_text(encoding="utf-8")[-3000:])
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        actors = [shot["actors"][0] for shot in report["captures"]]
+        self.assertEqual(len(actors), 10)
+        self.assertTrue(all(actor["action"]["name"] == "Strike" for actor in actors))
+        hand = [actor["joints"]["HandR"][12:15] for actor in actors]
+        steps = [math.dist(a, b) for a, b in zip(hand, hand[1:])]
+        self.assertGreater(sum(steps), 1.0)
+        # No single 20 ms frame should carry a third of the whole swing.
+        self.assertLess(max(steps), sum(steps) / 3, steps)
+
+    @model_generation.local
     def test_layered_collar_fits_through_walk_turn_and_strike(self):
         self.check_layered_collar(["hawaiian-shirt", "leather-cloak"])
 
@@ -1956,6 +2054,9 @@ class Native3DProcesses(ProcessTestCase):
         report = self.frame(window, lambda frame: frame.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
         log = window.stdout_path.read_text(encoding="utf-8")
+        if not os.environ.get("TOR_RENDER_PROFILE"):
+            self.assertGreater(report["cave_materials"], 0)
+            self.assertEqual(report["baked_cave_materials"], report["cave_materials"])
         self.assertIn("3d_cave_pipeline sculpted_only=true", log)
         self.assertNotIn("3d_cave_pipeline sculpted_only=false", log)
         self.assertTrue(re.search(r"3d_model_materials count=[1-9]", log))
@@ -2030,6 +2131,17 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(uploads["allocator_ms"]["max_ms"], report["pipeline_ms"]["assets"]["max_ms"])
         if check_shared:
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
+            skipped = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_mesh_reuse skipped_bytes=")]
+            self.assertGreater(sum(skipped), 0, "live rigs must share previously reduced mesh sources")
+            rigid_batches = [dict(pair.split("=") for pair in line.split()[1:])
+                             for line in lines if line.startswith("3d_rigid_batch parts=")]
+            if not os.environ.get("TOR_RENDER_PROFILE"):
+                self.assertTrue(any(int(batch["parts"]) >= 3 for batch in rigid_batches),
+                                "live NPC limbs must share render meshes")
+            for batch in rigid_batches:
+                self.assertEqual(int(batch["vertex_bytes"]), 32 * int(batch["vertices"]))
+            hair_batches = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_hair_batch locks=")]
+            self.assertTrue(any(count > 1 for count in hair_batches), "live hair locks must share render meshes")
             reused = [line for line in lines if line.startswith("3d_sdf_reuse ")]
             self.assertTrue(any("projected=false" in line for line in reused),
                             "share unpainted surface nets across character appearances")
@@ -2132,6 +2244,8 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(report["frustum_creatures"]["min"], 0)
         self.assertEqual(report["skinned_cloak_frames"], 4 * report["frames"])
         self.assertEqual(report["cloak_fit_frames"], report["frames"])
+        self.assertGreater(report["hair_idle_deferrals"], 0)
+        self.assertGreater(report["hair_chain_solves"], 0)
         near, _, far = report["directional_casters"]
         self.assertGreater(near, 0)
         self.assertEqual(far, 0)
@@ -2154,7 +2268,9 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_frame_stats_measure_one_hundred_visible_creatures(self):
-        report = self.hundred_crowd_stats(check_shared=True)
+        # Sample multiple idle turns. A brief window can catch every loose
+        # lock in motion, so no lock is eligible to reuse its last positions.
+        report = self.hundred_crowd_stats(check_shared=True, seconds=6)
         if not os.environ.get("TOR_RENDER_PROFILE"):
             self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
 
@@ -2595,6 +2711,48 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
+    def test_macarena_alternates_elbows_and_completes_the_turning_hop(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        captures = self.directory / "macarena"
+        captures.mkdir()
+        window = self.launch("tor-client-3d", [
+            "--antic", "3", "--family", "Warrior", "--women", "--outfit", "commoner",
+            "--capture-warmup", "0.1", "--review-step-hz", "50", "--capture-every", "0.19",
+            "--capture", captures,
+        ], executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        frames = sorted(captures.glob("*-motion-*.png"))
+        self.assertGreater(float(frames[-1].name.split("-")[2]), 8.0)
+
+        def sample(index):
+            width, height, stride, rows = decode_png(frames[index].read_bytes())
+
+            # Sample in normalized screen space. Tan sleeves stand out from
+            # the cool stone behind the head and above the horizon.
+            def warm(x, y):
+                start = (x * width // 320) * stride
+                r, g, b = rows[y * height // 180][start:start + 3]
+                return r > b + 22 and g > b + 10 and r > 68
+
+            return warm
+
+        def elbows(index):
+            warm = sample(index)
+            return tuple(sum(warm(x, y) for x in range(left, left + 40)
+                             for y in range(52, 83)) > 320 for left in (100, 180))
+
+        self.assertEqual([elbows(i) for i in (17, 19, 21, 23, 25)],
+                         [(False, False), (True, False), (True, True), (False, True), (False, False)])
+
+        def crown(index):
+            warm = sample(index)
+            return min(y for y in range(45, 125) for x in range(145, 175) if warm(x, y))
+
+        self.assertLess(crown(36) + 3, min(crown(35), crown(37)))
+
+    @model_generation.local
     def test_skinned_lineup_has_no_depth_prepass_speckles(self):
         from render_pixels import dark_fraction
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
@@ -2920,6 +3078,59 @@ class Native3DProcesses(ProcessTestCase):
                                     stdout=output, stderr=subprocess.STDOUT, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("live appearance is server-owned", log.read_text(encoding="utf-8"))
+
+    def test_crowd_names_clear_visible_status_frames(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix),
+            "--scenario", CLIENT / "scenarios/crowd-hundred", "--seed", "7", "--distance", "9",
+            "--save-root", self.directory / "name-saves", "--capture", self.directory / "names",
+            "--capture-every", "1",
+        ], executable=executable)
+        started = self.frame(window, lambda f: f.get("type") == "local_server", seconds=90)
+        self.own_private_backend_cleanup(started["pid"])
+        frame = self.captured(window, lambda f: f["has_control"] and f["hud"]["status_bounds"]
+                              and any(a["label_bounds"] for a in f["actors"]))
+        for actor in frame["actors"]:
+            if actor["label_bounds"]:
+                left, top, right, bottom = actor["label_bounds"]
+                for x0, y0, x1, y1 in frame["hud"]["status_bounds"]:
+                    self.assertTrue(right <= x0 or left >= x1 or bottom <= y0 or top >= y1,
+                                    f"{actor['name']} overlaps status frame {[x0, y0, x1, y1]}")
+
+    def test_bedrock_moss_has_small_colonies_and_quartz_tapers(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix),
+            "--scenario", CLIENT / "scenarios/menagerie", "--seed", "7", "--distance", "9",
+            "--save-root", self.directory / "bedrock-saves", "--capture", self.directory / "bedrock",
+            "--capture-every", "1",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "full"})
+        started = self.frame(window, lambda f: f.get("type") == "local_server", seconds=90)
+        self.own_private_backend_cleanup(started["pid"])
+        frame = self.captured(window, lambda f: f["has_control"] and any(
+            a["is_self"] and a["model_ready"] for a in f["actors"]))
+        width, height, channels, rows = decode_png(Path(frame["png"]).read_bytes())
+
+        # Two exposed patches in the fixed camera, away from labels and actors.
+        def rgb(x, y):
+            i = channels * (width // 2 + round(x * height / 928))
+            return rows[height // 2 + round(y * height / 928)][i:i+3]
+
+        def green(x, y):
+            r, g, _ = rgb(x, y)
+            return g - r
+
+        # The green channel relative to red separates moss from shadow.
+        # Second differences ignore a smooth wash over an entire rock.
+        moss = [(x, y) for y in range(-104, -66) for x in range(184, 267)]
+        self.assertGreater(sum(green(x, y) > 0 for x, y in moss), len(moss) // 6)
+        textured = sum(abs(green(x-3, y) + green(x+3, y) - 2 * green(x, y)) >= 7 for x, y in moss)
+        self.assertGreater(textured, len(moss) // 80, "moss lacks small-scale variation")
+        seam = [rgb(x, y)[1] for x in range(58, 166) for y in range(10, 66)]
+        self.assertLess(sum(g > 152 for g in seam), len(seam) // 25, "broad white quartz band")
 
     def test_tablet_cave_shader_lights_the_menagerie_floor(self):
         from render_pixels import awareness_luminance, decode_png

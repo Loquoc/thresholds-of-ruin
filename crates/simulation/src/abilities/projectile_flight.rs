@@ -122,7 +122,7 @@ mod tests {
     fn projectile_flight_stops_on_first_actual_creature_or_authored_distance() {
         let mut game = fixture();
         let before_world = game.world.clone();
-        let before_rng = game.rules_rng;
+        let before_rng = game.draws.clone();
         let short = trace(&mut game, 5);
         assert_eq!(
             short,
@@ -144,7 +144,7 @@ mod tests {
             }
         );
         assert_eq!(game.world, before_world);
-        assert_eq!(game.rules_rng, before_rng);
+        assert_eq!(game.draws.clone(), before_rng);
     }
     #[test]
     fn projectile_flight_uses_open_doors_and_never_reflects_from_closed_terrain() {

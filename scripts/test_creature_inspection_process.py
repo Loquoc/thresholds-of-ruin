@@ -855,9 +855,11 @@ class CreatureInspectionProcesses(ProcessTestCase):
         self.assertEqual(u64(affected["hp"]), u64(affected["max_hp"]))
 
     def test_natural_three_and_eighteen_do_not_override_attack_totals(self):
-        # These fixed seeds yield first combat 3d6 totals of 3 and 18.
+        # The attacker's own draw stream starts with three 1s under seed 39 and
+        # three 6s under seed 113 (rules_draws.py), so first combat 3d6 totals
+        # are 3 and 18.
         # Fixed damage and independent Health streams consume no combat draws before it.
-        for seed, bonus, expected_die, hit in ((223, 100, 3, True), (921, -100, 18, False)):
+        for seed, bonus, expected_die, hit in ((39, 100, 3, True), (113, -100, 18, False)):
             with self.subTest(seed=seed, expected_die=expected_die):
                 package = creature_package(self, "natural-roll-" + str(seed), abilities=("fixture_stamina_strike",))
                 self.save = self.directory / ("natural-roll-" + str(seed) + ".db")

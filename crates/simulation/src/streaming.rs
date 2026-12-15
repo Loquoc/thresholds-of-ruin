@@ -672,6 +672,29 @@ pub(crate) struct Lifecycle {
     directory: Shared<Directory>,
 }
 
+/// Which regions are frozen, when each frozen actor stopped, and the
+/// reference points: what actors' clocks, frozen state and residency read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LifecycleFacts {
+    frozen: BTreeSet<RegionId>,
+    stamps: BTreeMap<ActorId, u64>,
+    points: BTreeMap<ReferencePointId, ReferencePoint>,
+}
+
+impl Lifecycle {
+    pub(crate) fn reference_points(&self) -> impl Iterator<Item = &ReferencePoint> {
+        self.points.values()
+    }
+
+    pub(crate) fn facts(&self) -> LifecycleFacts {
+        LifecycleFacts {
+            frozen: self.frozen.clone(),
+            stamps: self.stamps.clone(),
+            points: self.points.clone(),
+        }
+    }
+}
+
 impl Default for Lifecycle {
     fn default() -> Self {
         Self {
@@ -889,7 +912,7 @@ impl Game {
         self.lifecycle.detached.get(&region).copied()
     }
 
-    fn actor_region(&self, id: ActorId) -> Option<RegionId> {
+    pub(crate) fn actor_region(&self, id: ActorId) -> Option<RegionId> {
         match self.actors.get(&id) {
             Some(actor) => Some(actor.location.region),
             None => self.lifecycle.directory.actors.get(&id).copied(),
@@ -1374,7 +1397,7 @@ impl Game {
     /// Regions holding a loaded actor's body. A body that doesn't resolve
     /// (part of it is in a missing region) counts its anchor region and
     /// every region linked from it.
-    fn body_regions(&self, id: ActorId) -> BTreeSet<RegionId> {
+    pub(crate) fn body_regions(&self, id: ActorId) -> BTreeSet<RegionId> {
         let actor = &self.actors[&id];
         self.placement_regions(actor.location, actor.orientation, &actor.body)
     }
@@ -1459,6 +1482,20 @@ impl Game {
         cache: &mut PinCache,
         can_prepare: &dyn Fn(RegionId) -> bool,
     ) -> RegionTransition {
+        self.settle_keeping(proposed, &RegionTransition::default(), cache, can_prepare)
+    }
+
+    /// [`Game::settle`], also keeping `keep` resident. Its regions join the
+    /// supplemental pins: every pin they hold is settled, but, like
+    /// supplemental regions, they never become floor-expansion roots. A
+    /// transaction grows residency this way between scheduled releases.
+    pub(crate) fn settle_keeping(
+        &self,
+        proposed: &RegionTransition,
+        keep: &RegionTransition,
+        cache: &mut PinCache,
+        can_prepare: &dyn Fn(RegionId) -> bool,
+    ) -> RegionTransition {
         // Complete ordinary roots, including active hold/claim dependencies,
         // before taking the relocation-root snapshot. Supplemental frozen actors
         // cannot recursively promote their saved floor policies into roots.
@@ -1467,8 +1504,27 @@ impl Game {
         let supplemental = self.supplemental_loaded(&t);
         let ordinary = t.clone();
         t.loaded.extend(supplemental.iter().copied());
+        t.active.extend(keep.active.iter().copied());
+        t.loaded.extend(keep.loaded.iter().copied());
         cache.supplemental = Some((ordinary, supplemental));
         self.settle_dependencies(t, cache, can_prepare)
+    }
+
+    /// Settle `proposed` while keeping every resident region, with the
+    /// source's optional-preparation policy: what a transaction that may
+    /// need a region settles between scheduled releases. Not reused across
+    /// commands, since most transactions settle nothing at all.
+    pub fn settle_growing_from_source(
+        &self,
+        proposed: &RegionTransition,
+        records: &dyn RecordStore,
+    ) -> (RegionTransition, PinWork) {
+        let mut cache = PinCache::default();
+        let t = self.settle_keeping(proposed, &self.current_regions(), &mut cache, &|region| {
+            records.can_prepare(region)
+        });
+        let work = Self::pin_work(&t, &cache);
+        (t, work)
     }
 
     /// Load-only regions rooted in the complete ordinary sets: relocation,
@@ -1622,6 +1678,12 @@ impl Game {
         can_prepare: &dyn Fn(RegionId) -> bool,
     ) -> (RegionTransition, PinWork) {
         let t = self.settle(proposed, cache, can_prepare);
+        let work = Self::pin_work(&t, cache);
+        (t, work)
+    }
+
+    /// The pin work a settlement into `t` did, as `cache` recorded it.
+    fn pin_work(t: &RegionTransition, cache: &PinCache) -> PinWork {
         let (actors, reaches) = cache
             .contributions
             .as_ref()
@@ -1638,7 +1700,7 @@ impl Game {
                 .filter(|owners| !owners.is_empty())
                 .count(),
         };
-        (t, work)
+        work
     }
 
     /// Whether `t` names exactly the regions active and loaded now. A
@@ -1905,7 +1967,8 @@ impl Game {
     }
 
     /// The regions active and loaded now.
-    fn current_regions(&self) -> RegionTransition {
+    /// The regions active and loaded now.
+    pub fn current_regions(&self) -> RegionTransition {
         let loaded: BTreeSet<_> = self.world.loaded_regions().collect();
         RegionTransition {
             active: loaded
@@ -1951,21 +2014,24 @@ impl Game {
                     || self.world.trap_location(*trap).is_some()
                     || directory.traps.contains_key(trap)
             });
-        let next = |ids: &mut dyn Iterator<Item = u64>, current: u64| {
-            ids.max().map_or(Some(current), |max| {
-                max.checked_add(1).map(|n| n.max(current))
-            })
-        };
-        let (Some(next_actor), Some(next_item), Some(next_door)) = (
-            next(
-                &mut identities.actors.iter().map(|a| a.0),
-                self.next_actor_id,
-            ),
-            next(&mut identities.items.iter().map(|i| i.0), self.next_item_id),
-            next(&mut identities.doors.iter().copied(), self.next_door_id),
-        ) else {
-            return Err(GameError::IdentityExhausted);
-        };
+        // Reserve in a copy, so nothing is reserved unless every identity is.
+        let (mut actors, mut items, mut doors) = (
+            self.actor_ids.clone(),
+            self.item_ids.clone(),
+            self.door_ids.clone(),
+        );
+        identities
+            .actors
+            .iter()
+            .try_for_each(|id| actors.reserve(id.0))?;
+        identities
+            .items
+            .iter()
+            .try_for_each(|id| items.reserve(id.0))?;
+        identities
+            .doors
+            .iter()
+            .try_for_each(|id| doors.reserve(*id))?;
         if taken {
             return Err(GameError::IdentityExhausted);
         }
@@ -1976,8 +2042,7 @@ impl Game {
         self.world = Shared::new(world);
         self.lifecycle.directory.insert(id, identities);
         self.lifecycle.unbuilt.insert(id);
-        (self.next_actor_id, self.next_item_id, self.next_door_id) =
-            (next_actor, next_item, next_door);
+        (self.actor_ids, self.item_ids, self.door_ids) = (actors, items, doors);
         Ok(())
     }
 
@@ -2056,10 +2121,8 @@ impl Game {
                 {
                     return Err(invalid);
                 }
-                if let Some(maximum) = wanted.doors.iter().next_back() {
-                    next.next_door_id = next
-                        .next_door_id
-                        .max(maximum.checked_add(1).ok_or(invalid)?);
+                for door in &wanted.doors {
+                    next.door_ids.reserve(*door).map_err(|_| invalid)?;
                 }
                 next.lifecycle.directory.remove_region(region);
                 next.lifecycle.directory.insert(region, wanted.clone());
@@ -2102,13 +2165,27 @@ impl Game {
             .map_err(|_| TransitionError::InvalidRecord(region))
     }
 
-    /// Allocate new actor, item and door identities from at least these, so
-    /// they never collide with identities a region source authored for
-    /// regions the game hasn't declared yet.
-    pub fn reserve_identities(&mut self, actors: u64, items: u64, doors: u64) {
-        self.next_actor_id = self.next_actor_id.max(actors);
-        self.next_item_id = self.next_item_id.max(items);
-        self.next_door_id = self.next_door_id.max(doors);
+    /// Issue every actor, item and door identity below these ceilings in
+    /// each ceiling's namespace, so new identities never collide with ones a
+    /// region source authored for regions the game hasn't declared yet. A
+    /// ceiling of 1 or less reserves nothing.
+    pub fn reserve_identities(
+        &mut self,
+        actors: u64,
+        items: u64,
+        doors: u64,
+    ) -> Result<(), GameError> {
+        let below = |ceiling: u64| ceiling.checked_sub(1).filter(|id| *id > 0);
+        let (mut actor_ids, mut item_ids, mut door_ids) = (
+            self.actor_ids.clone(),
+            self.item_ids.clone(),
+            self.door_ids.clone(),
+        );
+        below(actors).map_or(Ok(()), |id| actor_ids.reserve(id))?;
+        below(items).map_or(Ok(()), |id| item_ids.reserve(id))?;
+        below(doors).map_or(Ok(()), |id| door_ids.reserve(id))?;
+        (self.actor_ids, self.item_ids, self.door_ids) = (actor_ids, item_ids, door_ids);
+        Ok(())
     }
 
     /// Turn a loaded region of this game into a starting record for
@@ -2437,7 +2514,7 @@ impl Game {
                     .all(|map| map.checkpoint_valid(&self.world))
                 || !record.actors.values().all(|actor| {
                     actor.motion.active_fall.is_none_or(|fall| {
-                        fall.owner.0 < self.next_actor_id
+                        self.actor_issued(fall.owner)
                             && fall.episode < self.physics.next_fall_episode
                             && episodes.insert(fall.episode)
                     })
@@ -2494,14 +2571,15 @@ impl Game {
             && l.directory
                 .actors
                 .keys()
-                .all(|id| !self.actors.contains_key(id) && id.0 > 0 && id.0 < self.next_actor_id)
+                .all(|id| !self.actors.contains_key(id) && self.actor_issued(*id))
             && l.directory
                 .items
                 .keys()
-                .all(|id| !self.items.contains_key(id) && id.0 > 0 && id.0 < self.next_item_id)
-            && l.directory.doors.keys().all(|door| {
-                self.world.door_location(*door).is_none() && *door > 0 && *door < self.next_door_id
-            })
+                .all(|id| !self.items.contains_key(id) && self.item_issued(*id))
+            && l.directory
+                .doors
+                .keys()
+                .all(|door| self.world.door_location(*door).is_none() && self.door_issued(*door))
             && self.world.detached_regions().eq(l
                 .detached
                 .keys()

@@ -232,7 +232,7 @@ fn queued_ray_restores_without_target_and_starts_with_directional_work() {
     ));
     assert_eq!(restored.tick, 1);
     assert_eq!(restored.next_actor(), Some(ActorId(1)));
-    assert_eq!(restored.rules_rng, game.rules_rng);
+    assert_eq!(restored.draws.clone(), game.draws.clone());
     assert!(!restored
         .combat_events()
         .iter()

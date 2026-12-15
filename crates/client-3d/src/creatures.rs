@@ -1435,6 +1435,17 @@ impl Rig {
         }
     }
 
+    /// Keep text over the resting head without inheriting breathing or gait bob.
+    pub(crate) fn nameplate_offset(&self, yaw: f32) -> Vec3 {
+        let forward = match self.plan {
+            Plan::Centaur => self.rest[J::Torso as usize].z,
+            Plan::Biped if self.hunch != 0.0 => self.rest[J::Head as usize].y * self.hunch.sin(),
+            _ => return Vec3::ZERO,
+        };
+        let (sin, cos) = yaw.sin_cos();
+        Vec3::new(sin, 0.0, cos) * (forward * self.scale)
+    }
+
     pub fn joint(&self, j: J) -> Option<Entity> {
         self.joints[j as usize]
     }
@@ -1773,6 +1784,8 @@ pub struct Anim {
     pub carriage: WalkingCarriage,
     /// Play this antic from the start of the clock, for studies.
     pub antic: Option<u32>,
+    // Refreshed during client inactivity for gestures needing both hands.
+    holding_prop: bool,
 }
 
 impl Anim {
@@ -1812,6 +1825,7 @@ impl Anim {
             cloak_skips: 0,
             carriage: WalkingCarriage::Native,
             antic: None,
+            holding_prop: false,
         }
     }
 

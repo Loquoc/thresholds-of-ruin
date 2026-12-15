@@ -138,7 +138,7 @@ fn fixture_with_roster(
         discovery,
     });
     let item = game
-        .place_item_stack(game.next_item_id, at, Some(actor), 1, item)
+        .place_item_stack(game.next_setup_item_id(), at, Some(actor), 1, item)
         .unwrap();
     (game, item, base)
 }
@@ -494,7 +494,7 @@ fn paid_polymorph_identifies_only_immediate_visible_changed_form() {
             game.world.set_region_light(at.region, visible).unwrap();
             let (_, sight) = game.scene_snapshot(actor).unwrap();
             assert_eq!(game.actor_visible_in_sight(actor, target, &sight), visible);
-            game.rules_rng = seed;
+            game.pin_draws(actor, seed);
             let issued = game
                 .admit_intention(
                     actor,
@@ -635,7 +635,7 @@ fn body_compile_work_paid_polymorph_baseline() {
         crate::test_creatures::injure(&mut game, target, 1).unwrap();
         let personal = build.ledger().entries()[1].clone();
         let tick = game.tick;
-        game.rules_rng = seed;
+        game.pin_draws(actor, seed);
 
         let before = crate::diagnostics::work_counts();
         let issued = game
@@ -658,7 +658,7 @@ fn body_compile_work_paid_polymorph_baseline() {
         assert_eq!(game.tick - tick, 100, "ordinary item preparation is paid");
         assert_eq!(game.items[&item].charges, Some(1));
         assert_eq!(
-            game.rules_rng,
+            game.draw_stream(actor),
             seed.wrapping_add(0x9e3779b97f4a7c15_u64.wrapping_mul(draws)),
             "body Health streams and measurement do not consume combat RNG"
         );

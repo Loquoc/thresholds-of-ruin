@@ -8,6 +8,7 @@ fn preload_fixture() -> (Scenario, u64, u64) {
     scenario.streaming = Some(crate::regions::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let original = scenario.package.as_ref().unwrap();
     let mut source = serde_json::to_value(&original.manifest).unwrap();

@@ -754,6 +754,7 @@ pub(super) struct CloakRig {
     normals: Vec<Vec3>,
     last_rotation: Option<Quat>,
     support: Option<crate::sdf::Sculpt>,
+    back_traces: Vec<geometry::BackTrace>,
     wrapped: bool,
     inner_layer: Option<Entity>,
     head_attachment: HeadAttachmentPolicy,
@@ -1275,7 +1276,21 @@ pub(super) fn spawn(
     super::geometry::capture_rest_positions(&mut mesh);
     let mesh = meshes.add(mesh);
     let entity = attach_cloth(commands, parent, mesh.clone(), material, recipe.length);
+    let mut back_traces = Vec::new();
+    if recipe.contact && recipe.cut.is_none() {
+        back_traces.reserve_exact(rest.len());
+        for (i, &point) in rest.iter().enumerate() {
+            let query = (point + Vec3::new(0., 0.53, -0.15)) / anatomy::HIP_SCALE;
+            // Lower rows may swing up, but seldom need a trace at rest.
+            back_traces.push(if i / (COLUMNS + 1) > 1 && query.y >= 0.075 {
+                geometry::BackTrace::new(&recipe.support, query.truncate())
+            } else {
+                geometry::BackTrace::default()
+            });
+        }
+    }
     CloakRig {
+        back_traces,
         #[cfg(test)]
         audit_context: audit_context(),
         entity,
@@ -1358,6 +1373,7 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
         bindings,
         rest,
         support,
+        back_traces,
         wrapped,
         scene,
         shoulder_profile,
@@ -1443,9 +1459,11 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
                                 *point = inverse * (at - Vec3::new(0.0, 0.53, -0.15));
                             }
                         }
-                    } else if let Some(back) =
-                        geometry::torso_surface_hit(support, query.x, query.y, false)
-                    {
+                    } else if let Some(back) = back_traces[i].hit(
+                        &|p| support.distance(p),
+                        query.truncate(),
+                        (-at.z - LAYER_GAP) / anatomy::HIP_SCALE.z - 1e-5,
+                    ) {
                         // Reserve both faces of the lining after rotation.
                         at.z = at.z.min(back.z * anatomy::HIP_SCALE.z - LAYER_GAP);
                         *point = inverse * (at - Vec3::new(0.0, 0.53, -0.15));
@@ -9619,6 +9637,32 @@ mod tests {
                         Quat::IDENTITY,
                     ] {
                         place(&mut first, rotation, &mut meshes);
+                        if let Some(support) = &first.support {
+                            // Compare every cloth correction with the complete torso ray,
+                            // including swung vertices outside the cached neighborhood.
+                            for (i, &point) in first.rest.iter().enumerate() {
+                                let row = i / (COLUMNS + 1);
+                                let offset = Vec3::new(0., 0.53, -0.15);
+                                let mut expected = rotation
+                                    * (row_swing(&first.bindings[row], rotation) * point)
+                                    + offset;
+                                let query = expected / anatomy::HIP_SCALE;
+                                if row > 1 && query.y >= 0.075 {
+                                    if let Some(back) = geometry::torso_surface_hit(
+                                        support, query.x, query.y, false,
+                                    ) {
+                                        expected.z = expected
+                                            .z
+                                            .min(back.z * anatomy::HIP_SCALE.z - LAYER_GAP);
+                                    }
+                                }
+                                let actual = rotation * first.points[i] + offset;
+                                assert!(
+                                    actual.distance(expected) < 1e-6,
+                                    "point {i}: {actual:?} vs {expected:?}"
+                                );
+                            }
+                        }
                         let mesh = meshes.get(&first.mesh).unwrap();
                         let points = positions(mesh);
                         let rest = mesh

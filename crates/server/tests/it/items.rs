@@ -65,7 +65,10 @@ fn quantities_disclosure_restart_and_rewind_use_ordinary_packages() {
             split,
             engine
                 .target_scope(ActorId(1))
-                .item(tor_simulation::ItemId(23))
+                // A split stack is region 1's first runtime creation.
+                .item(tor_simulation::ItemId(
+                    (1 << 32) | (tor_simulation::identity::GENERATED + 1)
+                ))
         );
         act(
             &mut engine,

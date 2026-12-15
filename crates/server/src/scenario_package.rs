@@ -76,6 +76,7 @@ use diagnostics::{Origin, PathSegment, ReferenceValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 pub use source::{resolve_source, ResolvedSource};
+use tor_simulation::identity::IdentitySpace;
 pub use tor_simulation::EdibleSpec;
 use tor_simulation::Game;
 use tor_world::{Direction, Extent, Location, Passage, Position, Region, RegionId, World};
@@ -1775,13 +1776,6 @@ impl Package {
                 .ok_or_else(|| fail("Authored feature identity overflow"))
         };
         Ok(crate::generation_recipe::FeatureBases {
-            doors: next(
-                self.index
-                    .regions
-                    .iter()
-                    .flat_map(|r| r.doors.iter().copied())
-                    .max(),
-            )?,
             traps: next(
                 self.index
                     .regions
@@ -3457,7 +3451,7 @@ impl Package {
         let mut actor_ids = BTreeSet::new();
         for c in &self.manifest.characters {
             require(
-                c.id > 0 && c.id < u64::MAX && actor_ids.insert(c.id) && c.turn_ticks > 0,
+                IdentitySpace::authorable(c.id) && actor_ids.insert(c.id) && c.turn_ticks > 0,
                 "Duplicate/invalid character ID or duration",
             )?;
             require(
@@ -3566,20 +3560,20 @@ impl Package {
             }
             for a in &r.actors {
                 require(
-                    a.id > 0 && a.id < u64::MAX && actor_ids.insert(a.id),
+                    IdentitySpace::authorable(a.id) && actor_ids.insert(a.id),
                     "Duplicate/invalid actor ID",
                 )?;
                 starts.insert(a.id, r.id);
             }
             for i in &r.items {
                 require(
-                    i.id > 0 && i.id < u64::MAX && item_ids.insert(i.id),
+                    IdentitySpace::authorable(i.id) && item_ids.insert(i.id),
                     "Duplicate/invalid item ID",
                 )?;
             }
             for d in &r.doors {
                 require(
-                    *d > 0 && *d < u64::MAX && door_ids.insert(*d),
+                    IdentitySpace::authorable(*d) && door_ids.insert(*d),
                     "Duplicate/invalid door ID",
                 )?;
             }
@@ -4219,7 +4213,8 @@ impl Package {
             self.check_region(r)?;
         }
         let (actors, items, doors) = index.ceilings;
-        game.reserve_identities(actors, items, doors);
+        game.reserve_identities(actors, items, doors)
+            .map_err(|e| fail(format!("Authored identities: {e:?}")))?;
         let all: Vec<&RegionDef> = defs.iter().map(|d| &**d).collect();
         let anchors = resolved_anchors(&all);
         self.add_geometry(&mut game, &all)?;
@@ -4523,41 +4518,15 @@ impl Package {
             )?,
             ceiling(&mut regions.iter().flat_map(|r| r.doors.iter().copied()))?,
         );
-        // Generated regions take identities above every authored one (even
-        // omitted characters', so the ranges don't depend on the selection),
-        // each region in its own range; the ceilings cover them all.
-        let generated_base = (
-            ceiling(
-                &mut self
-                    .manifest
-                    .characters
-                    .iter()
-                    .map(|c| c.id)
-                    .chain(regions.iter().flat_map(|r| r.actors.iter().map(|a| a.id))),
-            )?,
-            ceiling(&mut regions.iter().flat_map(|r| r.items.iter().map(|i| i.id)))?,
-        );
-        // Reserved up to a fixed end, so the ceilings (which every game
-        // state records) don't grow with the package.
-        let mut ceilings = ceilings;
-        let feature_bases = self.feature_bases()?;
-        ceilings.2 = ceilings
-            .2
-            .max(self.generated_feature_ceiling(feature_bases.doors)?);
-        self.generated_feature_ceiling(feature_bases.traps)?;
+        // Generated actors, items and doors take their own region's
+        // namespace, so the ceilings cover only authored identities, all in
+        // the setup namespace. Generated traps still take a numeric range.
+        self.generated_feature_ceiling(self.feature_bases()?.traps)?;
         if let Some(last) = regions.iter().filter(|r| r.generated).map(|r| r.id).max() {
             require(
                 last <= MAX_REGIONS as u64,
                 format!("Generated region ids must be at most {MAX_REGIONS}"),
             )?;
-            let end = |base: u64| {
-                (MAX_REGIONS as u64)
-                    .checked_mul(crate::generator::IDENTITY_STRIDE)
-                    .and_then(|n| n.checked_add(base))
-                    .ok_or_else(|| fail("Authored identity too large"))
-            };
-            ceilings.0 = ceilings.0.max(end(generated_base.0)?);
-            ceilings.1 = ceilings.1.max(end(generated_base.1)?);
         }
         Ok(PackageIndex {
             procedural_worlds: self.manifest.procedural_worlds.clone(),
@@ -4585,7 +4554,6 @@ impl Package {
             spawns: spawns_by_region,
             ceilings,
             seed,
-            generated_base,
             appearances: self.appearance_mapping(seed)?,
             lookups: std::cell::Cell::new(0),
         })
@@ -4606,7 +4574,8 @@ impl Package {
         game.defer_initial_awareness()
             .map_err(|error| fail(format!("Initial awareness construction: {error:?}")))?;
         let (actors, items, doors) = index.ceilings;
-        game.reserve_identities(actors, items, doors);
+        game.reserve_identities(actors, items, doors)
+            .map_err(|e| fail(format!("Authored identities: {e:?}")))?;
         // Only regions the run refers to are declared now: where its
         // characters and client-controlled actors start.
         // Transitions declare the rest as they're needed.
@@ -5671,13 +5640,11 @@ pub(crate) struct PackageIndex {
     homes: BTreeMap<u64, Location>,
     /// Actors by the region they start in: identity, start, turn length.
     spawns: BTreeMap<u64, Vec<(u64, Location, u64)>>,
-    /// One more than the largest actor, item and door identity the package
-    /// can make, generated ones included.
+    /// One more than the largest authored actor, item and door identity.
+    /// Generated ones are in their own regions' namespaces.
     ceilings: (u64, u64, u64),
     /// The game's seed; semantic generator inputs derive independent streams.
     seed: u64,
-    /// Where generated actor and item identity ranges start.
-    generated_base: (u64, u64),
     appearances: BTreeMap<tor_simulation::ItemIdentity, AppearanceEntry>,
     /// Region definitions handed out, for scaling contracts.
     lookups: std::cell::Cell<usize>,
@@ -5728,17 +5695,6 @@ impl PackageIndex {
     }
     pub(crate) fn creature_catalog(&self) -> &crate::creature_authoring::CompiledCatalog {
         self.definitions.creature_catalog()
-    }
-
-    pub(crate) fn named_birth_floors(&self, package: &Package) -> Option<(u64, u64)> {
-        let kit = package
-            .manifest
-            .characters
-            .iter()
-            .find(|actor| actor.id == package.selected)?
-            .loadout
-            .len();
-        Some((self.ceilings.0, self.ceilings.1.checked_add(kit as u64)?))
     }
 
     pub(crate) fn item_discoveries(
@@ -5866,18 +5822,10 @@ impl PackageIndex {
                 .map(Arc::new)
                 .ok_or_else(|| fail("Region missing from generated group"));
         }
-        let first = |base: u64| {
-            (id - 1)
-                .checked_mul(crate::generator::IDENTITY_STRIDE)
-                .and_then(|n| n.checked_add(base))
-                .ok_or_else(|| fail("Generated region id too large"))
-        };
+        let first = IdentitySpace::generated(tor_world::RegionId(id), 0)
+            .ok_or_else(|| fail("Generated region id too large"))?;
         Ok(Arc::new(crate::generator::materialize(
-            &def,
-            generate,
-            self.seed,
-            first(self.generated_base.0)?,
-            first(self.generated_base.1)?,
+            &def, generate, self.seed, first, first,
         )?))
     }
 
@@ -6001,6 +5949,7 @@ mod region_lifecycle_tests {
             crate::Streaming {
                 active_radius: 0,
                 load_radius: 0,
+                release_every: 0,
             },
         )
         .unwrap()

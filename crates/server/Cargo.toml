@@ -14,6 +14,8 @@ service-contract-host = []
 retention-profile = []
 # Offline balance survey; no server command or protocol capability.
 rogue-loot-survey = []
+# Record each commit's read and write sets for offline measurement.
+read-sets = ["tor-simulation/read-sets"]
 
 [[bin]]
 name = "tor-service-contract-host"

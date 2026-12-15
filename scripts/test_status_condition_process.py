@@ -157,7 +157,7 @@ class StatusConditionHelpers:
     def assert_no_private_operands(self, value):
         if isinstance(value, dict):
             for key, child in value.items():
-                self.assertNotIn(key, ("rules_rng", "holds", "item_payment", "reserved_by",
+                self.assertNotIn(key, ("draws", "holds", "item_payment", "reserved_by",
                                        "on_success", "on_failure", "qualification", "raw_sample"))
                 self.assert_no_private_operands(child)
         elif isinstance(value, list):
@@ -434,6 +434,8 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
                 player.stop(); server.stop()
 
     def test_region_frozen_time_preserves_status_work_holds_and_all_creature_clocks(self):
+        from status_condition_package import PACKAGE_RELEASE_TICKS
+
         package = prepare(self, "status-streaming", streaming=True)
         server = self.server("--checkpoint-interval", 1, scenario=package, wizard=True)
         mover, initial = self.client()
@@ -467,7 +469,7 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
                          - int(combat(paused)["preparation_remaining"]), 50)
         self.assertEqual(condition(saved, actor=2)["phase"], "active")
         self.assertEqual(saved["tick"] - saved["actors"]["2"]["active_since"], 25)
-        self.assertEqual(condition_remaining(saved, STILLNESS, 2), 175)
+        self.assertEqual(condition_remaining(saved, STILLNESS, 2), PACKAGE_RELEASE_TICKS + 175)
         for field in ("plan", "hold", "item_payment", "progress", "intention"):
             self.assertEqual(saved["actors"]["2"]["pending"][field], pending[field], field)
         self.assertEqual(saved["items"]["12"], original["items"]["12"])
@@ -481,19 +483,20 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
                          - int(combat(working)["own_stats"]["health_recovery"]["elapsed_ticks"]), elapsed)
         subject.stop()
         wizard = self.wizard()
-        active_report = self.inspection(wizard, actor=2)
         self.wizard_command(wizard, "teleport 1 3 16 1 0")
+        before_release = checkpoint(self, mover)
+        self.assertEqual(before_release["tick"], saved["tick"], "teleport does not advance time")
+        self.assertNotIn("2", before_release["frozen_at"], "leaving does not release between ticks")
+        release = ((saved["tick"] // PACKAGE_RELEASE_TICKS) + 1) * PACKAGE_RELEASE_TICKS
+        for _ in range((release - saved["tick"]) // 25):
+            self.assertIsNone(self.act(mover, {"type": "wait"})["error"])
         frozen = checkpoint(self, mover)
-        # Freezing settles the lazy prefix before recording the frozen stamp.
-        # Compare authoritative projected stats across that representation
-        # change, then require exact raw equality throughout frozen world time.
-        self.assertEqual(frozen["frozen_at"]["2"], saved["tick"])
-        self.assertEqual(actor_clock(frozen, 2), actor_clock(saved, 2))
+        self.assertEqual(frozen["tick"], release)
+        self.assertEqual(frozen["frozen_at"]["2"], release)
+        self.assertEqual(actor_clock(frozen, 2), release)
         self.assertEqual(condition_remaining(frozen, STILLNESS, 2),
-                         condition_remaining(saved, STILLNESS, 2))
+                         condition_remaining(saved, STILLNESS, 2) - (release - saved["tick"]))
         frozen_report = self.inspection(wizard, actor=2)
-        self.assertEqual({key: value for key, value in frozen_report.items() if key != "revision"},
-                         {key: value for key, value in active_report.items() if key != "revision"})
         self.assertEqual(frozen["actors"]["2"]["pending"], saved["actors"]["2"]["pending"])
         self.assertEqual(frozen["items"]["12"], saved["items"]["12"])
         for restart in (False, True):
@@ -507,6 +510,9 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
             self.assertEqual(actor_creature(advanced, 2), actor_creature(frozen, 2))
             self.assertEqual(advanced["actors"]["2"]["pending"], frozen["actors"]["2"]["pending"])
             self.assertEqual(advanced["items"]["12"], frozen["items"]["12"])
+            report = self.inspection(wizard, actor=2)
+            self.assertEqual({key: value for key, value in report.items() if key not in {"revision", "tick"}},
+                             {key: value for key, value in frozen_report.items() if key not in {"revision", "tick"}})
             if not restart:
                 mover.stop(); wizard.stop(); server.stop()
                 server = self.server("--checkpoint-interval", 1, scenario=package, wizard=True, seed=None)
@@ -546,7 +552,7 @@ class StatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
         self.assertEqual(expired["items"]["12"], thawed["items"]["12"], "Resume cannot spend or re-hold a bandage")
         self.assertEqual(resource(continued, "stamina"), resource(restored, "stamina"))
         self.assertEqual(actor_creature(expired, 2)["holds"], actor_creature(thawed, 2)["holds"])
-        self.assertEqual(expired["rules_rng"], thawed["rules_rng"])
+        self.assertEqual(expired["draws"], thawed["draws"])
         elapsed = deadline - thawed["tick"]
         self.assertEqual(cooldown(restored) - cooldown(continued), elapsed, "Resume does not restart cooldown")
         self.assertEqual(combat(restored)["own_stats"]["nutrition"]["reserve"]

@@ -74,7 +74,7 @@ pub(super) fn retrieval_game() -> Game {
 #[test]
 fn actual_deep_entries_create_then_relocate_one_ordinary_identity() {
     let mut game = retrieval_game();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
     assert_eq!(game.unique_retrieval_state().unwrap().item, None);
     game.begin_retrieval_transaction();
@@ -108,8 +108,9 @@ fn actual_deep_entries_create_then_relocate_one_ordinary_identity() {
         "revisit never duplicates population receipts"
     );
     assert_eq!(game.items.len(), 1);
-    assert_eq!(game.next_item_id, item.0 + 1);
-    assert_eq!(game.rules_rng, rng);
+    // The item is the last issued in its region's namespace.
+    assert!(game.item_ids.issued(item.0) && !game.item_ids.issued(item.0 + 1));
+    assert_eq!(game.draws.clone(), rng);
 }
 #[test]
 fn carried_deep_entry_preserves_item_and_placement_stream() {
@@ -198,7 +199,7 @@ fn the_surface_exit_never_ends_the_run_by_itself() {
 #[test]
 fn late_artifact_allocation_failure_discards_population_and_entry() {
     let mut game = retrieval_game();
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
     assert_eq!(
         game.teleport(ActorId(1), at(2, 0, 1)),
@@ -522,9 +523,14 @@ fn checkpoint_objective_validation_is_specific_to_each_boundary() {
         encoded["unique_retrieval"].is_object(),
         "checkpoint must carry objective state"
     );
-    for field in ["tick", "next_item_id", "next_actor_id"] {
+    for field in ["tick", "item_ids", "actor_ids"] {
         let mut bad = encoded.clone();
-        bad[field] = serde_json::json!(0);
+        // A zero clock, or identity counters that issued nothing.
+        bad[field] = if field == "tick" {
+            serde_json::json!(0)
+        } else {
+            serde_json::json!({})
+        };
         let mut context = RestoreContext::new(&shared, game.content.clone());
         let spatial_binding: crate::checkpoint::Snapshot =
             serde_json::from_value(encoded.clone()).unwrap();
@@ -927,7 +933,8 @@ fn ordinary_take_drop_preserves_identity_and_the_exit_never_ends_the_run() {
         "taking while standing at the exit is not an ascent"
     );
     assert_eq!(game.items.len(), 1);
-    assert_eq!(game.next_item_id, item.0 + 1);
+    // The item is the last issued in its region's namespace.
+    assert!(game.item_ids.issued(item.0) && !game.item_ids.issued(item.0 + 1));
     game.act(ActorId(1), Action::Move(Direction::Up)).unwrap();
     assert!(!game.run_outcome().terminal, "only scripts end the run");
 }

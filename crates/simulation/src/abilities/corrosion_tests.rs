@@ -382,9 +382,9 @@ fn corrosion_owned_plan_amount_and_item_state_are_strict() {
 #[test]
 fn later_lifecycle_failure_rolls_back_corrosion_sheet_rng_and_paid_action() {
     let mut game = fixture_with_tail(Some(armor()), 1, true);
-    game.next_item_id = u64::MAX;
+    game.leave_item_identities(0);
     let before = game.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let hold = game.preparation(ActorId(1)).unwrap().hold.unwrap();
     let mut expected = game.creature(ActorId(1)).unwrap().into_owned();
     assert_eq!(expected.costs().reservations().len(), 1);
@@ -403,16 +403,16 @@ fn later_lifecycle_failure_rolls_back_corrosion_sheet_rng_and_paid_action() {
     });
     assert_eq!(result, Err(crate::GameError::IdentityExhausted));
     assert_eq!(game, before);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     let mut legal = before;
-    legal.next_item_id = 22;
+    legal.item_ids = crate::identity::IdentitySpace::from_counters([(0, 22)].into()).unwrap();
     legal
         .with_recovery_transition(true, |candidate| {
             candidate.tick = 10;
             candidate.resolve_preparations()
         })
         .unwrap();
-    assert_ne!(legal.rules_rng, rng);
+    assert_ne!(legal.draws.clone(), rng);
     assert_eq!(
         legal.creature(ActorId(1)).unwrap().costs().resources(),
         expected.costs().resources()

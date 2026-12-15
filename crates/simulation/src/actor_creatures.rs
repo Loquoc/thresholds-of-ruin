@@ -790,9 +790,11 @@ mod preparation_cost_tests {
 
     #[test]
     fn a_missed_attack_still_pays_the_resolution_cost() {
-        let seed = (0u64..32)
+        // The game seed is the draw root; the attacker rolls from its own stream.
+        let seed = (0u64..64)
             .find(|&seed| {
-                let mut rng = seed;
+                let (game, actor, _, _) = charged_game_with_seed(seed);
+                let mut rng = game.draw_stream(actor);
                 crate::dice::roll_check(&mut rng, crate::dice::Edge::default()).kept < 10
             })
             .unwrap();

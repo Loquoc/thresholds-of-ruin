@@ -640,14 +640,14 @@ fn public_act_and_apply_seal_before_snapshot_and_keep_queries_pure() {
     game.act(ActorId(1), crate::Action::Wait).unwrap();
     game.apply(damage(ActorId(2), ActorId(1), 1)).unwrap();
     let before = game.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let tick = game.tick();
     let expected = events(&game, ActorId(1));
     for _ in 0..3 {
         assert_eq!(events(&game, ActorId(1)), expected);
     }
     assert_eq!(game, before);
-    assert_eq!((game.rules_rng, game.tick()), (rng, tick));
+    assert_eq!((game.draws.clone(), game.tick()), (rng, tick));
     assert_eq!(events(&restored(&game), ActorId(1)), expected);
     assert!(game.event_origins.entries.is_empty());
 }
@@ -3105,7 +3105,7 @@ fn teleport_visual_caps_leave_relocation_and_required_feedback_intact() {
     // Only one more optional receipt fits. Other ordinary receipts must
     // still bind, including feedback after a real relocation.
     game.event_receipts.teleport_bindings = crate::limits::TELEPORT_VISUAL_RECEIPTS - 1;
-    let mut rng = game.rules_rng;
+    let mut rng = game.draw_stream(ActorId(1));
     let landed = game
         .with_effect_publication(|next| {
             let landed = next.relocate_teleport_trap(actor, &mut rng)?.unwrap();

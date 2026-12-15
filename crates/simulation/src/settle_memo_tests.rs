@@ -353,3 +353,40 @@ fn linked_regions_are_computed_once_per_world_and_filtered_per_use() {
         "the unchanged copy keeps its own world's links"
     );
 }
+
+#[test]
+fn a_reused_settlement_is_anchored_at_the_state_it_was_proven_for() {
+    let (mut game, actor) = corridor(6);
+    let proposed = sets(&[2], &[2]);
+    let source = Source(true);
+    plan(&game, &proposed, &source);
+    game.actors.get_mut(&actor).unwrap().location = at(2, 6);
+    let (_, reused) = plan(&game, &proposed, &source);
+    assert!(reused, "an ordinary step inside the region moves no pin");
+    let (anchor, _) = game
+        .lifecycle
+        .settled
+        .0
+        .lock()
+        .clone()
+        .expect("a settlement");
+    let frame = game
+        .mutation_frame_since(&anchor.identity)
+        .expect("the anchor is an ancestor of the current state");
+    assert!(
+        frame.actors.is_empty(),
+        "first-red: a reuse moves the anchor, so the next check reads only later changes"
+    );
+    assert!(
+        anchor.index.shares_storage(&game.region_contributions()),
+        "first-red: the next check compares edges with the index it last proved"
+    );
+    // The moved anchor still certifies a later reuse and a later resettle.
+    game.actors.get_mut(&actor).unwrap().location = at(2, 5);
+    assert!(plan(&game, &proposed, &source).1);
+    game.actors.get_mut(&actor).unwrap().location = at(3, 5);
+    assert!(
+        !plan(&game, &proposed, &source).1,
+        "crossing into region 3 resettles"
+    );
+}

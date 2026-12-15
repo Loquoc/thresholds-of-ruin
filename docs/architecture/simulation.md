@@ -59,6 +59,59 @@ elapsed interval without accelerating those clocks. Until-removed conditions
 have no timer to advance and create no expiry deadline; they use the ordinary
 condition book and removal/reconciliation boundary.
 
+### Keyed rules draws
+
+Rules randomness is keyed by owner, not drawn from one game-wide sequence. Each
+actor, each region and the world has its own SplitMix64 stream whose first state
+derives from the game seed and the owner alone. A draw belongs to the actor whose
+check, roll or clock it is. An item placed without a carrier draws from the
+region it lands in, and wandering population draws from the world. One actor's
+rolls therefore do not depend on how many other actors rolled earlier, which is
+what lets regions be simulated speculatively in parallel and still commit
+identical results (see the [parallel-regions plan](../plans/parallel-regions.md)).
+
+Saves record the seed and only the streams that have advanced; a stream back at
+its first state is omitted, so equal games have equal saves. A save that lists an
+owner twice or stores an unadvanced stream is rejected. Each owner's state is
+stored as soon as it is drawn, so two draws for one owner in the same action
+continue one stream rather than repeating a roll. `scripts/rules_draws.py` is an
+independent oracle for process tests. Script runtime randomness is separate and
+not yet keyed.
+
+### Structured identities
+
+Actor, item, door and hold identities are `(namespace << 32) | sequence`, and
+sequence 0 is never issued. Namespace 0 belongs to scenario setup: authored
+identities, setup placement (`spawn_actor`, `place_item`, `place_door`) and a
+selected character's starting kit. Region `r` owns namespace `r`. Each kind
+keeps one counter per namespace (`identity::IdentitySpace`), so creating an
+entity in one region never moves another region's counter. An identity was
+issued exactly when its sequence is below its namespace's counter; validation
+asks that question instead of comparing with one game-wide next value.
+
+The first 1024 sequences of a region's namespace belong to content generated
+with the region: generated actors, items and doors take them in order. They
+count as issued before the region is built, so unbuilt regions need no
+reservations. Creation during play starts after them, in the region where the
+new entity starts: a birth's region, a dying actor's region for its remains,
+the source or destination for a split stack, the holder's region for a hold,
+and the target cell's region for trap ammunition, wizard spawns and placement,
+and script `ctx:place_item`.
+An audit can therefore check a recorded population birth, named spawn or
+retrieval item by its identity and placement alone: it must be in the
+placement region's namespace and after the generated block.
+
+The scheduler still breaks readiness ties by actor identity. Setup actors
+therefore come first, then each region's actors in creation order, lowest
+region first. Creation in one region never reorders another region's actors.
+
+Packages author identities only in the setup namespace, below 2^32, so one
+ceiling per kind reserves them all. Regions numbered 2^32 or above have no
+namespace and cannot create entities. Saves store each kind's counters for the
+namespaces that have moved; rewind keeps the highest counter of each namespace
+from the abandoned future. Script identities are strings such as `actor:12`, so
+they keep all 64 bits.
+
 ## Actions and atomicity
 
 Human, autonomous and travel requests admit bounded intentions to a simulation-owned
@@ -576,6 +629,35 @@ proof. A sealed boundary supplies its canonical shared scene directly; an open
 batch retains the full event-fact fallback. Current-side historical authority is
 still captured and recorded synchronously. Neither projection split changes
 revision numbering, event disclosure, or query purity.
+
+### Write sets
+
+`Game::write_set_since` derives what a candidate changed since its base game. It
+compares the two part by part, skipping parts that still share storage and
+comparing the rest by value. It does not use the mutation ledgers, so it is an
+independent check of them. A changed actor or item writes the regions it was in
+before and is in after. Per-actor table entries, actor and region draw streams,
+and a region's identity namespace are writes to that region. Every other part
+of `Game` is a named world-wide `WorldState` group. Derived caches and host
+outputs are never writes. `Game` is destructured without a rest pattern, so a
+new field must be classified before it compiles. The
+[parallel-regions plan](../plans/parallel-regions.md#phase-3-write-sets-december-14-2026)
+uses write sets to decide which actions conflict.
+
+### Read sets
+
+`read_set::Recording` records the regions a transition reads on the current
+thread. The actor and item stores report each read: an actor or ground item
+reads its region, a carried item its carrier's region, and a location lookup
+that location's region. Looking up a missing identity reads the region whose
+namespace would create it. Iterating every actor or item, or a world-wide
+index, is a scan, counted by call site. Recording exists only in tests and
+with the simulation crate's `read-sets` feature; otherwise the hooks compile
+to nothing. Reads of state outside the two stores, such as geometry, content
+and scripts, aren't recorded: that state is world-wide, and a write to it
+conflicts with every transition. The
+[parallel-regions plan](../plans/parallel-regions.md#phase-3-read-sets-december-14-2026)
+records what the sets show about the current simulation.
 
 ### Derived caches
 

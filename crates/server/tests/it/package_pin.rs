@@ -32,6 +32,7 @@ fn seven_halls_built(out: &Path) -> Scenario {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 6,
+        release_every: 0,
     });
     scenario
 }
@@ -389,6 +390,7 @@ fn a_region_nothing_links_to_doesnt_block_resuming_without_the_package() {
     scenario.streaming = Some(Streaming {
         active_radius: 0,
         load_radius: 6,
+        release_every: 0,
     });
     let save = temp.path().join("game.db");
     let mut engine = Engine::open_with_policy(&save, scenario, replay_everything()).unwrap();

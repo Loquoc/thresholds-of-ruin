@@ -1,0 +1,159 @@
+use super::*;
+use crate::Action;
+use std::num::NonZeroU64;
+use tor_world::{Direction, Location, Position};
+
+fn at(region: u64, x: i32) -> Location {
+    Location {
+        region: RegionId(region),
+        position: Position { x, y: 1, z: 0 },
+    }
+}
+
+/// A five-region corridor with neutral actors at `(region, x)`.
+fn corridor(places: &[(u64, i32)]) -> (Game, Vec<ActorId>) {
+    let mut game = Game::region_corridor(42, 5, crate::test_creatures::content());
+    let mut actors = Vec::new();
+    for &(region, x) in places {
+        let actor = game
+            .spawn_actor(at(region, x), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        crate::test_creatures::configure(
+            &mut game,
+            actor,
+            "neutral",
+            crate::test_creatures::species(),
+        );
+        actors.push(actor);
+    }
+    (game, actors)
+}
+
+fn regions(ids: &[u64]) -> BTreeSet<RegionId> {
+    ids.iter().copied().map(RegionId).collect()
+}
+
+#[test]
+fn an_unchanged_copy_writes_nothing() {
+    let (game, _) = corridor(&[(1, 2), (3, 4)]);
+    let copy = game.clone();
+    assert!(copy.write_set_since(&game).is_empty());
+}
+
+#[test]
+fn editing_an_actor_writes_only_its_region() {
+    let (game, actors) = corridor(&[(1, 2), (3, 4), (5, 6)]);
+    let mut candidate = game.clone();
+    candidate.actors.get_mut(&actors[1]).unwrap().ready_at += 1;
+    assert_eq!(
+        candidate.write_set_since(&game),
+        WriteSet {
+            regions: regions(&[3]),
+            world: BTreeSet::new(),
+        }
+    );
+}
+
+#[test]
+fn crossing_into_the_next_region_writes_both_regions() {
+    let (game, actors) = corridor(&[(2, 11), (4, 4)]);
+    let mut candidate = game.clone();
+    candidate
+        .act(actors[0], Action::Move(Direction::East))
+        .unwrap();
+    assert_eq!(candidate.actors[&actors[0]].location.region, RegionId(3));
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[2, 3]), "{writes:?}");
+}
+
+#[test]
+fn creating_an_actor_in_play_writes_its_region_and_identity_namespace() {
+    let (game, _) = corridor(&[(1, 2)]);
+    let mut candidate = game.clone();
+    let spawned = candidate
+        .spawn_actor_in_region(at(4, 5), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    assert!(crate::identity::IdentitySpace::born_in(
+        spawned.0,
+        RegionId(4)
+    ));
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[4]), "{writes:?}");
+    assert!(!writes.world.contains(&WorldState::SetupIdentities));
+}
+
+#[test]
+fn setup_identities_and_ground_items_are_attributed() {
+    let (game, _) = corridor(&[(1, 2)]);
+    let mut candidate = game.clone();
+    candidate
+        .place_item(at(5, 3), "item.test.token".parse().unwrap(), "token".into())
+        .unwrap();
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[5]), "{writes:?}");
+    assert!(writes.world.contains(&WorldState::SetupIdentities));
+}
+
+#[test]
+fn world_wide_changes_are_named_and_detaching_alone_is_not_a_write() {
+    let (game, actors) = corridor(&[(1, 2), (2, 2)]);
+    let mut candidate = game.clone();
+    let _ = std::ops::DerefMut::deref_mut(&mut candidate.world);
+    let _ = std::ops::DerefMut::deref_mut(&mut candidate.intentions);
+    assert!(
+        candidate.write_set_since(&game).is_empty(),
+        "an equal detached copy changes nothing a later reader can see"
+    );
+
+    candidate.combat.selected = Some(actors[1]);
+    candidate.tick += 1;
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(
+        writes.world,
+        BTreeSet::from([WorldState::Combat, WorldState::Tick])
+    );
+    assert!(writes.regions.is_empty());
+}
+
+#[test]
+fn a_conflict_needs_a_shared_region_or_a_world_wide_write() {
+    let region = WriteSet {
+        regions: regions(&[2]),
+        world: BTreeSet::new(),
+    };
+    assert!(region.conflicts_with(&regions(&[2, 3]), false));
+    assert!(!region.conflicts_with(&regions(&[3]), false));
+    assert!(
+        region.conflicts_with(&regions(&[3]), true),
+        "a reader of world-wide state sees every region's writes"
+    );
+    let world = WriteSet {
+        regions: BTreeSet::new(),
+        world: BTreeSet::from([WorldState::Geometry]),
+    };
+    assert!(world.conflicts_with(&BTreeSet::new(), false));
+    assert!(!WriteSet::default().conflicts_with(&regions(&[1]), true));
+}
+
+#[test]
+fn a_write_set_is_empty_exactly_when_the_games_are_equal() {
+    // A run of real transitions, each checked against the game's own
+    // equality, so a change no field comparison reports would fail here.
+    let (mut game, _) = corridor(&[(1, 2), (1, 6), (2, 3), (3, 8), (4, 1), (5, 10)]);
+    for _ in 0..40 {
+        let base = game.clone();
+        let Some(next) = game.next_actor() else { break };
+        let action = if game.actors[&next].location.position.x < 6 {
+            Action::Move(Direction::East)
+        } else {
+            Action::Move(Direction::West)
+        };
+        if game.act(next, action).is_err() {
+            game.act(next, Action::Wait).unwrap();
+        }
+        let writes = game.write_set_since(&base);
+        assert_eq!(writes.is_empty(), game == base, "{writes:?}");
+        assert!(writes.regions.contains(&base.actors[&next].location.region));
+        assert_eq!(game.clone().write_set_since(&game), WriteSet::default());
+    }
+}

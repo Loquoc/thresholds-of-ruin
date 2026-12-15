@@ -21,10 +21,69 @@ type PerceivedBodies = Vec<(ActorId, BodyCells)>;
 pub(crate) struct ActorMutation {
     /// `None` when the actor did not exist before.
     pub(crate) before: Option<BodyPlacement>,
+    /// Whether a write in the interval changed what the actor's region pins
+    /// read besides its placement, or removed it. See [`PinInputs`].
+    pub(crate) pins: bool,
 }
 impl MutationChange for ActorMutation {
-    /// The earliest placement is the interval's start.
-    fn append(&mut self, _later: &Self) {}
+    /// The earliest placement is the interval's start; any write's pin
+    /// change is the interval's.
+    fn append(&mut self, later: &Self) {
+        self.pins |= later.pins;
+    }
+}
+
+/// What an actor's region pins read besides where its body stands: being
+/// alive, a fall it rides, its preparation's target, launch cells, step
+/// destination and paid items, and who reserved its conditions. See
+/// `Game::live_regions` and the actor's contribution row. Compared before
+/// and after each write, so residency can skip actors that only moved.
+#[derive(PartialEq, Eq)]
+struct PinInputs {
+    alive: bool,
+    fall: Option<ActorId>,
+    target: Option<ActorId>,
+    launch: Vec<Location>,
+    step: Option<(Location, u8)>,
+    payment: Vec<crate::ItemId>,
+    reserved: Vec<ActorId>,
+}
+impl PinInputs {
+    fn capture(actor: &Actor) -> Self {
+        let pending = actor.pending.as_ref();
+        let plan = pending.map(|pending| &pending.plan);
+        let launch = plan
+            .and_then(|plan| plan.as_ray().map(|ray| &ray.launch_footprint))
+            .into_iter()
+            .chain(plan.and_then(|plan| plan.as_projectile().map(|p| &p.launch_footprint)))
+            .flat_map(|cells| cells.iter().copied())
+            .collect();
+        Self {
+            alive: actor.alive(),
+            fall: actor.motion.active_fall.map(|fall| fall.owner),
+            target: plan.and_then(|plan| plan.work().target()),
+            launch,
+            step: plan
+                .and_then(|plan| plan.as_ability())
+                .and_then(|plan| plan.step)
+                .map(|step| (step.destination(), step.context.destination_orientation())),
+            payment: pending
+                .map(|pending| pending.item_payment.refs().iter().map(|r| r.item).collect())
+                .unwrap_or_default(),
+            reserved: actor
+                .combat
+                .as_ref()
+                .map(|combat| {
+                    combat
+                        .creature()
+                        .conditions()
+                        .instances()
+                        .filter_map(|entry| entry.reserved_by)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// Where an actor's body stands.
@@ -179,13 +238,17 @@ impl BodyEntry {
 #[derive(Clone, Default)]
 struct Bodies {
     geometry: Option<GeometrySnapshot>,
-    entries: Shared<BTreeMap<ActorId, Shared<BodyEntry>>>,
+    entries: crate::chunked_map::ChunkedMap<ActorId, Shared<BodyEntry>>,
     cells: Shared<RegionMap<Location, Occupants>>,
     dirty: BTreeSet<ActorId>,
 }
 
 impl Bodies {
-    fn refresh(&mut self, actors: &BTreeMap<ActorId, Shared<Actor>>, world: &World) {
+    fn refresh(
+        &mut self,
+        actors: &crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>>,
+        world: &World,
+    ) {
         let geometry = world.geometry_snapshot();
         if self.geometry.as_ref() != Some(&geometry) {
             *self = Self {
@@ -243,7 +306,7 @@ impl Bodies {
 
 #[derive(Clone, Default)]
 pub(crate) struct ActorStore {
-    entries: Shared<BTreeMap<ActorId, Shared<Actor>>>,
+    entries: crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>>,
     regions: Members,
     held_owners: Members,
     timer_deadlines: Shared<BTreeSet<(u64, ActorId)>>,
@@ -266,7 +329,7 @@ pub(crate) struct ActorStore {
     /// visibility inputs change (when it also renews `visibility_epoch`).
     /// Revisions are globally unique, so equal values on two branches mean
     /// the inputs were inherited unchanged.
-    visibility_versions: Shared<BTreeMap<ActorId, u64>>,
+    visibility_versions: crate::chunked_map::ChunkedMap<ActorId, u64>,
     bodies: CacheCell<Bodies>,
     mutations: MutationLedger<ActorId, ActorMutation>,
 }
@@ -290,27 +353,50 @@ impl Index<&ActorId> for ActorStore {
     type Output = Actor;
 
     fn index(&self, id: &ActorId) -> &Self::Output {
-        &self.entries[id]
+        self.get(id).expect("indexed actor")
     }
 }
 
 impl ActorStore {
+    /// Actors whose records differ from `base`'s, in identity order.
+    pub(crate) fn changed_actors(&self, base: &Self) -> Vec<ActorId> {
+        self.entries.changed_keys(&base.entries)
+    }
+    /// The world-wide perception and visibility revisions.
+    pub(crate) fn revisions(&self) -> (u64, u64) {
+        (self.perception_revision, self.visibility_epoch)
+    }
     pub(crate) fn mutation_cursor(&self) -> MutationCursor<ActorId, ActorMutation> {
         self.mutations.cursor()
     }
     pub(crate) fn mutation_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
+        self.read(id);
         self.mutations.stamp(id)
+    }
+    /// Record a read of `id`: the region it is in, or the region that would
+    /// create it.
+    #[inline]
+    fn read(&self, id: &ActorId) {
+        match self.entries.get(id) {
+            Some(actor) => crate::read_set::region(actor.location.region),
+            None => crate::read_set::absent(id.0),
+        }
     }
     /// The publication whose content this actor's record still holds in
     /// every field but awareness: its latest publication, unless only
     /// awareness edits followed. Equal keys prove equal non-awareness
     /// content; see [`Actor::substance`].
     pub(crate) fn substance_stamp(&self, id: &ActorId) -> Option<MutationStamp> {
+        self.read(id);
         let actor = self.entries.get(id)?;
         actor.substance.or_else(|| self.mutations.stamp(id))
     }
     /// Every present actor's publication stamp, in identity order.
-    pub(crate) fn mutation_stamp_table(&self) -> &BTreeMap<ActorId, MutationStamp> {
+    #[track_caller]
+    pub(crate) fn mutation_stamp_table(
+        &self,
+    ) -> &crate::chunked_map::ChunkedMap<ActorId, MutationStamp> {
+        crate::read_set::scan();
         self.mutations.stamp_table()
     }
     /// Names the latest actor publication; see the mutation ledger's head.
@@ -343,10 +429,22 @@ impl ActorStore {
     // Keep payload ownership private. Callers borrow Actors, not their COW
     // handles, so existing clone/read semantics remain independent of storage.
     pub fn get(&self, id: &ActorId) -> Option<&Actor> {
+        let actor = self.entries.get(id).map(|actor| &**actor);
+        match actor {
+            Some(actor) => crate::read_set::region(actor.location.region),
+            None => crate::read_set::absent(id.0),
+        }
+        actor
+    }
+
+    /// An actor without recording a read, for read-set bookkeeping itself.
+    pub(crate) fn entries_get(&self, id: &ActorId) -> Option<&Actor> {
         self.entries.get(id).map(|actor| &**actor)
     }
 
+    #[track_caller]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&ActorId, &Actor)> + ExactSizeIterator {
+        crate::read_set::scan();
         self.entries.iter().map(|(id, actor)| (id, &**actor))
     }
 
@@ -356,14 +454,19 @@ impl ActorStore {
         self.entries.iter()
     }
 
+    #[track_caller]
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &Actor> + ExactSizeIterator {
+        crate::read_set::scan();
         self.entries.values().map(|actor| &**actor)
     }
 
+    #[track_caller]
     pub fn keys(&self) -> impl DoubleEndedIterator<Item = &ActorId> + ExactSizeIterator {
+        crate::read_set::scan();
         self.entries.keys()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -373,6 +476,7 @@ impl ActorStore {
     }
 
     pub fn contains_key(&self, id: &ActorId) -> bool {
+        self.read(id);
         self.entries.contains_key(id)
     }
 
@@ -401,7 +505,14 @@ impl ActorStore {
         let mut guised_owners = BTreeSet::new();
         let mut hallucination_clocks = BTreeSet::new();
         for (&id, actor) in &entries {
-            mutations.publish(id, ActorMutation { before: None }, true);
+            mutations.publish(
+                id,
+                ActorMutation {
+                    before: None,
+                    pins: true,
+                },
+                true,
+            );
             add_member(&mut regions, actor.location.region, id);
             if actor.guise.appearance().is_some() {
                 guised_owners.insert(id);
@@ -439,12 +550,12 @@ impl ActorStore {
             .iter()
             .filter_map(|(&id, actor)| actor.motion.active_fall.map(|_| id))
             .collect();
-        let visibility_versions = entries
+        let visibility_versions: crate::chunked_map::ChunkedMap<ActorId, u64> = entries
             .keys()
             .map(|&id| (id, fresh_perception_revision()))
             .collect();
         Self {
-            entries: Shared::new(entries),
+            entries: entries.into(),
             regions,
             held_owners,
             timer_deadlines: Shared::new(timer_deadlines),
@@ -460,7 +571,7 @@ impl ActorStore {
             hallucination_clocks: Shared::new(hallucination_clocks),
             perception_revision: fresh_perception_revision(),
             visibility_epoch: fresh_perception_revision(),
-            visibility_versions: Shared::new(visibility_versions),
+            visibility_versions,
             bodies: CacheCell::default(),
             mutations,
         }
@@ -473,7 +584,9 @@ impl ActorStore {
             .collect()
     }
 
+    #[track_caller]
     pub fn scheduled_timers(&self) -> impl Iterator<Item = (u64, ActorId)> + '_ {
+        crate::read_set::scan();
         self.timer_deadlines
             .iter()
             .copied()
@@ -482,9 +595,18 @@ impl ActorStore {
 
     /// Derived pending owners, ordered like ordinary timer settlement. This is
     /// rebuilt from authoritative actor clocks, never serialized or polled by UI.
+    /// Whether `id`'s baseline hunger is suspended now.
+    pub(crate) fn hunger_suspended(&self, id: &ActorId) -> bool {
+        self.get(id).is_some_and(hunger_suspended)
+    }
+    #[track_caller]
     pub(crate) fn suspended_hunger(&self) -> &BTreeSet<ActorId> {
+        crate::read_set::scan();
         &self.suspended_hunger
     }
+    // The three pending queues below are drained before every commit (see
+    // `drained`). Their members are only what the running transaction queued,
+    // so iterating them reads no other transaction's writes: not a scan.
     pub(crate) fn pending_searches(&self) -> impl Iterator<Item = ActorId> + '_ {
         self.pending_searches.iter().copied()
     }
@@ -497,9 +619,19 @@ impl ActorStore {
         self.pending_relocations.iter().copied()
     }
 
+    /// Whether no aggravation trial, periodic search or periodic relocation
+    /// is pending: true at every commit boundary.
+    pub(crate) fn drained(&self) -> bool {
+        self.pending_aggravation.is_empty()
+            && self.pending_searches.is_empty()
+            && self.pending_relocations.is_empty()
+    }
+
     /// Every actor whose relocation-closure contribution may be nonempty;
     /// every other actor's is empty whatever the rest of the game holds.
+    #[track_caller]
     pub(crate) fn relocation_footprints(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.relocation_footprints.iter().copied()
     }
 
@@ -528,12 +660,16 @@ impl ActorStore {
         }
     }
 
+    #[track_caller]
     pub fn contextual_recovery_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.contextual_recovery.iter().copied()
     }
 
     /// Derived lookup over only actors carrying one unsettled causal episode.
+    #[track_caller]
     pub fn active_fall_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.active_falls.iter().copied()
     }
 
@@ -544,6 +680,7 @@ impl ActorStore {
     /// One actor's visibility revision: unchanged exactly while its own
     /// visibility inputs are.
     pub(crate) fn visibility_version(&self, id: ActorId) -> Option<u64> {
+        self.read(&id);
         self.visibility_versions.get(&id).copied()
     }
 
@@ -552,6 +689,7 @@ impl ActorStore {
     }
 
     pub fn in_region(&self, region: RegionId) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::region(region);
         self.regions
             .get(&region)
             .into_iter()
@@ -560,6 +698,7 @@ impl ActorStore {
 
     /// Sparse source index excludes protection-only books.
     pub(crate) fn held_owners_in(&self, region: RegionId) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::region(region);
         self.held_owners
             .get(&region)
             .into_iter()
@@ -569,6 +708,7 @@ impl ActorStore {
     /// Includes every loaded actor's body, including corpses. Callers apply their
     /// existing life/freeze rules against authoritative entries after lookup.
     pub fn at(&self, world: &World, location: Location) -> Occupants {
+        crate::read_set::region(location.region);
         let mut bodies = self.bodies.lock();
         bodies.refresh(&self.entries, world);
         bodies.cells.get(&location).cloned().unwrap_or_default()
@@ -577,6 +717,13 @@ impl ActorStore {
     /// Ordered identities and authored body-cell order. Query only visible
     /// regions, using the smaller of their occupied and visible cell sets.
     pub fn perceived(&self, world: &World, visible: &BTreeSet<Location>) -> PerceivedBodies {
+        let mut last = None;
+        for at in visible {
+            if last != Some(at.region) {
+                last = Some(at.region);
+                crate::read_set::region(at.region);
+            }
+        }
         let mut bodies = self.bodies.lock();
         bodies.refresh(&self.entries, world);
         let mut ids = BTreeSet::new();
@@ -617,26 +764,31 @@ impl ActorStore {
             .collect()
     }
 
+    #[track_caller]
     pub(crate) fn has_guises(&self) -> bool {
+        crate::read_set::scan();
         !self.guised_owners.is_empty()
     }
 
     /// Actors carrying a hallucination clock, in identity order.
+    #[track_caller]
     pub(crate) fn hallucination_clock_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.hallucination_clocks.iter().copied()
     }
 
-    /// Detach only the ordered table of handles. Payloads remain shared until
-    /// an individual actor is edited or returned as an owned value.
-    fn entries_for_write(
-        entries: &mut Shared<BTreeMap<ActorId, Shared<Actor>>>,
-    ) -> &mut BTreeMap<ActorId, Shared<Actor>> {
+    /// Detach only the handles a write of `id` touches: the chunk directory
+    /// and `id`'s chunk. Payloads remain shared until an individual actor is
+    /// edited or returned as an owned value.
+    fn entries_for_write<'a>(
+        entries: &'a mut crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>>,
+        id: &ActorId,
+        inserting: bool,
+    ) -> &'a mut crate::chunked_map::ChunkedMap<ActorId, Shared<Actor>> {
         let _diagnostic_span = crate::diagnostics::spans::span("actor_table_write");
-        let shared = entries.is_shared();
-        let before = std::ptr::from_ref(&**entries);
-        let entries = &mut **entries;
-        if shared && std::ptr::from_ref(entries) != before {
-            crate::diagnostics::actor_table_entries_copy(entries.len());
+        let copied = entries.copy_on_write_entries(id, inserting);
+        if copied > 0 {
+            crate::diagnostics::actor_table_entries_copy(copied);
         }
         entries
     }
@@ -722,7 +874,8 @@ impl ActorStore {
             .then(|| next_timer(&actor))
             .flatten();
         let held = actor.holds.has_links();
-        let old = Self::entries_for_write(&mut self.entries)
+        let pins_after = PinInputs::capture(&actor);
+        let old = Self::entries_for_write(&mut self.entries, &id, true)
             .insert(id, Shared::new(actor))
             .map(Self::owned_actor);
         if let Some(old) = &old {
@@ -743,12 +896,33 @@ impl ActorStore {
         }
         self.bodies.get_mut().dirty.insert(id);
         let before = old.as_ref().map(BodyPlacement::of);
-        self.mutations.publish(id, ActorMutation { before }, true);
+        let pins = old
+            .as_ref()
+            .is_none_or(|old| PinInputs::capture(old) != pins_after);
+        self.mutations
+            .publish(id, ActorMutation { before, pins }, true);
         old
     }
 
+    /// Whether `id` owns a relocation footprint, which pins regions.
+    pub(crate) fn has_relocation_footprint(&self, id: &ActorId) -> bool {
+        self.relocation_footprints.contains(id)
+    }
+
+    /// Record `id` as changed without changing its record, for state kept
+    /// beside it that passes read with it, such as AI control.
+    pub(crate) fn touch(&mut self, id: ActorId) {
+        if let Some(actor) = self.entries.get(&id) {
+            let before = Some(BodyPlacement::of(actor));
+            let pins = false;
+            self.mutations
+                .publish(id, ActorMutation { before, pins }, true);
+        }
+    }
+
     pub fn remove(&mut self, id: &ActorId) -> Option<Actor> {
-        let old = Self::owned_actor(Self::entries_for_write(&mut self.entries).remove(id)?);
+        let old =
+            Self::owned_actor(Self::entries_for_write(&mut self.entries, id, false).remove(id)?);
         self.visibility_epoch = fresh_perception_revision();
         self.visibility_versions.remove(id);
         if !self.contextual_recovery.is_empty() {
@@ -773,7 +947,9 @@ impl ActorStore {
         }
         self.bodies.get_mut().dirty.insert(*id);
         let before = Some(BodyPlacement::of(&old));
-        self.mutations.publish(*id, ActorMutation { before }, false);
+        let pins = true;
+        self.mutations
+            .publish(*id, ActorMutation { before, pins }, false);
         Some(old)
     }
 
@@ -791,7 +967,10 @@ impl ActorStore {
     }
 
     pub fn get_mut(&mut self, id: &ActorId) -> Option<ActorEdit<'_>> {
-        let actor = Self::actor_for_write(Self::entries_for_write(&mut self.entries).get_mut(id)?);
+        self.read(id);
+        let actor = Self::actor_for_write(
+            Self::entries_for_write(&mut self.entries, id, false).get_mut(id)?,
+        );
         let timer_active = !self.suspended_timers.contains(id);
         let before_deadline = timer_active.then(|| next_timer(actor)).flatten();
         self.bodies.get_mut().dirty.insert(*id);
@@ -803,6 +982,7 @@ impl ActorStore {
             before_held: actor.holds.has_links(),
             before_deadline,
             before_visibility: VisibilityInputs::capture(actor),
+            before_pins: PinInputs::capture(actor),
             visibility_epoch: &mut self.visibility_epoch,
             visibility_versions: &mut self.visibility_versions,
             before_perception: (!self.contextual_recovery.is_empty())
@@ -835,8 +1015,9 @@ pub(crate) struct ActorEdit<'a> {
     before_held: bool,
     before_deadline: Option<u64>,
     before_visibility: VisibilityInputs,
+    before_pins: PinInputs,
     visibility_epoch: &'a mut u64,
-    visibility_versions: &'a mut Shared<BTreeMap<ActorId, u64>>,
+    visibility_versions: &'a mut crate::chunked_map::ChunkedMap<ActorId, u64>,
     before_perception: Option<PerceptionInputs>,
     perception_revision: &'a mut u64,
     timer_active: bool,
@@ -924,9 +1105,10 @@ impl Drop for ActorEdit<'_> {
             orientation: self.before_visibility.orientation,
             body: self.before_visibility.body.clone(),
         });
+        let pins = !self.awareness_only && self.before_pins != PinInputs::capture(self.actor);
         let previous = self.mutations.stamp(&self.id);
         self.mutations
-            .publish(self.id, ActorMutation { before }, true);
+            .publish(self.id, ActorMutation { before, pins }, true);
         if !self.awareness_only {
             *self.actor.substance = None;
         } else if self.actor.substance.is_none() {
@@ -1227,8 +1409,9 @@ mod tests {
         );
         assert_eq!(
             crate::diagnostics::work_counts().actor_table_entries_copied - before_entries,
-            3,
-            "outer detach still copies three handles, but subsequent unique-table edits do not"
+            1 + 3,
+            "the first edit copies the one-chunk directory and the chunk's three handles; \
+             later edits of the now unique chunk copy nothing"
         );
         drop(candidate);
         assert_eq!(original[&first].ready_at, 0);
@@ -1314,12 +1497,13 @@ mod tests {
     #[test]
     fn actor_table_copy_counter_excludes_weak_only_disassociation() {
         let mut actors = game().actors;
-        let identity = actors.entries.weak_identity();
-        assert!(identity.matches(&actors.entries));
-        assert!(!actors.entries.is_shared());
+        let id = ActorId(1);
+        let identity = actors.entries.chunk_of(&id).unwrap().weak_identity();
+        assert!(identity.matches(actors.entries.chunk_of(&id).unwrap()));
+        assert!(!actors.entries.chunk_of(&id).unwrap().is_shared());
         let before = crate::diagnostics::work_counts().actor_table_copies;
-        actors.get_mut(&ActorId(1)).unwrap().ready_at += 1;
-        assert!(!identity.matches(&actors.entries));
+        actors.get_mut(&id).unwrap().ready_at += 1;
+        assert!(!identity.matches(actors.entries.chunk_of(&id).unwrap()));
         assert_eq!(
             crate::diagnostics::work_counts().actor_table_copies,
             before,

@@ -2965,3 +2965,188 @@ The local checkpoint before publication ran the Rust unit and integration
 tests, which never removed an actor from a shared loaded bucket, and left the
 process tests to CI. That gap is what the selected process lanes are for. The
 evidence doesn't show whether other reuse paths have unchecked work counters.
+
+## Keyed rules draws and seed-dependent tests
+
+Keying rules draws by owner changed every random outcome for a given seed, as
+the maintainer approved. Nine tests failed afterwards because each one depended
+on where the old shared sequence happened to land, not on a contract. These are
+stale tests, not production defects:
+
+- A payload-exposure test pinned the stream of an actor that no longer owns
+  the draw; it now pins the exposed actor.
+- A missed-attack test and an escape test reseeded the whole game to reach a
+  known roll; they now set the rolling actor's stream.
+- A wandering-population test teleported actors to fixed cells that a newly
+  spawned wanderer could occupy; it now chooses free cells.
+- A server test of a wraith's earned regrowth required that ring mail absorb
+  all of the first landed drain's damage. That held only for the old sequence.
+  The test now accepts either landed outcome and asserts each exactly. The
+  absorbed case stays pinned by
+  `sequence_rider_zero_post_protection_primary_damage_still_qualifies`.
+- Two paid-ability tests predicted the caster's roll from the game seed; they
+  now read the caster's stream.
+- A nutrition-trigger test expected a second actor to continue the first
+  actor's draws; both actors' streams now start at the same anchor.
+- A combat-diagnostics test required every record to have trace steps. The new
+  rolls led an AI to Brace for Impact, a checkless self effect that rolls
+  nothing; the [arena guide](arena.md) documents such records. The test now
+  allows an empty trace only for a self effect.
+
+Process tests that predicted exact rolls from a seed whose first SplitMix word
+was zero now find their anchor seed with an independent Python oracle
+(`scripts/rules_draws.py`). Rust and Python check the same known stream starts.
+
+More than twenty process tests were stale in the same way. Each one asserts a
+fixed sample that only its old seed produced: a strike that lands, a scout that
+lives long enough to interrupt, or a search that reveals a door in time. Each
+was re-anchored without weakening the contract it checks:
+
+- Most samples moved to a new fixed seed found by running the unchanged test
+  over a range of seeds. This covers the bot policy, ASCII message, playable,
+  corrosion, wraith, technique, chill, vampire, utility-potion and creature
+  inspection tests. Shared helpers gained a seed argument, so sibling tests
+  keep their existing seeds.
+- A flytrap escalation test assumed the hold began on the first sample. It now
+  measures escalation from the first sample that shows a hold.
+- The restoration test required exactly two retained Strength losses from one
+  rattlesnake fight. No seed from 1 to 300 also gave one resisted bite and one
+  absorbed blow that still delivered venom. The test now uses seed 17, which
+  retains one loss and meets every other witness, and still requires that the
+  retained loss equal the unresisted payloads. Unit tests in
+  `crates/simulation/src/creatures/derive.rs` witness that repeated losses
+  accumulate.
+- At seed 42 the player now recognizes a Xeroc's guise at birth. The two
+  perception tests with Xeroc encounters now use seed 3 for the Xeroc only.
+- A poison service contract moved to the seed its process test uses. Its
+  extra-healing sibling computed the expected roll from the root seed instead
+  of the drinker's stream; it now reads the drinker's stream. The old oracle
+  still passed because that assertion only distinguishes rolls of 3 or less.
+
+None of these failures exposed a production defect. Count them as stale tests,
+one root cause.
+
+The conversion moved each draw site to store its owner's state immediately
+after drawing. No test showed that the old code repeated a roll, so this is
+recorded as a hardening, not a defect. Tests that compare draw state before and
+after an action still pass, which supports that the change left non-random
+behavior alone; it doesn't prove that every draw kept its owner.
+
+## Region-keyed identities and fixed identity literals
+
+Save format 101 gives scenario setup namespace 0 and each region its own
+namespace, with the first 1024 sequences of a region reserved for its generated
+content. Setup and host placement keep small identities, so most fixed literals
+stayed valid. Tests that read identities created during play did not. These are
+stale tests, one root cause, not production defects:
+
+- Simulation tests that predicted a birth, corpse or split identity from one
+  game-wide counter now read the creating region's counter, or name region 1's
+  first runtime identities. Population, carried-stock, gold, room-cluster,
+  nutrition, movement, transfer, stack, scare, growth, unique-retrieval and
+  floor-activation tests changed this way.
+- Capacity tests that lowered the game-wide counter now leave a few identities
+  in each loaded region, or exhaust one region's namespace in the saved counters.
+- Saved-state tests that edited `next_item_id` and similar fields now edit the
+  per-namespace counter maps.
+- Perception persistence tests expected wizard-spawned creatures to receive the
+  next small identities. They now expect the first runtime identities of the
+  regions they were spawned in.
+- Population audit tests compared population with a numeric floor after the
+  authored items and starting kit. The audit now requires a recorded birth to be
+  in its placement region's namespace and after the generated block. The tests
+  assert that, accept a region birth, and reject authored, kit, generated and
+  other regions' identities. The floor-overflow test became a test that packages
+  reject authored identities at or above 2^32.
+- A theft residency test spawned a host blocker after the thief and expected
+  the thief to act first at equal readiness. Wizard spawns first took setup
+  identities, which sort before every region birth. Wizard spawns and placement
+  happen during play, so they now take their region's identities like every
+  other runtime creation; the test's original order holds again, and its
+  constants name region identities.
+- Session tests that spawn a second player with the developer console expected
+  it to be actor 2. That spawn now takes its region's first runtime identity,
+  so the tests name it that way. The wizard process test, which connects a
+  text client to such a spawn, changed the same way.
+- A generated-regions test needed a wandering NPC to build a far hall on a
+  fixed seed. Generated NPCs now have region-keyed identities, which key their
+  draws and break scheduling ties, so seed 5 no longer produced that walk. The
+  test now uses seed 4, the first that does, with its assertions unchanged.
+- The forced dark-maze process route exhausted its Search sweep on seed 2: the
+  re-keyed draws missed the hidden route within the sweep's budget. Seeds 3 to
+  5 pass the unchanged test; it now uses seed 3.
+- Two more process samples moved the same way: the generated jabberwock's
+  signature pair (seed 0 to 1) and the seed-42 orc theft (now seed 1, which all
+  three theft arms pass). Developer-console spawns in the intention process
+  tests now use their region's identity through a shared harness helper.
+
+Two vampire process tests also failed intermittently under full-suite load
+after a purchase. The test driver, not the server, was at fault: its settle
+helper read a settled frame while the purchase's announced picture was still
+on its way. It now waits for that picture, a unit test of the helper fails
+without the change, and a Service test pins the server's order. This is a
+harness defect, one root cause, two failing methods; it isn't caused by the
+identity change, only exposed by timing.
+
+A first version keyed region `r` as namespace `r - 1` and kept generated content
+on numeric ranges. Rogue server tests showed it could not work: an open dungeon
+family numbers regions past 2^21, and its generated door identities exceeded
+2^32, so they were neither in the setup namespace nor in their regions'. The
+final layout replaced it before publication. Two production changes also came
+from those tests:
+
+- The starting kit was first allocated in the player's region, so the
+  population audit's numeric floor no longer covered it and rejected a valid
+  population item. The kit now uses the setup namespace.
+- A named spawn into an absent region first reported exhausted identities
+  instead of an invalid location, because the identity preview ran before the
+  location check. Birth identity previews now check the location first, as the
+  birth itself does.
+
+Neither reached a published build, so neither is counted as an escaped defect.
+
+## Transaction base and in-place copy counts
+
+The first version of region-local scare contacts kept a copy of the committed
+game as the next transaction's base. The copy shared every table with the live
+game, so a write after a commit that had been in place now copied a chunk.
+Three ordered-strike tests that pin actor-table copies and per-rider publications
+caught it before any measurement:
+`ordered_strikes_fixed_actor_work_counts_do_not_scale_with_uninvolved_regions`,
+`ordered_strikes_maximum_plan_reuses_capture_and_never_clones_actor_tables_per_rider`
+and `ordered_strikes_scheduler_counts_sparse_work_at_two_and_256_actor_density`.
+This is one production defect (a performance contract), three distinct failing
+methods, caught during development but after it was pushed to the working
+branch. The commit now records only the clock and weak identities of the
+geometry and hostility tables, plus the frozen regions. The item ledger records
+whether an item was an active ground scare before each change. The three tests
+pass unchanged. The scare-contact tests fail when the pass ignores actors beside
+a changed scare or a scare that left a cell; that is mutation sensitivity, not
+a detected defect.
+
+## Event-driven residency
+
+Debug builds check that a transaction the residency question clears would
+settle to the resident regions. Before the change was committed, that check
+fired in 15 existing server tests (package pinning, region streaming, the
+authored dungeon, the package invariants, persisted inputs and the Rogue quit
+record). It exposed three production defects in the new code:
+
+- An observer that entered an already-active region moved its horizon, and the
+  question checked only that its region was active. A reference point's target
+  that changes region now always settles.
+- The growth settlement proposed every resident region as an ordinary root, so
+  regions loaded only as supplemental pins became floor-expansion roots and
+  pulled in regions no release would load. Kept regions now join as supplemental
+  regions do.
+- The question read changes since the commit. The engine commits at publish,
+  after the transition, so writes between the two were never examined. It now
+  reads changes since a residency mark the host sets after each transition,
+  and ignores the clock, which no region pin reads.
+
+That is three root causes and 15 distinct failing methods, none of them
+published. One new residency test was stale rather than wrong: it checked
+residency before asking the question, which left the index cached, so it
+measured no index work. Asking first fixed it. Breaking each narrowing guard
+in turn fails a residency test; that is mutation sensitivity, not a detected
+defect.

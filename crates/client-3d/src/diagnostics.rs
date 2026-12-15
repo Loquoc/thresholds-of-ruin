@@ -57,6 +57,16 @@ pub(super) struct RenderEvidence<'w, 's> {
     panel: Option<Res<'w, interact::Panel>>,
     minimap: Query<'w, 's, &'static Visibility, With<minimap::MiniMapFrame>>,
     hud_menu: Query<'w, 's, &'static InheritedVisibility, With<crate::hud::MenuList>>,
+    status_frames: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<crate::hud::StatusFrame>,
+    >,
     hud_buttons: Query<
         'w,
         's,
@@ -239,6 +249,7 @@ pub(super) fn capture(
         panel,
         minimap,
         hud_menu,
+        status_frames,
         hud_buttons,
         mouse,
         inventory_controls,
@@ -426,6 +437,10 @@ pub(super) fn capture(
             "readiness": crate::hud::readiness(game),
             "health": game.view.as_ref().and_then(|view| view.hp),
             "menu_open": hud_menu.iter().any(|visible| visible.get()),
+            "status_bounds": status_frames.iter().filter(|(_, _, visible)| visible.get()).map(|(node, transform, _)| {
+                let rect = ui_bounds(node, transform);
+                [rect.min.x, rect.min.y, rect.max.x, rect.max.y]
+            }).collect::<Vec<_>>(),
             "buttons": hud_buttons.iter().map(|(action, node, transform, visible)| {
                 let center = transform.translation;
                 let size = window.single().map_or(Vec2::ONE, |w| Vec2::new(w.physical_width() as f32, w.physical_height() as f32));

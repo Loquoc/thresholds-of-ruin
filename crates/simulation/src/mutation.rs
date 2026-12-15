@@ -2,12 +2,12 @@
 //!
 //! Stamps and ancestry are process-local witnesses, never gameplay ordering,
 //! persisted state, or value equality. Losing evidence means a cold rebuild.
+use crate::chunked_map::{ChunkKey, ChunkedMap};
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
-use tor_world::Shared;
 
 // Each committed command publishes on a fresh node, because its candidate
 // clone shares the last one. Reaching the depth starts a new, unrelated root,
@@ -83,8 +83,8 @@ impl<K, D> Clone for MutationCursor<K, D> {
     }
 }
 
-pub(crate) struct MutationLedger<K: Ord + Copy, D: MutationChange> {
-    stamps: Shared<BTreeMap<K, MutationStamp>>,
+pub(crate) struct MutationLedger<K: ChunkKey + Copy, D: MutationChange> {
+    stamps: ChunkedMap<K, MutationStamp>,
     node: Arc<Node<K, D>>,
     /// A fresh stamp for each publication and each new ledger. Copies share it
     /// until either publishes, so equal heads certify the same entity state
@@ -92,7 +92,7 @@ pub(crate) struct MutationLedger<K: Ord + Copy, D: MutationChange> {
     head: Option<MutationStamp>,
 }
 
-impl<K: Ord + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
+impl<K: ChunkKey + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
     fn clone(&self) -> Self {
         Self {
             stamps: self.stamps.clone(),
@@ -102,17 +102,17 @@ impl<K: Ord + Copy, D: MutationChange> Clone for MutationLedger<K, D> {
     }
 }
 
-impl<K: Ord + Copy, D: MutationChange> Default for MutationLedger<K, D> {
+impl<K: ChunkKey + Copy, D: MutationChange> Default for MutationLedger<K, D> {
     fn default() -> Self {
         Self {
-            stamps: Shared::new(BTreeMap::new()),
+            stamps: ChunkedMap::default(),
             node: Arc::new(Node::root()),
             head: allocate_stamp(&NEXT_STAMP),
         }
     }
 }
 
-impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
+impl<K: ChunkKey + Copy, D: MutationChange> MutationLedger<K, D> {
     pub(crate) fn publish(&mut self, id: K, change: D, present: bool) {
         crate::diagnostics::mutation_publication();
         let stamp = present.then(|| allocate_stamp(&NEXT_STAMP)).flatten();
@@ -156,7 +156,7 @@ impl<K: Ord + Copy, D: MutationChange> MutationLedger<K, D> {
     }
 
     /// Every present entity's stamp, in key order.
-    pub(crate) fn stamp_table(&self) -> &BTreeMap<K, MutationStamp> {
+    pub(crate) fn stamp_table(&self) -> &ChunkedMap<K, MutationStamp> {
         &self.stamps
     }
 
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn keys_since_names_exactly_the_keys_changes_since_composes() {
-        fn agree<K: Ord + Copy + std::fmt::Debug>(
+        fn agree<K: ChunkKey + Copy + std::fmt::Debug>(
             ledger: &MutationLedger<K, Change>,
             cursor: &MutationCursor<K, Change>,
         ) -> Option<Vec<K>> {

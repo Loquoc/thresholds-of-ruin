@@ -599,7 +599,7 @@ fn expected_attack(game: &Game) -> tor_simulation::abilities::Outcome {
     tor_simulation::abilities::resolve(
         plan.resolution().unwrap(),
         &snapshot,
-        &mut game.seed(),
+        &mut game.draw_state(tor_simulation::DrawOwner::Actor(ActorId(1))),
         &mut (),
     )
     .unwrap()
@@ -632,7 +632,7 @@ fn checkpoint_owns_rule_random_stream_and_event_log_outside_run_policy() {
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let snapshot = original.checkpoint(&mut shared);
     let value = serde_json::to_value((snapshot, shared)).unwrap();
-    assert!(value[0]["rules_rng"].is_u64());
+    assert!(value[0]["draws"]["root"].is_u64());
     assert!(value[0]["events"].is_array());
     assert!(value[0]["combat"].get("rng").is_none());
     assert!(value[0]["combat"].get("events").is_none());

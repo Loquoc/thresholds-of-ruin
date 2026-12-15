@@ -1332,7 +1332,7 @@ fn snapshots_preserve_complete_game_and_reject_invalid_shared_references() {
 }
 
 #[test]
-fn shared_world_validation_is_reused_across_boundaries_while_enforcing_next_door_id() {
+fn shared_world_validation_is_reused_across_boundaries_while_enforcing_door_identities() {
     let mut game = Game::two_room_in_stone(42, crate::test_creatures::content());
     let actor = game
         .spawn_actor(
@@ -1359,7 +1359,8 @@ fn shared_world_validation_is_reused_across_boundaries_while_enforcing_next_door
     game.act(actor, crate::Action::Wait).unwrap();
     let second = game.checkpoint(&mut shared);
     let mut forged_door_counter = game.checkpoint(&mut shared);
-    forged_door_counter.next_door_id = door_id;
+    let (namespace, next) = crate::identity::IdentitySpace::counter_before(door_id);
+    forged_door_counter.door_ids.insert(namespace, next);
 
     let mut context = RestoreContext::new(&shared, game.content().clone());
     context
@@ -1386,7 +1387,7 @@ fn shared_world_validation_is_reused_across_boundaries_while_enforcing_next_door
     // An invalid door counter before caching fails without populating the cache.
     let mut uncached_shared = SharedState::default();
     let mut bad_first = game.checkpoint(&mut uncached_shared);
-    bad_first.next_door_id = door_id;
+    bad_first.door_ids.insert(namespace, next);
     let valid_second = game.checkpoint(&mut uncached_shared);
     let mut uncached = RestoreContext::new(&uncached_shared, game.content().clone());
     uncached

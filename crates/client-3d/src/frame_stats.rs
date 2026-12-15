@@ -32,6 +32,7 @@ pub(crate) struct FrameStats {
     hair_ms: [f64; 4],
     hair_chain_solves: u64,
     hair_distant_solves: u64,
+    hair_idle_deferrals: u64,
     hair_mesh_reuses: u64,
     rigs: usize,
     hip_wearer_frames: u64,
@@ -57,6 +58,7 @@ impl FrameStats {
             hair_ms: [0.0; 4],
             hair_chain_solves: 0,
             hair_distant_solves: 0,
+            hair_idle_deferrals: 0,
             hair_mesh_reuses: 0,
             rigs: 0,
             hip_wearer_frames: 0,
@@ -299,6 +301,7 @@ pub(crate) fn frame_stats(
             stats.rigs = motion.rigs;
             stats.hair_chain_solves += motion.hair_chain_solves;
             stats.hair_distant_solves += motion.hair_distant_solves;
+            stats.hair_idle_deferrals += motion.hair_idle_deferrals;
             stats.hair_mesh_reuses += motion.hair_mesh_reuses;
             stats.hip_wearer_frames += motion.hip_wearers as u64;
             stats.hip_fit_frames += motion.hip_fits as u64;
@@ -338,6 +341,12 @@ pub(crate) fn frame_stats(
             },
             "mesh_entities": drawn.meshes.iter().count(),
             "cave_materials": timings.cave_materials.as_deref().map(Assets::len),
+            "baked_cave_materials": timings.cave_materials.as_deref().map(|materials| {
+                materials.iter().filter(|(_, material)| {
+                    let surface = &material.extension;
+                    surface.params.light.y == 1.0 && surface.lattice.is_some() && surface.sums.is_some()
+                }).count()
+            }),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
             "skinned_meshes": drawn.skinned.iter().count(),
@@ -357,6 +366,7 @@ pub(crate) fn frame_stats(
             },
             "hair_chain_solves": stats.hair_chain_solves,
             "hair_distant_solves": stats.hair_distant_solves,
+            "hair_idle_deferrals": stats.hair_idle_deferrals,
             "hair_mesh_reuses": stats.hair_mesh_reuses,
             "hair_ms_per_frame": per_frame(stats.hair_ms),
             "passes_ms": passes(&diagnostics),

@@ -8,11 +8,15 @@ import json
 import os
 import unittest
 
+from rules_draws import start
 from service_contract_host import ServiceHost
 from unexamined_item_process_support import place_unexamined_start_items
 from utility_potions_package import (
     assert_extra_healing, assert_poison, assert_sight, condition, deadline, fixture, initial_items, inventory_item, observation, extra_healing_roll, fixture_roll,
 )
+
+
+POTIONS_SEED = 43
 
 
 class UtilityServiceHarness(unittest.TestCase):
@@ -159,6 +163,9 @@ class UtilityServiceHarness(unittest.TestCase):
 
 def ordinary_potions_fixture():
     data = fixture()
+    # Seed 43: under owner-keyed rules draws the poison's Athletics
+    # resistance fails, so Strength is lost (as in the process test).
+    data["seed"] = POTIONS_SEED
     place_unexamined_start_items(data["manifest"], data["regions"],
                                  {"rogue.poison", "rogue.see_invisible", "rogue.extra_healing"})
     return data
@@ -196,9 +203,9 @@ class UtilityPotionsServiceContracts(UtilityServiceHarness):
         ids = initial_items(self, self.take_unexamined_stock("potion", 3))
         blind = self.drink(ids["blind"])
         healed = self.drink(ids["extra"])
-        # No attack or poison precedes this dose: the only rules-stream draw
-        # since fixture seed42 is the ordinary blindness duration d85.
-        state, _ = fixture_roll(42, 85)
+        # No attack or poison precedes this dose: the only draw from the
+        # drinker's own stream before it is the ordinary blindness duration d85.
+        state, _ = fixture_roll(start(POTIONS_SEED, "actor", 1), 85)
         _, rolled_amount = extra_healing_roll(state)
         assert_extra_healing(self, blind, healed, ids["extra"], rolled_amount=rolled_amount)
         self.assertFalse(healed["state"]["wizard_game"])

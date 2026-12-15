@@ -17,6 +17,15 @@ pub(in crate::creatures) fn within_tolerance(
     else {
         return false;
     };
+    points_within_tolerance(current, scale, points, tolerance)
+}
+
+pub(in crate::creatures) fn points_within_tolerance(
+    current: &[[f32; 3]],
+    scale: Vec3,
+    points: &[[f32; 3]],
+    tolerance: f32,
+) -> bool {
     current.len() == points.len()
         && current.iter().zip(points).all(|(a, b)| {
             ((Vec3::from_array(*a) - Vec3::from_array(*b)) * scale).length_squared()

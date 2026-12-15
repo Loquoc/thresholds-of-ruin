@@ -128,7 +128,7 @@ class GrowthFailureProcesses(ProcessTestCase):
         self.assertEqual(owner["earned_progress"]["held_xp"], 0)
         self.assertEqual([row["source"] for row in owner["build"]["hd"]], [
             {"kind": "racial"}, {"kind": "class", "id": "mage"}])
-        self.assertNotEqual(after["rules_rng"], before["rules_rng"], "the fatal control consumes combat RNG")
+        self.assertNotEqual(after["draws"], before["draws"], "the fatal control consumes combat RNG")
         self.assertIn("Ground", after["items"]["20"]["location"])
         self.assertEqual(after["items"]["21"], before["items"]["21"])
         self.assertGreater(len(after["items"]), len(before["items"]), "fatal control creates a corpse")

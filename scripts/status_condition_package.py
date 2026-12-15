@@ -27,6 +27,7 @@ WOUND = "fixture_wound_subject"
 STATUS_ABILITIES = {STILLNESS: "fixture_impose_crystal", LAPSE: "fixture_impose_lapse"}
 SELF_ABILITIES = {STILLNESS: "fixture_self_crystal", LAPSE: "fixture_self_lapse"}
 DURATIONS = {STILLNESS: 200, LAPSE: 75}
+PACKAGE_RELEASE_TICKS = 1000  # Streaming::default() for authored packages.
 
 
 def observation(frame):
@@ -78,7 +79,7 @@ def checkpoint(test, client):
     game, shared = value["game"], value["shared"]
     lifecycle = (shared["lifecycles"][game["lifecycle"]]
                  if game.get("lifecycle") is not None else None)
-    return {"tick": game["tick"], "rules_rng": game["rules_rng"],
+    return {"tick": game["tick"], "draws": game["draws"],
             "actors": copy.deepcopy({actor: shared["actor_records"][index] for actor, index in shared["actors"][game["actors"]].items()}),
             "items": copy.deepcopy(shared["items"][game["items"]]),
             "frozen_at": copy.deepcopy(lifecycle["stamps"] if lifecycle else {})}
@@ -105,7 +106,10 @@ def prepare(test, name="status-condition", *, prefix=False, peer=True, streaming
                           "weak_recovery": {"kind": "stopped"},
                           "regeneration_cost": {"denominator": 1, "health": 0, "stamina": 0, "focus": 0, "mana": 0},
                           "empty_recovery": {"kind": "stopped"}}
-    rules["health_recovery"] = {"base_period": 1000, "minimum_period": 1000,
+    # Keep the patient wounded while crossing the first scheduled release;
+    # the test measures recovery time without also crossing a healing deadline.
+    health_period = 2000 if streaming else 1000
+    rules["health_recovery"] = {"base_period": health_period, "minimum_period": health_period,
                                 "reduction_per_hd": 0}
     for resource in rules["resources"]:
         resource["recovery_period"] = 100000
@@ -123,6 +127,10 @@ def prepare(test, name="status-condition", *, prefix=False, peer=True, streaming
                 "interaction": "hostile_to_target", "ai": {"priority": 0, "hostile": False, "minimum_resource_percent": 0,
                        "range_preference": "any"}}
 
+    durations = DURATIONS.copy()
+    if streaming:
+        durations[STILLNESS] += PACKAGE_RELEASE_TICKS
+
     for identity, display, expiry in (
             (STILLNESS, "Crystal Pause", {"kind": "protect", "duration": 400}),
             (LAPSE, "Brief Lapse", {"kind": "remove"})):
@@ -132,13 +140,14 @@ def prepare(test, name="status-condition", *, prefix=False, peer=True, streaming
             "restrictions": ["voluntary_actions"], "preparation": "pause",
             "stacking": {"kind": "keep"}, "source_scoped": False,
             "modifiers": [], "descriptors": [], "capacity": "reject"})
-        effect = {"kind": "apply_condition", "condition": identity, "duration": DURATIONS[identity]}
+        effect = {"kind": "apply_condition", "condition": identity, "duration": durations[identity]}
         rules["abilities"].append(ability(STATUS_ABILITIES[identity], "Impose " + display,
                                           "sight", [copy.deepcopy(effect)]))
         rules["abilities"].append(ability(SELF_ABILITIES[identity], "Self " + display,
                                           "self_only", [copy.deepcopy(effect)]))
     work = ability(WORK, "Patient Work", "self_only", [], prepare_ticks=25 if prefix else 300)
-    work.update(cost={"resource": "stamina", "start": 1, "resolution": 2}, cooldown=1200,
+    work_cooldown = 1200 + PACKAGE_RELEASE_TICKS if streaming else 1200
+    work.update(cost={"resource": "stamina", "start": 1, "resolution": 2}, cooldown=work_cooldown,
                 supply_costs=[{"supply": "bandage", "quantity": 1, "access": "carried_only",
                                "spend_at": "first_resolution"}])
     work["strikes"]["strikes"] = [strike([

@@ -943,7 +943,10 @@ room early. See [generation recipes and groups](generation.md) for the
 preparation, publication, and independent streaming contracts.
 
 Actors, items, doors and traps have positive numeric IDs, unique within their entity
-kind. Array order does not assign identities. Doors specify `at`, `open`, and `height` (default 1). Validation rejects a door
+kind. Actor, item and door IDs must stay below 2^32, the setup namespace;
+generated and runtime entities take
+[region-keyed identities](../architecture/simulation.md#structured-identities)
+above that. Array order does not assign identities. Doors specify `at`, `open`, and `height` (default 1). Validation rejects a door
 that doesn't fit, or that leaves its walled doorway open above it; see
 [doors](movement.md). An optional `concealment = { dc = 12 }` makes the physical
 door a secret entrance. It remains an ordinary shared opaque/colliding closure;

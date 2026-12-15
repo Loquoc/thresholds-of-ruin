@@ -64,11 +64,21 @@ impl Locations {
 pub(crate) struct ItemMutation {
     pub(crate) before: Option<ItemLocation>,
     pub(crate) after: Option<ItemLocation>,
+    /// Whether the item was an active ground scare before the change.
+    pub(crate) was_ground_scare: bool,
 }
 impl MutationChange for ItemMutation {
+    /// The earliest state is the interval's start.
     fn append(&mut self, later: &Self) {
         self.after = later.after;
     }
+}
+
+/// A ground item whose scare is active: not warded against being dropped.
+pub(crate) fn is_ground_scare(item: &Item) -> bool {
+    matches!(item.location, ItemLocation::Ground(_))
+        && item.spec.ground_scare.is_some()
+        && item.spec.drop_ward_ticks.is_none()
 }
 
 #[derive(Clone, Default)]
@@ -103,18 +113,62 @@ impl PartialEq for ItemStore {
 }
 impl Eq for ItemStore {}
 
+/// Map operations without a recorded counterpart below read every region.
 impl Deref for ItemStore {
     type Target = BTreeMap<ItemId, Item>;
+    #[track_caller]
     fn deref(&self) -> &Self::Target {
+        crate::read_set::scan();
         &self.entries
     }
 }
 
+impl std::ops::Index<&ItemId> for ItemStore {
+    type Output = Item;
+    fn index(&self, id: &ItemId) -> &Item {
+        self.get(id).expect("indexed item")
+    }
+}
+
 impl ItemStore {
+    /// The item `id`, recording a read of where it is.
+    pub fn get(&self, id: &ItemId) -> Option<&Item> {
+        let item = self.entries.get(id);
+        match item {
+            Some(item) => crate::read_set::item_at(item.location),
+            None => crate::read_set::absent(id.0),
+        }
+        item
+    }
+
+    pub fn contains_key(&self, id: &ItemId) -> bool {
+        self.get(id).is_some()
+    }
+
+    #[track_caller]
+    pub fn iter(&self) -> btree_map::Iter<'_, ItemId, Item> {
+        crate::read_set::scan();
+        self.entries.iter()
+    }
+
+    #[track_caller]
+    pub fn values(&self) -> btree_map::Values<'_, ItemId, Item> {
+        crate::read_set::scan();
+        self.entries.values()
+    }
+
+    /// Items whose records differ from `base`'s, in identity order.
+    pub(crate) fn changed_items(&self, base: &Self) -> Vec<ItemId> {
+        if self.entries.shares_storage(&base.entries) {
+            return Vec::new();
+        }
+        crate::write_set::changed_keys(&self.entries, &base.entries)
+    }
     pub(crate) fn mutation_cursor(&self) -> MutationCursor<ItemId, ItemMutation> {
         self.mutations.cursor()
     }
     pub(crate) fn mutation_stamp(&self, id: &ItemId) -> Option<crate::mutation::MutationStamp> {
+        let _ = self.get(id);
         self.mutations.stamp(id)
     }
     pub(crate) fn changes_since(
@@ -140,6 +194,7 @@ impl ItemStore {
                 ItemMutation {
                     before: None,
                     after: Some(item.location),
+                    was_ground_scare: false,
                 },
                 true,
             );
@@ -167,15 +222,20 @@ impl ItemStore {
     }
 
     /// Derived candidates only; actor, equipment and residency eligibility stay live.
+    #[track_caller]
     pub(crate) fn fuel_candidates(&self) -> impl Iterator<Item = (ItemId, &Item)> {
+        crate::read_set::scan();
         self.fuel.iter().map(|id| (*id, &self.entries[id]))
     }
 
+    #[track_caller]
     pub(crate) fn claimed(&self) -> impl Iterator<Item = (ItemId, &Item)> {
+        crate::read_set::scan();
         self.claimed.iter().map(|id| (*id, &self.entries[id]))
     }
 
     pub fn at(&self, at: ItemLocation) -> impl Iterator<Item = ItemId> + '_ {
+        crate::read_set::item_at(at);
         self.locations
             .ids(at)
             .into_iter()
@@ -189,6 +249,7 @@ impl ItemStore {
         at: ItemLocation,
         previous: Option<ItemId>,
     ) -> Option<ItemId> {
+        crate::read_set::item_at(at);
         let ids = self.locations.ids(at)?;
         match previous {
             Some(id) => ids
@@ -204,6 +265,14 @@ impl ItemStore {
         actor: ActorId,
         visible: &BTreeSet<Location>,
     ) -> impl Iterator<Item = (ItemId, &'a Item)> + 'a {
+        crate::read_set::item_at(ItemLocation::Carried(actor));
+        let mut last = None;
+        for at in visible {
+            if last != Some(at.region) {
+                last = Some(at.region);
+                crate::read_set::region(at.region);
+            }
+        }
         let mut buckets: Vec<_> = visible
             .iter()
             .take(if self.locations.ground.iter().next().is_none() {
@@ -236,7 +305,9 @@ impl ItemStore {
         }
     }
 
+    #[track_caller]
     pub(crate) fn hunger_suspending_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::scan();
         self.hunger_items
             .iter()
             .filter_map(|id| match self.entries[id].location {
@@ -244,7 +315,23 @@ impl ItemStore {
                 ItemLocation::Ground(_) => None,
             })
     }
+    /// Whether `owner` carries a fuelled item, which may light the world.
+    pub(crate) fn carries_fuel(&self, owner: ActorId) -> bool {
+        self.at(ItemLocation::Carried(owner))
+            .any(|id| self.fuel.contains(&id))
+    }
+    /// Whether `id` is a fuelled item.
+    pub(crate) fn is_fuelled(&self, id: &ItemId) -> bool {
+        self.fuel.contains(id)
+    }
+    /// Whether `owner` carries an item that suspends baseline hunger.
+    pub(crate) fn carries_hunger_suspender(&self, owner: ActorId) -> bool {
+        self.at(ItemLocation::Carried(owner))
+            .any(|id| self.hunger_items.contains(&id))
+    }
+    #[track_caller]
     pub(crate) fn has_wards(&self) -> bool {
+        crate::read_set::scan();
         self.ward_count != 0
     }
 
@@ -279,6 +366,7 @@ impl ItemStore {
             ItemMutation {
                 before: previous.as_ref().map(|item| item.location),
                 after: Some(at),
+                was_ground_scare: previous.as_ref().is_some_and(is_ground_scare),
             },
             true,
         );
@@ -301,6 +389,7 @@ impl ItemStore {
             ItemMutation {
                 before: Some(item.location),
                 after: None,
+                was_ground_scare: is_ground_scare(&item),
             },
             false,
         );
@@ -314,6 +403,7 @@ impl ItemStore {
     }
 
     pub fn edit<R>(&mut self, id: ItemId, edit: impl FnOnce(&mut Item) -> R) -> Option<R> {
+        let _ = self.get(&id);
         let item = self.entries.get_mut(&id)?;
         let guard = ItemEdit {
             mutations: &mut self.mutations,
@@ -322,6 +412,7 @@ impl ItemStore {
             had_fuel: item.fuel.is_some(),
             suspended_hunger: suspends_hunger(item),
             had_ward: item.ward.is_some(),
+            was_ground_scare: is_ground_scare(item),
             ward_count: &mut self.ward_count,
             hunger_items: &mut self.hunger_items,
             fuel: &mut self.fuel,
@@ -387,6 +478,7 @@ fn suspends_hunger(item: &Item) -> bool {
 struct ItemEdit<'a> {
     suspended_hunger: bool,
     had_ward: bool,
+    was_ground_scare: bool,
     ward_count: &'a mut usize,
     hunger_items: &'a mut Shared<BTreeSet<ItemId>>,
     mutations: &'a mut MutationLedger<ItemId, ItemMutation>,
@@ -405,6 +497,7 @@ impl Drop for ItemEdit<'_> {
             ItemMutation {
                 before: Some(self.before),
                 after: Some(self.item.location),
+                was_ground_scare: self.was_ground_scare,
             },
             true,
         );

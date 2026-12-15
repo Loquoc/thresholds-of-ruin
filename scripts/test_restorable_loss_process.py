@@ -5,19 +5,20 @@ import unittest
 from unittest.mock import Mock
 
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN
-from restorable_loss_package import DRAIN_HD, LOSS_STRENGTH, WOUND, ZERO_WORD_SEED, prepare
+from restorable_loss_package import DRAIN_HD, LOSS_STRENGTH, WOUND, prepare
 from restorable_loss_harness import LossHelpers, losses, self_ability
+from rules_draws import ZERO_ROLL_SEED, actor_stream, advanced
 from status_condition_package import actor_creature, checkpoint, combat, observation
 
 
 class RestorableLossProcesses(LossHelpers, ProcessTestCase):
     def test_ordinary_loss_and_restoration_preserve_injury_after_source_free_restart(self):
         package = prepare(self)
-        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         player, initial = self.client()
         changed = self.apply_losses(player)
         saved = checkpoint(self, player)
-        self.assertEqual(saved["rules_rng"], 0, "the single frozen 1d3 operand draws exactly once")
+        self.assertEqual(actor_stream(saved, 1), advanced(ZERO_ROLL_SEED, "actor", 1, 1), "the single frozen 1d3 operand draws exactly once")
         self.assertEqual(actor_creature(saved)["restorable_losses"], {
             key: value for key, value in losses(changed).items() if key != "hit_dice"})
         self.assertEqual(u64(losses(changed)["hit_dice"]), 0)
@@ -45,12 +46,12 @@ class RestorableLossProcesses(LossHelpers, ProcessTestCase):
         self.assertEqual(u64(combat(final)["max_hp"]) - u64(combat(final)["hp"]), 2)
         self.assertEqual(next(row for row in observation(final)["inventory"] if row["id"] == item)["quantity"], "1")
         completed = checkpoint(self, player)
-        self.assertEqual(completed["rules_rng"], saved["rules_rng"])
+        self.assertEqual(completed["draws"], saved["draws"])
         self.assertEqual(actor_creature(completed)["injury"], 2)
 
     def test_pending_restoration_consumable_keeps_frozen_effects_and_one_hold_across_restart(self):
         package = prepare(self, peer=True, consume_turns=3)
-        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         peer, _ = self.client(actor=2)
         changed = self.apply_losses(player, peer)
@@ -83,11 +84,11 @@ class RestorableLossProcesses(LossHelpers, ProcessTestCase):
         self.assertEqual(completed["items"]["10"]["quantity"], 1)
         self.assertEqual(completed["items"]["10"]["holds"], [])
         self.assertEqual(actor_creature(completed)["injury"], 2)
-        self.assertEqual(completed["rules_rng"], saved["rules_rng"])
+        self.assertEqual(completed["draws"], saved["draws"])
 
     def test_text_shows_restorable_capacity_and_ordinary_drinking_removes_the_summary(self):
         package = prepare(self)
-        self.server(scenario=package, seed=ZERO_WORD_SEED)
+        self.server(scenario=package, seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         self.apply_losses(player)
         player.stop()
@@ -100,7 +101,7 @@ class RestorableLossProcesses(LossHelpers, ProcessTestCase):
 class RestorableHitDieProcesses(LossHelpers, ProcessTestCase):
     def test_latest_ordinal_and_owned_purchase_restore_after_source_free_restart(self):
         package = prepare(self, hit_dice=True)
-        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         player, initial = self.client()
         self.assertIsNone(self.act(player, self_ability(initial, WOUND))["error"])
         wounded = self.finish(player)
@@ -136,7 +137,7 @@ class RestorableHitDieProcesses(LossHelpers, ProcessTestCase):
 
     def test_text_discloses_restorable_hit_die_and_restoration_removes_the_summary(self):
         package = prepare(self, hit_dice=True)
-        self.server(scenario=package, seed=ZERO_WORD_SEED)
+        self.server(scenario=package, seed=ZERO_ROLL_SEED)
         player, initial = self.client()
         self.assertIsNone(self.act(player, self_ability(initial, DRAIN_HD))["error"])
         self.finish(player)
@@ -152,7 +153,7 @@ class RestorableLossAsciiProcesses(LossHelpers, ProcessTestCase):
 
     def test_native_stats_and_drink_present_restorable_hit_die(self):
         package = prepare(self, hit_dice=True)
-        self.server(scenario=package, seed=ZERO_WORD_SEED)
+        self.server(scenario=package, seed=ZERO_ROLL_SEED)
         player, initial = self.client()
         self.assertIsNone(self.act(player, self_ability(initial, DRAIN_HD))["error"])
         self.finish(player)
@@ -176,7 +177,7 @@ class RestorableLossAsciiProcesses(LossHelpers, ProcessTestCase):
         self.assertTrue(final["window_open"])
 
     def test_native_messages_report_new_strength_loss(self):
-        self.server(scenario=prepare(self), seed=ZERO_WORD_SEED)
+        self.server(scenario=prepare(self), seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         window, initial = self.window(token=SPECTATOR_TOKEN, observe=True)
         self.assertEqual(losses(initial)["attributes"]["strength"], 0)
@@ -192,7 +193,7 @@ class RestorableLossAsciiProcesses(LossHelpers, ProcessTestCase):
 
     def test_native_stats_and_drink_present_the_same_restorable_deficit(self):
         package = prepare(self)
-        self.server(scenario=package, seed=ZERO_WORD_SEED)
+        self.server(scenario=package, seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         self.apply_losses(player)
         player.stop()

@@ -28,17 +28,28 @@ struct Links {
     optional: Vec<RegionId>,
 }
 
-/// The last per-command planning settlement and exactly what it read.
+/// The last per-command planning settlement and exactly what it read, with
+/// the latest state it is known to hold for. A reuse proves the record still
+/// holds and moves this anchor forward, so each check reads only the changes
+/// since the previous one rather than everything since the last settlement.
 #[derive(Clone, Default)]
-pub(crate) struct SettleMemo(CacheCell<Option<Shared<SettleRecord>>>);
+pub(crate) struct SettleMemo(CacheCell<Option<(Proven, Shared<SettleRecord>)>>);
+
+/// The latest state a settlement is proven for: its mutation identity and
+/// the contribution index read there. Reading the same edges is an
+/// equality, so a later index proven to read as this one reads as the
+/// index the settlement was computed from.
+#[derive(Clone)]
+pub(crate) struct Proven {
+    pub(crate) identity: EntityMutationIdentity,
+    pub(crate) index: RegionContributions,
+}
 
 struct SettleRecord {
-    identity: EntityMutationIdentity,
     proposed: RegionTransition,
     /// Every optional-preparation answer the settlement asked for.
     policy: BTreeMap<RegionId, bool>,
     points: RegionTransition,
-    index: RegionContributions,
     /// Hold owners whose books were read, and the peers they named.
     holds: BTreeSet<ActorId>,
     activation: Option<ActivationClosureWitness>,
@@ -99,11 +110,19 @@ impl Game {
     ) -> (RegionTransition, PinWork) {
         let previous = self.lifecycle.settled.0.lock().clone();
         let index = self.region_contributions();
-        if let Some(record) = previous
-            .filter(|record| record.proposed == *proposed)
-            .filter(|record| self.settle_reads_as(record, &index, can_prepare))
+        if let Some((now, record)) = previous
+            .filter(|(_, record)| record.proposed == *proposed)
+            .and_then(|(anchor, record)| {
+                self.settle_reads_as(&anchor, &record, &index, can_prepare)
+                    .map(|now| (now, record))
+            })
         {
             crate::diagnostics::region_settle_reuse();
+            let proven = Proven {
+                identity: now,
+                index,
+            };
+            *self.lifecycle.settled.0.lock() = Some((proven, record.clone()));
             #[cfg(debug_assertions)]
             {
                 let fresh = crate::diagnostics::uncounted(|| {
@@ -134,24 +153,30 @@ impl Game {
             .chain(cache.hold_owners.values().flatten())
             .copied()
             .collect();
-        *self.lifecycle.settled.0.lock() = Some(Shared::new(SettleRecord {
+        let proven = Proven {
             identity: self.mutation_identity(),
-            proposed: proposed.clone(),
-            policy: policy.into_inner(),
-            points: cache.points.take().unwrap_or_default(),
             index: cache.contributions.take().expect("indexed settlement"),
-            holds,
-            activation: self.activation_closure_witness(),
-            ordinary,
-            supplemental,
-            settled: settled.clone(),
-            work,
-        }));
+        };
+        *self.lifecycle.settled.0.lock() = Some((
+            proven,
+            Shared::new(SettleRecord {
+                proposed: proposed.clone(),
+                policy: policy.into_inner(),
+                points: cache.points.take().unwrap_or_default(),
+                holds,
+                activation: self.activation_closure_witness(),
+                ordinary,
+                supplemental,
+                settled: settled.clone(),
+                work,
+            }),
+        ));
         (settled, work)
     }
 
-    /// Whether settling `record.proposed` now reads what it read then, so it
-    /// settles to the same sets with the same work. Settlement reads, besides
+    /// Whether settling `record.proposed` now reads what it read when last
+    /// proven at `anchor`, so it settles to the same sets with the same work.
+    /// Returns the identity it is now proven for. Settlement reads, besides
     /// the proposed sets:
     ///
     /// - the world (links, overlaps, traps), content, spatial scopes,
@@ -164,19 +189,18 @@ impl Game {
     ///   they read clocks, plans and other actors' bodies.
     fn settle_reads_as(
         &self,
+        anchor: &Proven,
         record: &SettleRecord,
         index: &RegionContributions,
         can_prepare: &dyn Fn(RegionId) -> bool,
-    ) -> bool {
-        let Some(frame) = self.mutation_frame_since(&record.identity) else {
-            return false;
-        };
+    ) -> Option<EntityMutationIdentity> {
+        let frame = self.mutation_frame_since(&anchor.identity)?;
         // Linked regions and overlaps read the world and are not recomputed.
         // Every other global fact is read only through what is recomputed or
         // compared below: the contribution index rebuilds on any global
         // change, and points, scopes and the supplemental closure are reread.
         if frame.globals.world_changed {
-            return false;
+            return None;
         }
         if !self.activation_closure_matches(&record.activation)
             || record
@@ -184,7 +208,7 @@ impl Game {
                 .iter()
                 .any(|(region, answer)| can_prepare(*region) != *answer)
         {
-            return false;
+            return None;
         }
         // An edited actor may have joined, left or moved within the hold graph.
         if frame.actors.iter().any(|id| {
@@ -194,11 +218,12 @@ impl Game {
                     .get(id)
                     .is_some_and(|actor| actor.holds.has_links())
         }) {
-            return false;
+            return None;
         }
-        index.reads_as(&record.index, self, &record.settled)
+        (index.reads_as(&anchor.index, self, &record.settled)
             && self.point_requirements(can_prepare) == record.points
-            && self.supplemental_loaded(&record.ordinary) == record.supplemental
+            && self.supplemental_loaded(&record.ordinary) == record.supplemental)
+            .then_some(frame.to)
     }
 }
 

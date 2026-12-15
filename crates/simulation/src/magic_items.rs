@@ -659,8 +659,7 @@ impl Game {
         self.equipment_knowledge_valid(actor)
             && a.known_charges.len() <= MAX_KNOWN_CHARGES
             && a.known_charges.0.iter().all(|fact| {
-                fact.item.0 > 0
-                    && fact.item.0 < self.next_item_id
+                self.item_issued(fact.item)
                     && self.items.get(&fact.item).is_none_or(|item| {
                         item.spec.device.as_ref().is_some_and(|device| {
                             fact.charges <= device.initial_charges.maximum

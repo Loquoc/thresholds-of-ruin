@@ -328,6 +328,7 @@ pub(crate) fn unload_target_scenario() -> crate::Scenario {
     scenario.streaming = Some(crate::regions::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let package = scenario.package.as_ref().unwrap();
     let mut manifest = package.manifest.clone();

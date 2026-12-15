@@ -83,15 +83,23 @@ class RogueVampireProcesses(ProcessTestCase):
             return ((frame.get("state") or {}).get("revision"), frame.get("readiness"),
                     frame.get("intentions"), frame.get("error"))
 
+        def pictured(frame):
+            # A visual outcome precedes the picture the client then fetches,
+            # and lifecycle can settle in between. Settle on that picture.
+            if getattr(subject, "_picture_dirty", False) is True:
+                return self.frame(subject, lambda next: not next.get("state_omitted", False)
+                                  and getattr(subject, "_picture_dirty", False) is not True)
+            return frame
+
         current = self.snapshot(subject) if current is None else current
         for _ in range(40):
             self.assertIsNone(current["error"])
             if combat(current)["dead"] or combat(current)["terminal"]:
-                return current
+                return pictured(current)
             if (observation(current)["ready"] and not current["intentions"]
                     and combat(current)["preparation_remaining"] is None
                     and int(combat(current)["recovery_remaining"]) == 0):
-                return current
+                return pictured(current)
             resumable = [row for row in current["intentions"] if row["phase"] in ("paused", "suspended")
                          and row["intention"] in current["readiness"]["resume"]]
             if resumable:
@@ -233,7 +241,7 @@ class RogueVampireProcesses(ProcessTestCase):
         witness = None
         # Declared mechanism samples, not a survival estimate or replacement
         # for the separate fixed ordinary earned-route cohort.
-        for seed in range(16):
+        for seed in range(22):
             self.save = self.directory / f"drain-{seed}.db"
             server = self.server("--checkpoint-interval", 1, scenario=package, seed=seed)
             player, initial = self.client(actor=1, omit_memory=True)
@@ -543,6 +551,36 @@ class RogueVampireProcesses(ProcessTestCase):
 
     def test_mage_first_technique_and_first_regeneration_boundary_survive_source_free_restart(self):
         self.first_technique_recovery(2)
+
+
+class VampireSettleTests(unittest.TestCase):
+    """The settle helper's picture contract, without launching processes."""
+
+    def test_settled_frame_waits_for_the_visual_outcomes_picture(self):
+        from types import SimpleNamespace
+
+        def frame(abilities):
+            return {"error": None, "intentions": [], "state": {"observation": {
+                "ready": True, "combat": {"dead": False, "terminal": False,
+                "preparation_remaining": None, "recovery_remaining": "0",
+                "own_stats": {"abilities": [{"id": name} for name in abilities]}}}}}
+
+        stale, pictured = frame(["basic_melee"]), frame(["basic_melee", "rattling_blow"])
+        subject = SimpleNamespace(_picture_dirty=True)
+        driver = RogueVampireProcesses()
+
+        def next_frame(client, predicate, seconds=15):
+            self.assertIs(client, subject)
+            client._picture_dirty = False  # The observation delta arrives.
+            self.assertTrue(predicate(pictured))
+            return pictured
+
+        driver.frame = next_frame
+        # Lifecycle settled after a visual outcome, before its picture.
+        self.assertIs(driver.finish(subject, None, stale), pictured)
+        subject._picture_dirty = False
+        self.assertIs(driver.finish(subject, None, stale), stale,
+                      "Without pending visual work the settled frame is final")
 
 
 if __name__ == "__main__":

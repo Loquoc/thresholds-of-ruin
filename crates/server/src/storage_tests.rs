@@ -585,6 +585,7 @@ pub(super) fn corridor() -> Scenario {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }

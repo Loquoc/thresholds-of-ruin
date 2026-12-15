@@ -146,7 +146,7 @@ fn paid_hallucination_starts_phase_zero_at_completion_not_old_interval() {
             ..
         }
     ));
-    let initial_rng = game.rules_rng;
+    let initial_rng = game.draw_stream(OWNER);
     let mut expected_rng = initial_rng;
     let turns = crate::dice::DicePool::new(1, 85, 807)
         .unwrap()
@@ -155,7 +155,7 @@ fn paid_hallucination_starts_phase_zero_at_completion_not_old_interval() {
     let due = start(&mut game, item);
     assert_eq!(due, 100);
     assert!(game.projected_hallucination(OWNER).unwrap().is_none());
-    assert_eq!(game.rules_rng, initial_rng);
+    assert_eq!(game.draw_stream(OWNER), initial_rng);
     finish(&mut game, due);
     assert_eq!(game.items[&item].quantity, 2);
     assert!(game.actors[&OWNER].knowledge.contains(
@@ -163,7 +163,7 @@ fn paid_hallucination_starts_phase_zero_at_completion_not_old_interval() {
             .parse::<crate::ItemIdentity>()
             .unwrap()
     ));
-    assert_eq!(game.rules_rng, expected_rng);
+    assert_eq!(game.draw_stream(OWNER), expected_rng);
     assert_eq!(
         hallucination_instance(&game.actors[&OWNER]).unwrap().1,
         u64::from(turns) * 100
@@ -195,7 +195,7 @@ fn ordinary_peer_drives_exact_shift_without_owner_action_or_random_draw() {
     );
     game.actors.get_mut(&OWNER).unwrap().ready_at = 10_000;
     game.actors.get_mut(&SUBJECT).unwrap().ready_at = 10_000;
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     assert_eq!(game.next_creature_event_tick(), Some(100));
     game.act(peer, Action::Wait).unwrap();
     assert_eq!(game.tick(), 100);
@@ -205,7 +205,7 @@ fn ordinary_peer_drives_exact_shift_without_owner_action_or_random_draw() {
         1,
         "peer time must materialize the due owner, not only query-project it"
     );
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.actors[&peer].hallucination.is_none());
 }
 

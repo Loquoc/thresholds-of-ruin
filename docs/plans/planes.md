@@ -13,8 +13,8 @@ reach is declared on the plane per species (`cross_plane_reach`) rather than as
 a creature ability; the same place counts as contact across planes; natives
 live in authored plane regions, because derived regions hold no actors; the
 ghost's glimpse uses `cross_plane_struck`; a family's entity identities follow
-from its region block (each region's 256-wide range) rather than a separately
-requested entity block; family shadows are stored as overlap ranges and copy
+from its region block (each region's own identity namespace) rather than a
+separately requested entity block; family shadows are stored as overlap ranges and copy
 no group joins; and the assigned blocks are recorded in each save's package
 copy rather than a separate table.
 

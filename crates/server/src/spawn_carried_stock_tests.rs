@@ -223,7 +223,7 @@ fn carried_stock_queued_identity_refusal_spends_no_time_or_failed_intention_rece
     walk_to_port(&mut engine, 1, "down");
     // A complete earlier ground stage fits. The carrier's ordinary item cannot
     // allocate, after its actor constructor has already run in the candidate.
-    engine.game.reserve_identities(1, u64::MAX - 1, 1);
+    engine.game.leave_item_identities(1);
     admit(&mut engine, "birth-capacity", Direction::Down);
     let before = engine.diagnostic_copy();
     for _ in 0..2 {

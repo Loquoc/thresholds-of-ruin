@@ -231,13 +231,13 @@ fn queued_wall_cue_binds_to_the_admitted_square_not_where_the_actor_ends_up() {
             "the wall is disclosed"
         );
         let before = game.tick();
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let execution = game.execute_next_intention().unwrap();
         assert_eq!(execution.intention.id, id);
         assert_eq!(execution.outcome, Err(GameError::Blocked));
         assert_eq!(game.actors[&actor].location, from);
         assert_eq!(game.tick(), before);
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert!(game.pending_intention(actor).is_none());
         let lines = game.take_script_report().gameplay_narration;
         if displaced {
@@ -677,7 +677,7 @@ fn failed_continuation_concludes_original_progress_without_retargeting() {
     );
     let tick = game.tick();
     let health = game.health(alternate);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let execution = game.execute_next_intention().unwrap();
     assert_eq!(execution.intention.id, intention);
     assert_eq!(
@@ -686,7 +686,7 @@ fn failed_continuation_concludes_original_progress_without_retargeting() {
     );
     assert_eq!(game.tick(), tick);
     assert_eq!(game.health(alternate), health);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(
         game.preparation(actor).is_none(),
         "failed continuation is terminal"

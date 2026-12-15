@@ -32,6 +32,7 @@ fn detached_historical_source_validation_is_lazy_source_free_and_atomic_at_mater
         crate::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         },
     )
     .unwrap();
@@ -121,6 +122,7 @@ fn detached_historical_source_validation_is_lazy_source_free_and_atomic_at_mater
             crate::Streaming {
                 active_radius: 0,
                 load_radius: 0,
+                release_every: 0,
             },
         )
         .unwrap();

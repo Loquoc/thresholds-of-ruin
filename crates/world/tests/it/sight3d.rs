@@ -907,7 +907,7 @@ fn door_cells_cannot_become_walls_or_hold_a_second_door() {
     assert!(world.set_wall(at(1, 4, 1, 1), true).is_err());
     assert_eq!(world.door_clearance(at(1, 4, 1, 1)), 0);
     assert!(world.place_door(at(1, 4, 1, 1), 8, true, 1).is_err());
-    assert!(world.checkpoint_valid(8));
+    assert!(world.checkpoint_valid(&|id| id < 8));
 }
 
 /// A hall one cell deep, so sight in its `y = 0` plane is two-dimensional.

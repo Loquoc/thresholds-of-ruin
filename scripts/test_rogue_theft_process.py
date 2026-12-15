@@ -404,7 +404,9 @@ class RogueTheftProcesses(ProcessTestCase):
             with self.subTest(species=species):
                 self.save = self.directory / (species + ".db")
                 package = theft_package(self, species)
-                server = self.server("--checkpoint-interval", 1, scenario=package, seed=42)
+                # A fixed sample: seed 42 stopped yielding the orc's transfer once
+                # region-keyed identities re-keyed the draws.
+                server = self.server("--checkpoint-interval", 1, scenario=package, seed=1)
                 player, current = self.client()
                 self.assertFalse(current["state"]["wizard_game"])
                 weapon = next(row for row in observation(current)["inventory"]
@@ -456,7 +458,7 @@ class RogueTheftProcesses(ProcessTestCase):
                         break
                     current = self.execute(player, {"type": "wait"})
                 else:
-                    self.fail(f"Fixed seed42 {species} did not execute its signature/transfer within twelve waits")
+                    self.fail(f"Fixed seed1 {species} did not execute its signature/transfer within twelve waits")
                 transferred = checkpoint(self, player)
                 self.assertEqual(actor_creature(transferred, actor)["injury"], creature["injury"],
                                  "Empty natural provocation must stay harmless despite the fixture flat bonus")

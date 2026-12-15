@@ -314,6 +314,8 @@ impl Game {
                     exploration_destination: None,
                 },
             );
+            // Passes revisit touched actors; becoming AI-controlled is a change.
+            self.actors.touch(actor);
         }
         self.reconcile_awareness()
     }

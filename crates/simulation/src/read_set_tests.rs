@@ -1,0 +1,222 @@
+use super::*;
+use crate::{Action, ActorId, Game, ItemLocation};
+use std::num::NonZeroU64;
+use tor_world::{Direction, Location, Position};
+
+fn at(region: u64, x: i32) -> Location {
+    Location {
+        region: RegionId(region),
+        position: Position { x, y: 1, z: 0 },
+    }
+}
+
+/// A five-region corridor with neutral actors at `(region, x)`.
+fn corridor(places: &[(u64, i32)]) -> (Game, Vec<ActorId>) {
+    let mut game = Game::region_corridor(42, 5, crate::test_creatures::content());
+    let mut actors = Vec::new();
+    for &(region, x) in places {
+        let actor = game
+            .spawn_actor(at(region, x), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        crate::test_creatures::configure(
+            &mut game,
+            actor,
+            "neutral",
+            crate::test_creatures::species(),
+        );
+        actors.push(actor);
+    }
+    (game, actors)
+}
+
+fn regions(ids: &[u64]) -> BTreeSet<RegionId> {
+    ids.iter().copied().map(RegionId).collect()
+}
+
+fn record(read: impl FnOnce()) -> ReadSet {
+    let recording = Recording::start();
+    read();
+    recording.finish()
+}
+
+#[test]
+fn reading_an_actor_reads_only_its_region() {
+    let (game, actors) = corridor(&[(1, 2), (3, 4), (5, 6)]);
+    let reads = record(|| {
+        assert!(game.actors.get(&actors[1]).is_some());
+        assert!(game.actors.contains_key(&actors[1]));
+        let _ = &game.actors[&actors[1]];
+    });
+    assert_eq!(reads.regions, regions(&[3]));
+    assert!(!reads.scanned(), "{reads:?}");
+}
+
+#[test]
+fn iterating_every_actor_is_a_scan_named_by_its_caller() {
+    let (game, _) = corridor(&[(1, 2), (3, 4)]);
+    let line = line!() + 2;
+    let reads = record(|| {
+        assert_eq!(game.actors.iter().count(), 2);
+    });
+    let site = format!("{}:{line}", file!());
+    assert_eq!(reads.scans, BTreeMap::from([(site, 1)]), "{reads:?}");
+    assert!(reads.scanned());
+}
+
+#[test]
+fn a_missing_identity_reads_the_region_that_would_create_it() {
+    let (game, _) = corridor(&[(1, 2)]);
+    let unborn = ActorId((4 << crate::identity::SEQUENCE_BITS) | 0xFFFF);
+    let reads = record(|| {
+        assert!(game.actors.get(&unborn).is_none());
+        assert!(game.items.get(&crate::ItemId(unborn.0)).is_none());
+    });
+    assert_eq!(reads.regions, regions(&[4]));
+
+    // Only scenario setup issues namespace 0, never a transition.
+    let setup = ActorId(0xFFFF);
+    let reads = record(|| assert!(game.actors.get(&setup).is_none()));
+    assert_eq!(reads, ReadSet::default());
+}
+
+#[test]
+fn location_lookups_read_the_location_region() {
+    let (game, _) = corridor(&[(2, 3)]);
+    let reads = record(|| {
+        let _ = game.actors.at(&game.world, at(2, 3));
+        let _ = game.actors.in_region(RegionId(4)).count();
+        let _ = game.items.at(ItemLocation::Ground(at(5, 1))).count();
+    });
+    assert_eq!(reads.regions, regions(&[2, 4, 5]));
+    assert!(!reads.scanned(), "{reads:?}");
+}
+
+#[test]
+fn carried_items_resolve_to_their_carriers_region() {
+    let (mut game, actors) = corridor(&[(1, 2), (4, 6)]);
+    let token = "item.test.token".parse().unwrap();
+    let item = game.place_item(at(1, 2), token, "token".into()).unwrap();
+    game.items
+        .edit(item, |item| {
+            item.location = ItemLocation::Carried(actors[1])
+        })
+        .unwrap();
+    let reads = record(|| {
+        assert!(game.items.get(&item).is_some());
+    });
+    assert!(reads.regions.is_empty(), "{reads:?}");
+    assert_eq!(reads.carriers, BTreeSet::from([actors[1]]));
+    let resolved = reads.resolve(&[&game]);
+    assert_eq!(resolved.regions, regions(&[4]));
+    assert!(resolved.carriers.is_empty());
+
+    // A carrier that moved between base and result is read in both regions.
+    let mut moved = game.clone();
+    moved.actors.get_mut(&actors[1]).unwrap().location = at(5, 1);
+    let reads = record(|| {
+        let _ = game.items.at(ItemLocation::Carried(actors[1])).count();
+    });
+    assert_eq!(reads.resolve(&[&game, &moved]).regions, regions(&[4, 5]));
+}
+
+#[test]
+fn an_action_reads_the_regions_it_moves_between() {
+    let (game, actors) = corridor(&[(2, 11), (4, 4)]);
+    let mut candidate = game.clone();
+    let reads = record(|| {
+        candidate
+            .act(actors[0], Action::Move(Direction::East))
+            .unwrap();
+    })
+    .resolve(&[&game, &candidate]);
+    assert_eq!(candidate.actors[&actors[0]].location.region, RegionId(3));
+    assert!(reads.regions.is_superset(&regions(&[2, 3])), "{reads:?}");
+    let writes = candidate.write_set_since(&game);
+    assert!(
+        reads.scanned() || reads.regions.is_superset(&writes.regions),
+        "every written region was read: {reads:?} {writes:?}"
+    );
+}
+
+#[test]
+fn only_a_running_recording_records() {
+    let (game, actors) = corridor(&[(1, 2)]);
+    assert!(Recording::available());
+    let _ = game.actors.get(&actors[0]);
+    let reads = record(|| {});
+    assert_eq!(reads, ReadSet::default(), "reads before start are not kept");
+
+    let recording = Recording::start();
+    let _ = game.actors.get(&actors[0]);
+    drop(recording);
+    let reads = record(|| {});
+    assert_eq!(reads, ReadSet::default(), "a dropped recording stops");
+}
+
+#[test]
+#[should_panic(expected = "one read recording per thread")]
+fn recordings_do_not_nest() {
+    let _outer = Recording::start();
+    let _inner = Recording::start();
+}
+
+fn queue_aggravation_trial(game: &mut Game, actor: ActorId, denominator: u32) {
+    let mut awareness = game.actors.awareness_mut(&actor).unwrap();
+    awareness.advance(500, denominator).unwrap();
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a transaction committed with queued work")]
+fn a_committed_game_holds_no_queued_work() {
+    let (mut game, actors) = corridor(&[(2, 3)]);
+    game.debug_assert_settled();
+    queue_aggravation_trial(&mut game, actors[0], 1);
+    game.debug_assert_settled();
+}
+
+#[test]
+fn draining_a_queue_reads_only_what_was_queued() {
+    let (mut game, actors) = corridor(&[(1, 2), (3, 4), (5, 6)]);
+    queue_aggravation_trial(&mut game, actors[1], 1);
+    assert!(!game.actors.drained());
+    let reads = record(|| game.settle_aggravation().unwrap());
+    assert!(game.actors.drained());
+    assert!(!reads.scanned(), "{reads:?}");
+    assert!(reads.regions.contains(&RegionId(3)), "{reads:?}");
+    assert!(
+        !reads.regions.contains(&RegionId(1)) && !reads.regions.contains(&RegionId(5)),
+        "{reads:?}"
+    );
+}
+
+#[test]
+fn scheduler_queries_are_not_reads_of_the_transaction() {
+    let (game, actors) = corridor(&[(1, 2), (3, 4)]);
+    let reads = record(|| {
+        let _ = game.next_actor();
+        let _ = game.next_creature_event_tick();
+        let _ = game.next_attack_tick();
+        // Recording resumes after each query.
+        let _ = game.actors.get(&actors[1]);
+    });
+    assert_eq!(reads.regions, regions(&[3]));
+    assert!(!reads.scanned(), "{reads:?}");
+}
+
+#[test]
+fn a_clock_advance_reads_every_region() {
+    let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
+    let start = game.tick();
+    let reads = record(|| {
+        assert_eq!(game.advance_physics(start).unwrap(), start);
+    });
+    assert!(
+        !reads.scans.contains_key(CLOCK_ADVANCE),
+        "staying at the same tick is a query: {reads:?}"
+    );
+    let reads = record(|| {
+        assert!(game.advance_physics(start + 50).unwrap() > start);
+    });
+    assert_eq!(reads.scans.get(CLOCK_ADVANCE), Some(&1), "{reads:?}");
+}

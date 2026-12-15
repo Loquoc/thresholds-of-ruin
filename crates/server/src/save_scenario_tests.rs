@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (100, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
+        (103, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
     );
 }
 
@@ -1780,8 +1780,10 @@ fn current_scenarios_round_trip_through_the_explicit_saved_schema() {
 fn scenario_species_gender_preserves_legacy_absence_and_new_authored_choices() {
     use tor_simulation::creatures::Gender::{Female, Male, Neither};
 
+    // Format 102 already owns the required streaming cadence, but predates
+    // the authored gender field. Isolate the gender schema change.
     let historical: BTreeMap<String, Value> = serde_json::from_str(include_str!(
-        "../fixtures/saved-scenarios-v99-interactions-v73.json"
+        "../fixtures/saved-scenarios-v102-interactions-v73.json"
     ))
     .unwrap();
     let legacy = &historical["first-dungeon"];

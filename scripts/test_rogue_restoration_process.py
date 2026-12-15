@@ -183,11 +183,16 @@ def live_user_message_lines(player, start):
                     yield "".join(segment.get("text", "") for segment in fact["segments"])
 
 
+# Seed 17: one resisted damaging bite and one absorbed blow whose venom is
+# retained, then ordinary restoration. No seed in 1-300 also retains a second
+# loss; accumulation of repeated losses is witnessed by the creature unit tests.
+BITE_SEED = 17
+
+
 class RogueRestorationProcesses(ProcessTestCase):
-    # The bounded 0-7 requalification after shared Athletics resistance selected
-    # seed 7: one resisted bite, two failed resistances, then ordinary restoration.
-    # Former seed 5 legitimately resists its delivered poison; zero loss cannot
-    # qualify restoration. This permanent regression never searches or retries.
+    # Shared fixed seed. Owner-keyed rules draws (scripts/rules_draws.py) moved
+    # the rattlesnake samples to BITE_SEED below. Zero loss cannot qualify
+    # restoration. These permanent regressions never search or retry.
     seed = 7
 
     def setUp(self):
@@ -303,7 +308,8 @@ class RogueRestorationProcesses(ProcessTestCase):
 
     def test_visible_bite_renders_once_without_ability_label_in_both_text_modes(self):
         package = restoration_package(self)
-        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        self.sample["seed"] = BITE_SEED
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=BITE_SEED)
         player, current = self.client(actor=1)
         observers = text_observers_for_combat(self)
         start = len(player.transcript)
@@ -583,7 +589,8 @@ class RogueRestorationProcesses(ProcessTestCase):
 
     def test_unchanged_warrior_recovers_rattlesnake_loss_with_one_ordinary_potion_and_replays(self):
         package = restoration_package(self)
-        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=self.seed)
+        self.sample["seed"] = BITE_SEED
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=BITE_SEED)
         player, initial = self.client(actor=1)
         self.assert_starter(player, initial)
         ground = [row for row in observation(initial)["ground_items"] if row["item"]["class"] == "potion"]
@@ -652,7 +659,6 @@ class RogueRestorationProcesses(ProcessTestCase):
                     not any(effect["kind"] == "damage" and effect["amount"] for effect in primary["effects"]))
         self.assertGreater(poison_without_hp_damage, 0, "An absorbed blow can still deliver real venom")
         self.assertGreater(resisted_damage, 0, "Successful poison resistance must not erase bite damage")
-        self.assertEqual(retained, 2)
         self.assertEqual(deficit, retained, "Retained loss must equal delivered, unresisted poison payloads")
         self.assertGreater(deficit, 0, "Fixed sample needs actual retained Strength loss")
         self.assertGreater(injury(current), 0, "Fixed sample needs a real surviving injury")
@@ -725,7 +731,7 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertEqual(actor_creature(saved_after)["earned_progress"],
                          actor_creature(saved_before)["earned_progress"], "Keep legitimate pre-dose XP/growth")
         self.assertEqual(actor_creature(saved_after)["injury"], actor_creature(saved_before)["injury"])
-        self.assertEqual(saved_after["rules_rng"], saved_before["rules_rng"], "Fixed restoration draws no dice")
+        self.assertEqual(saved_after["draws"], saved_before["draws"], "Fixed restoration draws no dice")
         self.assertIn(POTION_IDENTITY, saved_after["actors"]["1"]["knowledge"],
                       "Observable positive restoration identifies even the consumed final unit")
         self.assertNotIn(POTION_IDENTITY, saved_after["actors"]["3"]["knowledge"],

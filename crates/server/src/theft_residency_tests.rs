@@ -3,11 +3,12 @@
 use super::*;
 use tor_simulation::{content_ids::AbilityId, RegionState, RegionTransition};
 
-const SENTINEL: u64 = 2;
-const THIEF: u64 = 3;
-const BLOCKER: u64 = 4;
 // Beyond both sight-activated regions and their ordinary neighbor load pins.
 const DISTANT_MEMBER: u64 = 5;
+// Wizard spawns take the identities of the regions they appear in.
+const SENTINEL: u64 = (DISTANT_MEMBER << 32) | (tor_simulation::identity::GENERATED + 1);
+const THIEF: u64 = (1 << 32) | (tor_simulation::identity::GENERATED + 1);
+const BLOCKER: u64 = THIEF + 1;
 
 fn scenario() -> Scenario {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue-exploration");
@@ -77,6 +78,7 @@ fn scenario() -> Scenario {
         streaming: Some(crate::regions::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         }),
     }
 }
@@ -224,7 +226,7 @@ fn entry_receipts(engine: &Engine) -> Value {
 fn start_theft(engine: &mut Engine) -> Value {
     let tick = engine.game.tick();
     let receipts = entry_receipts(engine);
-    let rng = authority(engine)["game"]["rules_rng"].clone();
+    let rng = authority(engine)["game"]["draws"].clone();
     act(
         engine,
         THIEF,
@@ -251,7 +253,7 @@ fn start_theft(engine: &mut Engine) -> Value {
         "residency is not a floor entry"
     );
     assert_eq!(
-        authority(engine)["game"]["rules_rng"],
+        authority(engine)["game"]["draws"],
         rng,
         "admission does not resolve checks"
     );
@@ -296,7 +298,7 @@ fn finish_theft(engine: &mut Engine) -> Value {
     let item = &saved["shared"]["items"][pool][source.inventory[0].id.0.to_string()];
     assert!(item.is_object());
     json!({"landing":source.location, "loot":item, "item_id":source.inventory[0].id.0,
-        "rules_rng":saved["game"]["rules_rng"], "tick":engine.game.tick()})
+        "draws":saved["game"]["draws"], "tick":engine.game.tick()})
 }
 
 #[test]

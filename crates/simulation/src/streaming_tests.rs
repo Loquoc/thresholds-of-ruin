@@ -1016,7 +1016,7 @@ fn generated_feature_refinement_is_atomic_and_cannot_steal_reserved_identity() {
     assert!(game.lifecycle_state_valid());
     assert_eq!(store.len(), 2);
     assert_eq!(game.lifecycle.directory.traps[&20], RegionId(1));
-    assert_eq!(game.next_door_id, 12);
+    assert_eq!(game.next_setup_door_id(), 12);
     // Detached records retain metadata; reopening cannot reroll a generated choice.
     assert!(game.detached_records_valid(&mut store));
 }
@@ -1061,10 +1061,11 @@ fn transitions_declare_regions_from_their_source_only_as_needed() {
         crate::test_creatures::content(),
     );
     game.reserve_identities(
-        template.next_actor_id,
-        template.next_item_id,
-        template.next_door_id,
-    );
+        template.next_setup_actor_id(),
+        template.next_setup_item_id(),
+        template.next_setup_door_id(),
+    )
+    .unwrap();
     let before = game.clone();
     let error = game
         .clone()
@@ -1095,17 +1096,20 @@ fn transitions_declare_regions_from_their_source_only_as_needed() {
 #[test]
 fn reserved_identities_are_never_allocated() {
     let mut game = Game::region_corridor(1, 2, crate::test_creatures::content());
-    game.reserve_identities(50, 60, 70);
+    game.reserve_identities(50, 60, 70).unwrap();
     let at = Location {
         region: RegionId(1),
         position: Position { x: 2, y: 1, z: 0 },
     };
     let actor = game.spawn_actor(at, NonZeroU64::new(100).unwrap()).unwrap();
     assert_eq!(actor, ActorId(50));
-    assert_eq!((game.next_item_id, game.next_door_id), (60, 70));
+    assert_eq!(
+        (game.next_setup_item_id(), game.next_setup_door_id()),
+        (60, 70)
+    );
     // Reserving less never moves allocation back.
-    game.reserve_identities(1, 1, 1);
-    assert_eq!(game.next_actor_id, 51);
+    game.reserve_identities(1, 1, 1).unwrap();
+    assert_eq!(game.next_setup_actor_id(), 51);
 }
 
 #[test]

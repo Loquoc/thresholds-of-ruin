@@ -124,10 +124,42 @@ pub(super) fn surface_field_ray_hit(
     clearance: f32,
     reach: f32,
 ) -> Option<Vec3> {
+    march(
+        field,
+        origin,
+        outward,
+        clearance,
+        reach,
+        0,
+        f32::NEG_INFINITY,
+    )
+}
+
+const MAX_RAY_STEP: f32 = 0.025;
+
+fn march(
+    field: &dyn Fn(Vec3) -> f32,
+    origin: Vec3,
+    outward: Vec3,
+    clearance: f32,
+    reach: f32,
+    empty_steps: u8,
+    limit: f32,
+) -> Option<Vec3> {
     let at = |depth: f32| origin + outward * depth;
     let mut depth = reach;
     let mut previous = depth;
-    for _ in 0..128 {
+    // Replay only the subtractions, preserving the original float rounding
+    // and the outer end of the bracket for a hit at the very next sample.
+    for _ in 0..empty_steps {
+        previous = depth;
+        depth -= MAX_RAY_STEP;
+    }
+    for _ in empty_steps..128 {
+        // A refined hit can be anywhere between this sample and the last.
+        if previous < limit {
+            break;
+        }
         let distance = field(at(depth)) - clearance;
         if distance <= 0.0 {
             let (mut inside, mut outside) = (depth, previous);
@@ -145,12 +177,65 @@ pub(super) fn surface_field_ray_hit(
             return Some(at(depth));
         }
         previous = depth;
-        depth -= distance.clamp(0.002, 0.025);
+        depth -= distance.clamp(0.002, MAX_RAY_STEP);
         if depth < -0.35 {
             break;
         }
     }
     None
+}
+
+/// An armored cape repeatedly traces the same upper-back region. Cache
+/// only the steps guaranteed to be empty across a small neighborhood.
+/// Actual contact always uses the current position and the original field.
+#[derive(Default)]
+pub(in crate::creatures) struct BackTrace {
+    center: Vec2,
+    empty_steps: u8,
+}
+
+impl BackTrace {
+    const RADIUS: f32 = 0.008;
+    const REACH: f32 = 0.45;
+
+    pub(in crate::creatures) fn new(support: &crate::sdf::Sculpt, center: Vec2) -> Self {
+        let mut depth = Self::REACH;
+        let mut empty_steps = 0;
+        while depth > 0.0 {
+            let (lower, _) = support.field_bounds(center.extend(-depth), Self::RADIUS + 1e-5);
+            if !lower.is_finite() || lower <= MAX_RAY_STEP + 1e-5 {
+                break;
+            }
+            empty_steps += 1;
+            depth -= MAX_RAY_STEP;
+        }
+        Self {
+            center,
+            empty_steps,
+        }
+    }
+
+    pub(in crate::creatures) fn hit(
+        &self,
+        field: &dyn Fn(Vec3) -> f32,
+        xy: Vec2,
+        limit: f32,
+    ) -> Option<Vec3> {
+        let skip = if self.center.distance_squared(xy) <= Self::RADIUS.powi(2) {
+            self.empty_steps
+        } else {
+            0
+        };
+        march(
+            field,
+            xy.extend(0.),
+            Vec3::NEG_Z,
+            0.,
+            Self::REACH,
+            skip,
+            limit,
+        )
+    }
 }
 
 /// Point attachments may slide to a lateral edge when their authored ray misses.
@@ -703,6 +788,41 @@ mod layer_envelope_tests {
             let rejected = ribbon_layer_patch(&form, &rows, bad, Vec3::Y);
             assert!(rejected.distance(Vec3::ZERO) > 0.0);
         }
+    }
+
+    #[test]
+    fn cloak_back_trace_skips_empty_space_without_changing_any_correction() {
+        use std::cell::Cell;
+        let mut support = crate::sdf::Sculpt::default();
+        support.add(
+            crate::sdf::Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.2, 0.4, 0.14)),
+            0.0,
+        );
+        support.inflate(0.015);
+        let calls = Cell::new(0);
+        let field = |p| {
+            calls.set(calls.get() + 1);
+            support.distance(p)
+        };
+        let mut reference = 0;
+        let mut fitted = 0;
+        for x in [0.0, 0.09, 0.19, 0.22, 0.3] {
+            let rest = Vec2::new(x, 0.1);
+            let trace = BackTrace::new(&support, rest);
+            for dx in [0., -0.004, 0.007, -0.08] {
+                for limit in [0.0, 0.09, 0.155, 0.23, 0.42] {
+                    let xy = rest + Vec2::new(dx, 0.001);
+                    let full = surface_field_ray_hit(&field, xy.extend(0.), Vec3::NEG_Z, 0., 0.45);
+                    reference += calls.replace(0);
+                    let short = trace.hit(&field, xy, limit);
+                    fitted += calls.replace(0);
+                    let correction = |hit: Option<Vec3>| hit.map_or(limit, |p| limit.max(-p.z));
+                    assert_eq!(correction(short), correction(full), "{xy:?} at {limit}");
+                }
+            }
+        }
+        eprintln!("back trace evaluations: {fitted} of {reference}");
+        assert!(fitted * 2 < reference);
     }
 
     #[test]

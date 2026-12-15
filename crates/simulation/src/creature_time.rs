@@ -70,13 +70,15 @@ impl Game {
     /// Absolute deadlines are updated only when their actor changes. Frozen
     /// actors keep their remaining interval and cannot wake the simulation.
     pub fn next_creature_event_tick(&self) -> Option<u64> {
-        self.actors
-            .scheduled_timers()
-            .next()
-            .map(|(deadline, _)| deadline)
-            .into_iter()
-            .chain(self.next_wandering_event_tick())
-            .min()
+        crate::read_set::schedule(|| {
+            self.actors
+                .scheduled_timers()
+                .next()
+                .map(|(deadline, _)| deadline)
+                .into_iter()
+                .chain(self.next_wandering_event_tick())
+                .min()
+        })
     }
 
     /// Settle only expired deadlines. Fractional progress on all other actors
@@ -125,20 +127,19 @@ impl Game {
             self.settle_periodic_relocations_for(id)?;
             return self.settle_aggravation_for(id);
         }
-        let mut rng = self.rules_rng;
-        let effect = trigger.sample(&mut rng);
+        let owner = crate::DrawOwner::Actor(id);
+        let effect = self.draws.with(owner, |rng| trigger.sample(rng));
         // The time settlement, random stream, ordinary condition resolution,
         // paid-work pause and events share one candidate publication boundary.
         let mut candidate = self.clone();
         candidate.apply_outcome(outcome)?;
         // A scan earned under the preceding active policy belongs before a
-        // condition introduced at this same deadline. Publish the sampled RNG
-        // first, then carry the scan's draws into ordinary effect resolution.
-        candidate.rules_rng = rng;
+        // condition introduced at this same deadline. The sample is already
+        // stored, so the scan's draws follow it in the same owner's stream.
         candidate.settle_periodic_search_for(id)?;
         candidate.settle_periodic_relocations_for(id)?;
         candidate.settle_aggravation_for(id)?;
-        let mut rng = candidate.rules_rng;
+        let mut rng = candidate.draws.stream(owner);
         if let Some(effect) = effect {
             let crate::abilities::PlannedEffect::ApplyCondition {
                 id: ref condition, ..
@@ -171,9 +172,9 @@ impl Game {
                 &mut (),
             )
             .map_err(GameError::from)?;
+            candidate.draws.store(owner, rng);
             candidate.apply_outcome(resolved)?;
         }
-        candidate.rules_rng = rng;
         *self = candidate;
         Ok(())
     }
@@ -181,33 +182,55 @@ impl Game {
     // Reconcile before advancing the clock. Transfers, consumption, scripted
     // movement and restore all use the same authoritative inventory indexes.
     pub(crate) fn reconcile_carried_hunger(&mut self) -> Result<(), GameError> {
-        let owners: std::collections::BTreeSet<_> = self
-            .items
-            .hunger_suspending_owners()
-            .filter(|id| {
-                self.actors.get(id).is_some_and(|actor| {
-                    actor.alive()
-                        && actor.combat.as_ref().is_some_and(|c| {
-                            matches!(
-                                c.creature().nutrition(),
-                                crate::nutrition::Nutrition::Required { .. }
-                            )
-                        })
+        let changed = match self.touched_actors() {
+            // A settled game's other actors already agree with their items.
+            Some(touched) => touched
+                .into_iter()
+                .filter_map(|id| {
+                    let suspend = self.carried_hunger_suspends(id);
+                    (suspend != self.actors.hunger_suspended(&id)).then_some((id, suspend))
                 })
-            })
-            .collect();
-        let changed: Vec<_> = owners
-            .symmetric_difference(self.actors.suspended_hunger())
-            .copied()
-            .collect();
-        for id in changed {
+                .collect(),
+            None => self.unsettled_carried_hunger(),
+        };
+        #[cfg(debug_assertions)]
+        crate::read_set::unrecorded(|| {
+            crate::diagnostics::uncounted(|| {
+                assert_eq!(
+                    changed,
+                    self.unsettled_carried_hunger(),
+                    "carried hunger is settled outside the transaction's actors"
+                );
+            });
+        });
+        for (id, suspend) in changed {
             let mut outcome = self.settled_actor_outcome(id)?;
             if let Some(combat) = outcome.state.combat.as_mut() {
-                combat.set_baseline_hunger_suspended(owners.contains(&id));
+                combat.set_baseline_hunger_suspended(suspend);
             }
             self.apply_outcome(outcome)?;
         }
         Ok(())
+    }
+
+    /// Whether a living actor that needs food carries something that
+    /// suspends its baseline hunger.
+    fn carried_hunger_suspends(&self, id: ActorId) -> bool {
+        self.actors.get(&id).is_some_and(needs_food) && self.items.carries_hunger_suspender(id)
+    }
+
+    /// Every actor whose suspended hunger disagrees with what it carries, in
+    /// identity order, with what it should be. Reads every actor.
+    pub(crate) fn unsettled_carried_hunger(&self) -> Vec<(ActorId, bool)> {
+        let owners: std::collections::BTreeSet<_> = self
+            .items
+            .hunger_suspending_owners()
+            .filter(|id| self.actors.get(id).is_some_and(needs_food))
+            .collect();
+        owners
+            .symmetric_difference(self.actors.suspended_hunger())
+            .map(|id| (*id, owners.contains(id)))
+            .collect()
     }
     /// Authored construction explicitly enrolls a creature. It cannot reset an
     /// existing required reserve or quietly enroll every actor in the ruleset.
@@ -362,3 +385,13 @@ impl Game {
 #[cfg(test)]
 #[path = "creature_time_tests.rs"]
 mod tests;
+
+fn needs_food(actor: &crate::Actor) -> bool {
+    actor.alive()
+        && actor.combat.as_ref().is_some_and(|combat| {
+            matches!(
+                combat.creature().nutrition(),
+                crate::nutrition::Nutrition::Required { .. }
+            )
+        })
+}

@@ -121,7 +121,7 @@ class LinkedHoldProcesses(ProcessTestCase):
             paid = checkpoint(self, subject)
             plan = paid["actors"]["1"]["pending"]["plan"]
             self.assertEqual((plan["kind"], plan["hold"]), ("escape", oldest["id"]))
-            self.assertEqual(paid["rules_rng"], before["rules_rng"],
+            self.assertEqual(paid["draws"], before["draws"],
                              "converting a Move must not consume an extra movement/check roll")
             self.assertEqual(paid["actors"]["1"]["location"], start)
             remaining = remaining[1:]
@@ -185,7 +185,7 @@ class LinkedHoldProcesses(ProcessTestCase):
         self.assertEqual(pending["plan"]["policy"], chosen["policy"])
         self.assertEqual(pending["plan"]["preparation"], 100)
         self.assertEqual(pending["plan"]["recovery"], 100)
-        self.assertEqual(saved["rules_rng"], original["rules_rng"],
+        self.assertEqual(saved["draws"], original["draws"],
                          "paid preparation must not roll the opposed check before resolution")
         self.assertEqual(saved["actors"]["1"]["holds"], original["actors"]["1"]["holds"])
         self.assertEqual(holds(paused), [first, second])

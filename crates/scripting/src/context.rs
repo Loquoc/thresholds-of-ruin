@@ -25,7 +25,8 @@ struct CallState {
     rng: u64,
     next_binding: u64,
     next_timer: u64,
-    next_item: u64,
+    /// The next item identity in each region this call placed an item in.
+    next_items: std::collections::BTreeMap<tor_world::RegionId, u64>,
 }
 
 fn arg(args: &MultiValue, index: usize) -> LuaValue {
@@ -472,9 +473,17 @@ fn register_effects<'scope>(
         let at = values::parse_cell(&arg(&a, 2))?;
         let item = {
             let mut calls = b.calls.borrow_mut();
-            let item = ItemId(calls.next_item);
-            calls.next_item += 1;
-            item
+            let next = match calls.next_items.get(&at.region) {
+                Some(next) => *next,
+                None => {
+                    b.view
+                        .next_item(at.region)
+                        .ok_or_else(|| mlua::Error::runtime("item identities are exhausted"))?
+                        .0
+                }
+            };
+            calls.next_items.insert(at.region, next + 1);
+            ItemId(next)
         };
         b.effect(ScriptEffect::PlaceItem {
             id: item,
@@ -695,7 +704,7 @@ pub(crate) fn invoke(
         rng: state.rng(),
         next_binding: state.next_binding().0,
         next_timer: state.next_timer().0,
-        next_item: call.view.next_item().0,
+        next_items: Default::default(),
     });
     let bindings = Bindings {
         view: call.view,

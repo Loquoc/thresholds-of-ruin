@@ -338,7 +338,17 @@ pub(super) fn place(
                 };
                 if let Some(weights) = swing_weights {
                     let side = animation::ease((rest.x + 0.04) / 0.08);
-                    worn.z += weights[i] * (right_swing + (left_swing - right_swing) * side);
+                    let swing = right_swing + (left_swing - right_swing) * side;
+                    worn.z += weights[i] * swing;
+                    // Keep room between successive rows when both knees rise.
+                    // Otherwise the free hem can fold over the pinned yoke.
+                    if panel.follow_belt && rest.y < -0.04 {
+                        let excess = (worn.y - (rest.y + (-0.04 - rest.y) * 0.48)).max(0.0);
+                        worn.y -= excess;
+                        // Slide down the raised thigh rather than cutting
+                        // vertically through it as the wearer crouches.
+                        worn.z += excess * swing;
+                    }
                 }
                 if panel.follow_belt {
                     let attach = animation::ease((p.y + 0.025) / 0.072);

@@ -954,10 +954,7 @@ impl Game {
             self.items.remove(&source);
             source
         } else {
-            let next = self
-                .next_item_id
-                .checked_add(1)
-                .ok_or(GameError::IdentityExhausted)?;
+            let id = self.next_item_at(original.location)?;
             self.items
                 .edit(source, |remaining| {
                     remaining.quantity -= 1;
@@ -965,8 +962,7 @@ impl Game {
                     remaining.holds.remove(index);
                 })
                 .ok_or(GameError::ItemUnavailable)?;
-            let id = ItemId(self.next_item_id);
-            self.next_item_id = next;
+            self.item_ids.reserve(id.0)?;
             id
         };
         item.quantity = 1;
@@ -1072,7 +1068,8 @@ mod tests {
         // Ordinary prepare_transfer already rejects exhaustion. This deliberately
         // exercises the private mutation guard without its caller's preflight.
         let (mut game, actor, source) = split_fixture();
-        game.next_item_id = u64::MAX;
+        let region = game.known_actor_region(actor).unwrap();
+        game.item_ids.exhaust(region);
         let before = game.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             game.apply_transfer(source, ItemId(u64::MAX), 1, ItemLocation::Carried(actor))
@@ -1084,7 +1081,7 @@ mod tests {
     #[test]
     fn phase5_transfer_mutation_requires_the_exact_next_split_identity() {
         let (mut game, actor, source) = split_fixture();
-        let future = ItemId(game.next_item_id + 1);
+        let future = ItemId(game.next_item_at(ItemLocation::Carried(actor)).unwrap().0 + 1);
         let before = game.clone();
         assert_eq!(
             game.apply_transfer(source, future, 1, ItemLocation::Carried(actor)),

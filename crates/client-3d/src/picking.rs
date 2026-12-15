@@ -104,7 +104,13 @@ pub(crate) struct LooseBounds;
 
 type Decorations = Or<(With<crate::Glint>, With<crate::HostileRing>)>;
 /// Meshes whose bounds describe their shape.
-type Shaped = (With<Mesh3d>, Without<LooseBounds>);
+// Rigid batches keep each original body part's bounds on its joint.
+// The combined skin's moving culling box includes empty space between limbs.
+type Shaped = (
+    Or<(With<Mesh3d>, With<crate::creatures::BodySurface>)>,
+    Without<LooseBounds>,
+    Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
+);
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Models<'w, 's> {
@@ -126,6 +132,8 @@ pub(super) struct Models<'w, 's> {
 
 impl Models<'_, '_> {
     fn target(&self, mut root: Entity, view: &View) -> Option<Focus> {
+        #[cfg(test)]
+        crate::loot_labels::work::add(|counts| counts.targets += 1);
         loop {
             if self.decorations.contains(root) {
                 return None;
@@ -169,11 +177,12 @@ impl Models<'_, '_> {
             if !visible.get() {
                 continue;
             }
-            let Some(target) = self.target(entity, view) else {
+            // Only a closer intersection needs a hierarchy walk and lookup.
+            let Some(distance) = model_distance(ray, bounds, transform) else {
                 continue;
             };
-            if let Some(distance) = model_distance(ray, bounds, transform) {
-                if nearest.is_none_or(|(_, old)| distance < old) {
+            if nearest.is_none_or(|(_, old)| distance < old) {
+                if let Some(target) = self.target(entity, view) {
                     nearest = Some((target, distance));
                 }
             }
@@ -243,6 +252,48 @@ mod tests {
     }
 
     #[test]
+    fn misses_do_not_walk_model_hierarchies_and_unpickable_hits_do_not_occlude() {
+        use bevy::ecs::system::SystemState;
+        let mut world = World::new();
+        let at = Position { x: 5, y: 0, z: 0 };
+        let mut view = crate::test_support::view(0);
+        view.visible = vec![cell(at, true)];
+        let owner = world.spawn(Pick(Focus::Cell(at))).id();
+        for x in 0..64 {
+            world.spawn((
+                Mesh3d(Handle::default()),
+                Aabb {
+                    center: Vec3::ZERO.into(),
+                    half_extents: Vec3::splat(0.3).into(),
+                },
+                GlobalTransform::from_xyz(x as f32, 1., 0.),
+                InheritedVisibility::VISIBLE,
+                ChildOf(owner),
+            ));
+        }
+        world.spawn((
+            Mesh3d(Handle::default()),
+            Aabb {
+                center: Vec3::ZERO.into(),
+                half_extents: Vec3::splat(0.3).into(),
+            },
+            GlobalTransform::from_xyz(2., 4., 0.),
+            InheritedVisibility::VISIBLE,
+        ));
+        let mut state = SystemState::<Models>::new(&mut world);
+        let ray = Ray3d::new(Vec3::new(2., 10., 0.), Dir3::NEG_Y);
+        crate::loot_labels::work::take();
+        let hit = state
+            .get(&world)
+            .unwrap()
+            .select(ray, &view, IVec3::ZERO, true);
+        let work = crate::loot_labels::work::take();
+        assert!(matches!(hit, Some(Focus::Cell(cell)) if cell == at));
+        assert_eq!(work.meshes, 65);
+        assert_eq!(work.targets, 2);
+    }
+
+    #[test]
     fn culling_only_bounds_never_capture_the_cursor() {
         use bevy::ecs::system::SystemState;
         let at = Position { x: 5, y: 0, z: 0 };
@@ -250,7 +301,7 @@ mod tests {
         view.visible = vec![cell(at, true)];
         // The ray passes 1 m from the mesh's origin: inside its 1.5 m box only.
         let ray = Ray3d::new(Vec3::new(2.0, 10.0, 0.0), Dir3::NEG_Y);
-        let pick = |loose: bool| {
+        let pick = |loose: bool, batched: bool| {
             let mut world = World::new();
             let owner = world
                 .spawn((
@@ -269,7 +320,14 @@ mod tests {
                 InheritedVisibility::VISIBLE,
                 ChildOf(owner),
             ));
-            if loose {
+            if batched {
+                mesh.insert(crate::creatures::BodySurface);
+                if loose {
+                    mesh.insert(bevy::camera::visibility::DynamicSkinnedMeshBounds);
+                } else {
+                    mesh.remove::<Mesh3d>();
+                }
+            } else if loose {
                 mesh.insert(LooseBounds);
             }
             let mut state = SystemState::<Models>::new(&mut world);
@@ -279,13 +337,15 @@ mod tests {
                 .select(ray, &view, IVec3::ZERO, true)
         };
         assert!(
-            matches!(pick(false), Some(Focus::Cell(cell)) if cell == at),
+            matches!(pick(false,false), Some(Focus::Cell(cell)) if cell == at),
             "a mesh's own bounds are pickable"
         );
         assert!(
-            pick(true).is_none(),
+            pick(true, false).is_none(),
             "a culling box is not the figure's shape"
         );
+        assert!(matches!(pick(false,true), Some(Focus::Cell(cell)) if cell==at));
+        assert!(pick(true, true).is_none());
     }
 
     #[test]

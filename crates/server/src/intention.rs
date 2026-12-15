@@ -1517,7 +1517,8 @@ impl Engine {
                 {
                     pickup_landing = tor_simulation::PickupLanding::from_outcome(&outcome);
                 }
-                candidate.transition(self.regions.as_mut(), profile.as_deref_mut())?;
+                let residency = self.residency_for(&candidate);
+                candidate.transition(self.regions.as_mut(), profile.as_deref_mut(), residency)?;
                 if continuation {
                     JournalContent::IntentionContinued {
                         admission,

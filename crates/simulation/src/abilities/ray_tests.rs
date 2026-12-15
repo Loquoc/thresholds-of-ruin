@@ -449,7 +449,7 @@ fn first_contact_whole_payload_immunity_stops_without_target_roll_or_token_spend
     let before_rear = game.creature(rear).unwrap().into_owned();
     let captured = plan(&game);
     let ray = captured.as_ray().unwrap();
-    let mut expected_rng = game.rules_rng;
+    let mut expected_rng = game.draw_stream(ActorId(1));
     super::resolve::resolve_ray_launch(ray, &mut expected_rng, &mut ());
 
     game.resolve_ray(ray, None).unwrap();
@@ -464,7 +464,8 @@ fn first_contact_whole_payload_immunity_stops_without_target_roll_or_token_spend
     assert!(resolved[0].check.is_none());
     assert!(resolved[0].effects.is_empty());
     assert_eq!(
-        game.rules_rng, expected_rng,
+        game.draw_stream(ActorId(1)),
+        expected_rng,
         "only the source launch rolled"
     );
     assert_eq!(game.creature(ActorId(2)).unwrap().as_ref(), &before_target);
@@ -517,7 +518,7 @@ fn current_interceptor_checks_live_agility_against_the_frozen_launch() {
         .resolve_ray(frozen.as_ray().unwrap(), None)
         .unwrap();
     assert_eq!(outcomes(&baseline), outcomes(&changed_source));
-    assert_eq!(baseline.rules_rng, changed_source.rules_rng);
+    assert_eq!(baseline.draws.clone(), changed_source.draws.clone());
     assert!(outcomes(&baseline).iter().all(|o| o.check.unwrap().success));
     let mut intercepted = game;
     let old = intercepted.actors[&ActorId(2)].clone();
@@ -687,10 +688,10 @@ fn bounded_no_progress_reversals_consume_only_one_source_roll() {
     let ray = captured.as_ray().unwrap();
     game.world.set_wall(at(0), true).unwrap();
     game.world.set_wall(at(2), true).unwrap();
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(ActorId(1));
     super::resolve::resolve_ray_launch(ray, &mut expected, &mut ());
     game.resolve_ray(ray, None).unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(ActorId(1)), expected);
     assert!(outcomes(&game).is_empty());
 }
 
@@ -1056,7 +1057,7 @@ fn six_clear_visits_include_source_return_and_reentry_without_multicell_duplicat
         game.world.set_wall(at(0), true).unwrap();
         game.world.set_wall(at(4), true).unwrap();
         let frozen = plan(&game);
-        let mut expected_rng = game.rules_rng;
+        let mut expected_rng = game.draw_stream(ActorId(1));
         game.resolve_ray(frozen.as_ray().unwrap(), None).unwrap();
         let actual: Vec<_> = outcomes(&game).into_iter().map(|o| o.target).collect();
         assert_eq!(
@@ -1070,7 +1071,8 @@ fn six_clear_visits_include_source_return_and_reentry_without_multicell_duplicat
         crate::dice::roll_check(&mut expected_rng, crate::dice::Edge::default());
         crate::dice::roll_check(&mut expected_rng, crate::dice::Edge::from_counts(0, 1));
         assert_eq!(
-            game.rules_rng, expected_rng,
+            game.draw_stream(ActorId(1)),
+            expected_rng,
             "one source roll and three actual dodge checks"
         );
     }
@@ -1086,7 +1088,7 @@ fn failed_dodge_takes_the_full_frozen_six_dice_then_ordinary_live_protection() {
         if protected {
             buff(&mut game, ActorId(2), "ray_ward", ActorId(2));
         }
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(ActorId(1));
         super::resolve::resolve_ray_launch(ray, &mut expected, &mut ());
         crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
         let rolled = crate::dice::DicePool::new(6, 6, 0)
@@ -1102,7 +1104,7 @@ fn failed_dodge_takes_the_full_frozen_six_dice_then_ordinary_live_protection() {
             game.health(ActorId(2)).unwrap().0,
             100 - u64::from(rolled.saturating_sub(if protected { 7 } else { 0 }))
         );
-        assert_eq!(game.rules_rng, expected);
+        assert_eq!(game.draw_stream(ActorId(1)), expected);
     }
 }
 
@@ -1179,14 +1181,14 @@ fn source_tokens_are_held_at_preparation_and_live_recipient_tokens_are_spent_onc
     assert!(game.token_reservations_valid(ActorId(1), false));
     buff(&mut game, ActorId(2), "ray_token", ActorId(2));
     assert_eq!(game.preparation(ActorId(1)).unwrap().plan, captured);
-    let mut expected = game.rules_rng;
+    let mut expected = game.draw_stream(ActorId(1));
     super::resolve::resolve_ray_launch(captured.as_ray().unwrap(), &mut expected, &mut ());
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
     crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
     crate::dice::roll_check(&mut expected, crate::dice::Edge::from_counts(0, 1));
     game.tick = 10;
     game.resolve_preparations().unwrap();
-    assert_eq!(game.rules_rng, expected);
+    assert_eq!(game.draw_stream(ActorId(1)), expected);
     for actor in [ActorId(1), ActorId(2)] {
         assert!(game
             .creature(actor)
@@ -1346,11 +1348,15 @@ fn unavailable_or_ambiguous_geometry_stops_without_reversing_or_checking() {
                 Default::default(),
             )
             .unwrap();
-        let mut expected = game.rules_rng;
+        let mut expected = game.draw_stream(ActorId(1));
         super::resolve::resolve_ray_launch(captured.as_ray().unwrap(), &mut expected, &mut ());
         game.resolve_ray(captured.as_ray().unwrap(), None).unwrap();
         assert!(outcomes(&game).is_empty());
-        assert_eq!(game.rules_rng, expected, "ambiguous={ambiguous}");
+        assert_eq!(
+            game.draw_stream(ActorId(1)),
+            expected,
+            "ambiguous={ambiguous}"
+        );
     }
 }
 

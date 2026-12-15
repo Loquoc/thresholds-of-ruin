@@ -648,8 +648,7 @@ impl ProjectileSource {
             } => {
                 matches!(weapon, FrozenWeaponSelection::Equipped { .. })
                     && game.frozen_weapon_source_valid_with_context(weapon, sources)
-                    && ammunition.0 > 0
-                    && ammunition.0 < game.next_item_id
+                    && game.item_issued(*ammunition)
                     && sources
                         .item(game, *ammunition)
                         .is_none_or(|item| item.spec.projectile.as_ref() == Some(payload))
@@ -855,7 +854,7 @@ impl crate::Game {
                 .all(|cell| self.world.knows(*cell))
             && plan
                 .outgoing
-                .catalog_valid(&self.content, self.next_item_id, self.next_actor_id)
+                .catalog_valid(&self.content, &self.item_ids, &self.actor_ids)
             && plan
                 .tokens
                 .iter()
@@ -863,11 +862,11 @@ impl crate::Game {
                 .chain(&plan.conditional_tokens)
                 .all(|token| {
                     token.generation < next_generation
-                        && token.source.0 < self.next_actor_id
+                        && self.actor_issued(token.source)
                         && token
                             .qualification
                             .as_ref()
-                            .is_none_or(|scope| scope.opponent.0 < self.next_actor_id)
+                            .is_none_or(|scope| self.actor_issued(scope.opponent))
                 })
     }
 }

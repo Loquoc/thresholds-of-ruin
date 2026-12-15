@@ -199,7 +199,7 @@ fn ring(game: &mut Game, actor: ActorId, health: i64) -> crate::ItemId {
         potency_modifiers: vec![],
     });
     let item = game
-        .place_item_stack(game.next_item_id, at(1), Some(actor), 1, spec)
+        .place_item_stack(game.next_setup_item_id(), at(1), Some(actor), 1, spec)
         .unwrap();
     game.items.edit(item, |item| item.condition.cursed = true);
     game.equip_authored(actor, item, socket).unwrap();
@@ -236,7 +236,7 @@ fn removed_held_light_extinguishes_only_when_body_candidate_is_published() {
         potency_modifiers: vec![],
     });
     let item = game
-        .place_item_stack(game.next_item_id, at(1), Some(actor), 1, spec)
+        .place_item_stack(game.next_setup_item_id(), at(1), Some(actor), 1, spec)
         .unwrap();
     game.equip_authored(actor, item, socket).unwrap();
     game.set_item_light(item, true).unwrap();
@@ -477,7 +477,7 @@ fn body_compile_work_successful_transition_baseline() {
             let injury = if live_sources { 45 } else { 2 };
             crate::test_creatures::injure(&mut game, actor, injury).unwrap();
             let conditions = game.creature(actor).unwrap().conditions().clone();
-            let rng = game.rules_rng;
+            let rng = game.draws.clone();
             let before = crate::diagnostics::work_counts();
             let result = game.polymorph_creature(actor, strong.clone()).unwrap();
             let after = crate::diagnostics::work_counts();
@@ -495,7 +495,7 @@ fn body_compile_work_successful_transition_baseline() {
                 "no intermediate equipment-loss death"
             );
             assert_eq!(creature.conditions(), &conditions);
-            assert_eq!(game.rules_rng, rng, "body streams are not combat RNG");
+            assert_eq!(game.draws.clone(), rng, "body streams are not combat RNG");
             assert!(game.equipment(actor).unwrap().is_empty());
             if let Some(item) = item {
                 assert_eq!(game.items[&item].location, ItemLocation::Carried(actor));
@@ -552,7 +552,7 @@ fn body_compile_work_noop_rejection_and_pending_return_baseline() {
     assert_eq!(game, unchanged);
     report_body_compile_work("blocked_geometry", "body_transition", 2, before, after);
 
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let personal = game.creature(actor).unwrap().build().ledger().entries()[1].clone();
     let before = crate::diagnostics::work_counts();
     game.apply_effects(actor, &[crate::rules::Effect::CancelSpecials])
@@ -562,7 +562,7 @@ fn body_compile_work_noop_rejection_and_pending_return_baseline() {
     assert!(creature.cancelled() && creature.polymorph_return_pending());
     assert_eq!(creature.build().active_body_package().unwrap().id, weak.id);
     assert_eq!(creature.health().injury(), 2);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     report_body_compile_work(
         "cancellation_blocked_return",
         "effect_application",
@@ -588,7 +588,7 @@ fn body_compile_work_noop_rejection_and_pending_return_baseline() {
     assert_eq!(creature.health().injury(), 2);
     assert_eq!(game.actors[&actor].location, at(3));
     assert_eq!(game.actors[&blocker].location, at(2));
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     report_body_compile_work(
         "pending_return_after_move",
         "teleport_and_return",
@@ -603,7 +603,7 @@ fn body_compile_work_immediate_cancellation_return_baseline() {
     let (mut game, actor, base, _, strong) = fixture();
     game.polymorph_creature(actor, strong).unwrap();
     crate::test_creatures::injure(&mut game, actor, 20).unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let before = crate::diagnostics::work_counts();
     game.apply_effects(actor, &[crate::rules::Effect::CancelSpecials])
         .unwrap();
@@ -616,7 +616,7 @@ fn body_compile_work_immediate_cancellation_return_baseline() {
     assert!(creature.cancelled() && !creature.polymorph_return_pending());
     assert_eq!(creature.health().injury(), 20);
     assert_eq!(creature.build().active_body_package().unwrap().id, base.id);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     report_body_compile_work(
         "immediate_cancellation_return",
         "effect_application",
@@ -764,14 +764,15 @@ fn pending_return_moves_and_contacts_in_old_form_before_residency_independent_re
         let mut unloaded = loaded.clone();
         let slice = unloaded.world.detach_region(RegionId(2)).unwrap();
         let initial_tick = loaded.tick;
-        let initial_rng = loaded.rules_rng;
+        let initial_rng = loaded.draws.clone();
         loaded.teleport_for_host(actor, target).unwrap();
         unloaded.teleport_for_host(actor, target).unwrap();
         assert_ne!(
-            loaded.rules_rng, initial_rng,
+            loaded.draws.clone(),
+            initial_rng,
             "the old-form arrow really rolls"
         );
-        assert_eq!(loaded.rules_rng, unloaded.rules_rng);
+        assert_eq!(loaded.draws.clone(), unloaded.draws.clone());
         assert_eq!(loaded.tick, initial_tick);
         assert_eq!(unloaded.tick, initial_tick);
         assert_eq!(loaded.actors[&actor].location, target);
@@ -802,14 +803,15 @@ fn pending_return_moves_and_contacts_in_old_form_before_residency_independent_re
             assert!(!loaded.creature(actor).unwrap().polymorph_return_pending());
         }
         unloaded.world.attach_region(slice).unwrap();
-        let drawn = unloaded.rules_rng;
+        let drawn = unloaded.draws.clone();
         if !lethal {
             unloaded.host_region_continuation = true;
             assert!(unloaded.resume_trap_region_boundary().unwrap());
             unloaded.host_region_continuation = false;
         }
         assert_eq!(
-            unloaded.rules_rng, drawn,
+            unloaded.draws.clone(),
+            drawn,
             "residency neither rerolls movement nor repeats the arrow"
         );
         assert_eq!(unloaded.tick, loaded.tick);
@@ -865,7 +867,7 @@ fn physics_tick_finishes_original_cohort_before_warm_or_cold_pending_return() {
         );
         assert!(!game.body_return_finalization.deferring);
     }
-    assert_eq!(loaded.rules_rng, cold.rules_rng);
+    assert_eq!(loaded.draws.clone(), cold.draws.clone());
     assert_eq!(loaded.actors[&other], cold.actors[&other]);
     assert_eq!(
         loaded
@@ -878,13 +880,13 @@ fn physics_tick_finishes_original_cohort_before_warm_or_cold_pending_return() {
         base.id
     );
     assert!(cold.trap_region_boundary().is_some());
-    let drawn = cold.rules_rng;
+    let drawn = cold.draws.clone();
     cold.world.attach_region(slice).unwrap();
     cold.host_region_continuation = true;
     cold.resume_trap_region_boundary().unwrap();
     cold.host_region_continuation = false;
     assert_eq!(cold.tick, loaded.tick);
-    assert_eq!(cold.rules_rng, drawn);
+    assert_eq!(cold.draws.clone(), drawn);
     assert_eq!(
         cold.creature(actor).unwrap(),
         loaded.creature(actor).unwrap()
@@ -924,7 +926,7 @@ fn gravity_present_resting_tail_settles_both_actors_before_pending_return() {
         .values()
         .all(|owner| owner.motion.velocity == [0; 3]));
     assert_eq!(game.next_creature_event_tick(), Some(10));
-    let before_rng = game.rules_rng;
+    let before_rng = game.draws.clone();
     assert_eq!(
         game.with_effect_publication(|game| game.advance_physics(10))
             .unwrap(),
@@ -948,7 +950,7 @@ fn gravity_present_resting_tail_settles_both_actors_before_pending_return() {
         "first actor's return follows the complete tail cohort, after the blocker dies"
     );
     assert!(!game.creature(actor).unwrap().polymorph_return_pending());
-    assert_eq!(game.rules_rng, before_rng);
+    assert_eq!(game.draws.clone(), before_rng);
     assert!(game.body_return_finalization.settled());
 }
 
@@ -1035,7 +1037,8 @@ fn captured_active_return_finishes_after_host_freeze_without_thawing_neighbors()
     cold.resume_trap_region_boundary().unwrap();
     cold.host_region_continuation = false;
     assert_eq!(
-        cold.rules_rng, warm.rules_rng,
+        cold.draws.clone(),
+        warm.draws.clone(),
         "new-body arrow contact is identical after captured continuation"
     );
     assert_eq!(cold.creature(actor).unwrap(), warm.creature(actor).unwrap());
@@ -1076,9 +1079,9 @@ fn returned_body_contact_phase_retains_only_its_captured_owner_authority() {
         )
         .unwrap();
     let mut cold = warm.clone();
-    let drawn = warm.rules_rng;
+    let drawn = warm.draws.clone();
     warm.reconcile_trap_contacts(actor, None).unwrap();
-    assert_ne!(warm.rules_rng, drawn);
+    assert_ne!(warm.draws.clone(), drawn);
     cold.freeze_region_for_body_return_test(RegionId(1))
         .unwrap();
     cold.trap_region_boundary = Some(crate::TrapRegionBoundary {
@@ -1094,7 +1097,7 @@ fn returned_body_contact_phase_retains_only_its_captured_owner_authority() {
     cold.host_region_continuation = true;
     cold.resume_trap_region_boundary().unwrap();
     cold.host_region_continuation = false;
-    assert_eq!(cold.rules_rng, warm.rules_rng);
+    assert_eq!(cold.draws.clone(), warm.draws.clone());
     assert_eq!(cold.creature(actor).unwrap(), warm.creature(actor).unwrap());
     assert_eq!(
         cold.actors[&actor].trap_contacts,
@@ -1157,11 +1160,11 @@ fn nested_contact_teleport_owns_the_return_anchor_and_never_replays_selection() 
         after, trap,
         "the real nested teleport selected another landing"
     );
-    let drawn = game.rules_rng;
+    let drawn = game.draws.clone();
     let tick = game.tick;
     game.finish_pending_body_return(actor).unwrap();
     assert_eq!(game.actors[&actor].location, after);
-    assert_eq!(game.rules_rng, drawn);
+    assert_eq!(game.draws.clone(), drawn);
     assert_eq!(game.tick, tick);
     assert!(game.trap_region_boundary().is_none());
 }

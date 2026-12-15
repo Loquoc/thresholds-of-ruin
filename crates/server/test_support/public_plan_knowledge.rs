@@ -265,6 +265,7 @@ fn streaming_observer_scenario() -> Scenario {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     scenario
 }
@@ -344,6 +345,7 @@ fn host_completion_with_existing_observer() -> (Engine, Candidate, ActorId) {
             engine.regions.as_mut(),
             BTreeSet::from([tor_world::RegionId(3)]),
             None,
+            crate::regions::Residency::Release,
         )
         .unwrap();
     assert!(candidate.game.has_actor(SimActor(3)));
@@ -428,6 +430,7 @@ fn assert_late_acquisition_cannot_learn(host: bool) {
             engine.regions.as_mut(),
             BTreeSet::from([tor_world::RegionId(3)]),
             Some(&mut profile),
+            crate::regions::Residency::Release,
         )
         .unwrap();
     assert_eq!(profile.region_changes, 1);
@@ -481,6 +484,7 @@ fn public_plan_pre_transition_proof_does_not_license_an_occluded_final_view() {
             engine.regions.as_mut(),
             BTreeSet::from([tor_world::RegionId(3), tor_world::RegionId(4)]),
             Some(&mut profile),
+            crate::regions::Residency::Release,
         )
         .unwrap();
     assert_eq!(

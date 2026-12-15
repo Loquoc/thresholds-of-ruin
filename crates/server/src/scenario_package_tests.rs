@@ -1733,6 +1733,7 @@ fn streaming_engine_respects_open_cap_without_prefetch_failure() {
                 streaming: Some(crate::regions::Streaming {
                     active_radius: radius,
                     load_radius: radius,
+                    release_every: 0,
                 }),
             };
             let engine = crate::Engine::memory(scenario).unwrap();
@@ -1927,6 +1928,7 @@ fn compact_world_starts_streaming_and_persists_without_source_files() {
         streaming: Some(crate::regions::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         }),
     };
     let temp = tempfile::tempdir().unwrap();
@@ -2426,6 +2428,7 @@ fn streamed_save_uses_pinned_rules_when_general_import_changes() {
     scenario.streaming = Some(crate::Streaming {
         active_radius: 0,
         load_radius: 0,
+        release_every: 0,
     });
     let package = Arc::make_mut(scenario.package.as_mut().unwrap());
     // Simulate a saved prior general-rules revision, while authored imports,

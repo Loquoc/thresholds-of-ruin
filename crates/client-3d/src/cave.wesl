@@ -2201,8 +2201,10 @@ fn eval_surface(
         let weather = vnoise(wp * 1.54 + vec3(7.2, 3.1, 6.4));
         let exposed = smoothstep(0.39, 0.65, weather);
         let fissure = (1.0 - smoothstep(0.012, 0.070, joint.y)) * exposed;
-        let quartz = (1.0 - smoothstep(0.035, 0.104, joint.y))
-            * smoothstep(0.43, 0.75, joint.z) * exposed;
+        // Both sides of a vein share its mineral supply. The nearest
+        // stone's tint jumps at the joint, right where the vein peaks.
+        let mineral = smoothstep(0.51, 0.73, mix(weather, warp.x, 0.36));
+        let quartz = (1.0 - smoothstep(0.004, 0.078, joint.y)) * mineral * exposed;
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.45);
             let strata_phase = wp.y * 8.5 + fbm(wp * 0.7) * 6.0;
@@ -2228,17 +2230,24 @@ fn eval_surface(
             ground = mix(ground, ground * 1.32 + vec3(0.025), gravel * 0.52);
             ground *= 0.90 + 0.18 * fine_grit;
             // Natural segmented rock fractures with tapered ends rather than closed loops.
-            let crack_warp = fbm(wp * 1.9 + vec3(1.5, 0.0, 4.2)) * 0.04;
+            let crack_warp = rock_mix * 0.04;
             let plates = abs(fbm(wp * vec3(1.15, 0.0, 1.15) + vec3(0.0, 2.0, 0.0)) - 0.5) + crack_warp * 0.35;
             let crack_seg = smoothstep(0.48, 0.74, vnoise(wp * 0.85 + vec3(4.0, 0.0, 13.0)));
             let crack = smoothstep(0.022, 0.003, plates) * (1.0 - loose) * crack_seg;
             ground *= 1.0 - 0.48 * crack;
             ground *= 0.84 + 0.32 * fbm(wp * 0.3 + vec3(11.0));
-            moss = smoothstep(0.55, 0.68, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
-            let moss_hue = mix(pal.moss.rgb * 0.72, pal.moss.rgb * 1.25, vnoise(wp * 7.5));
+            // Damp rock carries a thin stain between denser tufts. Growth
+            // collects in sheltered cracks and breaks around loose gravel.
+            let damp = smoothstep(0.525, 0.655, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
+            let colony = vnoise(wp * 7.5);
+            let shelter = 0.16 * max(crack, fissure) - 0.22 * gravel;
+            let tuft = smoothstep(0.36, 0.61, mix(colony, fine_grit, 0.46) + shelter);
+            moss = damp * (0.19 + 0.81 * tuft);
+            let moss_hue = pal.moss.rgb * (0.66 + 0.54 * fine_grit);
             ground = mix(ground, moss_hue, moss);
             ground *= (0.53 + 0.32 * rock_mix) * (1.0 - 0.58 * fissure * (1.0 - 0.78 * loose));
-            ground = mix(ground, vec3(0.57, 0.57, 0.52), quartz * (1.0 - 0.83 * moss) * (1.0 - 0.47 * loose));
+            let vein = quartz * (1.0 - 0.87 * moss) * (1.0 - 0.64 * loose);
+            ground = mix(ground, vec3(0.48, 0.46, 0.40), vein * (0.55 + 0.40 * fine_grit));
             wet = smoothstep(0.6, 0.68, fbm(wp * 0.55 + vec3(31.0, 2.0, 9.0))) * (1.0 - moss);
             ground *= 1.0 - 0.38 * wet;
             detail_grad += vec3((fine_grit - 0.5) * 0.85 + gravel * 0.5, 0.0, (rock_mix - 0.5) * 0.85 + gravel * 0.5) * floor_w;

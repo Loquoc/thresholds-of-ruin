@@ -552,11 +552,9 @@ impl Game {
         &self,
         entry: &RetrievalEntry,
     ) -> Result<(), GameError> {
-        if entry.entrant.0 == 0
-            || entry.entrant.0 >= self.next_actor_id
-            || entry.result.item().0 == 0
-            || entry.result.item().0 >= self.next_item_id
-            || matches!(entry.result, RetrievalResult::Relocated { from: RetrievalSource::Carried(actor), .. } if actor.0 == 0 || actor.0 >= self.next_actor_id)
+        if !self.actor_issued(entry.entrant)
+            || !self.item_issued(entry.result.item())
+            || matches!(entry.result, RetrievalResult::Relocated { from: RetrievalSource::Carried(actor), .. } if !self.actor_issued(actor))
         {
             return Err(invalid());
         }
@@ -605,8 +603,7 @@ impl Game {
             return false;
         }
         if let Some(id) = state.item {
-            if id.0 == 0
-                || id.0 >= self.next_item_id
+            if !self.item_issued(id)
                 || self.retrieval_source_region().is_none()
                 || (self.items.contains_key(&id)
                     && self.retrieval_item_source(id, &state.policy).is_err())

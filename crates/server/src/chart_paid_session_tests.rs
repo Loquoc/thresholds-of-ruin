@@ -755,6 +755,7 @@ fn aggregate_history_source(root: &Path, streaming: bool) -> crate::Scenario {
         result.streaming = Some(crate::Streaming {
             active_radius: 0,
             load_radius: 0,
+            release_every: 0,
         });
     }
     result

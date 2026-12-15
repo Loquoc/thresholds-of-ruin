@@ -104,7 +104,7 @@ fn hold_damage_initial_zero_miss_increments_once_later_hit_uses_exact_bonus() {
     let mut found = false;
     for seed in 1..=256 {
         let mut game = original.clone();
-        game.rules_rng = seed;
+        game.pin_draws(ActorId(1), seed);
         resolve_at(&mut game, 10);
         if !primary_success(&game) {
             continue;
@@ -285,7 +285,7 @@ fn hold_damage_creation_branch_survives_nonqualifying_primary_checkpoint() {
         let mut game = (1..=256)
             .find_map(|seed| {
                 let mut candidate = original.clone();
-                candidate.rules_rng = seed;
+                candidate.pin_draws(ActorId(1), seed);
                 resolve_at(&mut candidate, 10);
                 primary_success(&candidate).then_some(candidate)
             })
@@ -451,12 +451,12 @@ fn hold_damage_numeric_ceiling_rejects_before_rng_or_progress_even_when_primary_
     let first_seed = (1..=256)
         .find(|seed| {
             let mut candidate = game.clone();
-            candidate.rules_rng = *seed;
+            candidate.pin_draws(ActorId(1), *seed);
             resolve_at(&mut candidate, 10);
             primary_success(&candidate)
         })
         .unwrap();
-    game.rules_rng = first_seed;
+    game.pin_draws(ActorId(1), first_seed);
     resolve_at(&mut game, 10);
     let binding = game
         .preparation(ActorId(1))
@@ -470,7 +470,7 @@ fn hold_damage_numeric_ceiling_rejects_before_rng_or_progress_even_when_primary_
     let miss_seed = (1..=256)
         .find(|seed| {
             let mut candidate = game.clone();
-            candidate.rules_rng = *seed;
+            candidate.pin_draws(ActorId(1), *seed);
             let mut probe_progress = next;
             let outcome = candidate
                 .resolve_strike(&plan, 1, pending.intention, &mut probe_progress)
@@ -478,7 +478,7 @@ fn hold_damage_numeric_ceiling_rejects_before_rng_or_progress_even_when_primary_
             outcome.check.is_some_and(|check| !check.success)
         })
         .expect("the control strike would miss");
-    game.rules_rng = miss_seed;
+    game.pin_draws(ActorId(1), miss_seed);
     for slot in &mut game.actors.get_mut(&ActorId(2)).unwrap().holds.incoming {
         if let crate::linked_hold::HoldSlot::Linked { link } = slot {
             if link.id == binding.id {
@@ -665,10 +665,10 @@ fn cancellation_reconciles_only_holds_whose_tagged_sustaining_authority_is_lost(
         assert!(primary_success(&game));
         assert_eq!(game.linked_holds(ActorId(2)).len(), 1);
         let hold = game.linked_holds(ActorId(2))[0].id;
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         game.apply_effects(ActorId(1), &[Effect::CancelSpecials])
             .unwrap();
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert_eq!(game.linked_hold(ActorId(2), hold).is_none(), tagged);
     }
 }

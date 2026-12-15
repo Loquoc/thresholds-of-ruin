@@ -1172,7 +1172,7 @@ pub(super) fn place(
         (g, if m.offensive() { s } else { 0.0 })
     });
     let time = a.time + a.seed * 2.3;
-    let (w, gag, _) = antic(a);
+    let (w, gag, _) = antic(a, rig);
     let fun = w * fun * f32::from(u8::from(m.is_none() && a.dead.is_none()));
     match rig.style {
         Style::Medusa => {

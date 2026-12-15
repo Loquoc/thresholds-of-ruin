@@ -48,6 +48,17 @@ SCENARIOS = ROOT / "scenarios"
 TOKEN = "text-process-test-token-not-a-secret"
 SPECTATOR_TOKEN = "spectator-process-test-token-not-a-secret"
 WIZARD_TOKEN = "headless-wizard-test-token-not-a-secret"
+# Sequences each region reserves for content generated with it.
+GENERATED_IDENTITIES = 1024
+
+
+def spawned_actor(region, nth=1):
+    """Identity of the nth actor or item created during play in `region`.
+
+    Each region has its own identity namespace; creation during play,
+    including wizard spawns, starts after the region's generated block.
+    """
+    return (region << 32) | (GENERATED_IDENTITIES + nth)
 SUFFIX = ".exe" if os.name == "nt" else ""
 
 _binaries = None

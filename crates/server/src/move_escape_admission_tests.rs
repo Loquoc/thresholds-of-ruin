@@ -349,14 +349,14 @@ fn released_selected_hold_fails_queued_escape_without_rebinding_to_remaining_hol
     };
     request(&mut engine, "release-holder", warp).unwrap();
     assert_eq!(engine.game.linked_holds(SimActor(1)), vec![*other]);
-    let rng = authority(&engine.game)[0]["rules_rng"].clone();
+    let rng = authority(&engine.game)[0]["draws"].clone();
     let at = engine.game.observe(SimActor(1)).unwrap().location;
     let failed = engine.execute_next_intention().unwrap().unwrap();
     assert!(
         matches!(failed.entry.content, JournalContent::IntentionFailed { admission, .. }
         if admission == admitted.entry.id)
     );
-    assert_eq!(authority(&engine.game)[0]["rules_rng"], rng);
+    assert_eq!(authority(&engine.game)[0]["draws"], rng);
     assert_eq!(engine.game.observe(SimActor(1)).unwrap().location, at);
     assert_eq!(engine.game.linked_holds(SimActor(1)), vec![*other]);
     assert!(engine.game.pending_intention(SimActor(1)).is_none());

@@ -367,6 +367,25 @@ reached their expected next decision on the fixed server.
 
 ## Investigated reports
 
+### A purchase's resolution seemed to precede its changed observation
+
+In two loaded full process runs on the structured identity branch, a vampire
+process test read a settled frame after a first Warrior or Mage purchase and
+found the purchased ability missing from `own_stats`. Seen in
+`test_actual_warrior_and_mage_start_with_exact_vampire_owned_signature`
+(Mage, seed 42) and
+`test_signature_miss_and_drain_keep_exact_deficit_and_injury_after_source_free_restart`
+(Warrior, seed 2). Each passed when rerun alone.
+
+The server follows the [protocol](../reference/protocol.md): every recorded
+purchase sent an `outcome` update with `visual_changed` before its `resolved`
+intention update, and the client then fetched the new picture as an
+`observation_delta`. A Service test now pins that order. The test's settle
+helper accepted the first ready frame without intentions and ignored the
+pending visual work, so it read the old picture when it ran between the
+outcome and its picture. The helper now waits for that picture. No server
+change was needed.
+
 ### A held adventurer's melee failed after a flytrap Clutch
 
 The Rogue tuning notes recorded that an adventurer's AI basic melee against

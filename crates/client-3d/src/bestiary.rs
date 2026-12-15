@@ -1135,10 +1135,10 @@ fn lineup(
     } else {
         LINEUP_SHOTS[state.shot % LINEUP_SHOTS.len()].0
     };
-    let deadline =
+    let view_deadline =
         diagnostics.capture_warmup + next_family as f32 * lineup_secs(&diagnostics) + next_moment;
     let deadline = lineup_capture_deadline(
-        deadline,
+        view_deadline,
         diagnostics.capture_warmup,
         state.next_motion,
         diagnostics.capture.as_ref().and(diagnostics.capture_every),
@@ -1154,7 +1154,9 @@ fn lineup(
         };
         state.elapsed = (state.elapsed + delta).min(deadline);
     }
-    let index = if changing_family && state.elapsed >= deadline {
+    // Motion readbacks between the final named shot and the end of an
+    // antic must not advance the family or close the preview early.
+    let index = if changing_family && state.elapsed >= view_deadline {
         next_family
     } else {
         state.shown.unwrap_or(0)
@@ -1255,7 +1257,8 @@ fn lineup(
     // The whole line first, then close on the first two individuals.
     let t = now - index as f32 * lineup_secs(&diagnostics);
     let height = state.height;
-    let close = t > 2.1;
+    // Pull back for the footwork at the end of an antic.
+    let close = t > 2.1 && (diagnostics.antic.is_none() || t < 5.8);
     if diagnostics.fallen_lineups && t > 0.2 && state.fallen_bounds.len() != state.group.len() {
         // Global transforms and mesh bounds become available after the first
         // posed frame. Cache the settled geometry once for this lineup.

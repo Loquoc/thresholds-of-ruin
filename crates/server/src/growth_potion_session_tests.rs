@@ -236,7 +236,7 @@ fn imported_strength_restores_exclusively_then_reaches_combined_cap_independent_
         "boons are not refundable purchases"
     );
     assert_eq!(nothing_items(&capped)["30"]["quantity"], 2);
-    assert_eq!(capped["game"]["rules_rng"], initial["game"]["rules_rng"]);
+    assert_eq!(capped["game"]["draws"], initial["game"]["draws"]);
     wire.act("remove-ring", Action::Unequip { item: ring });
     assert_eq!(strength(&mut wire), 7);
     acquired_overview(&mut wire, 4);

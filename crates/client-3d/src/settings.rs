@@ -153,25 +153,23 @@ pub(crate) fn resume_travel(
     if pursuit.is_some_and(|pursuit| pursuit.active()) {
         return;
     }
-    let (Some(journey), Some(view)) = (game.journey.clone(), game.view.clone()) else {
+    let (Some(journey), Some(view)) = (&game.journey, &game.view) else {
         return;
     };
     if game.view_serial == journey.sent_at || game.busy {
         return;
     }
-    match judge(&settings, &journey, &view, &game.seen) {
+    match judge(&settings, journey, view, &game.seen) {
         JourneyEnd::Keep => {}
         JourneyEnd::Stop => game.journey = None,
         JourneyEnd::Resume => {
-            if game.send_planned(
-                &net,
-                tor_client_3d_model::Cmd::Travel(journey.destination.clone()),
-            ) {
-                let serial = game.view_serial;
-                if let Some(journey) = game.journey.as_mut() {
-                    journey.started_with = in_view(&view);
+            let command = tor_client_3d_model::Cmd::Travel(journey.destination.clone());
+            if game.send_planned(&net, command) {
+                let game = &mut *game;
+                if let (Some(journey), Some(view)) = (&mut game.journey, &game.view) {
+                    journey.started_with = in_view(view);
                     journey.hp = view.hp.map(|(hp, _)| hp);
-                    journey.sent_at = serial;
+                    journey.sent_at = game.view_serial;
                     journey.resumed += 1;
                 }
             }
@@ -341,6 +339,35 @@ mod tests {
                 .map(|(hostile, seen)| settings.interrupts(hostile, seen));
             assert_eq!(got, expected, "{settings:?}");
         }
+    }
+
+    #[test]
+    fn resumed_journey_records_the_current_snapshot_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (net, mut sent) = crate::net::test_channel();
+        let mut world = World::new();
+        world.insert_resource(net);
+        world.insert_resource(Settings {
+            interrupt_on_peaceful: false,
+            ..default()
+        });
+        world.init_resource::<Game>();
+        let mut game = world.resource_mut::<Game>();
+        game.view = Some(ended(TravelPhase::Hazard, vec![mob(3, false)], 20));
+        game.view_serial = 2;
+        game.journey = Some(journey(&[]));
+        world.run_system_once(resume_travel).unwrap();
+        assert!(
+            matches!(sent.try_recv().unwrap().command, tor_client_3d_model::Cmd::Travel(key) if key == "cell:9")
+        );
+        let game = world.resource::<Game>();
+        let resumed = game.journey.as_ref().unwrap();
+        assert_eq!(resumed.sent_at, 2);
+        assert_eq!(resumed.resumed, 1);
+        assert_eq!(resumed.started_with, in_view(game.view.as_ref().unwrap()));
+        world.resource_mut::<Game>().busy = false;
+        world.run_system_once(resume_travel).unwrap();
+        assert!(sent.try_recv().is_err());
     }
 
     #[test]

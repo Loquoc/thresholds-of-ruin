@@ -23,6 +23,9 @@ mod checkpoint_fixture;
 #[path = "../../protocol/tests/support/fixture.rs"]
 mod fixture;
 
+/// Each commit's read and write sets, for offline measurement.
+#[cfg(any(test, feature = "read-sets"))]
+pub mod access_log;
 mod actions;
 mod adapt;
 mod advancement_adapter;

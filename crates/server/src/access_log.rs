@@ -1,0 +1,154 @@
+//! Each committed transaction's read and write sets, for offline measurement
+//! only: the `read-sets` feature. Recording starts when a command or AI turn
+//! captures its candidate and ends when that candidate is published. See the
+//! parallel-regions plan, `docs/plans/parallel-regions.md`.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+use tor_simulation::read_set::{ReadSet, Recording};
+use tor_simulation::{Game, WorldState, WriteSet};
+use tor_world::RegionId;
+
+/// What one commit read and wrote. `reads` is `None` when the commit was not
+/// a recorded command or AI turn, such as a region transition.
+#[derive(Clone, Debug)]
+pub struct CommitAccess {
+    pub reads: Option<ReadSet>,
+    pub writes: WriteSet,
+}
+
+// The engine commits on one thread, so the log is per thread too.
+thread_local! {
+    static ACTIVE: RefCell<Option<Recording>> = const { RefCell::new(None) };
+    static LOG: RefCell<Vec<CommitAccess>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Start recording a transaction on this thread, abandoning any earlier one
+/// that never committed.
+pub(crate) fn begin() {
+    ACTIVE.with(|active| {
+        let mut active = active.borrow_mut();
+        drop(active.take());
+        *active = Some(Recording::start());
+    });
+}
+
+/// Log the commit of `result` over `base`. A recording that `recorded` doesn't
+/// claim belongs to an abandoned transaction and is discarded.
+pub(crate) fn commit(recorded: bool, base: &Game, result: &Game) {
+    let recording = ACTIVE.with(|active| active.borrow_mut().take());
+    let reads = recording
+        .filter(|_| recorded)
+        .map(|recording| recording.finish().resolve(&[base, result]));
+    let writes = result.write_set_since(base);
+    LOG.with(|log| log.borrow_mut().push(CommitAccess { reads, writes }));
+}
+
+/// Every commit logged on this thread so far, oldest first, leaving the log
+/// empty.
+pub fn take() -> Vec<CommitAccess> {
+    LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
+}
+
+/// World-wide writes that only the commit thread makes, in commit order. The
+/// estimate below doesn't count them as conflicts.
+const COMMIT_ORDERED: [WorldState; 3] =
+    [WorldState::Events, WorldState::Intentions, WorldState::Tick];
+
+fn barrier(access: &CommitAccess) -> bool {
+    access.reads.as_ref().is_none_or(ReadSet::scanned)
+        || access
+            .writes
+            .world
+            .iter()
+            .any(|state| !COMMIT_ORDERED.contains(state))
+}
+
+/// Commits per step if `workers` ran commits ahead in commit order, each
+/// costing one step. A commit waits for every earlier commit that wrote a
+/// region it read. A barrier, a commit that scanned, wasn't recorded or
+/// wrote other world-wide state, waits for every earlier commit, and every
+/// later commit waits for it.
+pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
+    if log.is_empty() {
+        return 0.0;
+    }
+    let mut free: BinaryHeap<std::cmp::Reverse<u64>> =
+        (0..workers.max(1)).map(|_| std::cmp::Reverse(0)).collect();
+    let mut written: BTreeMap<RegionId, u64> = BTreeMap::new();
+    let (mut fence, mut latest) = (0u64, 0u64);
+    for access in log {
+        let ready = if barrier(access) {
+            latest
+        } else {
+            let reads = &access.reads.as_ref().expect("recorded").regions;
+            reads
+                .iter()
+                .filter_map(|region| written.get(region).copied())
+                .fold(fence, u64::max)
+        };
+        let std::cmp::Reverse(worker) = free.pop().expect("worker");
+        let end = ready.max(worker) + 1;
+        free.push(std::cmp::Reverse(end));
+        latest = latest.max(end);
+        if barrier(access) {
+            fence = end;
+        }
+        for region in &access.writes.regions {
+            let last = written.entry(*region).or_default();
+            *last = (*last).max(end);
+        }
+    }
+    log.len() as f64 / latest as f64
+}
+
+/// A compact report of `log` for the measurement output.
+pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
+    let recorded: Vec<&ReadSet> = log.iter().filter_map(|a| a.reads.as_ref()).collect();
+    let mut read_regions = BTreeMap::<usize, usize>::new();
+    let mut scans = BTreeMap::<&str, usize>::new();
+    for reads in &recorded {
+        *read_regions.entry(reads.regions.len()).or_default() += 1;
+        for site in reads.scans.keys() {
+            *scans.entry(site.as_str()).or_default() += 1;
+        }
+    }
+    let mut write_regions = BTreeMap::<usize, usize>::new();
+    let mut world = BTreeMap::<String, usize>::new();
+    for access in log {
+        *write_regions
+            .entry(access.writes.regions.len())
+            .or_default() += 1;
+        for state in &access.writes.world {
+            *world.entry(format!("{state:?}")).or_default() += 1;
+        }
+    }
+    let unscanned = recorded.iter().filter(|reads| !reads.scanned()).count();
+    let barriers = log.iter().filter(|access| barrier(access)).count();
+    let regions: BTreeSet<RegionId> = log
+        .iter()
+        .flat_map(|access| access.writes.regions.iter().copied())
+        .collect();
+    serde_json::json!({
+        "commits": log.len(),
+        "recorded": recorded.len(),
+        "unscanned": unscanned,
+        "barriers": barriers,
+        "regions_written": regions.len(),
+        "read_regions": read_regions,
+        "scans_by_site": scans,
+        "write_regions": write_regions,
+        "world_writes": world,
+        "lookahead_commits_per_step": {
+            "assumes": "unit cost per commit; event history, intention queue and clock are commit-ordered",
+            "2": lookahead_rate(log, 2),
+            "4": lookahead_rate(log, 4),
+            "8": lookahead_rate(log, 8),
+        },
+    })
+}
+
+#[cfg(test)]
+#[path = "access_log_tests.rs"]
+mod tests;

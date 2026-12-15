@@ -51,7 +51,7 @@ fn fixture(fuel: u64, radius: u8) -> (Game, ItemId, EquipmentSlotId) {
 }
 fn paid(game: &mut Game, action: Action, elapsed: u64) {
     let tick = game.tick();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let id = game
         .admit_intention(OWNER, action, IntentionOrigin::Human)
         .unwrap();
@@ -59,7 +59,7 @@ fn paid(game: &mut Game, action: Action, elapsed: u64) {
     assert_eq!(done.intention.id, id);
     done.outcome.unwrap();
     assert_eq!(game.tick(), tick + elapsed);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
 }
 fn equipped(fuel: u64, radius: u8) -> (Game, ItemId, EquipmentSlotId) {
     let (mut game, item, slot) = fixture(fuel, radius);
@@ -555,7 +555,7 @@ fn torch_lethal_grip_removal_drops_remaining_inventory_once_and_preserves_torch(
     game.apply_outcome(injury).unwrap();
     assert_eq!(game.health(OWNER).unwrap().0, 1);
     let mut failed = game.clone();
-    failed.next_item_id = u64::MAX;
+    failed.leave_item_identities(0);
     let before = failed.clone();
     assert!(failed
         .act(

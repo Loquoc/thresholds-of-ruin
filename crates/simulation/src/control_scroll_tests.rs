@@ -241,12 +241,13 @@ fn scare(game: &mut Game) -> ItemId {
 fn occupied_scroll_applies_no_roll_flee_snapshot_and_queries_do_not_refresh() {
     let mut game = game();
     scare(&mut game);
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     game.teleport(ActorId(2), at(2)).unwrap();
     game.reconcile_control_contacts().unwrap();
     assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
     assert_eq!(
-        game.rules_rng, rng,
+        game.draws.clone(),
+        rng,
         "Scare has no resistance or activation roll"
     );
     let stored = serde_json::to_value(&game.actors[&ActorId(2)].control).unwrap();
@@ -648,13 +649,14 @@ fn ordinary_paid_scare_distinguishes_resistance_from_the_audible_distance() {
         assert_eq!(game.forced_flee_location(target), None);
         // Check the independent resistance kernel once per seed. The actual
         // paid read must agree without a second roll or a hidden cue change.
-        game.rules_rng = (0..128)
+        let seed = (0..128)
             .find(|&seed| {
                 let mut trial = game.clone();
-                trial.rules_rng = seed;
+                trial.pin_draws(reader, seed);
                 trial.control_lore_check(reader, target).unwrap() == landed
             })
             .expect("the ordinary fixture exercises each resistance result");
+        game.pin_draws(reader, seed);
         read_last_scare(&mut game, item, false);
         assert_eq!(game.forced_flee_location(target), landed.then_some(at(1)));
         let report = game.take_script_report();
@@ -988,16 +990,16 @@ fn horizontal_body_receives_one_hold_check_and_one_token_consumption() {
         // The independent target-cardinality oracle invokes the shared check
         // kernel exactly once, without the area/visible-occurrence collector.
         let mut expected = base.clone();
-        expected.rules_rng = seed;
+        expected.pin_draws(ActorId(1), seed);
         let landed = expected.control_lore_check(ActorId(1), ActorId(2)).unwrap();
-        assert_ne!(expected.rules_rng, seed);
+        assert_ne!(expected.draw_stream(ActorId(1)), seed);
         assert!(!expected
             .creature(ActorId(1))
             .unwrap()
             .conditions()
             .has_active(&token));
         let mut actual = base.clone();
-        actual.rules_rng = seed;
+        actual.pin_draws(ActorId(1), seed);
         assert_eq!(
             actual
                 .resolve_control_read(ActorId(1), &spec, false)
@@ -1005,7 +1007,8 @@ fn horizontal_body_receives_one_hold_check_and_one_token_consumption() {
             landed
         );
         assert_eq!(
-            actual.rules_rng, expected.rules_rng,
+            actual.draws.clone(),
+            expected.draws.clone(),
             "one Lore roll per creature"
         );
         assert_eq!(
@@ -1056,13 +1059,14 @@ fn tall_eye_hold_uses_body_plane_and_has_landed_and_resisted_outcomes() {
     let mut outcomes = std::collections::BTreeSet::new();
     for seed in 0..128 {
         let mut trial = base.clone();
-        trial.rules_rng = seed;
-        let before = trial.rules_rng;
+        trial.pin_draws(ActorId(1), seed);
+        let before = trial.draws.clone();
         let landed = trial
             .resolve_control_read(ActorId(1), &spec, false)
             .unwrap();
         assert_ne!(
-            trial.rules_rng, before,
+            trial.draws.clone(),
+            before,
             "the ordinary tall target must actually receive the Lore test"
         );
         assert_eq!(!trial.condition_allows_voluntary_input(ActorId(2)), landed);
@@ -1154,7 +1158,7 @@ fn no_ground_scare_avoids_neighborhood_work_and_shared_actor_writes() {
             .any(|item| matches!(item.location, ItemLocation::Ground(_))
                 && item.spec.ground_scare.is_some()));
         let expected = game.clone(); // Deliberately retain a shared actor table.
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         let before = crate::diagnostics::work_counts();
         game.reconcile_control_contacts().unwrap();
         let after = crate::diagnostics::work_counts();
@@ -1162,7 +1166,7 @@ fn no_ground_scare_avoids_neighborhood_work_and_shared_actor_writes() {
             game, expected,
             "absent-feature reconciliation changes no authoritative state"
         );
-        assert_eq!(game.rules_rng, rng);
+        assert_eq!(game.draws.clone(), rng);
         assert_eq!(
             after.control_contact_neighbor_probes - before.control_contact_neighbor_probes,
             0
@@ -1197,12 +1201,12 @@ fn absent_ground_scare_clears_only_eligible_receipts_and_preserves_earned_flee()
         .control
         .scare_contacts
         .clear();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let before = crate::diagnostics::work_counts();
     game.reconcile_control_contacts().unwrap();
     let after = crate::diagnostics::work_counts();
     assert_eq!(game, expected);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
     assert_eq!(
         after.control_contact_neighbor_probes - before.control_contact_neighbor_probes,
@@ -1239,12 +1243,12 @@ fn unchanged_present_scare_contact_does_not_copy_shared_actors() {
     assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
     assert_eq!(game.actors[&ActorId(2)].control.scare_contacts.len(), 1);
     let expected = game.clone();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     let before = crate::diagnostics::work_counts();
     game.reconcile_control_contacts().unwrap();
     let after = crate::diagnostics::work_counts();
     assert_eq!(game, expected);
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(
         after.control_contact_neighbor_probes > before.control_contact_neighbor_probes,
         "present-feature path must still inspect current contacts"
@@ -1288,4 +1292,69 @@ fn absent_ground_scare_still_rejects_unresolvable_recipient_body() {
         Err(GameError::InvalidLocation)
     );
     assert_eq!(game, expected);
+}
+
+/// Settle contacts and commit, as a host does after each transaction.
+fn committed(mut game: Game) -> Game {
+    game.reconcile_control_contacts().unwrap();
+    game.commit_settled();
+    game
+}
+
+fn untouched(game: &Game, actor: ActorId) -> bool {
+    !game.touched_actors().unwrap().contains(&actor)
+}
+
+#[test]
+fn after_a_commit_a_beneficiary_arriving_on_a_scare_scares_its_untouched_neighbour() {
+    let mut game = game();
+    scare(&mut game);
+    game.teleport(ActorId(1), at(3)).unwrap();
+    game.teleport(ActorId(2), at(2)).unwrap();
+    let mut game = committed(game);
+    assert_eq!(game.actors[&ActorId(2)].control.scare_contacts.len(), 1);
+    assert_eq!(game.forced_flee_location(ActorId(2)), None);
+    // Move actor 1 alone: a teleport would also refresh actor 2's awareness.
+    let mut outcome = game.settled_actor_outcome(ActorId(1)).unwrap();
+    outcome.state.location = at(1);
+    game.apply_outcome(outcome).unwrap();
+    assert!(untouched(&game, ActorId(2)));
+    game.reconcile_control_contacts().unwrap();
+    assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
+}
+
+#[test]
+fn after_a_commit_removing_a_scare_clears_its_untouched_neighbours_receipt() {
+    let mut game = game();
+    let item = scare(&mut game);
+    game.teleport(ActorId(2), at(2)).unwrap();
+    let mut game = committed(game);
+    assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
+    assert_eq!(game.actors[&ActorId(2)].control.scare_contacts.len(), 1);
+    game.items.remove(&item).unwrap();
+    assert!(untouched(&game, ActorId(2)));
+    game.reconcile_control_contacts().unwrap();
+    assert!(game.actors[&ActorId(2)].control.scare_contacts.is_empty());
+    assert_eq!(game.forced_flee_location(ActorId(2)), Some(at(1)));
+}
+
+#[test]
+fn after_a_commit_contacts_read_only_the_touched_actors_places() {
+    let mut game = game();
+    scare(&mut game);
+    let reconcile = |game: &mut Game| {
+        let recording = crate::read_set::Recording::start();
+        game.reconcile_control_contacts().unwrap();
+        recording.finish()
+    };
+    assert!(reconcile(&mut game).scanned(), "without a commit it sweeps");
+    let mut game = committed(game);
+    game.teleport(ActorId(2), at(3)).unwrap();
+    let reads = reconcile(&mut game);
+    assert!(!reads.scanned(), "{reads:?}");
+    assert_eq!(
+        reads.regions,
+        BTreeSet::from([tor_world::RegionId(1)]),
+        "{reads:?}"
+    );
 }

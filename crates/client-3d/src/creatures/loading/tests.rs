@@ -69,17 +69,145 @@ fn stand_in_budget_survives_reuse_after_gpu_extraction() {
 }
 
 #[test]
+fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let payload = |prepared: &Prepared| {
+        prepared
+            .meshes
+            .iter()
+            .map(|(_, mesh)| {
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            })
+            .sum::<usize>()
+    };
+    let first = generator.prepare_with_detail(&look, Detail::Batched);
+    let bytes = payload(&first);
+    let parts = first.detail.len();
+    assert!(parts > 0);
+    let root = world.spawn_empty().id();
+    let rig = first.install(&mut world, root, &mut generator.sources);
+    world.entity_mut(root).insert(rig);
+
+    let second = generator.prepare_with_detail(&look, Detail::Batched);
+    assert_eq!(second.detail.len(), parts);
+    let repeated = payload(&second);
+    eprintln!("rigid repeat payload: {repeated} of {bytes} bytes");
+    assert!(repeated < bytes);
+    // The last previous owner can leave while the job is in flight.
+    world.despawn(root);
+    let root = world.spawn_empty().id();
+    let mut rig = second.install(&mut world, root, &mut generator.sources);
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    rig.detail
+        .select(25., &mut state.get_mut(&mut world).unwrap());
+    assert!(rig.detail.distant());
+    world.entity_mut(root).insert(rig);
+    world.despawn(root);
+    // No worker entry keeps an unused detail pair alive.
+    let again = generator.prepare_with_detail(&look, Detail::Batched);
+    assert_eq!(payload(&again), bytes);
+    assert_eq!(again.detail.len(), parts);
+}
+
+#[test]
+fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
+    use crate::render_profile::RenderProfile;
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    let mut generator = generator(&world());
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let mode = Detail::for_npc(&RenderProfile::low());
+    assert_eq!(mode, Detail::Reduced);
+    let mut prepared = generator.prepare_with_detail(&look, mode);
+    assert!(!prepared.detail.is_empty());
+    assert_eq!(
+        prepared
+            .world
+            .query::<&DynamicSkinnedMeshBounds>()
+            .iter(&prepared.world)
+            .count(),
+        0
+    );
+    let mut profile = RenderProfile::full();
+    assert_eq!(Detail::for_npc(&profile), Detail::Batched);
+    profile.shadows = false;
+    assert_eq!(Detail::for_npc(&profile), Detail::Reduced);
+    profile.lod = false;
+    assert_eq!(Detail::for_npc(&profile), Detail::Full);
+}
+
+#[test]
+fn small_rigid_surfaces_use_the_original_pick_frames_as_skin_joints() {
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    use bevy::mesh::VertexAttributeValues;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+    let root = world.spawn_empty().id();
+    let rig = prepared.install(&mut world, root, &mut generator.sources);
+    let mut saved = 0;
+    for (handle, skin, parent) in world
+        .query_filtered::<(&Mesh3d, &SkinnedMesh, &ChildOf), With<DynamicSkinnedMeshBounds>>()
+        .iter(&world)
+    {
+        assert_eq!(parent.parent(), rig.joint(J::Lift).unwrap());
+        let mesh = world.resource::<Assets<Mesh>>().get(&handle.0).unwrap();
+        assert!(mesh.skinned_mesh_bounds().is_some());
+        assert_eq!(
+            mesh.get_vertex_buffer_size(),
+            32 * mesh.count_vertices(),
+            "12 position + 4 normal + 8 color + 8 rigid skin"
+        );
+        let inverse = world
+            .resource::<Assets<SkinnedMeshInverseBindposes>>()
+            .get(&skin.inverse_bindposes)
+            .unwrap();
+        assert_eq!(inverse.len(), skin.joints.len());
+        assert!(inverse.iter().all(|m| *m == Mat4::IDENTITY));
+        let Some(VertexAttributeValues::Uint8x4(indices)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+        else {
+            panic!("rigid joints")
+        };
+        let Some(VertexAttributeValues::Unorm8x4(weights)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        else {
+            panic!("rigid weights")
+        };
+        assert!(weights.iter().all(|w| *w == [255, 0, 0, 0]));
+        assert!(indices.iter().all(|i| (i[0] as usize) < skin.joints.len()));
+        for (i, &joint) in skin.joints.iter().enumerate() {
+            let node = world.entity(joint);
+            assert!(
+                node.contains::<Aabb>()
+                    && node.contains::<BodySurface>()
+                    && node.contains::<Transform>()
+            );
+            assert!(!node.contains::<Mesh3d>());
+            assert!(indices.iter().any(|idx| idx[0] as usize == i));
+        }
+        saved += skin.joints.len() - 1;
+    }
+    assert!(
+        saved >= 2,
+        "expected several small parts to share one draw, saved {saved}"
+    );
+}
+
+#[test]
 fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_bounds() {
     let mut world = world();
     let mut generator = generator(&world);
     for _ in 0..500 {
         world.spawn_empty();
     }
-    let mut prepared = generator.prepare(&Look::of(CreatureModel::Hobgoblin, 22));
-    prepared.detail = detail::prepare(&mut prepared.world, &prepared.meshes, &prepared.models);
+    let prepared =
+        generator.prepare_with_detail(&Look::of(CreatureModel::Hobgoblin, 22), Detail::Batched);
     assert!(!prepared.detail.is_empty());
     let root = world.spawn_empty().id();
-    let mut rig = prepared.install(&mut world, root);
+    let mut rig = prepared.install(&mut world, root, &mut generator.sources);
     assert!(!rig.detail.distant());
     let before: Vec<_> = world
         .query::<(Entity, &Mesh3d, Option<&Aabb>)>()
@@ -142,7 +270,7 @@ fn worker_moves_private_vertex_buffers_and_keeps_cached_siblings() {
     assert_eq!(model.parts.len(), 2);
     let used = HashSet::from([private.id(), model.parts[0].mesh.id()]);
     let models = generator.library.prepared_models(&used);
-    let exported = generator.export_meshes(used, &models);
+    let exported = generator.export_meshes(used, &models, &[]);
     assert_eq!(exported.len(), 3);
     for (id, mesh) in exported {
         if id == private.id() {
@@ -470,7 +598,7 @@ fn transfer_preserves_every_generated_component_and_deformation_reference() {
         let parent = world
             .spawn((Transform::default(), Visibility::default()))
             .id();
-        let rig = prepared.install(&mut world, parent);
+        let rig = prepared.install(&mut world, parent, &mut generator.sources);
         world.entity_mut(parent).insert(rig);
         let mut ids = vec![parent];
         let mut next = 0;
@@ -560,7 +688,9 @@ fn installed_cloak_skin(look: &Look) {
     let mut actors = Vec::new();
     for _ in 0..2 {
         let root = world.spawn_empty().id();
-        let rig = generator.prepare(look).install(&mut world, root);
+        let rig = generator
+            .prepare(look)
+            .install(&mut world, root, &mut generator.sources);
         let cape = rig.high_back.as_ref().unwrap();
         assert_eq!(
             world.get::<ChildOf>(cape.pivot).unwrap().parent(),
@@ -609,7 +739,7 @@ fn repeated_preparation_reuses_sources_but_keeps_deforming_meshes_private() {
     for _ in 0..2 {
         let prepared = generator.prepare(&look);
         let root = world.spawn_empty().id();
-        let rig = prepared.install(&mut world, root);
+        let rig = prepared.install(&mut world, root, &mut generator.sources);
         let head = rig.joint(J::Head).unwrap();
         // Installation walks a hash map. Skin and eye meshes can arrive in
         // either order, so compare every material and source as a pair.
@@ -645,6 +775,51 @@ fn repeated_preparation_reuses_sources_but_keeps_deforming_meshes_private() {
 }
 
 #[test]
+fn live_long_hair_shares_draws_without_merging_rigid_caps() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::with_choice(
+        CreatureModel::Human,
+        7,
+        Some(Variant {
+            woman: true,
+            bust_lean: 1,
+            ..default()
+        }),
+    )
+    .dressed(Wardrobe::Leotard);
+    let root = world.spawn_empty().id();
+    let rig = generator
+        .prepare(&look)
+        .install(&mut world, root, &mut generator.sources);
+    let hair = rig.hair.as_ref().unwrap();
+    let locks = hair_contact::source_meshes(hair);
+    let draws = world.get::<Children>(hair.entity).unwrap().len();
+    assert!(locks.len() > 4, "need a long-haired fixture");
+    assert!(
+        draws < locks.len() / 2,
+        "{draws} draws for {} locks",
+        locks.len()
+    );
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut rigid = 0;
+    let mut vertices = 0;
+    for child in world.get::<Children>(hair.entity).unwrap().iter() {
+        let handle = &world.get::<Mesh3d>(child).unwrap().0;
+        rigid += usize::from(locks.contains(&handle.id()));
+        vertices += meshes.get(handle).unwrap().count_vertices();
+    }
+    assert!(rigid > 0);
+    assert_eq!(
+        vertices,
+        locks
+            .iter()
+            .map(|&id| meshes.get(id).unwrap().count_vertices())
+            .sum::<usize>()
+    );
+}
+
+#[test]
 fn bridal_veil_reuses_meshes_but_binds_each_loaded_wearer() {
     use std::collections::HashSet;
 
@@ -659,7 +834,9 @@ fn bridal_veil_reuses_meshes_but_binds_each_loaded_wearer() {
     let mut skin_entities = Vec::new();
     for _ in 0..2 {
         let root = world.spawn_empty().id();
-        let rig = generator.prepare(&look).install(&mut world, root);
+        let rig = generator
+            .prepare(&look)
+            .install(&mut world, root, &mut generator.sources);
         let head = rig.joint(J::Head).unwrap();
         let torso = rig.joint(J::Torso).unwrap();
         let layers: Vec<_> = world
@@ -799,7 +976,9 @@ fn ghost_cloth_reuses_meshes_with_separate_loaded_animation_links() {
     let mut installed = Vec::new();
     for _ in 0..2 {
         let root = world.spawn_empty().id();
-        let rig = generator.prepare(&look).install(&mut world, root);
+        let rig = generator
+            .prepare(&look)
+            .install(&mut world, root, &mut generator.sources);
         assert_eq!(rig.ghost_cloth.len(), 2);
         let mut meshes = Vec::new();
         let mut joints = Vec::new();
@@ -871,7 +1050,7 @@ fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
         }
 
         let root = app.world_mut().spawn(Appearance::Lit).id();
-        prepared.install(app.world_mut(), root);
+        prepared.install(app.world_mut(), root, &mut generator.sources);
         let world = app.world_mut();
         let installed: Vec<_> = world
             .query_filtered::<Entity, With<Mesh3d>>()

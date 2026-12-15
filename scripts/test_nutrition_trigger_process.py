@@ -7,12 +7,12 @@ import shutil
 import subprocess
 import unittest
 
-from nutrition_package import ZERO_WORD_SEED, observed_meal_complete, prepare_trigger as trigger_package
+from nutrition_package import observed_meal_complete, prepare_trigger as trigger_package
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, read_capture, settle_rogue_action
+from rules_draws import ZERO_ROLL_SEED, actor_stream, advanced
 from status_condition_package import actor_creature, checkpoint, combat, observation
 
 
-GAMMA = 0x9E3779B97F4A7C15
 
 
 class NutritionTriggerProcesses(ProcessTestCase):
@@ -33,7 +33,7 @@ class NutritionTriggerProcesses(ProcessTestCase):
 
     def test_fainting_pauses_tied_meal_and_survives_queries_reconnect_and_source_free_restart(self):
         package = trigger_package(self)
-        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         player, initial = self.client()
         peer, _ = self.client(actor=2)
         meal = next(item for item in observation(initial)["inventory"] if item["name"] == "fixture meal")
@@ -45,7 +45,7 @@ class NutritionTriggerProcesses(ProcessTestCase):
         self.assertFalse(combat(paused)["preparation_active"])
         self.assertEqual(paused["intentions"][0]["phase"], "paused")
         saved = checkpoint(self, player)
-        self.assertEqual(saved["rules_rng"], GAMMA)
+        self.assertEqual(actor_stream(saved, 1), advanced(ZERO_ROLL_SEED, "actor", 1, 2))
         self.assertEqual(combat(paused)["own_stats"]["conditions"], [{
             "condition": {"id": "fixture_stupor", "name": "Fixture Faint"},
             "phase": "active", "remaining_ticks": "1100",
@@ -97,7 +97,7 @@ class NutritionTriggerProcesses(ProcessTestCase):
 
     def test_text_reports_empty_nutrition_while_a_nondamaging_faint_denies_input(self):
         package = trigger_package(self)
-        self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         text, _ = self.text_client()
         peer, _ = self.client(actor=2)
         observer, _ = self.client(observe=True)
@@ -189,7 +189,7 @@ class NutritionTriggerNativeProcesses(ProcessTestCase):
 
     def test_native_personal_stats_present_fainting_and_hunger_without_causer_identity(self):
         package = trigger_package(self)
-        self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_WORD_SEED)
+        self.server("--checkpoint-interval", 1, scenario=package, seed=ZERO_ROLL_SEED)
         player, _ = self.client()
         peer, _ = self.client(actor=2)
         self.assertIsNone(self.act(player, {"type": "wait"})["error"])

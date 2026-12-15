@@ -12,7 +12,6 @@ LOSS_STRENGTH = "fixture_lose_strength"
 LOSS_HEALTH = "fixture_lose_health"
 WOUND = "fixture_wound"
 DRAIN_HD = "fixture_drain_hit_die"
-ZERO_WORD_SEED = 0x61C8864680B583EB
 
 
 def prepare(test, *, peer=False, consume_turns=1, hit_dice=False):

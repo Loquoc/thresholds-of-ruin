@@ -156,7 +156,8 @@ and stops it on exit. Other options:
   `--women` lines up only women among people, standing closer and framed as
   a figure study; `--jump` has each individual jump on the spot in turn;
   `--lively` keeps their idle stances and fidgets; `--antic N` has them all
-  play one antic from the start (2 is the women's flirt), held long enough to
+  play one antic from the start (2 is the women's flirt, 3 is the Macarena
+  for humanoid bipeds), held long enough to
   see it through; `--turn DEGREES` turns everyone from their usual facing
   (90 for profiles); `--capture-every SECS` adds timed motion frames to the
   line-up captures. `--outfit NAME` dresses humanoids from the wardrobe:
@@ -316,8 +317,9 @@ and stops it on exit. Other options:
   keep scalp pins and body-aware lock motion but skip per-face correction.
   Between solves at the same reduced detail level, locks reuse their
   last uploaded mesh until any vertex moves more than 0.003 world units.
-  Beyond ten body heights (minimum ten units), motion keeps swept contact
-  and up to four relaxation passes per lock instead of 48.
+  Initial fitting allows up to 48 relaxation passes per lock. Animated hair
+  starts from the previous fit and keeps swept contact with up to eight passes,
+  or four beyond ten body heights (minimum ten units) for other characters.
   At most one distant fit starts per frame, chosen by wait and proximity.
   Minor clipping is possible. The player, close views and initial fits keep
   full contact. Frame stats count completed simplified fits in
@@ -376,7 +378,7 @@ machinery for one.
 
 | Profile | Used by | What it does |
 | --- | --- | --- |
-| `full` | Desktop, by default | Every effect, with staggered cloak fitting on distant idle NPCs in play |
+| `full` | Desktop, by default | Every effect, baked surface noise and staggered cloak fitting on distant idle NPCs in play |
 | `low` | The [experimental Android client](android/README.md) | Half-size picture that shrinks further under load, baked rock noise, matte rock lighting, no ambient occlusion, bloom or shadows, serial scheduling, paced cloak fitting |
 
 Developers can pick a profile and override single settings with
@@ -425,6 +427,13 @@ The renderer checks the current allocation on every update. New geometry,
 changes in topology and frames with an upload limit use Bevy's allocator.
 Detail fades between 0.4 and 1 noise cell per pixel
 to reduce shimmer. The diffuse profile skips this shader work.
+
+Both profiles share a baked noise volume between cave and model materials.
+The two textures use about 8 MiB of texel data. The noise repeats every
+16 noise units, giving smoother strata and straighter floor cracks. To compare
+the per-pixel version at full lighting, set `TOR_RENDER_PROFILE=full,noise=hashed`.
+The `baked_cave_materials` frame statistic counts materials with both textures
+bound and baked sampling enabled.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
 large, opaque rigid body meshes on a 0.026-unit grid. Each part keeps its

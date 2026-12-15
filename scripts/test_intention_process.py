@@ -8,7 +8,10 @@ import tomllib
 from arena_matrix import toml_source
 
 from headless_frames import completed_state
-from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN
+from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, spawned_actor
+
+# The developer console spawns the second actor in region 1 during play.
+SPAWNED = spawned_actor(1)
 
 
 def lifecycle(frame, identity, phase):
@@ -456,7 +459,7 @@ class IntentionProcesses(ProcessTestCase):
         wizard = self.wizard()
         self.wizard_command(wizard, "actor 75 1 2 1 0")
         first, _ = self.client()
-        second, _ = self.client(WIZARD_TOKEN, actor=2)
+        second, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         accepted = self.command(second, {"type": "act", "action": {"type": "wait"}})
         identity = accepted["intentions"][0]["intention"]
         # Audit admissions are deliberately excluded from selectable history.
@@ -473,7 +476,7 @@ class IntentionProcesses(ProcessTestCase):
         first.stop(); second.stop(); wizard.stop(); server.stop()
         server = self.server(wizard=True)
         first, _ = self.client()
-        second, restored = self.client(WIZARD_TOKEN, actor=2)
+        second, restored = self.client(WIZARD_TOKEN, actor=SPAWNED)
         self.assertEqual(restored["intentions"][0]["intention"], identity)
         self.assertEqual(restored["intentions"][0]["phase"], "suspended")
         self.assertDisclosedStateEqual(restored["state"], accepted["state"])
@@ -481,7 +484,7 @@ class IntentionProcesses(ProcessTestCase):
             return self.request(client, {"type": "command", "context": frame["input_context"], "branch": frame["branch"],
                 "command": {"type": operation,
                             "intention": target, **({"step": None} if operation == "cancel_intention" else {})}})
-        observer, seen = self.client(WIZARD_TOKEN, observe=True, actor=2)
+        observer, seen = self.client(WIZARD_TOKEN, observe=True, actor=SPAWNED)
         denied = change(observer, seen, "resume_intention")
         self.assertTrue(denied["error"].startswith("NotController:"))
         resumed = self.command(second, {"type": "resume_intention"})
@@ -512,7 +515,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertIsNone(self.request(first, {"type": "save"})["error"])
         first.stop(); second.stop(); observer.stop(); wizard.stop(); server.stop()
         self.server(wizard=True)
-        _, recovered = self.client(WIZARD_TOKEN, actor=2)
+        _, recovered = self.client(WIZARD_TOKEN, actor=SPAWNED)
         self.assertEqual(recovered["branch"], rewound["branch"])
         self.assertEqual(recovered["intentions"], [])
         self.assertDisclosedStateEqual(recovered["state"], rewound["state"])
@@ -522,12 +525,12 @@ class IntentionProcesses(ProcessTestCase):
         wizard = self.wizard()
         self.wizard_command(wizard, "actor 75 1 2 1 0")
         first, _ = self.client()
-        second, _ = self.client(WIZARD_TOKEN, actor=2)
+        second, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         accepted = self.command(second, {"type": "act", "action": {
             "type": "move", "direction": "east"}})
         self.assertIsNone(accepted["error"])
         identity = accepted["intentions"][0]["intention"]
-        self.wizard_command(wizard, "teleport 2 1 3 1 0")
+        self.wizard_command(wizard, f"teleport {SPAWNED} 1 3 1 0")
         moved = self.request(second, {"type": "snapshot"})["state"]["observation"]
         east = {**moved["position"], "x": moved["position"]["x"] + 1}
         self.assertFalse(next(cell for cell in moved["visible_cells"]
@@ -559,7 +562,7 @@ class IntentionProcesses(ProcessTestCase):
         self.wizard_command(wizard, "actor 75 1 3 0 0")
         self.wizard_command(wizard, "teleport 1 1 2 1 0")
         closer, first = self.client()
-        mover, pending = self.client(WIZARD_TOKEN, actor=2)
+        mover, pending = self.client(WIZARD_TOKEN, actor=SPAWNED)
         view = pending["state"]["observation"]
         start = view["position"]
         before_tick = view["tick"]
@@ -612,7 +615,7 @@ class IntentionProcesses(ProcessTestCase):
         server.stop(save=False)
         shutil.rmtree(package)
         self.server("--checkpoint-interval", 0, wizard=True, seed=None)
-        owner, _ = self.client(WIZARD_TOKEN, actor=2)
+        owner, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         self.assertEqual(history_rows(owner), stored)
 
     def test_queued_step_does_not_blame_a_wall_beside_its_displaced_origin(self):
@@ -620,7 +623,7 @@ class IntentionProcesses(ProcessTestCase):
         wizard = self.wizard()
         self.wizard_command(wizard, "actor 75 1 2 1 0")
         first, _ = self.client()
-        second, _ = self.client(WIZARD_TOKEN, actor=2)
+        second, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         accepted = self.command(second, {"type": "act", "action": {
             "type": "move", "direction": "east"}})
         self.assertIsNone(accepted["error"])
@@ -629,7 +632,7 @@ class IntentionProcesses(ProcessTestCase):
         # The ordinary east step was open at admission. Change the starting
         # position before the actor gets a turn, leaving an actual visible wall
         # east of the new tile, not in the step that was committed.
-        self.wizard_command(wizard, "teleport 2 1 4 0 0")
+        self.wizard_command(wizard, f"teleport {SPAWNED} 1 4 0 0")
         at_failure = self.request(second, {"type": "snapshot"})
         view = at_failure["state"]["observation"]
         def east_cell(observation):
@@ -670,7 +673,7 @@ class IntentionProcesses(ProcessTestCase):
         wizard.stop(save=False)
         server.stop(save=False)
         self.server("--checkpoint-interval", 0, wizard=True, seed=None)
-        reopened, _ = self.client(WIZARD_TOKEN, actor=2)
+        reopened, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         self.assertEqual(wall_entries(reopened), [])
 
     def test_acceptance_precedes_effect_and_spectator_receives_ordered_resolution(self):
@@ -873,14 +876,14 @@ class IntentionNativeProcesses(ProcessTestCase):
         self.server(wizard=True)
         wizard = self.wizard()
         self.wizard_command(wizard, "actor 75 1 2 1 0")
-        self.client()  # Keep actor 1 due, so actor 2's work remains queued.
-        second, _ = self.client(WIZARD_TOKEN, actor=2)
+        self.client()  # Keep actor 1 due, so the spawn's work remains queued.
+        second, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         accepted = self.command(second, {"type": "act", "action": {"type": "wait"}})
         identity = accepted["intentions"][0]["intention"]
         self.request(second, {"type": "release_control"})
         self.frame(second, lambda frame: lifecycle(frame, identity, "suspended"))
         second.stop()
-        window = self.launch("tor-client-ascii", ["--connect", self.address, "--actor", "2",
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--actor", str(SPAWNED),
             "--report-frames"], token=WIZARD_TOKEN)
         initial = self.ascii_frame(window, lambda frame: frame["state"] is not None
             and frame["has_control"] and not frame["busy"])

@@ -73,9 +73,10 @@ authored region and plane region, so they never overlap each other or authored
 IDs. The assigned block is recorded in the package copy each save keeps, so a
 save's table stays authoritative when the package is later edited; assignment
 only appends above existing blocks. Reserving a block allocates no region stubs
-or entity identities. A generated region's entities take their identities from
-the region's own 256-wide range, so the region block also fixes the entity
-block. Integer depth and region-handle arithmetic is checked.
+or entity identities. A generated region's actors, items and doors take the
+first identities of the region's own
+[identity namespace](../architecture/simulation.md#structured-identities), so the
+region block also fixes the entity identities. Integer depth and region-handle arithmetic is checked.
 
 For depth `d` and zero-based slot `s`, the stable handle is
 `base + (d - 1) * columns * rows + s`, where `base` is the block's first region. Changing the seed never renumbers a
@@ -391,9 +392,9 @@ Each trap independently selects rust or sleeping gas. Finding presence does not
 disarm it or disclose its family; examination and perceptible activation are
 separate simulation rules.
 
-Generated feature identities occupy checked, disjoint region ranges above all
-authored IDs, with separate door and trap namespaces. The complete descriptor
-domain is reserved without materializing floors. Group publication may refine
+Generated doors take the first identities of their region's own namespace.
+Generated traps occupy checked, disjoint region ranges above all authored trap
+IDs; the complete descriptor domain is reserved without materializing floors. Group publication may refine
 only an untouched unbuilt region's feature identities, atomically checking all
 members and rejecting aliases. Metadata travels with ordinary region records,
 so replay and source-free reopening retain the same entrances and traps.

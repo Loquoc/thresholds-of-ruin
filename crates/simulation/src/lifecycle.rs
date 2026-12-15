@@ -275,8 +275,9 @@ impl PreparedActorOutcome {
 }
 
 struct DeathOutcome {
+    /// The corpse's identity, the next item where the actor died; issued
+    /// only if the scenario keeps corpses.
     corpse: ItemId,
-    next_item_id: u64,
     body: Item,
     inventory: Vec<ItemId>,
     award: Option<DeathAward>,
@@ -948,13 +949,13 @@ impl Game {
                 let event_start = self.event_log.len();
                 self.commit_actor_outcome(transition)?;
                 events.extend(self.take_event_suffix(event_start)?.0);
-                let highwater = self.next_hold_id;
+                let highwater = self.hold_ids.clone();
                 let applied = self.apply_linked_hold_in_transaction(
                     outcome.actor,
                     recipient_id,
                     policy.clone(),
                 )?;
-                if self.next_hold_id != highwater {
+                if self.hold_ids != highwater {
                     created_hold = created_hold.or(applied);
                 }
                 transition = self.actor_outcome(recipient_id)?;
@@ -1596,7 +1597,9 @@ impl Game {
                 source.skill,
                 source.edge,
             )?;
-            let total = check.roll(&mut self.rules_rng, false);
+            let total = self
+                .draws
+                .with(crate::DrawOwner::Actor(id), |rng| check.roll(rng, false));
             outcome.state.guise.capture_concealment(total);
         }
         outcome
@@ -1725,7 +1728,7 @@ impl Game {
             // Without corpses the body item is discarded unallocated; dropped
             // inventory keeps the body's location and motion either way.
             if self.scenario_capabilities().corpses {
-                self.next_item_id = death.next_item_id;
+                self.item_ids.reserve(death.corpse.0)?;
                 self.items.insert(death.corpse, death.body);
             }
             self.on_actor_death(id)?;
@@ -1784,10 +1787,7 @@ impl Game {
         combat
             .set_equipment(Vec::new())
             .map_err(GameError::Creature)?;
-        let next_item_id = self
-            .next_item_id
-            .checked_add(1)
-            .ok_or(GameError::IdentityExhausted)?;
+        let corpse = ItemId(self.item_ids.next(actor.location.region)?);
         let mut spec = ItemSpec::ordinary(
             combat.identity.corpse_identity.clone(),
             format!("{} corpse", combat.identity.name),
@@ -1837,8 +1837,7 @@ impl Game {
             cause,
         });
         Ok(DeathOutcome {
-            corpse: ItemId(self.next_item_id),
-            next_item_id,
+            corpse,
             body,
             inventory: self.items.at(ItemLocation::Carried(outcome.id)).collect(),
             award,
@@ -2096,8 +2095,8 @@ mod tests {
             .scoring_inventory
             .is_none());
 
-        let next = game.next_item_id;
-        game.next_item_id = u64::MAX;
+        let next = game.item_ids.clone();
+        game.exhaust_item_identities();
         let blocked = game.clone();
         assert!(matches!(
             game.prepare_actor_outcome(lethal(&game, player)),
@@ -2107,7 +2106,7 @@ mod tests {
             game, blocked,
             "failed death preflight cannot publish a partial capture or drop"
         );
-        game.next_item_id = next;
+        game.item_ids = next;
 
         let before = game.clone();
         let mut dying = lethal(&game, player);
@@ -2188,9 +2187,7 @@ mod tests {
             modifiers: vec![],
             potency_modifiers: vec![],
         });
-        let item = game
-            .place_item_stack(game.next_item_id, at, Some(actor), 1, spec)
-            .unwrap();
+        let item = game.spawn_item_stack(at, Some(actor), 1, spec).unwrap();
         let before = game.clone();
         let mut unchanged = game.settled_actor_outcome(actor).unwrap();
         game.refresh_equipment_outcome(&mut unchanged, BTreeMap::from([(existing_socket, item)]))

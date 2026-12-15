@@ -174,11 +174,11 @@ class RogueBotProcess(ProcessTestCase):
                 peer.stop(save=False)
             owner.stop(save=False)
 
-    def check_policy_scenario(self, contents, name, code, *, pickups=()):
+    def check_policy_scenario(self, contents, name, code, *, pickups=(), seed=42):
         from discovery_package import write_package
 
         self.install_bot_extension()
-        server = self.server(scenario=write_package(self, contents, name))
+        server = self.server(scenario=write_package(self, contents, name), seed=seed)
         try:
             if pickups:
                 self.acquire_fixture_items(pickups)
@@ -2417,15 +2417,15 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     avoid = player.danger_until.keys() | player.supplies_guarded_until.keys()
     assert player.maps[player.depth].toward_avoiding_traps(turn, {pile}, avoid=avoid)
     assert player.choose(turn)[1] != "recover_arrows"
-""")
+""", seed=1)
 
     def test_bot_collects_nearby_gold_before_distant_visible_arrows(self):
-        self.check_gold_before_arrows(arrow_x=1, guarded=False)
+        self.check_gold_before_arrows(arrow_x=1, guarded=False, seed=1)
 
     def test_bot_collects_nearby_gold_before_guarded_arrows_in_recovery_range(self):
         self.check_gold_before_arrows(arrow_x=8, guarded=True)
 
-    def check_gold_before_arrows(self, *, arrow_x, guarded):
+    def check_gold_before_arrows(self, *, arrow_x, guarded, seed=42):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -2436,7 +2436,7 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
         room.update(size=[17, 5, 2], anchors={"start": [13, 2, 0]}, actors=[], items=[
             {"id": 9, "archetype": "rogue.arrow", "at": [arrow_x, 2, 0]},
             {"id": 10, "archetype": "rogue.gold", "at": [15, 2, 0]}])
-        self.server(scenario=write_package(self, contents, "loot-in-opposite-directions"))
+        self.server(scenario=write_package(self, contents, "loot-in-opposite-directions"), seed=seed)
         self.install_bot_extension()
         code = """
 import os, sys
@@ -2697,10 +2697,10 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
 """)
 
     def test_cli_discovers_the_closed_branch_before_leaving_a_corridor_junction(self):
-        self.check_discovered_door(start_x=3, walls=[(2, 1), (2, 3), (4, 1), (4, 3)], dc=10, enter=True)
+        self.check_discovered_door(start_x=3, walls=[(2, 1), (2, 3), (4, 1), (4, 3)], dc=10, enter=True, seed=1)
 
     def test_cli_opens_a_concealed_corridor_door_after_the_search_that_reveals_it(self):
-        self.check_discovered_door(start_x=3, walls=[(3, 1), (3, 3)], dc=10)
+        self.check_discovered_door(start_x=3, walls=[(3, 1), (3, 3)], dc=10, seed=1)
 
     def test_completed_searches_limit_the_second_pass_in_a_sealed_corridor(self):
         from utility_potions_package import fixture
@@ -2729,7 +2729,8 @@ assert sorted(searches.values()) == [12, 12], searches
 """)
 
     def test_cli_opens_the_only_way_out_as_soon_as_search_reveals_it(self):
-        reveal = self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18, seed=50, floor=17)
+        # Seed 7: re-anchored for owner-keyed rules draws (scripts/rules_draws.py).
+        reveal = self.check_discovered_door(start_x=1, walls=[(0, 2), (1, 1), (1, 3)], dc=18, seed=7, floor=17)
         self.assertEqual(reveal, 4)
 
     def test_amulet_carrier_searches_for_a_missing_upstairs_behind_a_door(self):
@@ -3539,7 +3540,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_bot_uses_an_offered_wand_to_displace_a_lethal_attacker(self):
-        self.check_control_wand("teleport_away", 2)
+        self.check_control_wand("teleport_away", 2, seed=1)
 
     def test_bot_uses_one_haste_dose_before_a_group_closes(self):
         from discovery_package import write_package
@@ -3620,7 +3621,7 @@ with ExitStack() as stack:
     def test_bot_discovers_an_unknown_directional_wand_from_a_safe_distance(self):
         self.check_control_wand("fire", 4, unknown=True)
 
-    def check_control_wand(self, wand, enemy_x, *, resists=False, blocked_ray=False, second_attacker=False, unknown=False):
+    def check_control_wand(self, wand, enemy_x, *, resists=False, blocked_ray=False, second_attacker=False, unknown=False, seed=42):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -3652,7 +3653,7 @@ with ExitStack() as stack:
             region["walls"] = [[5, 2, z] for z in range(2)]
         if unknown or resists:
             place_unexamined_start_items(contents["manifest"], contents["regions"], {f"rogue.wand_{wand}"})
-        self.server(scenario=write_package(self, contents, "escape-device"))
+        self.server(scenario=write_package(self, contents, "escape-device"), seed=seed)
         if unknown or resists:
             peers = (3, 4) if second_attacker else (3,)
             self.acquire_fixture_items((("wand", 1, unknown),), peer_ids=peers)
@@ -3892,9 +3893,9 @@ with ExitStack() as stack:
             character, = manifest["characters"]
             character["loadout"].append({"archetype": "rogue.amulet_of_yendor", "quantity": 1})
             character["known_identities"].append("item.amulet.amulet-of-yendor")
-        # Seed 43 lands the strike, allowing the following frame to verify the push.
+        # Seed 2 lands the strike under owner-keyed rules draws, allowing the following frame to verify the push.
         self.server(scenario=write_package(self, contents, "stair-blocker"),
-                    seed=43 if expected == "dislocating_strike" else 42)
+                    seed=2 if expected == "dislocating_strike" else 42)
         self.install_bot_extension()
         code = """
 import os
@@ -4727,7 +4728,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert turn.equipment[action.slot.index].occupant.identity == "item.weapon.shortbow"
     player.observe(turn)
     assert player.choose(turn)[1] != "change_weapon"
-""")
+""", seed=1)
 
     def test_bowless_bot_with_arrows_readies_its_mace_at_medium_range(self):
         from utility_potions_package import fixture
@@ -4995,7 +4996,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
                                     "chamber": True, "anchors": {"up": [1, 1, 0]}})
         contents["manifest"]["stair_pairs"] = {"exit": {"upper": "1/down", "lower": "2/up"}}
         # From this enclosed start, the fourth search reveals the only exit.
-        self.server(scenario=write_package(self, contents, "late-discovered-exit"), seed=20)
+        # Seed 4: re-anchored for owner-keyed rules draws (scripts/rules_draws.py).
+        self.server(scenario=write_package(self, contents, "late-discovered-exit"), seed=4)
         actions, terminal = self.play_to_budget(8)
         self.assertEqual([a["action"]["type"] for a in actions[:5]], ["use_ability"] * 4 + ["set_door"])
         self.assertTrue(all(a["action"]["id"] == "rogue.search" for a in actions[:4]))

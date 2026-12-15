@@ -1498,7 +1498,8 @@ class RoguePlayableProcesses(RogueChecks, ProcessTestCase):
             json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
         # Current checkpoints let transport-only rollovers verify the entire
         # durable endpoint. The later interval=0 journal-tail witness is separate.
-        server = self.server("--checkpoint-interval", 1, scenario=package, seed=42)
+        # Seed 1: re-anchored for owner-keyed rules draws (scripts/rules_draws.py).
+        server = self.server("--checkpoint-interval", 1, scenario=package, seed=1)
         closed_transports = []
         # This long driver builds its route from current disclosed observations.
         # Avoid reprinting accumulated map memory on every diagnostic frame.

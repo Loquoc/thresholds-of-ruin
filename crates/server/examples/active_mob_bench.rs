@@ -465,6 +465,8 @@ fn measure(steps: usize) -> Result<()> {
     let mut samples = Samples::default();
     let mut activity = ActivityProof::default();
     samples.rss_bytes.push(rss());
+    #[cfg(feature = "read-sets")]
+    let _ = host::access_log::take();
     let start = Instant::now();
     let span_observer = std::env::var_os("TOR_PROFILE_SPANS")
         .filter(|value| value == "1")
@@ -538,6 +540,8 @@ fn measure(steps: usize) -> Result<()> {
         samples.rss_bytes.push(rss());
     }
     let workload_ms = ms(start.elapsed());
+    #[cfg(feature = "read-sets")]
+    let access_sets = host::access_log::summary(&host::access_log::take());
     let spans_enabled = span_observer.is_some();
     drop(span_observer);
     let nested_spans = spans_enabled.then(diagnostic_spans::results);
@@ -600,6 +604,10 @@ fn measure(steps: usize) -> Result<()> {
         .as_object_mut()
         .expect("report object")
         .extend(measurements);
+    #[cfg(feature = "read-sets")]
+    {
+        report["access_sets"] = access_sets;
+    }
     if let Some(spans) = nested_spans {
         report["diagnostic_spans"] = json!({
             "scope": "measured main-thread workload only; inclusive values overlap; exclusive values exclude instrumented children; profiling overhead included",

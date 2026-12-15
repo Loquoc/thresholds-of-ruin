@@ -652,12 +652,13 @@ impl World {
     /// Full structural proof for an immutable historical World, which never
     /// installs or advances the current Game's door allocator. Every invariant
     /// of ordinary restoration remains, except its current next-ID comparison.
-    /// Door ID zero/MAX remain impossible; MAX cannot be allocated with a next ID.
+    /// Door ID zero/MAX remain impossible; MAX cannot be allocated.
     pub fn historical_checkpoint_valid(&self) -> bool {
-        self.checkpoint_valid(u64::MAX)
+        self.checkpoint_valid(&|id| id != u64::MAX)
     }
-    /// Structural validation for backend checkpoint restoration.
-    pub fn checkpoint_valid(&self, next_door_id: u64) -> bool {
+    /// Structural validation for backend checkpoint restoration; every
+    /// door's identity must be one `door_issued` accepts.
+    pub fn checkpoint_valid(&self, door_issued: &dyn Fn(u64) -> bool) -> bool {
         let mut ids = BTreeSet::new();
         if !self.planes.valid() {
             return false;
@@ -714,7 +715,7 @@ impl World {
         }) && self.doors.iter().all(|(location, door)| {
             (1..=MAX_DOOR_HEIGHT).contains(&door.height)
                 && door.id > 0
-                && door.id < next_door_id
+                && door_issued(door.id)
                 && ids.insert(door.id)
                 && self.door_cells(*location).all(|cell| {
                     // Every cell exists and belongs to this door alone.
@@ -769,8 +770,9 @@ impl World {
     }
 
     /// Highest door identity present in this world, if any.
-    pub fn max_door_id(&self) -> Option<u64> {
-        self.doors.values().map(|door| door.id).max()
+    /// Every placed door's identity.
+    pub fn door_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.doors.values().map(|door| door.id)
     }
 
     /// The base cell and door occupying `location`, if any. Door cells differ
@@ -1833,7 +1835,7 @@ mod sharing_tests {
         );
         assert!(!world.contains(to));
         world.attach_region(target).unwrap();
-        assert!(world.checkpoint_valid(1));
+        assert!(world.checkpoint_valid(&|id| id < 1));
         world.detach_region(RegionId(2)).unwrap();
         assert_eq!(
             world.movement_neighbor(from, Direction::Down),
@@ -1980,7 +1982,7 @@ mod historical_structure_tests {
     fn historical_structure_ignores_only_current_allocator_bound() {
         let mut world = fixture();
         world.place_door(at(1), 42, true, 1).unwrap();
-        assert!(!world.checkpoint_valid(1));
+        assert!(!world.checkpoint_valid(&|id| id < 1));
         assert!(world.historical_checkpoint_valid());
         world.doors.insert(
             at(0),

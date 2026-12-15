@@ -481,7 +481,7 @@ impl Game {
                 })
             }
         };
-        item.0 < self.next_item_id
+        self.item_issued(*item)
             && crate::equipment_capture::captured_profile_matches_surviving_item(
                 self, *item, &slot.id, profile, sources,
             )

@@ -851,7 +851,7 @@ fn occupied_push_preserves_exact_primary_rng_damage_payment_and_recovery() {
         with_push.health(crate::ActorId(2)),
         ordinary.health(crate::ActorId(2))
     );
-    assert_eq!(with_push.rules_rng, ordinary.rules_rng);
+    assert_eq!(with_push.draws.clone(), ordinary.draws.clone());
     assert_eq!(
         with_push.actors[&crate::ActorId(1)].ready_at,
         ordinary.actors[&crate::ActorId(1)].ready_at

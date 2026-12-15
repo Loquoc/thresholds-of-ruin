@@ -238,17 +238,22 @@ impl CapturedAttackEdges {
             .map(|row| (row.owner.source(), row.modifiers.clone()))
             .collect()
     }
-    pub(crate) fn catalog_valid(&self, content: &Content, next_item: u64, next_actor: u64) -> bool {
+    pub(crate) fn catalog_valid(
+        &self,
+        content: &Content,
+        items: &crate::identity::IdentitySpace,
+        actors: &crate::identity::IdentitySpace,
+    ) -> bool {
         self.0.iter().all(|row| match &row.owner {
             Owner::Species { id } => content.catalog().species.contains_key(id),
             Owner::Template { id } => content.catalog().templates.contains_key(id),
-            Owner::Equipment { item } => item.0 < next_item,
-            Owner::Condition { source, .. } => source.0 > 0 && source.0 < next_actor,
+            Owner::Equipment { item } => items.issued(item.0),
+            Owner::Condition { source, .. } => actors.issued(source.0),
             Owner::QualifiedCondition {
                 source,
                 qualification,
                 ..
-            } => source.0 > 0 && source.0 < next_actor && qualification.opponent.0 < next_actor,
+            } => actors.issued(source.0) && actors.issued(qualification.opponent.0),
             _ => true,
         })
     }

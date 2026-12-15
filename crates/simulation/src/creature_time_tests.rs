@@ -158,7 +158,7 @@ fn expiring_temporary_mana_cancels_completion_identically_with_moving_physics() 
         if path == "moving" {
             game.set_actor_velocity(ActorId(3), [1, 0, 0]).unwrap();
         }
-        let rng = game.rules_rng;
+        let rng = game.draws.clone();
         if path == "direct_completion" {
             game.tick = 10;
         } else {
@@ -184,7 +184,8 @@ fn expiring_temporary_mana_cancels_completion_identically_with_moving_physics() 
         assert!(creature.costs().reservations().is_empty());
         assert_eq!(game.health(ActorId(2)).unwrap().0, 100);
         assert_eq!(
-            game.rules_rng, rng,
+            game.draws.clone(),
+            rng,
             "canceled work cannot roll even on a physics tick"
         );
         assert_eq!(
@@ -622,12 +623,12 @@ fn target_health_expiry_interrupts_due_attack_during_moving_physics() {
         game.actors.get_mut(&actor).unwrap().ready_at = 20;
     }
     game.set_actor_velocity(moving, [1, 0, 0]).unwrap();
-    let rng = game.rules_rng;
+    let rng = game.draws.clone();
     assert_eq!(game.advance_physics(10).unwrap(), 10);
     game.resolve_preparations().unwrap();
     assert!(!game.alive(ActorId(2)));
     assert!(game.preparation(ActorId(1)).is_none());
-    assert_eq!(game.rules_rng, rng);
+    assert_eq!(game.draws.clone(), rng);
     assert!(game.combat_events().iter().any(|event| matches!(event,
             crate::combat::CombatEvent::Interrupted { actor: ActorId(1), intention: Some(id) } if *id == intention)));
     assert!(!game
