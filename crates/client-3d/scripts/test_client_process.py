@@ -1327,6 +1327,43 @@ class Native3DProcesses(ProcessTestCase):
             self.assertNotEqual(restored["joints"], initial["joints"], "the equipped model must actually animate")
 
     @model_generation.local
+    def test_belted_tunic_stays_closed_over_the_jump(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [576, 640],
+            "actors": [{"id": "jumper", "model": "Human", "seed": 17,
+                        "body": {"woman": True, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, 0, 0], "yaw": 0}],
+            "cameras": [{"id": "front", "position": [0, 0.91, 2],
+                         "target": [0, 0.87, 0], "fov_degrees": 27}],
+            "events": [{"tick": 1, "actor": "jumper", "operation": {"type": "action", "name": "jump"}}],
+            "captures": [{"tick": tick, "name": name, "camera": "front"}
+                         for tick, name in [(12, "crouch"), (30, "tuck"), (48, "landing")]],
+        }
+        source = self.directory / "tunic.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "tunic"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "tuck.png").read_bytes())
+        self.assertEqual((w, h), (576, 640))
+        # The buckle locates the raised waist. A dark horizontal opening
+        # beneath it exposes the interior of the model at the apex.
+        self.assertGreater(rows[268][288 * stride] - rows[268][288 * stride + 2], 65)
+        gap = sum(row[x * stride] < 65 for row in rows[280:289] for x in range(240, 336))
+        self.assertLess(gap, 100, "open waist under the buckle")
+        # Brown trousers have less blue relative to red than the tan cloth.
+        # The left panel stays clear of the shadow cast by the hands.
+        for name, top in [("crouch", 542), ("tuck", 321), ("landing", 538)]:
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            exposed = sum(row[x * stride + 2] < 0.66 * row[x * stride]
+                          for row in rows[top:top + 16] for x in range(209, 229))
+            self.assertLess(exposed, 30, f"exposed trousers during {name}")
+
+    @model_generation.local
     def test_long_locks_drape_to_the_shoulder_before_parting(self):
         from render_pixels import decode_png
 

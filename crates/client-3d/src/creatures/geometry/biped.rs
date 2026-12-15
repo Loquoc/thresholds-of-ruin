@@ -54,6 +54,28 @@ pub(super) struct Figure {
 }
 
 impl Figure {
+    /// Only a single opaque, continuous waistband can hide the upper trousers.
+    /// Cutaways, layered skirts and custom seams keep their own attachments.
+    fn belted_tunic(&self) -> bool {
+        self.trousered
+            && self.outfit.belt
+            && self.outfit.robe.is_none()
+            && self.outfit.outer.is_none()
+            && self.look.equipment.outerwear().is_none()
+            && self.outfit.details.hip.is_none()
+            && !self.fitted_robe
+            && self.tassets.is_none()
+            && self.outfit.skirt.is_some_and(|skirt| {
+                !skirt.sheer
+                    && !skirt.cutaway
+                    && skirt.waistline.is_none()
+                    && skirt.center_panel.is_none()
+                    && skirt.leg_relief.is_none()
+                    && skirt.layers.iter().all(Option::is_none)
+                    && (0.18..=self.body.thigh.length).contains(&skirt.length)
+            })
+    }
+
     /// Native body foundation, including the bodice's chest support when no
     /// equipment shirt replaces it. This is not always bare anatomy.
     fn body_support(&self) -> crate::sdf::Sculpt {
@@ -434,20 +456,34 @@ fn hip_parts(p: &mut Parts, figure: &Figure) {
         // rises from the crotch to the hip bone, by its share of the
         // pelvis's half-width.
         let leg_line = |x: f32| -0.075 * body.build + (x - 0.22).max(0.0).powf(1.3) * 0.24;
-        pelvis_shape(body).mesh(
-            &mut p.matte,
-            -r * 1.15 - Vec3::Y * 0.02,
-            r * 1.15 + Vec3::Y * 0.1,
-            0.0085,
-            &|at, _| {
+        let shape = pelvis_shape(body);
+        let min = -r * 1.15 - Vec3::Y * 0.02;
+        let max = r * 1.15 + Vec3::Y * 0.1;
+        if figure.belted_tunic() {
+            // The slit starts 30% down even the shortest eligible panel.
+            // Keep overlap there and anchor to the waist, so extending a
+            // ragged hem never changes the underlying trouser geometry.
+            let seam = -0.022;
+            let rear = seam - 0.035;
+            shape.mesh_region(
+                &mut p.matte,
+                min,
+                max,
+                0.0085,
+                &|_, _| seat,
+                &|at| at.y > if at.z < 0.0 { rear } else { seam },
+                false,
+            );
+        } else {
+            shape.mesh(&mut p.matte, min, max, 0.0085, &|at, _| {
                 let x = at.x.abs() / r.x;
                 if high_cut && x > 0.22 && at.y < leg_line(x) {
                     l.skin
                 } else {
                     seat
                 }
-            },
-        );
+            });
+        }
         // Her seat gives as she moves, as her chest does, unless plate
         // holds it.
         if body.woman && outfit.legs != Legs::Plate && style != Style::Zombie {
@@ -1539,14 +1575,20 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             .outerwear()
             .and_then(equipment_outerwear::lower_length)
             .is_none_or(|length| length <= body.thigh.length);
-    let belted_tassets = thigh_following
+    let belted = thigh_following
         && outfit.belt
         && !figure.fitted_robe
-        && figure
-            .armor_item
-            .and_then(outfit::BodyItem::tassets)
-            .is_some();
-    if belted_tassets {
+        && (figure.belted_tunic()
+            || figure
+                .armor_item
+                .and_then(outfit::BodyItem::tassets)
+                .is_some());
+    if belted {
+        // Sew the tunic to the body inside the belt. A separate shirt
+        // expands the belt, but must not reshape the underlying panel.
+        let inner_waist = (figure.belted_tunic() && figure.shirt_support.is_some())
+            .then(|| torso_shape(body, None, figure.trim_neck));
+        let waist_support = inner_waist.as_ref().unwrap_or(waist_support);
         for (layer, _, surface) in &mut skirt_stack {
             if armor_panel.is_some() && *layer != 0 {
                 continue; // Keep the original cloth's authored waist.
@@ -1742,7 +1784,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 Drape::Skirt(skirt.length),
                 &name,
                 skirt_scale,
-                belted_tassets && (index == 0 || armor_panel.is_none()),
+                belted && (index == 0 || armor_panel.is_none()),
                 skirt.swing_ease,
                 build,
             )
@@ -2736,15 +2778,23 @@ mod retained_layer_tests {
     use super::*;
 
     #[test]
-    fn adventurer_tasset_edge_stays_seated_in_the_belt_at_rest_and_on_a_heavy() {
+    fn tassets_and_tunics_stay_seated_in_the_belt_through_motion() {
         use crate::creatures::rogue_tests::{animate_look, points_under};
-        for armor in ["ring-mail", "leather"] {
+        use crate::creatures::Wardrobe;
+        for (armor, wardrobe, action, woman) in [
+            ("ring-mail", Wardrobe::Adventurer, Move::Heavy, true),
+            ("leather", Wardrobe::Adventurer, Move::Heavy, true),
+            ("", Wardrobe::Commoner, Move::Jump, true),
+            ("", Wardrobe::Commoner, Move::Jump, false),
+        ] {
             let mut look = Look::preview_adjusted(CreatureModel::Human, 42, |body| {
-                body.woman = true;
+                body.woman = woman;
                 body.hair = 1;
             })
-            .dressed(crate::creatures::Wardrobe::Adventurer);
-            look.equipment.select(armor).unwrap();
+            .dressed(wardrobe);
+            if !armor.is_empty() {
+                look.equipment.select(armor).unwrap();
+            }
             let body = HumanoidBody::resolve(&look);
             let figure = Figure::resolve(body, &look);
             let scale = storybook_part(Plan::Biped, J::Hips);
@@ -2782,8 +2832,7 @@ mod retained_layer_tests {
                 .collect();
             for phase in [None, Some(0.57)] {
                 if let Some(phase) = phase {
-                    app.world_mut().get_mut::<Anim>(root).unwrap().action =
-                        Some((Move::Heavy, phase));
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((action, phase));
                     app.update();
                 }
                 let (points, torso_frame) = sample(&app);
@@ -2802,7 +2851,7 @@ mod retained_layer_tests {
                     }
                 }
                 assert!(seated == sectors.len(),
-                    "{armor} upper mesh is detached from its actual fitted belt at {phase:?}: {seated}/{} points seat", sectors.len());
+                    "{wardrobe:?} {armor} upper mesh is detached from its actual fitted belt at {phase:?}: {seated}/{} points seat", sectors.len());
             }
         }
     }

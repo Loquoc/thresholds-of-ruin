@@ -111,6 +111,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: tunic * 0.98,
                     length: if fem { 0.24 } else { 0.22 },
                     split: if fem { 0.055 } else { 0.0 },
+                    swing_ease: 0.046,
                     trim: None,
                     cutaway: false,
                     ..Skirt::PLAIN
