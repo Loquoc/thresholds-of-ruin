@@ -7,7 +7,6 @@ import tomllib
 from arena_matrix import toml_source
 from outcome_scripts import apply as apply_outcome_script
 from process_harness import ROOT
-from rules_draws import ZERO_ROLL_SEED  # re-exported for fixtures
 from ruleset_sources import load_rules
 
 

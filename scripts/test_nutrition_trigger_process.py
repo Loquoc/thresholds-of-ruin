@@ -7,9 +7,9 @@ import shutil
 import subprocess
 import unittest
 
-from nutrition_package import ZERO_ROLL_SEED, observed_meal_complete, prepare_trigger as trigger_package
+from nutrition_package import observed_meal_complete, prepare_trigger as trigger_package
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, read_capture, settle_rogue_action
-from rules_draws import actor_stream, advanced
+from rules_draws import ZERO_ROLL_SEED, actor_stream, advanced
 from status_condition_package import actor_creature, checkpoint, combat, observation
 
 

@@ -5,7 +5,8 @@ import unittest
 
 from process_harness import ProcessTestCase
 from restorable_hit_die_package import DRAIN, prepare
-from restorable_loss_package import WOUND, ZERO_ROLL_SEED
+from restorable_loss_package import WOUND
+from rules_draws import ZERO_ROLL_SEED
 from status_condition_package import actor_creature, checkpoint, combat, observation
 from restorable_loss_harness import LossHelpers, self_ability
 

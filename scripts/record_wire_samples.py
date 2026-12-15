@@ -28,7 +28,8 @@ from projectile_package import projectile_package
 from strike_sequence_package import sequence_package
 from supply_package import prepare as supply_package
 from public_plan_package import paid_preparation, public_plan_package
-from nutrition_package import ZERO_ROLL_SEED, prepare as nutrition_package, prepare_trigger
+from nutrition_package import prepare as nutrition_package, prepare_trigger
+from rules_draws import ZERO_ROLL_SEED
 from status_condition_package import combat, observation
 from test_intention_process import IntentionProcesses
 

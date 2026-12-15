@@ -5,9 +5,9 @@ import unittest
 from unittest.mock import Mock
 
 from process_harness import ProcessTestCase, SPECTATOR_TOKEN
-from restorable_loss_package import DRAIN_HD, LOSS_STRENGTH, WOUND, ZERO_ROLL_SEED, prepare
+from restorable_loss_package import DRAIN_HD, LOSS_STRENGTH, WOUND, prepare
 from restorable_loss_harness import LossHelpers, losses, self_ability
-from rules_draws import actor_stream, advanced
+from rules_draws import ZERO_ROLL_SEED, actor_stream, advanced
 from status_condition_package import actor_creature, checkpoint, combat, observation
 
 

@@ -5,7 +5,6 @@ import tomllib
 
 from arena_matrix import toml_source
 from process_harness import ROOT
-from rules_draws import ZERO_ROLL_SEED  # re-exported for fixtures
 from ruleset_sources import load_rules
 
 

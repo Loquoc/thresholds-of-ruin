@@ -6,10 +6,10 @@ import time
 import unittest
 
 from checkpoint_payload import decode_checkpoint_payload
-from nutrition_package import ROLLED_MEAL, ZERO_ROLL_SEED, prepare, prepare_regeneration
+from nutrition_package import ROLLED_MEAL, prepare, prepare_regeneration
 from survival_diagnostics import read_log
 from process_harness import ProcessTestCase, inspect_save
-from rules_draws import actor_stream, advanced
+from rules_draws import ZERO_ROLL_SEED, actor_stream, advanced
 
 
 class SurvivalDiagnosticsProcesses(ProcessTestCase):
