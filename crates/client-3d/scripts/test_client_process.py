@@ -2771,6 +2771,54 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(max(abs(a - b) for a, b in zip(tips, tips[1:])), 6, tips)
 
     @model_generation.local
+    def test_quick_gestures_keep_a_visible_continuous_hand_path(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        actions = [(5, "rogue.freezing_touch"), (50, "rogue.fear"), (110, "dislocating_strike")]
+        ticks = [*range(13, 23), *range(60, 72), *range(118, 130)]
+        script = {
+            "version": 1, "hz": 50, "viewport": [384, 432],
+            "actors": [{"id": "actor", "model": "Human", "seed": 17,
+                        "body": {"woman": False, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [-8, 2.9, 0.86],
+                         "target": [0, 0.4, 0.22], "fov_degrees": 43},
+                        {"id": "front", "position": [0, 3, 8],
+                         "target": [0, 0.4, 0], "fov_degrees": 43}],
+            "events": [{"tick": tick, "actor": "actor", "operation": {"type": "action", "name": name}}
+                       for tick, name in actions],
+            "captures": [{"tick": tick, "name": f"pose-{tick}", "camera": "side" if tick < 50 else "front"}
+                         for tick in ticks],
+        }
+        source = self.directory / "gestures.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "gestures"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "complete")
+        hands = {s["tick"]: s["actors"][0]["joints"]["HandR"][12:15] for s in manifest["captures"]}
+        self.assertEqual(sorted(hands), ticks)
+        for tick in ticks:
+            if tick - 1 in hands:
+                self.assertLess(math.dist(hands[tick - 1], hands[tick]), 0.15, tick)
+
+        # At gameplay size the hand should extend past the chest without
+        # retreating to the hip. Warm skin and cloth stand out from grey.
+        def front_edge(tick):
+            _, _, stride, rows = decode_png((output / f"pose-{tick}.png").read_bytes())
+            return max(x for row in rows[196:228] for x in range(140, 260)
+                       if row[x * stride] > row[x * stride + 2] + 20)
+
+        edges = [front_edge(tick) for tick in range(13, 23)]
+        self.assertGreater(edges[-1] - edges[0], 18, edges)
+        self.assertTrue(all(b >= a - 2 for a, b in zip(edges, edges[1:])), edges)
+        self.assertLess(hands[69][0], hands[60][0] - 0.12)
+        self.assertGreater(hands[125][1], hands[118][1] + 0.12)
+
+    @model_generation.local
     def test_heavy_swing_and_thrust_recovery(self):
         from render_pixels import decode_png
 

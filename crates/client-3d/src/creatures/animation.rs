@@ -1920,7 +1920,9 @@ fn action_step(t: f32, m: Move, staged_recovery: bool) -> (f32, f32) {
     let (recover, end) = match m {
         Move::Strike if staged_recovery => HERO_STRIKE_LEAD_RETURN,
         Move::Heavy => (0.70, ACTION_SUPPORT_OUT),
-        Move::Thrust | Move::Bash | Move::Shove => (0.60, ACTION_SUPPORT_OUT),
+        Move::Thrust | Move::Bash | Move::Shove | Move::Hook | Move::Touch(_) => {
+            (0.60, ACTION_SUPPORT_OUT)
+        }
         _ => ((impact + 0.38).clamp(0.78, 0.86), 0.985),
     };
     contact_step(t, 0.035, land, recover, end)
@@ -3105,22 +3107,27 @@ fn biped_pose(
             p.r(J::LegL, fwd(0.3 * sweep));
         }
         Move::Hook => {
-            let low = envelope(t, 0.0, 0.35, 0.4, 0.8);
-            let rip = envelope(t, 0.38, 0.48, 0.55, 1.0);
-            p.o(J::Lift, Vec3::new(0.0, -0.18 * low, 0.25 * rip));
+            // Sweep the bent arm forward from the side. Keep part of the
+            // crouch through contact rather than rising under the elbow.
+            let (low, rip) = attack_phases(m, t, 0.23, 0.55);
+            let crouch = low + 0.67 * rip;
+            p.o(J::Lift, Vec3::new(0.0, -0.18 * crouch, 0.25 * rip));
             p.r(
                 J::ArmR,
-                fwd(0.3 * low + 0.9 * rip) * Quat::from_rotation_z(-0.9 * low + 1.1 * rip),
+                fwd(0.3 * low + 1.17 * rip) * Quat::from_rotation_z(-0.9 * low + 0.4 * rip),
             );
             p.r(J::ForeR, fwd(0.4 * low + 0.8 * rip));
-            p.r(J::HandR, fwd(0.9 * low) * Quat::from_rotation_y(1.2 * rip));
+            p.r(
+                J::HandR,
+                fwd(0.9 * low + 0.7 * rip) * Quat::from_rotation_y(1.2 * rip),
+            );
             p.r(
                 J::Torso,
-                Quat::from_rotation_y(0.5 * low - 0.6 * rip) * bow(0.35 * low),
+                Quat::from_rotation_y(0.5 * low - 0.32 * rip) * bow(0.35 * crouch),
             );
-            p.r(J::LegL, fwd(0.6 * low));
-            p.r(J::ShinL, fwd(-0.9 * low));
-            p.r(J::ShinR, fwd(-0.6 * low));
+            p.r(J::LegL, fwd(0.6 * crouch));
+            p.r(J::ShinL, fwd(-0.9 * crouch));
+            p.r(J::ShinR, fwd(-0.6 * crouch));
         }
         Move::Bash => {
             let (set, punch) = attack_phases(m, t, 0.21, 0.55);
@@ -3186,8 +3193,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.3 * k));
         }
         Move::Fear => {
-            let draw = envelope(t, 0.0, 0.3, 0.3, 0.35);
-            let cry = envelope(t, 0.33, 0.42, 0.75, 1.0);
+            let (draw, cry) = attack_phases(m, t, 0.22, 0.75);
             p.r(
                 J::ArmL,
                 fwd(-0.4 * cry - 0.2 * draw) * Quat::from_rotation_z(1.3 * cry + 0.3 * draw),
@@ -3233,9 +3239,11 @@ fn biped_pose(
             p.o(J::Lift, step);
         }
         Move::Touch(_) => {
-            let coil = envelope(t, 0.0, 0.3, 0.3, 0.35);
-            let reach = envelope(t, 0.33, 0.45, 0.6, 1.0);
-            p.r(J::ArmR, fwd(0.3 * coil + 1.45 * reach));
+            // Unfold the elbow as the shoulder advances. A slight arc
+            // keeps the hand up between the bent and extended poses.
+            let (coil, reach) = attack_phases(m, t, 0.23, 0.6);
+            let arc = 0.32 * coil * reach;
+            p.r(J::ArmR, fwd(0.3 * coil + 1.45 * reach + arc));
             p.r(J::ForeR, fwd(1.2 * coil));
             p.r(
                 J::Torso,
@@ -4715,7 +4723,14 @@ mod support_tests {
         let anim = Anim::new(7, Vec3::ZERO);
         let legs = walk_legs(&rig, &anim);
         let rest = biped_rest_contacts(&rig);
-        for m in [Move::Heavy, Move::Thrust, Move::Bash, Move::Shove] {
+        for m in [
+            Move::Heavy,
+            Move::Thrust,
+            Move::Bash,
+            Move::Shove,
+            Move::Hook,
+            Move::Touch(Accent::Travel),
+        ] {
             let sample = |t| {
                 let mut p = Pose::new();
                 biped_pose(
@@ -4731,7 +4746,8 @@ mod support_tests {
                 [0, 1].map(|i| posed_ankle(&p, &rig, legs[i].unwrap()))
             };
             let contact = sample(m.impact());
-            assert!(contact[0].z > rest[0].z + 0.15);
+            let minimum = if m == Move::Hook { 0.13 } else { 0.15 };
+            assert!(contact[0].z > rest[0].z + minimum);
             let start = if m == Move::Heavy { 0.70 } else { 0.60 };
             assert!(sample(start)[0].distance(contact[0]) < 0.001);
             let middle = sample((start + ACTION_SUPPORT_OUT) * 0.5);
@@ -5308,6 +5324,10 @@ mod support_tests {
             Move::Bash,
             Move::Shove,
             Move::Cast(Accent::Ember),
+            Move::Touch(Accent::Travel),
+            Move::Touch(Accent::Amber),
+            Move::Fear,
+            Move::Hook,
         ] {
             let contact = sample(m, m.impact());
             let held = sample(m, m.impact() + 0.05);
@@ -5343,6 +5363,66 @@ mod support_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn quick_gestures_keep_the_hand_in_motion_through_the_cue() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
+        let a = Anim::new(7, Vec3::ZERO);
+        let sample = |m, t| {
+            let mut p = Pose::new();
+            biped_pose(
+                &mut p,
+                &rig,
+                0.,
+                0.,
+                0.,
+                Some((m, t)),
+                WalkingCarriage::Native,
+            );
+            grounded_action(&mut p, &rig, &a, m, t);
+            let mut hand = Vec3::ZERO;
+            for joint in [J::HandR, J::ForeR, J::ArmR, J::Torso, J::Hips, J::Lift] {
+                let i = joint as usize;
+                hand = rig.rest[i] + p.off[i] + p.rot[i] * hand;
+            }
+            (hand, p)
+        };
+        let touch = Move::Touch(Accent::Travel);
+        let mut fastest = 0.0_f32;
+        for m in [touch, Move::Hook, Move::Fear] {
+            for hz in [30., 60., 120.] {
+                let dt = 1. / (hz * m.duration());
+                let mut angle = 0.0_f32;
+                let mut step = 0.0_f32;
+                for i in 0..(4. / dt).ceil() as usize {
+                    let t = i as f32 * dt * 0.25;
+                    let (from, p) = sample(m, t);
+                    let (to, q) = sample(m, (t + dt).min(1.));
+                    step = step.max(from.distance(to));
+                    for j in [J::ArmR, J::ForeR, J::Torso] {
+                        angle = angle.max(p.rot[j as usize].angle_between(q.rot[j as usize]));
+                    }
+                }
+                eprintln!(
+                    "{m:?} {hz} Hz: wrist {step:.3}, angle {:.1}",
+                    angle.to_degrees()
+                );
+                fastest = fastest.max(step * hz);
+            }
+        }
+        let ready = sample(touch, 0.23).0;
+        let contact = sample(touch, touch.impact()).0;
+        assert!(contact.z > ready.z + 0.4);
+        for i in 0..=32 {
+            let t = 0.23 + (touch.impact() - 0.23) * i as f32 / 32.;
+            let wrist = sample(touch, t).0;
+            assert!(
+                wrist.y > ready.y.min(contact.y) - 0.04,
+                "dropped at {t}: {wrist:?}"
+            );
+        }
+        assert!(fastest < 15., "{fastest} units/s");
     }
 
     #[test]

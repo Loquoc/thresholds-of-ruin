@@ -92,14 +92,37 @@ Compared with `3e6ed8cc`, the Human peak at 60 Hz fell from 20.5° to
 in the 4,833-case sweep. Shove still peaks at 24.6° in the rear shin
 during the forward drive, before the changed recovery.
 
+### Quick biped gestures
+
+Touch now unfolds the elbow as the shoulder advances. Hook keeps part of
+the crouch during the sweep. Fear opens both arms from the gathered pose.
+All three reach the existing cue and hold it. The lead foot in Hook and
+Touch finishes its return before support fades.
+
+Maximum displacement of the right wrist in model units between successive
+60 Hz samples, including the planted-leg correction. The fixture uses a
+Human with seed 7 at rest and samples four offsets within each frame.
+
+| Motion | Before | Revised |
+| --- | ---: | ---: |
+| Touch | 0.330 | 0.114 |
+| Hook | 0.208 | 0.108 |
+| Fear | 0.201 | 0.085 |
+
+The 50 Hz Windows capture with seed 17 also checks the projected reach
+at gameplay scale. At tick 17 the wrist previously dropped to the thigh.
+The hand now stays forward, though the commoner still has a closed fist.
+These changes affect biped poses. Ice and Aquator keep their own animations.
+
 ### Remaining checks
 
-- **Strike, Hook and Touch** need a second pass at small projected sizes.
-  Check the hand and equipment trajectory in world space during the turn.
-  Keep Strike's existing cloak clearance and the planted rear foot.
+- **Strike** needs a second pass at small projected sizes. Check the hand
+  and equipment trajectory in world space during the turn. Keep Strike's
+  existing cloak clearance and the planted rear foot. Check free-hand
+  expression during Touch separately from the reach.
 - **Cast and Hex** still need a comparison of the hand and effect origin on
   different rigs. Keep Hex's symmetrical sustained gesture distinct.
-- **Gesture, Filch, SpectralTouch, Focus, Fear, Drain, Guard, Step, Mend,
+- **Gesture, Filch, SpectralTouch, Focus, Drain, Guard, Step, Mend,
   Breath, Gaze and Bite** need role-specific checks rather than a blanket
   speed change. Verify Filch's empty-hand withdrawal, the ghost's open-palm
   reach, the guard silhouette, the kneeling support in Mend and the direction
