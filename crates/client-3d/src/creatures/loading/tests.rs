@@ -943,6 +943,7 @@ fn desktop_workers_install_one_rig_per_update_and_release_the_extra_cache() {
     let loading = world.resource::<ModelLoading>();
     assert!(!loading.busy());
     assert!(loading.workers[1].generator.is_none());
+    assert!(loading.sources.is_none());
     assert_eq!(world.query::<&LoadFailed>().iter(&world).count(), 0);
 }
 
@@ -1174,8 +1175,24 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
     generics.set_palette(&[CreatureModel::Bat]);
     world.insert_resource(generics);
 
-    // Idle worker pre-warms the palette generic stand-in.
+    // A just-drained parallel burst can still supply the generic stand-in.
+    let sources = std::sync::Arc::new(crate::props::WorkerSources::default());
+    let weak = std::sync::Arc::downgrade(&sources);
+    world.insert_resource(ModelLoading {
+        sources: Some(sources),
+        ..default()
+    });
+    poll_workers(&mut world, 2);
+    assert!(world.resource::<ModelLoading>().busy());
+    assert!(
+        weak.upgrade().is_some(),
+        "prewarm dropped the shared recipes"
+    );
     finish(&mut world);
+    assert!(
+        weak.upgrade().is_none(),
+        "idle loader retained the exchange"
+    );
     assert!(
         world.resource::<GenericStandIns>().has(CreatureModel::Bat),
         "idle worker should warm palette creature archetypes"

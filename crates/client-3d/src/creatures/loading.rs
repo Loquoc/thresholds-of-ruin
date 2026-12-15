@@ -302,6 +302,7 @@ impl GenericStandIns {
 #[derive(Resource, Default)]
 pub(crate) struct ModelLoading {
     workers: [Worker; 2],
+    sources: Option<std::sync::Arc<crate::props::WorkerSources>>,
     next_install: usize,
 }
 
@@ -736,7 +737,13 @@ impl Worker {
         installed_live
     }
 
-    fn start(&mut self, world: &World, job: Job, look: Look) {
+    fn start(
+        &mut self,
+        world: &World,
+        job: Job,
+        look: Look,
+        sources: Option<std::sync::Arc<crate::props::WorkerSources>>,
+    ) {
         self.actor = match job {
             Job::Live { entity, .. } => Some(entity),
             Job::Generic { .. } => None,
@@ -758,6 +765,7 @@ impl Worker {
         let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         self.task = Some(pool.spawn(async move {
             let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
+            generator.library.worker_sources = sources;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 generator.prepare_with_detail(&look, mode)
             }))
@@ -768,6 +776,7 @@ impl Worker {
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_else(|| "unknown worker panic".into())
             });
+            generator.library.worker_sources = None;
             if result.is_err() {
                 generator.collect();
             }
@@ -877,7 +886,8 @@ fn poll_workers(world: &mut World, limit: usize) {
             if crate::props::profile_builds() {
                 eprintln!("3d_model_dispatch worker={index} limit={limit}");
             }
-            loading.workers[index].start(world, job, look);
+            let sources = (limit > 1).then(|| loading.sources.get_or_insert_default().clone());
+            loading.workers[index].start(world, job, look, sources);
         } else {
             break;
         }
@@ -896,7 +906,11 @@ fn poll_workers(world: &mut World, limit: usize) {
                 model,
                 base_scale: look.scale,
             };
-            loading.workers[0].start(world, job, look);
+            // The palette often needs a part built only by the second
+            // worker. Finish consuming that burst before releasing it.
+            loading.workers[0].start(world, job, look, loading.sources.clone());
+        } else {
+            loading.sources = None;
         }
     }
     if !installed_live {
