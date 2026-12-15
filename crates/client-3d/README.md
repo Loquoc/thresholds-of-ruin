@@ -316,8 +316,9 @@ and stops it on exit. Other options:
   keep scalp pins and body-aware lock motion but skip per-face correction.
   Between solves at the same reduced detail level, locks reuse their
   last uploaded mesh until any vertex moves more than 0.003 world units.
-  Beyond ten body heights (minimum ten units), motion keeps swept contact
-  and up to four relaxation passes per lock instead of 48.
+  Initial fitting allows up to 48 relaxation passes per lock. Animated hair
+  starts from the previous fit and keeps swept contact with up to eight passes,
+  or four beyond ten body heights (minimum ten units) for other characters.
   At most one distant fit starts per frame, chosen by wait and proximity.
   Minor clipping is possible. The player, close views and initial fits keep
   full contact. Frame stats count completed simplified fits in

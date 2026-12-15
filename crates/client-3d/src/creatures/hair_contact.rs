@@ -668,7 +668,7 @@ pub(super) fn solve(
                         points, &target, rest, dt, radii, pinned, distance,
                     )
                 } else {
-                    chain::advance::<{ chain::FULL }>(
+                    chain::advance::<{ chain::MOTION }>(
                         points, &target, rest, dt, radii, pinned, distance,
                     )
                 }

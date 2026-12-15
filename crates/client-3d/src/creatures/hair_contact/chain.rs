@@ -2,6 +2,8 @@
 use bevy::prelude::*;
 
 pub(super) const FULL: usize = 48;
+/// Motion starts from a fitted chain and retains its contact history.
+pub(super) const MOTION: usize = 8;
 pub(super) const DISTANT: usize = 4;
 
 /// Fit a chain against a distance field while preserving its authored segment
@@ -96,6 +98,43 @@ pub(super) fn transport(
 #[cfg(test)]
 mod transport_tests {
     use super::*;
+
+    #[test]
+    fn swinging_lock_limits_queries_and_tracks_the_full_fit_over_a_shoulder() {
+        let rest: Vec<_> = (0..9).map(|i| Vec3::NEG_Y * (i as f32 * 0.06)).collect();
+        let mut pinned = [false; 9];
+        pinned[0] = true;
+        let count = std::cell::Cell::new(0);
+        let field = |p: Vec3| {
+            count.set(count.get() + 1);
+            p.distance(Vec3::new(0.10, -0.24, 0.0)) - 0.09
+        };
+        let mut actual = rest.clone();
+        let mut reference = rest.clone();
+        let mut worst = 0.0_f32;
+        let mut work = 0;
+        let mut baseline = 0;
+        for tick in 1..=32 {
+            let phase = std::f32::consts::TAU * tick as f32 / 32.0;
+            let targets: Vec<_> = rest
+                .iter()
+                .map(|p| *p + Vec3::X * (0.045 * phase.sin()))
+                .collect();
+            actual = advance::<MOTION>(&actual, &targets, &rest, 0.025, &[0.01; 9], &pinned, field);
+            work += count.replace(0);
+            reference = advance::<FULL>(
+                &reference, &targets, &rest, 0.025, &[0.01; 9], &pinned, field,
+            );
+            baseline += count.replace(0);
+            assert_eq!(actual[0], targets[0]);
+            for (&point, &ideal) in actual.iter().zip(&reference) {
+                worst = worst.max(point.distance(ideal));
+                assert!(point.distance(Vec3::new(0.10, -0.24, 0.0)) >= 0.099);
+            }
+        }
+        assert!(worst < 0.003, "drift {worst}");
+        assert!(work * 2 < baseline, "queries {work}/{baseline}");
+    }
 
     #[test]
     fn distant_lock_limits_field_queries_but_still_sweeps_the_predicted_motion() {
