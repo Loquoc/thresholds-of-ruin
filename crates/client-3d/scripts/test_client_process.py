@@ -2696,6 +2696,39 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
+    def test_heavy_swing_passes_above_the_head(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [384, 432],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 17,
+                        "body": {"woman": False, "hair": 0}, "outfit": "commoner",
+                        "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "side", "position": [2.5, 0.55, 1.5],
+                         "target": [0, 0.45, 0.17], "fov_degrees": 43}],
+            "events": [{"tick": 5, "actor": "wearer", "operation": {"type": "action", "name": "heavy"}}],
+            "captures": [{"tick": tick, "name": name, "camera": "side"}
+                         for tick, name in [(5, "rest"), (21, "raised"), (30, "contact")]],
+        }
+        source = self.directory / "swing.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "swing"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+
+        def silhouette_top(name):
+            # Ignore isolated edge pixels against the dark sky.
+            _, _, stride, rows = decode_png((output / f"{name}.png").read_bytes())
+            return next(y for y, row in enumerate(rows)
+                        if sum(row[x * stride] > 75 for x in range(100, 310)) >= 6)
+
+        rest = silhouette_top("rest")
+        self.assertLess(silhouette_top("raised"), rest - 10)
+        self.assertGreater(silhouette_top("contact"), rest + 30)
+
+    @model_generation.local
     def test_leprechaun_keeps_his_fingers_outside_the_cuff_during_the_toss(self):
         from render_pixels import decode_png
 

@@ -53,27 +53,40 @@ local joint for each sequence. The joint producing the peak may change with rate
 | Jump | 26.3 | 14.4 | 7.5 | Left shin |
 | Macarena | 20.0 | 10.1 | 5.0 | Left forearm |
 
-[The biped pose code](src/creatures/animation.rs) builds several strikes from
-overlapping envelopes. In Heavy, both arms rotate backwards behind the head,
-then lose the 2.7-radian windup in 27 ms. In the side view the hands sweep
-through the back of the body and down to the thighs between ticks 20 and 22.
-The apparent missing motion is present even with fixed simulation steps.
+### Follow-up on biped attacks
 
-- **Heavy** should lift the hands forward and overhead, lead down with the
-  torso and elbows, then settle into the knees. Preserve the impact at 55%
-  and retain a brief low follow-through so the weight reads.
-- **Thrust, Combo, Bash and Shove** should interpolate directly from the
-  loaded pose through contact. Their 16.5–20 ms releases leave too little time
-  to see the direction change. Start the acceleration earlier. Keep the
-  existing contact deadlines and give the point, backhand, shield and body
-  distinct paths. Thrust moved the root 0.255 units in one 60 Hz step.
+The original Heavy lost its backward windup in 27 ms. At 50 Hz the hands
+swept through the back of the body to the thighs between ticks 20 and 22.
+[The revised pose](src/creatures/animation.rs) lifts both hands forward and
+overhead, then brings them down into the crouch at 55% of the clip. In the
+Windows side view the silhouette rises 14 pixels above rest at 384 × 432
+and drops 41 pixels below rest at contact.
+
+Heavy, Thrust, Combo, Bash, Shove and Cast now blend from the loaded pose
+directly to the contact pose at `Move::impact()`. The durations and event
+times are unchanged. Cast previously finished extending 42.5 ms after
+launch. Thrust's largest root step at 60 Hz fell from 0.255 to 0.130 units.
+
+| Revised Human peak in degrees | 30 Hz | 60 Hz | 120 Hz | Peak joint at 60 Hz |
+| --- | ---: | ---: | ---: | --- |
+| Heavy | 39.5 | 20.5 | 11.3 | Left shin |
+| Combo, either side | 50.5 | 25.8 | 13.1 | Upper arm |
+| Thrust | 48.5 | 26.3 | 14.3 | Right upper arm |
+| Bash | 27.1 | 19.3 | 12.3 | Left shin |
+| Shove | 39.0 | 24.6 | 13.1 | Right shin |
+| Cast, Ember | 21.7 | 10.9 | 5.6 | Right hand |
+
+Against `8ae5b70a`, 528 of 4,833 sequence summaries changed. All changes
+were in the six edited moves and no peak joint angle increased. Check
+the supporting legs in Heavy, Bash and Shove next, particularly at recovery.
+
+### Remaining checks
+
 - **Strike, Hook and Touch** need a second pass at small projected sizes.
   Check the hand and equipment trajectory in world space during the turn.
   Keep Strike's existing cloak clearance and the planted rear foot.
-- **Cast and Hex** need distinct releases. A fire or cold Cast is only 32%
-  through release when its cue fires at 45%. Its hand finishes extending
-  42.5 ms later. Match the hand to the launch point and let the wrist continue.
-  Hex's symmetrical sustained gesture can remain quieter.
+- **Cast and Hex** still need a comparison of the hand and effect origin on
+  different rigs. Keep Hex's symmetrical sustained gesture distinct.
 - **Gesture, Filch, SpectralTouch, Focus, Fear, Drain, Guard, Step, Mend,
   Breath, Gaze and Bite** need role-specific checks rather than a blanket
   speed change. Verify Filch's empty-hand withdrawal, the ghost's open-palm

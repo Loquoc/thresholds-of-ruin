@@ -2837,6 +2837,14 @@ fn ghost_hover(p: &mut Pose, time: f32, seed: f32, speed: f32, bank: f32, free_a
     }
 }
 
+/// Blend directly from anticipation to contact. Independent ramps can
+/// briefly return a limb to rest in the middle of the swing.
+fn attack_phases(m: Move, t: f32, ready: f32, hold: f32) -> (f32, f32) {
+    let drive = ease((t - ready) / (m.impact() - ready));
+    let windup = ease(t / ready) * (1.0 - drive);
+    (windup, drive * (1.0 - ease((t - hold) / (1.0 - hold))))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn biped_pose(
     p: &mut Pose,
@@ -3005,12 +3013,11 @@ fn biped_pose(
             );
         }
         Move::Heavy => {
-            let up = envelope(t, 0.0, 0.45, 0.45, 0.48);
-            let slam = envelope(t, 0.45, 0.56, 0.7, 1.0);
+            let (up, slam) = attack_phases(m, t, 0.35, 0.7);
             for (arm, fore, hand) in [(J::ArmL, J::ForeL, J::HandL), (J::ArmR, J::ForeR, J::HandR)]
             {
-                p.r(arm, fwd(-2.7 * up + 1.0 * slam));
-                p.r(fore, fwd(0.5 * up));
+                p.r(arm, fwd(2.48 * up + slam));
+                p.r(fore, fwd(0.22 * up));
                 p.r(hand, fwd(-0.4 * up + 1.1 * slam));
             }
             p.r(J::ArmL, Quat::from_rotation_z(-0.3 * (up + slam)));
@@ -3025,8 +3032,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.4 * slam));
         }
         Move::Cast(_) => {
-            let gather = envelope(t, 0.0, 0.4, 0.42, 0.5);
-            let release = envelope(t, 0.42, 0.5, 0.65, 1.0);
+            let (gather, release) = attack_phases(m, t, 0.29, 0.65);
             p.r(
                 J::ArmR,
                 fwd(0.9 * gather + 1.5 * release) * Quat::from_rotation_z(-0.2 * gather),
@@ -3070,8 +3076,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.5 * k));
         }
         Move::Thrust => {
-            let draw = envelope(t, 0.0, 0.3, 0.3, 0.34);
-            let lunge = envelope(t, 0.32, 0.4, 0.55, 1.0);
+            let (draw, lunge) = attack_phases(m, t, 0.17, 0.55);
             p.r(
                 J::ArmR,
                 fwd(-0.5 * draw + 1.45 * lunge) * Quat::from_rotation_z(-0.15 * draw),
@@ -3101,8 +3106,7 @@ fn biped_pose(
             } else {
                 (J::ArmR, J::ForeR, J::HandR, 1.0)
             };
-            let cross = envelope(t, 0.0, 0.3, 0.3, 0.33);
-            let sweep = envelope(t, 0.32, 0.42, 0.55, 1.0);
+            let (cross, sweep) = attack_phases(m, t, 0.18, 0.55);
             p.r(
                 arm,
                 fwd(0.9 * cross + 1.1 * sweep)
@@ -3136,8 +3140,7 @@ fn biped_pose(
             p.r(J::ShinR, fwd(-0.6 * low));
         }
         Move::Bash => {
-            let set = envelope(t, 0.0, 0.3, 0.3, 0.33);
-            let punch = envelope(t, 0.32, 0.42, 0.55, 1.0);
+            let (set, punch) = attack_phases(m, t, 0.21, 0.55);
             p.r(
                 J::ArmL,
                 fwd(0.8 * set + 1.45 * punch) * Quat::from_rotation_z(-0.45 * set - 0.2 * punch),
@@ -3156,8 +3159,7 @@ fn biped_pose(
             p.r(J::LegR, fwd(-0.4 * punch));
         }
         Move::Shove => {
-            let load = envelope(t, 0.0, 0.32, 0.32, 0.35);
-            let drive = envelope(t, 0.34, 0.45, 0.6, 1.0);
+            let (load, drive) = attack_phases(m, t, 0.23, 0.6);
             for (arm, fore) in [(J::ArmL, J::ForeL), (J::ArmR, J::ForeR)] {
                 p.r(arm, fwd(0.7 * load + 1.5 * drive));
                 p.r(fore, fwd(1.3 * load - 0.2 * drive));
@@ -5109,6 +5111,71 @@ mod support_tests {
         assert!(jump_profile(0.15).0 > 0.9, "retain takeoff crouch");
         assert!(jump_profile(0.85).0 > 0.8, "retain landing absorption");
         assert_eq!(jump_profile(0.5).0, 0.0);
+    }
+
+    #[test]
+    fn biped_attacks_reach_contact_without_snapping_through_rest() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
+        let sample = |m, t| {
+            let mut p = Pose::new();
+            biped_pose(
+                &mut p,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                Some((m, t)),
+                WalkingCarriage::Native,
+            );
+            p
+        };
+        for arm in [J::ArmL, J::ArmR] {
+            let raised = sample(Move::Heavy, 0.35).rot[arm as usize] * Vec3::NEG_Y;
+            assert!(raised.y > 0.65 && raised.z > 0.4, "{raised:?}");
+        }
+        for m in [
+            Move::Heavy,
+            Move::Thrust,
+            Move::Combo(false),
+            Move::Combo(true),
+            Move::Bash,
+            Move::Shove,
+            Move::Cast(Accent::Ember),
+        ] {
+            let contact = sample(m, m.impact());
+            let held = sample(m, m.impact() + 0.05);
+            assert!(contact.off[J::Lift as usize].z > 0.1);
+            for j in [
+                J::ArmL,
+                J::ArmR,
+                J::ForeL,
+                J::ForeR,
+                J::HandL,
+                J::HandR,
+                J::Torso,
+            ] {
+                assert!(
+                    contact.rot[j as usize].angle_between(held.rot[j as usize]) < 0.002,
+                    "{m:?}"
+                );
+            }
+            for hz in [30.0, 60.0, 120.0] {
+                let dt = 1.0 / (hz * m.duration());
+                // Half-frame offsets catch peaks between samples.
+                for i in 0..(2.0 / dt).ceil() as usize {
+                    let t = i as f32 * dt * 0.5;
+                    let a = sample(m, t);
+                    let b = sample(m, (t + dt).min(1.0));
+                    for (joint, (from, to)) in a.rot.iter().zip(b.rot).enumerate() {
+                        let speed = from.angle_between(to) * hz;
+                        assert!(
+                            speed < 32.0,
+                            "{m:?} joint {joint} at {t} and {hz} Hz: {speed} rad/s"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
