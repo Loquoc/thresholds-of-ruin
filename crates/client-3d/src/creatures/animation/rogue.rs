@@ -871,7 +871,12 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
             let f = every(time, 6.0, 3.0, 4.6) * k;
             p.r(J::ArmR, fwd(0.6 * f));
             p.r(J::ForeR, fwd(0.9 * f));
-            p.r(J::HandR, Quat::from_rotation_x(f * TAU * 2.0));
+            // The coin can turn over, the wrist cannot. Cock it before
+            // release, then flick the fingers up and relax as the hand lowers.
+            // Keep the arc short so blending to a dance never flips direction.
+            let cock = every(time, 6.0, 3.18, 3.56) * k;
+            let flick = every(time, 6.0, 3.48, 3.94) * k;
+            p.r(J::HandR, fwd(0.45 * f - 0.16 * cock + 0.38 * flick));
             p.r(J::Head, bow(-0.3 * f));
             false
         }

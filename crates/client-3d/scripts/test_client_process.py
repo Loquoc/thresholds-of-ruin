@@ -2696,6 +2696,36 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
+    def test_leprechaun_keeps_his_fingers_outside_the_cuff_during_the_toss(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [384, 432],
+            "actors": [{"id": "wearer", "model": "Leprechaun", "seed": 7,
+                        "body": {"woman": False}, "outfit": "native", "equipment": [],
+                        "position": [0, -0.5, 0], "yaw": 0}],
+            "cameras": [{"id": "hand", "position": [-1.0, 0.42, 1.37],
+                         "target": [-0.14, 0.29, 0.1], "fov_degrees": 33}],
+            "events": [],
+            "captures": [{"tick": tick, "name": f"raising{tick}", "camera": "hand"}
+                         for tick in (67, 69)],
+        }
+        source = self.directory / "toss.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "toss"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        # The fingers extend to screen right of the palm as it rises
+        # against the green coat. A backwards flip tucks them into the cuff.
+        for tick, minimum in [(67, 35), (69, 120)]:
+            _, _, stride, rows = decode_png((output / f"raising{tick}.png").read_bytes())
+            fingers = sum(row[x * stride] > row[x * stride + 1] + 15
+                          for row in rows[334:355] for x in range(202, 218))
+            self.assertGreater(fingers, minimum, f"tucked fingers at tick {tick}")
+
+    @model_generation.local
     def test_macarena_alternates_elbows_and_completes_the_turning_hop(self):
         from render_pixels import decode_png
 

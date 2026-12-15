@@ -114,8 +114,11 @@ The apparent missing motion is present even with fixed simulation steps.
   turned 158.9° in one 60 Hz frame and 156.5° at 120 Hz. The other 19
   eligible recipes peaked around 10.1° at 60 Hz. The [coin idle](src/creatures/animation/rogue.rs)
   rotates the wrist twice and the [dance](src/creatures/animation/macarena.rs)
-  interpolates from that changing pose. Use a bounded wrist flick and let
-  the dance take ownership of both hands. Sweep idle phase at entry and exit.
+  interpolates from that changing pose. A follow-up replaced the wrist
+  spins with a short cock and flick. The new peak across all joints in
+  this sequence was 20.0°, 10.1° and 5.0° at 30, 60 and 120 Hz. The native
+  capture confirmed that the fingers stay outside the cuff. The transition
+  test also covers three additional seeds.
 - **Antic interruption**. Zoomies and several aerial or spinning antics
   apply root translation or yaw at full strength even at tiny blend weights.
   At quarter progress a 0.7-radius circular run already moves about 1.16
