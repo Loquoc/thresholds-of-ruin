@@ -1104,7 +1104,7 @@ fn build_actors(
                     if let Some(hand) = hand {
                         commands.entity(hand).insert(FallenGrip);
                     }
-                    if body.appearance.model == CreatureModel::Centaur
+                    if body.appearance.model == tor_client_3d_model::CreatureModel::Centaur
                         && actor_states
                             .get(*entity)
                             .is_ok_and(|(_, _, _, pending)| pending)
