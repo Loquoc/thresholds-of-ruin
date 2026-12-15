@@ -166,6 +166,45 @@ during the forward drive, before the changed recovery.
   separation. Keep close and distant tests for attached cloaks, robe folds,
   aprons, tunics, veils, ghost trains and moving hems.
 
+### Hair fitting during motion
+
+Against `1a7390d4`, the [control solver](src/creatures/hair_contact/chain.rs)
+uses two over-relaxed length sweeps per intermediate motion pass and
+ordinary sweeps on the last pass. Construction still uses the original
+full solve. On the swinging shoulder fixture, queries fell from 17,723 to
+13,889 and worst distance from the full solve fell from 0.00224 to 0.00107
+model units. A uniform cut to three ordinary sweeps exceeded the original
+0.003 limit. Also checked a 16-control lock at 15, 30 and 60 Hz.
+
+Windows optimized development builds, same host, no concurrent builds.
+Times are in milliseconds. The crowd used the same 101-creature save,
+seed 7, full profile and 10-second frame statistics window. Hair reports
+mean control work per frame on workers and can overlap rendering.
+
+| Distance and run | Frames before / after | Hair before / after | Frame p50 before / after | p95 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 9 A | 597 / 596 | 8.42 / 6.94 | 16.50 / 16.59 | 18.89 / 18.87 | 35.95 / 33.67 |
+| 9 B | 555 / 565 | 9.77 / 7.61 | 17.75 / 17.42 | 21.48 / 20.50 | 28.60 / 29.67 |
+| 34 | 546 / 557 | 5.35 / 4.55 | 17.57 / 17.40 | 23.27 / 21.67 | 30.73 / 27.54 |
+
+The jumping lineup used `TOR_LINEUP_TIMING=1` with `--women --family nymph
+--jump --capture-every 1 --capture-warmup 1 --review-step-hz 50` and an
+existing capture directory. Each run produced seven images. Count a gap
+only between consecutive unheld five-actor frames when a jump is active
+and the current clock advances. This excludes initial model creation
+(4.6–4.9 seconds) and readback holds. These are renderer completion gaps,
+with full hair fits on the animation path.
+
+| Run | Samples per build | Median hair before / after | Gap p50 before / after | p95 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 246 | 47.61 / 44.03 | 51.09 / 47.46 | 57.17 / 58.82 | 108.55 / 110.27 |
+| B | 246 | 47.63 / 44.13 | 50.84 / 47.21 | 61.00 / 56.42 | 109.65 / 109.83 |
+
+The five-character lineup still misses its 20 ms step budget. Tail latency
+varies across runs. Profile full surface contact and per-lock field sampling
+next. Side views of the Human jump and Heavy swing and the five Nymphs
+retained the shoulder silhouette. Android verification remains compile-only.
+
 ## 4. Preserve species-specific silhouettes
 
 The [specialized poses](src/creatures/animation/rogue.rs) already give many
