@@ -30,6 +30,7 @@ impl LegBounds {
 
 struct BeltBounds {
     radius: f32,
+    published_radius: f32,
     max_weight: f32,
 }
 
@@ -108,6 +109,7 @@ impl Panel {
             }
             BeltBounds {
                 radius: radius_sq.sqrt(),
+                published_radius: radius_sq.sqrt(),
                 max_weight,
             }
         });
@@ -172,16 +174,17 @@ impl Panel {
                 }
             }
         }
+        // Bound the free hem and attached seam separately. Only the seam
+        // can see belt sway, and its lever arm is usually much shorter.
+        let rotation = matrix_bound(frame.matrix3 - old_frame.matrix3);
+        let mut bound = change + rotation * self.published_radius;
         if let Some(belt) = &self.belt {
-            // Every vertex blends the thigh and belt displacements. The
-            // worst blend lies at either zero or the largest attachment.
             let sway = displacement(anchor, torso, belt.radius);
-            change += (sway - change).max(0.0) * belt.max_weight;
+            let seam = change + (sway - change).max(0.0) * belt.max_weight;
+            bound = bound.max(seam + rotation * belt.published_radius);
         }
-        // Account for the moving drape node as well. Transform the error
-        // back to scaled mesh space, with some room for floating point drift.
-        let drift = displacement(old_frame, frame, self.published_radius);
-        (change + drift) * matrix_bound(frame.matrix3.inverse()) < tolerance * 0.99
+        let translation = (frame.translation - old_frame.translation).length();
+        (bound + translation) * matrix_bound(frame.matrix3.inverse()) < tolerance * 0.99
     }
 
     pub fn last_relief(&self) -> Option<ReliefLegs> {
@@ -460,13 +463,32 @@ pub(super) fn place(
             .all(|(p, r)| Vec3::from_array(*p).distance_squared(*r) < 1e-14);
         if rest {
             panel.published_radius = panel.rest_radius;
+            if let Some(belt) = &mut panel.belt {
+                belt.published_radius = belt.radius;
+            }
             mesh.insert_attribute(
                 Mesh::ATTRIBUTE_POSITION,
                 panel.rest.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
             );
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, panel.normals.clone());
         } else {
-            panel.published_radius = radius(&points, panel.scale);
+            panel.published_radius = if let Some(belt) = &mut panel.belt {
+                // Measure both radii in one pass over the mesh we publish.
+                // Attachment always comes from the original vertex height.
+                let mut all = 0.0_f32;
+                let mut seam = 0.0_f32;
+                for (point, rest) in points.iter().zip(&panel.rest) {
+                    let r2 = (Vec3::from_array(*point) * panel.scale).length_squared();
+                    all = all.max(r2);
+                    if belt_attachment(rest.y) > 0.0 {
+                        seam = seam.max(r2);
+                    }
+                }
+                belt.published_radius = seam.sqrt();
+                all.sqrt()
+            } else {
+                radius(&points, panel.scale)
+            };
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
             mesh.compute_area_weighted_normals();
         }
@@ -522,6 +544,11 @@ mod tests {
         };
         assert!(fits(0.009), "torso rotation cannot move the free hem");
         assert!(!fits(0.02), "the attached seam exceeds the tolerance");
+        // The hem sees the largest frame motion, but none of the belt sway.
+        let sway = Affine3A::from_rotation_z(0.009);
+        let drape = Affine3A::from_rotation_z(-0.001);
+        assert!(panel.can_reuse([Vec3::ZERO; 2], [still; 2], sway, drape, 0.0015));
+        assert!(!panel.can_reuse([Vec3::ZERO; 2], [still; 2], sway, drape, 0.0008));
     }
 
     #[test]
