@@ -37,12 +37,14 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
     else {
         panic!()
     };
-    let VertexAttributeValues::Float32x4(c) =
+    let VertexAttributeValues::Float16x4(c) =
         reduced.mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
     else {
         panic!()
     };
-    assert!(c.iter().all(|&v| v == [0.5, 0.25, 0.125, 1.0]));
+    assert!(c
+        .iter()
+        .all(|&v| v.map(|x| x.to_f32()) == [0.5, 0.25, 0.125, 1.0]));
     let mut high = Vec3::ZERO;
     for &point in p {
         let v = Vec3::from_array(point);
@@ -65,6 +67,59 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
     };
     colors[0][3] = 0.5;
     assert!(simplify(&translucent).is_none());
+}
+
+#[test]
+fn packing_preserves_hdr_pigments_positions_and_cpu_inputs() {
+    let mut mesh = sheet();
+    let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().clone();
+    let VertexAttributeValues::Float32x4(colors) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR).unwrap()
+    else {
+        panic!()
+    };
+    colors[0] = [0.001, 0.33, 2.5, 1.0];
+    let mut cpu = mesh.clone();
+    cpu.asset_usage = RenderAssetUsages::default();
+    pack_shading(&mut cpu);
+    assert_eq!(
+        cpu.attribute(Mesh::ATTRIBUTE_COLOR),
+        mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    );
+    assert_eq!(
+        cpu.attribute(Mesh::ATTRIBUTE_NORMAL),
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+    );
+    pack_shading(&mut mesh);
+    assert_eq!(
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap(),
+        &positions
+    );
+    let VertexAttributeValues::Float16x4(colors) = mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+    else {
+        panic!()
+    };
+    for (v, expected) in colors[0].iter().zip([0.001, 0.33, 2.5, 1.0]) {
+        assert!((v.to_f32() - expected).abs() < 0.0002);
+    }
+    assert!(matches!(
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+        Some(VertexAttributeValues::Snorm16x2(_))
+    ));
+}
+
+#[test]
+fn reduced_mesh_keeps_full_positions_and_compact_shading() {
+    let reduced = simplify(&sheet()).unwrap();
+    assert_eq!(
+        reduced.mesh.get_vertex_buffer_size(),
+        24 * reduced.mesh.count_vertices()
+    );
+    assert_eq!(
+        reduced.bytes,
+        reduced.mesh.get_vertex_buffer_size()
+            + reduced.mesh.get_index_buffer_bytes().unwrap().len()
+    );
 }
 
 #[test]

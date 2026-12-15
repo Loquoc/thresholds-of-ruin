@@ -78,12 +78,31 @@ pub(in crate::creatures) fn batch(
         );
         mesh.generate_skinned_mesh_bounds()
             .expect("rigid joint bounds");
+        // Bevy builds per-joint bounds from u16/f32 inputs. Once those are
+        // cached, all 256 slots and the exact 0/1 weights fit in bytes.
+        let Some(VertexAttributeValues::Uint16x4(wide)) =
+            mesh.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+        else {
+            unreachable!("rigid joint indices")
+        };
+        let mut attribute = Mesh::ATTRIBUTE_JOINT_INDEX;
+        attribute.format = bevy::render::render_resource::VertexFormat::Uint8x4;
+        mesh.insert_attribute(
+            attribute,
+            VertexAttributeValues::Uint8x4(
+                wide.into_iter().map(|j| [j[0] as u8, 0, 0, 0]).collect(),
+            ),
+        );
+        mesh.quantize_joint_weights(AttributeQuantization::Unorm8)
+            .expect("rigid weights");
+        pack_shading(&mut mesh);
         if crate::props::profile_builds() {
             eprintln!(
-                "3d_rigid_batch parts={} vertices={} bytes={}",
+                "3d_rigid_batch parts={} vertices={} bytes={} vertex_bytes={}",
                 joints.len(),
                 mesh.count_vertices(),
-                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len()
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len(),
+                mesh.get_vertex_buffer_size()
             );
         }
         // Local vertices are already in the owning joint's space.

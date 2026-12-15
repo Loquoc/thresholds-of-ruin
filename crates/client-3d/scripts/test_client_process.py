@@ -2046,9 +2046,13 @@ class Native3DProcesses(ProcessTestCase):
             lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
             skipped = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_mesh_reuse skipped_bytes=")]
             self.assertGreater(sum(skipped), 0, "live rigs must share previously reduced mesh sources")
-            rigid_batches = [int(line.split()[1].split("=")[1]) for line in lines if line.startswith("3d_rigid_batch parts=")]
+            rigid_batches = [dict(pair.split("=") for pair in line.split()[1:])
+                             for line in lines if line.startswith("3d_rigid_batch parts=")]
             if not os.environ.get("TOR_RENDER_PROFILE"):
-                self.assertTrue(any(count >= 3 for count in rigid_batches), "live NPC limbs must share render meshes")
+                self.assertTrue(any(int(batch["parts"]) >= 3 for batch in rigid_batches),
+                                "live NPC limbs must share render meshes")
+            for batch in rigid_batches:
+                self.assertEqual(int(batch["vertex_bytes"]), 32 * int(batch["vertices"]))
             hair_batches = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_hair_batch locks=")]
             self.assertTrue(any(count > 1 for count in hair_batches), "live hair locks must share render meshes")
             reused = [line for line in lines if line.startswith("3d_sdf_reuse ")]
@@ -2177,7 +2181,9 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_frame_stats_measure_one_hundred_visible_creatures(self):
-        report = self.hundred_crowd_stats(check_shared=True)
+        # Sample multiple idle turns. A brief window can catch every loose
+        # lock in motion, so no lock is eligible to reuse its last positions.
+        report = self.hundred_crowd_stats(check_shared=True, seconds=6)
         if not os.environ.get("TOR_RENDER_PROFILE"):
             self.assertLess(report["cloak_fit_frames"], report["cloak_wearer_frames"])
 

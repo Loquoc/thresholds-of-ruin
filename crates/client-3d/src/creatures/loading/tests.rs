@@ -155,23 +155,28 @@ fn small_rigid_surfaces_use_the_original_pick_frames_as_skin_joints() {
         assert_eq!(parent.parent(), rig.joint(J::Lift).unwrap());
         let mesh = world.resource::<Assets<Mesh>>().get(&handle.0).unwrap();
         assert!(mesh.skinned_mesh_bounds().is_some());
+        assert_eq!(
+            mesh.get_vertex_buffer_size(),
+            32 * mesh.count_vertices(),
+            "12 position + 4 normal + 8 color + 8 rigid skin"
+        );
         let inverse = world
             .resource::<Assets<SkinnedMeshInverseBindposes>>()
             .get(&skin.inverse_bindposes)
             .unwrap();
         assert_eq!(inverse.len(), skin.joints.len());
         assert!(inverse.iter().all(|m| *m == Mat4::IDENTITY));
-        let Some(VertexAttributeValues::Uint16x4(indices)) =
+        let Some(VertexAttributeValues::Uint8x4(indices)) =
             mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
         else {
             panic!("rigid joints")
         };
-        let Some(VertexAttributeValues::Float32x4(weights)) =
+        let Some(VertexAttributeValues::Unorm8x4(weights)) =
             mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
         else {
             panic!("rigid weights")
         };
-        assert!(weights.iter().all(|w| *w == [1., 0., 0., 0.]));
+        assert!(weights.iter().all(|w| *w == [255, 0, 0, 0]));
         assert!(indices.iter().all(|i| (i[0] as usize) < skin.joints.len()));
         for (i, &joint) in skin.joints.iter().enumerate() {
             let node = world.entity(joint);

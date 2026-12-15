@@ -546,7 +546,9 @@ impl Generator {
         used.into_iter()
             .map(|id| {
                 let mesh = if cached.contains(&id) {
-                    self.meshes.get(id).expect("cached source").clone()
+                    let mut copy = self.meshes.get(id).expect("cached source").clone();
+                    detail::pack_shading(&mut copy);
+                    copy
                 } else {
                     self.meshes.remove(id).expect("private deformation")
                 };

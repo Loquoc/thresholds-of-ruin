@@ -5,7 +5,9 @@ use super::{BodySurface, Rig};
 use bevy::{
     asset::{AssetId, RenderAssetUsages},
     camera::primitives::Aabb,
-    mesh::{skinning::SkinnedMesh, PrimitiveTopology, VertexAttributeValues},
+    mesh::{
+        skinning::SkinnedMesh, AttributeQuantization, PrimitiveTopology, VertexAttributeValues,
+    },
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
@@ -28,6 +30,28 @@ struct Reduced {
     full_triangles: usize,
     triangles: usize,
     bytes: usize,
+}
+
+/// Pack only final render copies. The worker keeps full precision for
+/// fitting and simplification. Half-float colors preserve dark gradients
+/// and bright pigments outside the normalized range.
+pub(super) fn pack_shading(mesh: &mut Mesh) {
+    if mesh.asset_usage != RenderAssetUsages::RENDER_WORLD {
+        return;
+    }
+    if matches!(
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+        Some(VertexAttributeValues::Float32x3(_))
+    ) {
+        mesh.compress_normals().expect("float3 normals");
+    }
+    if matches!(
+        mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+        Some(VertexAttributeValues::Float32x4(_))
+    ) {
+        mesh.quantize_colors(AttributeQuantization::Float16)
+            .expect("float4 pigments");
+    }
 }
 
 /// Collapse coincident grid cells within a single material. Average in the
@@ -95,7 +119,7 @@ fn simplify(mesh: &Mesh) -> Option<Reduced> {
         colors.push((bin.color / bin.count).to_array());
     }
     let indices = crate::props::compact_indices(indices, positions.len());
-    let mesh = Mesh::new(
+    let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
@@ -103,6 +127,7 @@ fn simplify(mesh: &Mesh) -> Option<Reduced> {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(indices);
+    pack_shading(&mut mesh);
     let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes()?.len();
     Some(Reduced {
         mesh,
