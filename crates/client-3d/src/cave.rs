@@ -1015,6 +1015,14 @@ impl Default for CaveStyle {
 }
 
 impl CaveStyle {
+    fn edge_limit(&self) -> f32 {
+        let primary = self.form.displacement();
+        match self.mix {
+            Some(m) => primary + (m.secondary_form.displacement() - primary) * m.weight,
+            None => primary,
+        }
+    }
+
     fn share(self, surface: CaveSurface) -> f32 {
         let fraction = |s| if s == surface { 1.0 } else { 0.0 };
         let host = fraction(self.surface);
@@ -1277,6 +1285,7 @@ pub struct CaveWorld {
     /// Solids grouped by chunk coordinate so `build(chunk)` is O(chunk_solids).
     chunk_solids: HashMap<IVec3, Vec<(IVec3, Solid)>>,
     displacement: HashMap<IVec3, Vec3>,
+    edges: neighborhood::EdgeCache,
     floor_pins: neighborhood::FloorPins,
 }
 
@@ -1286,6 +1295,7 @@ pub struct CaveWorld {
 struct ChunkScratch {
     blocked: bool,
     samples: HashMap<IVec3, Vec3>,
+    edges: HashMap<IVec3, (f32, Vec3)>,
 }
 
 const DIRS: [IVec3; 6] = [
@@ -1307,16 +1317,35 @@ impl CaveWorld {
         blocked: HashSet<IVec3>,
     ) -> HashSet<IVec3> {
         let mut dirty = HashSet::new();
-        // A changed clearance cell can affect formations two cells away.
-        neighborhood::changed_cells(
-            &mut dirty,
-            &self.solids,
-            &solids,
-            IVec3::splat(2),
-            IVec3::ONE,
-        );
-        let solids_changed = !dirty.is_empty();
-        neighborhood::changed_cells(&mut dirty, &self.open, &open, IVec3::splat(2), IVec3::ONE);
+        let mut solids_changed = false;
+        neighborhood::changed_cells(&self.solids, &solids, |cell, values| {
+            solids_changed = true;
+            match values {
+                // Only this solid's own faces and lights read seen/lit.
+                Some((old, new)) if old.key == new.key => {
+                    dirty.insert(chunk_of(cell));
+                }
+                _ => neighborhood::geometry_change(&mut dirty, &mut self.edges, cell),
+            }
+        });
+        neighborhood::changed_cells(&self.open, &open, |cell, values| {
+            if values.is_some() {
+                // Open coverage is sampled by adjacent supports and walls.
+                dirty.insert(chunk_of(cell));
+                for d in DIRS {
+                    let owner = cell + d;
+                    if solids.contains_key(&owner) {
+                        dirty.insert(chunk_of(owner));
+                    }
+                }
+            } else {
+                neighborhood::geometry_change(&mut dirty, &mut self.edges, cell);
+            }
+        });
+        if self.blocked != blocked || self.edges.0.len() > solids.len().saturating_mul(32).max(4096)
+        {
+            self.edges.0.clear();
+        }
         self.floor_pins.update(&mut dirty, &self.blocked, &blocked);
         self.solids = solids;
         self.open = open;
@@ -1346,8 +1375,8 @@ impl CaveWorld {
         face_styles: HashMap<IVec3, FaceStyle>,
     ) -> HashSet<IVec3> {
         let mut dirty = HashSet::new();
-        neighborhood::changed_styles(&mut dirty, &self.cell_styles, &cell_styles);
-        neighborhood::changed_styles(&mut dirty, &self.face_styles, &face_styles);
+        neighborhood::changed_styles(&mut dirty, &mut self.edges, &self.cell_styles, &cell_styles);
+        neighborhood::changed_styles(&mut dirty, &mut self.edges, &self.face_styles, &face_styles);
         self.cell_styles = cell_styles;
         self.face_styles = face_styles;
         dirty
@@ -1362,14 +1391,7 @@ impl CaveWorld {
     fn edge_displacement(&self, cell: IVec3, lattice: IVec3, style: CaveStyle) -> f32 {
         // The cut face and its exposed neighbour share geometry here, even
         // though only the exposed face has an interpolated material mask.
-        let limit = |s: &CaveStyle| {
-            let primary = s.form.displacement();
-            match s.mix {
-                Some(m) => primary + (m.secondary_form.displacement() - primary) * m.weight,
-                None => primary,
-            }
-        };
-        let mut amount = limit(&style);
+        let mut amount = style.edge_limit();
         if amount == 0.0 || (self.cell_styles.is_empty() && self.face_styles.is_empty()) {
             return amount;
         }
@@ -1385,7 +1407,7 @@ impl CaveWorld {
                         continue;
                     }
                     if let Some(style) = self.cell_styles.get(&at) {
-                        amount = amount.min(limit(style));
+                        amount = amount.min(style.edge_limit());
                     }
                     if let Some(fs) = self.face_styles.get(&at) {
                         // A worked floor's deposits add height separately. Keep
@@ -1408,7 +1430,7 @@ impl CaveWorld {
                             }
                         }
                         for face_style in fs.face_styles.iter().flatten() {
-                            amount = amount.min(limit(face_style));
+                            amount = amount.min(face_style.edge_limit());
                         }
                     }
                 }
@@ -1941,10 +1963,49 @@ impl CaveWorld {
         p + d
     }
 
+    fn edge_position(
+        &self,
+        cell: IVec3,
+        lattice: IVec3,
+        style: CaveStyle,
+        pin: f32,
+        scratch: &mut ChunkScratch,
+    ) -> Vec3 {
+        let limit = style.edge_limit();
+        if let Some(&(_, position)) = self
+            .edges
+            .0
+            .get(&lattice)
+            .or_else(|| scratch.edges.get(&lattice))
+            .filter(|(cached, _)| *cached == limit)
+        {
+            return position;
+        }
+        let flat = lattice.as_vec3() / (2.0 * N as f32);
+        let amount = self.edge_displacement(cell, lattice, style);
+        let mut pos = if amount > 0.0 {
+            let mut organic = flat + displacement(flat) + self.organic_blend(lattice);
+            if pin < 1.0 {
+                organic.y = flat.y + (organic.y - flat.y) * pin;
+            }
+            flat.lerp(organic, amount)
+        } else {
+            flat + self.architectural_bevel(lattice)
+        };
+        pos += self.floor_biome_wobble(lattice, pin);
+        scratch.edges.insert(lattice, (limit, pos));
+        pos
+    }
+
+    fn keep_samples(&mut self, scratch: ChunkScratch) {
+        self.displacement.extend(scratch.samples);
+        self.edges.0.extend(scratch.edges);
+    }
+
     pub fn build(&mut self, chunk: IVec3) -> ChunkMeshes {
         let mut scratch = ChunkScratch::default();
         let meshes = self.build_geometry(chunk, &mut scratch);
-        self.displacement.extend(scratch.samples);
+        self.keep_samples(scratch);
         meshes
     }
 
@@ -1971,12 +2032,12 @@ impl CaveWorld {
                     scope.spawn(async move {
                         let mut scratch = ChunkScratch::default();
                         let meshes = world.build_geometry(chunk, &mut scratch);
-                        (chunk, meshes, scratch.samples)
+                        (chunk, meshes, scratch)
                     });
                 }
             });
-            for (chunk, meshes, samples) in results {
-                self.displacement.extend(samples);
+            for (chunk, meshes, scratch) in results {
+                self.keep_samples(scratch);
                 publish(chunk, meshes);
             }
         }
@@ -2398,38 +2459,30 @@ impl CaveWorld {
                 } else {
                     disp_primary
                 };
-                let amount = if interior {
-                    form_disp
-                } else {
-                    self.edge_displacement(cell, lattice, style)
-                };
                 let on_floor_plane = (lattice.y + N).rem_euclid(2 * N) == 0;
                 let pin = if on_floor_plane && scratch.blocked {
                     self.floor_pins.scale(lattice)
                 } else {
                     1.0
                 };
-                let mut pos = if amount > 0.0 {
-                    let mut organic =
-                        self.displaced(lattice, scratch) + self.organic_blend(lattice);
-                    // Smoothly pin vertical floor undulation around doors/stairs
-                    // using a lattice-only falloff so adjacent cells stay watertight.
-                    if pin < 1.0 && on_floor_plane {
+                // Face interiors touch just one boundary plane. They have
+                // no corner rounding, architectural bevel or seam wobble.
+                let mut pos = if !interior {
+                    self.edge_position(cell, lattice, style, pin, scratch)
+                } else if is_cut {
+                    flat.lerp(self.displaced(lattice, scratch), 0.2)
+                } else if form_disp > 0.0 {
+                    let mut organic = self.displaced(lattice, scratch);
+                    if pin < 1.0 {
                         organic.y = flat.y + (organic.y - flat.y) * pin;
                     }
-                    flat.lerp(organic, amount)
+                    flat.lerp(organic, form_disp)
                 } else {
-                    flat + self.architectural_bevel(lattice)
+                    flat
                 };
-                pos += self.floor_biome_wobble(lattice, pin);
-                if interior {
-                    if is_cut {
-                        let organic = self.displaced(lattice, scratch);
-                        pos = flat.lerp(organic, 0.2);
-                    } else if has_ribs {
-                        let phase = (i as f32 / N as f32) * std::f32::consts::TAU;
-                        pos += normal * (0.06 * phase.sin());
-                    }
+                if interior && !is_cut && has_ribs {
+                    let phase = (i as f32 / N as f32) * std::f32::consts::TAU;
+                    pos += normal * (0.06 * phase.sin());
                 }
                 if nave_wall > 0.0 {
                     let edge = |k, axis: IVec3| {

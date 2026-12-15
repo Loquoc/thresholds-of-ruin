@@ -13,36 +13,72 @@ fn chunks(cell: IVec3, reach: IVec3) -> impl Iterator<Item = IVec3> {
     })
 }
 
-/// Geometry reads ahead for formation clearance and across neighboring
-/// floor borders. Light and memory changes affect only immediate faces.
+/// The callback distinguishes changed values from a cell entering or
+/// leaving the map. Only the latter can change the occupied volume.
 pub(super) fn changed_cells<T: PartialEq>(
-    dirty: &mut HashSet<IVec3>,
     old: &HashMap<IVec3, T>,
     new: &HashMap<IVec3, T>,
-    geometry_reach: IVec3,
-    value_reach: IVec3,
+    mut changed: impl FnMut(IVec3, Option<(&T, &T)>),
 ) {
     for (&cell, value) in new {
-        let reach = match old.get(&cell) {
-            Some(previous) if previous == value => continue,
-            Some(_) => value_reach,
-            None => geometry_reach,
-        };
-        dirty.extend(chunks(cell, reach));
+        match old.get(&cell) {
+            Some(previous) if previous == value => {}
+            Some(previous) => changed(cell, Some((previous, value))),
+            None => changed(cell, None),
+        }
     }
     for &cell in old.keys() {
         if !new.contains_key(&cell) {
-            dirty.extend(chunks(cell, geometry_reach));
+            changed(cell, None);
         }
     }
 }
 
 pub(super) fn changed_styles<T: PartialEq>(
     dirty: &mut HashSet<IVec3>,
+    edges: &mut EdgeCache,
     old: &HashMap<IVec3, T>,
     new: &HashMap<IVec3, T>,
 ) {
-    changed_cells(dirty, old, new, FLOOR_REACH, FLOOR_REACH);
+    changed_cells(old, new, |cell, _| {
+        edges.forget(cell);
+        dirty.extend(chunks(cell, FLOOR_REACH));
+    });
+}
+
+pub(super) fn geometry_change(dirty: &mut HashSet<IVec3>, edges: &mut EdgeCache, cell: IVec3) {
+    edges.forget(cell);
+    // Tall formations test clearance two cells away.
+    dirty.extend(chunks(cell, IVec3::splat(2)));
+}
+
+/// Before face-specific relief, the shape of a shared vertex depends on
+/// the cells touching it and the incoming material's displacement limit.
+/// Floor pins have a wider reach and invalidate the whole cache separately.
+#[derive(Default)]
+pub(super) struct EdgeCache(pub(super) HashMap<IVec3, (f32, Vec3)>);
+
+impl EdgeCache {
+    fn forget(&mut self, cell: IVec3) {
+        if self.0.is_empty() {
+            return;
+        }
+        let center = cell * (2 * N);
+        for a in [-N, N] {
+            for b in [-N, N] {
+                // Include corners once, then only the interiors of the
+                // other eight edges. All coordinates are integer lattice units.
+                for i in 0..=N {
+                    let t = 2 * i - N;
+                    self.0.remove(&(center + IVec3::new(a, b, t)));
+                    if i != 0 && i != N {
+                        self.0.remove(&(center + IVec3::new(t, a, b)));
+                        self.0.remove(&(center + IVec3::new(b, t, a)));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Group blockers by horizontal chunk and exact floor level. Include a
