@@ -2242,6 +2242,21 @@ class Native3DProcesses(ProcessTestCase):
                 native("Escape", False)
 
     @model_generation.local
+    def test_low_profile_selects_intermediate_body_meshes(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
+            "--save-root", self.directory / "medium-saves", "--seed", "7", "--distance", "13", "--frame-stats", "2",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"})
+        report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(window.child.wait(timeout=40), 0)
+        detail = report["mesh_detail"]
+        self.assertGreater(detail["selected_triangles"], 0)
+        self.assertLess(detail["selected_triangles"], detail["full_triangles"])
+        self.assertGreater(detail["intermediate_parts"], 0)
+        self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)
+
+    @model_generation.local
     def test_close_crowd_skips_unreachable_far_shadows(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [

@@ -30,7 +30,7 @@ fn sheet() -> Mesh {
 #[test]
 fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
     let mut mesh = sheet();
-    let reduced = simplify(&mesh).unwrap();
+    let reduced = simplify(&mesh, CELL).unwrap();
     assert!(reduced.triangles < reduced.full_triangles / 4);
     let VertexAttributeValues::Float32x3(p) =
         reduced.mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
@@ -58,7 +58,7 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
         assert!((b - a).cross(c - a).z > 0.);
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; mesh.count_vertices()]);
-    assert!(simplify(&mesh).is_none());
+    assert!(simplify(&mesh, CELL).is_none());
     let mut translucent = sheet();
     let Some(VertexAttributeValues::Float32x4(colors)) =
         translucent.attribute_mut(Mesh::ATTRIBUTE_COLOR)
@@ -66,7 +66,7 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
         panic!("missing colors")
     };
     colors[0][3] = 0.5;
-    assert!(simplify(&translucent).is_none());
+    assert!(simplify(&translucent, CELL).is_none());
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn packing_preserves_hdr_pigments_positions_and_cpu_inputs() {
 
 #[test]
 fn reduced_mesh_keeps_full_positions_and_compact_shading() {
-    let reduced = simplify(&sheet()).unwrap();
+    let reduced = simplify(&sheet(), CELL).unwrap();
     assert_eq!(
         reduced.mesh.get_vertex_buffer_size(),
         24 * reduced.mesh.count_vertices()
@@ -129,7 +129,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     let full = world.resource_mut::<Assets<Mesh>>().add(sheet());
     let install = |world: &mut World, cost: Option<usize>| {
         let id = world.spawn(Mesh3d(full.clone())).id();
-        let mut reduced = simplify(&sheet()).unwrap();
+        let mut reduced = simplify(&sheet(), CELL).unwrap();
         if let Some(cost) = cost {
             reduced.bytes = cost;
         }
@@ -139,7 +139,10 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
             vec![Candidate {
                 source: full.id(),
                 nodes: vec![id],
-                geometry: Geometry::New(Box::new(reduced)),
+                geometry: Geometry::New(Box::new(Reductions {
+                    far: reduced,
+                    mid: None,
+                })),
             }],
             &mut Sources::default(),
             &[(id, id)].into(),
@@ -151,8 +154,8 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     assert!(rejected.parts.is_empty());
     let (a, mut first) = install(&mut world, None);
     let (b, second) = install(&mut world, None);
-    let far = first.parts[0].1.far.clone();
-    assert_eq!(far, second.parts[0].1.far);
+    let far = first.parts[0].1.far.handle.clone();
+    assert_eq!(far, second.parts[0].1.far.handle);
     let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
     for (pixels, reduced) in [
         (55., false),
@@ -173,4 +176,64 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     assert!(world.resource::<Registry>().0[&full.id()]
         .upgrade()
         .is_none());
+}
+
+#[test]
+fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
+    let mut world = World::new();
+    world.init_resource::<Assets<Mesh>>();
+    let install = |world: &mut World, bytes| {
+        let source = sheet();
+        let far = simplify(&source, CELL).unwrap();
+        let mut mid = simplify(&source, MID_CELL).unwrap();
+        assert!(mid.triangles > far.triangles && mid.triangles * 3 <= mid.full_triangles);
+        mid.bytes = bytes;
+        let full = world.resource_mut::<Assets<Mesh>>().add(source);
+        let id = world.spawn(Mesh3d(full.clone())).id();
+        let mut levels = Levels::default();
+        levels.install(
+            world,
+            vec![Candidate {
+                source: full.id(),
+                nodes: vec![id],
+                geometry: Geometry::New(Box::new(Reductions {
+                    far,
+                    mid: Some(mid),
+                })),
+            }],
+            &mut Sources::default(),
+            &[(id, id)].into(),
+            &[(full.id(), full)].into(),
+        );
+        (id, levels)
+    };
+    let (id, mut levels) = install(&mut world, MID_BUDGET);
+    let (_, fallback) = install(&mut world, 1);
+    assert!(fallback.parts[0].1.mid.is_none());
+    let variants = levels.parts[0].1.clone();
+    let full = &variants.full;
+    let far = &variants.far.handle;
+    let mid = &variants.mid.as_ref().unwrap().handle;
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    for (pixels, expected) in [
+        (130., full),
+        (90., mid),
+        (130., mid),
+        (150., full),
+        (35., far),
+        (55., far),
+        (80., mid),
+        (55., mid),
+        (35., far),
+        (f32::INFINITY, full),
+    ] {
+        levels.select(pixels, &mut state.get_mut(&mut world).unwrap());
+        assert_eq!(&world.get::<Mesh3d>(id).unwrap().0, expected);
+        assert_eq!(levels.distant(), expected != full);
+    }
+    // A replacement installed by another system is no longer ours to switch.
+    let other = fallback.parts[0].1.full.clone();
+    world.get_mut::<Mesh3d>(id).unwrap().0 = other.clone();
+    levels.select(80., &mut state.get_mut(&mut world).unwrap());
+    assert_eq!(world.get::<Mesh3d>(id).unwrap().0, other);
 }

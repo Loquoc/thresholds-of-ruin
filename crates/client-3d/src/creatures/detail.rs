@@ -14,6 +14,9 @@ use bevy::{
 use std::sync::{Arc, Weak};
 
 const BUDGET: usize = 32 * 1024 * 1024;
+// Leave at least half of the shared budget available to far meshes.
+const MID_BUDGET: usize = BUDGET / 2;
+const MID_CELL: f32 = 0.011;
 const CELL: f32 = 0.026;
 const MIN_TRIANGLES: usize = 4096;
 
@@ -56,7 +59,7 @@ pub(super) fn pack_shading(mesh: &mut Mesh) {
 
 /// Collapse coincident grid cells within a single material. Average in the
 /// source's linear color space. The original index order preserves winding.
-fn simplify(mesh: &Mesh) -> Option<Reduced> {
+fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
     let source = mesh.indices()?;
     let full_triangles = source.len() / 3;
     if full_triangles < MIN_TRIANGLES
@@ -83,21 +86,22 @@ fn simplify(mesh: &Mesh) -> Option<Reduced> {
             return None;
         }
         let p = Vec3::from_array(p);
-        let key = (p / CELL).round().as_ivec3();
+        let key = (p / cell).round().as_ivec3();
         let index = *cells.entry(key).or_insert_with(|| {
             clusters.push(Cluster::default());
             clusters.len() - 1
         });
+        // A finer grid can exceed the savings threshold early. No later
+        // vertex can reduce the number of occupied cells.
+        if clusters.len() * 3 > positions.len() {
+            return None;
+        }
         let bin = &mut clusters[index];
         bin.position += p;
         bin.normal += Vec3::from_array(n);
         bin.color += Vec4::from_array(c);
         bin.count += 1.0;
         remap.push(index as u32);
-    }
-    // Reject low-yield candidates before allocating the output buffers.
-    if clusters.len() * 3 > positions.len() {
-        return None;
     }
     let mut indices = Vec::with_capacity(clusters.len() * 6);
     let mut corners = source.iter().map(|i| remap[i]);
@@ -143,9 +147,14 @@ pub(super) struct Candidate {
     geometry: Geometry,
 }
 
+struct Reductions {
+    far: Reduced,
+    mid: Option<Reduced>,
+}
+
 enum Geometry {
-    New(Box<Reduced>),
-    Shared(Arc<Pair>),
+    New(Box<Reductions>),
+    Shared(Arc<Variants>),
 }
 
 impl Candidate {
@@ -155,17 +164,17 @@ impl Candidate {
 
     fn full_triangles(&self) -> usize {
         match &self.geometry {
-            Geometry::New(reduced) => reduced.full_triangles,
-            Geometry::Shared(pair) => pair.full_triangles,
+            Geometry::New(reduced) => reduced.far.full_triangles,
+            Geometry::Shared(variants) => variants.full_triangles,
         }
     }
 }
 
 /// Indexed by generational IDs in one worker's asset collection. The worker
-/// cannot keep a retired rig alive. Only a job actually using a pair pins
-/// its full and reduced handles through installation.
+/// cannot keep a retired rig alive. Only a job actually using the variants pins
+/// the full and reduced handles through installation.
 #[derive(Default)]
-pub(super) struct Sources(HashMap<AssetId<Mesh>, Weak<Pair>>);
+pub(super) struct Sources(HashMap<AssetId<Mesh>, Weak<Variants>>);
 
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
@@ -193,13 +202,19 @@ pub(super) fn prepare(
     }
     sources
         .0
-        .retain(|id, pair| pair.strong_count() > 0 && meshes.contains(*id));
+        .retain(|id, variants| variants.strong_count() > 0 && meshes.contains(*id));
     let mut candidates: Vec<_> = nodes
         .into_iter()
         .filter_map(|(source, nodes)| {
             let geometry = match sources.0.get(&source).and_then(Weak::upgrade) {
-                Some(pair) => Geometry::Shared(pair),
-                None => Geometry::New(Box::new(simplify(meshes.get(source)?)?)),
+                Some(variants) => Geometry::Shared(variants),
+                None => {
+                    let mesh = meshes.get(source)?;
+                    let far = simplify(mesh, CELL)?;
+                    // Both grids sample the original geometry and pigments.
+                    let mid = simplify(mesh, MID_CELL).filter(|m| m.triangles > far.triangles);
+                    Geometry::New(Box::new(Reductions { far, mid }))
+                }
             };
             Some(Candidate {
                 source,
@@ -212,23 +227,74 @@ pub(super) fn prepare(
     candidates
 }
 
-struct Pair {
-    full: Handle<Mesh>,
-    far: Handle<Mesh>,
-    full_triangles: usize,
+struct RenderMesh {
+    handle: Handle<Mesh>,
     triangles: usize,
     bytes: usize,
+}
+
+impl RenderMesh {
+    fn install(meshes: &mut Assets<Mesh>, reduced: Reduced) -> Self {
+        Self {
+            handle: meshes.add(reduced.mesh),
+            triangles: reduced.triangles,
+            bytes: reduced.bytes,
+        }
+    }
+}
+
+struct Variants {
+    full: Handle<Mesh>,
+    full_triangles: usize,
+    mid: Option<RenderMesh>,
+    far: RenderMesh,
+}
+
+impl Variants {
+    fn bytes(&self) -> usize {
+        self.far.bytes + self.mid.as_ref().map_or(0, |m| m.bytes)
+    }
+
+    fn handle(&self, level: Level) -> &Handle<Mesh> {
+        match level {
+            Level::Full => &self.full,
+            Level::Mid => self.mid.as_ref().map_or(&self.full, |m| &m.handle),
+            Level::Far => &self.far.handle,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Level {
+    #[default]
+    Full,
+    Mid,
+    Far,
+}
+
+impl Level {
+    fn select(self, pixels: f32) -> Self {
+        // Apply hysteresis to each boundary independently. A zoom or
+        // portrait change can cross both boundaries in one frame.
+        if pixels * CELL < if self == Self::Far { 1.6 } else { 1.25 } {
+            Self::Far
+        } else if pixels * MID_CELL < if self == Self::Full { 1.25 } else { 1.6 } {
+            Self::Mid
+        } else {
+            Self::Full
+        }
+    }
 }
 
 /// Only the rigs hold strong references. A retired rig cannot pin either
 /// mesh in the renderer or keep the original alive in the model cache.
 #[derive(Resource, Default)]
-struct Registry(HashMap<AssetId<Mesh>, Weak<Pair>>);
+struct Registry(HashMap<AssetId<Mesh>, Weak<Variants>>);
 
 #[derive(Default)]
 pub(crate) struct Levels {
-    parts: Vec<(Entity, Arc<Pair>)>,
-    distant: bool,
+    parts: Vec<(Entity, Arc<Variants>)>,
+    level: Level,
 }
 
 impl Levels {
@@ -246,9 +312,11 @@ impl Levels {
         world.init_resource::<Registry>();
         world.resource_scope(|world, mut registry: Mut<Registry>| {
             let mut remaining = BUDGET;
+            let mut mid_remaining = MID_BUDGET;
             registry.0.retain(|_, weak| {
-                if let Some(pair) = weak.upgrade() {
-                    remaining -= pair.bytes;
+                if let Some(variants) = weak.upgrade() {
+                    remaining -= variants.bytes();
+                    mid_remaining -= variants.mid.as_ref().map_or(0, |m| m.bytes);
                     true
                 } else {
                     false
@@ -261,64 +329,72 @@ impl Levels {
             } in candidates
             {
                 let full = &meshes[&source];
-                let pair = match geometry {
-                    Geometry::Shared(pair) => {
-                        debug_assert_eq!(pair.full.id(), full.id());
-                        pair
+                let variants = match geometry {
+                    Geometry::Shared(variants) => {
+                        debug_assert_eq!(variants.full.id(), full.id());
+                        variants
                     }
                     Geometry::New(reduced) => {
-                        if let Some(pair) = registry.0.get(&full.id()).and_then(Weak::upgrade) {
-                            pair
+                        if let Some(variants) = registry.0.get(&full.id()).and_then(Weak::upgrade) {
+                            variants
                         } else {
-                            if reduced.bytes > remaining {
+                            let Reductions { far, mid } = *reduced;
+                            if far.bytes > remaining {
                                 continue;
                             }
-                            remaining -= reduced.bytes;
-                            let pair = Arc::new(Pair {
+                            remaining -= far.bytes;
+                            let mut assets = world.resource_mut::<Assets<Mesh>>();
+                            let mid =
+                                mid.filter(|m| m.bytes <= remaining.min(mid_remaining))
+                                    .map(|m| {
+                                        remaining -= m.bytes;
+                                        mid_remaining -= m.bytes;
+                                        RenderMesh::install(&mut assets, m)
+                                    });
+                            let variants = Arc::new(Variants {
                                 full: full.clone(),
-                                far: world.resource_mut::<Assets<Mesh>>().add(reduced.mesh),
-                                full_triangles: reduced.full_triangles,
-                                triangles: reduced.triangles,
-                                bytes: reduced.bytes,
+                                full_triangles: far.full_triangles,
+                                far: RenderMesh::install(&mut assets, far),
+                                mid,
                             });
-                            registry.0.insert(full.id(), Arc::downgrade(&pair));
-                            pair
+                            registry.0.insert(full.id(), Arc::downgrade(&variants));
+                            variants
                         }
                     }
                 };
-                sources.0.insert(source, Arc::downgrade(&pair));
+                sources.0.insert(source, Arc::downgrade(&variants));
                 self.parts.extend(
                     nodes
                         .into_iter()
-                        .map(|node| (entities[&node], pair.clone())),
+                        .map(|node| (entities[&node], variants.clone())),
                 );
             }
         });
     }
 
     pub(crate) fn distant(&self) -> bool {
-        self.distant
+        self.level == Level::Far
+            || (self.level == Level::Mid && self.parts.iter().any(|(_, v)| v.mid.is_some()))
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
-        // A gap between thresholds prevents oscillation during small camera motions.
-        let far = pixels_per_unit * CELL < if self.distant { 1.6 } else { 1.25 };
-        if far == self.distant {
+        let next = self.level.select(pixels_per_unit);
+        if next == self.level {
             return;
         }
-        for (entity, pair) in &self.parts {
+        for (entity, variants) in &self.parts {
+            let expected = variants.handle(self.level);
+            let replacement = variants.handle(next);
+            if expected == replacement {
+                continue;
+            }
             if let Ok(mut mesh) = meshes.get_mut(*entity) {
-                let (expected, next) = if far {
-                    (&pair.full, &pair.far)
-                } else {
-                    (&pair.far, &pair.full)
-                };
                 if mesh.0 == *expected {
-                    mesh.0 = next.clone();
+                    mesh.0 = replacement.clone();
                 }
             }
         }
-        self.distant = far;
+        self.level = next;
     }
 }
 
@@ -361,11 +437,12 @@ pub(crate) fn report(
 ) -> serde_json::Value {
     let visible: HashSet<_> = visible.iter().copied().collect();
     let mut seen = HashSet::new();
+    let mut intermediate = 0;
     let (mut bytes, mut full, mut selected, mut reduced) = (0, 0, 0, 0);
     for rig in rigs {
-        for (entity, pair) in &rig.detail.parts {
-            if seen.insert(pair.far.id()) {
-                bytes += pair.bytes;
+        for (entity, variants) in &rig.detail.parts {
+            if seen.insert(variants.far.handle.id()) {
+                bytes += variants.bytes();
             }
             if !visible.contains(entity) {
                 continue;
@@ -373,18 +450,22 @@ pub(crate) fn report(
             let Ok(mesh) = meshes.get(*entity) else {
                 continue;
             };
-            if mesh.0 == pair.far {
+            if mesh.0 == variants.far.handle {
                 reduced += 1;
-                selected += pair.triangles;
-            } else if mesh.0 == pair.full {
-                selected += pair.full_triangles;
+                selected += variants.far.triangles;
+            } else if let Some(mid) = variants.mid.as_ref().filter(|m| m.handle == mesh.0) {
+                intermediate += 1;
+                reduced += 1;
+                selected += mid.triangles;
+            } else if mesh.0 == variants.full {
+                selected += variants.full_triangles;
             } else {
                 continue;
             }
-            full += pair.full_triangles;
+            full += variants.full_triangles;
         }
     }
-    serde_json::json!({"resident_bytes":bytes, "full_triangles":full, "selected_triangles":selected, "reduced_parts":reduced})
+    serde_json::json!({"resident_bytes":bytes, "full_triangles":full, "selected_triangles":selected, "reduced_parts":reduced, "intermediate_parts":intermediate})
 }
 
 #[cfg(test)]
