@@ -955,9 +955,8 @@ fn nearby_creatures_load_before_distant_ones_even_when_spawned_last() {
     for (root, distance) in [(far, 12.0), (near, 1.5)] {
         request_in(&mut world, root, &Look::of(CreatureModel::Emu, 17));
         world.entity_mut(root).insert(crate::ActorBody {
-            appearance_seed: None,
+            appearance: crate::creatures::BodyAppearance::new(CreatureModel::Emu, None, None),
             appearance_key: String::new(),
-            model: CreatureModel::Emu,
             wearing: default(),
             hostile: false,
             goal: Vec3::X * distance,

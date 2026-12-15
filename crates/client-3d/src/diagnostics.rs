@@ -391,18 +391,21 @@ pub(super) fn capture(
         .as_ref()
         .filter(|game| game.screen.is_some())
         .map(|game| game.typed.clone());
-    let window_size = window.single().map_or_else(|_| {
-        if diagnostics.capture_headless {
-            Vec2::new(crate::CAPTURE_WIDTH as f32, crate::CAPTURE_HEIGHT as f32)
-        } else {
-            Vec2::ONE
-        }
-    }, |window| {
-        Vec2::new(
-            window.physical_width() as f32,
-            window.physical_height() as f32,
-        )
-    });
+    let window_size = window.single().map_or_else(
+        |_| {
+            if diagnostics.capture_headless {
+                Vec2::new(crate::CAPTURE_WIDTH as f32, crate::CAPTURE_HEIGHT as f32)
+            } else {
+                Vec2::ONE
+            }
+        },
+        |window| {
+            Vec2::new(
+                window.physical_width() as f32,
+                window.physical_height() as f32,
+            )
+        },
+    );
     let bounds = |node: &ComputedNode, transform: &UiGlobalTransform| {
         let rect = ui_bounds(node, transform);
         let min = rect.min / window_size;
