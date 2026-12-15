@@ -1005,11 +1005,14 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   stand-in remains visible and selectable while preparation runs; movement,
   input and disclosed state continue updating. Completed results replace only
   the stand-in, preserving the actor's current animation and position. Obsolete
-  results are discarded after disappearance or appearance replacement. Each
-  ready figure replaces its egg on the next update, without waiting for the
-  remaining queue. One job runs at a time; the worker and render caches each
-  retain the existing idle bounds and collect dropped assets. Within those
-  bounds the worker favors recently used shared equine parts up to a quarter
+  results are discarded after disappearance or appearance replacement. The
+  player loads first, then on-screen creatures, nearest first in each group.
+  At most one completed rig is installed per update. Parallel profiles with
+  three or more asynchronous compute threads can prepare two live models at
+  once. The second worker drops its cache when the queue drains. The tablet
+  profile and smaller pools retain one worker. Each worker keeps its own
+  mesh IDs and detail cache together through installation. Within the existing
+  cache bounds each worker favors recently used shared equine parts up to a quarter
   of the idle byte and key budgets. Unique deformation meshes move directly
   to the prepared rig, while cached sources remain available for reuse. A failed job
   retains its egg and reports an error. Offline art reviews and the model
