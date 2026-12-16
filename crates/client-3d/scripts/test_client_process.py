@@ -1966,6 +1966,37 @@ class Native3DProcesses(ProcessTestCase):
         self.check_layered_collar(["plate-mail", "coarse-mantelet"])
 
     @model_generation.local
+    def test_opera_cloak_shows_a_fold_of_red_lining_from_behind(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = {
+            "version": 1, "hz": 50, "viewport": [480, 640],
+            "actors": [{"id": "wearer", "model": "Human", "seed": 18,
+                        "body": {"woman": True, "hair": 2}, "outfit": "leotard",
+                        "equipment": ["opera-cloak"], "position": [0, 0, 0], "yaw": 180}],
+            "cameras": [{"id": "rear", "position": [0, 1.1, 2.8],
+                         "target": [0, 0.81, 0], "fov_degrees": 42}],
+            "events": [], "captures": [{"tick": 0, "name": "opera", "camera": "rear"}],
+        }
+        source = self.directory / "opera.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "opera"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "opera.png").read_bytes())
+        self.assertEqual((w, h), (480, 640))
+        # A broad flash of lining on one side, clear of the neck hardware.
+        def crimson(row, x):
+            r, g, b = row[x * stride:x * stride + 3]
+            return r > 55 and r > 2 * max(g, b)
+
+        exposed = [sum(crimson(row, x) for x in range(65, 230)) for row in rows[336:530]]
+        self.assertGreater(sum(width >= 10 for width in exposed), 40)
+        self.assertLess(sum(exposed), 8000)
+
+    @model_generation.local
     def test_cope_side_embroidery_is_visible_on_the_fitted_cloth(self):
         from render_pixels import decode_png
 
