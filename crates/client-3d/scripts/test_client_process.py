@@ -2284,6 +2284,14 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(uploads["reused_index_bytes"], 0)
         self.assertLessEqual(uploads["reused_index_bytes"], uploads["index_bytes"])
         stages = report["pipeline_ms"]
+        slowest = report["slowest_render_interval_ms"]
+        self.assertGreater(slowest["interval"], 0)
+        self.assertGreaterEqual(slowest["gap"], 0)
+        self.assertLessEqual(slowest["window_prepare"], slowest["views"])
+        # Only consecutive render stages partition the interval. Main can overlap.
+        total = slowest["gap"] + sum(slowest[name] for name in (
+            "commands", "assets", "meshes", "views", "queue_sort", "prepare", "render"))
+        self.assertAlmostEqual(total, slowest["interval"], delta=0.01)
         self.assertLessEqual(stages["window_prepare"]["max_ms"], stages["views"]["max_ms"])
         self.assertEqual(set(stages), {
             "main", "handoff", "extract", "commands", "assets", "meshes", "views",

@@ -306,6 +306,14 @@ and stops it on exit. Other options:
   `window_prepare` is part of `views`. It brackets Bevy's window preparation,
   including swapchain acquisition, any reconfiguration on retry and scheduling
   delays. The probes run only for frame statistics and TOR_LINEUP_TIMING=1.
+  `slowest_render_interval_ms` keeps the longest interval between consecutive
+  render end markers and the stages that produced the later frame. Its
+  `gap` covers the time from the previous render end to the first command
+  marker. Add the render stages from `commands` through `render` to
+  `gap` to recover `interval`. The corresponding main, handoff and extract
+  times can overlap the previous render. This interval excludes compositor
+  timing and can differ from Bevy's `max_ms`. The value is null when no
+  complete pair of markers was observed.
   `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
   samples. The drapes timer includes the hip panel deformation work.
   Beyond six body heights, both profiles stagger idle NPC hip panel
