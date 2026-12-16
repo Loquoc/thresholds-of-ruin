@@ -89,11 +89,40 @@ fn android_defaults_to_the_low_profile() {
         RenderProfile::parse(false, "cloaks=0").unwrap().cloaks,
         CloakPolicy::Interval(0)
     );
-    assert_eq!(low, RenderProfile::low());
+    assert_eq!(
+        low,
+        RenderProfile {
+            parallel_models: true,
+            ..RenderProfile::low()
+        }
+    );
     assert!(low.scale < 1.0 && low.adaptive_scale);
     assert!(!low.ambient_occlusion && !low.bloom && !low.shadows);
     assert_eq!(low.cascades, 3);
     assert_eq!(low.rock_switches(), Vec2::ONE);
+}
+
+#[test]
+fn eight_core_tablet_can_generate_two_models_and_still_fit_hair() {
+    for name in ["", "low"] {
+        let profile = RenderProfile::parse(true, name).unwrap();
+        assert!(profile.parallel_models);
+        let pools = profile.task_pools(true).task_pool_options;
+        assert_eq!(pools.compute.max_threads, 1);
+        assert_eq!((8.0 * pools.async_compute.percent).round(), 3.0);
+        assert!((4.0 * pools.async_compute.percent).round() < 3.0);
+    }
+    let single = RenderProfile::parse(true, "low,parallel_models=off").unwrap();
+    assert!(!single.parallel_models);
+    for pools in [
+        single.task_pools(true),
+        RenderProfile::full().task_pools(false),
+    ] {
+        assert_eq!(
+            pools.task_pool_options.async_compute.percent,
+            bevy::app::TaskPoolOptions::default().async_compute.percent
+        );
+    }
 }
 
 #[test]
@@ -119,7 +148,10 @@ fn only_serial_android_limits_the_frame_compute_pool() {
 #[test]
 fn an_empty_choice_is_the_platform_default() {
     assert_eq!(RenderProfile::parse(false, ""), Ok(RenderProfile::full()));
-    assert_eq!(RenderProfile::parse(true, " "), Ok(RenderProfile::low()));
+    assert_eq!(
+        RenderProfile::parse(true, " "),
+        Ok(RenderProfile::for_platform(true))
+    );
 }
 
 #[test]

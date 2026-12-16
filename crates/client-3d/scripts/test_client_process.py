@@ -2444,6 +2444,30 @@ class Native3DProcesses(ProcessTestCase):
                 native("Escape", False)
 
     @model_generation.local
+    def test_low_profile_parallel_loading_finishes_the_entire_crowd(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
+            "--save-root", self.directory / "worker-saves", "--seed", "7", "--distance", "9",
+            "--frame-stats-vsync", "2",
+        ], executable=executable, extra_env={
+            "TOR_RENDER_PROFILE": "low,parallel_models=on", "TOR_3D_PROFILE_BUILD": "1",
+        })
+        report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(window.child.wait(timeout=40), 0)
+        self.assertEqual(report["creatures"], 25)
+        self.assertEqual(report["posed_rigs"], 25)
+        self.assertGreater(report["models_ready_ms"], 0)
+        dispatches = re.findall(r"3d_model_dispatch worker=(\d+) limit=(\d+)",
+                                window.stdout_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(dispatches), 25)
+        # A small async pool reserves capacity for hair and runs just one generator.
+        limit = int(dispatches[0][1])
+        self.assertIn(limit, (1, 2))
+        self.assertEqual({(int(worker), int(cap)) for worker, cap in dispatches},
+                         {(worker, limit) for worker in range(limit)})
+
+    @model_generation.local
     def test_low_profile_selects_intermediate_body_meshes(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [

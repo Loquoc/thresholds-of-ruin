@@ -451,7 +451,7 @@ An unknown name, setting or value stops the client with an error.
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |
 | `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full and 0.9 on low. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
 | `rigid_batches` | `auto`, `on`, `off` | Group small opaque NPC surfaces by material. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
-| `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
+| `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and in Android’s `low` profile. Desktop `low` defaults to one generator. |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Both profiles default to `auto`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
@@ -596,6 +596,22 @@ To compare frame scheduling with the same loading policy, compare
 `full,scheduling=parallel` and `full,scheduling=serial` on copies of the
 same save. To isolate model loading, keep scheduling fixed and change
 `parallel_models`.
+
+With serial scheduling and parallel model loading on Android, Bevy assigns
+three eighths of available cores to background computation, rounded to the
+nearest thread and capped at four. An eight-core tablet gets three threads,
+so two model generators can work while leaving capacity for hair. Pools
+with fewer than three threads use one generator. The player still gets
+priority and only one finished rig is installed per update. Set
+`low,parallel_models=off` to use the original pool allocation and one
+generator on devices with limited memory.
+
+In a Fire HD 10 debug check at distance 9, two generators reduced time from
+first view to all models ready from 13.4 to 9.9 seconds in Peaceful Menagerie
+and from 12.7–12.9 to 9.6–9.8 seconds in the crowd. Settled throughput stayed
+near 25 FPS. Peak resident memory was typically about 20 MiB higher, with
+one Menagerie run reaching 1,344 MiB against 1,190–1,193 MiB with one
+generator. These are device checks on copies of the same saves.
 
 Offline review modes and scripted captures always draw with `full` on desktop,
 so reference images do not depend on the environment.

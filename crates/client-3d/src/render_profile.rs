@@ -162,9 +162,16 @@ impl RenderProfile {
         }
     }
 
+    const fn low_for_platform(android: bool) -> Self {
+        Self {
+            parallel_models: android,
+            ..Self::low()
+        }
+    }
+
     pub(crate) const fn for_platform(android: bool) -> Self {
         if android {
-            Self::low()
+            Self::low_for_platform(android)
         } else {
             Self::full()
         }
@@ -178,7 +185,7 @@ impl RenderProfile {
             let Some((key, value)) = entry.split_once('=') else {
                 profile = match entry {
                     "full" => Self::full(),
-                    "low" => Self::low(),
+                    "low" => Self::low_for_platform(android),
                     _ => return Err(format!("Unknown render profile `{entry}`")),
                 };
                 continue;
@@ -266,11 +273,17 @@ impl RenderProfile {
 
     /// Serial schedules still dispatch parallel work inside transform and
     /// visibility systems. On the tablet those workers can starve the main
-    /// thread during propagation. Leave background loading and I/O alone.
+    /// thread during propagation. Keep I/O on its own pool.
     pub(crate) fn task_pools(&self, android: bool) -> bevy::app::TaskPoolPlugin {
         let mut pools = bevy::app::TaskPoolPlugin::default();
         if android && self.scheduling == Scheduling::Serial {
             pools.task_pool_options.compute.max_threads = 1;
+            if self.parallel_models {
+                // Eight cores normally get two async threads, which leaves
+                // only one generator after reserving a thread for hair.
+                // Scale with the device so smaller pools stay single-worker.
+                pools.task_pool_options.async_compute.percent = 3.0 / 8.0;
+            }
         }
         pools
     }
