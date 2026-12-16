@@ -13,7 +13,7 @@ fn collapsed_faces_keep_first_winding_and_drop_unused_cells() {
             .chain([10, 11, 10].repeat(4096))
             .collect(),
     ));
-    let reduced = simplify(&mesh, CELL).unwrap();
+    let reduced = simplify(&mesh, FAR_GRID).unwrap();
     assert_eq!(reduced.triangles, 2);
     assert_eq!(reduced.mesh.count_vertices(), 3);
     let indices: Vec<_> = reduced.mesh.indices().unwrap().iter().collect();
@@ -62,11 +62,12 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         }
         (count, unique)
     };
-    for cell in [CELL, MID_CELL] {
+    for grid in [FAR_GRID, MID_GRID] {
+        let cell = grid.cell;
         let mut before = 0;
         let mut after = 0;
         for (_, mesh) in meshes.iter() {
-            let Some(reduced) = simplify(mesh, cell) else {
+            let Some(reduced) = simplify(mesh, grid) else {
                 continue;
             };
             let (count, expected) = faces(mesh, cell);
@@ -98,7 +99,7 @@ fn soft_grid_tracks_the_average_posed_surface_and_rejects_other_palettes() {
         VertexAttributeValues::Uint16x4(joints.clone()),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights.clone());
-    let reduced = simplify(&mesh, CELL).expect("soft body grid").mesh;
+    let reduced = simplify(&mesh, FAR_GRID).expect("soft body grid").mesh;
     let Some(VertexAttributeValues::Uint16x4(ids)) = reduced.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
     else {
         panic!()
@@ -120,14 +121,14 @@ fn soft_grid_tracks_the_average_posed_surface_and_rejects_other_palettes() {
     let mut expected = HashMap::new();
     for (p, w) in points(&mesh).into_iter().zip(&weights) {
         let bin = expected
-            .entry((p / CELL).round().as_ivec3())
+            .entry((p / FAR_GRID.cell).round().as_ivec3())
             .or_insert((Vec3::ZERO, 0.));
         bin.0 += pose(p, w);
         bin.1 += 1.;
     }
     assert_eq!(blends.len(), reduced.count_vertices());
     for (p, w) in points(&reduced).into_iter().zip(blends) {
-        let (sum, count) = expected[&(p / CELL).round().as_ivec3()];
+        let (sum, count) = expected[&(p / FAR_GRID.cell).round().as_ivec3()];
         assert!((w.iter().sum::<f32>() - 1.).abs() < 1e-6);
         assert!(pose(p, w).distance(sum / count) < 1e-6);
     }
@@ -137,15 +138,29 @@ fn soft_grid_tracks_the_average_posed_surface_and_rejects_other_palettes() {
         Mesh::ATTRIBUTE_JOINT_INDEX,
         VertexAttributeValues::Uint16x4(other),
     );
-    assert!(simplify(&mesh, CELL).is_none());
+    assert!(simplify(&mesh, FAR_GRID).is_none());
+}
+
+#[test]
+fn intermediate_grid_accepts_half_size_meshes_without_relaxing_far_limits() {
+    let source = sheet_with_spacing(0.007);
+    let mid = simplify(&source, MID_GRID).expect("more than half the geometry is removed");
+    assert_eq!(mid.triangles, 2 * 41 * 41);
+    assert!(mid.triangles * 3 > mid.full_triangles && mid.triangles * 2 <= mid.full_triangles);
+    assert!(simplify(&sheet_with_spacing(0.0085), MID_GRID).is_none());
+    assert!(simplify(&sheet_with_spacing(0.0165), FAR_GRID).is_none());
 }
 
 fn sheet() -> Mesh {
+    sheet_with_spacing(0.006)
+}
+
+fn sheet_with_spacing(spacing: f32) -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     for i in 0..65u32 {
         for j in 0..65u32 {
-            positions.push([i as f32 * 0.006, j as f32 * 0.006, 0.0]);
+            positions.push([i as f32 * spacing, j as f32 * spacing, 0.0]);
             if i > 0 && j > 0 {
                 let k = i * 65 + j;
                 indices.extend([k - 66, k - 1, k, k - 66, k, k - 65]);
@@ -168,7 +183,7 @@ fn sheet() -> Mesh {
 #[test]
 fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
     let mut mesh = sheet();
-    let reduced = simplify(&mesh, CELL).unwrap();
+    let reduced = simplify(&mesh, FAR_GRID).unwrap();
     assert!(reduced.triangles < reduced.full_triangles / 4);
     let VertexAttributeValues::Float32x3(p) =
         reduced.mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
@@ -189,14 +204,14 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
         assert!(v.is_finite() && v.min_element() >= 0.0);
         high = high.max(v);
     }
-    assert!(high.distance(Vec3::new(0.384, 0.384, 0.0)) < CELL);
+    assert!(high.distance(Vec3::new(0.384, 0.384, 0.0)) < FAR_GRID.cell);
     let indices: Vec<_> = reduced.mesh.indices().unwrap().iter().collect();
     for t in indices.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| Vec3::from_array(p[i]));
         assert!((b - a).cross(c - a).z > 0.);
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; mesh.count_vertices()]);
-    assert!(simplify(&mesh, CELL).is_none());
+    assert!(simplify(&mesh, FAR_GRID).is_none());
     let mut translucent = sheet();
     let Some(VertexAttributeValues::Float32x4(colors)) =
         translucent.attribute_mut(Mesh::ATTRIBUTE_COLOR)
@@ -204,7 +219,7 @@ fn grid_keeps_extent_winding_and_linear_color_and_skips_nonrigid_formats() {
         panic!("missing colors")
     };
     colors[0][3] = 0.5;
-    assert!(simplify(&translucent, CELL).is_none());
+    assert!(simplify(&translucent, FAR_GRID).is_none());
 }
 
 #[test]
@@ -248,7 +263,7 @@ fn packing_preserves_hdr_pigments_positions_and_cpu_inputs() {
 
 #[test]
 fn reduced_mesh_keeps_full_positions_and_compact_shading() {
-    let reduced = simplify(&sheet(), CELL).unwrap();
+    let reduced = simplify(&sheet(), FAR_GRID).unwrap();
     assert_eq!(
         reduced.mesh.get_vertex_buffer_size(),
         24 * reduced.mesh.count_vertices()
@@ -267,7 +282,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
     let full = world.resource_mut::<Assets<Mesh>>().add(sheet());
     let install = |world: &mut World, cost: Option<usize>| {
         let id = world.spawn(Mesh3d(full.clone())).id();
-        let mut reduced = simplify(&sheet(), CELL).unwrap();
+        let mut reduced = simplify(&sheet(), FAR_GRID).unwrap();
         if let Some(cost) = cost {
             reduced.bytes = cost;
         }
@@ -322,8 +337,8 @@ fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
     world.init_resource::<Assets<Mesh>>();
     let install = |world: &mut World, bytes| {
         let source = sheet();
-        let far = simplify(&source, CELL).unwrap();
-        let mut mid = simplify(&source, MID_CELL).unwrap();
+        let far = simplify(&source, FAR_GRID).unwrap();
+        let mut mid = simplify(&source, MID_GRID).unwrap();
         assert!(mid.triangles > far.triangles && mid.triangles * 3 <= mid.full_triangles);
         mid.bytes = bytes;
         let full = world.resource_mut::<Assets<Mesh>>().add(source);

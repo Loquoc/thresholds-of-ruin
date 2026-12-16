@@ -135,7 +135,7 @@ impl RenderProfile {
     pub(crate) const fn low() -> Self {
         Self {
             lod: true,
-            lod_scale: 1.0,
+            lod_scale: 0.9,
             rigid_batches: None,
             pace_hips: true,
             scale: 0.5,

@@ -55,6 +55,13 @@ fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
     assert!(low.pace_hips);
+    assert_eq!(low.lod_scale, 0.9);
+    assert_eq!(
+        RenderProfile::parse(true, "low,lod_scale=1")
+            .unwrap()
+            .lod_scale,
+        1.0
+    );
     assert_eq!(low.cloaks, CloakPolicy::Interval(2));
     assert_eq!(
         RenderProfile::parse(true, "low,cloaks=priority")
@@ -103,7 +110,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
         ),
         Ok(RenderProfile {
             lod: false,
-            lod_scale: 1.0,
+            lod_scale: 0.9,
             rigid_batches: None,
             pace_hips: false,
             scale: 0.67,

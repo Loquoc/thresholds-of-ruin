@@ -16,8 +16,22 @@ use std::sync::{Arc, Weak};
 const BUDGET: usize = 32 * 1024 * 1024;
 // Leave at least half of the shared budget available to far meshes.
 const MID_BUDGET: usize = BUDGET / 2;
-const MID_CELL: f32 = 0.011;
-const CELL: f32 = 0.026;
+#[derive(Clone, Copy)]
+struct Grid {
+    cell: f32,
+    min_reduction: usize,
+}
+
+// At intermediate distances, halving the geometry is preferable to
+// falling back to the full model. Keep the stricter far-grid budget.
+const MID_GRID: Grid = Grid {
+    cell: 0.011,
+    min_reduction: 2,
+};
+const FAR_GRID: Grid = Grid {
+    cell: 0.026,
+    min_reduction: 3,
+};
 const MIN_TRIANGLES: usize = 4096;
 
 #[derive(Default)]
@@ -75,7 +89,7 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
 
 /// Collapse coincident grid cells within a single material. Average in the
 /// source's linear color space. The original index order preserves winding.
-fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
+fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
     let source = mesh.indices()?;
     let full_triangles = source.len() / 3;
     if full_triangles < MIN_TRIANGLES
@@ -106,14 +120,14 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
             return None;
         }
         let p = Vec3::from_array(p);
-        let key = (p / cell).round().as_ivec3();
+        let key = (p / grid.cell).round().as_ivec3();
         let index = *cells.entry(key).or_insert_with(|| {
             clusters.push(Cluster::default());
             clusters.len() - 1
         });
         // A finer grid can exceed the savings threshold early. No later
         // vertex can reduce the number of occupied cells.
-        if clusters.len() * 3 > positions.len() {
+        if clusters.len() * grid.min_reduction > positions.len() {
             return None;
         }
         let bin = &mut clusters[index];
@@ -147,7 +161,7 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
             continue;
         }
         surviving += 1;
-        if surviving * 3 > full_triangles {
+        if surviving * grid.min_reduction > full_triangles {
             return None;
         }
         let key = if b < a && b < c {
@@ -289,9 +303,9 @@ pub(super) fn prepare(
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
-                    let far = simplify(mesh, CELL)?;
+                    let far = simplify(mesh, FAR_GRID)?;
                     // Both grids sample the original geometry and pigments.
-                    let mid = simplify(mesh, MID_CELL).filter(|m| m.triangles > far.triangles);
+                    let mid = simplify(mesh, MID_GRID).filter(|m| m.triangles > far.triangles);
                     Geometry::New(Box::new(Reductions { far, mid }))
                 }
             };
@@ -355,9 +369,9 @@ impl Level {
     fn select(self, pixels: f32) -> Self {
         // Apply hysteresis to each boundary independently. A zoom or
         // portrait change can cross both boundaries in one frame.
-        if pixels * CELL < if self == Self::Far { 1.6 } else { 1.25 } {
+        if pixels * FAR_GRID.cell < if self == Self::Far { 1.6 } else { 1.25 } {
             Self::Far
-        } else if pixels * MID_CELL < if self == Self::Full { 1.25 } else { 1.6 } {
+        } else if pixels * MID_GRID.cell < if self == Self::Full { 1.25 } else { 1.6 } {
             Self::Mid
         } else {
             Self::Full
