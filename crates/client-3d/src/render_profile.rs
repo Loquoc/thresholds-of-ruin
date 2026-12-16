@@ -149,7 +149,7 @@ impl RenderProfile {
             cascades: 3,
             scheduling: Scheduling::Serial,
             parallel_models: false,
-            cloaks: CloakPolicy::Interval(2),
+            cloaks: CloakPolicy::Auto,
             pin_threads: true,
         }
     }

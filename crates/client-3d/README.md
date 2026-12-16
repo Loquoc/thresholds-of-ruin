@@ -436,7 +436,7 @@ An unknown name, setting or value stops the client with an error.
 | `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full and 0.9 on low. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
 | `rigid_batches` | `auto`, `on`, `off` | Group small opaque NPC surfaces by material. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
-| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
+| `cloaks` | `auto`, `priority` or a nonnegative integer | Both profiles default to `auto`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
 With `lighting=diffuse`, shadows off and ambient occlusion off, the model
@@ -548,7 +548,7 @@ Wraps, layered mantles, portraits and active poses bypass this check.
 two NPC wearers. One slot favors nearby actors, movement and reactions,
 weighted by frames since the last scheduled fit. The other goes to the
 remaining wearer who waited longest. Hidden rigs consume no slots.
-Use `low,cloaks=priority` to compare smoother motion against the low default.
+Use `low,cloaks=2` to reproduce the previous tablet schedule.
 
 The frame report totals all cloak wearer-frames in `cloak_wearer_frames`.
 It counts those animated by joints in `skinned_cloak_frames` and those

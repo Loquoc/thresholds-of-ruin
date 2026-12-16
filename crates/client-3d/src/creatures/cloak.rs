@@ -1497,9 +1497,10 @@ fn place_base(cloak: &mut CloakRig, rotation: Quat, meshes: &mut Assets<Mesh>, f
             }
         }
     };
-    // Back tracing benefits from parallel rows. A free sheet only needs
-    // one rotation per row and is cheaper to place without dispatching tasks.
-    if support.is_some() || scene.is_some() {
+    // Keep the short upper-back traces on the fast main core on Android.
+    // Wrapped layers and desktop back sheets still spread work across rows.
+    let parallel_back = support.is_some() && (*wrapped || !cfg!(target_os = "android"));
+    if parallel_back || scene.is_some() {
         let pool = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         points.par_chunk_map_mut(pool, COLUMNS + 1, place_row);
     } else {

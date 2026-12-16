@@ -51,9 +51,10 @@ per game with a `launch.json` naming its scenario and seed.
 ## Measured
 
 These historical Fire HD 10 measurements used the `low` profile and a
-server on another machine. The default still fits one wearer every two
-frames. The optional `low,cloaks=priority` mode spends more CPU time on
-the player and nearby movement. Its tablet frame cost remains unmeasured.
+server on another machine. The current default checks the player's cloak
+every frame and staggers distant idle NPCs. Small idle swings can reuse
+the previous fit within a quarter render pixel. Use `low,cloaks=2` to
+schedule one wearer every two frames as in the earlier build.
 
 | Scene | Frame rate |
 | --- | --- |

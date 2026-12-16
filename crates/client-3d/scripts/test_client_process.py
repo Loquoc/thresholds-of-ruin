@@ -2448,6 +2448,9 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(detail["selected_triangles"], 0)
         self.assertLess(detail["selected_triangles"], detail["full_triangles"])
         self.assertGreater(detail["intermediate_parts"], 0)
+        # The player's fitted cloak gets a decision every frame, including
+        # frames where the last fit still meets the idle error bound.
+        self.assertEqual(report["cloak_fit_frames"], report["frames"])
         self.assertGreater(report["cloak_reuse_frames"], 0)
         self.assertLessEqual(report["cloak_reuse_frames"], report["cloak_fit_frames"])
         self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)

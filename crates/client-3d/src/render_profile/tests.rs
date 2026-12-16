@@ -62,7 +62,7 @@ fn android_defaults_to_the_low_profile() {
             .lod_scale,
         1.0
     );
-    assert_eq!(low.cloaks, CloakPolicy::Interval(2));
+    assert_eq!(low.cloaks, CloakPolicy::Auto);
     assert_eq!(
         RenderProfile::parse(true, "low,cloaks=priority")
             .unwrap()
