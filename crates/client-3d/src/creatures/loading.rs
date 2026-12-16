@@ -414,6 +414,7 @@ pub(crate) fn request_with_generics(
 enum Detail {
     Full,
     Reduced,
+    Compact,
     Batched,
 }
 
@@ -428,6 +429,10 @@ impl Detail {
             cfg!(target_os = "windows") || (profile.shadows && profile.ambient_occlusion);
         if profile.rigid_batches.unwrap_or(automatic) {
             Self::Batched
+        } else if profile.lod_scale < 1.0 {
+            // Splitting rigid batches to reduce small parts costs more draws.
+            // Use the finer far grid only on unbatched, reduced-scale views.
+            Self::Compact
         } else {
             Self::Reduced
         }
@@ -525,6 +530,7 @@ impl Generator {
                 &self.meshes,
                 &mut self.sources,
                 &models,
+                mode == Detail::Compact,
             ));
         }
         let meshes = self.export_meshes(used, &models, &detail);

@@ -518,8 +518,11 @@ units and the intermediate grid uses 0.011. Both start from the original
 mesh and preserve its bounds and material. The far grid must remove at
 least two thirds of the vertices and triangles. The intermediate grid must
 remove at least half of each and retain more triangles than the far mesh.
-When multiple triangles collapse to the same three cells, the worker keeps
-one face per winding and drops unused vertices. This preserves thin surfaces seen from either
+When batching is off and `lod_scale` is below 1 (the Android defaults),
+rigid parts with 1,536 to 4,095 triangles can also switch at the far level.
+They use a finer 0.020 grid and must save at least half the vertices and
+triangles. The worker counts triangles after keeping one face per winding
+for each set of three cells. This preserves thin surfaces seen from either
 side without drawing identical faces again in the shadow and depth passes.
 
 With rigid batching enabled, the worker simplifies each limb in its own
@@ -548,6 +551,8 @@ The last sampled exploration view reports `mesh_detail` in frame stats.
 `full_triangles` and `selected_triangles` count the original and active meshes
 for eligible visible parts, once per instance. `reduced_parts` counts active
 replacements, including the subset reported by `intermediate_parts`.
+`small_mesh_triangles_saved` reports savings for visible meshes originally
+below 4,096 triangles. A combined draw counts as one mesh at its total size.
 `resident_bytes` counts each live reduced asset once across rigs, including
 offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.

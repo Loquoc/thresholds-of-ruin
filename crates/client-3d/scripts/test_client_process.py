@@ -2547,6 +2547,7 @@ class Native3DProcesses(ProcessTestCase):
     def test_rigid_batch_override_reduces_meshes_with_the_same_lighting(self):
         separate = self.hundred_crowd_stats(profile="low,rigid_batches=off")
         combined = self.hundred_crowd_stats(profile="low,rigid_batches=on")
+        self.assertGreater(separate["mesh_detail"]["small_mesh_triangles_saved"], 0)
         self.assertEqual(separate["shadowed_lights"], 0)
         self.assertEqual(combined["shadowed_lights"], 0)
         self.assertGreater(combined["skinned_meshes"], separate["skinned_meshes"])

@@ -118,7 +118,7 @@ fn unbatched_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     let mut generator = generator(&world());
     let look = Look::of(CreatureModel::Hobgoblin, 22);
     let mode = Detail::for_npc(&RenderProfile::parse(true, "low,rigid_batches=off").unwrap());
-    assert_eq!(mode, Detail::Reduced);
+    assert_eq!(mode, Detail::Compact);
     let mut prepared = generator.prepare_with_detail(&look, mode);
     assert!(!prepared.detail.is_empty());
     assert_eq!(
@@ -132,6 +132,7 @@ fn unbatched_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     let mut profile = RenderProfile::full();
     assert_eq!(Detail::for_npc(&profile), Detail::Batched);
     profile.shadows = false;
+    profile.lod_scale = RenderProfile::low().lod_scale;
     assert_eq!(
         Detail::for_npc(&profile),
         Detail::for_npc(&RenderProfile::low())
@@ -149,10 +150,15 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
+    assert_eq!(mode("low,rigid_batches=off,lod_scale=1"), Detail::Reduced);
+    assert_eq!(
+        mode("full,rigid_batches=off,lod_scale=0.9"),
+        Detail::Compact
+    );
     let automatic = if cfg!(target_os = "windows") {
         Detail::Batched
     } else {
-        Detail::Reduced
+        Detail::Compact
     };
     assert_eq!(mode("low"), automatic);
     assert_eq!(mode("low,rigid_batches=on,rigid_batches=auto"), automatic);
@@ -222,6 +228,49 @@ fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
         })
     };
     assert_eq!(counts(Detail::Batched), counts(Detail::Reduced));
+}
+
+#[test]
+fn distant_small_body_parts_reduce_only_at_far_zoom() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let prepared =
+        generator.prepare_with_detail(&Look::of(CreatureModel::Hobgoblin, 22), Detail::Compact);
+    let root = world.spawn_empty().id();
+    let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+    let mut surfaces = world
+        .query_filtered::<(Entity, &Mesh3d, &Aabb), (With<BodySurface>, Without<SkinnedMesh>)>();
+    let original: Vec<_> = surfaces
+        .iter(&world)
+        .filter_map(|(e, h, bounds)| {
+            let count = world.resource::<Assets<Mesh>>().get(h)?.indices()?.len() / 3;
+            (count < 4096).then_some((e, h.0.clone(), count, *bounds))
+        })
+        .collect();
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    for pixels in [90., 25., 90., 160.] {
+        rig.detail
+            .select(pixels, &mut state.get_mut(&mut world).unwrap());
+        let mut saved = 0;
+        for (e, full, count, bounds) in &original {
+            let node = world.entity(*e);
+            let current = &node.get::<Mesh3d>().unwrap().0;
+            let pick = node.get::<Aabb>().unwrap();
+            assert_eq!(pick.center, bounds.center);
+            assert_eq!(pick.half_extents, bounds.half_extents);
+            if pixels != 25. {
+                assert_eq!(current, full);
+            } else if current != full {
+                let mesh = world.resource::<Assets<Mesh>>().get(current).unwrap();
+                let reduced = mesh.indices().unwrap().len() / 3;
+                assert!(reduced > 0 && reduced * 2 <= *count);
+                saved += *count - reduced;
+            }
+        }
+        if pixels == 25. {
+            assert!(saved > 5000, "saved {saved} triangles on smaller limbs");
+        }
+    }
 }
 
 #[test]

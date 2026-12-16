@@ -25,6 +25,7 @@ const MID_BUDGET: usize = if cfg!(windows) {
 struct Grid {
     cell: f32,
     min_reduction: usize,
+    min_triangles: usize,
 }
 
 // At intermediate distances, halving the geometry is preferable to
@@ -32,12 +33,33 @@ struct Grid {
 const MID_GRID: Grid = Grid {
     cell: 0.011,
     min_reduction: 2,
+    min_triangles: MIN_TRIANGLES,
 };
 const FAR_GRID: Grid = Grid {
     cell: 0.026,
     min_reduction: 3,
+    min_triangles: MIN_TRIANGLES,
 };
 const MIN_TRIANGLES: usize = 4096;
+
+// Smaller rigid parts need finer cells to retain their silhouettes. At
+// the far transition each cell spans less than one projected pixel.
+const SMALL_FAR_GRID: Grid = Grid {
+    cell: 0.020,
+    min_triangles: 1536,
+    min_reduction: 2,
+};
+
+fn far_grid(mesh: &Mesh, compact: bool) -> Grid {
+    if compact
+        && mesh.attributes().count() == 3
+        && mesh.indices().is_some_and(|i| i.len() < MIN_TRIANGLES * 3)
+    {
+        SMALL_FAR_GRID
+    } else {
+        FAR_GRID
+    }
+}
 
 #[derive(Default)]
 struct Cluster {
@@ -102,7 +124,7 @@ fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
 fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
     let source = mesh.indices()?;
     let full_triangles = source.len() / 3;
-    if full_triangles < MIN_TRIANGLES
+    if full_triangles < grid.min_triangles
         || mesh.primitive_topology() != PrimitiveTopology::TriangleList
     {
         return None;
@@ -155,7 +177,7 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
         sums
     });
     let mut reduced_weights = Vec::new();
-    // Keep eligibility independent of compaction. Clustered layers can
+    // Count only faces that reach the renderer. Clustered layers can
     // land on the same three cells. Rotate only the lookup key, so we
     // preserve the first face verbatim and keep reversed faces distinct.
     let mut seen = HashSet::with_capacity(clusters.len() * 2);
@@ -164,15 +186,10 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
     let mut positions = Vec::with_capacity(clusters.len());
     let mut normals = Vec::with_capacity(clusters.len());
     let mut colors = Vec::with_capacity(clusters.len());
-    let mut surviving = 0;
     let mut corners = source.iter().map(|i| remap[i]);
     while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
         if a == b || b == c || c == a {
             continue;
-        }
-        surviving += 1;
-        if surviving * grid.min_reduction > full_triangles {
-            return None;
         }
         let key = if b < a && b < c {
             [b, c, a]
@@ -183,6 +200,9 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
         };
         if !seen.insert(key) {
             continue;
+        }
+        if seen.len() * grid.min_reduction > full_triangles {
+            return None;
         }
         // Emit vertices in draw order, skipping cells used only by
         // degenerate triangles. All attributes share the same remap.
@@ -284,6 +304,7 @@ pub(super) fn prepare(
     meshes: &Assets<Mesh>,
     sources: &mut Sources,
     models: &[(String, crate::props::Model)],
+    compact: bool,
 ) -> Vec<Candidate> {
     let cached: HashMap<_, _> = models
         .iter()
@@ -320,7 +341,7 @@ pub(super) fn prepare(
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
-                    let far = simplify(mesh, FAR_GRID)?;
+                    let far = simplify(mesh, far_grid(mesh, compact))?;
                     // Both grids sample the original geometry and pigments.
                     let mid = simplify(mesh, MID_GRID).filter(|m| m.triangles > far.triangles);
                     Geometry::New(Box::new(Reductions { far, mid }))
@@ -572,6 +593,7 @@ pub(crate) fn report(
     let visible: HashSet<_> = visible.iter().copied().collect();
     let mut seen = HashSet::new();
     let mut intermediate = 0;
+    let mut small_saved = 0;
     let (mut bytes, mut full, mut selected, mut reduced) = (0, 0, 0, 0);
     for rig in rigs {
         for (entity, variants) in &rig.detail.parts {
@@ -587,6 +609,9 @@ pub(crate) fn report(
             if mesh.0 == variants.far.handle {
                 reduced += 1;
                 selected += variants.far.triangles;
+                if variants.full_triangles < MIN_TRIANGLES {
+                    small_saved += variants.full_triangles - variants.far.triangles;
+                }
             } else if let Some(mid) = variants.mid.as_ref().filter(|m| m.handle == mesh.0) {
                 intermediate += 1;
                 reduced += 1;
@@ -599,7 +624,7 @@ pub(crate) fn report(
             full += variants.full_triangles;
         }
     }
-    serde_json::json!({"resident_bytes":bytes, "full_triangles":full, "selected_triangles":selected, "reduced_parts":reduced, "intermediate_parts":intermediate})
+    serde_json::json!({"resident_bytes":bytes, "full_triangles":full, "selected_triangles":selected, "reduced_parts":reduced, "intermediate_parts":intermediate, "small_mesh_triangles_saved":small_saved})
 }
 
 #[cfg(test)]

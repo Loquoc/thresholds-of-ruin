@@ -3,6 +3,15 @@ use bevy::ecs::system::SystemState;
 use bevy::mesh::Indices;
 
 #[test]
+fn reduction_budget_counts_only_distinct_surviving_faces() {
+    let mut mesh = sheet();
+    mesh.insert_indices(Indices::U32([0, 325, 330, 325, 330, 0].repeat(2048)));
+    let reduced = simplify(&mesh, FAR_GRID).expect("one surviving face fits the budget");
+    assert_eq!(reduced.triangles, 1);
+    assert_eq!(reduced.mesh.count_vertices(), 3);
+}
+
+#[test]
 fn collapsed_faces_keep_first_winding_and_drop_unused_cells() {
     let mut mesh = sheet();
     // Different source vertices occupy the same three cells. The second
@@ -62,7 +71,7 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         }
         (count, unique)
     };
-    for grid in [FAR_GRID, MID_GRID] {
+    for grid in [FAR_GRID, MID_GRID, SMALL_FAR_GRID] {
         let cell = grid.cell;
         let mut before = 0;
         let mut after = 0;
