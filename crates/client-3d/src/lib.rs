@@ -667,6 +667,9 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
+    if !render_profile.shadows && render_profile.grounding {
+        creatures::grounding::install(&mut app);
+    }
     app.add_plugins(render_profile::plugin(render_profile));
     // Both decide which HUD buttons exist, so they precede its setup.
     if touch_controls {
@@ -1192,7 +1195,7 @@ struct ActorBody {
 }
 
 #[derive(Component)]
-struct HostileRing;
+struct GroundDecoration;
 
 /// A found corpse retains its rig only while its disclosed source is unchanged.
 struct CachedCorpse {

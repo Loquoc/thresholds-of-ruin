@@ -130,6 +130,7 @@ pub(crate) struct Drawn<'w, 's> {
     meshes: Query<'w, 's, &'static Mesh3d>,
     rigs: Query<'w, 's, &'static creatures::Rig>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
+    contacts: Query<'w, 's, &'static ViewVisibility, With<creatures::grounding::Contact>>,
     lamps: Query<'w, 's, &'static PointLight>,
     glows: Query<'w, 's, &'static PointLight, With<crate::render_profile::Glow>>,
     keys: Query<
@@ -376,6 +377,7 @@ pub(crate) fn frame_stats(
             "directional_casters_rejected": timings.rejected.as_deref().map(|count| count.0),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
+            "ground_contacts": drawn.contacts.iter().filter(|v| v.get()).count(),
             "max_glow_range": drawn.glows.iter().map(|light| light.range).reduce(f32::max),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
             "posed_rigs": stats.rigs,
@@ -549,7 +551,7 @@ mod tests {
             ))
             .id();
         let ring = world
-            .spawn((Mesh3d::default(), ChildOf(loose_only), HostileRing))
+            .spawn((Mesh3d::default(), ChildOf(loose_only), GroundDecoration))
             .id();
         let prop = world
             .spawn((Mesh3d::default(), creatures::BodySurface))

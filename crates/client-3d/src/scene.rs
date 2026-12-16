@@ -1343,7 +1343,7 @@ fn build_actors(
         game.labels.insert(label);
         let ring = commands
             .spawn((
-                HostileRing,
+                GroundDecoration,
                 Mesh3d(palette.ring.clone()),
                 MeshMaterial3d(palette.hostile_ring.clone()),
                 Transform::from_xyz(0.0, 0.03, 0.0)

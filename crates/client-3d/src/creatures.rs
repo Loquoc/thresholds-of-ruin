@@ -1961,6 +1961,7 @@ mod deformation;
 mod effects;
 mod geometry;
 mod ghost_motion;
+pub(crate) mod grounding;
 mod hair_budget;
 mod hair_contact;
 mod outfit;

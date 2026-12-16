@@ -92,6 +92,8 @@ pub(crate) struct RenderProfile {
     pub shadows: bool,
     /// Restrict the influence of decorative crystal and creature lights.
     pub local_glows: bool,
+    /// Soft contact under grounded actors when real shadows are disabled.
+    pub grounding: bool,
     /// Live key light cascades. Both counts cover the same near and far limits.
     pub cascades: usize,
     pub scheduling: Scheduling,
@@ -120,6 +122,7 @@ impl RenderProfile {
             antialiasing: true,
             shadows: true,
             local_glows: false,
+            grounding: false,
             cascades: 3,
             // On Windows the cost of scheduling many short systems exceeds
             // their overlap. The pipelined renderer still runs alongside play.
@@ -150,6 +153,7 @@ impl RenderProfile {
             antialiasing: true,
             shadows: false,
             local_glows: true,
+            grounding: true,
             cascades: 3,
             scheduling: Scheduling::Serial,
             parallel_models: false,
@@ -230,6 +234,7 @@ impl RenderProfile {
                 "antialiasing" => profile.antialiasing = switch()?,
                 "shadows" => profile.shadows = switch()?,
                 "local_glows" => profile.local_glows = switch()?,
+                "grounding" => profile.grounding = switch()?,
                 "cascades" => {
                     profile.cascades = match value {
                         "2" => 2,

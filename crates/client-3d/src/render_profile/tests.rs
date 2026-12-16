@@ -33,6 +33,7 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
             antialiasing: true,
             shadows: true,
             local_glows: false,
+            grounding: false,
             cascades: 3,
             scheduling: if cfg!(target_os = "windows") {
                 Scheduling::Serial
@@ -56,7 +57,12 @@ fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
     assert!(low.pace_hips);
-    assert!(low.local_glows);
+    assert!(low.local_glows && low.grounding);
+    assert!(
+        !RenderProfile::parse(true, "low,grounding=off")
+            .unwrap()
+            .grounding
+    );
     assert_eq!(low.lod_scale, 0.9);
     assert_eq!(
         RenderProfile::parse(true, "low,lod_scale=1")
@@ -144,6 +150,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             antialiasing: false,
             shadows: true,
             local_glows: true,
+            grounding: true,
             cascades: 2,
             scheduling: Scheduling::Parallel,
             parallel_models: true,

@@ -2507,6 +2507,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(len(shadows), 2)
         self.assertGreater(sum(shadows), 0, "the crowd must still cast shadows")
         self.assertGreater(report["shadowed_lights"], 0, "preserve point-light shadows")
+        self.assertEqual(report["ground_contacts"], 0, "avoid doubling real shadows")
 
     @model_generation.local
     def test_frame_stats_measure_one_hundred_visible_creatures(self):
@@ -2544,6 +2545,8 @@ class Native3DProcesses(ProcessTestCase):
         # fitted ring mail needs a CPU solve, including under priority pacing.
         self.assertGreaterEqual(frames, 9)
         self.assertEqual(report["max_glow_range"], 2.5)
+        self.assertGreater(report["ground_contacts"], 0)
+        self.assertLessEqual(report["ground_contacts"], report["posed_rigs"])
         self.assertEqual(wearers, 18 * frames)
         self.assertEqual(report["skinned_cloak_frames"], 17 * frames)
         self.assertEqual(fits, frames)

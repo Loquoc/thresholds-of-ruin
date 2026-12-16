@@ -293,7 +293,8 @@ and stops it on exit. Other options:
   The report gives the mean, nearest-rank
   p50/p95/p99 and maximum frame times; instantiated creatures, mesh entities,
   skinned meshes, point and shadowed lights, the longest creature or crystal
-  light range (`max_glow_range`, null if absent), posed rigs; per-frame animation work
+  light range (`max_glow_range`, null if absent), visible soft contact shadows
+  (`ground_contacts`), posed rigs; per-frame animation work
   on the main thread (pose, robes, drapes, hair) and hair's own stages; and each
   render pass's recent GPU and CPU time where the device can time passes.
   `pipeline_ms` reports wall-clock samples per stage (frames, mean, p50, p95
@@ -443,6 +444,7 @@ An unknown name, setting or value stops the client with an error.
 | `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
+| `grounding` | `on`, `off` | Add soft contact shadows to lit, grounded actors in live play without shadow maps. Enabled on low. The full profile keeps its mapped shadows. |
 | `local_glows` | `on`, `off` | Limit crystal and creature lights to 2.5 world units on low. Full keeps their original ranges. The player torch, doors, stairs and action effects keep their reach on both profiles. |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
@@ -466,6 +468,12 @@ shadow change compare `full,cascades=2` with `full` at the same camera distance.
 Desktop bestiary and lineup runs honor `TOR_RENDER_PROFILE` for lighting,
 shadows, material detail and scheduling. The desktop window stays at native
 resolution even under `low`. Use the same profile when comparing captures.
+In live play, low uses a shared feathered mesh under each grounded figure.
+It follows the body's facing and shrinks as the figure jumps. The raised
+outer edge accommodates shallow rock slopes. It approximates floor contact
+and can intersect steep relief. Ghosts, fliers and unlit actors leave no
+mark. The mesh never participates in picking or portrait framing.
+
 The lineup uses the directional key for shadows and retains the warm point
 lights as fill. When shadows are off, the renderer binds 4×4 placeholder
 maps for the unused cube faces and directional layer. With shadows enabled
