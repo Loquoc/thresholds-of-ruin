@@ -628,7 +628,7 @@ class ProjectileProcesses(ProcessTestCase):
         aiming = press("fire")
         if not aiming["projectile_prompt"]:
             aiming = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
-        self.assertEqual(aiming["quiver_notice"], "You quiver the arrow.")
+        self.assertEqual(aiming["quiver_notice"], "You quiver the uncursed +0 arrow.")
         cursor(press("tab"), 0, 0, "origin")
         cursor(press("north_east"), 1, -1, "short")
         cursor(press("right"), 2, -1, "short")   # Last short-range square.
@@ -1038,7 +1038,7 @@ class ProjectileProcesses(ProcessTestCase):
         aim = self.key(window, "fire")
         if not aim["projectile_prompt"]:
             aim = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
-        self.assertEqual(aim["quiver_notice"], "You quiver the arrow.")
+        self.assertEqual(aim["quiver_notice"], "You quiver the uncursed +0 arrow.")
         self.key(window, "escape")
         pickup = self.key(window, "pickup", wait_for_simulation=False)
         done = self.settle()
@@ -1357,10 +1357,10 @@ class ProjectileProcesses(ProcessTestCase):
             sources = press("Return", "enter")
             self.assertIn("dagger", "\n".join(sources["projectile_rows"]))
             aiming = press("Return", "enter")
-            self.assertEqual(aiming.get("projectile_prompt"), "Throw the dagger. Choose a direction; Tab aims at a square.")
+            self.assertEqual(aiming.get("projectile_prompt"), "Throw the uncursed +0 dagger. Choose a direction; Tab aims at a square.")
             start = len(self.replies)
             preview = press("Right", "right")
-            self.assertEqual(preview.get("projectile_prompt"), "Throw the dagger east? Enter confirms. Esc cancels.")
+            self.assertEqual(preview.get("projectile_prompt"), "Throw the uncursed +0 dagger east? Enter confirms. Esc cancels.")
             server = self.reply("ability_weapon_preview", start)
             self.assertEqual(preview["weapon_preview"]["preview"], server["preview"])
             for line in preview_lines(server["preview"]):
@@ -1407,11 +1407,11 @@ class ProjectileProcesses(ProcessTestCase):
         self.assertEqual(page["query"]["phase"]["kind"], "ammunition")
         self.assertEqual(page["choices"], [{"kind": "ammunition", "item": item(initial, "arrow")["id"]}])
         self.assertEqual(aiming["projectile_selection"]["delivery"]["ammunition"], page["choices"][0]["item"])
-        self.assertEqual(aiming["quiver_notice"], "You quiver the arrow.")
-        self.assertEqual(aiming.get("projectile_prompt"), "Fire an arrow with the shortbow. Choose a direction; Tab aims at a square.")
+        self.assertEqual(aiming["quiver_notice"], "You quiver the uncursed +0 arrow.")
+        self.assertEqual(aiming.get("projectile_prompt"), "Fire an uncursed +0 arrow with the uncursed +0 shortbow. Choose a direction; Tab aims at a square.")
         start = len(self.replies)
         preview = press("Right", "right")
-        self.assertEqual(preview.get("projectile_prompt"), "Fire an arrow with the shortbow east? Enter confirms. Esc cancels.")
+        self.assertEqual(preview.get("projectile_prompt"), "Fire an uncursed +0 arrow with the uncursed +0 shortbow east? Enter confirms. Esc cancels.")
         server = self.reply("ability_weapon_preview", start)
         self.assertEqual(preview["weapon_preview"]["preview"], server["preview"])
         for line in preview_lines(server["preview"]):
