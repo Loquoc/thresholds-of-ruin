@@ -310,8 +310,11 @@ and stops it on exit. Other options:
   samples. The drapes timer includes the hip panel deformation work.
   Beyond six body heights, both profiles stagger idle NPC hip panel
   fits across three frames with a 100 ms refresh deadline. Joints still
-  move every frame. The player, nearby figures, portraits, moving actors
-  and dependent robe or apron layers keep full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
+  move every frame. With `lod=on`, idle NPCs beyond three body heights
+  also qualify when their projected height is below 144 physical pixels.
+  Both thresholds use a minimum body height of one world unit. The player,
+  close-ups, portraits, moving actors and dependent robe or apron layers
+  keep full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.
@@ -342,6 +345,8 @@ and stops it on exit. Other options:
   go to the wearers that have waited longest, sooner the nearer they are to the
   camera. Beyond six body heights (minimum six world units), other characters
   keep scalp pins and body-aware lock motion but skip per-face correction.
+  The same simplification applies to small idle NPCs under the 144-pixel
+  rule above. Moving actors immediately return to distance-based scheduling.
   Between solves at the same reduced detail level, locks reuse their
   last uploaded mesh until any vertex moves more than 0.003 world units.
   Initial fitting allows up to 48 relaxation passes per lock. Animated hair
@@ -512,9 +517,10 @@ Cloaks that need torso contact or inter-layer correction retain CPU fitting.
 The scheduling options below apply only to these CPU fits.
 
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
-than six body heights from the camera (at least six world units). It skips
+than six body heights from the camera (at least six world units) and for
+smaller idle figures that meet the 144-pixel rule above. It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
-The player's cloak, nearby actors, movement, actions and reactions keep
+The player's cloak, close-ups, movement, actions and reactions keep
 full-rate fitting. All poses and drape joints still advance every frame.
 
 `cloaks=priority` schedules the player's cloak every frame and at most

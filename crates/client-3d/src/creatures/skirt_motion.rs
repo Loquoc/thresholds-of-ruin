@@ -834,7 +834,17 @@ mod tests {
         check_idle_panels(8.5);
     }
 
+    #[test]
+    fn small_idle_panels_follow_the_rendered_viewport() {
+        check_panels(8.5, Some(540), true);
+        check_panels(8.5, Some(900), false);
+    }
+
     fn check_idle_panels(distance: f32) {
+        check_panels(distance, None, distance > 10.);
+    }
+
+    fn check_panels(distance: f32, viewport_height: Option<u32>, stagger: bool) {
         use crate::render_profile::RenderProfile;
         let setup = |pace| {
             let (mut app, root) = rogue_tests::animate_look(look(), 2, |_| Vec3::ZERO);
@@ -844,9 +854,18 @@ mod tests {
                 ..RenderProfile::full()
             });
             let world = app.world_mut();
+            let mut view = Camera::default();
+            if let Some(height) = viewport_height {
+                view.viewport = Some(bevy::camera::Viewport {
+                    physical_size: UVec2::new(16 * height / 9, height),
+                    ..default()
+                });
+                view.computed.clip_from_view = Projection::default().get_clip_from_view();
+            }
             let camera = world
                 .spawn((
                     Camera3d::default(),
+                    view,
                     GlobalTransform::from_xyz(0., 0., distance),
                 ))
                 .id();
@@ -881,6 +900,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let mut skipped = 0;
+        let mut deferred = 0;
         let mut bounded = 0;
         let mut peak = 0.0_f32;
         for step in 0..96 {
@@ -906,7 +926,8 @@ mod tests {
             let full = points(&reference, other);
             assert!(!shown.is_empty());
             assert_eq!(shown.len(), full.len());
-            let nearby = distance == 8.5;
+            deferred += usize::from(profile.hip_fits == 0);
+            let nearby = !stagger;
             if nearby {
                 assert_eq!(profile.hip_fits, 1, "nearby poses must never be skipped");
             }
@@ -963,7 +984,8 @@ mod tests {
         // The three-frame cadence alone skips at most 40 frames here.
         // Subpixel changes on a scheduled fit should also reuse the mesh.
         assert!(bounded > 0, "idle fits still evaluate every vertex");
-        if distance == 8.5 {
+        assert_eq!(deferred > 0, stagger, "{deferred} deferred fits");
+        if !stagger {
             assert!(skipped > 0, "no nearby reuse");
         } else {
             assert!(skipped > 40, "only skipped {skipped} idle frames");

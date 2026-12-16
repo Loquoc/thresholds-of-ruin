@@ -128,7 +128,12 @@ fn record_phase(
 /// Where hair solves run, and the camera that orders them.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct HairScheduling<'w, 's> {
-    camera: Query<'w, 's, &'static GlobalTransform, crate::portrait::ExplorationCamera>,
+    camera: Query<
+        'w,
+        's,
+        (&'static Camera, &'static GlobalTransform),
+        crate::portrait::ExplorationCamera,
+    >,
     solving: Option<Res<'w, super::hair_budget::HairSolving>>,
     cloaks: Option<ResMut<'w, CloakPacing>>,
     render: Option<Res<'w, crate::render_profile::RenderProfile>>,
@@ -248,11 +253,11 @@ pub fn animate(
 
     // Left alone for a minute, everyone starts to amuse themselves.
     let fun = clock.bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
-    let eye = scheduling
-        .camera
-        .iter()
-        .next()
-        .map(GlobalTransform::translation);
+    let view = scheduling.camera.iter().next();
+    let eye = view.map(|(_, transform)| transform.translation());
+    let projection = view
+        .filter(|_| scheduling.render.as_deref().is_some_and(|p| p.lod))
+        .and_then(detail::ScreenScale::new);
     // Wearers whose hair awaits a contact solve, with their head frames and
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
@@ -428,11 +433,6 @@ pub fn animate(
         } else {
             eye.map_or(0.0, |eye| eye.distance(at))
         };
-        let detail = match body {
-            Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
-            Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
-            _ => ContactDetail::Surface,
-        };
         let idle = !placed
             && !moving
             && delta.y.abs() <= 0.001
@@ -448,14 +448,27 @@ pub fn animate(
             && anim.trick.is_none()
             && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
+        // At 144 pixels per body height even a 3 mm correction is under
+        // half a pixel. Keep close-ups and active cues on the distance rules.
+        let beyond_close = body.filter(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+        let detail = match beyond_close {
+            Some(b) if distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
+            Some(b) if distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
+            Some(b)
+                if idle
+                    && projection.is_some_and(|view| {
+                        let center = at + Vec3::Y * (b.height * 0.5);
+                        view.pixels(center, b.height.max(1.0)) < 144.0
+                    }) =>
+            {
+                ContactDetail::Chains
+            }
+            _ => ContactDetail::Surface,
+        };
         let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
         let eligible = idle_outfit && detail != ContactDetail::Surface;
-        // Check every pose between three and six body heights. Limit
-        // corrections to half the distant error and never pace the player,
-        // portrait, active movements or outfits with dependent layers.
-        let nearby = idle_outfit
-            && !eligible
-            && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+        // Larger nearby figures check every pose at half the distant tolerance.
+        let nearby = idle_outfit && !eligible && beyond_close.is_some();
 
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.

@@ -477,17 +477,42 @@ impl Levels {
     }
 }
 
+/// Project world lengths at an actor's center using the rendered viewport.
+#[derive(Clone, Copy)]
+pub(super) struct ScreenScale {
+    eye: Vec3,
+    forward: Vec3,
+    focal: f32,
+}
+
+impl ScreenScale {
+    pub(super) fn new((camera, eye): (&Camera, &GlobalTransform)) -> Option<Self> {
+        let height = camera.physical_viewport_size()?.y as f32;
+        let focal = height * camera.clip_from_view().y_axis.y.abs() * 0.5;
+        (camera.is_active && focal > 0.0).then(|| Self {
+            eye: eye.translation(),
+            forward: *eye.forward(),
+            focal,
+        })
+    }
+
+    pub(super) fn pixels(self, center: Vec3, length: f32) -> f32 {
+        let depth = (center - self.eye).dot(self.forward);
+        if depth > 0.0 {
+            self.focal * length / depth
+        } else {
+            f32::INFINITY
+        }
+    }
+}
+
 pub(crate) fn update(
     view: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
     portrait: Option<Res<crate::portrait::Portrait>>,
     mut actors: Query<(Entity, &mut Rig, &Transform, &crate::ActorBody), Without<super::Parked>>,
     mut meshes: Query<&mut Mesh3d>,
 ) {
-    let projection = view.single().ok().and_then(|(camera, eye)| {
-        let height = camera.physical_viewport_size()?.y as f32;
-        let focal = height * camera.clip_from_view().y_axis.y.abs() * 0.5;
-        (camera.is_active && focal > 0.0).then_some((eye, focal))
-    });
+    let projection = view.single().ok().and_then(ScreenScale::new);
     let owner = portrait.and_then(|p| p.owner);
     for (id, mut rig, transform, body) in &mut actors {
         if rig.detail.parts.is_empty() {
@@ -495,12 +520,9 @@ pub(crate) fn update(
         }
         let mut pixels = f32::INFINITY;
         if !body.own && Some(id) != owner {
-            if let Some((eye, focal)) = projection {
+            if let Some(view) = projection {
                 let center = transform.translation + Vec3::Y * (body.height * 0.5);
-                let depth = (center - eye.translation()).dot(*eye.forward());
-                if depth > 0.0 {
-                    pixels = focal * rig.scale / depth;
-                }
+                pixels = view.pixels(center, rig.scale);
             }
         }
         rig.detail.select(pixels, &mut meshes);
