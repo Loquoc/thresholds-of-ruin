@@ -1251,31 +1251,38 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         let NeckDrape { color, tail, .. } = drape;
         let half_width = neck_drape_half_width(drape, neckline, b);
         p.set_transform(Affine3A::from_translation(Vec3::new(0.0, 0.515, -0.012)));
-        draped_cloth(
-            &mut p.matte,
-            ClothSurface::new(
-                SkirtCut::straight(
-                    Vec2::new(0.087, 0.078) * b,
-                    Vec2::new(half_width, 0.118) * b,
-                ),
-                0.045,
-                8,
-                -0.025,
-                u64::from(l.v.pattern),
+        let collar = ClothSurface::new(
+            SkirtCut::straight(
+                Vec2::new(0.087, 0.078) * b,
+                Vec2::new(half_width, 0.118) * b,
             ),
-            color,
-            None,
+            0.045,
+            8,
+            -0.025,
+            u64::from(l.v.pattern),
         );
+        if body.woman
+            && (neckline.is_some()
+                || l.equipment.outerwear() == Some(outfit::outerwear::OuterwearAppearance::Robe))
+        {
+            open_cowl(&mut p.matte, collar, color);
+        } else {
+            draped_cloth(&mut p.matte, collar, color, None);
+        }
         p.set_transform(Affine3A::IDENTITY);
         if tail {
             fitted_ribbon(
                 &mut p.matte,
                 garment,
-                &[
-                    (Vec2::new(0.07 * b, 0.455), 0.027 * b),
-                    (Vec2::new(0.075 * b, 0.36), 0.028 * b),
-                    (Vec2::new(0.09 * b, 0.26), 0.022 * b),
-                ],
+                &NecklineCut::scarf_path(
+                    body,
+                    neckline,
+                    [
+                        (Vec2::new(0.07 * b, 0.455), 0.027 * b),
+                        (Vec2::new(0.075 * b, 0.36), 0.028 * b),
+                        (Vec2::new(0.09 * b, 0.26), 0.022 * b),
+                    ],
+                ),
                 true,
                 0.014,
                 color,
@@ -3125,6 +3132,43 @@ fn apron_hides_the_bib_covered_baldric_buckle_but_preserves_the_ribbon() {
             apron_without_buckle.len(),
             "isolated buckle shows through the apron bib"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn neck_drapes_frame_the_open_throat_across_builds() {
+    for model in [
+        CreatureModel::Scout,
+        CreatureModel::Mage,
+        CreatureModel::Human,
+    ] {
+        for build in 0..3 {
+            let look = Look::with_choice(
+                model,
+                18,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    hair: 2,
+                    ..default()
+                }),
+            );
+            let mut figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            let mut dressed = Parts::default();
+            torso_parts(&mut dressed, &figure);
+            figure.outfit.neck_drape.take().unwrap();
+            let mut bare = Parts::default();
+            torso_parts(&mut bare, &figure);
+            for x in [-0.025, 0.0, 0.025] {
+                let from = Vec3::new(x, 0.49, 0.3);
+                assert_eq!(
+                    dressed.matte.inner_surface(from, -Vec3::Z),
+                    bare.matte.inner_surface(from, -Vec3::Z),
+                    "{model:?} build {build} x {x}"
+                );
+            }
+        }
     }
 }
 

@@ -289,11 +289,15 @@ pub(super) fn emit(
                 fitted_ribbon(
                     &mut p.matte,
                     garment,
-                    &[
-                        (Vec2::new(-0.07 * b, 0.47), 0.04 * b),
-                        (Vec2::new(-0.06 * b, 0.32), 0.042 * b),
-                        (Vec2::new(-0.05 * b, 0.16), 0.036 * b),
-                    ],
+                    &NecklineCut::scarf_path(
+                        body,
+                        neckline,
+                        [
+                            (Vec2::new(-0.07 * b, 0.47), 0.04 * b),
+                            (Vec2::new(-0.06 * b, 0.32), 0.042 * b),
+                            (Vec2::new(-0.05 * b, 0.16), 0.036 * b),
+                        ],
+                    ),
                     true,
                     0.016,
                     color,

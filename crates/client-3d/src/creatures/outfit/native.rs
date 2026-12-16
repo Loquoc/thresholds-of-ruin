@@ -222,7 +222,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         },
         _ => Headwear::Bare,
     };
-    let neckline_edge = if style == Style::Medusa {
+    let neckline_edge = if style == Style::Medusa || (fem && style == Style::Caster) {
         l.trim
     } else {
         tunic * 0.72

@@ -1966,6 +1966,45 @@ class Native3DProcesses(ProcessTestCase):
         self.check_layered_collar(["plate-mail", "coarse-mantelet"])
 
     @model_generation.local
+    def test_scarf_cowl_and_robe_keep_the_front_cut_visible(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        actors = [
+            {"id": model, "model": model, "seed": 18, "body": {"woman": True, "hair": 2},
+             "outfit": "adventurer" if model == "Human" else "native",
+             "equipment": ["robe"] if model == "Human" else [],
+             "position": [(i - 1) * 0.96, 0, 0], "yaw": 0}
+            for i, model in enumerate(("Scout", "Mage", "Human"))
+        ]
+        script = {
+            "version": 1, "hz": 50, "viewport": [1200, 800], "actors": actors,
+            "cameras": [{"id": "front", "position": [0, 1.1, 2.8],
+                         "target": [0, 0.81, 0], "fov_degrees": 42}],
+            "events": [], "captures": [{"tick": 0, "name": "cuts", "camera": "front"}],
+        }
+        source = self.directory / "cuts.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "cuts"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "cuts.png").read_bytes())
+        self.assertEqual((w, h), (1200, 800))
+
+        # Fixed wearer and light. Sample below the chin, above the lacing.
+        # Require a continuous patch of warm skin rather than a single glint.
+        def skin(row, x):
+            r, g, b = row[x * stride:x * stride + 3]
+            return r > 120 and r > g + 16 and g > b + 10 and g > 85
+
+        for actor, center in zip(actors, (230, 600, 970)):
+            with self.subTest(model=actor["model"]):
+                widths = [sum(skin(row, x) for x in range(center - 15, center + 15))
+                          for row in rows[294:313]]
+                self.assertGreaterEqual(sum(width >= 12 for width in widths), 9)
+
+    @model_generation.local
     def test_opera_cloak_shows_a_fold_of_red_lining_from_behind(self):
         from render_pixels import decode_png
 

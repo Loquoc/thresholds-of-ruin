@@ -931,6 +931,21 @@ impl NecklineCut {
         self.point + (self.wide - self.point) * if self.rounded { t.max(0.0).sqrt() } else { t }
     }
 
+    /// Keep the inner edge of a scarf outside the shaped opening.
+    pub(super) fn scarf_path(
+        body: HumanoidBody,
+        cut: Option<Self>,
+        mut path: [(Vec2, f32); 3],
+    ) -> [(Vec2, f32); 3] {
+        if let Some(cut) = cut.filter(|_| body.woman) {
+            for (point, width) in &mut path {
+                let clearance = cut.edge(point.y.max(cut.bottom)) + *width + 0.009;
+                point.x = point.x.signum() * point.x.abs().max(clearance);
+            }
+        }
+        path
+    }
+
     /// Whether a point on the front of the torso lies in the opening.
     pub fn open(&self, at: Vec3) -> bool {
         if self.keyhole {
@@ -1179,6 +1194,22 @@ pub(super) fn draped_cloth_painted(
     paint: &dyn Fn(Vec3, f32) -> Vec3,
     hem_color: Option<Vec3>,
 ) {
+    draped_panel(b, surface, paint, hem_color, 0);
+}
+
+/// Stop either side of the sternum, retaining the shoulder folds and back
+/// seam at the same angles as a closed collar.
+pub(super) fn open_cowl(b: &mut Builder, surface: ClothSurface, color: Vec3) {
+    draped_panel(b, surface, &|_, _| color, None, 6);
+}
+
+fn draped_panel(
+    b: &mut Builder,
+    surface: ClothSurface,
+    paint: &dyn Fn(Vec3, f32) -> Vec3,
+    hem_color: Option<Vec3>,
+    front_inset: usize,
+) {
     let ClothSurface {
         length,
         folds,
@@ -1187,6 +1218,7 @@ pub(super) fn draped_cloth_painted(
         ..
     } = surface;
     let sides = 64;
+    let columns = front_inset..sides - front_inset;
     // Rows no more than a couple of centimetres apart, so a long skirt
     // still follows the round of the hip instead of cutting across it.
     let rows = surface.rows();
@@ -1194,7 +1226,7 @@ pub(super) fn draped_cloth_painted(
     for row in 0..rows {
         let t0 = row as f32 / rows as f32;
         let t1 = (row + 1) as f32 / rows as f32;
-        for side in 0..sides {
+        for side in columns.clone() {
             let a0 = side as f32 / sides as f32 * TAU;
             let a1 = (side + 1) as f32 / sides as f32 * TAU;
             let mid = (a0 + a1) * 0.5;
@@ -1221,7 +1253,7 @@ pub(super) fn draped_cloth_painted(
         }
     }
     for t in [0.0, 1.0] {
-        for side in 0..sides {
+        for side in columns.clone() {
             let a0 = side as f32 / sides as f32 * TAU;
             let a1 = (side + 1) as f32 / sides as f32 * TAU;
             b.quad_out(
@@ -1236,14 +1268,19 @@ pub(super) fn draped_cloth_painted(
             );
         }
     }
-    if split > 0.0 {
+    if split > 0.0 || front_inset > 0 {
         // Close the turned front edges of the two panels, leaving an actual
         // opening rather than lifting a continuous bell-shaped hem.
-        for a in [0.0f32, TAU] {
+        for edge in [columns.start, columns.end] {
+            let a = edge as f32 / sides as f32 * TAU;
             for row in 0..rows {
                 let t0 = row as f32 / rows as f32;
                 let t1 = (row + 1) as f32 / rows as f32;
-                let inside = Vec3::new(if a == 0.0 { 2.0 } else { -2.0 }, -length * 0.5, 0.0);
+                let inside = Vec3::new(
+                    if edge == columns.start { 2.0 } else { -2.0 },
+                    -length * 0.5,
+                    0.0,
+                );
                 b.quad_out(
                     [
                         point(t0, a, false),
@@ -1261,7 +1298,7 @@ pub(super) fn draped_cloth_painted(
         // The edging shares the actual elliptical hem and its folds; a
         // circular torus floats away from the front of a fitted long robe.
         let top_t = (1.0 - 0.018 / (length + 0.04)).max(0.0);
-        for column in 0..sides {
+        for column in columns {
             let a0 = column as f32 * TAU / sides as f32;
             let a1 = (column + 1) as f32 * TAU / sides as f32;
             let raised = |t, angle: f32| {
