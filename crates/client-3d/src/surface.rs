@@ -385,11 +385,22 @@ pub struct ModelExtension {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ModelDetailKey(bool);
+pub enum ModelDetailKey {
+    Detailed,
+    Standard,
+    Compact,
+}
 
 impl From<&ModelExtension> for ModelDetailKey {
     fn from(extension: &ModelExtension) -> Self {
-        Self(extension.params.kind_and_flags.y != 0)
+        let flags = extension.params.kind_and_flags;
+        if flags.y != 0 {
+            Self::Detailed
+        } else if flags.w != 0 {
+            Self::Compact
+        } else {
+            Self::Standard
+        }
     }
 }
 
@@ -402,9 +413,17 @@ impl ModelDetailKey {
     ) -> Result<(), SpecializedMeshPipelineError> {
         // Bevy also calls material specialization for prepasses and shadow maps.
         // Only the detailed forward fragment consumes the extra varying.
-        let Some(fragment) = fragment.filter(|f| self.0 && f.shader == SHADER) else {
+        let Some(fragment) = fragment.filter(|f| f.shader == SHADER) else {
             return Ok(());
         };
+        match self {
+            Self::Standard => return Ok(()),
+            Self::Compact => {
+                fragment.shader_defs.push("MODEL_COMPACT_LIGHTING".into());
+                return Ok(());
+            }
+            Self::Detailed => {}
+        }
         vertex.shader = MODEL_VERTEX;
         fragment.shader_defs.push("MODEL_REST_POSITION".into());
         if layout.0.contains(REST_POSITION) {
@@ -602,9 +621,10 @@ impl ModelSurfaceTable {
         recipe: &SurfaceRecipe,
         model_materials: &mut Assets<ModelMaterial>,
         noise: Option<Handle<Image>>,
-        detail_enabled: bool,
+        mode: ModelDetailKey,
     ) -> Handle<ModelMaterial> {
-        let material = recipe.to_model_material(noise, detail_enabled);
+        let mut material = recipe.to_model_material(noise, mode == ModelDetailKey::Detailed);
+        material.extension.params.kind_and_flags.w = u32::from(mode == ModelDetailKey::Compact);
         if let Some(handle) = self.by_standard.get(&standard.id()) {
             model_materials
                 .insert(handle.id(), material)
@@ -626,7 +646,7 @@ struct ModelSurfaceInputs {
     standard: [AssetId<StandardMaterial>; 12],
     embroidery: Option<AssetId<Image>>,
     noise: Option<AssetId<Image>>,
-    detail_enabled: bool,
+    mode: ModelDetailKey,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -643,9 +663,18 @@ fn sync_model_surface_table(
     let Some(library) = library else {
         return;
     };
-    let detail_enabled = profile
-        .as_ref()
-        .is_none_or(|p| p.rock_lighting == crate::render_profile::RockLighting::Full);
+    // The compact shader handles the game's unshadowed point and directional
+    // lights. Keep Bevy's full lighting whenever a screen or shadow pass is needed.
+    let mode = match profile.as_deref() {
+        Some(p) if p.rock_lighting == crate::render_profile::RockLighting::Diffuse => {
+            if p.shadows || p.ambient_occlusion {
+                ModelDetailKey::Standard
+            } else {
+                ModelDetailKey::Compact
+            }
+        }
+        _ => ModelDetailKey::Detailed,
+    };
     let use_baked = profile
         .as_ref()
         .is_some_and(|p| p.rock_noise == crate::render_profile::RockNoise::Baked);
@@ -665,7 +694,7 @@ fn sync_model_surface_table(
         standard: surfaces.map(|(standard, _)| standard.id()),
         embroidery: embroidery.map(Handle::id),
         noise: noise.as_ref().map(Handle::id),
-        detail_enabled,
+        mode,
     };
     if last_state.as_ref() == Some(&inputs) {
         return;
@@ -674,13 +703,7 @@ fn sync_model_surface_table(
         inputs.standard.contains(id) || (embroidery.is_some() && *id == brocade::MATERIAL.id())
     });
     for (handle, recipe) in surfaces {
-        table.register(
-            handle,
-            &recipe,
-            &mut model_materials,
-            noise.clone(),
-            detail_enabled,
-        );
+        table.register(handle, &recipe, &mut model_materials, noise.clone(), mode);
     }
     if let Some(texture) = embroidery {
         let handle = table.register(
@@ -688,7 +711,7 @@ fn sync_model_surface_table(
             &SurfaceRecipe::WOOL,
             &mut model_materials,
             noise,
-            detail_enabled,
+            mode,
         );
         model_materials
             .get_mut(&handle)
@@ -989,6 +1012,42 @@ mod tests {
             0
         );
         assert_eq!(materials.len(), count);
+
+        // The same live handle should select the compact forward shader
+        // only when it can account for every enabled lighting effect.
+        for (settings, compact) in [
+            ("low", true),
+            ("low,shadows=on", false),
+            ("low,occlusion=on", false),
+            ("low,lighting=full", false),
+            ("low", true),
+            ("full", false),
+        ] {
+            app.insert_resource(RenderProfile::parse(false, settings).unwrap());
+            app.update();
+            let materials = app.world().resource::<Assets<ModelMaterial>>();
+            let key = ModelDetailKey::from(&materials.get(&live).unwrap().extension);
+            let (layout, mut vertex, mut fragment) = detail_pipeline(true, false);
+            let original = vertex.clone();
+            key.specialize_forward(&mut vertex, Some(&mut fragment), &layout)
+                .unwrap();
+            assert_eq!(
+                fragment
+                    .shader_defs
+                    .contains(&"MODEL_COMPACT_LIGHTING".into()),
+                compact,
+                "{settings}"
+            );
+            if compact {
+                assert_eq!(vertex, original);
+                let mut prepass = FragmentState::default();
+                let before = prepass.clone();
+                key.specialize_forward(&mut vertex, Some(&mut prepass), &layout)
+                    .unwrap();
+                assert_eq!(prepass, before);
+            }
+            assert_eq!(materials.len(), count);
+        }
     }
 
     #[test]
@@ -998,7 +1057,7 @@ mod tests {
         let props = crate::props::PropMaterials::new(&mut standard);
         let mut table = ModelSurfaceTable::default();
         for (handle, recipe) in props.model_surfaces() {
-            table.register(handle, &recipe, &mut model, None, true);
+            table.register(handle, &recipe, &mut model, None, ModelDetailKey::Detailed);
         }
         let metal = table
             .get(props.metal().id())

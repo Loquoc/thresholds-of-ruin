@@ -429,7 +429,7 @@ An unknown name, setting or value stops the client with an error.
 | `scale` | 0.25 to 1 | Fraction of the screen's width and height that is drawn. Applied on Android only so far |
 | `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
-| `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and base model materials |
+| `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
@@ -438,6 +438,14 @@ An unknown name, setting or value stops the client with an error.
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
+
+With `lighting=diffuse`, shadows off and ambient occlusion off, the model
+shader evaluates one GGX specular lobe for the game's point and directional
+lights. It retains emissive surfaces, alpha, fog and cavern reflections.
+A roughness floor of 0.28 softens the sharpest highlights at tablet resolution.
+Use Bevy's standard lighting for scenes that need spotlights or additional
+material layers. Enabling shadows or ambient occlusion selects standard
+lighting, while `lighting=full` also enables procedural surface detail.
 
 Live play and the bestiary use three cascades by default. To isolate the
 shadow change compare `full,cascades=2` with `full` at the same camera distance.
