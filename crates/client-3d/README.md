@@ -46,6 +46,8 @@ selects FXC even when the pair is present. Startup logs report the requested
 compiler and selected paths. `RUST_LOG=info,wgpu_hal::dx12::instance=debug`
 also reports which compiler the native renderer loaded.
 
+See the [adult wardrobe audit](wardrobe-audit.md) for gameplay-distance comparisons of fitted clothing, native costumes and equipped layers.
+
 ## Run
 
 Build the release server once from the repository root, then run the client:
