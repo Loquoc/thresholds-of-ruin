@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use tor_client_common::annotations::{play_test_report, MAX_PLAY_TEST_REPORT_BYTES};
 use tor_client_common::holds::{hold_choices, render_holds, HoldChoice};
 use tor_client_common::items::{
-    identification_action, item_action, item_choices, wield_socket, zap_action, ItemOperation,
+    carried_item_label, carried_item_label_for, display_item_name, identification_action,
+    item_action, item_choices, wield_socket, zap_action, ItemOperation,
 };
 use tor_client_common::ClientState;
 use tor_protocol::*;
@@ -1468,10 +1469,7 @@ impl App {
 
     /// Item picker rows use only this exact instance's disclosed charge count.
     pub fn item_rows(&self) -> Vec<String> {
-        use tor_client_common::items::{
-            carried_charge_label, display_ground_name, display_item_name, ground_charges,
-            label_with_charges, with_last_known_charges,
-        };
+        use tor_client_common::items::ground_item_label;
 
         let observation = self.state.as_ref().map(|state| &state.state().observation);
         let picking_up = !self.dropping && self.item_operation.is_none() && !self.applying;
@@ -1486,18 +1484,13 @@ impl App {
                                 .ground_items
                                 .iter()
                                 .find(|g| g.reachable && g.item.id == item.id)?;
-                            Some(with_last_known_charges(
-                                item_phrase(&display_ground_name(ground), item.quantity),
-                                ground_charges(view, ground),
-                            ))
+                            Some(ground_item_label(view, ground, |name| {
+                                item_phrase(name, item.quantity)
+                            }))
                         })
                         .unwrap_or_else(|| item_phrase(&item.name, item.quantity))
                 } else {
-                    let name = display_item_name(item, None);
-                    label_with_charges(
-                        item_phrase(&name, item.quantity),
-                        observation.and_then(|view| carried_charge_label(view, item.id)),
-                    )
+                    carried_item_label(observation, item, |name| item_phrase(name, item.quantity))
                 };
                 let mark = self
                     .transfer_marks
@@ -2096,19 +2089,19 @@ impl App {
     }
 
     fn selected_weapon_label(&self) -> String {
-        let WeaponSelection::Equipped { item, socket } = self.selected_weapon else {
+        let WeaponSelection::Equipped { item, .. } = self.selected_weapon else {
             return String::new();
         };
         self.state
             .as_ref()
             .and_then(|state| {
-                tor_client_common::weapons::choices(&state.state().observation)
-                    .into_iter()
-                    .find(|row| row.item == item && row.socket == socket)
+                let view = &state.state().observation;
+                tor_client_common::weapons::validate(view, self.selected_weapon).ok()?;
+                carried_item_label_for(view, item, str::to_owned)
             })
             .map_or_else(
                 || " with a stale weapon selection".into(),
-                |row| format!(" with {}", row.name),
+                |label| format!(" with {label}"),
             )
     }
 
@@ -2167,11 +2160,13 @@ impl App {
             "{} Default primary weapon or natural attack",
             if self.selected == 0 { ">" } else { " " }
         )];
+        let view = self.state.as_ref().map(|state| &state.state().observation);
         rows.extend(draft.choices.iter().enumerate().map(|(index, row)| {
             format!(
                 "{} {} ({}, socket {})",
                 if self.selected == index + 1 { ">" } else { " " },
-                row.name,
+                view.and_then(|view| carried_item_label_for(view, row.item, str::to_owned))
+                    .unwrap_or_else(|| "weapon unavailable".into()),
                 row.equipped,
                 row.socket
             )
@@ -2296,7 +2291,7 @@ impl App {
                 } else {
                     " "
                 },
-                row.name,
+                row.label(),
                 row.quantity,
                 if row.carried { "carried" } else { "ground" }
             ));
@@ -3190,19 +3185,9 @@ impl App {
         let Some(item) = self.secondary_weapon else {
             return "Esc or i closes; no secondary weapon chosen".into();
         };
-        if let Some(name) = self
-            .state
-            .as_ref()
-            .and_then(|state| {
-                state
-                    .state()
-                    .observation
-                    .inventory
-                    .iter()
-                    .find(|row| row.id == item)
-            })
-            .map(|row| row.name.as_str())
-        {
+        if let Some(name) = self.state.as_ref().and_then(|state| {
+            carried_item_label_for(&state.state().observation, item, str::to_owned)
+        }) {
             format!("Esc or i closes; secondary: {name} (x)")
         } else {
             "Esc or i closes; secondary weapon unavailable".into()
@@ -3588,16 +3573,11 @@ impl App {
             .state
             .as_ref()
             .and_then(|state| {
-                state
-                    .state()
-                    .observation
-                    .inventory
-                    .iter()
-                    .find(|row| row.id == item)
+                carried_item_label_for(&state.state().observation, item, str::to_owned)
             })
             .map_or_else(
                 || "ammunition".to_owned(),
-                |row| row.name.chars().filter(|c| !c.is_control()).collect(),
+                |label| label.chars().filter(|c| !c.is_control()).collect(),
             );
         let effect = self.select_projectile_choice(index);
         if self.projectile_selection.as_ref().is_some_and(|menu| matches!(
@@ -4002,26 +3982,30 @@ impl App {
         Ok(())
     }
     pub fn projectile_prompt(&self) -> Option<String> {
-        let inventory = &self.state.as_ref()?.state().observation.inventory;
-        let name = |target| {
-            inventory
-                .iter()
-                .find(|item| item.id == target)
-                .map_or("projectile", |item| item.name.as_str())
+        let view = &self.state.as_ref()?.state().observation;
+        let label = |target, with_article| {
+            let phrase = |name: &str| {
+                if with_article {
+                    item_phrase(name, 1)
+                } else {
+                    name.to_owned()
+                }
+            };
+            carried_item_label_for(view, target, phrase).unwrap_or_else(|| phrase("projectile"))
         };
         let action = |delivery| match delivery {
             ProjectileDeliverySelection::Throw {
                 source:
                     ThrownSourceSelection::Equipped { item, .. }
                     | ThrownSourceSelection::Carried { item, .. },
-            } => format!("Throw the {}", name(item)),
+            } => format!("Throw the {}", label(item, false)),
             ProjectileDeliverySelection::Launch {
                 launcher,
                 ammunition,
             } => format!(
                 "Fire {} with the {}",
-                item_phrase(name(ammunition), 1),
-                name(launcher.item)
+                label(ammunition, true),
+                label(launcher.item, false)
             ),
         };
         if let Some(preview) = &self.weapon_confirmation {
@@ -4325,7 +4309,10 @@ fn preparation_label(view: &Observation, action: &Action) -> String {
             .inventory
             .iter()
             .find(|row| row.id == item && !row.name.trim().is_empty())
-            .map_or(fallback, |row| row.name.trim());
+            .map_or_else(
+                || fallback.to_owned(),
+                |row| carried_item_label(Some(view), row, |name| name.trim().to_owned()),
+            );
         return format!("{verb} {name}");
     }
     let visible_name = |target| {
@@ -4794,10 +4781,16 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
             if let Some(light) = tor_client_common::items::portable_light_details(o, item.id) {
                 parts.push(light);
             }
-            if let Some(cursed) = affordance.and_then(|value| value.known_cursed) {
+            if let Some(cursed) = affordance
+                .and_then(|value| value.known_cursed)
+                .filter(|_| item.knowledge.buc == BucStatus::Unknown)
+            {
                 parts.push(if cursed { "cursed" } else { "uncursed" }.into());
             }
-            if let Some(protected) = affordance.and_then(|value| value.known_protected) {
+            if let Some(protected) = affordance
+                .and_then(|value| value.known_protected)
+                .filter(|_| item.knowledge.condition.protected != Some(true))
+            {
                 parts.push(
                     if protected {
                         "rust protected"
@@ -4807,9 +4800,6 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                     .into(),
                 );
             }
-            parts.extend(
-                tor_client_common::items::disclosed_wear(item.knowledge).map(str::to_owned),
-            );
             let stats = (!parts.is_empty()).then(|| parts.join(", "));
             let appearance = crate::map::item(&app.palette, item);
             InventoryEntry {
@@ -4818,7 +4808,7 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,
-                name: item.name.clone(),
+                name: display_item_name(item, None).into_owned(),
                 quantity: item.quantity,
                 equipped,
                 stats,
@@ -4942,13 +4932,9 @@ pub fn describe(
                         && (-2..=0).contains(&(i.position.z - o.position.z))
                 })
                 .map(|i| {
-                    use tor_client_common::items::{
-                        display_ground_name, ground_charges, with_last_known_charges,
-                    };
-                    with_last_known_charges(
-                        item_phrase(&display_ground_name(i), i.item.quantity),
-                        ground_charges(o, i),
-                    )
+                    tor_client_common::items::ground_item_label(o, i, |name| {
+                        item_phrase(name, i.item.quantity)
+                    })
                 });
             let remembered = state
                 .map_memory()
@@ -5212,7 +5198,7 @@ pub fn end_summary(state: &ClientState) -> Vec<String> {
     let carried: Vec<_> = o
         .inventory
         .iter()
-        .map(|item| item_phrase(&item.name, item.quantity))
+        .map(|item| carried_item_label(Some(o), item, |name| item_phrase(name, item.quantity)))
         .collect();
     lines.push(if carried.is_empty() {
         "Carrying nothing".into()
@@ -5573,6 +5559,25 @@ mod weapon_swap_admission_tests {
         app.secondary_weapon = secondary;
         app.ready();
         app
+    }
+
+    #[test]
+    fn secondary_hint_uses_the_disclosed_label_for_the_exact_saved_item() {
+        let secondary = ItemTarget::from_digest([2; 32]);
+        let mut app = swap_app(None, Some(secondary));
+        let mut snapshot = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+        let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+        let item = view
+            .inventory
+            .iter_mut()
+            .find(|item| item.id == secondary)
+            .unwrap();
+        item.knowledge.buc = BucStatus::Uncursed;
+        let expected = format!("secondary: uncursed {} (x)", item.name);
+        app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+        app.secondary_weapon = Some(secondary);
+        let hint = app.secondary_weapon_hint();
+        assert!(hint.contains(&expected), "{hint}");
     }
 
     fn exact_action(effect: Effect) -> Action {

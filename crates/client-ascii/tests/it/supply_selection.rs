@@ -127,7 +127,26 @@ fn phase5_supply_menu_defaults_to_carried_and_never_pays_locally() {
 #[test]
 fn phase5_supply_menu_selects_exact_adjacent_ground_and_cancels_cleanly() {
     let mut app = app();
+    let mut snapshot = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+    let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+    let known = view.ground_items[0].item.id;
+    let mut twin = view.ground_items[0].clone();
+    twin.item.id = super::item_target(5);
+    view.ground_items[0].item.knowledge.buc = BucStatus::Uncursed;
+    view.ground_items.push(twin);
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    app.ready();
     open(&mut app);
+    let rows = app.supply_rows();
+    assert!(rows[2].contains("uncursed clean bandage"), "{rows:?}");
+    assert!(
+        rows[3].contains(" clean bandage") && !rows[3].contains("uncursed"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        app.supply_selection.as_ref().unwrap().candidates[0].item,
+        known
+    );
     app.input(Input::Key { key: Key::Down });
     app.input(Input::Key { key: Key::Wait });
     assert_eq!(app.supply_selection.as_ref().unwrap().checked.len(), 1);
@@ -451,12 +470,30 @@ fn ordinary_attack_picker_emits_only_selected_or_default_weapon_action() {
             .as_mut()
             .unwrap()
             .abilities = vec![test_support::ability("basic_melee")];
+        let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+        for item in &mut view.inventory {
+            item.name = "sword".into();
+            if item.id == super::item_target(81) {
+                item.knowledge.enchantments.hit = Some(0);
+                item.knowledge.enchantments.damage = Some(0);
+            }
+        }
         app.set_state(ClientState::from_snapshot(snapshot).unwrap());
         let before = app.state.as_ref().unwrap().session().clone();
         assert_eq!(app.input(Input::Key { key: Key::Attack }), Effect::None);
         if explicit {
             select_secondary(&mut app);
+            assert!(app.status.contains(" with +0 sword?"), "{}", app.status);
             app.input(Input::Key { key: Key::Tab });
+            let rows = app.weapon_rows();
+            assert!(
+                rows[1].contains(" sword (") && !rows[1].contains("+0"),
+                "{rows:?}"
+            );
+            assert!(
+                rows[2].contains("+0 sword (") && rows[2].contains("socket 10"),
+                "{rows:?}"
+            );
             app.input(Input::Key { key: Key::Escape });
             assert_eq!(
                 app.selected_weapon,
@@ -710,6 +747,31 @@ fn projectile_throw() -> ProjectileChoice {
     }
 }
 #[test]
+fn projectile_prompt_keeps_the_selected_items_disclosed_name() {
+    let mut app = projectile_app();
+    let mut state = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+    let view = &mut std::sync::Arc::make_mut(&mut state.state).observation;
+    let weapon = view
+        .inventory
+        .iter_mut()
+        .find(|i| i.id == super::item_target(80))
+        .unwrap();
+    weapon.knowledge.buc = BucStatus::Uncursed;
+    weapon.knowledge.enchantments.hit = Some(0);
+    weapon.knowledge.enchantments.damage = Some(2);
+    app.set_state(ClientState::from_snapshot(state).unwrap());
+    app.ready();
+
+    let query = projectile_open(&mut app);
+    projectile_reply(&mut app, query, vec![projectile_throw()], None, "source");
+    assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
+    let prompt = app.projectile_prompt().expect("throw aim prompt");
+    assert!(prompt.contains("uncursed"), "{prompt}");
+    assert!(prompt.contains("+0"), "{prompt}");
+    assert!(prompt.contains("+2"), "{prompt}");
+}
+
+#[test]
 fn projectile_throw_shows_server_terms_before_one_confirmed_exact_action() {
     let mut app = projectile_app();
     let before = app.state.as_ref().unwrap().session().clone();
@@ -881,6 +943,16 @@ fn fire_auto_selects_the_sole_launcher_and_direction_submits_once() {
         socket: 10,
     };
     let ammo = super::item_target(80);
+    let mut snapshot = app.state.as_ref().unwrap().reset_snapshot().unwrap();
+    let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+    let item = view
+        .inventory
+        .iter_mut()
+        .find(|item| item.id == ammo)
+        .unwrap();
+    item.knowledge.buc = BucStatus::Uncursed;
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    app.ready();
     let query = projectile_query(app.input(Input::Key { key: Key::Fire }));
     projectile_reply(
         &mut app,
@@ -899,7 +971,10 @@ fn fire_auto_selects_the_sole_launcher_and_direction_submits_once() {
         "ammo",
     );
     assert_eq!(app.continue_fire(), Effect::None);
-    assert_eq!(app.quiver_notice(), Some("You quiver the primary sword."));
+    assert_eq!(
+        app.quiver_notice(),
+        Some("You quiver the uncursed primary sword.")
+    );
     let effect = app.input(Input::Key {
         key: Key::NorthEast,
     });
@@ -1114,14 +1189,17 @@ fn distinct_ammo_stacks_split_across_pages_keep_the_explicit_picker() {
     let second_stack = super::item_target(82);
     let mut snapshot = app.state.as_ref().unwrap().reset_snapshot().unwrap();
     let view = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
-    let mut spare = view
+    let original = view
         .inventory
-        .iter()
+        .iter_mut()
         .find(|item| item.id == first_stack)
-        .unwrap()
-        .clone();
+        .unwrap();
+    let mut spare = original.clone();
+    original.name = "arrow".into();
+    original.knowledge.enchantments.hit = Some(0);
+    original.knowledge.enchantments.damage = Some(0);
     spare.id = second_stack;
-    spare.name = "another stack".into();
+    spare.name = original.name.clone();
     view.inventory.push(spare);
     app.set_state(ClientState::from_snapshot(snapshot).unwrap());
     app.ready();
@@ -1143,6 +1221,8 @@ fn distinct_ammo_stacks_split_across_pages_keep_the_explicit_picker() {
         Some(128),
         "first",
     );
+    let rows = app.projectile_rows();
+    assert!(rows.iter().any(|row| row.contains("+0 arrow")), "{rows:?}");
     assert_eq!(
         app.input(Input::Key { key: Key::Enter }),
         Effect::None,
@@ -1161,8 +1241,21 @@ fn distinct_ammo_stacks_split_across_pages_keep_the_explicit_picker() {
         second
     );
     projectile_reply(&mut app, second, later_page, None, "user next");
+    let rows = app.projectile_rows();
+    assert!(rows.iter().any(|row| row.ends_with(" arrow")), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.contains("+0")), "{rows:?}");
     assert_eq!(app.input(Input::Key { key: Key::Enter }), Effect::None);
-    assert!(app.projectile_prompt().unwrap().contains("another stack"));
+    let direction = Direction::NorthEast;
+    let effect = app.input(Input::Key {
+        key: Key::NorthEast,
+    });
+    assert!(matches!(
+        super::request(effect),
+        Some(Request::Command { command: Command::Act { action: Action::UseAbility { invocation, .. } }, .. })
+        if invocation == AbilityInvocation::directional_projectile(
+            direction, ProjectileDeliverySelection::Launch { launcher, ammunition: second_stack }
+        )
+    ));
     assert!(
         app.quiver_notice().is_none(),
         "manual choice is not an automatic change"

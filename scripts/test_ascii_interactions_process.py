@@ -409,15 +409,21 @@ class AsciiInteractionProcesses(ProcessTestCase):
         def wait_for(predicate):
             return self.ascii_frame(window, lambda f: not f["busy"] and predicate(f))
 
+        def known_ammo_label(name):
+            return f"uncursed +0 {name}"
+
+        def offers_ammo(frame, name):
+            return any(row[2:] == known_ammo_label(name) for row in frame["projectile_rows"])
+
         def choose_ammo(frame, name):
             rows = frame["projectile_rows"]
-            for _ in range(next(i for i, row in enumerate(rows) if row[2:] == name)):
+            for _ in range(next(i for i, row in enumerate(rows) if row[2:] == known_ammo_label(name))):
                 press("down")
             return press("enter")
 
         def aim(frame, name):
             prompt = frame["projectile_prompt"] or ""
-            return prompt.startswith(f"Fire {'an' if name == 'arrow' else 'a'} {name} ")
+            return prompt.startswith(f"Fire an {known_ammo_label(name)} with the ")
 
         def fire_ready(name):
             frame = press("fire")
@@ -455,8 +461,8 @@ class AsciiInteractionProcesses(ProcessTestCase):
 
         self.assertEqual(quantities(initial), {"arrow": 2, "spare arrow": 3})
         opened = press("fire")
-        if not any(row[2:] == "arrow" for row in opened["projectile_rows"]):
-            opened = wait_for(lambda f: any(row[2:] == "arrow" for row in f["projectile_rows"]))
+        if not offers_ammo(opened, "arrow"):
+            opened = wait_for(lambda f: offers_ammo(f, "arrow"))
         self.assertEqual(view(opened), view(initial), "opening Fire with an empty quiver is free")
         self.assertNotIn("shortbow", " ".join(opened["projectile_rows"]), "launcher was auto-selected")
         self.assertEqual(view(press("escape")), view(initial))
@@ -465,8 +471,8 @@ class AsciiInteractionProcesses(ProcessTestCase):
         window.write(json.dumps({"type": "text", "text": "quiver"}))
         wait_for(lambda f: any("#quiver" in row for row in f["command_rows"]))
         selection = press("enter")
-        if not any(row[2:] == "arrow" for row in selection["projectile_rows"]):
-            selection = wait_for(lambda f: any(row[2:] == "arrow" for row in f["projectile_rows"]))
+        if not offers_ammo(selection, "arrow"):
+            selection = wait_for(lambda f: offers_ammo(f, "arrow"))
         quivered = choose_ammo(selection, "arrow")
         self.assertIsNone(quivered["projectile_selection"])
         self.assertEqual(view(quivered), view(initial), "quivering is free")
@@ -478,7 +484,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
         # Both launch paths share the new preference after depletion. The
         # ability itself retains its normal exact-terms confirmation.
         replacement = launch_ready("spare arrow")
-        announcement = "You quiver the spare arrow."
+        announcement = f"You quiver the {known_ammo_label('spare arrow')}."
         self.assertEqual(replacement["quiver_notice"], announcement)
         self.assertEqual(view(replacement), view(depleted))
         cancelled = press("escape")
