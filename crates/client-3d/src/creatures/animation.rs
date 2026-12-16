@@ -3551,10 +3551,8 @@ fn bird_pose(
     p.r(J::Head, bow(-pitch * 0.2));
     let mut kick = 0.0;
     if let Some(m) = m {
-        let hit = m.impact();
-        let gather = envelope(t, 0.0, hit * 0.55, hit - 0.1, hit);
-        let strike = envelope(t, hit - 0.07, hit, hit + 0.06, 1.0);
         if m.offensive() {
+            let (gather, strike) = rogue::reach_timing(m, t);
             if matches!(m, Move::Heavy | Move::Shove | Move::Hook | Move::Bash) {
                 // One foot bears the bird while the other drives out; no
                 // simultaneous hop masquerading as a planted kick.
@@ -4424,6 +4422,39 @@ mod support_tests {
         a.dead = Some(0.0);
         pose(&rig, &mut a, 1.0, 0.016, false, false);
         assert!(a.trick.is_none());
+    }
+
+    #[test]
+    fn bat_wings_move_continuously_from_any_beat_into_the_dive_and_back() {
+        let m = Move::Strike;
+        for hz in [25, 30, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            let mut peak = 0.0_f32;
+            for beat in 0..16 {
+                let seed = beat as f32 / (16.0 * 3.4);
+                let sample = |t: f32| {
+                    let mut p = Pose::new();
+                    let phase = t / m.duration();
+                    let action = (0.0..=1.0).contains(&phase).then_some((m, phase));
+                    rogue::flier_pose(&mut p, Style::Bat, t, seed, 0.0, action);
+                    [J::WingL, J::WingR, J::WingTipL, J::WingTipR].map(|j| p.rot[j as usize])
+                };
+                for offset in [0.0, 0.25, 0.5, 0.75] {
+                    let mut t = (offset - 1.0) * dt;
+                    let mut last = sample(t);
+                    while t < m.duration() {
+                        t += dt;
+                        let next = sample(t);
+                        for (a, b) in last.into_iter().zip(next) {
+                            peak = peak.max(a.angle_between(b));
+                        }
+                        last = next;
+                    }
+                }
+            }
+            eprintln!("Bat wings {hz} Hz peak {:.2} degrees", peak.to_degrees());
+            assert!(peak / dt < 23.0, "{hz} Hz: {} rad/s", peak / dt);
+        }
     }
 
     #[test]
