@@ -67,6 +67,12 @@ pub(super) struct RenderEvidence<'w, 's> {
         ),
         With<crate::hud::StatusFrame>,
     >,
+    dock_orbs: Query<
+        'w,
+        's,
+        (&'static ComputedNode, &'static UiGlobalTransform),
+        With<crate::hud::DockOrb>,
+    >,
     hud_buttons: Query<
         'w,
         's,
@@ -253,6 +259,7 @@ pub(super) fn capture(
         minimap,
         hud_menu,
         status_frames,
+        dock_orbs,
         hud_buttons,
         rig,
         mouse,
@@ -460,6 +467,7 @@ pub(super) fn capture(
                 let rect = ui_bounds(node, transform);
                 [rect.min.x, rect.min.y, rect.max.x, rect.max.y]
             }).collect::<Vec<_>>(),
+            "orb_bounds": dock_orbs.iter().map(|(node, transform)| bounds(node, transform)).collect::<Vec<_>>(),
             "buttons": hud_buttons.iter().map(|(action, node, transform, visible)| {
                 let center = transform.translation;
                 let size = window_size;

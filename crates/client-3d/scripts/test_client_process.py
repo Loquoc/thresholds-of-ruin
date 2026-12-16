@@ -1113,6 +1113,52 @@ class Native3DProcesses(ProcessTestCase):
         native("Escape", True)
         self.assertEqual(window.child.wait(timeout=30), 0)
 
+    @model_generation.local
+    def test_touch_dock_keeps_both_orbs_inside_a_narrow_window(self):
+        self.server(scenario=self.fallback_package())
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--touch-controls", "--capture", self.directory / "touch-dock",
+            "--capture-every", "0.4",
+        ], executable=executable)
+        self.captured(window, lambda frame: frame["has_control"] and not frame["busy"])
+        handle = self._native_window(window)
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            hwnd = wintypes.HWND(handle)
+            # Measure in physical pixels even when the test process is DPI virtualized.
+            user32.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
+            previous = user32.SetThreadDpiAwarenessContext(wintypes.HANDLE(-4))
+            self.assertTrue(previous)
+            try:
+                outer, inner = wintypes.RECT(), wintypes.RECT()
+                self.assertTrue(user32.GetWindowRect(hwnd, ctypes.byref(outer)))
+                self.assertTrue(user32.GetClientRect(hwnd, ctypes.byref(inner)))
+                self.assertTrue(user32.SetWindowPos(hwnd, None, 0, 0,
+                                                   800 + outer.right - outer.left - inner.right,
+                                                   540 + outer.bottom - outer.top - inner.bottom,
+                                                   0x16))  # Keep position, z-order and focus.
+            finally:
+                user32.SetThreadDpiAwarenessContext(wintypes.HANDLE(previous))
+        else:
+            subprocess.run(["xdotool", "windowsize", "--sync", handle, "800", "540"],
+                           check=True, timeout=10)
+        self.captured(window, lambda f: struct.unpack(">II", Path(f["png"]).read_bytes()[16:24]) == (800, 540))
+        hud = self.captured(window)["hud"]
+        orbs = sorted(hud["orb_bounds"])
+        self.assertEqual(len(orbs), 2)
+        self.assertLess(orbs[0][2], orbs[1][0])
+        for left, top, right, bottom in orbs:
+            self.assertTrue(0 < left < right < 1 and 0.5 < top < bottom < 1, orbs)
+        controls = [button for button in hud["buttons"] if button["visible"]]
+        self.assertEqual(len(controls), 11)
+        for button in controls:
+            x, y = button["screen"]
+            self.assertTrue(0 < x < 1 and 0.5 < y < 1, button)
+        self.escape_window(window, self.native_keys(window))
+
     def test_framed_hud_dock_opens_inventory_without_a_world_action(self):
         self.server(scenario=self.fallback_package())
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
