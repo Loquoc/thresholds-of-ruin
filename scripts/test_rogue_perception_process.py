@@ -48,7 +48,7 @@ SEARCH = "rogue.search"
 WITNESS = "Authored perception witness"
 
 
-def perception_package(test, species, arm, *, turn_ticks=25, cancellation=False):
+def perception_package(test, species, arm, *, turn_ticks=25, cancellation=False, distance=1):
     """Change only fixture geometry/control and the explicitly synthetic victim."""
     source = encounter_sources()
     manifest = {key: copy.deepcopy(source["manifest"][key]) for key in
@@ -80,7 +80,7 @@ def perception_package(test, species, arm, *, turn_ticks=25, cancellation=False)
     manifest.update(id="rogue-perception-" + arm, default_character=1, characters=[character])
     region = {"id": 1, "name": "Authored lit perception encounter", "size": [7, 5, 2],
               "chamber": True, "gravity": [0, 0, -1], "anchors": {"start": [1, 2, 0]},
-              "actors": [{"id": 3, "at": [2, 2, 0], "archetype": "rogue." + species,
+              "actors": [{"id": 3, "at": [1 + distance, 2, 0], "archetype": "rogue." + species,
                           "controller": "external"}]}
     if cancellation:
         place_unexamined_start_items(manifest, [region], {"rogue.wand_cancellation"})
@@ -554,6 +554,85 @@ class RoguePerceptionProcesses(ProcessTestCase):
                 self.assertFalse(completed[0]["state"]["wizard_game"])
                 for process in (*clients, server):
                     process.stop()
+
+    def test_paid_gaze_interruption_stays_private_across_journal_replay(self):
+        from contextlib import closing
+        import sqlite3
+
+        from checkpoint_payload import read_records
+        from process_harness import SPECTATOR_TOKEN
+
+        cue = "The ability couldn't complete: you and your target need to see each other from within range."
+        package = perception_package(self, "medusa", "interrupted", distance=2)
+        server = self.server("--checkpoint-interval", 0, scenario=package, wizard=True)
+        player, _ = self.client(actor=1)
+        foe, foe_initial = self.client(actor=3)
+        spectator, watched = self.client(SPECTATOR_TOKEN, observe=True, actor=3)
+        wizard = self.wizard()
+        self.assertFalse(watched["has_control"])
+        victim_target = self.victim_target(foe_initial)
+        staged = self.queue_foe((player, foe), ability(GAZE, victim_target))
+        self.assertTrue(combat(staged[1])["preparation_active"])
+        self.assertIsNone(confused(staged[0]))
+        marks = [len(c.transcript) for c in (player, foe, spectator)]
+        # This only changes the target's ability to see the caster; the
+        # caster must retain the same forward disclosure as time advances.
+        self.wizard_command(wizard, "condition apply 1 rogue.blindness 1000")
+        victim = self.request(player, {"type": "observe"})
+        self.assertTrue(any(c["condition"]["id"] == "rogue.blindness"
+                            for c in combat(victim)["own_stats"]["conditions"]))
+        for _ in range(8):
+            state = self.request(foe, {"type": "observe"})
+            self.assertIn(victim_target, [actor["id"] for actor in other_actors(state)])
+            if combat(state)["preparation_remaining"] is None:
+                break
+            self.assertIsNone(self.act(player, {"type":"wait"})["error"])
+        else:
+            self.fail("No gaze retirement after eight ordinary decisions")
+        self.assertGreater(cooldown(state), 0)
+        self.assertIsNone(confused(self.request(player, {"type": "observe"})))
+        self.request(spectator, {"type": "observe"})
+
+        def counts(process, mark):
+            rows = [json.loads(line) for line in process.transcript[mark:]]
+            return sum(cue == line for row in rows for line in row.get("narration", []))
+        self.assertEqual([counts(c, mark) for c, mark in zip((player, foe, spectator), marks)],
+                         [0, 1, 0], "only the acting character's controller gets the live reason")
+
+        def history(client):
+            client.write(json.dumps({"type": "request", "request": {
+                "type": "history", "limit": 50}}))
+            message = self.frame(client, lambda f: (f.get("message") or {}).get("type") == "history")
+            self.assertIsNone(self.frame(client, lambda f: f["type"] == "ready")["error"])
+            return message["message"]["page"]["entries"]
+
+        ours = [r for r in history(foe) if cue in r.get("narration", [])]
+        private, = ours
+        watcher_rows = history(spectator)
+        self.assertNotIn(private["id"], [r["id"] for r in watcher_rows])
+        self.flush_save(actor=1)
+        for process in (player, foe, spectator, wizard, server):
+            process.stop(save=False)
+        shutil.rmtree(package)
+        with closing(sqlite3.connect(self.save)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM checkpoint").fetchone(), (0,))
+            records = read_records(db)
+        start, = [entry["entry"]["content"]["intention"] for entry in records
+                  if entry["entry"]["actor"] == 3
+                  and entry["entry"]["content"]["type"] == "intention_started"]
+        row, = [entry for entry in records if any(fact["kind"] == "interrupted"
+                for fact in (entry.get("hooks") or {}).get("committed_action_feedback", []))]
+        self.assertEqual(row["hooks"]["committed_action_feedback"], [{
+            "kind": "interrupted", "actor": 3, "intention": start,
+            "reason": "mutual_sight_unavailable",
+        }])
+        self.assertEqual(private["id"], row["entry"]["id"])
+        self.assertNotEqual(row["entry"]["actor"], 3)
+        self.server("--checkpoint-interval", 0, wizard=True, seed=None)
+        restored, _ = self.client(actor=3)
+        reopened_spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=3)
+        self.assertEqual([r for r in history(restored) if cue in r.get("narration", [])], ours)
+        self.assertEqual(history(reopened_spectator), watcher_rows)
 
     def medusa_contract(self):
         server, clients, initial = self.start_encounter("medusa", "m")
