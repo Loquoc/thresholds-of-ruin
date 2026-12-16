@@ -2,11 +2,26 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 
 #[test]
+fn npc_lod_scale_is_independent_of_surface_scale() {
+    let profile = RenderProfile::parse(true, "low,scale=0.4,lod_scale=0.75").unwrap();
+    assert_eq!(profile.scale, 0.4);
+    assert_eq!(profile.lod_scale, 0.75);
+    assert_ne!(
+        profile,
+        RenderProfile::parse(true, "low,scale=0.4").unwrap()
+    );
+    for invalid in ["lod_scale=0", "lod_scale=NaN", "lod_scale=1.1"] {
+        assert!(RenderProfile::parse(true, invalid).is_err());
+    }
+}
+
+#[test]
 fn full_keeps_every_effect_and_uses_baked_noise() {
     assert_eq!(
         RenderProfile::full(),
         RenderProfile {
             lod: true,
+            lod_scale: 1.0,
             rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
@@ -88,6 +103,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
         ),
         Ok(RenderProfile {
             lod: false,
+            lod_scale: 1.0,
             rigid_batches: None,
             pace_hips: false,
             scale: 0.67,

@@ -72,6 +72,8 @@ pub(crate) enum CloakPolicy {
 pub(crate) struct RenderProfile {
     /// Allow reduced creature body meshes at small projected sizes.
     pub lod: bool,
+    /// Scale projected NPC mesh size independently of the drawing surface.
+    pub lod_scale: f32,
     /// Override automatic grouping of small rigid NPC surfaces for comparisons.
     pub rigid_batches: Option<bool>,
     /// Stagger the hip panels of distant resting NPCs.
@@ -104,6 +106,7 @@ impl RenderProfile {
     pub(crate) const fn full() -> Self {
         Self {
             lod: true,
+            lod_scale: 1.0,
             rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
@@ -132,6 +135,7 @@ impl RenderProfile {
     pub(crate) const fn low() -> Self {
         Self {
             lod: true,
+            lod_scale: 1.0,
             rigid_batches: None,
             pace_hips: true,
             scale: 0.5,
@@ -188,6 +192,13 @@ impl RenderProfile {
                 }
                 "adaptive" => profile.adaptive_scale = switch()?,
                 "lod" => profile.lod = switch()?,
+                "lod_scale" => {
+                    profile.lod_scale = value
+                        .parse()
+                        .ok()
+                        .filter(|scale| (0.5..=1.0).contains(scale))
+                        .ok_or_else(invalid)?;
+                }
                 "rigid_batches" => {
                     profile.rigid_batches = if value == "auto" {
                         None

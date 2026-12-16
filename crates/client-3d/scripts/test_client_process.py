@@ -2449,6 +2449,14 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLess(detail["selected_triangles"], detail["full_triangles"])
         self.assertGreater(detail["intermediate_parts"], 0)
         self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)
+        smaller = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",
+            "--save-root", self.directory / "reduced-saves", "--seed", "7", "--distance", "13", "--frame-stats", "2",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low,lod_scale=0.5"})
+        reduced = self.frame(smaller, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(smaller.child.wait(timeout=40), 0)
+        self.assertEqual(reduced["posed_rigs"], report["posed_rigs"])
+        self.assertLess(reduced["mesh_detail"]["selected_triangles"], detail["selected_triangles"])
 
     @model_generation.local
     def test_close_crowd_skips_unreachable_far_shadows(self):

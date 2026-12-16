@@ -509,10 +509,12 @@ impl ScreenScale {
 pub(crate) fn update(
     view: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
     portrait: Option<Res<crate::portrait::Portrait>>,
+    profile: Option<Res<crate::render_profile::RenderProfile>>,
     mut actors: Query<(Entity, &mut Rig, &Transform, &crate::ActorBody), Without<super::Parked>>,
     mut meshes: Query<&mut Mesh3d>,
 ) {
     let projection = view.single().ok().and_then(ScreenScale::new);
+    let lod_scale = profile.as_deref().map_or(1.0, |p| p.lod_scale);
     let owner = portrait.and_then(|p| p.owner);
     for (id, mut rig, transform, body) in &mut actors {
         if rig.detail.parts.is_empty() {
@@ -522,7 +524,7 @@ pub(crate) fn update(
         if !body.own && Some(id) != owner {
             if let Some(view) = projection {
                 let center = transform.translation + Vec3::Y * (body.height * 0.5);
-                pixels = view.pixels(center, rig.scale);
+                pixels = view.pixels(center, rig.scale) * lod_scale;
             }
         }
         rig.detail.select(pixels, &mut meshes);
