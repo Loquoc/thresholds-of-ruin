@@ -128,12 +128,16 @@ fn model_lighting(in: PbrInput) -> vec4<f32> {
         let colour = view_bindings::clustered_lights.data[id].color_inverse_square_range;
         let d2 = max(dot(to_light, to_light), 0.0001);
         let factor = d2 * colour.w;
-        let fade = saturate(1.0 - factor * factor);
+        // Cluster membership is conservative. Skip lights whose range
+        // fade or cosine would zero the entire diffuse and specular term.
+        if (factor >= 1.0 || dot(N, to_light) <= 0.0) { continue; }
+        let fade = 1.0 - factor * factor;
         let L = to_light * inverseSqrt(d2);
         light += colour.rgb * (fade * fade / d2) * direct_model_light(N, V, L, nv, diffuse, f0, a * a, k);
     }
     for (var i = 0u; i < view_bindings::lights.n_directional_lights; i++) {
         let L = view_bindings::lights.directional_lights[i].direction_to_light.xyz;
+        if (dot(N, L) <= 0.0) { continue; }
         light += view_bindings::lights.directional_lights[i].color.rgb * direct_model_light(N, V, L, nv, diffuse, f0, a * a, k);
     }
     @if(ENVIRONMENT_MAP) {

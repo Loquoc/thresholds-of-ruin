@@ -3576,6 +3576,12 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLess(sum(g > 152 for g in seam), len(seam) // 25, "broad white quartz band")
 
     def test_tablet_cave_shader_lights_the_menagerie_floor(self):
+        self.check_tablet_menagerie("low,shadows=on")
+
+    def test_compact_model_lighting_renders_the_unshadowed_menagerie(self):
+        self.check_tablet_menagerie("low")
+
+    def check_tablet_menagerie(self, profile):
         from render_pixels import awareness_luminance, decode_png
 
         self.server(scenario=CLIENT / "scenarios/menagerie")
@@ -3584,7 +3590,7 @@ class Native3DProcesses(ProcessTestCase):
             "--connect", self.address, "--capture", self.directory / "tablet-cave", "--capture-every", "0.4",
         ], executable=executable, extra_env={
             "TOR_3D_PROFILE_BUILD": "1",
-            "TOR_RENDER_PROFILE": "low,shadows=on",
+            "TOR_RENDER_PROFILE": profile,
         }, capture_stderr=True)
         frame = self.captured(window, lambda f: f["has_control"] and not f["busy"] and f["lit_cells"] > 0
                               and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
@@ -3592,6 +3598,7 @@ class Native3DProcesses(ProcessTestCase):
         log = window.stderr_path.read_text(encoding="utf-8")
         self.assertIn("baked=true diffuse=true", log)
         output = log + window.stdout_path.read_text(encoding="utf-8")
+        self.assertRegex(output, r"3d_model_materials count=[1-9]")
         errors = [line for line in output.splitlines() if "failed to process shader" in line]
         self.assertEqual(errors, [])
         observer = next(a for a in frame["actors"] if a["is_self"])
