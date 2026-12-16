@@ -254,6 +254,17 @@ impl RenderProfile {
         Ok(profile)
     }
 
+    /// Serial schedules still dispatch parallel work inside transform and
+    /// visibility systems. On the tablet those workers can starve the main
+    /// thread during propagation. Leave background loading and I/O alone.
+    pub(crate) fn task_pools(&self, android: bool) -> bevy::app::TaskPoolPlugin {
+        let mut pools = bevy::app::TaskPoolPlugin::default();
+        if android && self.scheduling == Scheduling::Serial {
+            pools.task_pool_options.compute.max_threads = 1;
+        }
+        pools
+    }
+
     /// The platform's profile with any `TOR_RENDER_PROFILE` changes.
     pub(crate) fn from_environment() -> Result<Self, String> {
         Self::parse(

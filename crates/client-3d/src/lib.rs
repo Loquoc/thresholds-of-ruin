@@ -449,6 +449,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         },
         ..default()
     });
+    plugins = plugins.set(render_profile.task_pools(cfg!(target_os = "android")));
     if windowless {
         plugins = plugins.disable::<bevy::winit::WinitPlugin>();
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(

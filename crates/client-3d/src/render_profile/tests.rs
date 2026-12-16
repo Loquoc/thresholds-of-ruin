@@ -89,6 +89,26 @@ fn android_defaults_to_the_low_profile() {
 }
 
 #[test]
+fn only_serial_android_limits_the_frame_compute_pool() {
+    let defaults = bevy::app::TaskPoolOptions::default();
+    let low = RenderProfile::low();
+    let tablet = low.task_pools(true).task_pool_options;
+    assert_eq!(tablet.compute.max_threads, 1);
+    assert_eq!(
+        tablet.async_compute.max_threads,
+        defaults.async_compute.max_threads
+    );
+    assert_eq!(tablet.io.max_threads, defaults.io.max_threads);
+    let parallel = RenderProfile::parse(true, "low,scheduling=parallel").unwrap();
+    for pools in [low.task_pools(false), parallel.task_pools(true)] {
+        assert_eq!(
+            pools.task_pool_options.compute.max_threads,
+            defaults.compute.max_threads
+        );
+    }
+}
+
+#[test]
 fn an_empty_choice_is_the_platform_default() {
     assert_eq!(RenderProfile::parse(false, ""), Ok(RenderProfile::full()));
     assert_eq!(RenderProfile::parse(true, " "), Ok(RenderProfile::low()));

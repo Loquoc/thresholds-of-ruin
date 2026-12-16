@@ -440,7 +440,7 @@ An unknown name, setting or value stops the client with an error.
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
-| `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
+| `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |
 | `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full and 0.9 on low. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
 | `rigid_batches` | `auto`, `on`, `off` | Group small opaque NPC surfaces by material. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
