@@ -71,26 +71,28 @@ struct StoneCell {
 // Offset from the nearest jittered site also gives each crystal cavity its center.
 fn nearest_stone(p: vec2<f32>) -> StoneCell {
     let base = floor(p);
-    var nearest = 8.0;
-    var next = 8.0;
-    var tint = 0.0;
+    // Rank squared distances. Only the winning pair needs square roots,
+    // and only the closest site supplies the tint and cavity center.
+    var nearest_sq = 64.0;
+    var next_sq = 64.0;
+    var closest = base;
     var offset = vec2(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let cell = base + vec2<f32>(f32(x), f32(y));
             let site = cell + 0.14 + 0.72 * vec2(hash(vec3(cell, 2.0)), hash(vec3(cell, 5.0)));
-            let d = distance(p, site);
-            if (d < nearest) {
-                next = nearest;
-                nearest = d;
-                tint = hash(vec3(cell, 9.0));
-                offset = p - site;
-            } else {
-                next = min(next, d);
-            }
+            let delta = p - site;
+            let d2 = dot(delta, delta);
+            let closer = d2 < nearest_sq;
+            closest = select(closest, cell, closer);
+            offset = select(offset, delta, closer);
+            next_sq = min(next_sq, max(nearest_sq, d2));
+            nearest_sq = min(nearest_sq, d2);
         }
     }
-    return StoneCell(vec3(nearest, next - nearest, tint), offset);
+    let nearest = sqrt(nearest_sq);
+    let gap = sqrt(next_sq) - nearest;
+    return StoneCell(vec3(nearest, gap, hash(vec3(closest, 9.0))), offset);
 }
 
 fn stone_cells(p: vec2<f32>) -> vec3<f32> {

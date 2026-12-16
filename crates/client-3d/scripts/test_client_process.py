@@ -3532,6 +3532,12 @@ class Native3DProcesses(ProcessTestCase):
                                     f"{actor['name']} overlaps status frame {[x0, y0, x1, y1]}")
 
     def test_bedrock_moss_has_small_colonies_and_quartz_tapers(self):
+        self.check_bedrock("full")
+
+    def test_tablet_bedrock_preserves_moss_and_quartz(self):
+        self.check_bedrock("low")
+
+    def check_bedrock(self, profile):
         from render_pixels import decode_png
 
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
@@ -3540,12 +3546,16 @@ class Native3DProcesses(ProcessTestCase):
             "--scenario", CLIENT / "scenarios/menagerie", "--seed", "7", "--distance", "9",
             "--save-root", self.directory / "bedrock-saves", "--capture", self.directory / "bedrock",
             "--capture-every", "1",
-        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "full"})
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": profile}, capture_stderr=True)
         started = self.frame(window, lambda f: f.get("type") == "local_server", seconds=90)
         self.own_private_backend_cleanup(started["pid"])
         frame = self.captured(window, lambda f: f["has_control"] and any(
             a["is_self"] and a["model_ready"] for a in f["actors"]))
         width, height, channels, rows = decode_png(Path(frame["png"]).read_bytes())
+
+        output = window.stderr_path.read_text(encoding="utf-8") + window.stdout_path.read_text(encoding="utf-8")
+        self.assertEqual([line for line in output.splitlines()
+                          if "ERROR" in line and any(term in line.lower() for term in ("shader", "pipeline", "wgpu"))], [])
 
         # Two exposed patches in the fixed camera, away from labels and actors.
         def rgb(x, y):
