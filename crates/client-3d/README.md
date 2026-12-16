@@ -613,6 +613,15 @@ near 25 FPS. Peak resident memory was typically about 20 MiB higher, with
 one Menagerie run reaching 1,344 MiB against 1,190–1,193 MiB with one
 generator. These are device checks on copies of the same saves.
 
+Android also requests wgpu’s `MemoryUsage` allocation policy, including
+during offscreen review. Smaller Vulkan memory blocks reduce unused space
+while models arrive. This does not cap individual mesh or texture sizes.
+In three debug runs per scene on the same Fire HD 10, peak resident memory
+was 1,113–1,154 MiB in Peaceful Menagerie and 1,093–1,163 MiB in the crowd.
+The earlier two-generator runs used 1,212–1,344 and 1,188–1,189 MiB
+respectively. All runs retained the same number of posed actors. Peak
+memory includes the native heap, graphics allocations and mapped files.
+
 Offline review modes and scripted captures always draw with `full` on desktop,
 so reference images do not depend on the environment.
 
