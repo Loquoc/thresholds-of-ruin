@@ -1798,6 +1798,12 @@ class Native3DProcesses(ProcessTestCase):
         }
         for action in names[1:]:
             script["events"].append({"actor": action, "tick": 40, "operation": {"type": "action", "name": action}})
+        for action in ("gesture", "focus"):
+            script["events"].append({"actor": action, "tick": 101, "operation": {"type": "action", "name": action}})
+            script["events"].append({"actor": action, "tick": 103,
+                                     "operation": {"type": "velocity", "value": [2.96, 0, 0]}})
+        script["events"].sort(key=lambda event: event["tick"])
+        script["captures"].append({"tick": 116, "name": "corner", "camera": "side"})
         source = self.directory / "jump.json"
         source.write_text(json.dumps(script), encoding="utf-8")
         output = self.directory / "jump"
@@ -1828,6 +1834,8 @@ class Native3DProcesses(ProcessTestCase):
                     self.assertLess(jump, walk + 0.06)
 
         for action, stop in (("gesture", 80), ("focus", 95)):
+            self.assertIsNotNone(frames[116][action]["action"])
+            self.assertAlmostEqual(frames[116][action]["yaw"], math.pi / 2, delta=0.15)
             self.assertEqual(frames[40][action]["action"]["phase"], 0.0)
             self.assertGreater(math.dist(offset(60, action, "HandR"), offset(60, "control", "HandR")), 0.12)
             self.assertIsNone(frames[stop + 1][action]["action"])

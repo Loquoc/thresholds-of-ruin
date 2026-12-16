@@ -1747,6 +1747,8 @@ struct DeathEntry {
 pub struct Anim {
     pub yaw: f32,
     pub target_yaw: Option<f32>,
+    // A movement heading can outlive a stride. Only explicit cue targets lock it.
+    action_has_target: bool,
     walk: f32,
     speed: f32,
     /// Smoothed visual turn lean, used by the legless ghost rig.
@@ -1806,6 +1808,7 @@ impl Anim {
         Self {
             yaw: rand(seed, 1) * TAU,
             target_yaw: None,
+            action_has_target: false,
             walk: 0.0,
             speed: 0.0,
             ghost_bank: 0.0,
@@ -1852,6 +1855,14 @@ impl Anim {
     }
 
     pub fn act(&mut self, action: Move) {
+        self.act_facing(action, None);
+    }
+
+    pub(crate) fn act_facing(&mut self, action: Move, facing: Option<f32>) {
+        self.action_has_target = facing.is_some();
+        if facing.is_some() {
+            self.target_yaw = facing;
+        }
         if self.action.is_some() {
             self.transition.begin(Some(action));
         }

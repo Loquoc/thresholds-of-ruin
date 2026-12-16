@@ -1644,13 +1644,11 @@ pub(super) fn react(
                     .and_then(|e| bodies.get(e).ok())
                     .map(|(b, _)| (b.goal, b.height));
                 if let Ok((_, mut anim)) = bodies.get_mut(caster_entity) {
-                    anim.act(action);
-                    if let Some((at, _)) = to {
+                    let facing = to.and_then(|(at, _)| {
                         let d = at - from.0;
-                        if d.length_squared() > 0.01 {
-                            anim.target_yaw = Some(d.x.atan2(d.z));
-                        }
-                    }
+                        (d.length_squared() > 0.01).then(|| d.x.atan2(d.z))
+                    });
+                    anim.act_facing(action, facing);
                 }
                 let reaction = if let Some((segments, legs, launch)) =
                     flights.get(&(caster, id.clone()))

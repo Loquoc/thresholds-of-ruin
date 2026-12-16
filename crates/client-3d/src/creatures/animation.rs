@@ -353,7 +353,14 @@ pub fn animate(
             1.0
         };
         anim.walk += step * TAU * 0.9 * rig.stride / (rig.scale.max(0.2) * stride);
-        if moving && anim.action.is_none() {
+        let steer = match anim.action {
+            None => true,
+            Some((Move::Gesture | Move::Focus, _)) => {
+                rig.plan == Plan::Biped && !anim.action_has_target
+            }
+            _ => false,
+        };
+        if moving && steer && anim.dead.is_none() {
             anim.target_yaw = Some(moved.x.atan2(moved.z));
         }
         // Scene death chooses a corridor-aware heading during the negative
@@ -6296,6 +6303,51 @@ mod cloak_pacing_tests {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn walking_cues_follow_a_corner_unless_directed_at_a_target() {
+        for cue in [Move::Focus, Move::Gesture] {
+            for hz in [30, 60] {
+                let (mut app, root) = crate::creatures::rogue_tests::animate_look(
+                    Look::of(CreatureModel::Human, 9),
+                    32,
+                    |i| Vec3::Z * (i as f32 * 0.03),
+                );
+                let dt = 1.0 / hz as f32;
+                app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_secs_f32(dt),
+                ));
+                app.world_mut().get_mut::<Anim>(root).unwrap().act(cue);
+                for _ in 0..hz / 5 {
+                    app.world_mut()
+                        .get_mut::<Transform>(root)
+                        .unwrap()
+                        .translation
+                        .x += 2.0 * dt;
+                    app.update();
+                }
+                let anim = app.world().get::<Anim>(root).unwrap();
+                assert!(anim.action.is_some() && anim.contacts.blend > 0.9);
+                assert!(anim.yaw.sin() > 0.98, "{cue:?} {hz} Hz yaw {}", anim.yaw);
+
+                // Same path, now with a target straight ahead on the old heading.
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .act_facing(cue, Some(0.0));
+                for _ in 0..hz / 5 {
+                    app.world_mut()
+                        .get_mut::<Transform>(root)
+                        .unwrap()
+                        .translation
+                        .x += 2.0 * dt;
+                    app.update();
+                }
+                let anim = app.world().get::<Anim>(root).unwrap();
+                assert!(anim.action.is_some() && anim.yaw.cos() > 0.98);
+            }
+        }
+    }
 
     #[test]
     fn distant_idle_cloaks_share_work_without_skipping_visible_motion() {
