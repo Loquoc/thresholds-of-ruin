@@ -994,14 +994,18 @@ impl Game {
                     .door(location)
                     .ok_or(GameError::DoorUnavailable)?;
                 let cells: Vec<_> = self.world.door_cells(location).collect();
-                if current.open == open
-                    || !self.door_reachable_from(actor.location, location)
+                if !self.door_reachable_from(actor.location, location)
                     || !self.observe(id)?.visible_cells.iter().any(|c| {
                         cells.contains(&c.location)
                             && c.door.is_some_and(|visible| visible.id == door)
                     })
-                    || (!open && self.door_obstructed(location, current.height))
                 {
+                    return Err(GameError::DoorUnavailable);
+                }
+                if current.open == open {
+                    return Err(GameError::DisclosedDoorAlreadyInState);
+                }
+                if !open && self.door_obstructed(location, current.height) {
                     return Err(GameError::DoorUnavailable);
                 }
                 (

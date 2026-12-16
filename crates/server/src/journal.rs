@@ -523,13 +523,14 @@ pub enum FailureCause {
     HostRollback,
 }
 
-/// Proven, disclosed detail from a committed manual intention failure.
+/// Proven, disclosed detail from a committed intention failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordedRefusal {
     PickupStackCapacity,
     TransferQuantityUnavailable,
     TransferItemUnavailable,
+    Unfunded,
 }
 
 impl RecordedRefusal {
@@ -544,27 +545,51 @@ impl RecordedRefusal {
         }
     }
 
-    pub(crate) fn player_message(self) -> &'static str {
+    pub(crate) fn for_ability_error(error: tor_simulation::GameError) -> Option<Self> {
+        use tor_simulation::{abilities::RuleError, GameError};
+        match error {
+            GameError::Rule(RuleError::Unfunded) => Some(Self::Unfunded),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn intention_status(self) -> Option<tor_protocol::IntentionFailure> {
+        match self {
+            Self::Unfunded => Some(tor_protocol::IntentionFailure::Unfunded),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn player_message(self) -> std::borrow::Cow<'static, str> {
         match self {
             Self::PickupStackCapacity => {
                 "The destination stack cannot hold the selected amount. Try a smaller amount."
+                    .into()
             }
             Self::TransferQuantityUnavailable => {
-                "A selected quantity is unavailable. Check the amounts and try again."
+                "A selected quantity is unavailable. Check the amounts and try again.".into()
             }
             Self::TransferItemUnavailable => {
-                "A selected item is unavailable. Refresh the selection and try again."
+                "A selected item is unavailable. Refresh the selection and try again.".into()
             }
+            Self::Unfunded => tor_protocol::IntentionFailure::Unfunded.message().into(),
         }
     }
 
     pub(crate) fn applies_to(self, work: AdmittedWork<'_>) -> bool {
         match self {
-            Self::PickupStackCapacity => {
-                matches!(work, AdmittedWork::Human(Action::TransferBatch(batch)) if batch.taking())
+            Self::Unfunded => {
+                matches!(work, AdmittedWork::Human(Action::UseAbility { .. }))
             }
-            Self::TransferQuantityUnavailable | Self::TransferItemUnavailable => {
-                matches!(work, AdmittedWork::Human(Action::TransferBatch(_)))
+            Self::PickupStackCapacity
+            | Self::TransferQuantityUnavailable
+            | Self::TransferItemUnavailable => {
+                let (AdmittedWork::Human(Action::TransferBatch(batch))
+                | AdmittedWork::AutomaticPickup(Action::TransferBatch(batch))) = work
+                else {
+                    return false;
+                };
+                self != Self::PickupStackCapacity || batch.taking()
             }
         }
     }

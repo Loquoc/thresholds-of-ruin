@@ -164,12 +164,32 @@ impl Game {
         });
     }
 
+    pub(crate) fn record_action_interruption(
+        &mut self,
+        actor: ActorId,
+        intention: crate::IntentionId,
+        reason: super::ActionInterruptionReason,
+    ) {
+        self.record_committed_action_feedback(super::CommittedActionFeedback::Interrupted {
+            actor,
+            intention,
+            reason,
+        });
+    }
+
     pub(crate) fn record_committed_action_feedback(
         &mut self,
         feedback: super::CommittedActionFeedback,
     ) {
         let actor = feedback.recipient();
-        if !self.combat.characters.contains(&actor) {
+        // Strike outcomes can come from autonomous actors. Interruptions,
+        // in contrast, are recorded only for directly controlled work, which
+        // can also belong to an actor outside the scenario's player roster.
+        if matches!(
+            feedback,
+            super::CommittedActionFeedback::StrikeUnavailable { .. }
+        ) && !self.combat.characters.contains(&actor)
+        {
             return;
         }
         let rows = &mut self.script_report.committed_action_feedback;

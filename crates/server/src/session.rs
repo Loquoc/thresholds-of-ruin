@@ -1010,6 +1010,26 @@ impl Service {
                 "Rolled back {action:?} after simulation error {error:?}"
             ));
         }
+        use crate::journal::JournalContent;
+        let committed = match &result.entry.content {
+            JournalContent::IntentionFailed {
+                admission,
+                refusal: Some(_),
+                ..
+            } => self
+                .controllers
+                .get(&result.entry.actor)
+                .copied()
+                .and_then(|recipient| {
+                    let client = self.clients.get(&recipient)?;
+                    if client.role == AccessRole::Spectator {
+                        return None;
+                    }
+                    let reason = self.engine.committed_refusal(result, &client.user)?;
+                    Some((recipient, admission, reason))
+                }),
+            _ => None,
+        };
         for status in self.engine.intention_updates(result) {
             let recipients: Vec<_> = self
                 .clients
@@ -1031,15 +1051,32 @@ impl Service {
                 self.update(
                     recipient,
                     UpdateBody::Intention {
-                        failure: match owner_failure {
-                            Some(OwnerIntentionFailure::Status(reason)) => Some(*reason),
-                            Some(OwnerIntentionFailure::RolledBack(action, _)) => {
-                                Some(tor_protocol::IntentionFailure::RolledBack(*action))
-                            }
-                            _ => None,
-                        },
+                        failure: committed
+                            .filter(|(owner, admission, _)| {
+                                *owner == recipient
+                                    && status.phase == IntentionPhase::Failed
+                                    && *admission == &status.entry_id
+                            })
+                            .and_then(|(_, _, reason)| reason.intention_status())
+                            .or_else(|| match owner_failure {
+                                Some(OwnerIntentionFailure::Status(reason)) => Some(*reason),
+                                Some(OwnerIntentionFailure::RolledBack(action, _)) => {
+                                    Some(tor_protocol::IntentionFailure::RolledBack(*action))
+                                }
+                                _ => None,
+                            }),
                         status: status.clone(),
                     },
+                );
+            }
+        }
+        if let Some((owner, _, reason)) = committed {
+            // Ability refusals already travel with the intention update. Keep a
+            // single live message and use the same committed fact for History.
+            if reason.intention_status().is_none() {
+                self.send_action_refusal(
+                    owner,
+                    &Failure::new(ErrorCode::InvalidAction, &reason.player_message()),
                 );
             }
         }
@@ -1048,7 +1085,6 @@ impl Service {
         if let Some((source, OwnerIntentionFailure::Requirement(reason))) =
             &result.intention_failure
         {
-            use crate::journal::JournalContent;
             let failed = matches!(&result.entry.content,
                 JournalContent::IntentionFailed { admission, .. }
                 | JournalContent::IntentionContinuationFailed { admission, .. } if admission == source
