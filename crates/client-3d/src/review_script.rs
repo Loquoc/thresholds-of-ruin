@@ -207,6 +207,16 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
     } else {
         app.add_plugins(plugins);
     }
+    if cfg!(target_os = "android") && offscreen {
+        // No swapchain limits the number of outstanding submissions. Retire
+        // each frame before allocating the next on memory-limited tablets.
+        app.sub_app_mut(RenderApp)
+            .add_systems(Render, finish_capture_frame.in_set(RenderSystems::Cleanup));
+        // Only the directional key casts shadows in review scenes. Bevy
+        // still needs a bound depth cube even with no point shadow casters.
+        app.insert_resource(bevy::light::PointLightShadowMap { size: 4 })
+            .insert_resource(bevy::light::DirectionalLightShadowMap { size: 1024 });
+    }
     app.add_plugins(crate::surface::ProceduralMaterialPlugin);
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
         .insert_resource(GlobalAmbientLight {
@@ -284,16 +294,32 @@ fn fingerprint(bytes: &[u8]) -> String {
     });
     format!("{hash:016x}")
 }
+fn finish_capture_frame(device: Res<bevy::render::renderer::RenderDevice>) {
+    let _ = device.poll(bevy::render::render_resource::PollType::wait_indefinitely());
+}
+
+fn pipeline_failure(state: &CachedPipelineState) -> Option<String> {
+    use bevy::shader::ShaderCacheError;
+    match state {
+        // These remain in Bevy's waiting queue until their assets arrive.
+        // The scene deadline still bounds a missing shader or import.
+        CachedPipelineState::Err(
+            ShaderCacheError::ShaderNotLoaded(_) | ShaderCacheError::ShaderImportNotYetAvailable,
+        ) => None,
+        CachedPipelineState::Err(e) => Some(format!("{e:?}")),
+        _ => None,
+    }
+}
+
 fn renderer_ready(
     readiness: Res<Readiness>,
     pipelines: Res<PipelineCache>,
     meshes: Res<RenderAssets<RenderMesh>>,
     adapter: Res<RenderAdapterInfo>,
 ) {
-    let error = pipelines.pipelines().find_map(|p| match &p.state {
-        CachedPipelineState::Err(e) => Some(format!("{e:?}")),
-        _ => None,
-    });
+    let error = pipelines
+        .pipelines()
+        .find_map(|p| pipeline_failure(&p.state));
     let mut state = readiness.0.lock().unwrap();
     let ready = error.is_none()
         && pipelines.waiting_pipelines().next().is_none()
@@ -1009,6 +1035,21 @@ pub(crate) fn cli(arguments: &[String]) -> Result<(), crate::Error> {
 #[cfg(test)]
 mod timing_tests {
     use super::*;
+
+    #[test]
+    fn pending_shader_assets_do_not_abort_capture() {
+        use bevy::shader::ShaderCacheError;
+        let failure = |error| pipeline_failure(&CachedPipelineState::Err(error));
+        assert_eq!(
+            failure(ShaderCacheError::ShaderNotLoaded(
+                Handle::<Shader>::default().id()
+            )),
+            None
+        );
+        assert_eq!(failure(ShaderCacheError::ShaderImportNotYetAvailable), None);
+        assert!(failure(ShaderCacheError::CreateShaderModule("invalid".into())).is_some());
+    }
+
     #[test]
     fn cloth_contact_counts_are_additive_capture_metadata() {
         let report = cloth_contact_report(
