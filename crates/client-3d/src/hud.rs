@@ -322,6 +322,14 @@ fn spawn_gauge(
     });
 }
 
+fn system_margins(android: bool) -> (Val, Val) {
+    if android {
+        (Val::Px(28.0), Val::Px(40.0))
+    } else {
+        (Val::Px(12.0), Val::Px(8.0))
+    }
+}
+
 pub(crate) fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -333,6 +341,9 @@ pub(crate) fn setup(
         .map(|settings| settings.clone())
         .unwrap_or_default();
     let (standalone, is_touch) = (session.is_some(), touch.is_some());
+    // NativeActivity on Fire OS draws beneath the system bars. Use logical
+    // units so changing render scale leaves these margins intact.
+    let (top, bottom) = system_margins(cfg!(target_os = "android"));
     let hp_image = images.add(Image::new(
         Extent3d {
             width: ORB_SIZE as u32,
@@ -373,7 +384,7 @@ pub(crate) fn setup(
             FocusPolicy::Pass,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(12.0),
+                top,
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -428,7 +439,7 @@ pub(crate) fn setup(
                 border_radius: BorderRadius::all(Val::Px(3.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(14.0),
-                top: Val::Px(12.0),
+                top,
                 max_width: Val::Percent(32.0),
                 max_height: Val::Px(220.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
@@ -447,7 +458,7 @@ pub(crate) fn setup(
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(14.0),
-                top: Val::Px(12.0),
+                top,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::FlexEnd,
                 row_gap: Val::Px(4.0),
@@ -501,7 +512,7 @@ pub(crate) fn setup(
             GlobalZIndex(1),
             Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(8.0),
+                bottom,
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -1037,6 +1048,7 @@ mod tests {
 
     #[test]
     fn action_dock_constrains_its_center_between_the_orbs() {
+        assert_eq!(system_margins(true), (Val::Px(28.0), Val::Px(40.0)));
         for touch in [false, true] {
             let mut app = App::new();
             app.init_resource::<Assets<Image>>()

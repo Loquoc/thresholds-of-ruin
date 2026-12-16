@@ -31,7 +31,7 @@ use std::{
 };
 use tor_protocol::ActorId;
 
-/// Saves shown on one page of the load list.
+/// Bound both lists so the bottom controls clear the tablet navigation bar.
 const PAGE: usize = 6;
 /// The title stays at least this long, so it reads as a screen, not a flicker.
 const TITLE_SECONDS: f32 = 1.2;
@@ -73,7 +73,8 @@ pub(crate) struct MenuModel {
     pub(crate) seed: String,
     pub(crate) saves: Vec<SavedGame>,
     pub(crate) save: Option<usize>,
-    pub(crate) page: usize,
+    scenario_page: usize,
+    save_page: usize,
     pub(crate) error: Option<String>,
 }
 
@@ -103,17 +104,33 @@ impl MenuModel {
     }
     pub(crate) fn set_saves(&mut self, saves: Vec<SavedGame>) {
         self.save = (!saves.is_empty()).then_some(0);
-        self.page = 0;
+        self.save_page = 0;
         self.saves = saves;
     }
     pub(crate) fn pages(&self) -> usize {
-        self.saves.len().div_ceil(PAGE).max(1)
+        match self.tab {
+            Tab::New => self.scenarios.len(),
+            Tab::Load => self.saves.len(),
+        }
+        .div_ceil(PAGE)
+        .max(1)
+    }
+    fn current_page(&self) -> usize {
+        match self.tab {
+            Tab::New => self.scenario_page,
+            Tab::Load => self.save_page,
+        }
     }
     pub(crate) fn turn_page(&mut self, forward: bool) {
-        self.page = if forward {
-            (self.page + 1).min(self.pages() - 1)
+        let last = self.pages() - 1;
+        let page = match self.tab {
+            Tab::New => &mut self.scenario_page,
+            Tab::Load => &mut self.save_page,
+        };
+        *page = if forward {
+            (*page + 1).min(last)
         } else {
-            self.page.saturating_sub(1)
+            page.saturating_sub(1)
         };
     }
     /// What Start or Load would begin, or why it cannot.
@@ -237,6 +254,7 @@ impl Session {
             .iter()
             .find_map(|id| menu.scenarios.iter().position(|choice| choice.id == *id))
             .unwrap_or(0);
+        menu.scenario_page = menu.scenario / PAGE;
         menu.set_seed(local_host::random_seed());
         menu.set_saves(local_host::list_saves(&save_root));
         if menu.scenarios.is_empty() {
@@ -885,11 +903,13 @@ fn row(
 ) {
     parent
         .spawn(Node {
+            // Fractional Android render scales can round the row narrower
+            // than its children when rebuilding the menu after gameplay.
+            // Keep the keypad and Start beside the paged scenario list.
             flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
+            flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::Center,
             column_gap: Val::Px(gap),
-            row_gap: Val::Px(gap),
             ..default()
         })
         .with_children(children);
@@ -904,6 +924,26 @@ fn column(parent: &mut ChildSpawnerCommands, children: impl FnOnce(&mut ChildSpa
             ..default()
         })
         .with_children(children);
+}
+
+fn pager(list: &mut ChildSpawnerCommands, model: &MenuModel) {
+    if model.pages() <= 1 {
+        return;
+    }
+    let (previous, next) = match model.tab {
+        Tab::New => ("Previous", "Next"),
+        Tab::Load => ("Newer", "Older"),
+    };
+    row(list, 12.0, |pages| {
+        button(pages, Control::Page(false), previous, false, 112.0);
+        line(
+            pages,
+            format!("{} / {}", model.current_page() + 1, model.pages()),
+            18.0,
+            chrome::MUTED,
+        );
+        button(pages, Control::Page(true), next, false, 112.0);
+    });
 }
 
 fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
@@ -931,7 +971,9 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
         Tab::New => row(body, 48.0, |sides| {
             column(sides, |list| {
                 line(list, "Scenario", 18.0, chrome::MUTED);
-                for (index, scenario) in model.scenarios.iter().enumerate() {
+                pager(list, model);
+                let start = model.scenario_page * PAGE;
+                for (index, scenario) in model.scenarios.iter().enumerate().skip(start).take(PAGE) {
                     button(
                         list,
                         Control::Scenario(index),
@@ -965,13 +1007,18 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
                     button(keys, Control::Digit(0), "0", false, 64.0);
                     button(keys, Control::Random, "Random", false, 64.0);
                 });
+                if let Some(selected) = model.scenarios.get(model.scenario) {
+                    line(seed, selected.label(), 18.0, chrome::GOLD);
+                }
+                button(seed, Control::Start, "Start New Game", true, 260.0);
+                button(seed, Control::Quit, "Quit", false, 260.0);
             });
         }),
         Tab::Load => column(body, |list| {
             if model.saves.is_empty() {
                 line(list, "No saved games yet.", 20.0, chrome::MUTED);
             }
-            let start = model.page * PAGE;
+            let start = model.save_page * PAGE;
             for (index, saved) in model.saves.iter().enumerate().skip(start).take(PAGE) {
                 button(
                     list,
@@ -981,33 +1028,13 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
                     560.0,
                 );
             }
-            if model.pages() > 1 {
-                row(list, 12.0, |pages| {
-                    button(pages, Control::Page(false), "Newer", false, 120.0);
-                    line(
-                        pages,
-                        format!("Page {} of {}", model.page + 1, model.pages()),
-                        18.0,
-                        chrome::MUTED,
-                    );
-                    button(pages, Control::Page(true), "Older", false, 120.0);
-                });
-            }
+            pager(list, model);
+            row(list, 16.0, |actions| {
+                button(actions, Control::Start, "Load Selected Save", true, 240.0);
+                button(actions, Control::Quit, "Quit", false, 140.0);
+            });
         }),
     }
-    row(body, 16.0, |actions| {
-        button(
-            actions,
-            Control::Start,
-            match model.tab {
-                Tab::New => "Start New Game",
-                Tab::Load => "Load Selected Save",
-            },
-            true,
-            240.0,
-        );
-        button(actions, Control::Quit, "Quit", false, 140.0);
-    });
 }
 
 fn confirm(body: &mut ChildSpawnerCommands) {
