@@ -32,7 +32,7 @@ use std::{
 use tor_protocol::ActorId;
 
 /// Bound both lists so the bottom controls clear the tablet navigation bar.
-const PAGE: usize = 6;
+const PAGE: usize = 5;
 /// The title stays at least this long, so it reads as a screen, not a flicker.
 const TITLE_SECONDS: f32 = 1.2;
 /// Frames the finished world must have been presented before it is revealed.
@@ -946,6 +946,14 @@ fn pager(list: &mut ChildSpawnerCommands, model: &MenuModel) {
     });
 }
 
+// Keep the primary action above tall controls and clear of Android's navigation bar.
+fn game_actions(parent: &mut ChildSpawnerCommands, label: &str) {
+    row(parent, 12.0, |actions| {
+        button(actions, Control::Start, label, true, 220.0);
+        button(actions, Control::Quit, "Quit", false, 100.0);
+    });
+}
+
 fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
     heading(body, 48.0);
     row(body, 12.0, |tabs| {
@@ -984,6 +992,10 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
                 }
             });
             column(sides, |seed| {
+                if let Some(selected) = model.scenarios.get(model.scenario) {
+                    line(seed, selected.label(), 18.0, chrome::GOLD);
+                }
+                game_actions(seed, "Start New Game");
                 line(seed, "Seed", 18.0, chrome::MUTED);
                 line(
                     seed,
@@ -1007,14 +1019,10 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
                     button(keys, Control::Digit(0), "0", false, 64.0);
                     button(keys, Control::Random, "Random", false, 64.0);
                 });
-                if let Some(selected) = model.scenarios.get(model.scenario) {
-                    line(seed, selected.label(), 18.0, chrome::GOLD);
-                }
-                button(seed, Control::Start, "Start New Game", true, 260.0);
-                button(seed, Control::Quit, "Quit", false, 260.0);
             });
         }),
         Tab::Load => column(body, |list| {
+            game_actions(list, "Load Selected Save");
             if model.saves.is_empty() {
                 line(list, "No saved games yet.", 20.0, chrome::MUTED);
             }
@@ -1029,10 +1037,6 @@ fn menu(body: &mut ChildSpawnerCommands, model: &MenuModel) {
                 );
             }
             pager(list, model);
-            row(list, 16.0, |actions| {
-                button(actions, Control::Start, "Load Selected Save", true, 240.0);
-                button(actions, Control::Quit, "Quit", false, 140.0);
-            });
         }),
     }
 }
