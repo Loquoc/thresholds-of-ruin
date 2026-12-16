@@ -448,7 +448,10 @@ fn hip_parts(p: &mut Parts, figure: &Figure) {
         );
         return;
     }
-    if !furry {
+    // The continuous robe and waist bridge cover the pelvis. Retain
+    // its support for fitting, but do not emit a second moving seat
+    // that can poke through the back of the cloth.
+    if !(furry || fitted_robe && body.woman) {
         let seat = outfit.seat(l.skin);
         let high_cut = matches!(outfit.legs, Legs::Bare(_));
         let r = body.pelvis_radii();
@@ -1261,10 +1264,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             -0.025,
             u64::from(l.v.pattern),
         );
-        if body.woman
-            && (neckline.is_some()
-                || l.equipment.outerwear() == Some(outfit::outerwear::OuterwearAppearance::Robe))
-        {
+        if (body.woman && neckline.is_some()) || l.equipment.wrap_robe(body.woman) {
             open_cowl(&mut p.matte, collar, color);
         } else {
             draped_cloth(&mut p.matte, collar, color, None);
@@ -2000,7 +2000,9 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         ..
     } = figure;
     let metal = outfit.arms == Arms::Plate;
-    // Anything attached to or fitted over the arm needs the complete recipe.
+    // The wrap owns the upper sleeve. Use the fitted cloth surface
+    // directly, avoiding a second shell over hidden puffs and pauldrons.
+    let wrap = l.equipment.wrap_robe(body.woman);
     let plain = !kit.ghost
         && !style.trailing_ghost()
         && !blocky
@@ -2024,10 +2026,18 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             build: b,
             length: arm_len,
             muscle: body.profile.muscle,
-            bare: metal || bare_arms,
-            color: sleeve,
+            bare: !wrap && (metal || bare_arms),
+            color: if wrap {
+                outfit::outerwear::OuterwearAppearance::Robe.recipe().cloth
+            } else {
+                sleeve
+            },
         };
         let build = |p: &mut Parts| {
+            if wrap {
+                surface.emit(&mut p.matte);
+                return;
+            }
             let m = if metal { &mut p.metal } else { &mut p.matte };
             if blocky {
                 stone(m, Vec3::Y * -0.16, Vec3::new(0.085, 0.17, 0.085), sleeve, 8);
@@ -2105,7 +2115,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 equipment_outerwear::emit_robe_sleeve(p, outerwear, 0.31 * arm_len, b, true);
             }
         };
-        let upper = if plain {
+        let upper = if plain || (wrap && !kit.ghost) {
             kit.shared_joint(arm, torso, shoulder, surface.source(), build)
         } else {
             kit.joint(arm, torso, shoulder, &format!("arm{tag}"), build)

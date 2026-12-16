@@ -162,7 +162,14 @@ impl Composition {
             .compose_with_clearance(outfit, HoodClearance::for_style(look.style));
         let body = look.equipment.body;
         let mut armor_panel = None;
-        if let Some(color) = body.and_then(BodyItem::tassets) {
+        if look.equipment.wrap_robe(look.v.woman) {
+            // The long wrap conceals short tunic tails and armor panels.
+            // Their flared hem would otherwise widen the moving robe all
+            // around the hips. Long and layered skirts keep their contact.
+            outfit.skirt = outfit
+                .skirt
+                .filter(|skirt| skirt.length > 0.26 || skirt.layers.iter().any(Option::is_some));
+        } else if let Some(color) = body.and_then(BodyItem::tassets) {
             let plated_legs = outfit.legs == Legs::Plate;
             if outfit
                 .skirt
@@ -238,6 +245,10 @@ impl Equipment {
         } else {
             Self::default()
         }
+    }
+
+    pub(crate) fn wrap_robe(self, woman: bool) -> bool {
+        woman && self.outerwear() == Some(OuterwearAppearance::Robe)
     }
 
     pub fn outerwear(self) -> Option<OuterwearAppearance> {
@@ -424,6 +435,28 @@ fn tassets(color: Vec3, under: Option<Skirt>, plated_legs: bool) -> Skirt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrap_robe_omits_hidden_hip_panels_but_restores_them_when_removed() {
+        let mut look = Look::with_choice(
+            CreatureModel::Human,
+            18,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .dressed(Wardrobe::Adventurer);
+        look.equipment.select("plate-mail").unwrap();
+        let armored = Composition::resolve(&look);
+        assert!(armored.outfit.skirt.is_some());
+        look.equipment.select("robe").unwrap();
+        let covered = Composition::resolve(&look);
+        assert_eq!(covered.body, armored.body);
+        assert!(covered.tassets.is_none() && covered.outfit.skirt.is_none());
+        look.equipment.back = None;
+        assert_eq!(Composition::resolve(&look), armored);
+    }
 
     #[test]
     fn wearer_pigments_preserve_shading_and_fixed_color_identity() {

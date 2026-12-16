@@ -1981,7 +1981,12 @@ class Native3DProcesses(ProcessTestCase):
             "version": 1, "hz": 50, "viewport": [1200, 800], "actors": actors,
             "cameras": [{"id": "front", "position": [0, 1.1, 2.8],
                          "target": [0, 0.81, 0], "fov_degrees": 42}],
-            "events": [], "captures": [{"tick": 0, "name": "cuts", "camera": "front"}],
+            "events": [{"tick": 1, "actor": "Human", "operation": {
+                "type": "teleport", "position": [0, 0, 0], "yaw": 180}},
+                {"tick": 1, "actor": "Mage", "operation": {
+                    "type": "teleport", "position": [0.96, 0, 0], "yaw": 180}}],
+            "captures": [{"tick": 0, "name": "cuts", "camera": "front"},
+                         {"tick": 5, "name": "back", "camera": "front"}],
         }
         source = self.directory / "cuts.json"
         source.write_text(json.dumps(script), encoding="utf-8")
@@ -2003,6 +2008,23 @@ class Native3DProcesses(ProcessTestCase):
                 widths = [sum(skin(row, x) for x in range(center - 15, center + 15))
                           for row in rows[294:313]]
                 self.assertGreaterEqual(sum(width >= 12 for width in widths), 9)
+
+        # A covered short sleeve must not push a shelf out of the robe.
+        def robe_span(y):
+            row = rows[y]
+            red = [x for x in range(820, 1100) if row[x * stride] > 1.6 * row[x * stride + 1]]
+            self.assertTrue(red)
+            return max(red) - min(red)
+
+        with self.subTest(view="shoulder"):
+            self.assertLess(max(map(robe_span, range(302, 318))), 1.10 * robe_span(343))
+
+        # The full-length wrap covers the trousers across the rear hips.
+        _, _, stride, rows = decode_png((output / "back.png").read_bytes())
+        with self.subTest(view="back"):
+            for row in rows[446:490]:
+                self.assertGreater(sum(row[x * stride] > 1.65 * row[x * stride + 1]
+                                       for x in range(570, 630)), 50)
 
     @model_generation.local
     def test_opera_cloak_shows_a_fold_of_red_lining_from_behind(self):
