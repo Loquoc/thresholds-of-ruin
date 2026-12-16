@@ -142,3 +142,31 @@ the file is readable by anyone with debugging access to the device.
 A startup error is written to `error.txt` beside `args.txt`, since Android
 discards the client's standard error. `TOR_RENDER_REPORT=5` logs frame timing
 every five seconds, readable with `adb logcat`.
+
+### Measuring uneven frame delivery
+
+While the client is running, sample the active NativeActivity layer from the
+repository root. Add `--separate` for the test package. Use a new directory
+for each capture, or omit `--save` to print only the summary.
+
+```powershell
+python crates/client-3d/android/presentations.py --seconds 15 --save .local/display
+python crates/client-3d/android/presentations.py --replay (Get-ChildItem .local/display/*.txt | Sort-Object Name | Select-Object -ExpandProperty FullName)
+```
+
+The first snapshot supplies a starting timestamp. The helper polls Android's
+SurfaceFlinger history, ignores pending frames and requires consecutive
+snapshots to overlap. It reports intervals between completed presentations.
+A stall still in progress at the end of the capture has no closing timestamp.
+On a 60 Hz panel, `refresh_counts` bins of 2 and 3 correspond to roughly
+33 and 50 ms. A long interval alone cannot identify a skipped animation
+pose. Compare the same camera, actor count and render scale and check the
+client's own timing alongside the display sample.
+
+In a Fire HD 10 debug check of Peaceful Menagerie at distance 9 with 27
+posed rigs and 40% render scale, the client reported 24.97 FPS over 15
+seconds. A 10-second display sample during that run measured 24.91 FPS,
+with 105 of 251 intervals lasting about three refreshes. Forcing
+`low,rigid_batches=on` in a separate comparison reduced mesh entities
+from 736 to 454 but reduced throughput from 24.87 to 23.10 FPS. Keep
+the default grouping policy for this tablet.
