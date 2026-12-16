@@ -1032,13 +1032,19 @@ class ProjectileProcesses(ProcessTestCase):
         owner.stop()
         window, before = self.window()
         original = item(before, "arrow")
+        # These were acquired from the floor, not the character's known starting gear.
+        # Quivering cannot disclose unlearned curse or enchantment facts.
+        self.assertEqual(original["knowledge"]["buc"], "item.buc.unknown")
+        enchantments = original["knowledge"]["enchantments"]
+        self.assertIsNone(enchantments.get("hit"))
+        self.assertIsNone(enchantments.get("damage"))
         self.assertEqual(int(original["quantity"]), 6)
         self.assertEqual(len(self.arrow_positions(before)), 1)
 
         aim = self.key(window, "fire")
         if not aim["projectile_prompt"]:
             aim = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
-        self.assertEqual(aim["quiver_notice"], "You quiver the uncursed +0 arrow.")
+        self.assertEqual(aim["quiver_notice"], "You quiver the arrow.")
         self.key(window, "escape")
         pickup = self.key(window, "pickup", wait_for_simulation=False)
         done = self.settle()
