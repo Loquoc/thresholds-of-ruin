@@ -131,6 +131,59 @@ fn worker_sculpts_share_the_idle_budget_and_stay_out_of_the_main_library() {
 }
 
 #[test]
+fn concurrent_workers_generate_a_frequent_part_only_once_with_local_mesh_ids() {
+    let (library, _) = fixture();
+    let builds = std::sync::atomic::AtomicUsize::new(0);
+    let sources = Arc::new(WorkerSources::default());
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for index in 0..2 {
+            let mut worker = PropLibrary::worker(library.materials.clone());
+            worker.worker_sources = Some(sources.clone());
+            let barrier = &barrier;
+            let builds = &builds;
+            scope.spawn(move || {
+                let mut meshes = Assets::default();
+                if index == 1 {
+                    let _other = triangle().finish(&mut meshes, &worker.materials);
+                }
+                barrier.wait();
+                let model = worker.get_shared("trousers".into(), &mut meshes, || {
+                    builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    triangle()
+                });
+                assert_eq!(meshes.len(), index + 1);
+                assert_eq!(
+                    meshes.get(&model.parts[0].mesh).unwrap().count_vertices(),
+                    3
+                );
+                let again =
+                    worker.get_shared("trousers".into(), &mut meshes, || panic!("local miss"));
+                assert_eq!(again.parts[0].mesh, model.parts[0].mesh);
+            });
+        }
+    });
+    assert_eq!(builds.into_inner(), 1);
+    assert_eq!(*sources.bytes.lock().unwrap(), 0);
+}
+
+#[test]
+fn worker_exchange_bounds_unclaimed_meshes_and_recipes() {
+    let pool = WorkerSources::default();
+    for i in 0..WARM_MODEL_LIMIT / 4 {
+        assert!(pool.slot(&i.to_string()).is_some());
+    }
+    assert!(pool.slot("overflow").is_none());
+    assert!(pool.slot("0").is_some());
+    let meshes = Assets::default();
+    let model = Model::default();
+    assert!(pool
+        .offer(&model, &meshes, WARM_PAYLOAD_LIMIT / 4)
+        .is_some());
+    assert!(pool.offer(&model, &meshes, 1).is_none());
+}
+
+#[test]
 fn only_workers_prefer_shared_sources_within_the_existing_idle_limits() {
     for worker in [false, true] {
         let (mut library, mut meshes) = fixture();

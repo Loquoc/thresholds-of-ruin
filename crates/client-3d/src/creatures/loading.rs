@@ -302,6 +302,7 @@ impl GenericStandIns {
 #[derive(Resource, Default)]
 pub(crate) struct ModelLoading {
     workers: [Worker; 2],
+    sources: Option<std::sync::Arc<crate::props::WorkerSources>>,
     next_install: usize,
 }
 
@@ -421,7 +422,10 @@ impl Detail {
         // The extra joint data and skin updates pay off when shadow and
         // occlusion prepasses also submit each part. Keep the single-pass
         // path on the lower-memory shared rigid meshes.
-        if profile.shadows && profile.ambient_occlusion {
+        if profile
+            .rigid_batches
+            .unwrap_or(profile.shadows && profile.ambient_occlusion)
+        {
             Self::Batched
         } else {
             Self::Reduced
@@ -488,14 +492,16 @@ impl Generator {
         if let Some(hair) = &mut rig.hair {
             hair.batch(&mut world, &mut self.meshes);
         }
-        if mode == Detail::Batched {
+        let batches = if mode == Detail::Batched {
             detail::rigid::batch(
                 &mut world,
                 &mut self.meshes,
-                &self.library.materials,
+                &self.library,
                 rig.joint(J::Lift).expect("live rig root"),
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
         let mut used: HashSet<_> = world
             .query::<&Mesh3d>()
             .iter(&world)
@@ -509,13 +515,16 @@ impl Generator {
             },
         );
         world.entity_mut(root).insert(rig);
-        let models = self.library.prepared_models(&used);
+        let mut models = self.library.prepared_models(&used);
         let detail = if mode != Detail::Full {
             detail::prepare(&mut world, &self.meshes, &mut self.sources, &models)
         } else {
             Vec::new()
         };
         let meshes = self.export_meshes(used, &models, &detail);
+        // Move batch buffers out of the worker once. Only the renderer
+        // caches them, independently of each actor's joint palette.
+        models.extend(batches);
         let prepared = Prepared {
             detail,
             world,
@@ -736,7 +745,13 @@ impl Worker {
         installed_live
     }
 
-    fn start(&mut self, world: &World, job: Job, look: Look) {
+    fn start(
+        &mut self,
+        world: &World,
+        job: Job,
+        look: Look,
+        sources: Option<std::sync::Arc<crate::props::WorkerSources>>,
+    ) {
         self.actor = match job {
             Job::Live { entity, .. } => Some(entity),
             Job::Generic { .. } => None,
@@ -758,6 +773,7 @@ impl Worker {
         let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         self.task = Some(pool.spawn(async move {
             let mut generator = generator.unwrap_or_else(|| Generator::new(materials));
+            generator.library.worker_sources = sources;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 generator.prepare_with_detail(&look, mode)
             }))
@@ -768,6 +784,7 @@ impl Worker {
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_else(|| "unknown worker panic".into())
             });
+            generator.library.worker_sources = None;
             if result.is_err() {
                 generator.collect();
             }
@@ -877,7 +894,8 @@ fn poll_workers(world: &mut World, limit: usize) {
             if crate::props::profile_builds() {
                 eprintln!("3d_model_dispatch worker={index} limit={limit}");
             }
-            loading.workers[index].start(world, job, look);
+            let sources = (limit > 1).then(|| loading.sources.get_or_insert_default().clone());
+            loading.workers[index].start(world, job, look, sources);
         } else {
             break;
         }
@@ -896,7 +914,11 @@ fn poll_workers(world: &mut World, limit: usize) {
                 model,
                 base_scale: look.scale,
             };
-            loading.workers[0].start(world, job, look);
+            // The palette often needs a part built only by the second
+            // worker. Finish consuming that burst before releasing it.
+            loading.workers[0].start(world, job, look, loading.sources.clone());
+        } else {
+            loading.sources = None;
         }
     }
     if !installed_live {

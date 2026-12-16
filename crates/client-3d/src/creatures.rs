@@ -1864,7 +1864,11 @@ impl Anim {
         } else {
             None
         };
-        self.contacts = WalkContacts::default();
+        // Preserve the incoming stride for upper-body cues and jump entry.
+        // The pose system releases support on takeoff or for unsupported rigs.
+        if !matches!(action, Move::Jump | Move::Gesture | Move::Focus) || self.action.is_some() {
+            self.contacts = WalkContacts::default();
+        }
         self.action = Some((action, 0.0));
     }
 

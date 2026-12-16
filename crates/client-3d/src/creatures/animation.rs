@@ -212,10 +212,16 @@ type AnimatedRig<'a> = (
     Has<Parked>,
 );
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct AnimationClock<'w> {
+    time: Res<'w, Time>,
+    pace: Option<Res<'w, crate::playback::Pace>>,
+    bored: Option<Res<'w, Boredom>>,
+}
+
 /// Advance all timers, but only pose creatures in the current presentation.
 pub fn animate(
-    (time, pace): (Res<Time>, Option<Res<crate::playback::Pace>>),
-    bored: Option<Res<Boredom>>,
+    clock: AnimationClock,
     mut profile: Option<ResMut<MotionProfile>>,
     game: Option<Res<crate::Game>>,
     mut rigs: Query<AnimatedRig<'_>>,
@@ -231,7 +237,7 @@ pub fn animate(
     }
     // Authored poses and effects share elapsed presentation time. A slow frame
     // must not let a projectile land before the matching hurt or death pose.
-    let elapsed = crate::playback::Pace::of(pace, time.delta_secs());
+    let elapsed = crate::playback::Pace::of(clock.pace, clock.time.delta_secs());
     // A held presentation frame must retain contact history and cloth transforms,
     // not re-evaluate the pose with a zero step.
     if elapsed <= 0.0 {
@@ -241,7 +247,7 @@ pub fn animate(
     let dt = elapsed.min(0.05);
 
     // Left alone for a minute, everyone starts to amuse themselves.
-    let fun = bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
+    let fun = clock.bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
     let eye = scheduling
         .camera
         .iter()
@@ -332,7 +338,7 @@ pub fn animate(
             && !placed
             && delta.y.abs() <= 0.001
             && !anim.quiet
-            && (anim.action.is_none() || walking_out_of_strike)
+            && (uses_walk_support(&rig, &anim) || walking_out_of_strike)
             && anim.dead.is_none();
         // A flinch or a sidestep keeps the feet where they stand: dropping
         // their support would snap them from the floor in a single frame.
@@ -651,7 +657,10 @@ pub(crate) fn refresh_pose(
         if anim.contacts.rig != rig.joint(J::Lift) {
             anim.contacts = WalkContacts::default();
         }
-        let supported = anim.contacts.rig.is_some() && anim.action.is_none() && anim.dead.is_none();
+        let supported =
+            anim.contacts.rig.is_some() && uses_walk_support(&rig, &anim) && anim.dead.is_none();
+        // A zero-time refresh must not turn a live stride into a stop.
+        let moving = supported && anim.contacts.settle.is_none();
         let frame = present_pose(
             &mut rig,
             &mut anim,
@@ -659,7 +668,7 @@ pub(crate) fn refresh_pose(
             0.0,
             0.0,
             supported,
-            false,
+            moving,
             &mut meshes,
             &mut joints,
             None,
@@ -1075,7 +1084,11 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     if !rig.style.trailing_ghost() {
         if world_walk {
+            let base_y = p.off[J::Lift as usize].y;
             grounded_world_walk(&mut p, rig, a, dt, moving);
+            if m == Some(Move::Jump) {
+                grounded_jump(&mut p, rig, t, base_y);
+            }
         } else if rig.plan == Plan::Biped && a.dead.is_none() {
             if let Some(m) = m {
                 grounded_action(&mut p, rig, a, m, t);
@@ -2065,7 +2078,53 @@ fn drain_reach(t: f32) -> f32 {
     envelope(t, 0.0, 0.3, 0.45, 0.6)
 }
 
+fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
+    match a.action {
+        None => true,
+        // These cues leave a moving character free to keep walking.
+        Some((Move::Gesture | Move::Focus, _)) => rig.plan == Plan::Biped,
+        // Keep the incoming foot anchors through the gather. Seed fresh
+        // anchors on landing so they are ready before the knees straighten.
+        Some((Move::Jump, t)) if rig.plan == Plan::Biped => {
+            !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t)
+        }
+        _ => false,
+    }
+}
+
+fn grounded_jump(p: &mut Pose, rig: &Rig, t: f32, base_y: f32) {
+    let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    // The body drops into the crouch, springs and flies; the feet stay
+    // planted until takeoff and tuck beneath it in the air.
+    let (gather, rise, tuck) = jump_profile(t);
+    let scale = rig.humanoid.map_or(1.0, |body| body.build);
+    let standing_y = p.off[J::Lift as usize].y;
+    p.off[J::Lift as usize].y = base_y + (rise - 0.16 * gather) * scale;
+    let mut contacts = biped_rest_contacts(rig);
+    for contact in &mut contacts {
+        contact.y += (rise + 0.09 * tuck) * scale;
+    }
+    fit_biped_support(p, rig, &contacts, 1.0);
+    // Compute the reachable target at full crouch, then blend the knees
+    // from the incoming pose. Near a straight leg the height lost to a
+    // bend is proportional to angle squared. A linear drop here would
+    // drive the ankles through the floor during entry and recovery.
+    solve_biped_contacts(p, rig, &contacts, weight);
+    let lift = &mut p.off[J::Lift as usize].y;
+    *lift = standing_y + (*lift - standing_y) * weight * weight;
+    p.r(J::FootL, bow(-0.5 * tuck));
+    p.r(J::FootR, bow(-0.5 * tuck));
+}
+
 fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
+    if m == Move::Jump {
+        let base_y = p.off[J::Lift as usize].y;
+        if a.speed > 0.0 && !(ACTION_SUPPORT_IN..=ACTION_SUPPORT_OUT).contains(&t) {
+            grounded_walk(p, rig, a);
+        }
+        grounded_jump(p, rig, t, base_y);
+        return;
+    }
     let mut weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
     if m == Move::Drain && rig.style == Style::Wraith {
         // Support the forward reach, then let the legs return with the hips.
@@ -2083,29 +2142,6 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         return;
     }
     let walking = biped_walk_contacts(rig, a);
-    if m == Move::Jump {
-        // The body drops into the crouch, springs and flies; the feet stay
-        // planted until takeoff and tuck beneath it in the air.
-        let (gather, rise, tuck) = jump_profile(t);
-        let scale = rig.humanoid.map_or(1.0, |body| body.build);
-        let standing_y = p.off[J::Lift as usize].y;
-        p.off[J::Lift as usize].y += (rise - 0.16 * gather) * scale;
-        let mut contacts = biped_rest_contacts(rig);
-        for contact in &mut contacts {
-            contact.y += (rise + 0.09 * tuck) * scale;
-        }
-        fit_biped_support(p, rig, &contacts, 1.0);
-        // Compute the reachable target at full crouch, then blend the knees
-        // from the incoming pose. Near a straight leg the height lost to a
-        // bend is proportional to angle squared. A linear drop here would
-        // drive the ankles through the floor during entry and recovery.
-        solve_biped_contacts(p, rig, &contacts, weight);
-        let lift = &mut p.off[J::Lift as usize].y;
-        *lift = standing_y + (*lift - standing_y) * weight * weight;
-        p.r(J::FootL, bow(-0.5 * tuck));
-        p.r(J::FootR, bow(-0.5 * tuck));
-        return;
-    }
     if matches!(m, Move::Step | Move::Mend) {
         let (mut planned, foot_angle) = if m == Move::Mend {
             mend_contacts(p, rig, t, weight)
@@ -2858,9 +2894,12 @@ fn biped_pose(
     p.r(J::ShinL, fwd(-((w + 0.9).sin().max(0.0) * 0.9 * s)));
     p.r(J::ShinR, fwd(-((w + 0.9 + PI).sin().max(0.0) * 0.9 * s)));
     let gait = biped_gait(rig.style);
-    let blend = ease(s * 4.0);
-    let walking = m.is_none();
-    let cycle = if walking { w * gait.cadence } else { w };
+    let busy = m.map_or(0.0, |_| envelope(t, 0.0, 0.12, 0.85, 1.0));
+    // Fade the walk on its own cadence. Switching to another oscillator
+    // at either action boundary makes the shoulders snap mid-stride.
+    let blend = ease(s * 4.0) * (1.0 - busy);
+    let cycle = w * gait.cadence;
+    let lead = cycle.cos() * blend;
     // Contact phase zero is left-foot forward. Its opposite shoulder and arm
     // lead at the same time, rather than lagging the new foot path by a quarter.
     // Her arms swing a little less, carried close by the body.
@@ -2869,32 +2908,18 @@ fn biped_pose(
     } else {
         1.0
     };
-    let arm_swing = if walking {
-        cycle.cos() * gait.arm * blend * poise
-    } else {
-        swing * 0.7
-    };
-    let twist = if walking {
-        cycle.cos() * 0.08 * blend
-    } else {
-        w.sin() * 0.12 * s
-    };
-    let bob = if walking {
-        -(cycle * 2.0).cos() * gait.bounce * blend
-    } else {
-        -(w * 2.0).cos() * 0.016 * s
-    };
+    let arm_swing = lead * gait.arm * poise;
+    let twist = lead * 0.08;
+    let bob = -(cycle * 2.0).cos() * gait.bounce * blend;
     p.o(J::Lift, Vec3::Y * bob);
     p.r(
         J::Torso,
         Quat::from_rotation_y(twist) * bow(rig.hunch + 0.08 * s + breath * 0.015),
     );
-    if walking {
-        p.r(
-            J::Hips,
-            Quat::from_rotation_y(-cycle.cos() * if lumber { 0.014 } else { 0.025 } * blend),
-        );
-    }
+    p.r(
+        J::Hips,
+        Quat::from_rotation_y(-lead * if lumber { 0.014 } else { 0.025 }),
+    );
     if rig.humanoid.is_some_and(|body| body.bust.is_some()) && !zombie {
         // Her carriage: the pelvis tips forward a little, the chest lifts
         // against it and the head levels, the S-curve of the concept sheets.
@@ -2903,7 +2928,7 @@ fn biped_pose(
         p.r(J::Head, bow(0.04));
     }
     let carriage = carriage::resolve(rig, selection);
-    if walking && carriage.hips != 0.0 {
+    if blend > 0.0 && carriage.hips != 0.0 {
         // The shoulders and head counter the pelvis without changing cadence.
         let sway = cycle.sin() * blend;
         p.r(J::Hips, Quat::from_rotation_z(carriage.hips * sway));
@@ -2911,11 +2936,7 @@ fn biped_pose(
         p.r(J::Head, Quat::from_rotation_z(carriage.head * sway));
     }
     if lumber {
-        let roll = if walking {
-            -cycle.cos() * 0.03 * blend
-        } else {
-            w.sin() * 0.06 * s
-        };
+        let roll = -lead * 0.03;
         p.r(J::Lift, Quat::from_rotation_z(roll));
     }
     if zombie {
@@ -2930,11 +2951,7 @@ fn biped_pose(
             fwd(1.15 - breath * 0.05) * Quat::from_rotation_z(-0.1),
         );
         p.r(J::Head, Quat::from_rotation_z(0.25 + breath * 0.05));
-        let roll = if walking {
-            -cycle.cos() * 0.045 * blend
-        } else {
-            w.sin() * 0.1 * s
-        };
+        let roll = -lead * 0.045;
         p.r(J::Lift, Quat::from_rotation_z(roll));
     } else {
         p.r(
@@ -2950,7 +2967,6 @@ fn biped_pose(
     }
     p.r(J::Head, bow(-rig.hunch * 0.7 + breath * 0.02));
     // At rest the weapon hangs point-down from the fist; a move takes it over.
-    let busy = m.map_or(0.0, |_| envelope(t, 0.0, 0.12, 0.85, 1.0));
     if !zombie {
         p.r(J::HandR, fwd(-0.8 * (1.0 - busy)));
     }
@@ -5067,6 +5083,32 @@ mod support_tests {
     }
 
     #[test]
+    fn moving_jump_keeps_live_contacts_across_action_and_pose_refresh() {
+        let look = Look::with_choice(CreatureModel::Human, 7, None);
+        let (mut world, rig, _, meshes) = spawn_one(&look);
+        let root = world
+            .get::<ChildOf>(rig.joint(J::Lift).unwrap())
+            .unwrap()
+            .parent();
+        let mut anim = Anim::new(7, Vec3::ZERO);
+        anim.speed = 0.74;
+        anim.walk = 1.2;
+        grounded_world_walk(&mut Pose::new(), &rig, &mut anim, 0.15, true);
+        let owner = rig.joint(J::Lift);
+        assert_eq!(anim.contacts.rig, owner);
+        anim.act(Move::Jump);
+        assert_eq!(anim.contacts.rig, owner, "jump must inherit the stride");
+        world.entity_mut(root).insert((rig, anim, PoseRefresh));
+        world.insert_resource(meshes);
+        let mut refresh = Schedule::default();
+        refresh.add_systems(refresh_pose);
+        refresh.run(&mut world);
+        let contacts = &world.get::<Anim>(root).unwrap().contacts;
+        assert_eq!(contacts.rig, owner);
+        assert!(contacts.settle.is_none(), "refresh cannot start braking");
+    }
+
+    #[test]
     fn explicit_pose_refresh_preserves_time_and_held_frames() {
         let look = Look::with_choice(
             CreatureModel::Human,
@@ -5487,6 +5529,58 @@ mod support_tests {
         let rear = base * fwd(-2.1 * draw) * Quat::from_rotation_z(-0.3 * draw);
         assert!(arm(phase).angle_between(rear) < 0.001);
         assert!(arm(0.29).angle_between(base) > 1.7);
+    }
+
+    #[test]
+    fn moving_actions_preserve_the_gait_at_both_boundaries() {
+        let (_, rig, _, _) = spawn_one(&Look::with_choice(CreatureModel::Human, 7, None));
+        for action in [
+            Move::Jump,
+            Move::Gesture,
+            Move::Focus,
+            Move::Strike,
+            Move::Thrust,
+            Move::Heavy,
+        ] {
+            for phase in [0.0, 1.2, 3.5, 5.0] {
+                let sample = |action| {
+                    let mut p = Pose::new();
+                    biped_pose(
+                        &mut p,
+                        &rig,
+                        0.74,
+                        phase,
+                        0.0,
+                        action,
+                        WalkingCarriage::Poised,
+                    );
+                    p
+                };
+                let walk = sample(None);
+                for t in [0.0, 1.0] {
+                    let boundary = sample(Some((action, t)));
+                    for joint in [
+                        J::Hips,
+                        J::Torso,
+                        J::ArmL,
+                        J::ArmR,
+                        J::ForeL,
+                        J::ForeR,
+                        J::HandL,
+                        J::HandR,
+                        J::Head,
+                    ] {
+                        let i = joint as usize;
+                        assert!(
+                            walk.rot[i].abs_diff_eq(boundary.rot[i], 1e-5),
+                            "{action:?} {joint:?} at {t}"
+                        );
+                    }
+                    assert!(walk.off[J::Lift as usize]
+                        .abs_diff_eq(boundary.off[J::Lift as usize], 1e-5));
+                }
+            }
+        }
     }
 
     #[test]

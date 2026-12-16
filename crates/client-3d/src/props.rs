@@ -15,7 +15,11 @@ use bevy::{
     platform::collections::HashMap as MeshMap,
     prelude::*,
 };
-use std::{collections::HashMap, f32::consts::TAU, sync::Arc};
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    sync::{Arc, Mutex},
+};
 
 #[path = "props_architecture.rs"]
 pub(crate) mod architecture;
@@ -657,6 +661,59 @@ impl Parts {
 const WARM_PAYLOAD_LIMIT: usize = 128 * 1024 * 1024;
 const WARM_MODEL_LIMIT: usize = 1024;
 
+// During a parallel loading burst each generator needs its own mesh IDs.
+// Hand one copy of a frequent recipe to its peer, never a worker-local ID.
+struct MeshTransfer {
+    model: Model,
+    meshes: Vec<Mesh>,
+    bytes: usize,
+}
+
+type RecipeSlot = Arc<Mutex<Option<MeshTransfer>>>;
+
+#[derive(Default)]
+pub(crate) struct WorkerSources {
+    slots: Mutex<HashMap<String, RecipeSlot>>,
+    bytes: Mutex<usize>,
+}
+
+impl WorkerSources {
+    fn slot(&self, key: &str) -> Option<RecipeSlot> {
+        let mut slots = self.slots.lock().unwrap();
+        if let Some(slot) = slots.get(key) {
+            return Some(slot.clone());
+        }
+        if slots.len() >= WARM_MODEL_LIMIT / 4 {
+            return None;
+        }
+        Some(slots.entry(key.to_owned()).or_default().clone())
+    }
+
+    fn offer(&self, model: &Model, meshes: &Assets<Mesh>, bytes: usize) -> Option<MeshTransfer> {
+        {
+            let mut used = self.bytes.lock().unwrap();
+            if bytes > WARM_PAYLOAD_LIMIT / 4 - *used {
+                return None;
+            }
+            *used += bytes;
+        }
+        let mut model = model.clone();
+        let meshes = model
+            .parts
+            .iter_mut()
+            .map(|part| {
+                let handle = std::mem::take(&mut part.mesh);
+                meshes.get(&handle).expect("new shared mesh").clone()
+            })
+            .collect();
+        Some(MeshTransfer {
+            model,
+            meshes,
+            bytes,
+        })
+    }
+}
+
 struct CachedModel {
     model: Model,
     payload_bytes: usize,
@@ -690,6 +747,7 @@ struct CacheUsage {
 pub struct PropLibrary {
     pub materials: PropMaterials,
     worker: bool,
+    pub(crate) worker_sources: Option<Arc<WorkerSources>>,
     pub(crate) surfaces: Option<crate::sdf::SurfaceCache>,
     cache: HashMap<String, CachedModel>,
     ascent_heights: HashMap<crate::cave::CaveSurface, f32>,
@@ -707,6 +765,19 @@ pub(crate) fn profile_builds() -> bool {
 }
 
 impl PropLibrary {
+    /// A part's recipe and slot identify its geometry across workers.
+    /// Mesh IDs alone are local to a single asset collection.
+    pub(crate) fn part_recipes(&self) -> impl Iterator<Item = (AssetId<Mesh>, (&str, usize))> {
+        self.cache.iter().flat_map(|(key, entry)| {
+            entry
+                .model
+                .parts
+                .iter()
+                .enumerate()
+                .map(move |(slot, part)| (part.mesh.id(), (key.as_str(), slot)))
+        })
+    }
+
     /// Transfer only cached parts referenced by a prepared rig. Worker-local
     /// asset IDs never become IDs in the render world's asset collections.
     pub(crate) fn prepared_models(
@@ -737,6 +808,9 @@ impl PropLibrary {
             if let Some(cached) = self.cache.get_mut(key) {
                 self.clock += 1;
                 cached.last_used = self.clock;
+                if profile_builds() && key.starts_with("rigid-batch/") {
+                    eprintln!("3d_rigid_batch_reuse bytes={}", cached.payload_bytes);
+                }
                 assert_eq!(model.parts.len(), cached.model.parts.len());
                 for (source, target) in model.parts.iter().zip(&cached.model.parts) {
                     mapped.insert(source.mesh.id(), target.mesh.clone());
@@ -789,6 +863,7 @@ impl PropLibrary {
         Self {
             materials,
             worker: false,
+            worker_sources: None,
             surfaces: None,
             cache: HashMap::new(),
             ascent_heights: HashMap::new(),
@@ -852,6 +927,21 @@ impl PropLibrary {
             entry.last_used = self.clock;
             return entry.model.clone();
         }
+        // Lock just this recipe during generation. Unrelated parts can be
+        // built concurrently. A failed generator leaves an empty slot.
+        let sources = self.worker_sources.as_ref().filter(|_| shared_source);
+        let slot = sources.and_then(|pool| pool.slot(&key));
+        let mut pending = slot.as_ref().map(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        if let Some(mut transfer) = pending.as_deref_mut().and_then(Option::take) {
+            *sources.unwrap().bytes.lock().unwrap() -= transfer.bytes;
+            for (part, mesh) in transfer.model.parts.iter_mut().zip(transfer.meshes) {
+                part.mesh = meshes.add(mesh);
+            }
+            return self.remember(key, transfer.model, transfer.bytes, shared_source);
+        }
         let started = profile_builds().then(std::time::Instant::now);
         if started.is_some() {
             eprintln!("3d_model_build_begin key={key:?}");
@@ -871,6 +961,19 @@ impl PropLibrary {
                 self.cache.len() + 1,
             );
         }
+        if let (Some(pool), Some(ref mut slot)) = (sources, pending) {
+            **slot = pool.offer(&model, meshes, payload_bytes);
+        }
+        self.remember(key, model, payload_bytes, shared_source)
+    }
+
+    fn remember(
+        &mut self,
+        key: String,
+        model: Model,
+        payload_bytes: usize,
+        shared_source: bool,
+    ) -> Model {
         self.cache.insert(
             key,
             CachedModel {

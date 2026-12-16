@@ -8,11 +8,12 @@ use bevy::{
 pub(in crate::creatures) fn batch(
     world: &mut World,
     meshes: &mut Assets<Mesh>,
-    materials: &crate::props::PropMaterials,
+    library: &crate::props::PropLibrary,
     lift: Entity,
-) {
+) -> Vec<(String, crate::props::Model)> {
+    let mut reusable = Vec::new();
     let mut groups = HashMap::<Handle<StandardMaterial>, Vec<(Entity, AssetId<Mesh>)>>::new();
-    let recipes = materials.model_surfaces();
+    let recipes = library.materials.model_surfaces();
     let mut rigid = world.query_filtered::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>), (
         With<BodySurface>,
         With<Aabb>,
@@ -43,11 +44,27 @@ pub(in crate::creatures) fn batch(
             .or_default()
             .push((entity, handle.0.id()));
     }
+    let mut sources: HashMap<_, _> = groups
+        .values()
+        .flatten()
+        .map(|&(_, id)| (id, None))
+        .collect();
+    for (id, recipe) in library.part_recipes() {
+        if let Some(source) = sources.get_mut(&id) {
+            *source = Some(recipe);
+        }
+    }
     for (material, parts) in groups {
         // Avoid paying for a separate skin and its palette for tiny groups.
         if !(3..=256).contains(&parts.len()) {
             continue;
         }
+        // The joint index stream depends on part order. Include each recipe
+        // and slot in that order, leaving any private geometry unshared.
+        let recipe = parts
+            .iter()
+            .map(|(_, id)| sources[id])
+            .collect::<Option<Vec<_>>>();
         let mut mesh = meshes.get(parts[0].1).unwrap().clone();
         let mut indices = Vec::new();
         let mut joints = Vec::with_capacity(parts.len());
@@ -112,10 +129,26 @@ pub(in crate::creatures) fn batch(
                 Mat4::IDENTITY;
                 joints.len()
             ]));
+        let handle = meshes.add(mesh);
+        if let Some(recipe) = recipe {
+            let part = crate::props::ModelPart {
+                mesh: handle.clone(),
+                material: material.clone(),
+                bounds: None,
+                skinned: true,
+            };
+            reusable.push((
+                format!("rigid-batch/{recipe:?}"),
+                crate::props::Model {
+                    parts: vec![part],
+                    ..default()
+                },
+            ));
+        }
         world.spawn((
             ChildOf(lift),
             BodySurface,
-            Mesh3d(meshes.add(mesh)),
+            Mesh3d(handle),
             MeshMaterial3d(material),
             SkinnedMesh {
                 joints,
@@ -125,4 +158,5 @@ pub(in crate::creatures) fn batch(
             DynamicSkinnedMeshBounds,
         ));
     }
+    reusable
 }

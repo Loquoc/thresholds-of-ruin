@@ -6,15 +6,22 @@ fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
-    for (model, feet) in [(CreatureModel::Human, 2), (CreatureModel::Aquator, 4)] {
+    // Upper-body cues keep walking support. Full-body actions and
+    // quadrupeds must reacquire it on the exact frame the cue expires.
+    for (model, action, during, feet) in [
+        (CreatureModel::Human, Move::Gesture, 2, 2),
+        (CreatureModel::Human, Move::Focus, 2, 2),
+        (CreatureModel::Human, Move::Heavy, 0, 2),
+        (CreatureModel::Aquator, Move::Gesture, 0, 4),
+    ] {
         let (mut app, root) = animate_look(Look::of(model, 7), 2, |_| Vec3::ZERO);
         for hz in [20, 60, 120] {
             let dt = Duration::from_secs_f64(1.0 / hz as f64);
             app.insert_resource(TimeUpdateStrategy::ManualDuration(dt));
-            let phase_step = dt.as_secs_f32() / Move::Gesture.duration();
+            let phase_step = dt.as_secs_f32() / action.duration();
             let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
-            anim.act(Move::Gesture);
-            anim.action = Some((Move::Gesture, 1.0 - 1.5 * phase_step));
+            anim.act(action);
+            anim.action = Some((action, 1.0 - 1.5 * phase_step));
             for expiring in [false, true] {
                 app.world_mut()
                     .get_mut::<Transform>(root)
@@ -27,14 +34,16 @@ fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
                 assert_eq!(anim.action.is_none(), expiring);
                 assert_eq!(
                     anim.contacts.feet.iter().flatten().count(),
-                    if expiring { feet } else { 0 },
-                    "{model:?} {hz}Hz expiry={expiring}"
+                    if expiring { feet } else { during },
+                    "{model:?} {action:?} {hz}Hz expiry={expiring}"
                 );
-                if expiring {
+                if expiring || during > 0 {
                     assert_eq!(
                         anim.contacts.rig,
                         world.get::<Rig>(root).unwrap().joint(J::Lift)
                     );
+                }
+                if expiring {
                     assert_eq!(anim.target_yaw, Some(std::f32::consts::FRAC_PI_2));
                 }
             }

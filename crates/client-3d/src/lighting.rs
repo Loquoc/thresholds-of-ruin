@@ -250,6 +250,8 @@ impl<M: ShadeMaterial> MaterialShadeState<M> {
     }
 }
 
+type ShadeChanged = Or<(Changed<Appearance>, Changed<CorpseOpacity>)>;
+
 /// Scene changes shared by the standard and procedural material passes.
 /// Each pass has its own removal cursors and reuses its traversal storage.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -259,7 +261,7 @@ pub(super) struct ShadeScene<'w, 's> {
     roots: Query<'w, 's, &'static Appearance>,
     dead: Query<'w, 's, &'static creatures::Snuffed>,
     fading: Query<'w, 's, &'static CorpseOpacity>,
-    changed: Query<'w, 's, Entity, Or<(Changed<Appearance>, Changed<CorpseOpacity>)>>,
+    changed: Query<'w, 's, Entity, ShadeChanged>,
     removed: RemovedComponents<'w, 's, Appearance>,
     ended_fades: RemovedComponents<'w, 's, CorpseOpacity>,
     dirty: Local<'s, Vec<Entity>>,

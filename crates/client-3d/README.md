@@ -362,7 +362,10 @@ and stops it on exit. Other options:
   budget includes up to 128 surfaces using at most 32 MiB on desktop or 8 MiB
   on Android. `3d_sdf_reuse` reports each hit and retained surface bytes.
   `3d_sdf_mesh` times sampling on misses and `3d_sdf_emit` separates lookup
-  or sampling from painting and triangle emission. Profiling is off by default.
+  or sampling from painting and triangle emission. `3d_rigid_batch` reports
+  generated rigid mesh bytes. Each `3d_rigid_batch_reuse` reports the payload
+  already present in the renderer when a batch arrives. These byte counts
+  exclude the joint palette and renderer overhead. Profiling is off by default.
 - CPU construction comparisons use `python scripts/perf_compare.py BASE --case models`
   from the repository root. Both revisions must contain the versioned `model_bench`
   example and its validator. Three fixed compositions each produce three cold/warm
@@ -421,6 +424,7 @@ An unknown name, setting or value stops the client with an error.
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
+| `rigid_batches` | `auto`, `on`, `off` | Group small opaque NPC surfaces by material. Automatic grouping requires shadows and ambient occlusion. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
@@ -1043,7 +1047,13 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   profile and smaller pools retain one worker. Each worker keeps its own
   mesh IDs and detail cache together through installation. Within the existing
   cache bounds each worker favors recently used shared equine parts up to a quarter
-  of the idle byte and key budgets. Unique deformation meshes move directly
+  of the idle byte and key budgets. During parallel loading the two workers
+  exchange frequent mesh recipes through a temporary pool capped at 256 keys
+  and 32 MiB of mesh data. The pool is released after palette prewarming.
+  For rigid batches the renderer shares a mesh only when every source part
+  has the same recipe and slot in the same order. Joint entities, poses and
+  picking bounds remain separate for every wearer.
+  Unique deformation meshes move directly
   to the prepared rig, while cached sources remain available for reuse. A failed job
   retains its egg and reports an error. Offline art reviews and the model
   workload retain synchronous construction for deterministic evidence. Frame
