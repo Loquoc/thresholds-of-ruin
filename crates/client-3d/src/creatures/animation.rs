@@ -107,6 +107,8 @@ pub(crate) struct MotionProfile {
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
+    pub hair_wearer_frames: u64,
+    pub hair_contact_frames: u64,
     pub hair_idle_deferrals: u64,
     pub hair_mesh_reuses: u64,
     pub cloak_fits: usize,
@@ -540,10 +542,10 @@ pub fn animate(
                 cloaks: fit_cloaks,
             },
         );
-        if let Some(frame) = hair {
+        if let Some(pose) = hair {
             wearers.push(HairWearer {
                 rig,
-                frame,
+                pose,
                 distance,
                 detail,
                 idle,
@@ -558,15 +560,19 @@ pub fn animate(
             wearers,
             parked_jobs,
             dt,
+            &joints,
             &mut meshes,
             profile.as_deref_mut(),
         );
     } else if !wearers.is_empty() {
         let started = profile.as_ref().map(|_| std::time::Instant::now());
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.hair_contact_frames += wearers.len() as u64;
+        }
         super::hair_contact::place_group(
             wearers
                 .iter_mut()
-                .map(|w| (w.rig.hair.as_mut().expect("hair wearer"), w.frame)),
+                .map(|w| w.pose.prepare(&mut w.rig, &joints)),
             dt,
             &mut meshes,
             profile.as_deref_mut().map(|p| &mut p.hair_phases),
@@ -577,10 +583,44 @@ pub fn animate(
 
 struct HairWearer<'a> {
     rig: Mut<'a, Rig>,
-    frame: Affine3A,
+    pose: HairPose,
     distance: f32,
     detail: ContactDetail,
     idle: bool,
+}
+
+struct HairPose {
+    frame: Affine3A,
+    shared: Option<Vec<visual_contact::Cylinder>>,
+}
+
+fn posed_contacts(
+    rig: &Rig,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) -> Vec<visual_contact::Cylinder> {
+    visual_contact::posed(&rig.visual_contacts, |joint| {
+        rig.joint(joint)
+            .and_then(|entity| joints.get(entity).ok())
+            .map(Transform::compute_affine)
+    })
+}
+
+impl HairPose {
+    // Read this frame's joints only when a solve starts. A fitted cloak
+    // already sampled them, so transfer its contact list when available.
+    fn prepare<'a>(
+        &mut self,
+        rig: &'a mut Rig,
+        joints: &Query<&mut Transform, Without<Rig>>,
+    ) -> (&'a mut hair_contact::HairRig, Affine3A) {
+        let contacts = self
+            .shared
+            .take()
+            .unwrap_or_else(|| posed_contacts(rig, joints));
+        let hair = rig.hair.as_mut().expect("only wearers prepare hair");
+        hair.set_contacts(contacts);
+        (hair, self.frame)
+    }
 }
 
 /// Background hair: write the solves that have finished, then send the
@@ -589,6 +629,7 @@ fn solve_hair(
     mut wearers: Vec<HairWearer<'_>>,
     mut busy: usize,
     dt: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
     meshes: &mut Assets<Mesh>,
     mut profile: Option<&mut MotionProfile>,
 ) {
@@ -601,7 +642,7 @@ fn solve_hair(
         .map(
             |HairWearer {
                  rig,
-                 frame,
+                 pose,
                  distance,
                  detail,
                  idle,
@@ -626,7 +667,7 @@ fn solve_hair(
                 let wait = if hair.is_away() {
                     busy += 1;
                     0.0
-                } else if *idle && hair.defer_idle(*frame, *detail, hair.wait) {
+                } else if *idle && hair.defer_idle(pose.frame, *detail, hair.wait) {
                     if let Some(profile) = profile.as_deref_mut() {
                         profile.hair_idle_deferrals += 1;
                     }
@@ -648,13 +689,16 @@ fn solve_hair(
     let timing = profile.is_some();
     for index in super::hair_budget::choose(&waiting, workers.saturating_sub(busy)) {
         let HairWearer {
-            rig, frame, detail, ..
+            rig, pose, detail, ..
         } = &mut wearers[index];
-        let hair = rig.hair.as_mut().expect("chosen wearers have hair");
+        let (hair, frame) = pose.prepare(rig, joints);
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.hair_contact_frames += 1;
+        }
         // A solve covers all the motion since the last one; the chain's
         // recovery is exponential in time, so it catches up.
         let step = hair.wait.min(super::hair_budget::MAX_STEP);
-        hair.send(*frame, step, timing, *detail);
+        hair.send(frame, step, timing, *detail);
     }
     record_phase(&mut profile, 3, started);
 }
@@ -698,7 +742,8 @@ pub(crate) fn refresh_pose(
                 cloaks: true,
             },
         );
-        if let (Some(hair), Some(frame)) = (rig.hair.as_mut(), frame) {
+        if let Some(mut pose) = frame {
+            let (hair, frame) = pose.prepare(&mut rig, &joints);
             super::hair_contact::place(hair, frame, 0.0, &mut meshes);
         }
         commands.entity(entity).remove::<PoseRefresh>();
@@ -724,7 +769,7 @@ fn present_pose(
     joints: &mut Query<&mut Transform, Without<Rig>>,
     mut profile: Option<&mut MotionProfile>,
     fits: ClothFits,
-) -> Option<Affine3A> {
+) -> Option<HairPose> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
         if !rig.hip_garments.is_empty() {
@@ -904,15 +949,7 @@ fn present_pose(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let fit_cloaks = fits.cloaks;
     let needs_cloth_contacts = fit_cloaks && rig.cloaks.iter().any(|cloak| cloak.needs_contacts());
-    let contacts = if rig.hair.is_some() || needs_cloth_contacts {
-        super::visual_contact::posed(&rig.visual_contacts, |joint| {
-            rig.joint(joint)
-                .and_then(|entity| joints.get(entity).ok())
-                .map(Transform::compute_affine)
-        })
-    } else {
-        Vec::new()
-    };
+    let contacts = needs_cloth_contacts.then(|| posed_contacts(rig, joints));
     let cloth_surface = needs_cloth_contacts.then(|| {
         std::sync::Arc::new(super::cloak::ContactSurface::new(
             super::visual_contact::posed_triangles(&rig.visual_contacts, |joint| {
@@ -933,7 +970,7 @@ fn present_pose(
     });
     for cloak in rig.cloaks.iter_mut().filter(|_| fit_cloaks) {
         if cloak.needs_contacts() {
-            cloak.set_contacts(contacts.clone());
+            cloak.set_contacts(contacts.as_ref().expect("wrapped cloak contacts").clone());
             if let Some(surface) = &cloth_surface {
                 cloak.set_contact_surface(surface.clone());
             }
@@ -953,10 +990,15 @@ fn present_pose(
         .and_then(|entity| joints.get(entity).ok())
         .map(Transform::compute_affine);
     let mut deferred = None;
-    if let (Some(head), Some(hair)) = (head, &mut rig.hair) {
-        hair.set_contacts(contacts);
+    if let (Some(head), Some(hair)) = (head, &rig.hair) {
         if let Ok(drape) = joints.get(hair.entity) {
-            deferred = Some(head * drape.compute_affine());
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.hair_wearer_frames += 1;
+            }
+            deferred = Some(HairPose {
+                frame: head * drape.compute_affine(),
+                shared: contacts,
+            });
         }
     }
     record_phase(&mut profile, 3, started);
@@ -6465,6 +6507,60 @@ mod profile_tests {
     }
 
     #[test]
+    fn idle_hair_builds_contacts_only_when_scheduled() {
+        let look = Look::with_choice(
+            CreatureModel::Nymph,
+            9,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (mut app, root) = crate::creatures::rogue_tests::animate_look(look, 4, |_| Vec3::ZERO);
+        app.init_resource::<MotionProfile>();
+        app.insert_resource(crate::creatures::hair_budget::HairSolving::Background);
+        let world = app.world_mut();
+        world.spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)));
+        let label = world.spawn_empty().id();
+        let ring = world.spawn_empty().id();
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance: BodyAppearance::new(CreatureModel::Nymph, None, None),
+            appearance_key: String::new(),
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::ZERO,
+            walk: default(),
+            own: false,
+            label,
+            ring,
+            name: String::new(),
+            height: 1.8,
+        });
+        app.update();
+        let finish = |app: &mut App| {
+            let mut rig = app.world_mut().get_mut::<Rig>(root).unwrap();
+            let hair = rig.hair.as_mut().unwrap();
+            assert!(hair.receive(true).is_some());
+        };
+        finish(&mut app);
+        app.update();
+        let p = app.world().resource::<MotionProfile>();
+        assert_eq!((p.hair_wearer_frames, p.hair_idle_deferrals), (1, 1));
+        assert_eq!(p.hair_contact_frames, 0);
+        app.world_mut()
+            .get_mut::<Transform>(root)
+            .unwrap()
+            .translation
+            .x += 0.05;
+        app.update();
+        assert_eq!(
+            app.world().resource::<MotionProfile>().hair_contact_frames,
+            1
+        );
+        finish(&mut app);
+    }
+
+    #[test]
     fn parked_rig_ages_reactions_without_publishing_poses_then_resumes() {
         let (mut app, root) =
             crate::creatures::rogue_tests::animate_look(Look::of(CreatureModel::Orc, 9), 2, |_| {
@@ -6497,6 +6593,8 @@ mod profile_tests {
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,
+                hair_wearer_frames: 1,
+                hair_contact_frames: 1,
                 hair_idle_deferrals: 1,
                 hair_mesh_reuses: 1,
                 cloak_fits: 1,

@@ -34,6 +34,8 @@ pub(crate) struct FrameStats {
     hair_ms: [f64; 4],
     hair_chain_solves: u64,
     hair_distant_solves: u64,
+    hair_wearer_frames: u64,
+    hair_contact_frames: u64,
     hair_idle_deferrals: u64,
     hair_mesh_reuses: u64,
     rigs: usize,
@@ -62,6 +64,8 @@ impl FrameStats {
             hair_ms: [0.0; 4],
             hair_chain_solves: 0,
             hair_distant_solves: 0,
+            hair_wearer_frames: 0,
+            hair_contact_frames: 0,
             hair_idle_deferrals: 0,
             hair_mesh_reuses: 0,
             rigs: 0,
@@ -314,6 +318,8 @@ pub(crate) fn frame_stats(
             stats.rigs = motion.rigs;
             stats.hair_chain_solves += motion.hair_chain_solves;
             stats.hair_distant_solves += motion.hair_distant_solves;
+            stats.hair_wearer_frames += motion.hair_wearer_frames;
+            stats.hair_contact_frames += motion.hair_contact_frames;
             stats.hair_idle_deferrals += motion.hair_idle_deferrals;
             stats.hair_mesh_reuses += motion.hair_mesh_reuses;
             stats.hip_wearer_frames += motion.hip_wearers as u64;
@@ -381,6 +387,8 @@ pub(crate) fn frame_stats(
             },
             "hair_chain_solves": stats.hair_chain_solves,
             "hair_distant_solves": stats.hair_distant_solves,
+            "hair_wearer_frames": stats.hair_wearer_frames,
+            "hair_contact_frames": stats.hair_contact_frames,
             "hair_idle_deferrals": stats.hair_idle_deferrals,
             "hair_mesh_reuses": stats.hair_mesh_reuses,
             "hair_ms_per_frame": per_frame(stats.hair_ms),

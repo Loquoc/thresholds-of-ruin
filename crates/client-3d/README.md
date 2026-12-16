@@ -354,7 +354,11 @@ and stops it on exit. Other options:
   or four beyond ten body heights (minimum ten units) for other characters.
   At most one distant fit starts per frame, chosen by wait and proximity.
   Minor clipping is possible. The player, close views and initial fits keep
-  full contact. Frame stats count completed simplified fits in
+  full contact. Hair samples the current body pose when a solve starts,
+  sharing any contacts already computed for a fitted cloak. Frame stats
+  count candidate wearer-frames in `hair_wearer_frames` and those supplying
+  contacts to a solve in `hair_contact_frames`. A solve can finish in a
+  later frame. Frame stats count completed simplified fits in
   `hair_chain_solves`, including the subset with a four-pass limit in
   `hair_distant_solves`. Offline reviews and model benchmarks keep full contact
   inline. In the stage timings, constraint setup counts toward contact time.
