@@ -2459,6 +2459,13 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLess(combined["mesh_entities"], separate["mesh_entities"] * 0.85)
         for report in (separate, combined):
             self.assertGreater(report["mesh_detail"]["reduced_parts"], 0)
+        automatic = self.hundred_crowd_stats(profile="low")
+        # Fresh saves can change the player's cosmetics. The crowd should
+        # still land on the expected side of both measured midpoints.
+        for field in ("skinned_meshes", "mesh_entities"):
+            closer_to_combined = (abs(automatic[field] - combined[field])
+                                  < abs(automatic[field] - separate[field]))
+            self.assertEqual(closer_to_combined, os.name == "nt", field)
 
     @model_generation.local
     def test_low_profile_priority_sustains_cloak_fits_in_the_visible_hundred_crowd(self):

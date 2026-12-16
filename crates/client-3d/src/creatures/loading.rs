@@ -419,13 +419,11 @@ impl Detail {
         if !profile.lod {
             return Self::Full;
         }
-        // The extra joint data and skin updates pay off when shadow and
-        // occlusion prepasses also submit each part. Keep the single-pass
-        // path on the lower-memory shared rigid meshes.
-        if profile
-            .rigid_batches
-            .unwrap_or(profile.shadows && profile.ambient_occlusion)
-        {
+        // Windows crowds benefit even in a single lighting pass. Elsewhere
+        // reserve the extra skin data for parts drawn in multiple passes.
+        let automatic =
+            cfg!(target_os = "windows") || (profile.shadows && profile.ambient_occlusion);
+        if profile.rigid_batches.unwrap_or(automatic) {
             Self::Batched
         } else {
             Self::Reduced

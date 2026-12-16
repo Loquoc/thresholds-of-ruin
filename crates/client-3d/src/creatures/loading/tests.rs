@@ -112,12 +112,12 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
 }
 
 #[test]
-fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
+fn unbatched_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     use crate::render_profile::RenderProfile;
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     let mut generator = generator(&world());
     let look = Look::of(CreatureModel::Hobgoblin, 22);
-    let mode = Detail::for_npc(&RenderProfile::low());
+    let mode = Detail::for_npc(&RenderProfile::parse(true, "low,rigid_batches=off").unwrap());
     assert_eq!(mode, Detail::Reduced);
     let mut prepared = generator.prepare_with_detail(&look, mode);
     assert!(!prepared.detail.is_empty());
@@ -132,7 +132,10 @@ fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     let mut profile = RenderProfile::full();
     assert_eq!(Detail::for_npc(&profile), Detail::Batched);
     profile.shadows = false;
-    assert_eq!(Detail::for_npc(&profile), Detail::Reduced);
+    assert_eq!(
+        Detail::for_npc(&profile),
+        Detail::for_npc(&RenderProfile::low())
+    );
     profile.lod = false;
     assert_eq!(Detail::for_npc(&profile), Detail::Full);
 }
@@ -146,10 +149,14 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
-    assert_eq!(
-        mode("low,rigid_batches=on,rigid_batches=auto"),
+    let automatic = if cfg!(target_os = "windows") {
+        Detail::Batched
+    } else {
         Detail::Reduced
-    );
+    };
+    assert_eq!(mode("low"), automatic);
+    assert_eq!(mode("low,rigid_batches=on,rigid_batches=auto"), automatic);
+    assert_eq!(mode("low,lod=off"), Detail::Full);
     assert!(RenderProfile::parse(true, "rigid_batches=sometimes").is_err());
 }
 
