@@ -1161,6 +1161,37 @@ fn ghost_cloth_reuses_meshes_with_separate_loaded_animation_links() {
 }
 
 #[test]
+fn tablet_limits_a_loaded_wisps_glow_without_dimming_other_lights() {
+    use crate::render_profile::{plugin, RenderProfile};
+    for (settings, expected) in [("low", 2.5), ("full", 5.0), ("low,local_glows=off", 5.0)] {
+        let mut app = App::new();
+        app.add_plugins(plugin(RenderProfile::parse(false, settings).unwrap()));
+        let world = app.world_mut();
+        install_resources(world);
+        let other = world
+            .spawn(PointLight {
+                range: 4.5,
+                ..default()
+            })
+            .id();
+        let mut worker = generator(world);
+        let root = world.spawn_empty().id();
+        let look = Look::of(CreatureModel::Wisp, 3);
+        worker
+            .prepare(&look)
+            .install(world, root, &mut worker.sources);
+        world.run_schedule(PostUpdate);
+        assert_eq!(world.get::<PointLight>(other).unwrap().range, 4.5);
+        let mut lights = world.query::<(Entity, &PointLight)>();
+        let mut glows = lights.iter(world).filter(|(e, _)| *e != other);
+        let (_, glow) = glows.next().unwrap();
+        assert!(glows.next().is_none());
+        assert_eq!(glow.range, expected, "{settings}");
+        assert_eq!(glow.intensity, look.light().unwrap().1);
+    }
+}
+
+#[test]
 fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
     use crate::lighting::{shade, Appearance, CorpseOpacity};
     use bevy::light::NotShadowCaster;

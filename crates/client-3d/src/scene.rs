@@ -1018,6 +1018,7 @@ fn rebuild_chunks(
                 }
                 for (at, glow) in built.lights {
                     parent.spawn((
+                        crate::render_profile::Glow,
                         PointLight {
                             color: glow.light(),
                             intensity: 9_000.0,

@@ -1464,6 +1464,7 @@ pub(super) fn spawn_with_mount(
         let light = kit
             .commands
             .spawn((
+                crate::render_profile::Glow,
                 PointLight {
                     color,
                     intensity,

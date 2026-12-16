@@ -131,6 +131,7 @@ pub(crate) struct Drawn<'w, 's> {
     rigs: Query<'w, 's, &'static creatures::Rig>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
     lamps: Query<'w, 's, &'static PointLight>,
+    glows: Query<'w, 's, &'static PointLight, With<crate::render_profile::Glow>>,
     keys: Query<
         'w,
         's,
@@ -375,6 +376,7 @@ pub(crate) fn frame_stats(
             "directional_casters_rejected": timings.rejected.as_deref().map(|count| count.0),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
+            "max_glow_range": drawn.glows.iter().map(|light| light.range).reduce(f32::max),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
             "posed_rigs": stats.rigs,
             "hip_wearer_frames": stats.hip_wearer_frames,

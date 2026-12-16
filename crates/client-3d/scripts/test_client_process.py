@@ -2543,6 +2543,7 @@ class Native3DProcesses(ProcessTestCase):
         # Every vampire's free cloak follows every pose. Only the player's
         # fitted ring mail needs a CPU solve, including under priority pacing.
         self.assertGreaterEqual(frames, 9)
+        self.assertEqual(report["max_glow_range"], 2.5)
         self.assertEqual(wearers, 18 * frames)
         self.assertEqual(report["skinned_cloak_frames"], 17 * frames)
         self.assertEqual(fits, frames)

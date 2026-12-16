@@ -292,7 +292,8 @@ and stops it on exit. Other options:
   These counts cannot identify frames discarded by the compositor.
   The report gives the mean, nearest-rank
   p50/p95/p99 and maximum frame times; instantiated creatures, mesh entities,
-  skinned meshes, point and shadowed lights, posed rigs; per-frame animation work
+  skinned meshes, point and shadowed lights, the longest creature or crystal
+  light range (`max_glow_range`, null if absent), posed rigs; per-frame animation work
   on the main thread (pose, robes, drapes, hair) and hair's own stages; and each
   render pass's recent GPU and CPU time where the device can time passes.
   `pipeline_ms` reports wall-clock samples per stage (frames, mean, p50, p95
@@ -442,6 +443,7 @@ An unknown name, setting or value stops the client with an error.
 | `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
+| `local_glows` | `on`, `off` | Limit crystal and creature lights to 2.5 world units on low. Full keeps their original ranges. The player torch, doors, stairs and action effects keep their reach on both profiles. |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |

@@ -186,6 +186,9 @@ impl GenericTemplate {
             }
             if let Some(light) = node.get::<PointLight>().copied() {
                 cmd.insert(light);
+                if node.contains::<crate::render_profile::Glow>() {
+                    cmd.insert(crate::render_profile::Glow);
+                }
             }
             if let Some(mesh) = node.get::<Mesh3d>().cloned() {
                 cmd.insert(mesh);
@@ -632,6 +635,7 @@ impl Prepared {
             transfer!(bevy::camera::visibility::DynamicSkinnedMeshBounds);
             transfer!(AuthoredCentaurSpear);
             transfer!(PointLight);
+            transfer!(crate::render_profile::Glow);
             if let Some(mesh) = node.take::<Mesh3d>() {
                 world
                     .entity_mut(target)

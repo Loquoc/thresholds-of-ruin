@@ -90,6 +90,8 @@ pub(crate) struct RenderProfile {
     pub bloom: bool,
     pub antialiasing: bool,
     pub shadows: bool,
+    /// Restrict the influence of decorative crystal and creature lights.
+    pub local_glows: bool,
     /// Live key light cascades. Both counts cover the same near and far limits.
     pub cascades: usize,
     pub scheduling: Scheduling,
@@ -117,6 +119,7 @@ impl RenderProfile {
             bloom: true,
             antialiasing: true,
             shadows: true,
+            local_glows: false,
             cascades: 3,
             // On Windows the cost of scheduling many short systems exceeds
             // their overlap. The pipelined renderer still runs alongside play.
@@ -146,6 +149,7 @@ impl RenderProfile {
             bloom: false,
             antialiasing: true,
             shadows: false,
+            local_glows: true,
             cascades: 3,
             scheduling: Scheduling::Serial,
             parallel_models: false,
@@ -225,6 +229,7 @@ impl RenderProfile {
                 "bloom" => profile.bloom = switch()?,
                 "antialiasing" => profile.antialiasing = switch()?,
                 "shadows" => profile.shadows = switch()?,
+                "local_glows" => profile.local_glows = switch()?,
                 "cascades" => {
                     profile.cascades = match value {
                         "2" => 2,
@@ -435,6 +440,12 @@ impl Plugin for ProfilePlugin {
         if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing) {
             app.add_systems(Last, cameras);
         }
+        if profile.local_glows {
+            app.add_systems(
+                PostUpdate,
+                limit_glows.before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
+            );
+        }
         if !profile.shadows {
             // Bevy binds at least one depth cube and one directional layer,
             // even with no casters. Keep valid bindings without reserving
@@ -491,6 +502,19 @@ fn cameras(
         if !profile.antialiasing {
             camera.remove::<Fxaa>();
         }
+    }
+}
+
+/// Only decorative sources opt in. The torch, architecture and effects
+/// keep their authored reach even when they have the same intensity.
+#[derive(Component)]
+pub(crate) struct Glow;
+
+/// Smaller light volumes keep distant glows out of the per-pixel light loop.
+/// Apply once on installation, including lights awaiting their first relight.
+fn limit_glows(mut lights: Query<&mut PointLight, Added<Glow>>) {
+    for mut light in &mut lights {
+        light.range = light.range.min(2.5);
     }
 }
 
