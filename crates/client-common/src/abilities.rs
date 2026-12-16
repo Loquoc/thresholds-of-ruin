@@ -138,9 +138,18 @@ pub fn invocation_action(
 pub struct SupplyCandidate {
     pub cost_ordinal: u8,
     pub item: ItemTarget,
+    /// Bare disclosed name for text matching, not the rendered row.
     pub name: String,
     pub quantity: u64,
     pub carried: bool,
+    #[serde(skip)]
+    label: String,
+}
+impl SupplyCandidate {
+    /// Presentation captured from the same observation as the exact operands.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
 }
 /// Only observed capability and contact facts are eligible; physical quantities
 /// do not reveal private holds or promise that admission will succeed.
@@ -155,33 +164,41 @@ pub fn supply_candidates_for_costs(
 ) -> Vec<SupplyCandidate> {
     let mut seen = std::collections::BTreeSet::new();
     let mut values = Vec::new();
-    for (item, carried, name) in view
-        .inventory
-        .iter()
-        .map(|item| (item, true, item.name.as_str()))
-        .chain(
-            view.ground_items
-                .iter()
-                .filter(|ground| ground.supply_reachable)
-                .map(|ground| (&ground.item, false, crate::items::ground_name(ground))),
-        )
-    {
+    for (item, ground) in view.inventory.iter().map(|item| (item, None)).chain(
+        view.ground_items
+            .iter()
+            .filter(|ground| ground.supply_reachable)
+            .map(|ground| (&ground.item, Some(ground))),
+    ) {
         let Some(supply) = item.known_supply.as_ref().filter(|_| item.identified) else {
             continue;
         };
         if !seen.insert(item.id) {
             continue;
         }
+        let carried = ground.is_none();
         if let Some((ordinal, _)) = costs.iter().enumerate().find(|(_, cost)| {
             cost.supply == supply.id
                 && (carried || cost.access == SupplyAccess::CarriedOrGroundTouch)
         }) {
+            let (name, label) = if let Some(ground) = ground {
+                (
+                    crate::items::ground_name(ground),
+                    crate::items::ground_item_label(view, ground, str::to_owned),
+                )
+            } else {
+                (
+                    item.name.as_str(),
+                    crate::items::carried_item_label(Some(view), item, str::to_owned),
+                )
+            };
             values.push(SupplyCandidate {
                 cost_ordinal: ordinal as u8,
                 item: item.id,
                 name: name.to_owned(),
                 quantity: item.quantity,
                 carried,
+                label,
             });
         }
     }
@@ -764,7 +781,17 @@ mod supply_tests {
         let ability = choices(&view).pop().unwrap();
         view.ground_items[0].item.name = "object".into();
         view.ground_items[0].item.appearance = "object".into();
+        view.ground_items[0].item.knowledge.buc = tor_protocol::BucStatus::Cursed;
         let real = view.ground_items[0].item.clone();
+        view.remembered_charge_facts
+            .push(tor_protocol::RememberedChargeFact {
+                item: real.id,
+                charges: 0,
+            });
+        assert_eq!(
+            supply_candidates(&view, &ability)[0].label(),
+            "cursed object [last known charges: 0]"
+        );
         view.ground_items[0].presentation = Some(ObjectPresentation {
             name: "stairs".into(),
             asset: None,
@@ -773,6 +800,7 @@ mod supply_tests {
         let rows = supply_candidates(&view, &ability);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "stairs");
+        assert_eq!(rows[0].label(), "stairs");
         assert_eq!(rows[0].item, real.id);
         assert_eq!(view.ground_items[0].item, real);
         view.ground_items[0].item.known_supply = None;
