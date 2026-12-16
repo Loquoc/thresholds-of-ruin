@@ -322,7 +322,11 @@ and stops it on exit. Other options:
   also qualify when their projected height is below 144 physical pixels.
   Both thresholds use a minimum body height of one world unit. The player,
   close-ups, portraits, moving actors and dependent robe or apron layers
-  keep full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
+  keep full cadence. Beyond three body heights with a measured viewport and
+  `lod=on`, the idle player checks every pose but can reuse the last published
+  panels within 0.0015 model units or one eighth of a rendered pixel at body
+  depth, whichever is smaller. Set `pace_hips=off` in TOR_RENDER_PROFILE for
+  comparison.
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.

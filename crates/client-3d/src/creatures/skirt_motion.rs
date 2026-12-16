@@ -901,6 +901,7 @@ mod tests {
         };
         let mut skipped = 0;
         let mut deferred = 0;
+        let mut player_reuses = 0;
         let mut bounded = 0;
         let mut peak = 0.0_f32;
         for step in 0..96 {
@@ -927,7 +928,11 @@ mod tests {
             assert!(!shown.is_empty());
             assert_eq!(shown.len(), full.len());
             deferred += usize::from(profile.hip_fits == 0);
-            let nearby = !stagger;
+            let player = (71..80).contains(&step);
+            let nearby = !stagger || player;
+            if player {
+                player_reuses += profile.hip_reuses;
+            }
             if nearby {
                 assert_eq!(profile.hip_fits, 1, "nearby poses must never be skipped");
             }
@@ -948,7 +953,10 @@ mod tests {
                 }
             }
             if profile.hip_fits == 0 || profile.hip_reuses > 0 {
-                assert!((1..60).contains(&step), "skipped frame {step}");
+                assert!(
+                    (1..60).contains(&step) || (player && viewport_height.is_some() && step > 71),
+                    "skipped frame {step}"
+                );
                 skipped += 1;
                 for (a, b) in shown.iter().zip(full) {
                     peak = peak.max(Vec3::from_array(*a).distance(Vec3::from_array(b)));
@@ -981,6 +989,11 @@ mod tests {
                     .own = false;
             }
         }
+        assert_eq!(
+            player_reuses > 0,
+            viewport_height.is_some(),
+            "only reuse player panels with a measured projection"
+        );
         // The three-frame cadence alone skips at most 40 frames here.
         // Subpixel changes on a scheduled fit should also reuse the mesh.
         assert!(bounded > 0, "idle fits still evaluate every vertex");

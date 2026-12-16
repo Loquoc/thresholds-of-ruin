@@ -475,18 +475,32 @@ pub fn animate(
 
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.
+        // The player never skips a pose check. With a measured viewport,
+        // allow at most an eighth of a pixel of idle drift at body depth.
+        let player_limit = body
+            .filter(|b| b.own && idle_outfit && distance > 3.0 * b.height.max(1.0))
+            .zip(projection)
+            .map_or(0.0, |(b, view)| {
+                let center = at + Vec3::Y * (b.height * 0.5);
+                (publication::DISTANT_TOLERANCE * 0.5).min(0.125 / view.pixels(center, rig.scale))
+            });
         let was_paced = anim.idle_hip_wait.is_some();
         let fit_hips = if rig.hip_garments.is_empty() {
             true
         } else {
-            let can_reuse = (eligible || nearby)
+            let can_reuse = (eligible || nearby || player_limit > 0.0)
                 && scheduling.render.as_deref().is_some_and(|p| p.pace_hips)
                 && rig.robe.is_none()
                 && rig.aprons.is_empty()
                 && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
             let due = hip_ordinal % 3 == slot;
             hip_ordinal += 1;
-            fit_idle_layer(&mut anim.idle_hip_wait, can_reuse, nearby || due, elapsed)
+            fit_idle_layer(
+                &mut anim.idle_hip_wait,
+                can_reuse,
+                !eligible || due,
+                elapsed,
+            )
         };
         // Re-enter the automatic budget with a full fit, including after
         // switching from an explicit cloak policy.
@@ -521,6 +535,8 @@ pub fn animate(
         };
         let hip_tolerance = if !was_paced || anim.idle_hip_wait.is_none() {
             0.0
+        } else if player_limit > 0.0 {
+            player_limit
         } else if nearby {
             publication::DISTANT_TOLERANCE * 0.5
         } else {
