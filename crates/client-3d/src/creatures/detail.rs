@@ -14,8 +14,13 @@ use bevy::{
 use std::sync::{Arc, Weak};
 
 const BUDGET: usize = 32 * 1024 * 1024;
-// Leave at least half of the shared budget available to far meshes.
-const MID_BUDGET: usize = BUDGET / 2;
+// Windows batches include a joint palette per vertex. Reserve 20 MiB
+// for distant rigs so the last arrivals in a crowd can reduce too.
+const MID_BUDGET: usize = if cfg!(windows) {
+    12 * 1024 * 1024
+} else {
+    BUDGET / 2
+};
 #[derive(Clone, Copy)]
 struct Grid {
     cell: f32,
@@ -90,6 +95,11 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
 /// Collapse coincident grid cells within a single material. Average in the
 /// source's linear color space. The original index order preserves winding.
 fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
+    let reduced = clustered_mesh(mesh, grid)?;
+    Some(Reduced::new(reduced, mesh.indices()?.len() / 3))
+}
+
+fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
     let source = mesh.indices()?;
     let full_triangles = source.len() / 3;
     if full_triangles < MIN_TRIANGLES
@@ -216,14 +226,21 @@ fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
         );
         mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, reduced_weights);
     }
-    pack_shading(&mut mesh);
-    let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes()?.len();
-    Some(Reduced {
-        mesh,
-        full_triangles,
-        triangles,
-        bytes,
-    })
+    Some(mesh)
+}
+
+impl Reduced {
+    fn new(mut mesh: Mesh, full_triangles: usize) -> Self {
+        pack_shading(&mut mesh);
+        let triangles = mesh.indices().expect("indexed reduction").len() / 3;
+        let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len();
+        Self {
+            mesh,
+            full_triangles,
+            triangles,
+            bytes,
+        }
+    }
 }
 
 pub(super) struct Candidate {

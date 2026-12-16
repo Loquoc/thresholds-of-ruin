@@ -2347,6 +2347,8 @@ class Native3DProcesses(ProcessTestCase):
             if not os.environ.get("TOR_RENDER_PROFILE"):
                 self.assertTrue(any(int(batch["parts"]) >= 3 for batch in rigid_batches),
                                 "live NPC limbs must share render meshes")
+                self.assertTrue(any(batch.get("dense") == "true" for batch in rigid_batches),
+                                "dense limbs should share draws across zoom levels")
                 self.assertTrue(any(line.startswith("3d_rigid_batch_reuse ") for line in lines),
                                 "repeated articulated bodies should share their rigid mesh data")
             for batch in rigid_batches:

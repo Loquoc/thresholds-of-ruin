@@ -196,6 +196,85 @@ fn repeated_rigid_batches_share_geometry_across_workers_but_keep_distinct_joints
 }
 
 #[test]
+fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
+    let counts = |mode| {
+        let mut world = world();
+        let mut generator = generator(&world);
+        let look = Look::of(CreatureModel::Hobgoblin, 22);
+        let prepared = generator.prepare_with_detail(&look, mode);
+        let root = world.spawn_empty().id();
+        let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        let mut surfaces = world.query_filtered::<&Mesh3d, With<BodySurface>>();
+        [25., 90., 160.].map(|pixels| {
+            rig.detail
+                .select(pixels, &mut state.get_mut(&mut world).unwrap());
+            let assets = world.resource::<Assets<Mesh>>();
+            surfaces
+                .iter(&world)
+                .map(|mesh| {
+                    let mesh = assets.get(mesh).unwrap();
+                    mesh.indices()
+                        .map_or(mesh.count_vertices(), |indices| indices.len())
+                        / 3
+                })
+                .sum::<usize>()
+        })
+    };
+    assert_eq!(counts(Detail::Batched), counts(Detail::Reduced));
+}
+
+#[test]
+fn dense_rigid_limbs_keep_their_palette_and_pick_bounds_at_every_distance() {
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    use bevy::mesh::VertexAttributeValues;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+    let root = world.spawn_empty().id();
+    let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+    let batches: Vec<_> = world
+        .query_filtered::<(Entity, &Mesh3d, &SkinnedMesh), With<DynamicSkinnedMeshBounds>>()
+        .iter(&world)
+        .map(|(entity, mesh, skin)| (entity, mesh.0.clone(), skin.joints.clone()))
+        .collect();
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    let mut reduced = 0;
+    for pixels in [25., 90., 160.] {
+        rig.detail
+            .select(pixels, &mut state.get_mut(&mut world).unwrap());
+        for (entity, full, joints) in &batches {
+            let handle = &world.get::<Mesh3d>(*entity).unwrap().0;
+            let assets = world.resource::<Assets<Mesh>>();
+            let mesh = assets.get(handle).unwrap();
+            assert!(mesh.skinned_mesh_bounds().is_some());
+            if pixels == 160. {
+                assert_eq!(handle, full);
+            } else if handle != full {
+                assert!(mesh.count_vertices() < assets.get(full).unwrap().count_vertices());
+                if pixels == 25. {
+                    reduced += joints.len() - 1;
+                }
+            }
+            let Some(VertexAttributeValues::Uint8x4(ids)) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+            else {
+                panic!("joint slots")
+            };
+            for (slot, joint) in joints.iter().enumerate() {
+                assert!(world.get::<Aabb>(*joint).is_some());
+                assert!(ids.iter().any(|id| id[0] as usize == slot));
+            }
+        }
+    }
+    assert!(
+        reduced >= 3,
+        "expected several dense limbs to share a distant draw, saved {reduced}"
+    );
+}
+
+#[test]
 fn small_rigid_surfaces_use_the_original_pick_frames_as_skin_joints() {
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     use bevy::mesh::VertexAttributeValues;
@@ -282,7 +361,14 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         let selected = node.get::<Mesh3d>().unwrap().0.id();
         if selected != source {
             assert!(node.contains::<BodySurface>());
-            if let Some(skin) = node.get::<SkinnedMesh>() {
+            if node.contains::<bevy::camera::visibility::DynamicSkinnedMeshBounds>() {
+                let skin = node.get::<SkinnedMesh>().unwrap();
+                assert!(skin.joints.len() >= 3);
+                assert!(skin
+                    .joints
+                    .iter()
+                    .all(|joint| world.get::<BodySurface>(*joint).is_some()));
+            } else if let Some(skin) = node.get::<SkinnedMesh>() {
                 assert_eq!(skin.joints.len(), 4);
                 assert!(skin
                     .joints

@@ -450,7 +450,7 @@ An unknown name, setting or value stops the client with an error.
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |
 | `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full and 0.9 on low. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
-| `rigid_batches` | `auto`, `on`, `off` | Group small opaque NPC surfaces by material. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
+| `rigid_batches` | `auto`, `on`, `off` | Group opaque rigid NPC surfaces by material and available detail levels. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and in Android’s `low` profile. Desktop `low` defaults to one generator. |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Both profiles default to `auto`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
@@ -522,8 +522,15 @@ When multiple triangles collapse to the same three cells, the worker keeps
 one face per winding and drops unused vertices. This preserves thin surfaces seen from either
 side without drawing identical faces again in the shadow and depth passes.
 
-The live rigs share up to 32 MiB of reduced vertex and index data, including
-at most 16 MiB of intermediate meshes. This excludes temporary generation
+With rigid batching enabled, the worker simplifies each limb in its own
+joint space before combining three or more surfaces with the same material
+and detail levels. Each joint retains its own transform and picking bounds.
+Surfaces above 16,384 triangles stay separate so large parts such as horse
+bodies can be shared across outfits.
+
+The live rigs share up to 32 MiB of reduced vertex and index data. Intermediate
+meshes can use up to 12 MiB on Windows and 16 MiB elsewhere. Windows reserves
+more space for distant meshes because batched vertices carry joint data. This excludes temporary generation
 buffers and renderer overhead. If the intermediate mesh is unavailable,
 the part keeps its original mesh until the far level is appropriate.
 
