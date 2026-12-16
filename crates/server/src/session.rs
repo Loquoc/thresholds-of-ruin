@@ -1058,7 +1058,7 @@ impl Service {
                                     && *admission == &status.entry_id
                             })
                             .and_then(|(_, _, reason)| reason.intention_status())
-                            .or_else(|| match owner_failure {
+                            .or(match owner_failure {
                                 Some(OwnerIntentionFailure::Status(reason)) => Some(*reason),
                                 Some(OwnerIntentionFailure::RolledBack(action, _)) => {
                                     Some(tor_protocol::IntentionFailure::RolledBack(*action))
