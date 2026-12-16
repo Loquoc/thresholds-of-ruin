@@ -95,14 +95,29 @@ ARM64 API 26. The check catches missing lockfile entries before packaging.
 cargo check --locked --target aarch64-linux-android
 ```
 
-Then build the APK from the same directory:
+Then build the APK from the same directory with Git and Python 3.12 or newer.
+Use the helper for Fire tablets. Plain `cargo apk build` skips the workaround.
 
 ```sh
-cargo apk build
+python test_build_apk.py
+python build_apk.py
 ```
+
+On the Fire HD 10 with a Mali-G52 MC2, the Vulkan driver returned
+`ERROR_FRAGMENTED_POOL` after repeated descriptor allocation and release.
+The stock wgpu-hal 30.0.2 allocator panicked during the 25-character crowd.
+The helper checks the crate archive against Cargo.lock, extracts it into a
+local build directory and applies `mali-descriptors.patch`. The patched
+allocator skips a fragmented pool, tries at most one new pool per allocation
+and resets a pool once all its sets have been released. Only the staged
+Android build sees the Cargo path override. Recheck the driver behavior
+and remove the workaround when upgrading to an allocator that handles it.
 
 `cargo-apk` signs only debug builds automatically, so this crate optimizes its
 dev profile. Install the resulting package with `adb install -r`.
+Use `python build_apk.py --test-app` for a separate application named
+`org.example.torprobe.perftest` with independent saves. Substitute its ID in
+both commands below. Both builds write the same APK filename.
 
 ## Run
 
