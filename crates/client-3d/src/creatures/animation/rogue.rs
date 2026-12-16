@@ -396,6 +396,20 @@ pub(super) fn release_rooted_pose(p: &mut Pose, a: &Anim) {
 // ---------------------------------------------------------------------------
 // Beasts: jaws, wings and their signature moves.
 
+// Keep the body, grasping limbs and independent tendril chains on the
+// same approach, including when a fall takes over a live contact pose.
+fn beast_timing(style: Style, m: Move, t: f32) -> (f32, f32, f32) {
+    match (style, m) {
+        (Style::Xeroc, Move::Shove)
+        | (Style::Aquator, Move::Touch(Accent::Amber))
+        | (Style::Jabberwock, Move::Strike) => {
+            let (gather, reach) = reach_timing(m, t);
+            (gather, reach, timing(m, t).2)
+        }
+        _ => timing(m, t),
+    }
+}
+
 pub(super) fn beast_pose(
     p: &mut Pose,
     rig: &Rig,
@@ -424,11 +438,12 @@ pub(super) fn beast_pose(
         // It carries its chest high and its head forward.
         p.r(J::Neck, bow(0.1));
     }
-    grasping_forelimbs(p, rig, m, t, walk, cycle);
+    let weights = m.map_or((0.0, 0.0, 0.0), |motion| beast_timing(style, motion, t));
+    grasping_forelimbs(p, rig, m, weights, walk, cycle);
     let Some(m) = m else {
         return;
     };
-    let (gather, strike, act) = timing(m, t);
+    let (gather, strike, act) = weights;
     match m {
         Move::Breath(_) => {
             // Rear back drawing breath, then thrust the head forward, jaw wide.
@@ -504,7 +519,7 @@ pub(super) fn beast_pose(
             p.r(J::Head, bow(0.15 * gather - 0.15 * strike));
             let gape = if style == Style::Jabberwock && m == Move::Strike {
                 // Hold the snarl through the claw windup, then close the jaw
-                // on the rake. The neck and claws keep their existing timing.
+                // at contact after the neck and claws start forward.
                 let hit = m.impact();
                 envelope(t, 0.0, hit * 0.55, hit - 0.055, hit)
             } else {
@@ -590,8 +605,14 @@ fn xeroc_ambush(p: &mut Pose, rig: &Rig, phase: f32, impact: f32, gather: f32, s
 /// Free forelimbs balance the stride and reach into a two-handed rake. This
 /// follows limb roles, so another reared body can use the same motion without
 /// inheriting Jabberwock's neck, jaw, or tail recipe.
-fn grasping_forelimbs(p: &mut Pose, rig: &Rig, m: Option<Move>, t: f32, walk: f32, cycle: f32) {
-    let (gather, strike, act) = m.map_or((0.0, 0.0, 0.0), |m| timing(m, t));
+fn grasping_forelimbs(
+    p: &mut Pose,
+    rig: &Rig,
+    m: Option<Move>,
+    (gather, strike, act): (f32, f32, f32),
+    walk: f32,
+    cycle: f32,
+) {
     let attacking = m.is_some_and(Move::offensive);
     for (upper, fore, hand, side, phase) in [
         (J::FL, J::FLs, J::HoofFL, 1.0, 0.0),
@@ -1208,7 +1229,7 @@ pub(super) fn place(
     let d = ease(a.death_fall());
     let alive = 1.0 - d;
     let (gather, strike) = m.map_or((0.0, 0.0), |m| {
-        let (g, s, _) = timing(m, t);
+        let (g, s, _) = beast_timing(rig.style, m, t);
         (g, if m.offensive() { s } else { 0.0 })
     });
     let time = a.time + a.seed * 2.3;
@@ -1252,7 +1273,7 @@ pub(super) fn place(
             const CORRODE: Move = Move::Touch(Accent::Amber);
             let entry = touch_fall_entry(a, Accent::Amber);
             let (gather, strike) = entry.map_or((gather, strike), |(_, phase, fall)| {
-                let (g, s, _) = timing(CORRODE, phase);
+                let (g, s, _) = beast_timing(rig.style, CORRODE, phase);
                 (g * (1.0 - fall), s * (1.0 - fall))
             });
             let recoil = |phase| {

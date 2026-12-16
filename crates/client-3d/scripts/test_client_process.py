@@ -3000,11 +3000,24 @@ class Native3DProcesses(ProcessTestCase):
 
     @model_generation.local
     def test_bat_dive_and_emu_peck_show_the_approach_before_contact(self):
+        self.check_attack_approach([
+            ("Bat", "strike", 31, 0.35, 0.22, 0.40),
+            ("Emu", "strike", 31, 0.54, 0.22, 0.40),
+        ])
+
+    @model_generation.local
+    def test_beast_lunges_show_the_approach_before_contact(self):
+        self.check_attack_approach([
+            ("Xeroc", "rogue.ambush_from_guise", 32, 0.25, 0.10, 0.17),
+            ("Aquator", "rogue.corrode", 34, 0.18, 0.075, 0.13),
+            ("Jabberwock", "strike", 31, 0.38, 0.15, 0.26),
+        ])
+
+    def check_attack_approach(self, attacks):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
-        # Strike starts at tick 18 and hits at 31.02. Sample at 50 Hz so
-        # both possible 25 Hz display offsets are covered by the same run.
-        ticks = range(24, 35)
-        for model, reach in [("Bat", 0.35), ("Emu", 0.54)]:
+        # Sample at 50 Hz so both 25 Hz display offsets are covered.
+        for model, action, hit, reach, single, double in attacks:
+            ticks = range(hit - 7, hit + 4)
             with self.subTest(model=model):
                 script = {
                     "version": 1, "hz": 50, "viewport": [384, 432],
@@ -3013,7 +3026,7 @@ class Native3DProcesses(ProcessTestCase):
                                 "outfit": "native", "equipment": [], "position": [0, -0.5, 0], "yaw": 0}],
                     "cameras": [{"id": "side", "position": [1.9, 0.94, 1.65],
                                  "target": [0, 0.2, 0.18], "fov_degrees": 40}],
-                    "events": [{"tick": 18, "actor": "mob", "operation": {"type": "action", "name": "strike"}}],
+                    "events": [{"tick": 18, "actor": "mob", "operation": {"type": "action", "name": action}}],
                     "captures": [{"tick": tick, "name": f"pose{tick}", "camera": "side"} for tick in ticks],
                 }
                 source = self.directory / f"{model}.json"
@@ -3025,9 +3038,9 @@ class Native3DProcesses(ProcessTestCase):
                 report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
                 heads = {s["tick"]: s["actors"][0]["joints"]["Head"][12:15] for s in report["captures"]}
                 self.assertEqual(sorted(heads), list(ticks))
-                self.assertGreater(heads[31][2] - heads[25][2], reach)
-                self.assertLess(math.dist(heads[31], heads[33]), 0.03)
-                for step, limit in [(1, 0.22), (2, 0.40)]:
+                self.assertGreater(heads[hit][2] - heads[hit - 6][2], reach)
+                self.assertLess(math.dist(heads[hit], heads[hit + 2]), 0.03)
+                for step, limit in [(1, single), (2, double)]:
                     peak = max(math.dist(heads[t], heads[t + step]) for t in ticks if t + step in heads)
                     self.assertLess(peak, limit, (model, step, peak))
 
