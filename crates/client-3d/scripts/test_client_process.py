@@ -2448,6 +2448,8 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(detail["selected_triangles"], 0)
         self.assertLess(detail["selected_triangles"], detail["full_triangles"])
         self.assertGreater(detail["intermediate_parts"], 0)
+        self.assertGreater(report["cloak_reuse_frames"], 0)
+        self.assertLessEqual(report["cloak_reuse_frames"], report["cloak_fit_frames"])
         self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)
         smaller = self.launch("tor-client-3d", [
             "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", CLIENT / "scenarios/crowd",

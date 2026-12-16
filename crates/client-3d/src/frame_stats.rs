@@ -45,6 +45,7 @@ pub(crate) struct FrameStats {
     hip_bound_reuse_frames: u64,
     cloak_wearer_frames: u64,
     cloak_fit_frames: u64,
+    cloak_reuse_frames: u64,
     skinned_cloak_frames: u64,
 }
 
@@ -75,6 +76,7 @@ impl FrameStats {
             hip_bound_reuse_frames: 0,
             cloak_wearer_frames: 0,
             cloak_fit_frames: 0,
+            cloak_reuse_frames: 0,
             skinned_cloak_frames: 0,
         }
     }
@@ -328,6 +330,7 @@ pub(crate) fn frame_stats(
             stats.hip_bound_reuse_frames += motion.hip_bound_reuses as u64;
             stats.cloak_wearer_frames += motion.cloak_wearers as u64;
             stats.cloak_fit_frames += motion.cloak_fits as u64;
+            stats.cloak_reuse_frames += motion.cloak_reuses as u64;
             stats.skinned_cloak_frames += motion.skinned_cloaks as u64;
         }
         return;
@@ -380,6 +383,7 @@ pub(crate) fn frame_stats(
             "hip_bound_reuse_frames": stats.hip_bound_reuse_frames,
             "cloak_wearer_frames": stats.cloak_wearer_frames,
             "cloak_fit_frames": stats.cloak_fit_frames,
+            "cloak_reuse_frames": stats.cloak_reuse_frames,
             "skinned_cloak_frames": stats.skinned_cloak_frames,
             "motion_ms_per_frame": {
                 "pose": per_frame(stats.motion_ms)[0], "robes": per_frame(stats.motion_ms)[1],

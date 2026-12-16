@@ -525,8 +525,16 @@ In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
 than six body heights from the camera (at least six world units) and for
 smaller idle figures that meet the 144-pixel rule above. It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
-The player's cloak, close-ups, movement, actions and reactions keep
-full-rate fitting. All poses and drape joints still advance every frame.
+The player's cloak, close-ups, movement, actions and reactions stay on the
+full-rate schedule. All poses and drape joints still advance every frame.
+
+On the automatic and nonzero interval schedules, a single idle back sheet
+over static torso armor can keep its last fitted mesh beyond three body
+heights. With a projection, the swing threshold is at most a quarter render
+pixel at the actor center. The threshold also caps the estimated motion at
+1.5 mm nearby or 3 mm for smaller NPCs. The player requires a projection.
+Each comparison uses the last fitted rotation so small swings accumulate.
+Wraps, layered mantles, portraits and active poses bypass this check.
 
 `cloaks=priority` schedules the player's cloak every frame and at most
 two NPC wearers. One slot favors nearby actors, movement and reactions,
@@ -537,8 +545,10 @@ Use `low,cloaks=priority` to compare smoother motion against the low default.
 The frame report totals all cloak wearer-frames in `cloak_wearer_frames`.
 It counts those animated by joints in `skinned_cloak_frames` and those
 scheduled for CPU fitting in `cloak_fit_frames`. Use `full,cloaks=0` as the
-full-rate reference. The former `cloak_reuse_frames` counter tracked idle
-CPU reuse for free sheets, which now follow every pose on the GPU.
+full-rate reference. Of the scheduled CPU fits, `cloak_reuse_frames`
+counts those that kept the previous mesh under the idle swing threshold.
+Free sheets follow every pose on the GPU and contribute only to the
+skinned and total wearer counts.
 
 For meshes that still deform on the CPU, the renderer checks the vertex
 layout, indices and resident buffer range before streaming new vertex data

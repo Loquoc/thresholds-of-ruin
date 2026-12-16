@@ -112,6 +112,7 @@ pub(crate) struct MotionProfile {
     pub hair_idle_deferrals: u64,
     pub hair_mesh_reuses: u64,
     pub cloak_fits: usize,
+    pub cloak_reuses: usize,
     pub skinned_cloaks: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
@@ -525,6 +526,29 @@ pub fn animate(
         } else {
             publication::DISTANT_TOLERANCE
         };
+        // A distant player can also wear a supported back sheet. Limit
+        // authored swing drift at the actor center to a quarter render pixel.
+        // Portraits have distance zero and never share this approximation.
+        let cloak_tolerance = if fit_cloaks
+            && idle
+            && !rig.cloaks.is_empty()
+            && matches!(policy, Some(CloakPolicy::Auto | CloakPolicy::Interval(1..)))
+        {
+            body.filter(|b| distance > 3.0 * b.height.max(1.0))
+                .map_or(0.0, |b| {
+                    let limit = if eligible {
+                        publication::DISTANT_TOLERANCE
+                    } else {
+                        publication::DISTANT_TOLERANCE * 0.5
+                    };
+                    projection.map_or(if b.own { 0.0 } else { limit }, |view| {
+                        let center = at + Vec3::Y * (b.height * 0.5);
+                        limit.min(0.25 / view.pixels(center, rig.scale))
+                    })
+                })
+        } else {
+            0.0
+        };
         let hair = present_pose(
             &mut rig,
             &mut anim,
@@ -540,6 +564,7 @@ pub fn animate(
                 hips: fit_hips,
                 hip_tolerance,
                 cloaks: fit_cloaks,
+                cloak_tolerance,
             },
         );
         if let Some(pose) = hair {
@@ -740,6 +765,7 @@ pub(crate) fn refresh_pose(
                 hips: true,
                 hip_tolerance: 0.0,
                 cloaks: true,
+                cloak_tolerance: 0.0,
             },
         );
         if let Some(mut pose) = frame {
@@ -754,6 +780,7 @@ struct ClothFits {
     hips: bool,
     hip_tolerance: f32,
     cloaks: bool,
+    cloak_tolerance: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -981,7 +1008,20 @@ fn present_pose(
     }
     if fit_cloaks {
         let rotation = |entity| joints.get(entity).ok().map(|transform| transform.rotation);
-        super::cloak::place_layers(&mut rig.cloaks, rotation, meshes);
+        // The pivot still animates every frame. Only defer rebuilding the
+        // private mesh for small idle movements against static support.
+        let reuse = match rig.cloaks.as_slice() {
+            [sheet] if fits.cloak_tolerance > 0.0 => rotation(sheet.entity)
+                .is_some_and(|rot| sheet.reuse_idle_swing(rot, fits.cloak_tolerance)),
+            _ => false,
+        };
+        if reuse {
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.cloak_reuses += 1;
+            }
+        } else {
+            super::cloak::place_layers(&mut rig.cloaks, rotation, meshes);
+        }
     }
     record_phase(&mut profile, 2, started);
     let started = (profile.is_some() && rig.hair.is_some()).then(std::time::Instant::now);
@@ -6440,7 +6480,18 @@ mod profile_tests {
         };
         assert_eq!(fits(&mut app), 1, "fit on entering distant idle");
         assert_eq!(app.world().resource::<MotionProfile>().skinned_cloaks, 0);
-        let history: Vec<_> = (0..12).map(|_| fits(&mut app)).collect();
+        let mut reused = 0;
+        let history: Vec<_> = (0..12)
+            .map(|_| {
+                let scheduled = fits(&mut app);
+                reused += app.world().resource::<MotionProfile>().cloak_reuses;
+                scheduled
+            })
+            .collect();
+        assert!(
+            reused > 0,
+            "small idle swings should reuse the last fitted sheet"
+        );
         assert!(
             history.windows(3).all(|w| w.contains(&1)),
             "bounded wait: {history:?}"
@@ -6456,6 +6507,7 @@ mod profile_tests {
             (0..4).all(|_| fits(&mut app) == 1),
             "explicit full-rate reference"
         );
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
         assert_eq!(app.world().resource::<MotionProfile>().skinned_cloaks, 0);
         app.insert_resource(crate::render_profile::RenderProfile::full());
         app.world_mut()
@@ -6468,12 +6520,18 @@ mod profile_tests {
             .unwrap()
             .own = true;
         assert!((0..4).all(|_| fits(&mut app) == 1), "player");
+        assert_eq!(
+            app.world().resource::<MotionProfile>().cloak_reuses,
+            0,
+            "player without projection"
+        );
         app.world_mut()
             .get_mut::<crate::ActorBody>(root)
             .unwrap()
             .own = false;
         *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = GlobalTransform::IDENTITY;
         assert!((0..4).all(|_| fits(&mut app) == 1), "close-up");
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
         assert_eq!(app.world().resource::<MotionProfile>().skinned_cloaks, 0);
         *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
             GlobalTransform::from_xyz(0., 0., 34.);
@@ -6598,6 +6656,7 @@ mod profile_tests {
                 hair_idle_deferrals: 1,
                 hair_mesh_reuses: 1,
                 cloak_fits: 1,
+                cloak_reuses: 1,
                 skinned_cloaks: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],

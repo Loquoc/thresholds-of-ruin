@@ -753,6 +753,7 @@ pub(super) struct CloakRig {
     points: Vec<Vec3>,
     normals: Vec<Vec3>,
     last_rotation: Option<Quat>,
+    rest_radius_squared: f32,
     support: Option<crate::sdf::Sculpt>,
     back_traces: Vec<geometry::BackTrace>,
     wrapped: bool,
@@ -894,6 +895,25 @@ impl CloakRig {
             surface.tree.len(),
             surface.bins.iter().map(Vec::len).sum(),
         ])
+    }
+
+    /// Only a single back sheet has static torso support. Wrapped cloth
+    /// and layered mantles also depend on moving arms, head or inner cloth.
+    /// Compare with the last fit, never the previous display frame.
+    pub(super) fn reuse_idle_swing(&self, rotation: Quat, tolerance: f32) -> bool {
+        if self.wrapped || self.inner_layer.is_some() || tolerance <= 0.0 {
+            return false;
+        }
+        self.last_rotation.is_some_and(|last| {
+            // Twice the quaternion chord bounds rigid displacement at unit
+            // radius. Unlike acos(dot), this resolves tiny idle rotations.
+            let delta = if rotation.dot(last) < 0.0 {
+                rotation + last
+            } else {
+                rotation - last
+            };
+            4.0 * delta.length_squared() * self.rest_radius_squared < tolerance * tolerance
+        })
     }
 
     pub(super) fn needs_contacts(&self) -> bool {
@@ -1276,6 +1296,10 @@ pub(super) fn spawn(
     super::geometry::capture_rest_positions(&mut mesh);
     let mesh = meshes.add(mesh);
     let entity = attach_cloth(commands, parent, mesh.clone(), material, recipe.length);
+    let radius_squared = rest
+        .iter()
+        .map(|point| point.length_squared())
+        .fold(0.0, f32::max);
     let mut back_traces = Vec::new();
     if recipe.contact && recipe.cut.is_none() {
         back_traces.reserve_exact(rest.len());
@@ -1313,6 +1337,7 @@ pub(super) fn spawn(
         attachment_limits,
         normals,
         last_rotation: None,
+        rest_radius_squared: radius_squared,
         neutral_reach: arm_surface
             .as_ref()
             .map_or([0.0; 2], |surface| surface.arm_reach()),
@@ -9624,6 +9649,23 @@ mod tests {
                             .0
                     );
                     let untouched = positions(meshes.get(&second.mesh).unwrap());
+                    if armored {
+                        let tolerance = 0.003;
+                        assert!(!first.reuse_idle_swing(Quat::IDENTITY, tolerance));
+                        place(&mut first, Quat::IDENTITY, &mut meshes);
+                        let tiny = Quat::from_rotation_x(0.001);
+                        assert!(first.reuse_idle_swing(tiny, tolerance));
+                        assert!(first.reuse_idle_swing(-tiny, tolerance));
+                        assert!(!first.reuse_idle_swing(tiny, 0.0));
+                        assert!(!first.reuse_idle_swing(Quat::from_rotation_x(0.01), tolerance));
+                        let held = positions(meshes.get(&first.mesh).unwrap());
+                        place(&mut first, tiny, &mut meshes);
+                        let exact = positions(meshes.get(&first.mesh).unwrap());
+                        assert!(held
+                            .iter()
+                            .zip(&exact)
+                            .all(|(a, b)| a.distance(*b) < tolerance));
+                    }
                     let colors = meshes
                         .get(&first.mesh)
                         .unwrap()
