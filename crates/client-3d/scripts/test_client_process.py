@@ -3660,6 +3660,10 @@ class Native3DProcesses(ProcessTestCase):
         textured = sum(abs(green(x-3, y) + green(x+3, y) - 2 * green(x, y)) >= 7 for x, y in moss)
         self.assertGreater(textured, len(moss) // 80, "moss lacks small-scale variation")
         seam = [rgb(x, y)[1] for x in range(58, 166) for y in range(10, 66)]
+        # Keep both the light tips and the darker, weathered patches.
+        # A uniformly painted floor also passes the upper bound alone.
+        self.assertGreater(sum(g > 138 for g in seam), 5, "missing pale mineral tips")
+        self.assertGreater(sum(g < 115 for g in seam), 10, "missing weathered rock")
         self.assertLess(sum(g > 152 for g in seam), len(seam) // 25, "broad white quartz band")
 
     def test_tablet_cave_shader_lights_the_menagerie_floor(self):
