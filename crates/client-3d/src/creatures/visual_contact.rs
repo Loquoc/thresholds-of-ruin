@@ -332,8 +332,8 @@ pub(super) struct Scene {
     pub body: crate::sdf::ContactField,
     posed: Vec<Cylinder>,
     // Consecutive cylinders from one posed mesh share query coordinates.
-    // Preserve their original reduction order; only the transform is shared.
-    groups: Vec<std::ops::Range<usize>>,
+    // Preserve their original reduction order inside each surviving group.
+    groups: Vec<ContactGroup>,
 }
 impl Scene {
     pub fn new(body: crate::sdf::Sculpt, posed: Vec<Cylinder>) -> Self {
@@ -410,8 +410,11 @@ impl Scene {
 
     fn nearest_posed(&self, p: Vec3, mut best: f32) -> f32 {
         for group in &self.groups {
-            let cylinders = &self.posed[group.clone()];
+            let cylinders = &self.posed[group.range.clone()];
             let local = cylinders[0].to_local.transform_point3(p);
+            if cylinders.len() > 1 && !group.may_improve(local, best) {
+                continue;
+            }
             for cylinder in cylinders {
                 best = cylinder.nearest_local(local, best);
             }
@@ -419,18 +422,67 @@ impl Scene {
         best
     }
 }
+
+/// A limb's six profile slices share a joint-local box. Most probes near
+/// the head can reject the entire forearm or opposite sleeve in one test.
+struct ContactGroup {
+    range: std::ops::Range<usize>,
+    low: Vec3,
+    high: Vec3,
+    min_scale: f32,
+    max_scale: f32,
+}
+
+impl ContactGroup {
+    fn new(cylinders: &[Cylinder], range: std::ops::Range<usize>) -> Self {
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        let mut min_scale = f32::INFINITY;
+        let mut max_scale = 0.0_f32;
+        for c in &cylinders[range.clone()] {
+            low = low.min(c.center - c.half_extent);
+            high = high.max(c.center + c.half_extent);
+            min_scale = min_scale.min(c.distance_scale);
+            max_scale = max_scale.max(c.distance_scale);
+        }
+        let pad =
+            Vec3::splat((low.abs().max(high.abs()).max_element() + 1.0) * (64.0 * f32::EPSILON));
+        Self {
+            range,
+            low: low - pad,
+            high: high + pad,
+            min_scale,
+            max_scale,
+        }
+    }
+
+    fn may_improve(&self, local: Vec3, best: f32) -> bool {
+        let outside = (self.low - local).max(local - self.high);
+        // Pad both box construction and the query. Inside the box the
+        // largest positive scale gives the most negative possible distance.
+        let margin = local.abs().max_element() * (64.0 * f32::EPSILON);
+        let lower = outside.max_element() - margin;
+        let scale = if lower < 0.0 {
+            self.max_scale
+        } else {
+            self.min_scale
+        };
+        (lower * scale).partial_cmp(&best) != Some(std::cmp::Ordering::Greater)
+    }
+}
+
 // Retain allocation across pose changes. Groups never outlive their posed list.
-fn group_frames(cylinders: &[Cylinder], groups: &mut Vec<std::ops::Range<usize>>) {
+fn group_frames(cylinders: &[Cylinder], groups: &mut Vec<ContactGroup>) {
     groups.clear();
     let mut start = 0;
     for index in 1..cylinders.len() {
         if cylinders[index].to_local != cylinders[start].to_local {
-            groups.push(start..index);
+            groups.push(ContactGroup::new(cylinders, start..index));
             start = index;
         }
     }
     if start < cylinders.len() {
-        groups.push(start..cylinders.len());
+        groups.push(ContactGroup::new(cylinders, start..cylinders.len()));
     }
 }
 
@@ -714,6 +766,37 @@ mod tests {
                             (expected + 0.035).min(body)
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn whole_limb_bounds_keep_ties_and_cull_distant_probes() {
+        let mut limb: Vec<_> = (0..6)
+            .map(|i| {
+                let p = Vec3::Y * (i as f32 * 0.1);
+                Cylinder::new(p, p + Vec3::Y * 0.1, 0.08)
+            })
+            .collect();
+        // Even when a shared frame contains different distance scales,
+        // the bound must cover the closest exterior and deepest interior.
+        for mixed in [false, true] {
+            if mixed {
+                limb[2].distance_scale = 0.25;
+                limb[3].distance_scale = 2.0;
+            }
+            let mut groups = Vec::new();
+            group_frames(&limb, &mut groups);
+            let group = &groups[0];
+            assert!(!group.may_improve(Vec3::X, 0.1));
+            for y in -2..=14 {
+                for x in 0..=18 {
+                    let p = Vec3::new(x as f32 * 0.05, y as f32 * 0.05, 0.);
+                    let best = limb
+                        .iter()
+                        .fold(f32::INFINITY, |d, c| nearer(d, c.distance(p)));
+                    assert!(group.may_improve(p, best), "missed tie at {p:?}");
                 }
             }
         }
