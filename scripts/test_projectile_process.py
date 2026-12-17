@@ -59,8 +59,8 @@ def preview_lines(preview):
     if preview["cost"] is None:
         rows.append("No resource charge.")
     else:
-        for resource in ("stamina", "focus", "mana"):
-            cost = preview["cost"][resource]
+        for resource_name in ("stamina", "focus", "mana"):
+            cost = preview["cost"][resource_name]
             if cost is not None:
                 rows.append(f"Cost {cost['resource']['name']}: start {cost['start']}, resolution {cost['resolution']}")
     rows.append(f"Time to next strike: {preview['preparation']} ticks; recovery: {preview['recovery']} ticks.")

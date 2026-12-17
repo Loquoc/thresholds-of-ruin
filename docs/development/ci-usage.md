@@ -573,3 +573,16 @@ server, or window, use the network, or produce artifacts. No workflow commands,
 jobs, runners, triggers, permissions, dependencies, caches, artifact retention,
 or time budgets change. The existing full qualification requirements still
 apply. Only the reviewed `ci_test_contracts.py` hash was refreshed.
+
+## December 16 Ruff dependency refresh
+
+Dependabot PR #233 updates the pinned Ruff version from 0.17.6 to 0.17.7.
+The new lint check flagged a projectile test helper's loop variable shadowing
+the imported `resource` module. Renaming that variable preserves the output
+and avoids changing or suppressing the lint rule.
+
+The existing pip install and read-only `ruff check scripts` command remain
+unchanged, as do the Ruff configuration and actionlint pin. The Ubuntu job,
+ten-minute budget, permissions, triggers, caches, retention, and application
+gates are unchanged. Only the reviewed lint requirements hash is updated;
+required hosted checks still apply to the final head.
