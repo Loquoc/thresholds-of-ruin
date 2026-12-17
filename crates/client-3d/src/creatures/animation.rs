@@ -21,6 +21,7 @@ mod macarena;
 pub use death::DeathMotion;
 pub(super) mod publication;
 mod rogue;
+mod stance;
 pub(super) mod transition;
 
 // ---------------------------------------------------------------------------
@@ -411,6 +412,11 @@ pub fn animate(
         anim.time += elapsed;
         anim.hurt = anim.hurt.map(|t| t + elapsed).filter(|t| *t < 0.4);
         anim.dodge = anim.dodge.map(|t| t + elapsed).filter(|t| *t < 0.45);
+        anim.previous_hurt = anim.previous_hurt.map(|t| t + elapsed).filter(|t| *t < 0.4);
+        anim.previous_dodge = anim
+            .previous_dodge
+            .map(|t| t + elapsed)
+            .filter(|t| *t < 0.45);
         let death_motion = anim.death_motion;
         if let Some(d) = anim.dead.as_mut() {
             *d = death_motion.advance(*d, elapsed);
@@ -1129,14 +1135,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     let s = a.speed * alive;
     let w = a.walk * alive;
     let breath = (a.time * 1.8 + a.seed).sin() * alive;
-    let hurt = a
-        .hurt
-        .filter(|t| *t >= 0.0)
-        .map_or(0.0, |t| (1.0 - t / 0.4) * (t / 0.06).min(1.0));
-    let dodge = a
-        .dodge
-        .filter(|t| *t >= 0.0)
-        .map_or(0.0, |t| (t / 0.45 * PI).sin());
+    let reaction = stance::Reaction::sample(a);
     let (m, t) = a
         .action
         .filter(|_| a.dead.is_none())
@@ -1154,14 +1153,18 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Retain the blend for revival, but living layers stop when death starts.
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
+    // Once an action owns the legs, a reaction must not change their
+    // remaining idle blend (in particular during the airborne tuck).
+    let standing = calm * m.map_or(1., |_| 1. - ease(t / ACTION_SUPPORT_IN));
     let mut bird_plant = 0.0;
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
-        if !rogue::idle(&mut p, rig, time, a.seed, calm) {
+        let gesture = calm - standing * reaction.gesture_release();
+        if !rogue::idle(&mut p, rig, time, a.seed, gesture) {
             if rig.plan == Plan::Bird {
-                bird_plant = idle_ground_bird(&mut p, time, calm);
+                bird_plant = idle_ground_bird(&mut p, time, gesture);
             } else {
-                idle(&mut p, rig, time, a.seed, calm);
+                idle(&mut p, rig, time, a.seed, gesture);
             }
         }
     }
@@ -1199,6 +1202,9 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
         Plan::Serpent | Plan::Floater | Plan::Marker => {}
     }
+    // Let the stride or action take over the supported resting stance.
+    let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
+    reaction.apply(&mut p, rig, a, standing * (1. - trick));
     if !rig.style.trailing_ghost() {
         if world_walk {
             let base_y = p.off[J::Lift as usize].y;
@@ -1209,7 +1215,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         } else if rig.plan == Plan::Biped && a.dead.is_none() {
             if let Some(m) = m {
                 grounded_action(&mut p, rig, a, m, t);
-            } else if a.hurt.is_none() && a.dodge.is_none() && s > 0.0 {
+            } else if s > 0.0 {
                 grounded_walk(&mut p, rig, a);
             }
         }
@@ -1217,16 +1223,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     if let Some((progress, weight)) = dance {
         macarena::perform(&mut p, rig, progress, weight);
     }
-    // Reactions, shared by every plan.
-    p.r(J::Lift, Quat::from_rotation_x(-0.28 * hurt));
-    p.o(J::Lift, Vec3::new(0.0, 0.0, -0.08 * hurt));
-    p.r(J::Head, bow(-0.35 * hurt));
-    p.r(J::Neck, bow(-0.3 * hurt));
-    let side = if a.seed > 5.0 { 1.0 } else { -1.0 };
-    p.o(J::Lift, Vec3::new(side * 0.28 * dodge, 0.0, -0.05 * dodge));
-    p.r(J::Lift, Quat::from_rotation_z(-side * 0.25 * dodge));
     if rig.style == Style::Troll && rig.scalp_exposed && !a.quiet {
-        let uninterrupted = 1.0 - hurt.max(dodge).max(m.map_or(0.0, |_| ease(t / 0.12)));
+        let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
         rogue::troll_scratch(&mut p, rig, a.time + a.seed * 3.7, calm * uninterrupted);
     }
     if a.dead.is_some() || a.fallen > 0.0 {
@@ -1536,8 +1534,8 @@ fn strike_entry_from_walk(p: &Pose, rig: &Rig, a: &Anim) -> Option<StrikeEntry> 
     if a.action.is_some()
         || a.contacts.blend != 1.0
         || (settle.is_some() && rig.style != Style::Hobgoblin)
-        || a.hurt.is_some()
-        || a.dodge.is_some()
+        || a.hurt.is_some_and(|t| t >= 0.)
+        || a.dodge.is_some_and(|t| t >= 0.)
         || a.fallen > 0.0
     {
         return None;
@@ -1599,8 +1597,8 @@ fn valid_strike_entry(rig: &Rig, a: &Anim, phase: f32) -> bool {
             && (0.0..=STRIKE_ENTRY_RELEASE_SECS + 0.05).contains(&since_cue)
             && moved.y.abs() <= 0.001
             && moved.with_y(0.0).length_squared() <= 0.25
-            && a.hurt.is_none()
-            && a.dodge.is_none()
+            && a.hurt.is_none_or(|t| t < 0.)
+            && a.dodge.is_none_or(|t| t < 0.)
             && a.fallen == 0.0
     })
 }
@@ -1939,6 +1937,10 @@ fn grounded_world_walk(p: &mut Pose, rig: &Rig, a: &mut Anim, dt: f32, moving: b
 }
 
 fn solve_biped_contacts(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f32) {
+    solve_legs(p, rig, contacts, blend, 0.001);
+}
+
+fn solve_legs(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f32, margin: f32) {
     for (i, (leg, shin, foot)) in BIPED_LEGS.into_iter().enumerate() {
         if rig.joint(foot).is_none() {
             continue;
@@ -1957,7 +1959,7 @@ fn solve_biped_contacts(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f3
             - p.off[leg as usize];
         let distance = target
             .length()
-            .clamp((upper - lower).abs() + 0.001, upper + lower - 0.001);
+            .clamp((upper - lower).abs() + 0.001, upper + lower - margin);
         let direction = target.normalize_or(Vec3::NEG_Y);
         let along = (upper * upper - lower * lower + distance * distance) / (2.0 * distance);
         let bend = (upper * upper - along * along).max(0.0).sqrt();
@@ -1970,10 +1972,17 @@ fn solve_biped_contacts(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f3
         );
         // Fade right to zero so both travel and actions can give the individual
         // idle pose back without snapping a knee at a speed/timer threshold.
-        p.rot[leg as usize] = p.rot[leg as usize].slerp(thigh, blend);
-        p.rot[shin as usize] = p.rot[shin as usize].slerp(thigh.inverse() * calf, blend);
-        let actual = root * hips * p.rot[leg as usize] * p.rot[shin as usize];
-        p.rot[foot as usize] = p.rot[foot as usize].slerp(actual.inverse(), blend);
+        if blend == 1.0 {
+            // Full support is the common case for a standing or walking actor.
+            p.rot[leg as usize] = thigh;
+            p.rot[shin as usize] = thigh.inverse() * calf;
+            p.rot[foot as usize] = (root * hips * calf).inverse();
+        } else {
+            p.rot[leg as usize] = p.rot[leg as usize].slerp(thigh, blend);
+            p.rot[shin as usize] = p.rot[shin as usize].slerp(thigh.inverse() * calf, blend);
+            let actual = root * hips * p.rot[leg as usize] * p.rot[shin as usize];
+            p.rot[foot as usize] = p.rot[foot as usize].slerp(actual.inverse(), blend);
+        }
     }
 }
 
@@ -2714,7 +2723,9 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
     let sway = (time * 0.6).sin();
     match rig.plan {
         Plan::Biped => {
-            p.r(J::Lift, Quat::from_rotation_z(sway * 0.025 * k));
+            if !stance::relaxed(rig.style) {
+                p.r(J::Lift, Quat::from_rotation_z(sway * 0.025 * k));
+            }
             p.r(J::Hips, Quat::from_rotation_z(-sway * 0.04 * k));
             if rig.humanoid.is_some_and(|body| body.woman)
                 && !matches!(rig.style, Style::Zombie | Style::Guardian)
@@ -2723,7 +2734,8 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // concept sheets: the hip rises over it, the shoulders and
                 // head counter it, and the free knee softens. The side
                 // changes now and then, easing across.
-                let side = (time * 0.07 + seed).sin().clamp(-0.4, 0.4) / 0.4;
+                let side = (time * 0.07 + seed).sin();
+                let side = 2. * ease((side + 0.4) / 0.8) - 1.;
                 p.r(J::Hips, Quat::from_rotation_z(0.07 * side * k));
                 p.r(J::Torso, Quat::from_rotation_z(-0.08 * side * k));
                 p.r(J::Head, Quat::from_rotation_z(0.05 * side * k));
@@ -2752,7 +2764,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // hair, hung as its own drape, swings with it.
                 let beat = (time / 11.0 + seed * 0.37).fract();
                 let toss = if beat < 0.07 {
-                    (std::f32::consts::PI * beat / 0.07).sin() * k
+                    (PI * beat / 0.07).sin().powi(2) * k
                 } else {
                     0.0
                 };
@@ -2795,7 +2807,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                     // Quick glances and a compact grip check. Bring up the arm
                     // and turn the forearm with the hand, rather than spinning
                     // the hand on its cuff while keeping the elbow straight.
-                    let dart = ((time * 0.9).sin() * 3.0).clamp(-1.0, 1.0) * 0.45;
+                    let dart = (ease(0.5 + 1.5 * (time * 0.9).sin()) - 0.5) * 0.9;
                     p.r(J::Head, Quat::from_rotation_y(dart * k));
                     p.o(J::Lift, Vec3::Y * -0.03 * k);
                     let lift = every(time, 5.5, 3.0, 4.2) * k;

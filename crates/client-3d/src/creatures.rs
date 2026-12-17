@@ -1784,6 +1784,9 @@ pub struct Anim {
     /// Seconds until a hit lands (negative while waiting), then its age.
     hurt: Option<f32>,
     dodge: Option<f32>,
+    // Keep the last active recoil when a second cue is scheduled mid-pose.
+    previous_hurt: Option<f32>,
+    previous_dodge: Option<f32>,
     /// Death progress, 0 to 1. A corpse holds 1.
     pub dead: Option<f32>,
     death_motion: DeathMotion,
@@ -1841,6 +1844,8 @@ impl Anim {
             action: None,
             hurt: None,
             dodge: None,
+            previous_hurt: None,
+            previous_dodge: None,
             dead: None,
             death_motion: DeathMotion::default(),
             death_entry: None,
@@ -1953,10 +1958,16 @@ impl Anim {
     }
 
     pub fn hit(&mut self, delay: f32) {
+        if self.hurt.is_some_and(|t| t >= 0.) {
+            self.previous_hurt = self.hurt;
+        }
         self.hurt = Some(-delay);
     }
 
     pub fn miss(&mut self, delay: f32) {
+        if self.dodge.is_some_and(|t| t >= 0.) {
+            self.previous_dodge = self.dodge;
+        }
         self.dodge = Some(-delay);
     }
 

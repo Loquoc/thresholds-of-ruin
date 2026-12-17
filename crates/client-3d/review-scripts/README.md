@@ -58,6 +58,12 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
+[Standing reactions](standing-reactions.json) follows a Hero and a Sentinel
+at rest, through a hit at tick 100 and through opposite dodges at tick 140.
+Watch the hands settle behind the shoulders during breathing, the knees
+soften under the recoil and one foot stay planted through the sidestep.
+The raised camera shows the same reactions from above.
+
 [Spell release](spell-release.json) shows a Mage casting fire at tick 25
 and a Leprechaun releasing Hex at tick 28. Compare each launch against the
 posed right hand or the midpoint of the two hands. The gameplay camera
@@ -149,6 +155,9 @@ on the actor.
   starts/restarts at phase zero at its timestamp; the following interval advances
   it. Action starts require tick 1 or later; tick zero holds the generated
   rest pose, with the actor facing its authored `yaw`.
+- `hit` and `dodge` start a reaction at tick 1 or later. Both accept just
+  the type, such as `{"type":"dodge"}`. They preserve the current action
+  and velocity in both capture and live playback.
 - `death`: optionally set `motion` to `collapse`, `stagger`, or `dramatic`.
   It stops the actor and starts the selected animation at that tick (tick 1
   or later). Omission keeps the original deterministic `collapse` for existing

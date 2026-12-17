@@ -1,0 +1,312 @@
+//! Standing balance and defensive reactions. Keep support separate from the
+//! upper body so the same flinch works during a stride or a weapon swing.
+use super::*;
+
+fn roll(angle: f32) -> Quat {
+    Quat::from_rotation_z(angle)
+}
+
+fn turn(angle: f32) -> Quat {
+    Quat::from_rotation_y(angle)
+}
+
+pub(super) fn relaxed(style: Style) -> bool {
+    matches!(
+        style,
+        Style::Hero
+            | Style::Sentinel
+            | Style::Scout
+            | Style::Caster
+            | Style::Common
+            | Style::Orc
+            | Style::Nymph
+            | Style::Vampire
+    )
+}
+
+/// A slow transfer between the legs, with smaller movement between breaths.
+/// Keep the grip loose and let the elbows lag behind the rib cage.
+fn settle(p: &mut Pose, a: &Anim, weight: f32) {
+    let phase = a.time * 1.8 + a.seed;
+    let breath = phase.sin();
+    let follow = (phase - 0.68).sin();
+    let shift = (a.time * 0.91 + a.seed * 2.3).sin();
+    let load = 0.76 * shift + 0.24 * (a.time * 0.46 + a.seed).cos();
+    let shoulder = (0.085 * load + 0.042 * follow) * weight;
+    p.o(
+        J::Lift,
+        Vec3::new(0.052 * load, -0.018 + 0.004 * breath, 0.009 * follow) * weight,
+    );
+    p.r(J::Hips, turn(-0.085 * load * weight));
+    p.r(
+        J::Torso,
+        turn(0.14 * load * weight) * roll(-0.047 * load * weight) * bow(-0.047 * breath * weight),
+    );
+    p.r(
+        J::Head,
+        turn(-0.035 * load * weight) * bow(0.032 * follow * weight),
+    );
+    p.r(J::ArmL, fwd(-shoulder) * roll(0.055 * weight));
+    p.r(J::ArmR, fwd(shoulder) * roll(-0.035 * weight));
+    p.r(J::ForeL, fwd((0.085 + 0.065 * follow) * weight));
+    p.r(J::ForeR, fwd((0.12 + 0.065 * breath) * weight));
+}
+
+#[derive(Default)]
+pub(super) struct Reaction {
+    impact: f32,
+    follow: f32,
+    catch: f32,
+    slip: f32,
+    guard: f32,
+    step: f32,
+    pickup: f32,
+}
+
+impl Reaction {
+    pub(super) fn sample(a: &Anim) -> Self {
+        let mut r = Self::default();
+        for t in [a.hurt, a.previous_hurt]
+            .into_iter()
+            .flatten()
+            .filter(|t| *t >= 0.)
+        {
+            r.impact = r.impact.max(envelope(t, 0., 0.078, 0.078, 0.285));
+            r.follow = r.follow.max(envelope(t, 0.025, 0.125, 0.125, 0.335));
+            r.catch = r.catch.max(envelope(t, 0.13, 0.255, 0.255, 0.4));
+        }
+        for t in [a.dodge, a.previous_dodge]
+            .into_iter()
+            .flatten()
+            .filter(|t| *t >= 0.)
+        {
+            r.slip = r.slip.max(envelope(t, 0., 0.17, 0.21, 0.45));
+            r.guard = r.guard.max(envelope(t, 0.03, 0.21, 0.23, 0.45));
+            let (step, pickup) = contact_step(t, 0.018, 0.157, 0.269, 0.435);
+            if step > r.step {
+                r.step = step;
+                r.pickup = pickup;
+            }
+        }
+        r
+    }
+
+    // Pitch, turn and roll are shared between the pelvis and chest.
+    fn bend(&self, side: f32) -> Vec3 {
+        Vec3::new(
+            -0.33 * self.impact + 0.12 * self.catch + 0.20 * self.slip,
+            side * (0.22 * self.impact - 0.09 * self.catch - 0.39 * self.slip),
+            -side * (0.31 * self.slip + 0.075 * self.impact),
+        )
+    }
+
+    // Give a hand already holding a prop time to release its idle gesture.
+    pub(super) fn gesture_release(&self) -> f32 {
+        (0.66 * self.follow + 0.38 * self.catch).max(0.55 * self.guard)
+    }
+
+    pub(super) fn strength(&self) -> f32 {
+        1. - (1. - self.impact)
+            * (1. - self.follow)
+            * (1. - self.catch)
+            * (1. - self.slip)
+            * (1. - self.guard)
+    }
+
+    /// A hit drives the chest back, then the head and forearms catch up.
+    /// A dodge turns one shoulder away while the opposite arm comes up.
+    pub(super) fn apply(&self, p: &mut Pose, rig: &Rig, a: &Anim, standing: f32) {
+        let side = if a.seed > 5.0 { 1.0 } else { -1.0 };
+        let grounded =
+            rig.plan == Plan::Biped && !rig.style.trailing_ghost() && !a.quiet && standing > 0.;
+        if grounded {
+            self.standing(p, rig, a, standing, side);
+        }
+        if self.strength() == 0. {
+            return;
+        }
+        let live = 1. - a.death_fall();
+        let hit = self.impact * live;
+        let lag = self.follow * live;
+        let catch = self.catch * live;
+        let slip = self.slip * live;
+        let guard = self.guard * live;
+        let [lean, twist, tilt] = (self.bend(side) * live).to_array();
+        if matches!(rig.plan, Plan::Biped | Plan::Centaur) && !rig.style.trailing_ghost() {
+            // The pelvis has already taken part of the bend while standing.
+            let chest = if grounded { 1. - 0.56 * standing } else { 1. };
+            p.r(
+                J::Torso,
+                turn(twist * chest) * roll(tilt * chest) * bow(lean * chest),
+            );
+            p.r(
+                J::Head,
+                turn(-0.65 * twist)
+                    * roll(-0.13 * side * guard)
+                    * bow(-0.24 * lag + 0.13 * catch - 0.14 * guard),
+            );
+            for (arm, fore, sign) in [(J::ArmL, J::ForeL, 1.), (J::ArmR, J::ForeR, -1.)] {
+                let leading = sign * side;
+                p.r(
+                    arm,
+                    fwd(0.32 * hit + (0.12 - 0.43 * leading) * slip)
+                        * roll(sign * (0.24 * lag + 0.19 * guard)),
+                );
+                p.r(fore, fwd(0.46 * lag + (0.53 - 0.23 * leading) * guard));
+            }
+        } else if rig.plan == Plan::Rooted {
+            p.r(J::Torso, turn(twist) * roll(tilt) * bow(lean));
+            p.r(J::Head, bow(-0.25 * lag + 0.12 * catch));
+        } else if matches!(rig.plan, Plan::Bird | Plan::Quadruped) && !rig.style.flies() {
+            p.r(J::Neck, turn(twist) * roll(tilt) * bow(lean));
+            p.r(
+                J::Head,
+                bow(-0.28 * lag + 0.14 * catch) * turn(-0.45 * twist),
+            );
+            p.r(J::Tail, turn(side * (0.4 * guard - 0.21 * lag)));
+        } else {
+            p.o(
+                J::Lift,
+                Vec3::new(side * 0.28 * slip, 0., -0.08 * hit - 0.05 * slip),
+            );
+            p.r(J::Lift, bow(-0.28 * hit) * roll(-side * 0.25 * slip));
+            p.r(J::Head, bow(-0.30 * lag));
+            p.r(J::Neck, bow(-0.24 * hit));
+        }
+    }
+
+    fn standing(&self, p: &mut Pose, rig: &Rig, a: &Anim, weight: f32, side: f32) {
+        let relaxed = relaxed(rig.style);
+        let support = if relaxed {
+            weight
+        } else {
+            weight * self.strength()
+        };
+        if support == 0. {
+            return;
+        }
+        // The generated pose starts upright with straight knees. Bring the
+        // bend in continuously, even for a jump cued on the first tick.
+        let entry = if relaxed { ease(a.time / 0.24) } else { 1. };
+        let load = entry * entry;
+        if relaxed {
+            settle(p, a, weight * load);
+            if entry < 1. {
+                let hips = &mut p.rot[J::Hips as usize];
+                *hips = Quat::IDENTITY.slerp(*hips, load);
+            }
+        }
+        if self.strength() > 0. {
+            let [pitch, yaw, tilt] = (self.bend(side) * (0.56 * weight)).to_array();
+            p.r(J::Hips, turn(yaw) * roll(tilt) * bow(pitch));
+        }
+        let mut contacts = biped_rest_contacts(rig);
+        let lead = usize::from(side < 0.);
+        let stride = if rig.robe.is_some() { 0.14 } else { 0.25 };
+        contacts[lead] += Vec3::new(
+            side * stride * self.step,
+            0.066 * self.pickup,
+            -0.045 * self.step,
+        );
+        let sink = 0.036 * self.follow + 0.015 * self.catch + 0.073 * self.slip;
+        p.o(
+            J::Lift,
+            Vec3::new(
+                side * stride * 0.77 * self.slip,
+                -sink,
+                -0.052 * self.impact - 0.032 * self.slip,
+            ) * weight,
+        );
+        fit_biped_support(
+            p,
+            rig,
+            &contacts,
+            support * support * load.max(self.strength()),
+        );
+        solve_legs(p, rig, &contacts, support, 0.001 * load);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn standing_reactions_keep_the_support_sole_flat_across_frame_rates() {
+        for model in [
+            CreatureModel::Human,
+            CreatureModel::Sentinel,
+            CreatureModel::Scout,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 18));
+            for hz in [30, 60, 120] {
+                for seed in [2., 8.] {
+                    let mut a = Anim::new(18, Vec3::ZERO);
+                    a.seed = seed;
+                    let feet = walk_legs(&rig, &a);
+                    let fixed = usize::from(seed > 5.);
+                    let rest = biped_rest_contacts(&rig);
+                    let mut lifted = false;
+                    let mut landed = false;
+                    for frame in 0..=hz {
+                        let now = frame as f32 / hz as f32;
+                        a.time = now;
+                        a.hurt = (now < 0.4).then_some(now);
+                        a.dodge = (0.5..0.95).contains(&now).then_some(now - 0.5);
+                        let p = pose(&rig, &mut a, 0., 1. / hz as f32, true, false);
+                        for i in 0..2 {
+                            let leg = feet[i].unwrap();
+                            let ankle = posed_ankle(&p, &rig, leg);
+                            let sole = sole_parent(&p, leg.body, leg.thigh, leg.shin)
+                                * p.rot[leg.foot as usize];
+                            assert!((sole * Vec3::Y).distance(Vec3::Y) < 0.001);
+                            if i == fixed || !(0.5..0.95).contains(&now) {
+                                assert!(
+                                    ankle.distance(rest[i]) < 0.002,
+                                    "{model:?} {hz} {now} {ankle:?}"
+                                );
+                            } else {
+                                lifted |= ankle.y > rest[i].y + 0.035;
+                                landed |= ankle.distance(rest[i]) > 0.17
+                                    && (ankle.y - rest[i].y).abs() < 0.002;
+                            }
+                        }
+                    }
+                    assert!(lifted && landed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn overlapping_reactions_preserve_the_pose_and_free_an_airborne_jump() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 18));
+        let mut a = Anim::new(18, Vec3::ZERO);
+        let sample = |anim: &mut Anim| pose(&rig, anim, 0., 0., false, false);
+        let rest = sample(&mut a);
+        a.hit(0.25);
+        a.miss(0.4);
+        let waiting = sample(&mut a);
+        assert_eq!(rest.off, waiting.off);
+        assert_eq!(rest.rot, waiting.rot);
+        a.hurt = Some(0.08);
+        a.dodge = Some(0.19);
+        let struck = sample(&mut a);
+        a.hit(0.);
+        a.miss(0.05);
+        let repeated = sample(&mut a);
+        assert_eq!(struck.off, repeated.off);
+        assert_eq!(struck.rot, repeated.rot);
+        a.action = Some((Move::Jump, 0.5));
+        let jumping = sample(&mut a);
+        a.previous_hurt = None;
+        a.previous_dodge = None;
+        let plain = sample(&mut a);
+        assert_eq!(jumping.off, plain.off);
+        for j in [J::Lift, J::LegL, J::LegR, J::FootL, J::FootR] {
+            assert_eq!(jumping.rot[j as usize], plain.rot[j as usize]);
+        }
+        assert_ne!(jumping.rot[J::Torso as usize], plain.rot[J::Torso as usize]);
+    }
+}

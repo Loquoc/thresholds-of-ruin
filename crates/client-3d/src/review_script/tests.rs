@@ -10,6 +10,30 @@ fn parse(value: Value) -> Result<Script, String> {
     Script::parse(&serde_json::to_vec(&value).unwrap())
 }
 #[test]
+fn reactions_require_a_prior_pose_and_keep_the_action_running() {
+    for name in ["hit", "dodge"] {
+        let mut v = fixture();
+        v["captures"][0]["tick"] = json!(3);
+        v["events"] = json!([{"actor":"woman","tick":0,"operation":{"type":name}}]);
+        assert!(parse(v.clone()).is_err());
+        v["events"][0]["tick"] = json!(2);
+        let script = parse(v).unwrap();
+        let mut spec = script.actors[0].clone();
+        let mut anim = spec.animation(Vec3::ZERO, 0.);
+        anim.act(creatures::Move::Strike);
+        assert!(!apply_operation(
+            &mut spec,
+            &mut Vec3::default(),
+            &mut anim,
+            &mut Transform::default(),
+            &script.events[0].operation
+        ));
+        assert!(matches!(anim.action, Some((creatures::Move::Strike, _))));
+        assert_eq!(anim.dodge_pending(), name == "dodge");
+    }
+}
+
+#[test]
 fn spell_target_is_limited_to_explicit_cast_and_hex_captures() {
     let mut v = fixture();
     v["captures"][0]["tick"] = json!(30);

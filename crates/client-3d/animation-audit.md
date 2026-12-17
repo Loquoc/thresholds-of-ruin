@@ -163,9 +163,13 @@ the bolt farther along if the frame spans the release time.
   Test moving takeoff and 16/33/50 ms frame intervals. The forced lineup
   jump does not produce the same lift for non-bipeds. Judge displacement
   of feet and hips rather than the action timer.
-- **Hurt and dodge** add root motion after support. A dodge can move the
-  whole actor sideways 0.28 units with a 0.25-radian roll. Recoil through
-  the upper body first and use an explicit side step and replant for dodge.
+- **Hurt and dodge** now share the [standing support](src/creatures/animation/stance.rs)
+  with ordinary idle poses. Compare the Hero and Sentinel in
+  [standing reactions](review-scripts/standing-reactions.json). Both ankles
+  hold through recoil. One foot lifts, steps out and replants during a
+  dodge while the other stays put. At 50 Hz the supporting foot previously
+  shifted over 0.21 world units on each actor. It now moves less than 0.001.
+  Attacks and travel retain their own leg motion.
 - **Death and revival** have readable distinct endings in
   [death variants](review-scripts/death-variants.json). The largest sampled
   60 Hz changes inside Collapse, Stagger and Dramatic were 6.7°, 9.4° and
@@ -176,6 +180,12 @@ the bolt farther along if the frame spans the release time.
   Keep the shared settled corpse and the existing signature releases.
 
 ## 3. Separate idle gestures, antics and secondary motion
+
+- **Standing balance**. Heroes, Sentinels, Scouts, casters, commoners,
+  Orcs, Nymphs and Vampires shift their weight over soft knees. The hips
+  counter the rib cage, the elbows follow the breath and the head steadies.
+  The first 240 ms ease from straight legs into the supported stance.
+  The independent foot contacts leave the existing gestures free to play.
 
 - **Leprechaun wrist**. At 1.317 seconds in forced antic 3, the right hand
   turned 158.9° in one 60 Hz frame and 156.5° at 120 Hz. The other 19

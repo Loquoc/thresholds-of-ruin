@@ -767,7 +767,11 @@ fn apply(
             }
             if matches!(
                 event.operation,
-                Operation::Action { .. } | Operation::Death { .. } | Operation::Teleport { .. }
+                Operation::Action { .. }
+                    | Operation::Death { .. }
+                    | Operation::Hit {}
+                    | Operation::Dodge {}
+                    | Operation::Teleport { .. }
             ) {
                 commands.entity(entity).insert(creatures::PoseRefresh);
             }
@@ -808,6 +812,8 @@ fn apply_operation(
                 anim.cancel_action();
             }
         }
+        Operation::Hit {} => anim.hit(0.0),
+        Operation::Dodge {} => anim.miss(0.0),
         Operation::Death { motion } => {
             *velocity = Vec3::ZERO;
             anim.preview_death(motion.unwrap_or_default());

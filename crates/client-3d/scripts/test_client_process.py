@@ -2142,6 +2142,36 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_standing_weight_hit_and_dodge_keep_a_support_foot(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "reactions"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/standing-reactions.json", "--capture", output,
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(frames), 13)
+        for actor in (0, 1):
+            poses = {f["name"]: f["actors"][actor]["joints"] for f in frames}
+
+            def travel(a, b, joint):
+                return math.dist(poses[a][joint][12:15], poses[b][joint][12:15])
+
+            feet = ("FootL", "FootR")
+            with self.subTest(actor=actor, motion="idle"):
+                self.assertGreater(max(travel("stand", f, "Hips") for f in ("breathe", "ready")), 0.005)
+                self.assertLess(max(travel("stand", f, foot) for f in ("breathe", "ready") for foot in feet), 0.005)
+            with self.subTest(actor=actor, motion="hit"):
+                self.assertGreater(travel("ready", "hit", "Head"), 0.09)
+                self.assertLess(max(travel("ready", "hit", foot) for foot in feet), 0.005)
+            with self.subTest(actor=actor, motion="dodge"):
+                self.assertGreater(travel("guard", "dodge", "Head"), 0.22)
+                planted, step = sorted(travel("guard", "dodge", foot) for foot in feet)
+                self.assertLess(planted, 0.005)
+                self.assertGreater(step, 0.09)
+                self.assertLess(max(travel("guard", "rest", foot) for foot in feet), 0.005)
+
+    @model_generation.local
     def test_cast_and_hex_launch_from_the_posed_hands(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         output = self.directory / "spells"
