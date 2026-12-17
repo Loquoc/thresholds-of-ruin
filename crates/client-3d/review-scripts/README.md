@@ -58,6 +58,11 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
+[Zombie walk](zombie-walk.json) pairs two native Zombies. Compare the reach
+at tick 25 with the step at tick 50 from both cameras. The left hand should
+rise as the right foot drags, with a loose wrist and a trailing right arm.
+Look for the ragged linen edge below the belt even when hair hides the shirt.
+
 [Rattlesnake bite](rattlesnake-bite.json) shows the windup, contact and
 recovery. Compare the raised views at ticks 27 and 34. The spine should
 straighten as the head moves forward and the rattle should stay near its

@@ -196,6 +196,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
         },
         cutaway: geometry::cutaway_coat(style),
         leg_relief: (style == Style::Medusa).then_some(skirt_motion::LegRelief::FITTED),
+        pattern: if style == Style::Zombie {
+            Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35))
+        } else {
+            Pattern::Plain
+        },
         swing_ease: if style == Style::Leprechaun {
             0.075
         } else {
@@ -463,6 +468,22 @@ mod waist_ownership_tests {
                 assert_eq!(costume(false).cut, Neckline::SPLIT);
                 assert!(female.edge.y - female.edge.x > 0.2);
             }
+        }
+    }
+
+    #[test]
+    fn zombie_repair_crosses_the_existing_torn_hem_on_a_diagonal() {
+        for woman in [false, true] {
+            let look = Look::with_choice(
+                CreatureModel::Zombie,
+                18,
+                Some(Variant { woman, ..default() }),
+            );
+            let skirt = Composition::resolve(&look).outfit.skirt.unwrap();
+            let dye = |x, y| skirt.pattern.paint(skirt.color, Vec3::new(x, y, 0.14));
+            assert_eq!(dye(0., 0.), skirt.color);
+            assert!(dye(-0.16, -0.13).y > 2. * dye(0.16, -0.13).y);
+            assert!(dye(0., -0.25).y > skirt.color.y);
         }
     }
 

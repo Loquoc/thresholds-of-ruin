@@ -2142,6 +2142,35 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_zombie_shamble_has_a_staggered_reach_and_a_visible_torn_patch(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "shamble"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/zombie-walk.json", "--capture", output,
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(frames), 6)
+        for index in (0, 1):
+            joints = [frame["actors"][index]["joints"] for frame in frames]
+            separation = [pose["HandL"][13] - pose["HandR"][13] for pose in joints]
+            with self.subTest(actor=index):
+                self.assertGreater(max(separation), 0.23, separation)
+                self.assertGreater(max(separation) - min(separation), 0.12, separation)
+            _, _, stride, rows = decode_png((output / "reach.png").read_bytes())
+            # Warm linen below each belt must still show between the reaching arms.
+            center = (249, 611)[index]
+            linen = 0
+            for row in rows[301:339]:
+                for x in range(center - 40, center + 41):
+                    r, g, b = row[x * stride:x * stride + 3]
+                    linen += r > g > 104 and g > b + 10
+            with self.subTest(hem=index):
+                self.assertGreater(linen, 85)
+
+    @model_generation.local
     def test_native_vest_yoke_and_mended_shirt_read_above_the_belt(self):
         coverage = self.native_pair_coverage("Hobgoblin", "Zombie")
         with self.subTest(model="Hobgoblin"):

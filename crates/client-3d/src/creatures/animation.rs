@@ -3057,17 +3057,27 @@ fn biped_pose(
         p.r(J::Lift, Quat::from_rotation_z(roll));
     }
     if zombie {
-        // The arms stay reaching and the head lolls, while the right foot
-        // drags through its longer, lower-clearance support/return path.
+        // The left arm reaches over the dragging right foot. Let the
+        // elbows and slack wrist follow a little behind the shoulders.
+        // All walking offsets fade together as an action takes over.
+        let follow = (cycle - 0.58).cos() * blend;
         p.r(
             J::ArmL,
-            fwd(1.25 + breath * 0.05) * Quat::from_rotation_z(0.1),
+            fwd(1.25 + breath * 0.05 + 0.29 * blend - 0.16 * lead)
+                * Quat::from_rotation_z(0.1 + 0.12 * blend),
         );
+        p.r(J::ForeL, fwd(0.34 * blend - 0.12 * follow));
+        p.r(J::HandL, fwd(-0.48 * blend + 0.14 * follow));
         p.r(
             J::ArmR,
-            fwd(1.15 - breath * 0.05) * Quat::from_rotation_z(-0.1),
+            fwd(1.15 - breath * 0.05 - 0.07 * blend + 0.17 * lead)
+                * Quat::from_rotation_z(-0.1 - 0.09 * blend),
         );
-        p.r(J::Head, Quat::from_rotation_z(0.25 + breath * 0.05));
+        p.r(J::ForeR, fwd(0.12 * blend + 0.09 * follow));
+        p.r(
+            J::Head,
+            Quat::from_rotation_z(0.25 + breath * 0.05 + 0.12 * follow),
+        );
         let roll = -lead * 0.045;
         p.r(J::Lift, Quat::from_rotation_z(roll));
     } else {
@@ -5507,6 +5517,33 @@ mod support_tests {
         assert!(jump_profile(0.15).0 > 0.9, "retain takeoff crouch");
         assert!(jump_profile(0.85).0 > 0.8, "retain landing absorption");
         assert_eq!(jump_profile(0.5).0, 0.0);
+    }
+
+    #[test]
+    fn zombie_reach_follows_the_drag_and_yields_to_the_attack() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Zombie, 18));
+        let pose_at = |cycle: f32, speed, action| {
+            let mut pose = Pose::new();
+            biped_pose(
+                &mut pose,
+                &rig,
+                speed,
+                cycle / biped_gait(rig.style).cadence,
+                0.,
+                action,
+                WalkingCarriage::Native,
+            );
+            pose.rot
+        };
+        let reach = pose_at(PI, 1., None);
+        let trail = pose_at(0., 1., None);
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::HandL] {
+            let j = joint as usize;
+            assert!(reach[j].angle_between(trail[j]) > 0.16);
+            assert!(pose_at(TAU - 0.01, 1., None)[j].angle_between(trail[j]) < 0.01);
+            let action = Some((Move::Strike, Move::Strike.impact()));
+            assert_eq!(pose_at(PI, 1., action)[j], pose_at(0., 0., action)[j]);
+        }
     }
 
     #[test]
