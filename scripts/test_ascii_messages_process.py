@@ -280,7 +280,7 @@ class AsciiMessageProcesses(ProcessTestCase):
         paused = self.ascii_frame(window, lambda f: f["observation_current"]
                                   and "F8 resume" in (f["action_hint"] or ""))
         self.assertTrue(equipped(paused))
-        label = "Removing iron greatsword paused."
+        label = "Removing uncursed +0 iron greatsword paused."
         self.assertTrue(paused["action_hint"].startswith(label), paused["action_hint"])
         self.assertEqual(self.key(window, "help")["screen"]["help_paused_action"], label)
         self.key(window, "escape")

@@ -515,7 +515,7 @@ fn a_fresh_respec_cannot_replace_active_or_paused_work() {
 
 #[test]
 fn respec_exact_supplies_reuse_known_touch_ground_facts_and_one_cost_ordinal() {
-    let pages = opened();
+    let mut pages = opened();
     let mut view = crate::test_support::observation();
     let ground = GroundItemView {
         presentation: None,
@@ -530,7 +530,10 @@ fn respec_exact_supplies_reuse_known_touch_ground_facts_and_one_cost_ordinal() {
             appearance: "ration".into(),
             identified: true,
             identity: "item.misc.fixture".parse().unwrap(),
-            knowledge: Default::default(),
+            knowledge: tor_protocol::ItemKnowledge {
+                buc: tor_protocol::BucStatus::Uncursed,
+                ..Default::default()
+            },
             name: "ration source".into(),
             description: String::new(),
             asset: None,
@@ -544,6 +547,11 @@ fn respec_exact_supplies_reuse_known_touch_ground_facts_and_one_cost_ordinal() {
     let item = ground.item.id;
     view.ground_items = vec![ground];
     view.inventory.clear();
+    pages.showing_supplies = true;
+    assert_eq!(
+        pages.display(&view)[1],
+        format!("uncursed ration source #{item} x2 (touch-ground)")
+    );
     let expected = SupplySelection::Explicit {
         items: vec![SelectedSupply {
             cost_ordinal: 0,

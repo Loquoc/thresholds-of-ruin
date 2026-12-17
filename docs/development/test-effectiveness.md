@@ -230,6 +230,104 @@ explanation. A dark landing keeps the failure generic; a forced in-range miss
 resolves normally and emits a combat result. A journal may be incompatible
 even without a schema edit when replay verifies event-time narration.
 
+## Queued door work needs its own visible-cause witness
+
+The existing queued-step test passed on `1fcad7da9`, but an admitted
+close request failed silently if another character closed the visible
+door first. A separate real-process case verifies admission and unchanged
+time, then checks the same disclosed reason in live feedback, History,
+and journal-only recovery. All three assertions failed on the stock
+server for this one missing-feedback defect. The same-character
+spectator control compares live feedback, one-row History and branch
+pages, and attempts to use the private row as a cursor. It still
+requires the new physical door state to be visible.
+
+## Verify refusal ownership for both kinds of transfer admission
+
+Reproduce the same stack-overflow refusal through a queued manual command and
+an automatically admitted pickup after an ordinary move. An encoded Service
+handoff proves that the manual reason belongs to the account that resumed
+it, while the automatic reason follows the character to a different
+controller. Both tests reject same-character spectator cursors. The
+process witness requires the same automatic reason live and after
+source-free journal replay, with no extra tick or changed inventory.
+
+## Mutual-sight interruption needs directional disclosure evidence
+
+The paid-gaze fixture on `da789edb` now distinguishes a still-disclosed
+target from a target no longer disclosed, rather than treating the whole
+mutual-sight check as an observation. The stock engine omitted the cue
+in the first case. The regression checks the private fact's original
+actor and intention and keeps its paired hidden case neutral. Neither interruption draws a check
+roll, applies the target effect, or changes the existing cooldown. The
+unchanged lit control still resolves normally. The real-client witness
+starts a paid production gaze, blinds the target without hiding it from
+the caster, and checks that only the caster's controller gets the line.
+The saved typed reason belongs to the original gaze even though another
+actor's transaction settled it; the same observer permissions hold
+after reopening a source-free journal.
+
+A saturated server projection adds the budget boundary independently of
+gameplay: sixteen ordinary cues and two committed interruption reasons
+on one row. The old presentation delivered both reasons live but kept
+neither in History. The regression reserves room for both reasons in
+History for a different authorized controller identity, while
+the spectator's page and live cues stay identical to their baseline. It does not raise the protocol limit.
+
+## Check target interruption across both execution phases
+
+The two-controller dungeon-loop tests make a still-visible target retreat
+before an admitted melee action starts and again during the paid wind-up.
+Both cases previously sent the controller's message to a spectator attached
+to the same character. The expanded tests keep the existing owner and
+bystander checks, reject the same-character spectator's live reason and
+History row, and reopen a journal without a checkpoint or scenario sources.
+The journal identifies the acting character and original intention in both
+cases, including when the defender's move settles the paid wind-up. A
+retreat into darkness still gives no named reason, and an actual miss
+still produces a rolled combat outcome.
+
+## Text item labels do not by themselves pick a usable copy
+
+The scripted Text turn fixture names a carried item with two matching labels:
+one ring worn, one spare. The same choice also arises when a requested amount
+fits only one stack. The previous resolver picked whichever copy appeared
+first, even when it could not be dropped. Check both orders and enforce the
+explicit ordinal's normal refusal rather than redirecting it to a different
+item. Keep the charge-label clarification and interchangeable-twin controls.
+The client's rank uses the same player-visible constraints as its refusal;
+the server still decides whether the actual item and amount are available.
+
+## ASCII carried labels stay intact outside Inventory
+
+The projectile prompt, paused-work hint, and end-of-run pack summary used
+bare names even when Inventory showed more. Drive each presenter from a
+disclosed observation. Pin signed hit and damage including zero in the
+projectile prompt, known curse status in the paused-work hint, and a
+last-known zero for exactly one of two same-named wands in the pack summary.
+All of these are current-state labels; historical narration still uses
+the independently captured event-time facts.
+
+Weapon selection checks that two same-named swords in distinct sockets stay
+distinct: only the sword with known zero modifiers shows them, selecting it
+carries the exact item and socket into the action, and the aim prompt uses
+that same label. The secondary-weapon hint and automatic quiver cue use the
+same disclosed-label lookup; the quiver control still submits exactly the
+chosen launcher and ammunition. The labels do not participate in Text parsing.
+
+The Text weapon ambiguity prompt uses the same exact-item label lookup
+without treating qualifiers as matching tokens. The previously unambiguous
+bare name and the explicit item ID must still select the same socket.
+ASCII Inventory and Identify rows share the disclosed noun with the item
+pickers: known condition and curse belong in the name, not only in the
+details. Keep the unknown twin and exact last-known-zero controls.
+
+The paged projectile picker labels only exact items from an accepted
+server page. Exercise two same-named ammunition stacks on different pages:
+one shows its known +0, the other shows no qualifier. Selecting the
+second page still sends the exact launcher, socket, and second stack.
+Checking the later aim prompt alone would miss damage to the picker.
+
 ## Sight restoration needs an effective-perception witness
 
 A real Rogue utility-potion encounter restored sight without reporting it.
@@ -340,6 +438,27 @@ methods failed on the missing line after a genuine queued refusal, not on
 setup or the live message. Independent controls cover pre-admission rejection,
 source-free checkpoint and journal recovery, and a control handoff without
 showing the explanation or its cursor to a same-account spectator.
+
+An ordinary scripted Throw process exhausted the player's Focus, proving
+admission and an unfunded execution at the same tick with no resource or
+inventory change. Live delivered the typed reason, but the matching History
+row was absent. The regression checks the same reason after journal replay
+and excludes its row and anchors from a same-character spectator.
+
+A server History projection fixture reproduced a separate one-line early
+return on a synthetic record with multiple eligible facts. The requester
+retains both reasons on one row, a successor sees only character-scoped
+facts, and a same-account spectator can neither see nor anchor on the row.
+The Travel variant verifies composition when both facts follow the character.
+This is a projection regression, not a claim about which actions co-occur.
+
+A separate server/client witness covers partial melee disclosure. The
+attacker begins a normal strike, then hallucinates before the target moves
+out of reach. The target remains trackable under the same reference, but
+its name is absent at settlement. Live and reopened History keep the generic
+reach explanation without exposing a name to the attacker or a private row
+to the spectator. Fully disclosed, hidden and genuine miss fixtures remain
+independent checks.
 
 ## Saved map height and refresh navigation
 
@@ -2853,6 +2972,24 @@ label only on the item whose curse was disclosed, with both original opaque
 handles intact, and continues through the original Identify and restart
 checks. The paired-item Rust witness covers one known-zero wand and one
 unknown charge count, with target selection unchanged.
+
+The ordinary Text resolver exposed a separate production defect on the merged
+build: `drop wand` silently selected the known-empty wand when an otherwise
+identical wand had unknown charges. The scripted Text turn now requires a
+free clarification, a zero-count label on only the known wand, and the
+original opaque handle on selection. A pair with the same disclosed facts
+still resolves without a question. This covers generic clarification, not a
+change to paid Identify, saved History, or server admission.
+
+### Disclosed item labels in finite-supply selection
+
+The ASCII supply menu formerly printed two same-named ground bandages
+identically even though the character knew one was uncursed. The picker
+regression requires that distinction and checks the exact item and cost
+ordinal sent on confirmation. The same display path serves respec and
+shares the ground label formatter with pickup and Look. Shared tests keep
+curse and known-zero annotations off cosmetic presentations and preserve
+bare-name and opaque-handle selection.
 
 ### December 6 Windows release timeout contract expectations
 

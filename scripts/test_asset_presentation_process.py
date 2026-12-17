@@ -183,7 +183,7 @@ class AssetPresentationProcesses(ProcessTestCase):
         for _ in range(2):
             inventory = self.native_press(window, native, "i", "inventory")
             self.assertTrue(inventory["screen"]["inventory"])
-            self.assertIn('" an iron greatsword', "\n".join(inventory["inventory_rows"]))
+            self.assertIn('" an uncursed +0 iron greatsword', "\n".join(inventory["inventory_rows"]))
             closed = self.native_press(window, native, "Escape", "escape")
             self.assertFalse(closed["screen"]["inventory"])
         self.native_press(window, native, "semicolon", "look")

@@ -3577,7 +3577,8 @@ fn restored_hunger_warnings_fit_and_have_distinct_color_until_recovery() {
 fn paused_equipment_work_uses_the_disclosed_item_name() {
     let mut snapshot = state().reset_snapshot().unwrap();
     let observation = &mut Arc::make_mut(&mut snapshot.state).observation;
-    let item = observation.ground_items.pop().unwrap().item;
+    let mut item = observation.ground_items.pop().unwrap().item;
+    item.knowledge.buc = BucStatus::Uncursed;
     observation.interactions = Some(InteractionView {
         identification: None,
         completed: vec![],
@@ -3607,7 +3608,7 @@ fn paused_equipment_work_uses_the_disclosed_item_name() {
     app.set_state(ClientState::from_snapshot(snapshot).unwrap());
     let hint = app.intention_hint().unwrap();
     assert!(
-        hint.starts_with("Removing token paused. F8 resume; F9 cancel;"),
+        hint.starts_with("Removing uncursed token paused. F8 resume; F9 cancel;"),
         "{hint}"
     );
 }

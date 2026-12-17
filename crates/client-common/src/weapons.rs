@@ -94,7 +94,11 @@ pub fn selection_from_text(view: &Observation, text: &str) -> Result<WeaponSelec
         _ => Err(format!(
             "Which equipped weapon? Use with #id: {}",
             rows.iter()
-                .map(|row| format!("{} (#{})", row.name, row.item))
+                .map(|row| {
+                    let label = crate::items::carried_item_label_for(view, row.item, str::to_owned)
+                        .unwrap_or_else(|| row.name.clone());
+                    format!("{} (#{})", label, row.item)
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         )),
@@ -211,6 +215,35 @@ mod tests {
         view.interactions.as_mut().unwrap().slots[0].requires_attack = false;
         assert!(choices(&view).is_empty());
         assert!(validate(&view, WeaponSelection::Default).is_ok());
+    }
+    #[test]
+    fn text_ambiguity_displays_known_facts_without_changing_matching_or_identity() {
+        let mut view = view();
+        let known = view.inventory[1].id;
+        view.inventory[1].knowledge.enchantments.hit = Some(0);
+        view.inventory[1].knowledge.enchantments.damage = Some(0);
+        let prompt = selection_from_text(&view, "sword").unwrap_err();
+        assert!(
+            prompt.contains(&format!("+0 silver sword (#{known})")),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(&format!("bronze sword (#{})", view.inventory[0].id)),
+            "{prompt}"
+        );
+        assert_eq!(prompt.matches("+0").count(), 1);
+        let expected = WeaponSelection::Equipped {
+            item: known,
+            socket: 1,
+        };
+        assert_eq!(
+            selection_from_text(&view, "silver sword").unwrap(),
+            expected
+        );
+        assert_eq!(
+            selection_from_text(&view, &format!("#{known}")).unwrap(),
+            expected
+        );
     }
     #[test]
     fn explicit_invocations_require_server_permission_and_current_owned_equipment() {

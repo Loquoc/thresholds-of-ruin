@@ -2,6 +2,7 @@
 //! called, and where it is from the character's point of view.
 use std::collections::{BTreeMap, BTreeSet};
 
+use tor_client_common::items::{self, ChargeLabel};
 use tor_client_common::{surfaces, Palette};
 use tor_protocol::*;
 
@@ -63,6 +64,8 @@ pub struct Referent {
     pub position: Option<Position>,
     /// Indistinguishable things share it: the player can't tell them apart.
     pub identity: String,
+    /// Snapshot of the disclosed noun and qualifiers, distinct from parser words.
+    pub(crate) item_label: Option<ItemLabel>,
     /// Doors: whether open.
     pub open: Option<bool>,
     /// Items: their disclosed class.
@@ -77,7 +80,40 @@ pub struct Referent {
     pub way: Option<Direction>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ItemLabel {
+    pub(crate) noun: String,
+    pub(crate) charges: Option<ChargeLabel>,
+}
+
+impl ItemLabel {
+    pub(crate) fn counted(&self, quantity: u64) -> String {
+        items::label_with_charges(
+            super::prose::ItemNoun(&self.noun).counted(quantity),
+            self.charges,
+        )
+    }
+
+    fn definite(&self, quantity: u64) -> String {
+        items::label_with_charges(
+            super::prose::ItemNoun(&self.noun).counted_definite(quantity),
+            self.charges,
+        )
+    }
+}
+
 impl Referent {
+    pub(crate) fn equivalence(&self) -> (&str, Option<&ItemLabel>) {
+        (&self.identity, self.item_label.as_ref())
+    }
+
+    pub(crate) fn counted_item(&self, quantity: u64) -> String {
+        self.item_label.as_ref().map_or_else(
+            || super::prose::ItemNoun(&self.name).counted(quantity),
+            |label| label.counted(quantity),
+        )
+    }
+
     pub fn is(&self, kind: Kind) -> bool {
         self.kind == kind
     }
@@ -90,7 +126,10 @@ impl Referent {
                 Key::Surface(Surface::Walls) => "the walls".into(),
                 _ => format!("the {}", self.name),
             },
-            Kind::Thing => super::prose::ItemNoun(&self.name).counted_definite(self.quantity),
+            Kind::Thing => self.item_label.as_ref().map_or_else(
+                || super::prose::ItemNoun(&self.name).counted_definite(self.quantity),
+                |label| label.definite(self.quantity),
+            ),
             _ => super::prose::counted_definite(self.quantity, &self.name),
         }
     }
@@ -99,7 +138,7 @@ impl Referent {
     pub fn a(&self) -> String {
         match self.kind {
             Kind::Me | Kind::Surface => self.the(),
-            Kind::Thing => super::prose::ItemNoun(&self.name).counted(self.quantity),
+            Kind::Thing => self.counted_item(self.quantity),
             _ => super::prose::counted(self.quantity, &self.name),
         }
     }
@@ -306,7 +345,14 @@ impl<'a> Scene<'a> {
         let o = &state.observation;
         let mut referents = Vec::new();
         for item in &o.inventory {
-            let mut r = thing(item, None, true, true, None);
+            let mut r = thing(
+                item,
+                None,
+                items::carried_charge_label(o, item.id),
+                true,
+                true,
+                None,
+            );
             r.equipped = equipped(o, item.id);
             referents.push(r);
         }
@@ -328,6 +374,7 @@ impl<'a> Scene<'a> {
             referents.push(thing(
                 &g.item,
                 g.presentation.as_ref(),
+                items::ground_charges(o, g).map(ChargeLabel::LastKnown),
                 false,
                 g.reachable,
                 Some(g.position),
@@ -349,6 +396,7 @@ impl<'a> Scene<'a> {
             };
             let (words, heads) = naming(&name, Kind::Door, None);
             referents.push(Referent {
+                item_label: None,
                 key: Key::Door(door.id),
                 kind: Kind::Door,
                 identity: format!("door:{}", door.id),
@@ -377,6 +425,7 @@ impl<'a> Scene<'a> {
             let name = trap.family.map_or("trap", TrapFamily::name).to_owned();
             let (words, heads) = naming(&name, Kind::Trap, None);
             referents.push(Referent {
+                item_label: None,
                 key: Key::Trap(trap.id),
                 kind: Kind::Trap,
                 identity: format!("trap:{}", trap.id),
@@ -445,6 +494,7 @@ impl<'a> Scene<'a> {
         ] {
             if seen {
                 referents.push(Referent {
+                    item_label: None,
                     key: Key::Surface(surface),
                     kind: Kind::Surface,
                     identity: format!("surface:{name}"),
@@ -467,6 +517,7 @@ impl<'a> Scene<'a> {
         }
         referents.extend(features(view));
         referents.push(Referent {
+            item_label: None,
             key: Key::Me,
             kind: Kind::Me,
             identity: "me".into(),
@@ -595,6 +646,7 @@ impl<'a> Scene<'a> {
 fn thing(
     item: &ItemView,
     presentation: Option<&ObjectPresentation>,
+    charges: Option<ChargeLabel>,
     carried: bool,
     reachable: bool,
     position: Option<Position>,
@@ -621,7 +673,18 @@ fn thing(
         &item.appearance
     };
     let (words, heads) = naming(&name, Kind::Thing, visual_class);
+    let noun = if presentation.is_some() {
+        name.clone()
+    } else {
+        let disclosed = items::display_item_name(item, None);
+        if disclosed.trim().is_empty() {
+            name.clone()
+        } else {
+            safe(&disclosed)
+        }
+    };
     Referent {
+        item_label: Some(ItemLabel { noun, charges }),
         key: Key::Item(item.id),
         kind: Kind::Thing,
         identity: format!("thing:{name}|{}|{}|{carried}", description, appearance),
@@ -702,6 +765,7 @@ fn figures(o: &Observation, palette: &Palette) -> Vec<Referent> {
                 .collect::<BTreeSet<_>>()
                 .len();
             Referent {
+                item_label: None,
                 key: Key::Actor(id),
                 kind: Kind::Figure,
                 identity: format!("actor:{id}"),
@@ -750,6 +814,7 @@ fn features(view: &dyn super::scenery::ScenicView) -> Vec<Referent> {
                 words.push(direction_name(d).to_owned());
             }
             found.push(Referent {
+                item_label: None,
                 key: Key::Feature(index),
                 kind: Kind::Feature,
                 identity: format!("feature:{index}"),

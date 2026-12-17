@@ -11,6 +11,14 @@ pub enum Step {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+struct AcceptedPage {
+    #[serde(flatten)]
+    reply: ProjectileChoicePage,
+    #[serde(skip)]
+    labels: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ProjectileMenu {
     context: ReplyContext,
     ability: AbilityView,
@@ -18,7 +26,7 @@ pub struct ProjectileMenu {
     interactions: Option<InteractionView>,
     query: Option<ProjectileChoiceQuery>,
     request_id: Option<String>,
-    page: Option<ProjectileChoicePage>,
+    page: Option<AcceptedPage>,
     previous: Vec<u32>,
     delivery: Option<ProjectileDeliverySelection>,
 }
@@ -92,46 +100,28 @@ impl ProjectileMenu {
         format!("{}: choose {kind}", clean(&self.ability.name))
     }
     pub fn choices(&self) -> &[ProjectileChoice] {
-        self.page.as_ref().map_or(&[], |p| p.choices.as_slice())
+        self.page
+            .as_ref()
+            .map_or(&[], |p| p.reply.choices.as_slice())
     }
     pub fn rows(&self) -> Vec<String> {
         match self.step() {
             Step::Waiting => vec!["Waiting for the server's choices.".into()],
             Step::Direction => vec!["Choose a direction.".into()],
-            Step::Choices => {
-                let mut rows = self
-                    .choices()
-                    .iter()
-                    .map(|choice| {
-                        let name = self
-                            .inventory
-                            .iter()
-                            .find(|item| item.id == choice.item())
-                            .map(|i| clean(&i.name))
-                            .unwrap_or_else(|| "Unavailable item".into());
-                        match choice {
-                            ProjectileChoice::Throw {
-                                source: ThrownSourceSelection::Equipped { socket, .. },
-                            }
-                            | ProjectileChoice::Launcher {
-                                launcher: EquippedProjectileWeapon { socket, .. },
-                            } => format!("{name} (equipped, socket {socket})"),
-                            ProjectileChoice::Throw {
-                                source: ThrownSourceSelection::Carried { socket, .. },
-                            } => format!("{name} (carried, socket {socket})"),
-                            ProjectileChoice::Ammunition { .. } => name,
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                if rows.is_empty() {
-                    rows.push("No choices on this page.".into());
-                }
-                rows
-            }
+            Step::Choices => self
+                .page
+                .as_ref()
+                .filter(|page| !page.labels.is_empty())
+                .map_or_else(
+                    || vec!["No choices on this page.".into()],
+                    |page| page.labels.clone(),
+                ),
         }
     }
     pub fn has_next(&self) -> bool {
-        self.page.as_ref().is_some_and(|p| p.next_offset.is_some())
+        self.page
+            .as_ref()
+            .is_some_and(|p| p.reply.next_offset.is_some())
     }
     pub fn has_previous(&self) -> bool {
         !self.previous.is_empty()
@@ -192,7 +182,15 @@ impl ProjectileMenu {
                 ProjectileChoice::Launcher { launcher },
             )?;
         }
-        self.page = Some(page.clone());
+        let view = &state.state().observation;
+        self.page = Some(AcceptedPage {
+            reply: page.clone(),
+            labels: page
+                .choices
+                .iter()
+                .map(|choice| choice_label(view, *choice))
+                .collect(),
+        });
         Ok(())
     }
     pub fn next(&mut self, state: &ClientState) -> Result<Command, String> {
@@ -201,8 +199,11 @@ impl ProjectileMenu {
             .page
             .as_ref()
             .ok_or("Wait for the projectile choices.")?;
-        let offset = page.next_offset.ok_or("There are no later choices.")?;
-        let query = page.query.clone();
+        let offset = page
+            .reply
+            .next_offset
+            .ok_or("There are no later choices.")?;
+        let query = page.reply.query.clone();
         self.previous.push(query.offset);
         self.begin(query.phase, offset)
     }
@@ -212,6 +213,7 @@ impl ProjectileMenu {
             .page
             .as_ref()
             .ok_or("Wait for the projectile choices.")?
+            .reply
             .query
             .phase;
         let offset = self.previous.pop().ok_or("There are no earlier choices.")?;
@@ -245,11 +247,12 @@ impl ProjectileMenu {
             .as_ref()
             .ok_or("Wait for the projectile choices.")?;
         let choice = *page
+            .reply
             .choices
             .get(index)
             .ok_or("Choose an item from this page.")?;
         validate_choice(&state.state().observation, choice)?;
-        match (page.query.phase, choice) {
+        match (page.reply.query.phase, choice) {
             (ProjectileChoicePhase::Sources {}, ProjectileChoice::Throw { source }) => {
                 self.delivery = Some(ProjectileDeliverySelection::Throw { source })
             }
@@ -316,6 +319,24 @@ impl ProjectileMenu {
         )
     }
 }
+/// Present only the validated page's exact items, not their matching names.
+fn choice_label(view: &Observation, choice: ProjectileChoice) -> String {
+    let name = crate::items::carried_item_label_for(view, choice.item(), str::to_owned)
+        .map_or_else(|| "Unavailable item".into(), |label| clean(&label));
+    match choice {
+        ProjectileChoice::Throw {
+            source: ThrownSourceSelection::Equipped { socket, .. },
+        }
+        | ProjectileChoice::Launcher {
+            launcher: EquippedProjectileWeapon { socket, .. },
+        } => format!("{name} (equipped, socket {socket})"),
+        ProjectileChoice::Throw {
+            source: ThrownSourceSelection::Carried { socket, .. },
+        } => format!("{name} (carried, socket {socket})"),
+        ProjectileChoice::Ammunition { .. } => name,
+    }
+}
+
 fn clean(name: &str) -> String {
     name.chars().filter(|c| !c.is_control()).collect()
 }

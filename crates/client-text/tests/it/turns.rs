@@ -1322,6 +1322,186 @@ async fn a_question_pauses_the_chain_and_its_answer_resumes_it() {
 }
 
 #[tokio::test]
+async fn drop_disambiguates_disclosed_item_facts_without_submitting() {
+    let mut start = state();
+    let mut known = start.observation.ground_items[0].item.clone();
+    known.id = super::item_target(73);
+    known.name = "wand".into();
+    known.description = "A slender wand.".into();
+    known.class = ItemClass::Wand;
+    known.identity = "item.wand.fixture".parse().unwrap();
+    let mut unknown = known.clone();
+    unknown.id = super::item_target(74);
+    let known_id = known.id;
+    start.observation.inventory = vec![known, unknown];
+    start.observation.remembered_charge_facts = vec![RememberedChargeFact {
+        item: known_id,
+        charges: 0,
+    }];
+    let mut link = Scripted::new(start, obliging);
+    let mut engine = Engine::default();
+    let prompt = play(&mut link, &mut engine, "drop wand").await;
+    assert!(link.sent.is_empty(), "asking takes no time: {prompt}");
+    let choices = prompt
+        .strip_prefix("Which do you mean, ")
+        .and_then(|s| s.strip_suffix('?'))
+        .expect("distinguishable wands should prompt for clarification");
+    let (left, right) = choices.split_once(" or ").unwrap();
+    let answer = match (left, right) {
+        ("the wand [last known charges: 0]", "the wand") => "1",
+        ("the wand", "the wand [last known charges: 0]") => "2",
+        _ => panic!("unexpected choices: {choices}"),
+    };
+    play(&mut link, &mut engine, answer).await;
+    assert!(link.sent.iter().any(|request| matches!(request,
+        Request::Command { command: Command::Act { action: Action::Drop { item, .. }, .. }, .. }
+            if *item == known_id
+    )));
+}
+
+#[tokio::test]
+async fn drop_keeps_physically_distinct_items_with_equal_disclosed_facts_interchangeable() {
+    let mut start = state();
+    let mut first = start.observation.ground_items[0].item.clone();
+    first.id = super::item_target(73);
+    first.name = "wand".into();
+    first.class = ItemClass::Wand;
+    first.identity = "item.wand.fixture".parse().unwrap();
+    let mut twin = first.clone();
+    twin.id = super::item_target(74);
+    for item in [&first, &twin] {
+        start
+            .observation
+            .remembered_charge_facts
+            .push(RememberedChargeFact {
+                item: item.id,
+                charges: 0,
+            });
+    }
+    start.observation.inventory = vec![first, twin];
+    let mut link = Scripted::new(start, obliging);
+    let mut engine = Engine::default();
+    let reply = play(&mut link, &mut engine, "drop wand").await;
+    assert!(reply.starts_with("You drop the wand"), "{reply}");
+    assert_eq!(
+        link.sent
+            .iter()
+            .filter(|request| matches!(
+                request,
+                Request::Command {
+                    command: Command::Act {
+                        action: Action::Drop { .. },
+                        ..
+                    },
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn drop_prefers_the_spare_ring_without_redirecting_an_explicit_selector() {
+    for worn_first in [true, false] {
+        let mut start = state();
+        let mut worn = start.observation.ground_items[0].item.clone();
+        worn.id = super::item_target(73);
+        worn.name = "silver ring".into();
+        worn.class = ItemClass::Ring;
+        worn.identity = "item.ring.fixture".parse().unwrap();
+        let mut spare = worn.clone();
+        spare.id = super::item_target(74);
+        let (worn_id, spare_id) = (worn.id, spare.id);
+        start.observation.inventory = if worn_first {
+            vec![worn, spare]
+        } else {
+            vec![spare, worn]
+        };
+        let slot = equipment_slot("ring", "on a finger", false);
+        start.observation.interactions = Some(InteractionView {
+            refused: vec![],
+            curse_blocked: vec![],
+            identification: None,
+            completed: vec![],
+            slots: vec![slot.clone()],
+            preparation: None,
+            inventory: vec![ItemInteractionView {
+                item: worn_id,
+                slot: Some(slot),
+                equipped_slot: Some(0),
+                known_equipment: None,
+                known_cursed: None,
+                known_protected: None,
+                known_projectile_bonus: None,
+                drinkable: false,
+                edible: false,
+                readable: false,
+                zappable: false,
+                portable_light: None,
+                device_activation: None,
+                charges: None,
+            }],
+        });
+        let mut link = Scripted::new(start, obliging);
+        let mut engine = Engine::default();
+        // An ordinal still counts every matching ring, even if it cannot be dropped.
+        let explicit = if worn_first {
+            "drop first ring"
+        } else {
+            "drop second ring"
+        };
+        let refusal = play(&mut link, &mut engine, explicit).await;
+        assert!(refusal.contains("have to remove"), "{explicit}: {refusal}");
+        assert!(link.sent.is_empty());
+        let reply = play(&mut link, &mut engine, "drop ring").await;
+        assert!(
+            link.sent.iter().any(|request| is_act(
+                request,
+                &Action::Drop {
+                    item: spare_id,
+                    quantity: None,
+                }
+            )),
+            "worn first: {worn_first}; {reply}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn drop_prefers_a_matching_stack_that_can_satisfy_the_amount() {
+    for small_first in [true, false] {
+        let mut start = state();
+        let mut small = start.observation.ground_items[0].item.clone();
+        small.id = super::item_target(73);
+        small.name = "token".into();
+        small.quantity = 1;
+        let mut large = small.clone();
+        large.id = super::item_target(74);
+        large.quantity = 4;
+        let large_id = large.id;
+        start.observation.inventory = if small_first {
+            vec![small, large]
+        } else {
+            vec![large, small]
+        };
+        let mut link = Scripted::new(start, obliging);
+        let mut engine = Engine::default();
+        let reply = play(&mut link, &mut engine, "drop 2 tokens").await;
+        assert!(
+            link.sent.iter().any(|request| is_act(
+                request,
+                &Action::Drop {
+                    item: large_id,
+                    quantity: Some(2),
+                }
+            )),
+            "small first: {small_first}; {reply}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_refusal_stops_the_chain_and_says_why() {
     let mut link = Scripted::new(state(), |request, now| match request {
         Request::Command {

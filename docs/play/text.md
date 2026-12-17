@@ -240,7 +240,12 @@ An ability name does not establish that it heals; the client does not infer a
 full-HP warning from that name.
 
 Indistinguishable things in the same situation do not force a question. Distinct
-candidates do. Answer with a number, an ordinal or words identifying one choice:
+candidates do, even when they share a name. For example, `drop wand` can ask you
+to choose between a wand with zero last-known charges and one with an unknown
+count. If matching items have the same label, `drop` prefers a copy it can
+drop in the requested amount. An ordinal still names the exact copy, even
+if you have to remove it first. Answer a question with a number, an ordinal
+or words identifying one choice:
 
 ```text
 > take thing
