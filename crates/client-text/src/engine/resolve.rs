@@ -155,6 +155,19 @@ pub fn resolve(
     referents: &Referents,
     domain: Domain,
 ) -> Resolution {
+    resolve_preferring(np, scene, referents, domain, |_| false)
+}
+
+/// Prefer usable representatives within a set of otherwise indistinguishable
+/// matches. Distinct disclosed labels still need clarification. Explicit
+/// references, ordinals and sets retain their original meaning.
+pub(super) fn resolve_preferring(
+    np: &NounPhrase,
+    scene: &Scene,
+    referents: &Referents,
+    domain: Domain,
+    preferred: impl Fn(&Referent) -> bool,
+) -> Resolution {
     if let Some(pronoun) = np.pronoun {
         return pronoun_referents(pronoun, scene, referents);
     }
@@ -286,19 +299,20 @@ pub fn resolve(
             )),
         };
     }
-    // Indistinguishable things are interchangeable: one of a kind, chosen by
-    // reach and distance.
-    let mut kinds: BTreeMap<&str, Vec<&Referent>> = BTreeMap::new();
+    // Group by disclosed identity and label. The command may distinguish a
+    // usable copy within the group before falling back to reach and distance.
+    let mut kinds: BTreeMap<_, Vec<&Referent>> = BTreeMap::new();
     for r in &candidates {
-        kinds.entry(r.identity.as_str()).or_default().push(r);
+        kinds.entry(r.equivalence()).or_default().push(r);
     }
     let mut representatives: Vec<&Referent> = kinds
         .into_values()
-        .map(|group| {
-            *group
+        .map(|group| match group.as_slice() {
+            [only] => *only,
+            matches => *matches
                 .iter()
-                .min_by_key(|r| (!r.reachable, r.position.map_or(0, distance)))
-                .expect("not empty")
+                .min_by_key(|r| (!preferred(r), !r.reachable, r.position.map_or(0, distance)))
+                .expect("nonempty group"),
         })
         .collect();
     representatives.sort_by_key(|r| {

@@ -362,6 +362,7 @@ fn inventory_displays_only_disclosed_exact_instance_charges_and_modal_renders() 
     assert!(!entries[1].short().contains("charge"));
 
     let o = &mut Arc::make_mut(&mut known.state).observation;
+    o.inventory[2].knowledge.buc = BucStatus::Uncursed;
     o.remembered_charge_facts
         .push(tor_protocol::RememberedChargeFact {
             item: o.inventory[2].id,
@@ -379,7 +380,13 @@ fn inventory_displays_only_disclosed_exact_instance_charges_and_modal_renders() 
         let mut app = self::app(false);
         app.set_state(ClientState::from_snapshot(snapshot).unwrap());
         let entries = inventory_entries(&app, &app.state.as_ref().unwrap().state().observation);
-        assert!(entries[2].long().contains("[last known charges: 0]"));
+        assert!(
+            entries[2]
+                .long()
+                .contains("an uncursed oak wand [last known charges: 0]"),
+            "{:?}",
+            entries[2].long(),
+        );
         assert!(!entries[1].long().contains("charge"));
         app.input(Input::Key { key: Key::Drop });
         let rows = app.item_rows();
@@ -406,6 +413,30 @@ fn inventory_displays_only_disclosed_exact_instance_charges_and_modal_renders() 
         .rows()
         .iter()
         .any(|row| row.contains("F6") && row.contains("F12")));
+}
+
+#[test]
+fn end_summary_uses_disclosed_names_and_only_exact_instance_charge_facts() {
+    let mut start = snapshot(false);
+    let view = &mut Arc::make_mut(&mut start.state).observation;
+    for item in &mut view.inventory[1..] {
+        item.identified = true;
+        item.identity = "item.wand.fixture".parse().unwrap();
+        item.name = "wand of light".into();
+    }
+    let known = &mut view.inventory[2];
+    known.knowledge.buc = BucStatus::Uncursed;
+    view.remembered_charge_facts.push(RememberedChargeFact {
+        item: known.id,
+        charges: 0,
+    });
+
+    let state = ClientState::from_snapshot(start).unwrap();
+    let rows = tor_client_ascii::end_summary(&state);
+    assert!(
+        rows.iter().any(|row| row == "Carrying a rune scroll, a wand of light, an uncursed wand of light [last known charges: 0]"),
+        "{rows:?}"
+    );
 }
 
 #[test]

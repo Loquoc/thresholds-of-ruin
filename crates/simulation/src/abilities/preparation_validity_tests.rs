@@ -527,7 +527,10 @@ fn preparation_reach_failure_retains_the_admitted_aim_without_reusing_success() 
     for _ in 0..2 {
         assert_eq!(
             game.witnessed_preparation_availability(OWNER, preparation),
-            PreparationAvailability::MeleeOutOfReach(aim),
+            PreparationAvailability::TargetUnavailable {
+                aim,
+                requirement: super::TargetRequirement::MeleeReach,
+            },
         );
     }
     assert_eq!(

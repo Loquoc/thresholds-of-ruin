@@ -552,6 +552,8 @@ pub enum GameError {
     /// A valid transfer amount would overflow the compatible destination stack.
     StackQuantityOverflow,
     DoorUnavailable,
+    /// The addressed door is reachable and perceived in the requested state.
+    DisclosedDoorAlreadyInState,
     IdentityExhausted,
     ActorBusy,
     /// The scenario disables owner advancement choices.
