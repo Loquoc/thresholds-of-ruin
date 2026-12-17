@@ -612,10 +612,14 @@ fn rock(
         baked
             .stone_gaps
             .get_or_insert_with(|| {
+                let map = baked::stone_gaps();
                 if crate::props::profile_builds() {
-                    eprintln!("3d_cave_stone_gaps baked");
+                    eprintln!(
+                        "3d_cave_stone_gaps baked format={:?}",
+                        map.texture_descriptor.format
+                    );
                 }
-                images.add(baked::stone_gaps())
+                images.add(map)
             })
             .clone()
     });

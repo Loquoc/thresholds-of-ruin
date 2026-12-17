@@ -436,7 +436,7 @@ fn tablet_bakes_one_shared_stone_gap_map_without_charging_full_quality() {
             .iter()
             .filter(|(_, image)| {
                 image.texture_descriptor.dimension == TextureDimension::D2
-                    && image.texture_descriptor.format == TextureFormat::R8Unorm
+                    && image.texture_descriptor.format == TextureFormat::Rgba8Unorm
             })
             .collect();
         assert_eq!(maps.len(), count);
@@ -634,12 +634,41 @@ fn baked_sums_span_the_noise_range_and_carry_their_own_slope() {
 }
 
 #[test]
+fn tablet_floor_packs_three_seamless_grain_scales_in_the_joint_map() {
+    let image = baked::stone_gaps();
+    let pixels = image.data.unwrap();
+    assert_eq!(pixels.len(), 512 * 512 * 4);
+    // Independent cyclic interpolation reference including the wrap on each axis.
+    for (channel, cells) in [(1, 128), (2, 84), (3, 60)] {
+        let axis = |i: usize| {
+            let t = (i as f32 + 0.5) * cells as f32 / 512.;
+            let f = t.fract();
+            (t as usize, (t as usize + 1) % cells, f * f * (3. - 2. * f))
+        };
+        let knot = |x: usize, y: usize| baked::hash(Vec3::new(x as f32, y as f32, cells as f32));
+        for row in (0..512).step_by(19).chain([511]) {
+            let (y, next_y, v) = axis(row);
+            for col in (0..512).step_by(17).chain([511]) {
+                let (x, next_x, u) = axis(col);
+                let line = |j| (1. - u) * knot(x, j) + u * knot(next_x, j);
+                let expected = (1. - v) * line(y) + v * line(next_y);
+                let actual = f32::from(pixels[4 * (row * 512 + col) + channel]) / 255.;
+                assert!(
+                    (actual - expected).abs() <= 0.002,
+                    "{row},{col} channel {channel}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn baked_stone_gaps_track_jittered_sites_across_tile_edges() {
     // Reference the entire repeating tile, independent of the baker's
     // nearest-pair scan. Include the first and last texels on each axis.
     let map = baked::stone_gaps();
     let pixels = map.data.unwrap();
-    assert_eq!(pixels.len(), 512 * 512);
+    assert_eq!(pixels.len(), 512 * 512 * 4);
     let mut sites = Vec::new();
     for y in 0..8 {
         for x in 0..8 {
@@ -661,7 +690,7 @@ fn baked_stone_gaps_track_jittered_sites_across_tile_edges() {
                 .collect::<Vec<_>>();
             distances.sort_unstable_by(f32::total_cmp);
             let gap = (distances[1] - distances[0]).min(0.125);
-            let decoded = f32::from(pixels[row * 512 + col]) / (255.0 * 8.0);
+            let decoded = f32::from(pixels[4 * (row * 512 + col)]) / (255.0 * 8.0);
             assert!(
                 (gap - decoded).abs() < 0.00026,
                 "{row},{col}: {gap} vs {decoded}"

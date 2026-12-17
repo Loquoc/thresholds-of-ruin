@@ -160,6 +160,35 @@ fn fbm(p: vec3<f32>) -> f32 {
     return sum;
 }
 
+// Keep the projected grain continuous across sloping floors. Offset
+// successive levels so deposits do not line up down a shaft.
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+fn floor_grain(wp: vec3<f32>) -> vec3<f32> {
+    let uv = (wp.xz + wp.y * vec2(0.37, -0.61)) / 8.0;
+    return textureSampleLevel(stone_gaps, cave_noise_sampler, uv, 0.0).gba;
+}
+
+@if(!CAVE_BAKED_NOISE || !CAVE_DIFFUSE)
+fn floor_grain(wp: vec3<f32>) -> vec3<f32> {
+    return vec3(vnoise(wp * 16.0), vnoise(wp * 10.5), vnoise(wp * 7.5));
+}
+
+// Rock mix, ochre tint and broad shading. Pair filtered octaves
+// in separate channels, leaving the 3D moisture and seam fields intact.
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+fn floor_color_fields(wp: vec3<f32>) -> vec3<f32> {
+    let uv = (wp.xz + wp.y * vec2(-0.43, 0.27)) / 80.0;
+    let mid = textureSampleLevel(stone_gaps, cave_noise_sampler, uv, 0.0).gba;
+    let broad = textureSampleLevel(stone_gaps, cave_noise_sampler, uv * 0.5 + vec2(0.31, 0.57), 0.0).gba;
+    // Approximate the four-octave mean of 0.469 and its contrast.
+    return 0.07 + 0.54 * vec3(mid.x, broad.y, broad.z) + 0.26 * vec3(mid.y, mid.z, broad.x);
+}
+
+@if(!CAVE_BAKED_NOISE || !CAVE_DIFFUSE)
+fn floor_color_fields(wp: vec3<f32>) -> vec3<f32> {
+    return vec3(fbm(wp * 1.5), fbm(wp * 0.6 + vec3(5.0, 0.0, 2.0)), fbm(wp * 0.3 + vec3(11.0)));
+}
+
 // Row-major visibility mask. The CPU traces the actual camera to disclosed
 // floor, actor and feature targets. Every triangle of a cell uses that cell's
 // single mask bit, so colour, depth and shadows share a closed, stable cut.
@@ -2247,13 +2276,15 @@ fn eval_surface(
             detail_grad += vec3(0.0, cos(strata_phase) * 0.8, 0.0) * (1.0 - floor_w);
         }
         if (floor_w > 0.0) {
-            let rock_mix = fbm(wp * 1.5);
-            let fine_grit = vnoise(wp * 16.0);
+            let fields = floor_color_fields(wp);
+            let rock_mix = fields.x;
+            let grain = floor_grain(wp);
+            let fine_grit = grain.x;
             ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, rock_mix);
             // Subtle cool slate vs warm ochre earth patches so the cavern floor feels layered.
-            ground *= mix(vec3(0.91, 0.93, 1.00), vec3(1.06, 0.98, 0.90), fbm(wp * 0.6 + vec3(5.0, 0.0, 2.0)));
+            ground *= mix(vec3(0.91, 0.93, 1.00), vec3(1.06, 0.98, 0.90), fields.y);
             let loose = smoothstep(0.42, 0.66, fbm(wp * 0.9 + vec3(3.0, 0.0, 8.0)));
-            let gravel = smoothstep(0.72, 0.86, vnoise(wp * 10.5)) * loose;
+            let gravel = smoothstep(0.72, 0.86, grain.y) * loose;
             ground = mix(ground, ground * 1.32 + vec3(0.025), gravel * 0.52);
             ground *= 0.90 + 0.18 * fine_grit;
             // Natural segmented rock fractures with tapered ends rather than closed loops.
@@ -2262,11 +2293,11 @@ fn eval_surface(
             let crack_seg = smoothstep(0.48, 0.74, vnoise(wp * 0.85 + vec3(4.0, 0.0, 13.0)));
             let crack = smoothstep(0.022, 0.003, plates) * (1.0 - loose) * crack_seg;
             ground *= 1.0 - 0.48 * crack;
-            ground *= 0.84 + 0.32 * fbm(wp * 0.3 + vec3(11.0));
+            ground *= 0.84 + 0.32 * fields.z;
             // Damp rock carries a thin stain between denser tufts. Growth
             // collects in sheltered cracks and breaks around loose gravel.
             let damp = smoothstep(0.525, 0.655, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
-            let colony = vnoise(wp * 7.5);
+            let colony = grain.z;
             let shelter = 0.16 * max(crack, fissure) - 0.22 * gravel;
             let tuft = smoothstep(0.36, 0.61, mix(colony, fine_grit, 0.46) + shelter);
             moss = damp * (0.19 + 0.81 * tuft);

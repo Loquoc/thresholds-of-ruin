@@ -89,11 +89,20 @@ the HUD after the transition and verify that tapping the map control
 still opens the map. Use `low,adaptive=off,scale=0.45` to isolate
 shader cost from resolution changes.
 
-The baked diffuse shader shares a 256 KiB repeating texture for the
-distance between the two nearest bedrock sites. The procedural warp
-and mineral coverage still vary in world space. The full lighting path
-retains the direct search. Compare quartz and moss at a fixed camera
-with the two bedrock process tests before changing the lookup.
+The baked diffuse shader shares a 1 MiB repeating bedrock texture.
+Red stores the distance gap between the two nearest sites. The other
+channels carry grit, gravel and moss variation at 16, 10.5 and 7.5
+cells per metre. Two larger projections of these channels shade broad
+rock and earth patches. Moisture, vein exposure and warp still vary in
+3D. Full lighting retains the direct search and volume noise. Compare
+quartz and moss at a fixed camera with both bedrock process tests.
+
+On the Fire HD 10, four 32-second debug display samples used the same
+27-character Peaceful Menagerie save, distance 9 and fixed 40% scale.
+The two original runs bracketing the change measured 26.91 and 26.72 FPS.
+The two packed runs measured 27.58 and 27.50 FPS. Intervals lasting at
+least three refreshes fell from 428 of 1,715 to 338 of 1,763. The 95th
+percentile remained near 50 ms. The extra channels cost 768 KiB.
 
 ## Workarounds to revisit
 

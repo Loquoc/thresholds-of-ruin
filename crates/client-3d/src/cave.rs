@@ -49,7 +49,7 @@ pub struct CaveExtension {
     pub lattice: Option<Handle<Image>>,
     #[texture(103, dimension = "3d")]
     pub sums: Option<Handle<Image>>,
-    /// Distance to bedrock seams in the baked diffuse shader.
+    /// Bedrock seam distance and three scales of floor grain for baked diffuse lighting.
     #[texture(104)]
     pub stone_gaps: Option<Handle<Image>>,
 }

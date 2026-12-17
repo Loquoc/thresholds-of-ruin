@@ -163,7 +163,7 @@ fn repeating(edge: usize, data: Vec<u8>, format: TextureFormat) -> Image {
     image
 }
 
-// The sculpted bedrock shader only needs the distance gap between its
+// The red channel records the distance gap between the
 // closest two sites. Retain the world-space weather and warp in the shader.
 // Eight cells at 64 samples per cell resolve the narrow quartz highlights.
 const CELLS: usize = 8;
@@ -181,8 +181,36 @@ fn sites(x: usize, y: usize) -> [Vec2; 9] {
     })
 }
 
+// The other three channels share a footprint on upward-facing bedrock.
+// Over eight metres these give the original 16, 10.5 and 7.5 cells per metre.
+fn floor_channel(pixels: &mut [[u8; 4]], channel: usize, cells: usize) {
+    let knots: Vec<_> = (0..cells * cells)
+        .map(|i| {
+            hash(Vec3::new(
+                (i % cells) as f32,
+                (i / cells) as f32,
+                cells as f32,
+            ))
+        })
+        .collect();
+    let axis: [_; EDGE] = std::array::from_fn(|i| {
+        let p = (i as f32 + 0.5) * cells as f32 / EDGE as f32;
+        let t = p.fract();
+        (p as usize, (p as usize + 1) % cells, t * t * (3. - 2. * t))
+    });
+    for (row, &(y0, y1, v)) in pixels.as_chunks_mut::<EDGE>().0.iter_mut().zip(&axis) {
+        for (pixel, &(x0, x1, u)) in row.iter_mut().zip(&axis) {
+            let line = |y: usize| knots[y * cells + x0] * (1. - u) + knots[y * cells + x1] * u;
+            pixel[channel] = byte(line(y0) * (1. - v) + line(y1) * v);
+        }
+    }
+}
+
 pub(super) fn stone_gaps() -> Image {
-    let mut pixels = vec![0; EDGE * EDGE];
+    let mut pixels = vec![[0; 4]; EDGE * EDGE];
+    for (channel, cells) in [(1, 128), (2, 84), (3, 60)] {
+        floor_channel(&mut pixels, channel, cells);
+    }
     for y in 0..CELLS {
         for x in 0..CELLS {
             let neighbors = sites(x, y);
@@ -197,7 +225,7 @@ pub(super) fn stone_gaps() -> Image {
                         nearest = nearest.min(d);
                     }
                     // Both seams fade out before 1/8 of a cell.
-                    pixels[row * EDGE + col] = byte((second.sqrt() - nearest.sqrt()) * 8.0);
+                    pixels[row * EDGE + col][0] = byte((second.sqrt() - nearest.sqrt()) * 8.0);
                 }
             }
         }
@@ -210,8 +238,8 @@ pub(super) fn stone_gaps() -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        pixels,
-        TextureFormat::R8Unorm,
+        pixels.into_flattened(),
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     )
 }
