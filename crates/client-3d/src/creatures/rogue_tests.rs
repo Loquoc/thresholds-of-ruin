@@ -6211,6 +6211,59 @@ fn aquator_tendril_tips(world: &World, root: Entity) -> [Vec3; 2] {
 }
 
 #[test]
+fn beast_reaches_keep_their_head_claws_and_tendrils_in_motion_before_contact() {
+    let mut failures = Vec::new();
+    for (model, ability) in [
+        (CreatureModel::Xeroc, "rogue.ambush_from_guise"),
+        (CreatureModel::Aquator, "rogue.corrode"),
+        (CreatureModel::Jabberwock, "basic_melee"),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let parts = match model {
+            CreatureModel::Xeroc => [J::Lift, J::Neck].map(|j| rig.joint(j).unwrap()),
+            CreatureModel::Aquator => [rig.segments[0], rig.segments[4]],
+            _ => [J::FLs, J::FRs].map(|j| rig.joint(j).unwrap()),
+        };
+        let motion = Move::for_ability(ability, None);
+        let mut sample = |before: f32| {
+            let phase = motion.impact() - (before + 0.016) / motion.duration();
+            app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((motion, phase));
+            app.update();
+            parts.map(|e| *app.world().get::<Transform>(e).unwrap())
+        };
+        // Straddle the fastest part of the approach at several sampling rates.
+        for hz in [25, 30, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            let mut speed = 0.0_f32;
+            for ms in (0..=120).step_by(5) {
+                let before = ms as f32 * 0.001;
+                let a = sample(before + dt);
+                let b = sample(before);
+                for (from, to) in a.into_iter().zip(b) {
+                    let step = if model == CreatureModel::Xeroc {
+                        from.translation.distance(to.translation)
+                    } else {
+                        from.rotation.angle_between(to.rotation)
+                    };
+                    speed = speed.max(step / dt);
+                }
+            }
+            let limit = if model == CreatureModel::Xeroc {
+                3.3
+            } else {
+                23.0
+            };
+            eprintln!("{model:?} {hz} Hz peak speed {speed:.2}");
+            if speed > limit {
+                failures.push((model, hz, speed));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn aquator_corrosion_tendrils_extend_toward_contact() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Aquator, 42), 12, |_| Vec3::ZERO);
     let motion = Move::for_ability("rogue.corrode", None);

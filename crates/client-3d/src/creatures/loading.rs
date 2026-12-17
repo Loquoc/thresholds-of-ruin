@@ -186,6 +186,9 @@ impl GenericTemplate {
             }
             if let Some(light) = node.get::<PointLight>().copied() {
                 cmd.insert(light);
+                if node.contains::<crate::render_profile::Glow>() {
+                    cmd.insert(crate::render_profile::Glow);
+                }
             }
             if let Some(mesh) = node.get::<Mesh3d>().cloned() {
                 cmd.insert(mesh);
@@ -411,22 +414,34 @@ pub(crate) fn request_with_generics(
 enum Detail {
     Full,
     Reduced,
+    Compact,
     Batched,
 }
 
 impl Detail {
+    fn for_actor(profile: &crate::render_profile::RenderProfile, own: bool) -> Self {
+        let mode = Self::for_npc(profile);
+        if own && mode != Self::Compact {
+            Self::Full
+        } else {
+            mode
+        }
+    }
+
     fn for_npc(profile: &crate::render_profile::RenderProfile) -> Self {
         if !profile.lod {
             return Self::Full;
         }
-        // The extra joint data and skin updates pay off when shadow and
-        // occlusion prepasses also submit each part. Keep the single-pass
-        // path on the lower-memory shared rigid meshes.
-        if profile
-            .rigid_batches
-            .unwrap_or(profile.shadows && profile.ambient_occlusion)
-        {
+        // Windows crowds benefit even in a single lighting pass. Elsewhere
+        // reserve the extra skin data for parts drawn in multiple passes.
+        let automatic =
+            cfg!(target_os = "windows") || (profile.shadows && profile.ambient_occlusion);
+        if profile.rigid_batches.unwrap_or(automatic) {
             Self::Batched
+        } else if profile.lod_scale < 1.0 {
+            // Splitting rigid batches to reduce small parts costs more draws.
+            // Include smaller rigid surfaces only on unbatched, reduced-scale views.
+            Self::Compact
         } else {
             Self::Reduced
         }
@@ -492,12 +507,14 @@ impl Generator {
         if let Some(hair) = &mut rig.hair {
             hair.batch(&mut world, &mut self.meshes);
         }
+        let mut detail = Vec::new();
         let batches = if mode == Detail::Batched {
             detail::rigid::batch(
                 &mut world,
                 &mut self.meshes,
                 &self.library,
                 rig.joint(J::Lift).expect("live rig root"),
+                &mut detail,
             )
         } else {
             Vec::new()
@@ -516,11 +533,15 @@ impl Generator {
         );
         world.entity_mut(root).insert(rig);
         let mut models = self.library.prepared_models(&used);
-        let detail = if mode != Detail::Full {
-            detail::prepare(&mut world, &self.meshes, &mut self.sources, &models)
-        } else {
-            Vec::new()
-        };
+        if mode != Detail::Full {
+            detail.extend(detail::prepare(
+                &mut world,
+                &self.meshes,
+                &mut self.sources,
+                &models,
+                mode == Detail::Compact,
+            ));
+        }
         let meshes = self.export_meshes(used, &models, &detail);
         // Move batch buffers out of the worker once. Only the renderer
         // caches them, independently of each actor's joint palette.
@@ -634,6 +655,7 @@ impl Prepared {
             transfer!(bevy::camera::visibility::DynamicSkinnedMeshBounds);
             transfer!(AuthoredCentaurSpear);
             transfer!(PointLight);
+            transfer!(crate::render_profile::Glow);
             if let Some(mesh) = node.take::<Mesh3d>() {
                 world
                     .entity_mut(target)
@@ -756,18 +778,13 @@ impl Worker {
             Job::Live { entity, .. } => Some(entity),
             Job::Generic { .. } => None,
         };
-        let mode = match job {
-            Job::Live { entity, .. }
-                if world
-                    .get::<crate::ActorBody>(entity)
-                    .is_some_and(|b| !b.own) =>
-            {
-                world
-                    .get_resource::<crate::render_profile::RenderProfile>()
-                    .map_or(Detail::Full, Detail::for_npc)
-            }
-            _ => Detail::Full,
-        };
+        let mode = self
+            .actor
+            .and_then(|entity| world.get::<crate::ActorBody>(entity))
+            .zip(world.get_resource::<crate::render_profile::RenderProfile>())
+            .map_or(Detail::Full, |(body, profile)| {
+                Detail::for_actor(profile, body.own)
+            });
         let generator = self.generator.take();
         let materials = world.resource::<PropLibrary>().materials.clone();
         let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
@@ -848,7 +865,7 @@ fn next_live(world: &mut World, loading: &ModelLoading) -> Option<(Job, Look)> {
 }
 
 /// Keep one async thread available for hair, independent of the frame scheduler.
-/// Tablets and small pools retain a single generator and its cache.
+/// Small pools retain a single generator and its cache.
 fn worker_limit(profile: Option<&crate::render_profile::RenderProfile>, threads: usize) -> usize {
     if threads >= 3 && profile.is_some_and(|p| p.parallel_models) {
         2

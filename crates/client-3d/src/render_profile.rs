@@ -72,6 +72,8 @@ pub(crate) enum CloakPolicy {
 pub(crate) struct RenderProfile {
     /// Allow reduced creature body meshes at small projected sizes.
     pub lod: bool,
+    /// Scale projected NPC mesh size independently of the drawing surface.
+    pub lod_scale: f32,
     /// Override automatic grouping of small rigid NPC surfaces for comparisons.
     pub rigid_batches: Option<bool>,
     /// Stagger the hip panels of distant resting NPCs.
@@ -88,6 +90,10 @@ pub(crate) struct RenderProfile {
     pub bloom: bool,
     pub antialiasing: bool,
     pub shadows: bool,
+    /// Restrict the influence of decorative crystal and creature lights.
+    pub local_glows: bool,
+    /// Soft contact under grounded actors when real shadows are disabled.
+    pub grounding: bool,
     /// Live key light cascades. Both counts cover the same near and far limits.
     pub cascades: usize,
     pub scheduling: Scheduling,
@@ -104,6 +110,7 @@ impl RenderProfile {
     pub(crate) const fn full() -> Self {
         Self {
             lod: true,
+            lod_scale: 1.0,
             rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
@@ -114,6 +121,8 @@ impl RenderProfile {
             bloom: true,
             antialiasing: true,
             shadows: true,
+            local_glows: false,
+            grounding: false,
             cascades: 3,
             // On Windows the cost of scheduling many short systems exceeds
             // their overlap. The pipelined renderer still runs alongside play.
@@ -132,6 +141,7 @@ impl RenderProfile {
     pub(crate) const fn low() -> Self {
         Self {
             lod: true,
+            lod_scale: 0.9,
             rigid_batches: None,
             pace_hips: true,
             scale: 0.5,
@@ -142,17 +152,30 @@ impl RenderProfile {
             bloom: false,
             antialiasing: true,
             shadows: false,
+            local_glows: true,
+            grounding: true,
             cascades: 3,
             scheduling: Scheduling::Serial,
             parallel_models: false,
-            cloaks: CloakPolicy::Interval(2),
+            cloaks: CloakPolicy::Auto,
             pin_threads: true,
         }
     }
 
+    const fn low_for_platform(android: bool) -> Self {
+        let mut profile = Self::low();
+        if android {
+            // Keep the NPC geometry budget within two refreshes on the
+            // tablet without reducing the player's mesh or surface scale.
+            profile.lod_scale = 0.8;
+            profile.parallel_models = true;
+        }
+        profile
+    }
+
     pub(crate) const fn for_platform(android: bool) -> Self {
         if android {
-            Self::low()
+            Self::low_for_platform(android)
         } else {
             Self::full()
         }
@@ -166,7 +189,7 @@ impl RenderProfile {
             let Some((key, value)) = entry.split_once('=') else {
                 profile = match entry {
                     "full" => Self::full(),
-                    "low" => Self::low(),
+                    "low" => Self::low_for_platform(android),
                     _ => return Err(format!("Unknown render profile `{entry}`")),
                 };
                 continue;
@@ -188,6 +211,13 @@ impl RenderProfile {
                 }
                 "adaptive" => profile.adaptive_scale = switch()?,
                 "lod" => profile.lod = switch()?,
+                "lod_scale" => {
+                    profile.lod_scale = value
+                        .parse()
+                        .ok()
+                        .filter(|scale| (0.5..=1.0).contains(scale))
+                        .ok_or_else(invalid)?;
+                }
                 "rigid_batches" => {
                     profile.rigid_batches = if value == "auto" {
                         None
@@ -214,6 +244,8 @@ impl RenderProfile {
                 "bloom" => profile.bloom = switch()?,
                 "antialiasing" => profile.antialiasing = switch()?,
                 "shadows" => profile.shadows = switch()?,
+                "local_glows" => profile.local_glows = switch()?,
+                "grounding" => profile.grounding = switch()?,
                 "cascades" => {
                     profile.cascades = match value {
                         "2" => 2,
@@ -243,6 +275,23 @@ impl RenderProfile {
         Ok(profile)
     }
 
+    /// Serial schedules still dispatch parallel work inside transform and
+    /// visibility systems. On the tablet those workers can starve the main
+    /// thread during propagation. Keep I/O on its own pool.
+    pub(crate) fn task_pools(&self, android: bool) -> bevy::app::TaskPoolPlugin {
+        let mut pools = bevy::app::TaskPoolPlugin::default();
+        if android && self.scheduling == Scheduling::Serial {
+            pools.task_pool_options.compute.max_threads = 1;
+            if self.parallel_models {
+                // Eight cores normally get two async threads, which leaves
+                // only one generator after reserving a thread for hair.
+                // Scale with the device so smaller pools stay single-worker.
+                pools.task_pool_options.async_compute.percent = 3.0 / 8.0;
+            }
+        }
+        pools
+    }
+
     /// The platform's profile with any `TOR_RENDER_PROFILE` changes.
     pub(crate) fn from_environment() -> Result<Self, String> {
         Self::parse(
@@ -266,13 +315,14 @@ impl RenderProfile {
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
 #[derive(Resource, Debug)]
 pub(crate) struct ScaleGovernor {
-    /// Tenths taken off the chosen scale: none, one or two.
+    /// Five-percent steps below the selected linear scale.
     step: u8,
     /// Seconds of steady pace needed before a larger picture is tried again.
     patience: f64,
     steady: f64,
-    /// Whether the last change was a trial of a larger picture.
-    trial: bool,
+    steady_frames: f64,
+    /// Previous working step while trying a larger picture.
+    trial_from: Option<u8>,
 }
 
 impl Default for ScaleGovernor {
@@ -281,7 +331,8 @@ impl Default for ScaleGovernor {
             step: 0,
             patience: Self::PATIENCE,
             steady: 0.0,
-            trial: false,
+            steady_frames: 0.0,
+            trial_from: None,
         }
     }
 }
@@ -291,11 +342,17 @@ impl ScaleGovernor {
     const PATIENCE: f64 = 15.0;
     /// A window slower than this missed the pace of thirty frames a second.
     const MISSED_MS: f64 = 35.0;
+    /// Hold the current scale near 30 FPS. A trial needs sustained headroom.
+    const RECOVERY_MS: f64 = 33.0;
+    // A five-percent drop removes about a tenth of the fragment work.
+    // At 25 fps or below take two steps to catch up promptly.
+    const SLOW_MS: f64 = 40.0;
+    const MAX_STEP: u8 = 4;
     /// A stall this long, such as loading, says nothing about drawing.
     const STALLED_MS: f64 = 100.0;
 
     pub(crate) fn scale(&self, profile: &RenderProfile) -> f32 {
-        profile.scale * (1.0 - 0.1 * f32::from(self.step))
+        profile.scale * (1.0 - 0.05 * f32::from(self.step))
     }
 
     /// Takes the mean frame time over a window of `seconds`; returns whether
@@ -305,27 +362,38 @@ impl ScaleGovernor {
             return false;
         }
         if mean_ms > Self::MISSED_MS {
-            if self.trial {
-                // The larger picture did not hold; wait longer before retrying.
+            let drop = if mean_ms >= Self::SLOW_MS { 2 } else { 1 };
+            let mut next = (self.step + drop).min(Self::MAX_STEP);
+            if let Some(previous) = self.trial_from.take() {
+                // Keep the last working resolution available during a trial.
+                next = next.min(previous);
                 self.patience = (self.patience * 2.0).min(120.0);
             }
-            self.trial = false;
             self.steady = 0.0;
-            if self.step < 2 {
-                self.step += 1;
-                return true;
-            }
+            self.steady_frames = 0.0;
+            let changed = next != self.step;
+            self.step = next;
+            return changed;
+        }
+        if self.step == 0 && self.trial_from.is_none() {
             return false;
         }
         self.steady += seconds;
-        if self.trial && self.steady >= 6.0 {
-            self.trial = false;
+        self.steady_frames += seconds * 1000.0 / mean_ms;
+        if self.trial_from.is_some() && self.steady >= 6.0 {
+            self.trial_from = None;
             self.patience = Self::PATIENCE;
         }
         if self.step > 0 && self.steady >= self.patience {
-            self.step -= 1;
-            self.trial = true;
+            let average = self.steady * 1000.0 / self.steady_frames;
             self.steady = 0.0;
+            self.steady_frames = 0.0;
+            if average > Self::RECOVERY_MS {
+                return false;
+            }
+            self.trial_from = Some(self.step);
+            // Recover to the next ten-percent boundary, even from a half step.
+            self.step -= if self.step.is_multiple_of(2) { 2 } else { 1 };
             return true;
         }
         false
@@ -338,11 +406,14 @@ struct Profiled;
 
 /// The baked rock textures, once any material needs them.
 #[derive(Resource, Default)]
-pub(crate) struct Baked(Option<(Handle<Image>, Handle<Image>)>);
+pub(crate) struct Baked {
+    volumes: Option<(Handle<Image>, Handle<Image>)>,
+    stone_gaps: Option<Handle<Image>>,
+}
 
 impl Baked {
     pub(crate) fn cached_sums(&self) -> Option<&Handle<Image>> {
-        self.0.as_ref().map(|(_, sums)| sums)
+        self.volumes.as_ref().map(|(_, sums)| sums)
     }
 
     pub(crate) fn sums(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
@@ -350,7 +421,7 @@ impl Baked {
     }
 
     fn textures(&mut self, images: &mut Assets<Image>) -> &(Handle<Image>, Handle<Image>) {
-        self.0.get_or_insert_with(|| {
+        self.volumes.get_or_insert_with(|| {
             (
                 images.add(baked::lattice_image()),
                 images.add(baked::sums_image()),
@@ -413,6 +484,12 @@ impl Plugin for ProfilePlugin {
         if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing) {
             app.add_systems(Last, cameras);
         }
+        if profile.local_glows {
+            app.add_systems(
+                PostUpdate,
+                limit_glows.before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
+            );
+        }
         if !profile.shadows {
             // Bevy binds at least one depth cube and one directional layer,
             // even with no casters. Keep valid bindings without reserving
@@ -472,6 +549,19 @@ fn cameras(
     }
 }
 
+/// Only decorative sources opt in. The torch, architecture and effects
+/// keep their authored reach even when they have the same intensity.
+#[derive(Component)]
+pub(crate) struct Glow;
+
+/// Smaller light volumes keep distant glows out of the per-pixel light loop.
+/// Apply once on installation, including lights awaiting their first relight.
+fn limit_glows(mut lights: Query<&mut PointLight, Added<Glow>>) {
+    for mut light in &mut lights {
+        light.range = light.range.min(2.5);
+    }
+}
+
 /// Keeps every light from casting shadows.
 fn lights(
     mut points: Query<&mut PointLight, Changed<PointLight>>,
@@ -507,16 +597,37 @@ fn rock(
     mut materials: ResMut<Assets<CaveMaterial>>,
 ) {
     let switches = profile.rock_switches();
-    let textures = (profile.rock_noise == RockNoise::Baked).then(|| baked.textures(&mut images));
+    let use_noise = profile.rock_noise == RockNoise::Baked;
+    let use_gaps = use_noise && profile.rock_lighting == RockLighting::Diffuse;
     let stale: Vec<_> = materials
         .iter()
         .filter(|(_, material)| {
             let light = material.extension.params.light;
             Vec2::new(light.y, light.z) != switches
-                || material.extension.lattice.is_none() != textures.is_none()
+                || material.extension.lattice.is_some() != use_noise
+                || material.extension.stone_gaps.is_some() != use_gaps
         })
         .map(|(id, _)| id)
         .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let stone_gaps = use_gaps.then(|| {
+        baked
+            .stone_gaps
+            .get_or_insert_with(|| {
+                let map = baked::stone_gaps();
+                if crate::props::profile_builds() {
+                    eprintln!(
+                        "3d_cave_stone_gaps baked format={:?}",
+                        map.texture_descriptor.format
+                    );
+                }
+                images.add(map)
+            })
+            .clone()
+    });
+    let textures = use_noise.then(|| baked.textures(&mut images));
     for id in stale {
         if let Some(mut material) = materials.get_mut(id) {
             material.extension.params.light.y = switches.x;
@@ -524,6 +635,7 @@ fn rock(
             let (lattice, sums) = textures.cloned().unzip();
             material.extension.lattice = lattice;
             material.extension.sums = sums;
+            material.extension.stone_gaps = stone_gaps.clone();
         }
     }
 }
@@ -548,7 +660,7 @@ fn report(
     }
     let frames = f64::from(meter.frames);
     info!(
-        "render-report fps {:.1} mean-ms {:.1} slowest-ms {:.1} update-ms {:.1} scale {:.2} creatures {} meshes-drawn {} point-lights {}",
+        "render-report fps {:.1} mean-ms {:.1} slowest-ms {:.1} update-ms {:.1} scale {:.3} creatures {} meshes-drawn {} point-lights {}",
         frames / seconds,
         seconds * 1000.0 / frames,
         meter.slowest * 1000.0,

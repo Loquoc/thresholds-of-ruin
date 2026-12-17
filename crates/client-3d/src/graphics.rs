@@ -36,7 +36,7 @@ pub(super) fn plugins() -> PluginGroupBuilder {
         std::env::var_os("WGPU_DX12_COMPILER").map(|value| value.to_string_lossy().into_owned());
     let settings = platform_settings(
         WgpuSettings::default(),
-        cfg!(target_os = "windows"),
+        std::env::consts::OS,
         std::env::var_os("WGPU_BACKEND").is_some(),
     );
     let settings = adjacent_shader_compiler(
@@ -186,10 +186,15 @@ pub(super) fn camera_antialiasing() -> impl Bundle {
     )
 }
 
-fn platform_settings(mut settings: WgpuSettings, windows: bool, explicit: bool) -> WgpuSettings {
+fn platform_settings(mut settings: WgpuSettings, os: &str, explicit: bool) -> WgpuSettings {
+    // A Vulkan allocation can otherwise reserve another 128 MiB block
+    // while model uploads and transient render targets overlap on tablets.
+    if os == "android" {
+        settings.memory_hints = wgpu_types::MemoryHints::MemoryUsage;
+    }
     // Prefer the native Windows backend. Retain Bevy's explicit backend
     // override and its normal platform defaults elsewhere.
-    if windows && !explicit {
+    if os == "windows" && !explicit {
         settings.backends = Some(Backends::DX12);
         // On DX12 the indirect path spends more time preparing per-view
         // draws than it saves in the crowd. Keep GPU mesh preprocessing
@@ -298,19 +303,21 @@ mod tests {
     }
 
     #[test]
-    fn windows_defaults_to_dx12_and_explicit_choices_are_preserved() {
-        for (windows, explicit, expected) in [
-            (true, false, Backends::DX12),
-            (true, true, Backends::VULKAN),
-            (false, false, Backends::VULKAN),
-            (false, true, Backends::VULKAN),
+    fn platform_defaults_preserve_backend_overrides_and_limit_android_allocations() {
+        for (os, explicit, expected) in [
+            ("windows", false, Backends::DX12),
+            ("windows", true, Backends::VULKAN),
+            ("linux", false, Backends::VULKAN),
+            ("linux", true, Backends::VULKAN),
+            ("android", false, Backends::VULKAN),
+            ("android", true, Backends::VULKAN),
         ] {
             let settings = platform_settings(
                 WgpuSettings {
                     backends: Some(Backends::VULKAN),
                     ..default()
                 },
-                windows,
+                os,
                 explicit,
             );
             assert_eq!(settings.backends, Some(expected));
@@ -319,7 +326,11 @@ mod tests {
                     .disabled_features
                     .unwrap_or_default()
                     .contains(bevy::render::settings::WgpuFeatures::INDIRECT_FIRST_INSTANCE),
-                windows && !explicit,
+                os == "windows" && !explicit,
+            );
+            assert_eq!(
+                matches!(settings.memory_hints, wgpu_types::MemoryHints::MemoryUsage),
+                os == "android",
             );
         }
     }

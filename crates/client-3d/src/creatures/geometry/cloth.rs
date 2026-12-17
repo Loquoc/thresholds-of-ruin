@@ -1,5 +1,94 @@
 use super::*;
 
+/// Wide value changes survive mesh reduction where individual stitches
+/// disappear. Use each side's resolved fullness for the curved seam.
+pub(super) fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
+    let (center, radii) = bust.mass(if at.x < 0.0 { -1.0 } else { 1.0 }, 0.0);
+    let across = ((at.x - center.x) / radii.x).clamp(-1.0, 1.0);
+    let height = (at.y - center.y) / radii.y;
+    let front = (normal.z * 2.0).clamp(0.0, 1.0);
+    let seam = -0.92 + 0.36 * across * across;
+    let under = (1.0 - (height - seam).abs() * 2.4).max(0.0);
+    let crown = (1.0 - height * height - across * across).max(0.0);
+    let waist = (1.0 - ((at.y - 0.14) / 0.14).abs()).max(0.0);
+    let side = (at.x.abs() / (2.0 * bust.root)).clamp(0.0, 1.0);
+    1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
+}
+
+// Color the existing fitted surface so the facing follows skinning and
+// stays flush under straps. Leave a dark welt along the lower edge.
+pub(super) fn vest_yoke(leather: Vec3, at: Vec3, build: f32) -> Vec3 {
+    let rise = if at.z > 0.0 { 0.68 } else { 0.24 };
+    let edge = at.y - (0.27 + rise * at.x.abs() / build);
+    if edge >= 0.0 {
+        Vec3::new(0.085, 0.51, 0.48)
+    } else if edge > -0.019 {
+        leather * 0.55
+    } else {
+        leather
+    }
+}
+
+// The patch runs up toward the existing stitched tear. A frayed edge
+// separates the salvaged linen from the original dark shirt.
+pub(super) fn mended_linen(cloth: Vec3, thread: Vec3, at: Vec3, build: f32) -> Vec3 {
+    let x = at.x / build;
+    let waist = at.y - (0.155 + 0.52 * x + 0.008 * (x * 106.0).sin());
+    // Carry the patch past the tear to one shoulder so it remains
+    // visible when the hunched walking pose hides the waist.
+    let shoulder = 0.048 - x - 0.58 * (at.y - 0.3) + 0.008 * (at.y * 85.).sin();
+    let edge = waist.min(shoulder);
+    if edge.abs() < 0.012 {
+        thread
+    } else if edge < 0.0 {
+        cloth.lerp(thread, 0.82)
+    } else {
+        cloth
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wrap_facing_follows_the_wearer_to_the_waist_without_coloring_the_back() {
+    let look = Look::with_choice(
+        CreatureModel::Phantom,
+        18,
+        Some(Variant {
+            woman: true,
+            ..default()
+        }),
+    );
+    let body = HumanoidBody::resolve(&look);
+    let cut = NecklineCut::resolve(Neckline::WRAP, body).unwrap();
+    for shoulders in [0.8, 1.0, 1.2] {
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            let at = cut.crossover(shoulders, t).extend(0.1);
+            assert!(cut.wrap_facing(at, shoulders) > 0.9);
+            assert_eq!(cut.wrap_facing(at - Vec3::Z * 0.2, shoulders), 0.);
+            assert_eq!(cut.wrap_facing(at + Vec3::X * 0.12, shoulders), 0.);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_panels_follow_build_and_keep_the_waist_distinct() {
+    for build in [0.8, 1.0, 1.2] {
+        let at = |x: f32, y| Vec3::new(x * build, y, 0.13);
+        let center = vest_yoke(LEATHER, at(0.0, 0.32), build);
+        assert!(center.y > 2. * LEATHER.y && center.z > center.x);
+        for x in [-0.12, 0.12] {
+            assert_eq!(vest_yoke(LEATHER, at(x, 0.32), build), LEATHER);
+            assert_eq!(vest_yoke(LEATHER, at(x, 0.39), build), center);
+        }
+        for y in [0.15, 0.44] {
+            assert_eq!(mended_linen(LEATHER, BONE, at(-0.1, y), build), LEATHER);
+            assert!(mended_linen(LEATHER, BONE, at(0.1, y), build).y > LEATHER.y * 2.);
+        }
+        assert_eq!(mended_linen(LEATHER, BONE, at(0., 0.155), build), BONE);
+    }
+}
+
 pub(in crate::creatures) fn limb_form(shape: LimbShape) -> crate::sdf::Sculpt {
     use crate::sdf::{Sculpt, Shape::*};
     if let Some(contour) = shape.contour {
@@ -931,6 +1020,48 @@ impl NecklineCut {
         self.point + (self.wide - self.point) * if self.rounded { t.max(0.0).sqrt() } else { t }
     }
 
+    /// Continue the left panel to the tie on the right hip. Both the
+    /// raised seam and cloth pigment follow this bowed line.
+    pub(super) fn crossover(self, shoulders: f32, t: f32) -> Vec2 {
+        let point = Vec2::new(self.point, self.bottom - 0.004);
+        let waist = Vec2::new(-0.11 * shoulders, 0.1);
+        let bow = (std::f32::consts::PI * t).sin() * 0.012;
+        point.lerp(waist, t) - Vec2::Y * bow
+    }
+
+    /// Widen the contrasting cloth outside the opening, leaving the
+    /// translucent wrap with a single painted surface beneath the seam.
+    pub(super) fn wrap_facing(self, at: Vec3, shoulders: f32) -> f32 {
+        if at.z <= 0.0 || at.y < 0.09 {
+            return 0.0;
+        }
+        let distance = if at.y >= self.bottom {
+            at.x.abs() - self.edge(at.y)
+        } else {
+            let start = self.crossover(shoulders, 0.0);
+            let axis = self.crossover(shoulders, 1.0) - start;
+            let t = (at.truncate() - start).dot(axis) / axis.length_squared();
+            at.truncate()
+                .distance(self.crossover(shoulders, t.clamp(0.0, 1.0)))
+        };
+        ease((0.035 * shoulders - distance) / 0.012)
+    }
+
+    /// Keep the inner edge of a scarf outside the shaped opening.
+    pub(super) fn scarf_path(
+        body: HumanoidBody,
+        cut: Option<Self>,
+        mut path: [(Vec2, f32); 3],
+    ) -> [(Vec2, f32); 3] {
+        if let Some(cut) = cut.filter(|_| body.woman) {
+            for (point, width) in &mut path {
+                let clearance = cut.edge(point.y.max(cut.bottom)) + *width + 0.009;
+                point.x = point.x.signum() * point.x.abs().max(clearance);
+            }
+        }
+        path
+    }
+
     /// Whether a point on the front of the torso lies in the opening.
     pub fn open(&self, at: Vec3) -> bool {
         if self.keyhole {
@@ -1179,6 +1310,22 @@ pub(super) fn draped_cloth_painted(
     paint: &dyn Fn(Vec3, f32) -> Vec3,
     hem_color: Option<Vec3>,
 ) {
+    draped_panel(b, surface, paint, hem_color, 0);
+}
+
+/// Stop either side of the sternum, retaining the shoulder folds and back
+/// seam at the same angles as a closed collar.
+pub(super) fn open_cowl(b: &mut Builder, surface: ClothSurface, color: Vec3) {
+    draped_panel(b, surface, &|_, _| color, None, 6);
+}
+
+fn draped_panel(
+    b: &mut Builder,
+    surface: ClothSurface,
+    paint: &dyn Fn(Vec3, f32) -> Vec3,
+    hem_color: Option<Vec3>,
+    front_inset: usize,
+) {
     let ClothSurface {
         length,
         folds,
@@ -1187,6 +1334,7 @@ pub(super) fn draped_cloth_painted(
         ..
     } = surface;
     let sides = 64;
+    let columns = front_inset..sides - front_inset;
     // Rows no more than a couple of centimetres apart, so a long skirt
     // still follows the round of the hip instead of cutting across it.
     let rows = surface.rows();
@@ -1194,7 +1342,7 @@ pub(super) fn draped_cloth_painted(
     for row in 0..rows {
         let t0 = row as f32 / rows as f32;
         let t1 = (row + 1) as f32 / rows as f32;
-        for side in 0..sides {
+        for side in columns.clone() {
             let a0 = side as f32 / sides as f32 * TAU;
             let a1 = (side + 1) as f32 / sides as f32 * TAU;
             let mid = (a0 + a1) * 0.5;
@@ -1221,7 +1369,7 @@ pub(super) fn draped_cloth_painted(
         }
     }
     for t in [0.0, 1.0] {
-        for side in 0..sides {
+        for side in columns.clone() {
             let a0 = side as f32 / sides as f32 * TAU;
             let a1 = (side + 1) as f32 / sides as f32 * TAU;
             b.quad_out(
@@ -1236,14 +1384,19 @@ pub(super) fn draped_cloth_painted(
             );
         }
     }
-    if split > 0.0 {
+    if split > 0.0 || front_inset > 0 {
         // Close the turned front edges of the two panels, leaving an actual
         // opening rather than lifting a continuous bell-shaped hem.
-        for a in [0.0f32, TAU] {
+        for edge in [columns.start, columns.end] {
+            let a = edge as f32 / sides as f32 * TAU;
             for row in 0..rows {
                 let t0 = row as f32 / rows as f32;
                 let t1 = (row + 1) as f32 / rows as f32;
-                let inside = Vec3::new(if a == 0.0 { 2.0 } else { -2.0 }, -length * 0.5, 0.0);
+                let inside = Vec3::new(
+                    if edge == columns.start { 2.0 } else { -2.0 },
+                    -length * 0.5,
+                    0.0,
+                );
                 b.quad_out(
                     [
                         point(t0, a, false),
@@ -1261,7 +1414,7 @@ pub(super) fn draped_cloth_painted(
         // The edging shares the actual elliptical hem and its folds; a
         // circular torus floats away from the front of a fitted long robe.
         let top_t = (1.0 - 0.018 / (length + 0.04)).max(0.0);
-        for column in 0..sides {
+        for column in columns {
             let a0 = column as f32 * TAU / sides as f32;
             let a1 = (column + 1) as f32 * TAU / sides as f32;
             let raised = |t, angle: f32| {

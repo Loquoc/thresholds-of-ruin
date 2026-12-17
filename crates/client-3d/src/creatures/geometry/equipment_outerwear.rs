@@ -287,7 +287,9 @@ pub(super) fn emit_torso_fitted(
         }
         OuterwearCut::Drape(_) => return emit_cloak_harness(p, body, support, false),
     }
-    if r.neck == OuterwearNeck::Cowl {
+    // The open wrap has its own bound lapels. Crossing the opening
+    // with the gathered front would cover both the V and its facing.
+    if r.neck == OuterwearNeck::Cowl && !body.woman {
         for layer in 0..3 {
             let path: Vec<_> = (0..17)
                 .map(|i| {
@@ -402,25 +404,51 @@ fn emit_robe_torso(
         body,
     )
     .expect("robe has an authored open neckline");
-    shell.carve(cut.opening(body, 0.535, 0.012), 0.004);
+    let opening = cut.opening(body, 0.535, if body.woman { 0.024 } else { 0.012 });
+    shell.carve(opening, 0.004);
     let span = 0.48 * body.build.max(1.0);
     shell.mesh(
         &mut p.matte,
         Vec3::new(-span, -0.02, -span),
         Vec3::new(span, 0.56, span),
         0.006,
-        &|at, _| cloth * crate::sdf::Sculpt::weave(at),
+        &|at, _| {
+            let dye = if body.woman {
+                // Paint directly on the cut surface. A flat ribbon on the
+                // underlayer can disappear into the shell or span the V.
+                let edge = opening.distance(at);
+                let wrap = (cut.bottom - at.y) / (cut.bottom - 0.18);
+                let overlap = at.z > 0.0
+                    && (0.0..=1.0).contains(&wrap)
+                    && (at.x - wrap * 0.11 * body.build).abs() < 0.014;
+                if (0.16..0.207).contains(&at.y) {
+                    if (0.17..0.198).contains(&at.y) {
+                        cloth * 0.54
+                    } else {
+                        trim * 0.8
+                    }
+                } else if edge < 0.019 || overlap {
+                    trim * 0.85
+                } else if edge < 0.036 {
+                    cloth * 0.60
+                } else {
+                    cloth
+                }
+            } else {
+                cloth
+            };
+            dye * crate::sdf::Sculpt::weave(at)
+        },
     );
-    // The binding follows the authored V and continues diagonally across the
-    // waist for the wrap cut, using the same retained outer-layer support.
+    if body.woman {
+        return;
+    }
+    // Retain the narrow sewn binding on the split collar.
     for side in [-1.0, 1.0] {
-        let mut path = vec![
+        let path = [
             (Vec2::new(side * cut.wide, cut.collar - 0.015), 0.009),
             (Vec2::new(side * cut.point, cut.bottom), 0.009),
         ];
-        if cut.wrap && side < 0.0 {
-            path.push((Vec2::new(0.12 * body.build, 0.055), 0.009));
-        }
         fitting::fitted_ribbon(&mut p.matte, support, &path, true, 0.027, trim * 0.65);
     }
 }

@@ -57,6 +57,21 @@ struct CaveParams {
 @if(CAVE_BAKED_NOISE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var cave_sums: texture_3d<f32>;
 
+// Only the diffuse baked path trades the nine-site search for a
+// filtered gap. Other stone recipes still need their exact site or tint.
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var stone_gaps: texture_2d<f32>;
+
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+fn bedrock_gap(p: vec2<f32>) -> f32 {
+    return textureSampleLevel(stone_gaps, cave_noise_sampler, p / 8.0, 0.0).r * 0.125;
+}
+
+@if(!CAVE_BAKED_NOISE || !CAVE_DIFFUSE)
+fn bedrock_gap(p: vec2<f32>) -> f32 {
+    return stone_cells(p).y;
+}
+
 fn hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.3183099 + vec3<f32>(0.71, 0.113, 0.419));
     q = q * 17.0;
@@ -71,26 +86,32 @@ struct StoneCell {
 // Offset from the nearest jittered site also gives each crystal cavity its center.
 fn nearest_stone(p: vec2<f32>) -> StoneCell {
     let base = floor(p);
-    var nearest = 8.0;
-    var next = 8.0;
-    var tint = 0.0;
+    // Rank squared distances. Only the winning pair needs square roots,
+    // and only the closest site supplies the tint and cavity center.
+    // The two jitter hashes share the same x and y. Only z differs.
+    let qz = fract(vec2<f32>(2.0, 5.0) * 0.3183099 + 0.419) * 17.0;
+    var nearest_sq = 64.0;
+    var next_sq = 64.0;
+    var closest = base;
     var offset = vec2(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let cell = base + vec2<f32>(f32(x), f32(y));
-            let site = cell + 0.14 + 0.72 * vec2(hash(vec3(cell, 2.0)), hash(vec3(cell, 5.0)));
-            let d = distance(p, site);
-            if (d < nearest) {
-                next = nearest;
-                nearest = d;
-                tint = hash(vec3(cell, 9.0));
-                offset = p - site;
-            } else {
-                next = min(next, d);
-            }
+            let q = fract(cell * 0.3183099 + vec2(0.71, 0.113)) * 17.0;
+            let jitter = fract(q.x * q.y * qz * (q.x + q.y + qz));
+            let site = cell + 0.14 + 0.72 * jitter;
+            let delta = p - site;
+            let d2 = dot(delta, delta);
+            let closer = d2 < nearest_sq;
+            closest = select(closest, cell, closer);
+            offset = select(offset, delta, closer);
+            next_sq = min(next_sq, max(nearest_sq, d2));
+            nearest_sq = min(nearest_sq, d2);
         }
     }
-    return StoneCell(vec3(nearest, next - nearest, tint), offset);
+    let nearest = sqrt(nearest_sq);
+    let gap = sqrt(next_sq) - nearest;
+    return StoneCell(vec3(nearest, gap, hash(vec3(closest, 9.0))), offset);
 }
 
 fn stone_cells(p: vec2<f32>) -> vec3<f32> {
@@ -137,6 +158,35 @@ fn fbm(p: vec3<f32>) -> f32 {
         amp *= 0.5;
     }
     return sum;
+}
+
+// Keep the projected grain continuous across sloping floors. Offset
+// successive levels so deposits do not line up down a shaft.
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+fn floor_grain(wp: vec3<f32>) -> vec3<f32> {
+    let uv = (wp.xz + wp.y * vec2(0.37, -0.61)) / 8.0;
+    return textureSampleLevel(stone_gaps, cave_noise_sampler, uv, 0.0).gba;
+}
+
+@if(!CAVE_BAKED_NOISE || !CAVE_DIFFUSE)
+fn floor_grain(wp: vec3<f32>) -> vec3<f32> {
+    return vec3(vnoise(wp * 16.0), vnoise(wp * 10.5), vnoise(wp * 7.5));
+}
+
+// Rock mix, ochre tint and broad shading. Pair filtered octaves
+// in separate channels, leaving the 3D moisture and seam fields intact.
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+fn floor_color_fields(wp: vec3<f32>) -> vec3<f32> {
+    let uv = (wp.xz + wp.y * vec2(-0.43, 0.27)) / 80.0;
+    let mid = textureSampleLevel(stone_gaps, cave_noise_sampler, uv, 0.0).gba;
+    let broad = textureSampleLevel(stone_gaps, cave_noise_sampler, uv * 0.5 + vec2(0.31, 0.57), 0.0).gba;
+    // Approximate the four-octave mean of 0.469 and its contrast.
+    return 0.07 + 0.54 * vec3(mid.x, broad.y, broad.z) + 0.26 * vec3(mid.y, mid.z, broad.x);
+}
+
+@if(!CAVE_BAKED_NOISE || !CAVE_DIFFUSE)
+fn floor_color_fields(wp: vec3<f32>) -> vec3<f32> {
+    return vec3(fbm(wp * 1.5), fbm(wp * 0.6 + vec3(5.0, 0.0, 2.0)), fbm(wp * 0.3 + vec3(11.0)));
 }
 
 // Row-major visibility mask. The CPU traces the actual camera to disclosed
@@ -2194,17 +2244,23 @@ fn eval_surface(
     default: {
         // Short quartz seams in the sculpted bedrock are exposed along sheared
         // faces and disappear under moss and loose deposits.
-        let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
-        let cut = mix(vec2(face_u, wp.y), wp.xz, floor_w);
-        let warp = vec2(vnoise(wp * 0.86), vnoise(wp * 0.91 + 4.3));
-        let joint = stone_cells(cut * vec2(0.72, 0.88) + (warp - 0.5) * 0.57);
         let weather = vnoise(wp * 1.54 + vec3(7.2, 3.1, 6.4));
         let exposed = smoothstep(0.39, 0.65, weather);
-        let fissure = (1.0 - smoothstep(0.012, 0.070, joint.y)) * exposed;
-        // Both sides of a vein share its mineral supply. The nearest
-        // stone's tint jumps at the joint, right where the vein peaks.
-        let mineral = smoothstep(0.51, 0.73, mix(weather, warp.x, 0.36));
-        let quartz = (1.0 - smoothstep(0.004, 0.078, joint.y)) * mineral * exposed;
+        var fissure = 0.0;
+        var quartz = 0.0;
+        // Both terms vanish under sediment. Skip the warp samples and
+        // joint search together on these sheltered patches.
+        if (exposed > 0.0) {
+            let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
+            let cut = mix(vec2(face_u, wp.y), wp.xz, floor_w);
+            let warp = vec2(vnoise(wp * 0.86), vnoise(wp * 0.91 + 4.3));
+            let gap = bedrock_gap(cut * vec2(0.72, 0.88) + (warp - 0.5) * 0.57);
+            fissure = (1.0 - smoothstep(0.012, 0.070, gap)) * exposed;
+            // Both sides of a vein share its mineral supply. The nearest
+            // stone's tint jumps at the joint, right where the vein peaks.
+            let mineral = smoothstep(0.51, 0.73, mix(weather, warp.x, 0.36));
+            quartz = (1.0 - smoothstep(0.004, 0.078, gap)) * mineral * exposed;
+        }
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.45);
             let strata_phase = wp.y * 8.5 + fbm(wp * 0.7) * 6.0;
@@ -2220,13 +2276,15 @@ fn eval_surface(
             detail_grad += vec3(0.0, cos(strata_phase) * 0.8, 0.0) * (1.0 - floor_w);
         }
         if (floor_w > 0.0) {
-            let rock_mix = fbm(wp * 1.5);
-            let fine_grit = vnoise(wp * 16.0);
+            let fields = floor_color_fields(wp);
+            let rock_mix = fields.x;
+            let grain = floor_grain(wp);
+            let fine_grit = grain.x;
             ground = mix(pal.floor_a.rgb, pal.floor_b.rgb, rock_mix);
             // Subtle cool slate vs warm ochre earth patches so the cavern floor feels layered.
-            ground *= mix(vec3(0.91, 0.93, 1.00), vec3(1.06, 0.98, 0.90), fbm(wp * 0.6 + vec3(5.0, 0.0, 2.0)));
+            ground *= mix(vec3(0.91, 0.93, 1.00), vec3(1.06, 0.98, 0.90), fields.y);
             let loose = smoothstep(0.42, 0.66, fbm(wp * 0.9 + vec3(3.0, 0.0, 8.0)));
-            let gravel = smoothstep(0.72, 0.86, vnoise(wp * 10.5)) * loose;
+            let gravel = smoothstep(0.72, 0.86, grain.y) * loose;
             ground = mix(ground, ground * 1.32 + vec3(0.025), gravel * 0.52);
             ground *= 0.90 + 0.18 * fine_grit;
             // Natural segmented rock fractures with tapered ends rather than closed loops.
@@ -2235,11 +2293,11 @@ fn eval_surface(
             let crack_seg = smoothstep(0.48, 0.74, vnoise(wp * 0.85 + vec3(4.0, 0.0, 13.0)));
             let crack = smoothstep(0.022, 0.003, plates) * (1.0 - loose) * crack_seg;
             ground *= 1.0 - 0.48 * crack;
-            ground *= 0.84 + 0.32 * fbm(wp * 0.3 + vec3(11.0));
+            ground *= 0.84 + 0.32 * fields.z;
             // Damp rock carries a thin stain between denser tufts. Growth
             // collects in sheltered cracks and breaks around loose gravel.
             let damp = smoothstep(0.525, 0.655, fbm(wp * 0.8 + vec3(7.3, 1.1, 4.2)));
-            let colony = vnoise(wp * 7.5);
+            let colony = grain.z;
             let shelter = 0.16 * max(crack, fissure) - 0.22 * gravel;
             let tuft = smoothstep(0.36, 0.61, mix(colony, fine_grit, 0.46) + shelter);
             moss = damp * (0.19 + 0.81 * tuft);
@@ -2443,10 +2501,21 @@ fn fragment(
     );
     var active_moss_pal = cave.moss;
     var active_accent_pal = cave.accent;
+    // Caps and inferred skirts replace every surface channel below.
+    // General biome contacts still need uniform derivatives across edges.
+    var tag = vec2(0.0);
+    @if(VERTEX_UVS_A) {
+        tag = in.uv - floor(in.uv + vec2(0.015625));
+    }
+    let is_cap = cave.cut_origin.w >= 0 && tag.x > 0.125 && tag.x < 0.375;
+    let is_inferred = tag.x <= 0.125 && tag.y > 0.375 && tag.y < 0.5625;
+    let cross_section = is_cap || is_inferred;
     var sample: SurfaceSample;
     @if(CAVE_SCULPTED_ONLY) {
         // Mode zero uses neither a secondary palette nor macro weathering.
-        sample = eval_surface(0, pal_a, wp, n, floor_w, 0.5);
+        if (!cross_section) {
+            sample = eval_surface(0, pal_a, wp, n, floor_w, 0.5);
+        }
     }
     @else {
         var pass_count = 1;
@@ -2889,10 +2958,8 @@ fn fragment(
     let ground_contact = smoothstep(local_floor_y + 0.36, local_floor_y - 0.04, wp.y) * (1.0 - floor_w);
     color *= 1.0 - 0.18 * ground_contact;
     @if(VERTEX_UVS_A) {
-        let cap_tag = in.uv.x - floor(in.uv.x + 0.015625);
-        let inferred_tag = in.uv.y - floor(in.uv.y + 0.015625);
-        let is_cap = cave.cut_origin.w >= 0 && cap_tag > 0.125 && cap_tag < 0.375;
-        let is_inferred = cap_tag <= 0.125 && inferred_tag > 0.375 && inferred_tag < 0.5625;
+        let cap_tag = tag.x;
+        let inferred_tag = tag.y;
         let relief_tag = inferred_tag > 0.125 && inferred_tag < 0.375;
         let is_bark = cap_tag < 0.03125 && relief_tag;
         if (cap_tag >= 0.03125 && cap_tag <= 0.125 && relief_tag) {
@@ -2936,7 +3003,7 @@ fn fragment(
             roughness_override = 0.89;
             reflectance_override = 0.27;
         }
-        if (is_cap || is_inferred) {
+        if (cross_section) {
             root_slope = vec3(0.0);
             // Sliced cutaway caps and unobserved/inferred exterior skirts (e.g. the
             // vertical drop-off below a floor slab) render as neutral solid

@@ -489,6 +489,16 @@ pub(in crate::creatures) fn shell_top(body: HumanoidBody, top: f32, underbust: b
     }
 }
 
+/// The opening and its facing share a cutter, including the shoulder
+/// width and the independent front-to-back scale.
+pub(super) fn coat_opening(body: HumanoidBody) -> crate::sdf::Shape {
+    let b = body.build;
+    crate::sdf::Shape::Ellipsoid(
+        Vec3::new(0.0, 0.2, 0.2 * b),
+        Vec3::new(0.075 * (body.shoulders * b), 0.3, 0.12 * b),
+    )
+}
+
 /// Resolve the shell once for emission and attachments. Openings belong to
 /// this same surface so fitting cannot silently trace a different garment.
 pub(super) fn outfit_shell(
@@ -557,13 +567,7 @@ pub(super) fn outfit_shell(
             };
         }
         ShellOpening::OpenCoat => {
-            shell.carve(
-                Ellipsoid(
-                    Vec3::new(0.0, 0.2, 0.2 * b),
-                    Vec3::new(0.075 * sh, 0.3, 0.12 * b),
-                ),
-                0.008,
-            );
+            shell.carve(coat_opening(body), 0.008);
         }
     }
     Some(shell)

@@ -2,11 +2,26 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 
 #[test]
+fn npc_lod_scale_is_independent_of_surface_scale() {
+    let profile = RenderProfile::parse(true, "low,scale=0.4,lod_scale=0.75").unwrap();
+    assert_eq!(profile.scale, 0.4);
+    assert_eq!(profile.lod_scale, 0.75);
+    assert_ne!(
+        profile,
+        RenderProfile::parse(true, "low,scale=0.4").unwrap()
+    );
+    for invalid in ["lod_scale=0", "lod_scale=NaN", "lod_scale=1.1"] {
+        assert!(RenderProfile::parse(true, invalid).is_err());
+    }
+}
+
+#[test]
 fn full_keeps_every_effect_and_uses_baked_noise() {
     assert_eq!(
         RenderProfile::full(),
         RenderProfile {
             lod: true,
+            lod_scale: 1.0,
             rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
@@ -17,6 +32,8 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
             bloom: true,
             antialiasing: true,
             shadows: true,
+            local_glows: false,
+            grounding: false,
             cascades: 3,
             scheduling: if cfg!(target_os = "windows") {
                 Scheduling::Serial
@@ -40,7 +57,22 @@ fn the_desktop_default_keeps_full_effects_and_automatic_cloak_fitting() {
 fn android_defaults_to_the_low_profile() {
     let low = RenderProfile::for_platform(true);
     assert!(low.pace_hips);
-    assert_eq!(low.cloaks, CloakPolicy::Interval(2));
+    assert!(low.local_glows && low.grounding);
+    assert!(
+        !RenderProfile::parse(true, "low,grounding=off")
+            .unwrap()
+            .grounding
+    );
+    assert_eq!(low.lod_scale, 0.8);
+    assert_eq!(RenderProfile::parse(true, "low").unwrap(), low);
+    assert_eq!(RenderProfile::parse(false, "low").unwrap().lod_scale, 0.9);
+    assert_eq!(
+        RenderProfile::parse(true, "low,lod_scale=1")
+            .unwrap()
+            .lod_scale,
+        1.0
+    );
+    assert_eq!(low.cloaks, CloakPolicy::Auto);
     assert_eq!(
         RenderProfile::parse(true, "low,cloaks=priority")
             .unwrap()
@@ -59,7 +91,14 @@ fn android_defaults_to_the_low_profile() {
         RenderProfile::parse(false, "cloaks=0").unwrap().cloaks,
         CloakPolicy::Interval(0)
     );
-    assert_eq!(low, RenderProfile::low());
+    assert_eq!(
+        low,
+        RenderProfile {
+            parallel_models: true,
+            lod_scale: 0.8,
+            ..RenderProfile::low()
+        }
+    );
     assert!(low.scale < 1.0 && low.adaptive_scale);
     assert!(!low.ambient_occlusion && !low.bloom && !low.shadows);
     assert_eq!(low.cascades, 3);
@@ -67,9 +106,55 @@ fn android_defaults_to_the_low_profile() {
 }
 
 #[test]
+fn eight_core_tablet_can_generate_two_models_and_still_fit_hair() {
+    for name in ["", "low"] {
+        let profile = RenderProfile::parse(true, name).unwrap();
+        assert!(profile.parallel_models);
+        let pools = profile.task_pools(true).task_pool_options;
+        assert_eq!(pools.compute.max_threads, 1);
+        assert_eq!((8.0 * pools.async_compute.percent).round(), 3.0);
+        assert!((4.0 * pools.async_compute.percent).round() < 3.0);
+    }
+    let single = RenderProfile::parse(true, "low,parallel_models=off").unwrap();
+    assert!(!single.parallel_models);
+    for pools in [
+        single.task_pools(true),
+        RenderProfile::full().task_pools(false),
+    ] {
+        assert_eq!(
+            pools.task_pool_options.async_compute.percent,
+            bevy::app::TaskPoolOptions::default().async_compute.percent
+        );
+    }
+}
+
+#[test]
+fn only_serial_android_limits_the_frame_compute_pool() {
+    let defaults = bevy::app::TaskPoolOptions::default();
+    let low = RenderProfile::low();
+    let tablet = low.task_pools(true).task_pool_options;
+    assert_eq!(tablet.compute.max_threads, 1);
+    assert_eq!(
+        tablet.async_compute.max_threads,
+        defaults.async_compute.max_threads
+    );
+    assert_eq!(tablet.io.max_threads, defaults.io.max_threads);
+    let parallel = RenderProfile::parse(true, "low,scheduling=parallel").unwrap();
+    for pools in [low.task_pools(false), parallel.task_pools(true)] {
+        assert_eq!(
+            pools.task_pool_options.compute.max_threads,
+            defaults.compute.max_threads
+        );
+    }
+}
+
+#[test]
 fn an_empty_choice_is_the_platform_default() {
     assert_eq!(RenderProfile::parse(false, ""), Ok(RenderProfile::full()));
-    assert_eq!(RenderProfile::parse(true, " "), Ok(RenderProfile::low()));
+    assert_eq!(
+        RenderProfile::parse(true, " "),
+        Ok(RenderProfile::for_platform(true))
+    );
 }
 
 #[test]
@@ -88,6 +173,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
         ),
         Ok(RenderProfile {
             lod: false,
+            lod_scale: 0.9,
             rigid_batches: None,
             pace_hips: false,
             scale: 0.67,
@@ -98,6 +184,8 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             bloom: true,
             antialiasing: false,
             shadows: true,
+            local_glows: true,
+            grounding: true,
             cascades: 2,
             scheduling: Scheduling::Parallel,
             parallel_models: true,
@@ -127,6 +215,7 @@ fn unknown_or_malformed_choices_are_rejected() {
         "cascades=1",
         "cascades=4",
         "cascades=two",
+        "local_glows=some",
         "scheduling=fast",
         "parallel_models=fast",
         "cloaks=-1",
@@ -321,8 +410,7 @@ fn material() -> CaveMaterial {
         base: StandardMaterial::default(),
         extension: crate::cave::CaveExtension {
             params: crate::cave::CaveParams::default(),
-            lattice: None,
-            sums: None,
+            ..Default::default()
         },
     }
 }
@@ -340,7 +428,26 @@ fn rock_world(profile: RenderProfile) -> (World, Handle<CaveMaterial>) {
 }
 
 #[test]
-fn baked_rock_receives_both_textures_and_its_switches() {
+fn tablet_bakes_one_shared_stone_gap_map_without_charging_full_quality() {
+    use bevy::render::render_resource::{TextureDimension, TextureFormat};
+    for (profile, count) in [(RenderProfile::low(), 1), (RenderProfile::full(), 0)] {
+        let (mut world, _) = rock_world(profile);
+        let _later = world.resource_mut::<Assets<CaveMaterial>>().add(material());
+        world.run_system_once(rock).unwrap();
+        let images = world.resource::<Assets<Image>>();
+        let maps: Vec<_> = images
+            .iter()
+            .filter(|(_, image)| {
+                image.texture_descriptor.dimension == TextureDimension::D2
+                    && image.texture_descriptor.format == TextureFormat::Rgba8Unorm
+            })
+            .collect();
+        assert_eq!(maps.len(), count);
+    }
+}
+
+#[test]
+fn baked_rock_shares_noise_and_bedrock_maps_across_materials() {
     let (mut world, handle) = rock_world(RenderProfile::low());
     let materials = world.resource::<Assets<CaveMaterial>>();
     let extension = &materials.get(&handle).unwrap().extension;
@@ -348,7 +455,8 @@ fn baked_rock_receives_both_textures_and_its_switches() {
     assert_eq!(extension.params.light.z, 1.0);
     let lattice = extension.lattice.clone().expect("lattice texture");
     let sums = extension.sums.clone().expect("sums texture");
-    assert_eq!(world.resource::<Assets<Image>>().len(), 2);
+    let gaps = extension.stone_gaps.clone().expect("bedrock map");
+    assert_eq!(world.resource::<Assets<Image>>().len(), 3);
 
     // Model surfaces use the same volume as rock, including on desktop.
     assert_eq!(world.resource::<Baked>().cached_sums(), Some(&sums));
@@ -360,7 +468,8 @@ fn baked_rock_receives_both_textures_and_its_switches() {
     let extension = &materials.get(&later).unwrap().extension;
     assert_eq!(extension.lattice.as_ref(), Some(&lattice));
     assert_eq!(extension.sums.as_ref(), Some(&sums));
-    assert_eq!(world.resource::<Assets<Image>>().len(), 2);
+    assert_eq!(extension.stone_gaps.as_ref(), Some(&gaps));
+    assert_eq!(world.resource::<Assets<Image>>().len(), 3);
 }
 
 #[test]
@@ -525,6 +634,74 @@ fn baked_sums_span_the_noise_range_and_carry_their_own_slope() {
             );
         }
     }
+}
+
+#[test]
+fn tablet_floor_packs_three_seamless_grain_scales_in_the_joint_map() {
+    let image = baked::stone_gaps();
+    let pixels = image.data.unwrap();
+    assert_eq!(pixels.len(), 512 * 512 * 4);
+    // Independent cyclic interpolation reference including the wrap on each axis.
+    for (channel, cells) in [(1, 128), (2, 84), (3, 60)] {
+        let axis = |i: usize| {
+            let t = (i as f32 + 0.5) * cells as f32 / 512.;
+            let f = t.fract();
+            (t as usize, (t as usize + 1) % cells, f * f * (3. - 2. * f))
+        };
+        let knot = |x: usize, y: usize| baked::hash(Vec3::new(x as f32, y as f32, cells as f32));
+        for row in (0..512).step_by(19).chain([511]) {
+            let (y, next_y, v) = axis(row);
+            for col in (0..512).step_by(17).chain([511]) {
+                let (x, next_x, u) = axis(col);
+                let line = |j| (1. - u) * knot(x, j) + u * knot(next_x, j);
+                let expected = (1. - v) * line(y) + v * line(next_y);
+                let actual = f32::from(pixels[4 * (row * 512 + col) + channel]) / 255.;
+                assert!(
+                    (actual - expected).abs() <= 0.002,
+                    "{row},{col} channel {channel}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn baked_stone_gaps_track_jittered_sites_across_tile_edges() {
+    // Reference the entire repeating tile, independent of the baker's
+    // nearest-pair scan. Include the first and last texels on each axis.
+    let map = baked::stone_gaps();
+    let pixels = map.data.unwrap();
+    assert_eq!(pixels.len(), 512 * 512 * 4);
+    let mut sites = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            let cell = Vec2::new(x as f32, y as f32);
+            let jitter = Vec2::new(baked::hash(cell.extend(2.0)), baked::hash(cell.extend(5.0)));
+            sites.push(cell + Vec2::splat(0.14) + 0.72 * jitter);
+        }
+    }
+    let mut edges = 0;
+    for row in (0..512).step_by(17).chain([511]) {
+        for col in (0..512).step_by(13).chain([511]) {
+            let p = (Vec2::new(col as f32, row as f32) + Vec2::splat(0.5)) / 64.0;
+            let mut distances = sites
+                .iter()
+                .map(|&site| {
+                    let delta = (site - p).abs();
+                    delta.min(Vec2::splat(8.0) - delta).length()
+                })
+                .collect::<Vec<_>>();
+            distances.sort_unstable_by(f32::total_cmp);
+            let gap = (distances[1] - distances[0]).min(0.125);
+            let decoded = f32::from(pixels[4 * (row * 512 + col)]) / (255.0 * 8.0);
+            assert!(
+                (gap - decoded).abs() < 0.00026,
+                "{row},{col}: {gap} vs {decoded}"
+            );
+            edges += usize::from(gap < 0.07);
+        }
+    }
+    assert!(edges > 50);
 }
 
 #[test]

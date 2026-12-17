@@ -504,7 +504,8 @@ mod tests {
             (
                 true,
                 ShirtAppearance::HawaiianShirt,
-                Vec3::new(-0.025, 0.49, 0.0),
+                // The retained fold now ends beside the open V.
+                Vec3::new(-0.091, 0.49, 0.0),
             ),
         ] {
             let mut look = Look::with_choice(
@@ -543,6 +544,8 @@ mod tests {
                 .expect("cowl crosses failing ray");
             let mut expected_meshes = Assets::<Mesh>::default();
             let mut materials = Assets::<StandardMaterial>::default();
+            let throat = Vec3::new(-0.025, 0.49, 0.0);
+            let closed = expected.matte.outer_surface(throat, Vec3::Z).unwrap();
             let expected_model = expected.finish(
                 &mut expected_meshes,
                 &crate::props::PropMaterials::new(&mut materials),
@@ -603,6 +606,15 @@ mod tests {
                 identified_cowl_hit,
                 "actual ray triangle must match independently emitted matte cowl geometry"
             );
+            if woman {
+                // At the former center witness the shirt opening must now
+                // be in front of the body and clear of the old cowl.
+                let open = actual.matte.outer_surface(throat, Vec3::Z).unwrap();
+                assert!(
+                    open.z < closed.z - 0.002,
+                    "cowl still spans the throat: {open:?} vs {closed:?}"
+                );
+            }
             let actual_hit = actual.matte.outer_surface(origin, Vec3::Z).unwrap();
             assert!(actual_hit.distance(cowl_hit) < 0.000001,
                 "retained cowl, not invented shirt cloth, owns this hit: {actual_hit:?}, {cowl_hit:?}");

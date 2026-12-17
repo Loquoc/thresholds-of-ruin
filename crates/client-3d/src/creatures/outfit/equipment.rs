@@ -162,15 +162,18 @@ impl Composition {
             .compose_with_clearance(outfit, HoodClearance::for_style(look.style));
         let body = look.equipment.body;
         let mut armor_panel = None;
-        if let Some(color) = body.and_then(BodyItem::tassets) {
-            let plated_legs = outfit.legs == Legs::Plate;
-            if outfit
+        if look.equipment.wrap_robe(look.v.woman) {
+            // The long wrap conceals short tunic tails and armor panels.
+            // Their flared hem would otherwise widen the moving robe all
+            // around the hips. Long and layered skirts keep their contact.
+            outfit.skirt = outfit
                 .skirt
-                .is_some_and(|skirt| skirt.layers.iter().any(Option::is_some))
-            {
-                armor_panel = Some(tassets(color, None, plated_legs));
+                .filter(|skirt| skirt.length > 0.26 || skirt.layers.iter().any(Option::is_some));
+        } else if let Some((item, color)) = body.zip(body.and_then(BodyItem::tassets)) {
+            if outfit.skirt.is_some_and(needs_independent_panel) {
+                armor_panel = Some(tassets(item, color, None, look.v.woman));
             } else {
-                outfit.skirt = Some(tassets(color, outfit.skirt, plated_legs));
+                outfit.skirt = Some(tassets(item, color, outfit.skirt, look.v.woman));
             }
         }
         Self {
@@ -238,6 +241,10 @@ impl Equipment {
         } else {
             Self::default()
         }
+    }
+
+    pub(crate) fn wrap_robe(self, woman: bool) -> bool {
+        woman && self.outerwear() == Some(OuterwearAppearance::Robe)
     }
 
     pub fn outerwear(self) -> Option<OuterwearAppearance> {
@@ -387,43 +394,121 @@ impl Equipment {
     }
 }
 
-/// Split panels over the wearer's own lower garment, which shows beneath them
-/// as a longer layer; without one, the panels hang over the trousers alone.
-/// Over plated thighs both layers flare to clear the cuisses.
-fn tassets(color: Vec3, under: Option<Skirt>, plated_legs: bool) -> Skirt {
-    let fullness = if plated_legs { 1.42 } else { 1.0 };
-    let panels = Skirt {
+/// Short tails can share the panel stack when a Layer can represent
+/// their entire cut. Preserve long garments and special motion intact.
+fn needs_independent_panel(skirt: Skirt) -> bool {
+    skirt.length > 0.30
+        || skirt.cutaway
+        || skirt.swing_ease != 0.0
+        || skirt.leg_relief.is_some()
+        || skirt.center_panel.is_some()
+        || skirt.waistline.is_some()
+        || skirt.layers.iter().any(Option::is_some)
+}
+
+/// Keep the front split clear of the center panel. Graduated sides
+/// distinguish articulated steel from the shorter leather apron.
+fn tassets(item: BodyItem, color: Vec3, under: Option<Skirt>, woman: bool) -> Skirt {
+    let plated = item.articulated_limbs();
+    let (length, split, fullness, trim) = if woman {
+        match item {
+            BodyItem::PlateMail => (0.195, 0.115, 1.22, GILT),
+            BodyItem::BandedMail => (0.175, 0.105, 1.20, color * 0.54),
+            BodyItem::SplintMail => (0.19, 0.095, 1.19, color * 0.55),
+            BodyItem::ScaleMail | BodyItem::ChainMail => (0.175, 0.10, 1.04, color * 0.6),
+            _ => (0.155, 0.09, 1.0, color * 0.58),
+        }
+    } else {
+        (0.17, 0.09, if plated { 1.42 } else { 1.0 }, color * 0.7)
+    };
+    let mut panels = Skirt {
         color,
-        length: 0.17,
-        split: 0.09,
-        trim: Some(color * 0.7),
-        cutaway: false,
+        length,
+        split,
+        trim: Some(trim),
         fullness,
         ..Skirt::PLAIN
     };
-    let Some(under) = under else {
-        return panels;
-    };
-    Skirt {
-        length: (under.length * 0.75).min(0.19),
-        split: under.split.max(0.09),
-        layers: [
-            Some(Layer {
-                longer: (under.length * 0.25).max(0.04),
-                split: Some(under.split),
-                fullness: plated_legs.then_some(fullness),
-                hem: under.hem,
-                ..Layer::petticoat(under.color, under.sheer)
+    if let Some(under) = under {
+        panels.length = panels.length.min(under.length * 0.78);
+        panels.split = panels.split.max(under.split);
+        panels.layers[0] = Some(Layer {
+            color: under.color,
+            sheer: under.sheer,
+            longer: under.length - panels.length,
+            split: Some(under.split),
+            fullness: Some(if plated {
+                under.fullness.max(fullness)
+            } else {
+                under.fullness
             }),
-            None,
-        ],
-        ..panels
+            hem: under.hem,
+            trim: under.trim,
+            panel: under.panel,
+            pattern: under.pattern,
+        });
     }
+    panels
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn armor_panels_preserve_the_original_garment_and_its_motion() {
+        for outfit in [
+            Wardrobe::Pharaoh,
+            Wardrobe::Courtier,
+            Wardrobe::Maiden,
+            Wardrobe::RoyalPrincess,
+            Wardrobe::Goddess,
+            Wardrobe::Juliet,
+        ] {
+            let base = Look::with_choice(
+                CreatureModel::Human,
+                18,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(outfit);
+            let skirt = Outfit::worn(&base).skirt.unwrap();
+            for (name, item) in BodyItem::NAMES {
+                let mut gear = Equipment::default();
+                gear.select(name).unwrap();
+                let dressed = Composition::resolve(&base.clone().equipped(gear));
+                assert_eq!(dressed.outfit.skirt, Some(skirt), "{outfit:?} under {name}");
+                assert_eq!(dressed.tassets.is_some(), item.tassets().is_some());
+                if let Some(panel) = dressed.tassets {
+                    assert!(panel.length < skirt.length && panel.fullness <= 1.25);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_robe_omits_hidden_hip_panels_but_restores_them_when_removed() {
+        let mut look = Look::with_choice(
+            CreatureModel::Human,
+            18,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .dressed(Wardrobe::Adventurer);
+        look.equipment.select("plate-mail").unwrap();
+        let armored = Composition::resolve(&look);
+        assert!(armored.outfit.skirt.is_some());
+        look.equipment.select("robe").unwrap();
+        let covered = Composition::resolve(&look);
+        assert_eq!(covered.body, armored.body);
+        assert!(covered.tassets.is_none() && covered.outfit.skirt.is_none());
+        look.equipment.back = None;
+        assert_eq!(Composition::resolve(&look), armored);
+    }
 
     #[test]
     fn wearer_pigments_preserve_shading_and_fixed_color_identity() {

@@ -83,8 +83,7 @@ fn only_unmixed_sculpted_rock_can_skip_general_biome_shading() {
             }
             let key = CaveShaderKey::from(&CaveExtension {
                 params,
-                lattice: None,
-                sums: None,
+                ..Default::default()
             });
             let mut defs = Vec::new();
             key.specialize_forward(&mut defs);
@@ -101,8 +100,7 @@ fn only_unmixed_sculpted_rock_can_skip_general_biome_shading() {
 fn only_noise_and_lighting_specialize_the_general_cave_shader() {
     let mut extension = CaveExtension {
         params: CaveParams::default(),
-        lattice: None,
-        sums: None,
+        ..Default::default()
     };
     for (noise, lighting, expected) in [
         (0.0, 0.0, vec![]),

@@ -1,6 +1,6 @@
 //! A live equipment portrait reuses the displayed actor's existing rig and meshes.
 use crate::chrome::ControlState;
-use crate::{chrome, interact::Panel, ActorBody, Game, HostileRing};
+use crate::{chrome, interact::Panel, ActorBody, Game, GroundDecoration};
 use bevy::{
     asset::RenderAssetUsages,
     camera::{primitives::Aabb, visibility::RenderLayers},
@@ -460,7 +460,7 @@ mod tests {
             .id();
         let ring = app
             .world_mut()
-            .spawn((Mesh3d(mesh.clone()), HostileRing, ChildOf(owner)))
+            .spawn((Mesh3d(mesh.clone()), GroundDecoration, ChildOf(owner)))
             .id();
         app.insert_resource(Portrait::new(default()))
             .insert_resource(Selection(Some(owner)))
@@ -698,10 +698,10 @@ pub(crate) struct Cast<'w, 's> {
     bounds: Query<'w, 's, (&'static GlobalTransform, &'static Aabb), ShapedBounds>,
     pending: Query<'w, 's, (), With<crate::creatures::loading::PendingModel>>,
 }
-type PortraitMeshes = (With<Mesh3d>, Without<HostileRing>);
+type PortraitMeshes = (With<Mesh3d>, Without<GroundDecoration>);
 type ShapedBounds = (
     With<Mesh3d>,
-    Without<HostileRing>,
+    Without<GroundDecoration>,
     Without<crate::picking::LooseBounds>,
 );
 type PortraitView = (With<PortraitCamera>, Without<ActorBody>);

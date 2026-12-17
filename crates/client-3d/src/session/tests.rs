@@ -168,6 +168,97 @@ fn seed_entry_accepts_every_u64_and_nothing_larger() {
 }
 
 #[test]
+fn game_actions_share_a_row_above_the_keypad_and_save_pager() {
+    let mut app = app(scratch());
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.stage = Stage::Menu;
+        session.menu.set_saves(
+            (0..=PAGE)
+                .map(|n| SavedGame {
+                    save: PathBuf::from(format!("game-{n}/game.db")),
+                    sidecar: None,
+                    modified: n as u64,
+                })
+                .collect(),
+        );
+        session.dirty = true;
+    }
+    for (tab, lower) in [
+        (Tab::New, Control::Digit(1)),
+        (Tab::Load, Control::Page(true)),
+    ] {
+        press(&mut app, Control::Tab(tab));
+        let world = app.world_mut();
+        let mut controls = world.query::<(&Control, &ChildOf)>();
+        let mut row = |target| {
+            controls
+                .iter(world)
+                .find(|(c, _)| **c == target)
+                .unwrap()
+                .1
+                .parent()
+        };
+        let actions = row(Control::Start);
+        assert_eq!(actions, row(Control::Quit));
+        let below = row(lower);
+        assert_eq!(
+            world.get::<Node>(actions).unwrap().flex_direction,
+            FlexDirection::Row
+        );
+        let parent = world.get::<ChildOf>(actions).unwrap().parent();
+        assert_eq!(world.get::<ChildOf>(below).unwrap().parent(), parent);
+        let children = world.get::<Children>(parent).unwrap();
+        let index = |id| children.iter().position(|child| child == id).unwrap();
+        assert!(
+            index(actions) < index(below),
+            "{tab:?} actions must stay high on short screens"
+        );
+    }
+}
+
+#[test]
+fn scenario_list_is_bounded_and_paging_keeps_the_selected_game() {
+    let mut app = app(scratch());
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.stage = Stage::Menu;
+        assert_eq!(session.menu.scenario_page, session.menu.scenario / PAGE);
+        session.menu.scenario_page = 0;
+        let first = session.menu.scenarios[0].clone();
+        session.menu.scenarios.resize(PAGE + 2, first);
+        session.menu.scenario = 0;
+        session.dirty = true;
+    }
+    app.update();
+    let visible = |app: &mut App| {
+        let world = app.world_mut();
+        let mut choices = world
+            .query::<&Control>()
+            .iter(world)
+            .filter_map(|c| match c {
+                Control::Scenario(i) => Some(*i),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        choices.sort_unstable();
+        choices
+    };
+    assert_eq!(visible(&mut app), (0..PAGE).collect::<Vec<_>>());
+    press(&mut app, Control::Page(true));
+    assert_eq!(visible(&mut app), [PAGE, PAGE + 1]);
+    assert_eq!(app.world().resource::<Session>().menu.scenario, 0);
+    press(&mut app, Control::Scenario(PAGE + 1));
+    press(&mut app, Control::Tab(Tab::Load));
+    assert_eq!(app.world().resource::<Session>().menu.save_page, 0);
+    press(&mut app, Control::Tab(Tab::New));
+    assert_eq!(visible(&mut app), [PAGE, PAGE + 1]);
+    press(&mut app, Control::Page(false));
+    assert_eq!(visible(&mut app), (0..PAGE).collect::<Vec<_>>());
+    assert_eq!(app.world().resource::<Session>().menu.scenario, PAGE + 1);
+}
+
+#[test]
 fn load_requests_name_the_chosen_save_and_pages_stay_in_range() {
     let mut menu = MenuModel {
         tab: Tab::Load,
@@ -187,11 +278,11 @@ fn load_requests_name_the_chosen_save_and_pages_stay_in_range() {
     for _ in 0..5 {
         menu.turn_page(true);
     }
-    assert_eq!(menu.page, 2);
+    assert_eq!(menu.save_page, 2);
     for _ in 0..5 {
         menu.turn_page(false);
     }
-    assert_eq!(menu.page, 0);
+    assert_eq!(menu.save_page, 0);
     menu.save = Some(3);
     assert_eq!(menu.request(), Ok(Request::Resume(saves[3].clone())));
 }
@@ -315,6 +406,22 @@ fn a_new_game_loads_in_named_steps_then_saves_and_returns_cleanly() {
         game.view_serial >= serial,
         "serials never repeat across games"
     );
+
+    // A wrapped row after returning from a scaled game can strand Start
+    // below the bottom of the tablet, even when the first menu fits.
+    let world = app.world_mut();
+    let mut ancestor = world
+        .query::<(&Control, &ChildOf)>()
+        .iter(world)
+        .find(|(control, _)| matches!(control, Control::Start))
+        .expect("Start is available after saving")
+        .1
+        .parent();
+    while world.get::<Body>(ancestor).is_none() {
+        let node = world.get::<Node>(ancestor).unwrap();
+        assert_eq!(node.flex_wrap, FlexWrap::NoWrap);
+        ancestor = world.get::<ChildOf>(ancestor).unwrap().parent();
+    }
 
     // The game just left is listed first and loads again.
     let session = app.world().resource::<Session>();

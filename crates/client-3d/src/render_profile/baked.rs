@@ -1,4 +1,4 @@
-//! The rock's surface noise, baked into two small repeating textures so the
+//! The rock's surface noise, baked into repeating textures so the
 //! shader reads it instead of hashing it for every pixel.
 use bevy::{
     asset::RenderAssetUsages,
@@ -161,6 +161,87 @@ fn repeating(edge: usize, data: Vec<u8>, format: TextureFormat) -> Image {
         ..default()
     });
     image
+}
+
+// The red channel records the distance gap between the
+// closest two sites. Retain the world-space weather and warp in the shader.
+// Eight cells at 64 samples per cell resolve the narrow quartz highlights.
+const CELLS: usize = 8;
+const SAMPLES: usize = 64;
+const EDGE: usize = CELLS * SAMPLES;
+
+/// Sample the same jitter as nearest_stone in cave.wesl. Wrap the hash
+/// coordinates, but keep the actual neighbor on its side of the boundary.
+fn sites(x: usize, y: usize) -> [Vec2; 9] {
+    std::array::from_fn(|i| {
+        let cell = Vec2::new((x + i % 3) as f32, (y + i / 3) as f32) - Vec2::ONE;
+        let key = cell.rem_euclid(Vec2::splat(CELLS as f32));
+        let jitter = Vec2::new(hash(key.extend(2.0)), hash(key.extend(5.0)));
+        cell + Vec2::splat(0.14) + jitter * 0.72
+    })
+}
+
+// The other three channels share a footprint on upward-facing bedrock.
+// Over eight metres these give the original 16, 10.5 and 7.5 cells per metre.
+fn floor_channel(pixels: &mut [[u8; 4]], channel: usize, cells: usize) {
+    let knots: Vec<_> = (0..cells * cells)
+        .map(|i| {
+            hash(Vec3::new(
+                (i % cells) as f32,
+                (i / cells) as f32,
+                cells as f32,
+            ))
+        })
+        .collect();
+    let axis: [_; EDGE] = std::array::from_fn(|i| {
+        let p = (i as f32 + 0.5) * cells as f32 / EDGE as f32;
+        let t = p.fract();
+        (p as usize, (p as usize + 1) % cells, t * t * (3. - 2. * t))
+    });
+    for (row, &(y0, y1, v)) in pixels.as_chunks_mut::<EDGE>().0.iter_mut().zip(&axis) {
+        for (pixel, &(x0, x1, u)) in row.iter_mut().zip(&axis) {
+            let line = |y: usize| knots[y * cells + x0] * (1. - u) + knots[y * cells + x1] * u;
+            pixel[channel] = byte(line(y0) * (1. - v) + line(y1) * v);
+        }
+    }
+}
+
+pub(super) fn stone_gaps() -> Image {
+    let mut pixels = vec![[0; 4]; EDGE * EDGE];
+    for (channel, cells) in [(1, 128), (2, 84), (3, 60)] {
+        floor_channel(&mut pixels, channel, cells);
+    }
+    for y in 0..CELLS {
+        for x in 0..CELLS {
+            let neighbors = sites(x, y);
+            for row in y * SAMPLES..(y + 1) * SAMPLES {
+                for col in x * SAMPLES..(x + 1) * SAMPLES {
+                    let p = (Vec2::new(col as f32, row as f32) + Vec2::splat(0.5)) / SAMPLES as f32;
+                    let mut nearest = f32::INFINITY;
+                    let mut second = f32::INFINITY;
+                    for site in &neighbors {
+                        let d = p.distance_squared(*site);
+                        second = second.min(nearest.max(d));
+                        nearest = nearest.min(d);
+                    }
+                    // Both seams fade out before 1/8 of a cell.
+                    pixels[row * EDGE + col][0] = byte((second.sqrt() - nearest.sqrt()) * 8.0);
+                }
+            }
+        }
+    }
+    // The shader shares the lattice's linear, repeating sampler.
+    Image::new(
+        Extent3d {
+            width: EDGE as u32,
+            height: EDGE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels.into_flattened(),
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 pub(super) fn lattice_image() -> Image {

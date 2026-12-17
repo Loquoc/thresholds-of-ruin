@@ -102,7 +102,7 @@ pub(super) struct Pick(pub Focus);
 #[derive(Component, Clone, Copy, Default)]
 pub(crate) struct LooseBounds;
 
-type Decorations = Or<(With<crate::Glint>, With<crate::HostileRing>)>;
+type Decorations = Or<(With<crate::Glint>, With<crate::GroundDecoration>)>;
 /// Meshes whose bounds describe their shape.
 // Rigid batches keep each original body part's bounds on its joint.
 // The combined skin's moving culling box includes empty space between limbs.

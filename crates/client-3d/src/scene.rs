@@ -1018,6 +1018,7 @@ fn rebuild_chunks(
                 }
                 for (at, glow) in built.lights {
                     parent.spawn((
+                        crate::render_profile::Glow,
                         PointLight {
                             color: glow.light(),
                             intensity: 9_000.0,
@@ -1342,7 +1343,7 @@ fn build_actors(
         game.labels.insert(label);
         let ring = commands
             .spawn((
-                HostileRing,
+                GroundDecoration,
                 Mesh3d(palette.ring.clone()),
                 MeshMaterial3d(palette.hostile_ring.clone()),
                 Transform::from_xyz(0.0, 0.03, 0.0)
@@ -1644,13 +1645,11 @@ pub(super) fn react(
                     .and_then(|e| bodies.get(e).ok())
                     .map(|(b, _)| (b.goal, b.height));
                 if let Ok((_, mut anim)) = bodies.get_mut(caster_entity) {
-                    anim.act(action);
-                    if let Some((at, _)) = to {
+                    let facing = to.and_then(|(at, _)| {
                         let d = at - from.0;
-                        if d.length_squared() > 0.01 {
-                            anim.target_yaw = Some(d.x.atan2(d.z));
-                        }
-                    }
+                        (d.length_squared() > 0.01).then(|| d.x.atan2(d.z))
+                    });
+                    anim.act_facing(action, facing);
                 }
                 let reaction = if let Some((segments, legs, launch)) =
                     flights.get(&(caster, id.clone()))

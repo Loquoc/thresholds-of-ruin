@@ -61,30 +61,89 @@ impl Panel {
         }
     }
 
-    fn point(&self, row: usize, col: usize) -> Vec3 {
+    // Shorten entire strands along the grain. Lifting just the final
+    // rows of a deep tear can flip them over the row above.
+    fn fall(&self, row: usize, u: f32, nick: f32) -> f32 {
         let t = row as f32 / ROWS as f32;
+        let wear = match self.style {
+            Style::FadedPall | Style::TatteredCape => {
+                let bias = if self.style == Style::TatteredCape {
+                    0.12 * (1. - u) * 0.5
+                } else {
+                    0.06 * u.abs()
+                };
+                bias + 0.22 * nick.powi(3) + 0.07 * (6. * u + 0.5).cos().abs()
+            }
+            Style::PieceOfCloth => {
+                0.07 * (1. - u) + 0.18 * nick.powi(2) + 0.05 * (5. * u).sin().abs()
+            }
+            _ => return t,
+        };
+        t - wear * t * t
+    }
+
+    fn point(&self, row: usize, col: usize) -> Vec3 {
         let u = 2. * col as f32 / COLUMNS as f32 - 1.;
+        let stride = if self.style == Style::PieceOfCloth {
+            19
+        } else {
+            37
+        };
+        let nick = ((col * stride + col * col * 11) % 29) as f32 / 28.;
+        let t = self.fall(row, u, nick);
         let edge = u.abs();
         let spread = t * (1.36 - 0.36 * t);
         let width = self.anchor.x + (self.hem - self.anchor.x) * spread;
-        let phase = PI * (u * self.cut.folds as f32 * 0.6 + 0.27 * (4. * u + 3. * t).sin());
+        // Turn one side of the opera cloak around a rounded fold. The
+        // lining is the reverse of this same panel. Carry the crease at
+        // the start of the bend across the return to avoid self-contact.
+        let turn = if self.style == Style::OperaCloak {
+            let release = ((t - 0.30) / 0.65).clamp(0., 1.);
+            (u - 1. + 0.55 * release * release * (3. - 2. * release)).max(0.)
+        } else {
+            0.
+        };
+        let grain = u - turn;
+        let phase = PI * (grain * self.cut.folds as f32 * 0.6 + 0.27 * (4. * grain + 3. * t).sin());
         let folds = (1. + phase.cos()) * (0.006 + 0.014 * t) * (6. * t).min(1.);
         let mut y = self.anchor.y - self.cut.length * t - 0.016 * (1. - u * u) * (1. - t);
         // The centre falls into shallow nested arcs. Keep the hardware
         // fixed and let the crease fade into the long vertical folds.
         let gather = (1. - u * u) * (1. - t).powi(2) * (8. * t).min(1.);
         let pleat = (PI * (10. * t + 1.6 * u * u)).cos();
-        let mut z = self.depth[row] - folds - 0.021 * gather * (1. + pleat);
-        let mut x = width * u;
+        let level = t * ROWS as f32;
+        let above = level as usize;
+        let depth = self.depth[above]
+            + (self.depth[(above + 1).min(ROWS)] - self.depth[above]) * level.fract();
+        let mut z = depth - folds - 0.021 * self.cut.length.min(1.) * gather * (1. + pleat);
+        let mut x = width * grain;
+        if turn > 0. {
+            let radius = 0.085;
+            let angle = (turn / radius).min(2.73);
+            let tail = turn - angle * radius;
+            let (sin, cos) = angle.sin_cos();
+            x += width * (radius * sin + tail * cos);
+            z -= width * (radius * (1. - cos) + tail * sin);
+        }
         if matches!(
             self.style,
             Style::OperaCloak | Style::SlipperyCloak | Style::TatteredCape
         ) {
             x += 0.068 * t * t;
-            z -= 0.085 * t * t * edge.powi(3) * (1. + u);
+            z -= 0.085 * t * t * grain.abs().powi(3) * (1. + grain);
             y += 0.053 * u * t * t;
         }
-        let nick = ((col * 37 + col * col * 11) % 29) as f32 / 28.;
+        // Bias the free fabric toward the long corner. The return uses
+        // the fold's grain coordinate so its lining stays tucked inside.
+        if self.style == Style::OperaCloak {
+            let sweep = t.powi(3) * (grain + 1.);
+            x += 0.29 * width * sweep;
+            z -= 0.040 * sweep + 0.018 * (turn * 21.).sin() * turn;
+            y += 0.025 * (grain * 7. + 3. * t).sin() * t.powi(4);
+        } else if matches!(self.style, Style::PieceOfCloth | Style::TatteredCape) {
+            x += 0.090 * t.powi(3);
+            z -= 0.024 * t * t * (1. + (5. * u + t).cos());
+        }
         match self.style {
             Style::LeatherCloak => {
                 // Successive pointed courses with a raised lip at each seam.
@@ -98,9 +157,7 @@ impl Panel {
             }
             _ => {
                 let lift = match self.cut.hem {
-                    DrapeHem::Torn => {
-                        0.155 * nick.powi(4) + 0.115 * (u * 5. + 0.5).cos().abs() + 0.074 * edge
-                    }
+                    DrapeHem::Torn => 0.,
                     DrapeHem::Frayed => 0.04 * nick,
                     DrapeHem::Rounded => 0.12 * edge.powi(3),
                     DrapeHem::Rectangular => 0.018 * edge,
@@ -115,16 +172,22 @@ impl Panel {
         let d = col.abs_diff(COLUMNS / 2);
         let cloth = recipe.cloth;
         match self.style {
-            // Spectral cloth retains translucent vertex pigment.
             Style::OrnamentalCope if row >= ROWS - 3 || d >= COLUMNS / 2 - 2 => recipe.lining,
             Style::LeatherCloak if row.is_multiple_of(5) => cloth * 0.48,
             Style::LeatherCloak if d.is_multiple_of(8) => cloth * 0.66,
             Style::LeatherCloak if row % 5 == 4 => cloth * 1.3,
             Style::CoarseMantelet => cloth * (0.87 + 0.13 * ((row + col) % 3) as f32),
-            Style::OperaCloak if d == COLUMNS / 2 => recipe.lining,
             Style::SlipperyCloak if d == COLUMNS / 2 || row == ROWS => Vec3::new(1., 0.83, 0.38),
-            Style::PieceOfCloth => Vec3::new(0.73, 0.53, 0.26),
-            Style::TatteredCape => Vec3::new(0.47, 0.34, 0.20),
+            Style::PieceOfCloth | Style::TatteredCape | Style::FadedPall => {
+                let base = match self.style {
+                    Style::PieceOfCloth => Vec3::new(0.73, 0.53, 0.26),
+                    Style::TatteredCape => Vec3::new(0.55, 0.39, 0.23),
+                    _ => cloth,
+                };
+                let t = row as f32 / ROWS as f32;
+                let weather = ((col * 13 + row * 7) % 17) as f32 / 16.;
+                base * (1. - t.powi(3) * (0.12 + 0.30 * weather))
+            }
             _ => cloth,
         }
     }
@@ -305,6 +368,66 @@ impl Skin {
 mod tests {
     use super::*;
     use crate::creatures::outfit::{outerwear::OuterwearCut, Equipment};
+
+    fn sample_panel(style: Style) -> Panel {
+        let OuterwearCut::Drape(cut) = style.recipe().cut else {
+            unreachable!()
+        };
+        Panel {
+            style,
+            cut,
+            lowered_hood: false,
+            anchor: Vec3::new(0.092, 0.513, -0.174),
+            hem: (0.185 * cut.fullness).min(0.135 + 0.305 * cut.length),
+            depth: [-0.2; ROWS + 1],
+        }
+    }
+
+    #[test]
+    fn opera_turns_the_lining_toward_the_viewer_below_the_shoulders() {
+        let cape = sample_panel(Style::OperaCloak);
+        for row in [0, 1, ROWS / 4] {
+            assert!((1..=COLUMNS).all(|c| cape.point(row, c).x > cape.point(row, c - 1).x));
+        }
+        for row in [ROWS * 4 / 5, ROWS] {
+            let rim = cape.point(row, COLUMNS);
+            let fold = (0..=COLUMNS)
+                .map(|c| cape.point(row, c))
+                .max_by(|a, b| a.x.total_cmp(&b.x))
+                .unwrap();
+            if row == ROWS {
+                let span = fold.x - cape.point(row, 0).x;
+                assert!(span >= 1.85 * cape.hem, "turn narrowed the train to {span}");
+            }
+            assert!(
+                fold.x - rim.x > 0.06 && fold.z - rim.z > 0.04,
+                "missing turn at {row}"
+            );
+        }
+    }
+
+    #[test]
+    fn ragged_hems_have_distinct_tails_and_no_upturned_rows() {
+        for style in [Style::TatteredCape, Style::FadedPall, Style::PieceOfCloth] {
+            let cape = sample_panel(style);
+            let mut tips = 0;
+            for col in 0..=COLUMNS {
+                for row in 1..=ROWS {
+                    assert!(
+                        cape.point(row - 1, col).y > cape.point(row, col).y + 0.002,
+                        "{style:?} row {row} column {col}"
+                    );
+                }
+                if col > 0 && col < COLUMNS {
+                    let y = cape.point(ROWS, col).y;
+                    if y + 0.025 < cape.point(ROWS, col - 1).y.min(cape.point(ROWS, col + 1).y) {
+                        tips += 1;
+                    }
+                }
+            }
+            assert!(tips >= 3, "{style:?} has {tips} distinct tails");
+        }
+    }
 
     #[test]
     fn high_back_drapes_pin_only_the_nape_and_release_the_hem() {

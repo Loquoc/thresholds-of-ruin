@@ -112,13 +112,13 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
 }
 
 #[test]
-fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
+fn unbatched_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     use crate::render_profile::RenderProfile;
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     let mut generator = generator(&world());
     let look = Look::of(CreatureModel::Hobgoblin, 22);
-    let mode = Detail::for_npc(&RenderProfile::low());
-    assert_eq!(mode, Detail::Reduced);
+    let mode = Detail::for_npc(&RenderProfile::parse(true, "low,rigid_batches=off").unwrap());
+    assert_eq!(mode, Detail::Compact);
     let mut prepared = generator.prepare_with_detail(&look, mode);
     assert!(!prepared.detail.is_empty());
     assert_eq!(
@@ -132,9 +132,33 @@ fn low_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     let mut profile = RenderProfile::full();
     assert_eq!(Detail::for_npc(&profile), Detail::Batched);
     profile.shadows = false;
-    assert_eq!(Detail::for_npc(&profile), Detail::Reduced);
+    profile.lod_scale = RenderProfile::low().lod_scale;
+    assert_eq!(
+        Detail::for_npc(&profile),
+        Detail::for_npc(&RenderProfile::low())
+    );
     profile.lod = false;
     assert_eq!(Detail::for_npc(&profile), Detail::Full);
+}
+
+#[test]
+fn only_compact_live_players_prepare_distance_variants() {
+    use crate::render_profile::RenderProfile;
+    for settings in [
+        "full",
+        "low,rigid_batches=on",
+        "low,lod=off",
+        "full,rigid_batches=off",
+    ] {
+        let profile = RenderProfile::parse(true, settings).unwrap();
+        assert_eq!(Detail::for_actor(&profile, true), Detail::Full);
+        assert_eq!(
+            Detail::for_actor(&profile, false),
+            Detail::for_npc(&profile)
+        );
+    }
+    let profile = RenderProfile::parse(true, "low,rigid_batches=off").unwrap();
+    assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
 }
 
 #[test]
@@ -146,10 +170,19 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
+    assert_eq!(mode("low,rigid_batches=off,lod_scale=1"), Detail::Reduced);
     assert_eq!(
-        mode("low,rigid_batches=on,rigid_batches=auto"),
-        Detail::Reduced
+        mode("full,rigid_batches=off,lod_scale=0.9"),
+        Detail::Compact
     );
+    let automatic = if cfg!(target_os = "windows") {
+        Detail::Batched
+    } else {
+        Detail::Compact
+    };
+    assert_eq!(mode("low"), automatic);
+    assert_eq!(mode("low,rigid_batches=on,rigid_batches=auto"), automatic);
+    assert_eq!(mode("low,lod=off"), Detail::Full);
     assert!(RenderProfile::parse(true, "rigid_batches=sometimes").is_err());
 }
 
@@ -186,6 +219,233 @@ fn repeated_rigid_batches_share_geometry_across_workers_but_keep_distinct_joints
             assert!(joints.iter().all(|entity| !other.contains(entity)));
         }
     }
+}
+
+#[test]
+fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
+    let counts = |mode| {
+        let mut world = world();
+        let mut generator = generator(&world);
+        let look = Look::of(CreatureModel::Hobgoblin, 22);
+        let prepared = generator.prepare_with_detail(&look, mode);
+        let root = world.spawn_empty().id();
+        let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        let mut surfaces = world.query_filtered::<&Mesh3d, With<BodySurface>>();
+        [25., 90., 160.].map(|pixels| {
+            rig.detail
+                .select(pixels, &mut state.get_mut(&mut world).unwrap());
+            let assets = world.resource::<Assets<Mesh>>();
+            surfaces
+                .iter(&world)
+                .map(|mesh| {
+                    let mesh = assets.get(mesh).unwrap();
+                    mesh.indices()
+                        .map_or(mesh.count_vertices(), |indices| indices.len())
+                        / 3
+                })
+                .sum::<usize>()
+        })
+    };
+    assert_eq!(counts(Detail::Batched), counts(Detail::Reduced));
+}
+
+#[test]
+fn compact_bodies_reduce_large_smooth_surfaces_before_far_zoom() {
+    for model in [CreatureModel::Emu, CreatureModel::Quagga] {
+        let mut world = world();
+        let mut generator = generator(&world);
+        let prepared = generator.prepare_with_detail(&Look::of(model, 22), Detail::Compact);
+        let root = world.spawn_empty().id();
+        let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+        let body = rig.joint(J::Body).unwrap();
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        let mut surfaces = world.query_filtered::<(&Mesh3d, &ChildOf), With<BodySurface>>();
+        let totals = [160., 75., 25., 75., 160.].map(|pixels| {
+            rig.detail
+                .select(pixels, &mut state.get_mut(&mut world).unwrap());
+            let assets = world.resource::<Assets<Mesh>>();
+            surfaces
+                .iter(&world)
+                .filter(|(_, parent)| parent.parent() == body)
+                .map(|(m, _)| assets.get(m).unwrap().indices().unwrap().len() / 3)
+                .sum::<usize>()
+        });
+        let [full, mid, far, return_mid, restored] = totals;
+        assert!(
+            far > 0 && far < mid && mid * 2 <= full,
+            "{model:?} {totals:?}"
+        );
+        assert_eq!([return_mid, restored], [mid, full]);
+    }
+}
+
+#[test]
+fn compact_far_detail_reduces_small_limbs_without_losing_extremities() {
+    use bevy::mesh::VertexAttributeValues;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let mut saved = 0;
+    for model in [
+        CreatureModel::Quagga,
+        CreatureModel::Emu,
+        CreatureModel::Snake,
+        CreatureModel::Rattlesnake,
+    ] {
+        let prepared = generator.prepare_with_detail(&Look::of(model, 22), Detail::Compact);
+        let root = world.spawn_empty().id();
+        let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+        let original: Vec<_> = world
+            .query_filtered::<(Entity, &Mesh3d), (With<BodySurface>, Without<SkinnedMesh>)>()
+            .iter(&world)
+            .map(|(e, m)| (e, m.0.clone()))
+            .collect();
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        rig.detail
+            .select(25., &mut state.get_mut(&mut world).unwrap());
+        let meshes = world.resource::<Assets<Mesh>>();
+        for (e, full) in &original {
+            let selected = &world.get::<Mesh3d>(*e).unwrap().0;
+            if selected == full {
+                continue;
+            }
+            let source = meshes.get(full).unwrap();
+            let n = source.indices().unwrap().len() / 3;
+            if n >= 1536 {
+                continue;
+            }
+            let reduced = meshes.get(selected).unwrap();
+            let count = reduced.indices().unwrap().len() / 3;
+            assert!(count > 0 && count * 2 <= n);
+            saved += n - count;
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                for dir in [axis, -axis] {
+                    let support = |m: &Mesh| {
+                        let Some(VertexAttributeValues::Float32x3(p)) =
+                            m.attribute(Mesh::ATTRIBUTE_POSITION)
+                        else {
+                            panic!()
+                        };
+                        p.iter()
+                            .map(|v| Vec3::from_array(*v).dot(dir))
+                            .fold(f32::NEG_INFINITY, f32::max)
+                    };
+                    let loss = support(source) - support(reduced);
+                    assert!(loss * 48. < 1., "{model:?} {n} {dir:?} lost {loss}");
+                }
+            }
+        }
+        rig.detail
+            .select(90., &mut state.get_mut(&mut world).unwrap());
+        for (e, full) in original {
+            let n = world
+                .resource::<Assets<Mesh>>()
+                .get(&full)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .len()
+                / 3;
+            if n < 1536 {
+                assert_eq!(world.get::<Mesh3d>(e).unwrap().0, full);
+            }
+        }
+        world.despawn(root);
+    }
+    assert!(saved > 5000, "saved {saved} triangles on small limbs");
+}
+
+#[test]
+fn distant_small_body_parts_reduce_only_at_far_zoom() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let prepared =
+        generator.prepare_with_detail(&Look::of(CreatureModel::Hobgoblin, 22), Detail::Compact);
+    let root = world.spawn_empty().id();
+    let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+    let mut surfaces = world
+        .query_filtered::<(Entity, &Mesh3d, &Aabb), (With<BodySurface>, Without<SkinnedMesh>)>();
+    let original: Vec<_> = surfaces
+        .iter(&world)
+        .filter_map(|(e, h, bounds)| {
+            let count = world.resource::<Assets<Mesh>>().get(h)?.indices()?.len() / 3;
+            (count < 4096).then_some((e, h.0.clone(), count, *bounds))
+        })
+        .collect();
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    for pixels in [90., 25., 90., 160.] {
+        rig.detail
+            .select(pixels, &mut state.get_mut(&mut world).unwrap());
+        let mut saved = 0;
+        for (e, full, count, bounds) in &original {
+            let node = world.entity(*e);
+            let current = &node.get::<Mesh3d>().unwrap().0;
+            let pick = node.get::<Aabb>().unwrap();
+            assert_eq!(pick.center, bounds.center);
+            assert_eq!(pick.half_extents, bounds.half_extents);
+            if pixels != 25. {
+                assert_eq!(current, full);
+            } else if current != full {
+                let mesh = world.resource::<Assets<Mesh>>().get(current).unwrap();
+                let reduced = mesh.indices().unwrap().len() / 3;
+                assert!(reduced > 0 && reduced * 2 <= *count);
+                saved += *count - reduced;
+            }
+        }
+        if pixels == 25. {
+            assert!(saved > 5000, "saved {saved} triangles on smaller limbs");
+        }
+    }
+}
+
+#[test]
+fn dense_rigid_limbs_keep_their_palette_and_pick_bounds_at_every_distance() {
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    use bevy::mesh::VertexAttributeValues;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+    let root = world.spawn_empty().id();
+    let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+    let batches: Vec<_> = world
+        .query_filtered::<(Entity, &Mesh3d, &SkinnedMesh), With<DynamicSkinnedMeshBounds>>()
+        .iter(&world)
+        .map(|(entity, mesh, skin)| (entity, mesh.0.clone(), skin.joints.clone()))
+        .collect();
+    let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+    let mut reduced = 0;
+    for pixels in [25., 90., 160.] {
+        rig.detail
+            .select(pixels, &mut state.get_mut(&mut world).unwrap());
+        for (entity, full, joints) in &batches {
+            let handle = &world.get::<Mesh3d>(*entity).unwrap().0;
+            let assets = world.resource::<Assets<Mesh>>();
+            let mesh = assets.get(handle).unwrap();
+            assert!(mesh.skinned_mesh_bounds().is_some());
+            if pixels == 160. {
+                assert_eq!(handle, full);
+            } else if handle != full {
+                assert!(mesh.count_vertices() < assets.get(full).unwrap().count_vertices());
+                if pixels == 25. {
+                    reduced += joints.len() - 1;
+                }
+            }
+            let Some(VertexAttributeValues::Uint8x4(ids)) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+            else {
+                panic!("joint slots")
+            };
+            for (slot, joint) in joints.iter().enumerate() {
+                assert!(world.get::<Aabb>(*joint).is_some());
+                assert!(ids.iter().any(|id| id[0] as usize == slot));
+            }
+        }
+    }
+    assert!(
+        reduced >= 3,
+        "expected several dense limbs to share a distant draw, saved {reduced}"
+    );
 }
 
 #[test]
@@ -275,7 +535,14 @@ fn reduced_surfaces_follow_real_joint_remapping_without_moving_the_original_boun
         let selected = node.get::<Mesh3d>().unwrap().0.id();
         if selected != source {
             assert!(node.contains::<BodySurface>());
-            if let Some(skin) = node.get::<SkinnedMesh>() {
+            if node.contains::<bevy::camera::visibility::DynamicSkinnedMeshBounds>() {
+                let skin = node.get::<SkinnedMesh>().unwrap();
+                assert!(skin.joints.len() >= 3);
+                assert!(skin
+                    .joints
+                    .iter()
+                    .all(|joint| world.get::<BodySurface>(*joint).is_some()));
+            } else if let Some(skin) = node.get::<SkinnedMesh>() {
                 assert_eq!(skin.joints.len(), 4);
                 assert!(skin
                     .joints
@@ -1151,6 +1418,93 @@ fn ghost_cloth_reuses_meshes_with_separate_loaded_animation_links() {
         installed[0].1.iter().all(|j| !installed[1].1.contains(j)),
         "skinned joints must follow each individual, not the first ghost"
     );
+}
+
+#[test]
+fn tablet_limits_a_loaded_wisps_glow_without_dimming_other_lights() {
+    use crate::render_profile::{plugin, RenderProfile};
+    for (settings, expected) in [("low", 2.5), ("full", 5.0), ("low,local_glows=off", 5.0)] {
+        let mut app = App::new();
+        app.add_plugins(plugin(RenderProfile::parse(false, settings).unwrap()));
+        let world = app.world_mut();
+        install_resources(world);
+        let other = world
+            .spawn(PointLight {
+                range: 4.5,
+                ..default()
+            })
+            .id();
+        let mut worker = generator(world);
+        let root = world.spawn_empty().id();
+        let look = Look::of(CreatureModel::Wisp, 3);
+        worker
+            .prepare(&look)
+            .install(world, root, &mut worker.sources);
+        world.run_schedule(PostUpdate);
+        assert_eq!(world.get::<PointLight>(other).unwrap().range, 4.5);
+        let mut lights = world.query::<(Entity, &PointLight)>();
+        let mut glows = lights.iter(world).filter(|(e, _)| *e != other);
+        let (_, glow) = glows.next().unwrap();
+        assert!(glows.next().is_none());
+        assert_eq!(glow.range, expected, "{settings}");
+        assert_eq!(glow.intensity, look.light().unwrap().1);
+    }
+}
+
+#[test]
+fn spectral_distance_meshes_reduce_work_without_changing_optics_or_cloth() {
+    use bevy::light::NotShadowCaster;
+    for (woman, mode) in [(true, Detail::Compact), (false, Detail::Batched)] {
+        let mut world = world();
+        let mut generator = generator(&world);
+        let look = Look::preview_adjusted(CreatureModel::Ghost, 42, |v| v.woman = woman);
+        let root = world.spawn_empty().id();
+        let mut rig = generator.prepare_with_detail(&look, mode).install(
+            &mut world,
+            root,
+            &mut generator.sources,
+        );
+        let mut parts = world.query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+        let original: Vec<_> = parts
+            .iter(&world)
+            .map(|(e, m, mat)| (e, m.0.id(), mat.0.id()))
+            .collect();
+        assert!(!original.is_empty());
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        let mut totals = Vec::new();
+        for pixels in [200., 80., 25., 200.] {
+            rig.detail
+                .select(pixels, &mut state.get_mut(&mut world).unwrap());
+            let mut triangles = 0;
+            for &(part, full, material) in &original {
+                let mesh = world.get::<Mesh3d>(part).unwrap().0.id();
+                assert!(world.get::<NotShadowCaster>(part).is_some());
+                assert_eq!(
+                    world
+                        .get::<MeshMaterial3d<StandardMaterial>>(part)
+                        .unwrap()
+                        .0
+                        .id(),
+                    material
+                );
+                if pixels == 200. || world.get::<BodySurface>(part).is_none() {
+                    assert_eq!(mesh, full);
+                }
+                triangles += world
+                    .resource::<Assets<Mesh>>()
+                    .get(mesh)
+                    .unwrap()
+                    .indices()
+                    .unwrap()
+                    .len()
+                    / 3;
+            }
+            totals.push(triangles);
+        }
+        eprintln!("spectral triangles woman={woman} full/mid/far/restored {totals:?}");
+        assert_eq!(totals[0], totals[3]);
+        assert!(totals[2] < totals[1] && totals[1] < totals[0], "{totals:?}");
+    }
 }
 
 #[test]

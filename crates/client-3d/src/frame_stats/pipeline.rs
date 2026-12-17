@@ -31,6 +31,8 @@ pub(crate) struct MainClock {
     start: Option<Instant>,
     end: Option<Instant>,
     completed: Option<[f32; NAMES.len()]>,
+    previous_render_end: Option<Instant>,
+    interval: Option<RenderInterval>,
     assets: Option<(Payload, f32)>,
 }
 
@@ -95,6 +97,20 @@ fn ms(start: Instant, end: Instant) -> f32 {
     end.duration_since(start).as_secs_f32() * 1000.0
 }
 
+struct RenderInterval {
+    interval: f32,
+    gap: f32,
+    stages: [f32; NAMES.len()],
+}
+
+fn stage_map(stages: [f32; NAMES.len()]) -> serde_json::Map<String, serde_json::Value> {
+    NAMES
+        .into_iter()
+        .zip(stages)
+        .map(|(name, ms)| (name.to_owned(), ms.into()))
+        .collect()
+}
+
 impl RenderClock {
     fn stages(&self, [main, handoff, extract]: [f32; 3]) -> Option<[f32; NAMES.len()]> {
         let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h), Some(window_start), Some(window_end)] =
@@ -122,14 +138,7 @@ impl RenderClock {
     /// Read in Cleanup, before the next extraction takes these timestamps.
     pub(crate) fn frame_ms(&self) -> Option<serde_json::Value> {
         let stages = self.stages(self.submission?)?;
-        Some(
-            NAMES
-                .into_iter()
-                .zip(stages)
-                .map(|(name, ms)| (name.to_owned(), ms.into()))
-                .collect::<serde_json::Map<_, _>>()
-                .into(),
-        )
+        Some(stage_map(stages).into())
     }
 
     pub(crate) fn record_in_place(&mut self, bytes: usize) {
@@ -148,6 +157,16 @@ impl RenderClock {
 
 impl MainClock {
     fn finish(&mut self, prior: RenderClock, enter: Instant, leave: Instant) -> Option<[f32; 3]> {
+        // Follow the submission that produced this render, not the main
+        // schedule that happened to overlap it. Never span a missing end.
+        let previous = std::mem::replace(&mut self.previous_render_end, prior.marks[7]);
+        self.interval = previous.and_then(|end| {
+            Some(RenderInterval {
+                interval: ms(end, prior.marks[7]?),
+                gap: ms(end, prior.marks[0]?),
+                stages: prior.stages(prior.submission?)?,
+            })
+        });
         self.completed = None;
         self.assets = None;
         let start = self.start.take()?;
@@ -233,12 +252,32 @@ pub(crate) fn install(app: &mut App) {
 #[derive(Default)]
 pub(super) struct Window {
     stages: [Vec<f32>; NAMES.len()],
+    slowest: Option<RenderInterval>,
     totals: Payload,
     allocator: Vec<f32>,
 }
 
+// Avoid long f32-to-f64 decimal tails in Android's single logcat record.
+// Round only the published stage summaries, after all statistics are computed.
+fn stage_summary(s: super::Summary) -> serde_json::Value {
+    let ms = |value: f32| (f64::from(value) * 10_000.).round() / 10_000.;
+    serde_json::json!({
+        "mean_ms": ms(s.mean_ms), "p50_ms": ms(s.p50_ms),
+        "p95_ms": ms(s.p95_ms), "max_ms": ms(s.max_ms),
+    })
+}
+
 impl Window {
     pub(super) fn record(&mut self, clock: &mut MainClock) {
+        if let Some(interval) = clock.interval.take() {
+            if self
+                .slowest
+                .as_ref()
+                .is_none_or(|s| interval.interval > s.interval)
+            {
+                self.slowest = Some(interval);
+            }
+        }
         if let Some(sample) = clock.completed.take() {
             for (series, value) in self.stages.iter_mut().zip(sample) {
                 series.push(value);
@@ -256,12 +295,16 @@ impl Window {
         }
     }
 
+    pub(super) fn slowest_render_interval(&self) -> Option<serde_json::Value> {
+        let sample = self.slowest.as_ref()?;
+        let mut values = stage_map(sample.stages);
+        values.insert("interval".into(), sample.interval.into());
+        values.insert("gap".into(), sample.gap.into());
+        Some(values.into())
+    }
+
     pub(super) fn asset_work(&self) -> serde_json::Value {
-        let allocator = super::summarize(&self.allocator).map(|s| {
-            serde_json::json!({
-                "mean_ms": s.mean_ms, "p50_ms": s.p50_ms, "p95_ms": s.p95_ms, "max_ms": s.max_ms,
-            })
-        });
+        let allocator = super::summarize(&self.allocator).map(stage_summary);
         serde_json::json!({
             "frames": self.allocator.len(), "allocator_ms": allocator,
             "in_place_meshes": self.totals.in_place_meshes,
@@ -276,13 +319,10 @@ impl Window {
         let mut result = serde_json::Map::new();
         for (name, series) in NAMES.into_iter().zip(&self.stages) {
             if let Some(s) = super::summarize(series) {
-                result.insert(
-                    name.to_owned(),
-                    serde_json::json!({
-                        "frames": s.frames, "mean_ms": s.mean_ms, "p50_ms": s.p50_ms,
-                        "p95_ms": s.p95_ms, "max_ms": s.max_ms,
-                    }),
-                );
+                let frames = s.frames;
+                let mut stage = stage_summary(s);
+                stage["frames"] = frames.into();
+                result.insert(name.to_owned(), stage);
             }
         }
         result.into()
@@ -292,6 +332,46 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_output_limits_decimal_tails_without_rounding_samples() {
+        let mut window = Window::default();
+        window.stages[0] = vec![0.12344, 0.12348];
+        let report = window.report();
+        assert_eq!(report["main"]["mean_ms"], 0.1235);
+        assert_eq!(report["main"]["max_ms"], 0.1235);
+        assert_eq!(window.stages[0], [0.12344, 0.12348]);
+    }
+
+    #[test]
+    fn slowest_interval_keeps_matching_submission_and_ignores_missing_boundaries() {
+        let base = Instant::now();
+        let at = |n| base + std::time::Duration::from_millis(n);
+        let mut clock = MainClock::default();
+        let mut window = Window::default();
+        for (start, main) in [(0, 99.), (25, 7.), (40, 20.), (55, 0.), (200, 70.)] {
+            let mut render = RenderClock {
+                submission: Some([main, 2., 1.]),
+                marks: [0, 1, 2, 3, 5, 6, 7, 10, 3, 4].map(|n| Some(at(start + n))),
+                ..default()
+            };
+            if start == 55 {
+                render.marks[7] = None;
+            }
+            clock.start = Some(at(start));
+            clock.end = Some(at(start + 8));
+            clock.finish(render, at(start + 11), at(start + 12));
+            window.record(&mut clock);
+            if start == 0 {
+                assert!(window.slowest_render_interval().is_none());
+            }
+        }
+        let sample = window.slowest_render_interval().unwrap();
+        assert_eq!(sample["interval"], 25.);
+        assert_eq!(sample["gap"], 15.);
+        assert_eq!(sample["main"], 7.);
+        assert_eq!(sample["render"], 3.);
+    }
 
     #[test]
     fn completed_intervals_are_consumed_once_and_incomplete_frames_are_excluded() {

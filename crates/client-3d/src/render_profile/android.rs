@@ -32,27 +32,42 @@ pub(super) fn build(app: &mut App, profile: &RenderProfile) {
     }
 }
 
+#[derive(Default)]
+struct PaceWindow {
+    settling: f64,
+    elapsed: f64,
+    frames: u32,
+}
+
 /// Every two seconds, compares the pace with thirty frames a second.
 fn pace(
     profile: Res<RenderProfile>,
     time: Res<Time<Real>>,
     mut governor: ResMut<ScaleGovernor>,
-    mut window: Local<(f64, u32)>,
+    mut window: Local<PaceWindow>,
 ) {
     if !profile.adaptive_scale {
         return;
     }
-    let now = time.elapsed_secs_f64();
-    window.1 += 1;
-    let seconds = now - window.0;
-    if seconds < 2.0 {
+    let delta = time.delta_secs_f64();
+    if window.settling > 0.0 {
+        window.settling -= delta;
         return;
     }
-    let mean = seconds * 1000.0 / f64::from(window.1);
-    *window = (now, 0);
-    if governor.observe(mean, seconds) {
+    window.frames += 1;
+    window.elapsed += delta;
+    if window.elapsed < 2.0 {
+        return;
+    }
+    let mean = window.elapsed * 1000.0 / f64::from(window.frames);
+    let changed = governor.observe(mean, window.elapsed);
+    *window = PaceWindow::default();
+    if changed {
+        // On Fire OS a surface resize can delay several presentations.
+        // Measure the new size after those frames have cleared the queue.
+        window.settling = 0.35;
         info!(
-            "Render scale now {:.2} after a mean frame of {mean:.1} ms",
+            "Render scale now {:.3} after a mean frame of {mean:.1} ms",
             governor.scale(&profile)
         );
     }
@@ -168,6 +183,65 @@ mod tests {
             app.update();
         }
         (app, id)
+    }
+
+    #[test]
+    fn resize_stalls_do_not_trigger_a_second_resolution_drop() {
+        let (mut app, id) = tablet(RenderProfile::low());
+        let mut tick = |ms: u64, count: usize| {
+            for _ in 0..count {
+                app.world_mut()
+                    .resource_mut::<Time<Real>>()
+                    .advance_by(std::time::Duration::from_millis(ms));
+                app.update();
+            }
+            app.world().get::<Window>(id).unwrap().physical_width()
+        };
+        // Flush the zero-time setup frames, then miss one window.
+        assert_eq!(tick(5000, 1), 800);
+        assert_eq!(tick(41, 49), 720);
+        tick(83, 2);
+        assert_eq!(tick(34, 70), 720);
+        assert_eq!(tick(38, 56), 680, "sustained overload still counts");
+    }
+
+    #[test]
+    fn marginal_thirty_fps_does_not_provoke_repeated_resize_trials() {
+        let profile = RenderProfile::low();
+        let mut governor = ScaleGovernor::default();
+        assert!(governor.observe(42., 2.));
+        assert!(governor.observe(37., 2.));
+        for _ in 0..3 {
+            for mean in [33.1, 33.6, 33.3, 33.9, 34.1, 33.4, 33.7, 33.4] {
+                assert!(!governor.observe(mean, 2.));
+            }
+        }
+        assert!((governor.scale(&profile) - 0.425).abs() < 1e-6);
+        assert!(governor.observe(31., 16.));
+    }
+
+    #[test]
+    fn small_misses_keep_an_intermediate_picture_and_stable_touch_coordinates() {
+        let (mut app, id) = tablet(RenderProfile::low());
+        for (mean, seconds, width) in [
+            (42.6, 2., 720),
+            (36.4, 2., 680),
+            (33.4, 16., 680),
+            (32., 16., 720),
+            // A failed trial should return to the last working size.
+            (41., 2., 680),
+            (32., 16., 680),
+            (32., 16., 720),
+            (32., 16., 800),
+        ] {
+            app.world_mut()
+                .resource_mut::<ScaleGovernor>()
+                .observe(mean, seconds);
+            app.update();
+            let window = app.world().get::<Window>(id).unwrap();
+            assert_eq!(window.physical_width(), width);
+            assert!((window.width() - 800.).abs() < 0.01);
+        }
     }
 
     #[test]

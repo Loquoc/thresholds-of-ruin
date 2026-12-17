@@ -103,6 +103,10 @@ pub(crate) struct NameplateObstacle;
 #[require(NameplateObstacle)]
 pub(crate) struct LogFrame;
 
+/// Both circular gauges on the sides of the action dock.
+#[derive(Component)]
+pub(crate) struct DockOrb;
+
 /// The folding settings/leave menu above the Menu button.
 #[derive(Component)]
 #[require(NameplateObstacle)]
@@ -237,7 +241,7 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         Node {
             border_radius: BorderRadius::all(Val::Px(3.0)),
             padding: UiRect::axes(
-                Val::Px(if touch { 11.0 } else { 8.0 }),
+                Val::Px(if touch { 4.0 } else { 8.0 }),
                 Val::Px(if touch { 8.0 } else { 4.0 }),
             ),
             min_height: Val::Px(if touch { 36.0 } else { 24.0 }),
@@ -248,10 +252,82 @@ fn action_button(action: Action, label: impl Into<String>, touch: bool) -> impl 
         },
         children![(
             Text::new(label),
-            chrome::text(if touch { 14.0 } else { 13.0 }, chrome::INK),
+            chrome::text(
+                if matches!(action, Action::Zoom(_) | Action::Press(_)) {
+                    12.0
+                } else if touch {
+                    14.0
+                } else {
+                    13.0
+                },
+                chrome::INK
+            ),
             TextLayout::justify(Justify::Center),
         )],
     )
+}
+
+// Stack each camera pair under its gauge so it takes no hotbar space.
+fn spawn_gauge(
+    bar: &mut ChildSpawnerCommands,
+    image: Handle<Image>,
+    field: Field,
+    touch: bool,
+    controls: &[(Action, &str)],
+) {
+    let (label, size) = if matches!(field, Field::Health) {
+        ("— / —", 14.)
+    } else {
+        ("—", 13.)
+    };
+    let diameter = Val::Px(if touch { 82. } else { 76. });
+    bar.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        row_gap: Val::Px(4.0),
+        ..default()
+    })
+    .with_children(|column| {
+        column
+            .spawn((
+                DockOrb,
+                ImageNode::new(image),
+                Node {
+                    width: diameter,
+                    height: diameter,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            ))
+            .with_child((
+                field,
+                Text::new(label),
+                chrome::text(size, Color::WHITE),
+                TextLayout::justify(Justify::Center),
+            ));
+        if touch {
+            column
+                .spawn(Node {
+                    column_gap: Val::Px(4.),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for &(action, label) in controls {
+                        row.spawn(action_button(action, label, true));
+                    }
+                });
+        }
+    });
+}
+
+fn system_margins(android: bool) -> (Val, Val) {
+    if android {
+        (Val::Px(28.0), Val::Px(40.0))
+    } else {
+        (Val::Px(12.0), Val::Px(8.0))
+    }
 }
 
 pub(crate) fn setup(
@@ -265,6 +341,9 @@ pub(crate) fn setup(
         .map(|settings| settings.clone())
         .unwrap_or_default();
     let (standalone, is_touch) = (session.is_some(), touch.is_some());
+    // NativeActivity on Fire OS draws beneath the system bars. Use logical
+    // units so changing render scale leaves these margins intact.
+    let (top, bottom) = system_margins(cfg!(target_os = "android"));
     let hp_image = images.add(Image::new(
         Extent3d {
             width: ORB_SIZE as u32,
@@ -305,7 +384,7 @@ pub(crate) fn setup(
             FocusPolicy::Pass,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(12.0),
+                top,
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -360,7 +439,7 @@ pub(crate) fn setup(
                 border_radius: BorderRadius::all(Val::Px(3.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(14.0),
-                top: Val::Px(12.0),
+                top,
                 max_width: Val::Percent(32.0),
                 max_height: Val::Px(220.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
@@ -379,7 +458,7 @@ pub(crate) fn setup(
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(14.0),
-                top: Val::Px(12.0),
+                top,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::FlexEnd,
                 row_gap: Val::Px(4.0),
@@ -427,14 +506,13 @@ pub(crate) fn setup(
         });
 
     // Bottom-center Diablo II Action Dock (orbs + secondary bars + 1-0 hotbar + RMB + screen icons).
-    let orb_px = if is_touch { 82.0 } else { 76.0 };
     commands
         .spawn((
             FocusPolicy::Pass,
             GlobalZIndex(1),
             Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(8.0),
+                bottom,
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -494,22 +572,24 @@ pub(crate) fn setup(
                     list.spawn(crate::settings::toggle_button(setting, &settings));
                 }
             });
-            // Status & contextual 1-tap pills above the dock.
+            // Keep persistent shortcuts away from the centered player on short views.
             root.spawn((
                 dock::PillsContainer,
                 NameplateObstacle,
                 FocusPolicy::Pass,
                 Node {
+                    align_self: AlignSelf::FlexStart,
+                    margin: UiRect::left(Val::Percent(1.0)),
                     flex_direction: FlexDirection::Row,
                     flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
                     column_gap: Val::Px(6.0),
                     row_gap: Val::Px(4.0),
                     max_width: Val::Percent(88.0),
                     ..default()
                 },
             ));
-            // Main Diablo II Dock Bar: [HP Orb] [Secondary Bars / 1-0 Hotbar + RMB / Icons] [Resource Orb]
+            // Keep the gauges at their authored size. Only the center column
+            // yields space when the window narrows or display scaling increases.
             root.spawn((
                 NameplateObstacle,
                 chrome::BlockWorld,
@@ -517,6 +597,7 @@ pub(crate) fn setup(
                 chrome::frame(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
+                    max_width: Val::Percent(98.0),
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     column_gap: Val::Px(10.0),
@@ -524,27 +605,11 @@ pub(crate) fn setup(
                 }),
             ))
             .with_children(|bar| {
-                // Left: Health Orb
-                bar.spawn((
-                    ImageNode::new(hp_image),
-                    Node {
-                        width: Val::Px(orb_px),
-                        height: Val::Px(orb_px),
-                        flex_shrink: 0.0,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                ))
-                .with_child((
-                    Field::Health,
-                    Text::new("— / —"),
-                    chrome::text(14.0, Color::WHITE),
-                    TextLayout::justify(Justify::Center),
-                ));
+                spawn_gauge(bar, hp_image, Field::Health, is_touch, &TOUCH_CAMERA[..2]);
 
                 // Center: Secondary resource bars + 1-0 Hotbar + RMB + Screen Icons
                 bar.spawn(Node {
+                    min_width: Val::Px(0.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     row_gap: Val::Px(4.0),
@@ -563,8 +628,8 @@ pub(crate) fn setup(
                     center.spawn((
                         dock::HotbarContainer,
                         Node {
+                            align_self: AlignSelf::Stretch,
                             flex_direction: FlexDirection::Row,
-                            flex_wrap: FlexWrap::Wrap,
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(4.0),
@@ -574,6 +639,7 @@ pub(crate) fn setup(
                     ));
                     center
                         .spawn(Node {
+                            align_self: AlignSelf::Stretch,
                             flex_direction: FlexDirection::Row,
                             flex_wrap: FlexWrap::Wrap,
                             justify_content: JustifyContent::Center,
@@ -585,32 +651,16 @@ pub(crate) fn setup(
                             for (action, label) in DOCK_SCREENS {
                                 icons.spawn(action_button(action, label, is_touch));
                             }
-                            if is_touch {
-                                for (action, label) in TOUCH_CAMERA {
-                                    icons.spawn(action_button(action, label, true));
-                                }
-                            }
                         });
                 });
 
-                // Right: Primary Resource Orb
-                bar.spawn((
-                    ImageNode::new(res_image),
-                    Node {
-                        width: Val::Px(orb_px),
-                        height: Val::Px(orb_px),
-                        flex_shrink: 0.0,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                ))
-                .with_child((
+                spawn_gauge(
+                    bar,
+                    res_image,
                     Field::Resource,
-                    Text::new("—"),
-                    chrome::text(13.0, Color::WHITE),
-                    TextLayout::justify(Justify::Center),
-                ));
+                    is_touch,
+                    &TOUCH_CAMERA[2..],
+                );
             });
         });
 }
@@ -993,6 +1043,37 @@ mod tests {
                 };
                 assert_eq!(*visibility != Visibility::Hidden, visible);
             }
+        }
+    }
+
+    #[test]
+    fn action_dock_constrains_its_center_between_the_orbs() {
+        assert_eq!(system_margins(true), (Val::Px(28.0), Val::Px(40.0)));
+        for touch in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Assets<Image>>()
+                .add_systems(Startup, setup);
+            if touch {
+                app.init_resource::<TouchControls>();
+            }
+            app.update();
+            let world = app.world_mut();
+            let (row, parent) = world
+                .query_filtered::<(&Node, &ChildOf), With<dock::HotbarContainer>>()
+                .single(world)
+                .unwrap();
+            let center = parent.parent();
+            let bar = world.get::<ChildOf>(center).unwrap().parent();
+            let frame = world.get::<Node>(bar).unwrap();
+            assert!(matches!(frame.max_width, Val::Percent(width) if width <= 100.0));
+            assert_eq!(world.get::<Node>(center).unwrap().min_width, Val::Px(0.0));
+            assert_eq!(row.align_self, AlignSelf::Stretch);
+            assert_eq!(row.flex_wrap, FlexWrap::NoWrap);
+            let pills = world
+                .query_filtered::<&Node, With<dock::PillsContainer>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(pills.align_self, AlignSelf::FlexStart);
         }
     }
 

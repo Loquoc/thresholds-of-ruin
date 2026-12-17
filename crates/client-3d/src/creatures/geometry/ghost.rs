@@ -36,8 +36,19 @@ fn bias_direction(body: HumanoidBody) -> f32 {
     }
 }
 
+// Trace the same folded border on raised linen and blended linen.
+fn bound_fold(body: HumanoidBody, row: usize) -> bool {
+    body.woman && row == 1
+}
+
 /// Raised diagonal linen on the solid body only.
-pub(super) fn wraps(p: &mut Parts, body: HumanoidBody, look: &Look, support: &crate::sdf::Sculpt) {
+pub(super) fn wraps(
+    p: &mut Parts,
+    body: HumanoidBody,
+    look: &Look,
+    binding: Vec3,
+    support: &crate::sdf::Sculpt,
+) {
     for (row, &(_, front)) in BIAS_FOLDS.iter().enumerate() {
         let path = std::array::from_fn::<_, 19, _>(|i| {
             let t = i as f32 / 18.0;
@@ -45,7 +56,11 @@ pub(super) fn wraps(p: &mut Parts, body: HumanoidBody, look: &Look, support: &cr
             let (y, width) = fold_at(row, t, body.build);
             (Vec2::new(x, y), width)
         });
-        let color = look.cloth * if row % 2 == 0 { 1.045 } else { 0.975 };
+        let color = if bound_fold(body, row) {
+            binding
+        } else {
+            look.cloth * if row % 2 == 0 { 1.045 } else { 0.975 }
+        };
         fitted_ribbon(
             &mut p.matte,
             support,
@@ -61,10 +76,11 @@ pub(super) fn wraps(p: &mut Parts, body: HumanoidBody, look: &Look, support: &cr
 /// depth order changes. Carry the very same bias lines in the one exterior
 /// surface instead. The strip's raised-looking light edge and soft shadow
 /// are pigments; they cannot obscure skin or add a second blend.
-pub(super) fn spectral_linen(base: Vec3, body: HumanoidBody, at: Vec3) -> Vec3 {
+pub(super) fn spectral_linen(base: Vec3, body: HumanoidBody, binding: Vec3, at: Vec3) -> Vec3 {
     let along = (0.20 - bias_direction(body) * at.x / body.build) / 0.36;
     let t = along.clamp(0.0, 1.0);
     let side = ease((0.09 - (along - t).abs()) / 0.09) * ease(at.z.abs() / 0.056);
+    let mut border = 0.0;
     let mut lift = 0.0_f32;
     let mut shade = 0.0_f32;
     for (row, &(_, front)) in BIAS_FOLDS.iter().enumerate() {
@@ -73,10 +89,15 @@ pub(super) fn spectral_linen(base: Vec3, body: HumanoidBody, at: Vec3) -> Vec3 {
         }
         let (height, width) = fold_at(row, t, body.build);
         let edge = (at.y - height) / width;
+        if bound_fold(body, row) {
+            border = ease((1.15 - edge.abs()) / 0.4);
+        }
         lift = lift.max((1.0 - (edge - 0.51).abs() / 0.84).max(0.0));
         shade = shade.max((1.0 - (edge + 0.65).abs() / 0.63).max(0.0));
     }
-    base.lerp(Vec3::new(0.93, 0.89, 0.78), 0.56) * (1.0 + side * (0.22 * lift - 0.20 * shade))
+    base.lerp(Vec3::new(0.93, 0.89, 0.78), 0.56)
+        .lerp(binding, side * border)
+        * (1.0 + side * (0.22 * lift - 0.20 * shade))
 }
 
 /// Cloth sleeve bands terminate in uneven tapered pennants. Hands and the
