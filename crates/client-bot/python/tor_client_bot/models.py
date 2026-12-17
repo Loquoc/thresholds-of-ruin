@@ -173,6 +173,8 @@ class Item:
     identifies: tuple[str, ...] = ()
     throw_range: ProjectileRange | None = None
     launch_range: ProjectileRange | None = None
+    nutrition_rate_delta: int | None = None
+    equipment_bonus: int | None = None
 
 
 class DeviceActivation(str, Enum):
@@ -541,6 +543,11 @@ class Result:
     def stale(self) -> bool:
         """The choice was refused because its observation has expired."""
         return self.status is Outcome.STALE or (self.status is Outcome.REJECTED and self.code == "stale_context")
+
+    @property
+    def save_behind(self) -> bool:
+        """The server deferred admission while its background save writer catches up."""
+        return self.status is Outcome.REJECTED and self.code == "save_behind"
 
     @classmethod
     def from_reply(cls, reply: Mapping[str, Any]) -> Result:
