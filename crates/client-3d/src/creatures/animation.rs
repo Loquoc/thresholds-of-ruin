@@ -451,23 +451,22 @@ pub fn animate(
             && anim.trick.is_none()
             && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
-        // At 144 pixels per body height even a 3 mm correction is under
-        // half a pixel. Keep close-ups and active cues on the distance rules.
         let beyond_close = body.filter(|b| !b.own && distance > 3.0 * b.height.max(1.0));
-        let detail = match beyond_close {
-            Some(b) if distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
-            Some(b) if distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
-            Some(b)
-                if idle
-                    && projection.is_some_and(|view| {
-                        let center = at + Vec3::Y * (b.height * 0.5);
-                        view.pixels(center, b.height.max(1.0)) < 144.0
-                    }) =>
-            {
+        let detail = beyond_close.map_or(ContactDetail::Surface, |b| {
+            let height = b.height.max(1.0);
+            // Only a resting figure can use its projected size to reduce work.
+            // Use the actual viewport so changes in render scale count once.
+            let pixels = projection.filter(|_| idle).map_or(f32::INFINITY, |view| {
+                view.pixels(at + Vec3::Y * (b.height * 0.5), height)
+            });
+            if distance > 10.0 * height || pixels < 128.0 {
+                ContactDetail::Distant
+            } else if distance > 6.0 * height || pixels < 144.0 {
                 ContactDetail::Chains
+            } else {
+                ContactDetail::Surface
             }
-            _ => ContactDetail::Surface,
-        };
+        });
         let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
         let eligible = idle_outfit && detail != ContactDetail::Surface;
         // Larger nearby figures check every pose at half the distant tolerance.
@@ -6613,6 +6612,34 @@ mod profile_tests {
 
     #[test]
     fn idle_hair_builds_contacts_only_when_scheduled() {
+        check_idle_hair(34., None, ContactDetail::Distant, ContactDetail::Distant);
+    }
+
+    #[test]
+    fn idle_hair_uses_render_pixels_until_the_actor_moves() {
+        // At nine units the figure spans 116 or 135 render pixels.
+        check_idle_hair(
+            9.,
+            Some(480),
+            ContactDetail::Distant,
+            ContactDetail::Surface,
+        );
+        check_idle_hair(9., Some(560), ContactDetail::Chains, ContactDetail::Surface);
+        // Beyond six heights an active lock still uses the eight-pass chain.
+        check_idle_hair(
+            12.,
+            Some(480),
+            ContactDetail::Distant,
+            ContactDetail::Chains,
+        );
+    }
+
+    fn check_idle_hair(
+        distance: f32,
+        height: Option<u32>,
+        idle: ContactDetail,
+        active: ContactDetail,
+    ) {
         let look = Look::with_choice(
             CreatureModel::Nymph,
             9,
@@ -6625,7 +6652,20 @@ mod profile_tests {
         app.init_resource::<MotionProfile>();
         app.insert_resource(crate::creatures::hair_budget::HairSolving::Background);
         let world = app.world_mut();
-        world.spawn((Camera3d::default(), GlobalTransform::from_xyz(0., 0., 34.)));
+        world.insert_resource(crate::render_profile::RenderProfile::low());
+        let mut camera = Camera::default();
+        if let Some(height) = height {
+            camera.viewport = Some(bevy::camera::Viewport {
+                physical_size: UVec2::new(16 * height / 9, height),
+                ..default()
+            });
+            camera.computed.clip_from_view = Projection::default().get_clip_from_view();
+        }
+        world.spawn((
+            Camera3d::default(),
+            camera,
+            GlobalTransform::from_xyz(0., 0., distance),
+        ));
         let label = world.spawn_empty().id();
         let ring = world.spawn_empty().id();
         world.entity_mut(root).insert(crate::ActorBody {
@@ -6645,9 +6685,12 @@ mod profile_tests {
         let finish = |app: &mut App| {
             let mut rig = app.world_mut().get_mut::<Rig>(root).unwrap();
             let hair = rig.hair.as_mut().unwrap();
-            assert!(hair.receive(true).is_some());
+            hair.receive(true)
+                .flatten()
+                .expect("scheduled hair fit")
+                .detail
         };
-        finish(&mut app);
+        assert_eq!(finish(&mut app), idle);
         app.update();
         let p = app.world().resource::<MotionProfile>();
         assert_eq!((p.hair_wearer_frames, p.hair_idle_deferrals), (1, 1));
@@ -6662,7 +6705,7 @@ mod profile_tests {
             app.world().resource::<MotionProfile>().hair_contact_frames,
             1
         );
-        finish(&mut app);
+        assert_eq!(finish(&mut app), active);
     }
 
     #[test]

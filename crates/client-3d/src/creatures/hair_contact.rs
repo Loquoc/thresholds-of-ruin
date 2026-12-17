@@ -153,7 +153,7 @@ impl HairState {
     /// drape deformation during slow idle poses. Compare to the last solve
     /// so small movements accumulate and a sudden head toss breaks the hold.
     pub(super) fn defer_idle(&self, frame: Affine3A, detail: ContactDetail, wait: f32) -> bool {
-        // Beyond ten body heights allow a small breathing bob and about
+        // For small silhouettes allow a small breathing bob and about
         // two degrees of head sway before refitting the loose ends.
         let (interval, translation, rotation): (f32, f32, f32) = match detail {
             ContactDetail::Surface => return false,
@@ -1120,7 +1120,11 @@ mod tests {
 
     #[test]
     fn held_idle_locks_track_every_frame_of_a_slow_head_turn() {
-        for detail in [ContactDetail::Chains, ContactDetail::Distant] {
+        use ContactDetail::{Chains, Distant};
+        // Check the small-screen transition against the previous eight-pass
+        // path as well as measuring deferral at each fixed level of detail.
+        for (reference_detail, detail) in [(Chains, Chains), (Distant, Distant), (Chains, Distant)]
+        {
             let look = long_haired_woman();
             let (_, mut a, _, mut exact_meshes) = super::super::rogue_tests::spawn_one(&look);
             let (_, mut b, _, mut held_meshes) = super::super::rogue_tests::spawn_one(&look);
@@ -1137,9 +1141,9 @@ mod tests {
                     * Affine3A::from_rotation_y(yaw)
                     * Affine3A::from_rotation_x(0.012 * (1.3 * t).sin());
                 apply(
-                    solve(exact, frame, dt, false, detail).unwrap(),
+                    solve(exact, frame, dt, false, reference_detail).unwrap(),
                     &mut exact_meshes,
-                    detail,
+                    reference_detail,
                 );
                 held.wait += dt;
                 if held.defer_idle(frame, detail, held.wait) {
@@ -1160,7 +1164,9 @@ mod tests {
                     worst = worst.max(offset.length());
                 }
             }
-            eprintln!("{detail:?} held {skipped}/20 frames, max drift {worst}");
+            eprintln!(
+                "{reference_detail:?} vs {detail:?} held {skipped}/20 frames, max drift {worst}"
+            );
             assert!(skipped >= 10, "{detail:?} skipped {skipped}");
             assert!(worst < 0.009, "{detail:?} drift {worst}");
         }

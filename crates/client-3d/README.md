@@ -368,6 +368,9 @@ and stops it on exit. Other options:
   Initial fitting allows up to 48 relaxation passes per lock. Animated hair
   starts from the previous fit and keeps swept contact with up to eight passes,
   or four beyond ten body heights (minimum ten units) for other characters.
+  Idle NPCs beyond three body heights also use four passes when their
+  projected height is below 128 render pixels. The scalp still follows
+  the head every frame. Movement and reactions end this shortcut.
   At most one distant fit starts per frame, chosen by wait and proximity.
   Minor clipping is possible. The player, close views and initial fits keep
   full contact. Hair samples the current body pose when a solve starts,
