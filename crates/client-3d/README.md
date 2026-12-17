@@ -589,6 +589,36 @@ below 4,096 triangles. A combined draw counts as one mesh at its total size.
 offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.
 
+Check presentation intervals before trading away more distant detail.
+On a Fire HD 10 debug build, Peaceful Menagerie seed 2 at distance 16
+showed 27 creatures. An experimental coarser mesh level cut visible NPC
+body triangles from 455,539 to 323,362 and added 2.2 MiB of resident
+mesh data. We kept the existing meshes. Two 32-second presentation
+samples per version on copies of the same save gave these results in
+run order with the low profile.
+
+| Meshes | FPS | Median interval | p95 | Max | Intervals spanning at least three refreshes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Existing | 28.24 | 33.33 ms | 50.01 ms | 66.69 ms | 133 / 903 |
+| Coarser | 28.08 | 33.34 ms | 50.08 ms | 66.64 ms | 160 / 899 |
+| Coarser | 28.38 | 33.34 ms | 50.04 ms | 66.71 ms | 135 / 909 |
+| Existing | 28.38 | 33.33 ms | 50.01 ms | 50.27 ms | 128 / 908 |
+
+With the existing meshes, forcing `low,scale=0.32,adaptive=off` instead
+of the settled 0.40 gave 29.13 FPS and a 49.98 ms p95 in one sample.
+Disabling FXAA alone gave 28.63 FPS with a 50.01 ms p95. Neither
+change eliminated regular three-refresh intervals. These checks
+cover one wide view on one device. Recheck closer views and release
+builds separately.
+
+Forcing `low,rigid_batches=on` also changes which meshes are eligible
+for reduction. In one run of that same view, drawn mesh instances fell
+from about 650 to 370, but visible NPC body triangles rose to 687,548
+and player triangles rose from 90,060 to 165,086. Presentation fell to
+25.66 FPS with 281 of 820 intervals spanning at least three refreshes.
+To isolate the cost of grouping, hold player and NPC detail fixed and
+check both triangle counts before comparing timings.
+
 Free-hanging cloaks and high-back panels use the same GPU skinning path.
 The top two rows stay pinned while the hem follows the swing of the pivot.
 Each wearer has independent joints. The cloth mesh stays immutable.
@@ -640,6 +670,13 @@ To compare frame scheduling with the same loading policy, compare
 `full,scheduling=parallel` and `full,scheduling=serial` on copies of the
 same save. To isolate model loading, keep scheduling fixed and change
 `parallel_models`.
+
+On the Fire HD 10 in the distance 16 Menagerie check above, a single
+`low,scheduling=parallel` run delivered 16.50 FPS with a 99.92 ms p95
+presentation interval. The default serial runs delivered 28.24–28.38 FPS
+with a 50.01 ms p95. Changing scheduling also changes task pool sizes
+and skips thread pinning on Android. Disabling pinning alone gave
+27.88 FPS with a 50.04 ms p95 in one run.
 
 With serial scheduling and parallel model loading on Android, Bevy assigns
 three eighths of available cores to background computation, rounded to the
