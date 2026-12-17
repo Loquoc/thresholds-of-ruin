@@ -1327,6 +1327,62 @@ fn tablet_limits_a_loaded_wisps_glow_without_dimming_other_lights() {
 }
 
 #[test]
+fn spectral_distance_meshes_reduce_work_without_changing_optics_or_cloth() {
+    use bevy::light::NotShadowCaster;
+    for (woman, mode) in [(true, Detail::Compact), (false, Detail::Batched)] {
+        let mut world = world();
+        let mut generator = generator(&world);
+        let look = Look::preview_adjusted(CreatureModel::Ghost, 42, |v| v.woman = woman);
+        let root = world.spawn_empty().id();
+        let mut rig = generator.prepare_with_detail(&look, mode).install(
+            &mut world,
+            root,
+            &mut generator.sources,
+        );
+        let mut parts = world.query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+        let original: Vec<_> = parts
+            .iter(&world)
+            .map(|(e, m, mat)| (e, m.0.id(), mat.0.id()))
+            .collect();
+        assert!(!original.is_empty());
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        let mut totals = Vec::new();
+        for pixels in [200., 80., 25., 200.] {
+            rig.detail
+                .select(pixels, &mut state.get_mut(&mut world).unwrap());
+            let mut triangles = 0;
+            for &(part, full, material) in &original {
+                let mesh = world.get::<Mesh3d>(part).unwrap().0.id();
+                assert!(world.get::<NotShadowCaster>(part).is_some());
+                assert_eq!(
+                    world
+                        .get::<MeshMaterial3d<StandardMaterial>>(part)
+                        .unwrap()
+                        .0
+                        .id(),
+                    material
+                );
+                if pixels == 200. || world.get::<BodySurface>(part).is_none() {
+                    assert_eq!(mesh, full);
+                }
+                triangles += world
+                    .resource::<Assets<Mesh>>()
+                    .get(mesh)
+                    .unwrap()
+                    .indices()
+                    .unwrap()
+                    .len()
+                    / 3;
+            }
+            totals.push(triangles);
+        }
+        eprintln!("spectral triangles woman={woman} full/mid/far/restored {totals:?}");
+        assert_eq!(totals[0], totals[3]);
+        assert!(totals[2] < totals[1] && totals[1] < totals[0], "{totals:?}");
+    }
+}
+
+#[test]
 fn spectral_body_shadow_policy_survives_loading_and_corpse_reclaim() {
     use crate::lighting::{shade, Appearance, CorpseOpacity};
     use bevy::light::NotShadowCaster;

@@ -52,9 +52,17 @@ Two disposable Windows server fixtures used wandering actors with selected
 female appearances. With the low profile and a 0.5 detail scale, the client
 reported distant meshes at multiple visible positions for all 12 role and
 armor examples and 12 of the 13 creature variants. The translucent ghost
-moved at full detail. Its meshes carry `NotShadowCaster`, which excludes them
-from [detail preparation](src/creatures/detail.rs). The solid ghost switched
-detail normally. These fixtures exercise presentation independently of
+initially stayed at full detail. [Mesh reduction](src/creatures/detail.rs)
+now treats shadow casting independently. The ghost keeps its materials
+and shadow policy, and the separate animated train and veil stay intact.
+In a follow-up Windows scene all eight translucent ghosts switched detail.
+Their eligible visible parts used 131,836 of 652,781 triangles with a mix
+of intermediate and far meshes. This excludes unreduced parts and the
+player. On the Kindle test build the same eight-ghost fixture at camera
+distance 8.5 with the default low profile used 87,924 of 703,013 eligible
+triangles. The reduced meshes occupied about 5.8 MiB. These are geometry
+counts, independent of frame time. The solid ghost already switched detail
+normally. These fixtures exercise presentation independently of
 species behavior and normal spawn frequencies.
 
 On a Kindle test build, five scripted groups each rendered a front view and

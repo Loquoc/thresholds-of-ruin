@@ -316,12 +316,13 @@ pub(super) fn prepare(
         })
         .collect();
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
+    // Unlike rigid batching, this only swaps mesh handles on existing
+    // entities. Shadowless bodies keep their material and draw order.
     let mut surfaces = world.query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>), (
         With<BodySurface>,
         With<Aabb>,
         Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
         Without<crate::picking::LooseBounds>,
-        Without<bevy::light::NotShadowCaster>,
     )>();
     for (entity, mesh, skin) in surfaces.iter(world) {
         // Only cached ModelParts carry the fixed soft-body palette.

@@ -172,7 +172,7 @@ class Native3DProcesses(ProcessTestCase):
                          "the material world", "P must request a voluntary return")
         self.escape_window(window, native)
 
-    def test_chapel_glimpsed_ghost_can_be_attacked_with_native_mouse(self):
+    def chapel_glimpse(self):
         self.server(scenario="haunted-chapel", seed=7)
         player, frame = self.client()
         for _ in range(3):
@@ -188,6 +188,26 @@ class Native3DProcesses(ProcessTestCase):
             self.fail("seed 7 did not produce a ghost glimpse")
         self.assertEqual(ghost["gender"], "male", "the fixed-seed, genuinely glimpsed ghost")
         player.stop()
+        return ghost
+
+    @model_generation.local
+    def test_spectral_ghost_uses_distance_meshes(self):
+        ghost = self.chapel_glimpse()
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--distance", "24", "--capture", self.directory / "ghost-detail",
+            "--capture-every", "0.25",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low,lod=on,lod_scale=0.5"})
+        frame = self.captured(window, lambda f: f["has_control"] and f["pending_models"] == 0
+                              and any(a["target"] == ghost["id"] and a["model_ready"] for a in f["actors"]))
+        target = next(a for a in frame["actors"] if a["target"] == ghost["id"])
+        self.assertEqual(target["model"], "Ghost")
+        self.assertIsNotNone(target["screen"])
+        self.assertTrue(target["distant_meshes"])
+        self.escape_window(window, self.native_keys(window))
+
+    def test_chapel_glimpsed_ghost_can_be_attacked_with_native_mouse(self):
+        ghost = self.chapel_glimpse()
         attacks = []
         def observe(message):
             if message.get("type") == "update":
