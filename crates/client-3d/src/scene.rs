@@ -1674,7 +1674,7 @@ pub(super) fn react(
                         &mut library,
                         &mut meshes,
                         action,
-                        from,
+                        (caster_entity, from.0, from.1),
                         to,
                         outcome == tor_protocol::AbilityOutcome::Applied,
                     )

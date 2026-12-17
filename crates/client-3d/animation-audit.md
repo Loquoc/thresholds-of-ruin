@@ -124,14 +124,23 @@ to 0.051 world units for the Nymph and from 0.074 to 0.040 for the
 Leprechaun. The contact position at tick 22 and the paths of both feet
 matched the original Windows captures. No item appears in the hand.
 
+### Cast and Hex
+
+The [spell release scene](review-scripts/spell-release.json) compares a
+Mage's right hand with the midpoint between a Leprechaun's hands. The
+fallback origin used to miss those points by 0.317 and 0.080 world units
+respectively. In the 50 Hz Windows captures both errors fell below 0.000001.
+At launch the client samples the posed hierarchy once. A missing rig or
+hand keeps the old estimate. Server-supplied paths remain authoritative.
+The origin is the start of the flight. The first visible frame can show
+the bolt farther along if the frame spans the release time.
+
 ### Remaining checks
 
 - **Strike** needs a second pass at small projected sizes. Check the hand
   and equipment trajectory in world space during the turn. Keep Strike's
   existing cloak clearance and the planted rear foot. Check free-hand
   expression during Touch separately from the reach.
-- **Cast and Hex** still need a comparison of the hand and effect origin on
-  different rigs. Keep Hex's symmetrical sustained gesture distinct.
 - **Gesture, SpectralTouch, Focus, Drain, Guard, Step, Mend,
   Breath, Gaze and Bite** need role-specific checks rather than a blanket
   speed change. Verify the ghost's open-palm

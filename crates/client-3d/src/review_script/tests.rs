@@ -10,6 +10,20 @@ fn parse(value: Value) -> Result<Script, String> {
     Script::parse(&serde_json::to_vec(&value).unwrap())
 }
 #[test]
+fn spell_target_is_limited_to_explicit_cast_and_hex_captures() {
+    let mut v = fixture();
+    v["captures"][0]["tick"] = json!(30);
+    v["events"] = json!([{"actor":"woman","tick":1,"operation":{"type":"action","name":"falter","spell_target":[0,1,3]}}]);
+    assert!(parse(v.clone()).is_ok());
+    assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap()).is_err());
+    v["events"][0]["operation"]["name"] = json!("jump");
+    assert!(parse(v.clone()).is_err());
+    v["events"][0]["operation"]["name"] = json!("spark_lance_cold");
+    v["events"][0]["operation"]["spell_target"] = json!([0, 1, 1001]);
+    assert!(parse(v).is_err());
+}
+
+#[test]
 fn script_resolves_exact_compositions_and_rejects_fallbacks() {
     let script = parse(fixture()).unwrap();
     assert!(script.actors[0].look().unwrap().woman());
@@ -279,7 +293,10 @@ fn action_events_restart_and_cancel_without_changing_composition_or_motion() {
             &mut velocity,
             &mut anim,
             &mut transform,
-            &Operation::Action { name: name.into() }
+            &Operation::Action {
+                name: name.into(),
+                spell_target: None
+            }
         ));
         if name == "jump" {
             assert!(matches!(anim.action, Some((creatures::Move::Jump, 0.0))));

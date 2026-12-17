@@ -58,6 +58,11 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
+[Spell release](spell-release.json) shows a Mage casting fire at tick 25
+and a Leprechaun releasing Hex at tick 28. Compare each launch against the
+posed right hand or the midpoint of the two hands. The gameplay camera
+shows how the two gestures read as the bolts depart.
+
 [Fey theft](fey-filch.json) shows the Nymph and Leprechaun distracting
 with the left hand and stealing with the right. Watch the empty hand travel
 from full reach at tick 22 to the belt at tick 33 in both views. The elbow
@@ -135,8 +140,12 @@ on the actor.
 - `action`: `name` can be `jump`, `strike`, `thrust`, `heavy`, `focus`, `gesture`,
   `cancel`, or an exact ability ID with an authored animation recipe. For
   example, `{"type":"action","name":"rogue.corrode"}` plays the Aquator's
-  corrosion motion. This replays the pose, not a server action, hit, or
-  target-dependent effect. Unknown names are rejected. A named action
+  corrosion motion. By default only the motion plays. An offline capture
+  can give Cast or Hex a `spell_target` point in world coordinates, such as
+  `[0, 1, 3]`, to preview the client's fallback flight without a hit flash.
+  Set the actor's yaw separately. The manifest includes `spell_origins`
+  for launched fallback bolts still in flight, sorted by world X.
+  Live playback rejects this field. Unknown names are rejected. A named action
   starts/restarts at phase zero at its timestamp; the following interval advances
   it. Action starts require tick 1 or later; tick zero holds the generated
   rest pose, with the actor facing its authored `yaw`.

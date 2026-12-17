@@ -745,6 +745,26 @@ fn apply(
             }
             let ActorState { spec, velocity } = &mut *actor;
             rebuild |= apply_operation(spec, velocity, &mut anim, &mut transform, &event.operation);
+            if let Operation::Action {
+                spell_target: Some(point),
+                ..
+            } = &event.operation
+            {
+                let (motion, _) = anim.action.expect("validated spell");
+                creatures::stage(
+                    &mut commands,
+                    &mut library,
+                    &mut meshes,
+                    motion,
+                    (
+                        entity,
+                        transform.translation,
+                        spec.look().expect("validated actor").height(),
+                    ),
+                    Some((Vec3::from_array(*point), 0.0)),
+                    false,
+                );
+            }
             if matches!(
                 event.operation,
                 Operation::Action { .. } | Operation::Death { .. } | Operation::Teleport { .. }
@@ -780,7 +800,7 @@ fn apply_operation(
     operation: &Operation,
 ) -> bool {
     match operation {
-        Operation::Action { name } => {
+        Operation::Action { name, .. } => {
             if let Some(action) = schema::action(name).expect("validated action") {
                 let model = schema::model(&spec.model).expect("validated model");
                 anim.act(action.for_body(model, spec.held_item.is_some()));
@@ -843,6 +863,7 @@ fn capture(
     mut camera: Query<(&mut Transform, &mut Projection), With<ReviewCamera>>,
     actors: Query<(&ActorState, &Anim, &Transform, &Rig, &Children), Without<ReviewCamera>>,
     joints: Query<&GlobalTransform>,
+    bolts: Query<&creatures::Bolt>,
     held: Query<(&ChildOf, &GlobalTransform), With<crate::scene::HeldItemProp>>,
     skins: Query<(&Mesh3d, &bevy::mesh::skinning::SkinnedMesh)>,
     meshes: Res<Assets<Mesh>>,
@@ -942,8 +963,16 @@ fn capture(
         .find(|c| c.id == shot.camera)
         .unwrap()
         .clone();
-    let report = json!({"name":shot.name,"tick":run.tick,"clock_ns":run.clock.elapsed().as_nanos().to_string(),
+    let mut report = json!({"name":shot.name,"tick":run.tick,"clock_ns":run.clock.elapsed().as_nanos().to_string(),
         "camera":camera_spec,"actors":states,"renderer":adapter,"cpu_timing":run.manifest.get("cpu_timing")});
+    let mut origins: Vec<_> = bolts
+        .iter()
+        .filter_map(creatures::Bolt::launched_origin)
+        .collect();
+    if !origins.is_empty() {
+        origins.sort_by(|a, b| a.x.total_cmp(&b.x));
+        report["spell_origins"] = json!(origins);
+    }
     let output = run.output.clone();
     run.phase = Phase::Pending;
     let screenshot = match offscreen {

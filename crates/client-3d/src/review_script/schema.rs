@@ -167,6 +167,8 @@ pub(super) struct Event {
 pub(super) enum Operation {
     Action {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spell_target: Option<[f32; 3]>,
     },
     Death {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -515,8 +517,18 @@ impl Script {
                 .find(|a| a.id == event.actor)
                 .ok_or("unknown event actor")?;
             match &event.operation {
-                Operation::Action { name } => {
-                    action(name)?;
+                Operation::Action { name, spell_target } => {
+                    let motion = action(name)?;
+                    if let Some(point) = spell_target {
+                        if timeline != Timeline::Capture
+                            || !vector(*point)
+                            || !matches!(motion, Some(Move::Cast(_) | Move::Hex))
+                        {
+                            return Err(
+                                "spell_target requires a bounded Cast or Hex capture".into()
+                            );
+                        }
+                    }
                     if event.tick == 0 {
                         return Err("actions start at tick 1 or later".into());
                     }

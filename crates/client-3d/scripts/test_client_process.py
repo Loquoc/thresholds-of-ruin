@@ -2142,6 +2142,29 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_cast_and_hex_launch_from_the_posed_hands(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "spells"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/spell-release.json", "--capture", output,
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        shots = {frame["name"]: frame for frame in frames}
+        self.assertNotIn("spell_origins", shots["ready"])
+        cast, hex_shot = shots["cast"], shots["hex"]
+        self.assertEqual(len(cast["spell_origins"]), 1)
+        self.assertEqual(len(hex_shot["spell_origins"]), 2)
+        self.assertEqual(cast["spell_origins"][0], hex_shot["spell_origins"][0])
+        self.assertEqual(hex_shot["spell_origins"], shots["flight"]["spell_origins"])
+        right = cast["actors"][0]["joints"]["HandR"][12:15]
+        hands = hex_shot["actors"][1]["joints"]
+        center = [(a + b) / 2 for a, b in zip(hands["HandL"][12:15], hands["HandR"][12:15])]
+        for index, expected in enumerate((right, center)):
+            with self.subTest(spell=index):
+                self.assertLess(math.dist(hex_shot["spell_origins"][index], expected), 0.001)
+
+    @model_generation.local
     def test_fey_filch_draws_the_reaching_hand_back_to_the_belt(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         output = self.directory / "filch"
