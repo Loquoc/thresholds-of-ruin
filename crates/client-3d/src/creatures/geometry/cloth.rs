@@ -1,5 +1,20 @@
 use super::*;
 
+/// Wide value changes survive mesh reduction where individual stitches
+/// disappear. Use each side's resolved fullness for the curved seam.
+pub(super) fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
+    let (center, radii) = bust.mass(if at.x < 0.0 { -1.0 } else { 1.0 }, 0.0);
+    let across = ((at.x - center.x) / radii.x).clamp(-1.0, 1.0);
+    let height = (at.y - center.y) / radii.y;
+    let front = (normal.z * 2.0).clamp(0.0, 1.0);
+    let seam = -0.92 + 0.36 * across * across;
+    let under = (1.0 - (height - seam).abs() * 2.4).max(0.0);
+    let crown = (1.0 - height * height - across * across).max(0.0);
+    let waist = (1.0 - ((at.y - 0.14) / 0.14).abs()).max(0.0);
+    let side = (at.x.abs() / (2.0 * bust.root)).clamp(0.0, 1.0);
+    1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
+}
+
 pub(in crate::creatures) fn limb_form(shape: LimbShape) -> crate::sdf::Sculpt {
     use crate::sdf::{Sculpt, Shape::*};
     if let Some(contour) = shape.contour {

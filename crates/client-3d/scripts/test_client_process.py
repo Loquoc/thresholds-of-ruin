@@ -1966,6 +1966,53 @@ class Native3DProcesses(ProcessTestCase):
         self.check_layered_collar(["plate-mail", "coarse-mantelet"])
 
     @model_generation.local
+    def test_native_wraps_and_medusa_opening_read_in_the_render(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        models = ("Centaur", "Medusa", "Ghost", "SolidGhost")
+        actors = [
+            {"id": "a" + str(i), "model": model, "seed": 18,
+             "body": {"woman": True, "hair": 2}, "outfit": "native", "equipment": [],
+             "position": [(i - 1.5) * 1.24, 0, 0], "yaw": 0}
+            for i, model in enumerate(models)
+        ]
+        script = {
+            "version": 1, "hz": 50, "viewport": [1440, 720], "actors": actors,
+            "cameras": [{"id": "front", "position": [0, 1.25, 4.3],
+                         "target": [0, 1, 0], "fov_degrees": 42}],
+            "events": [], "captures": [{"tick": 0, "name": "wraps", "camera": "front"}],
+        }
+        source = self.directory / "wraps.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "wraps"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "wraps.png").read_bytes())
+        self.assertEqual((w, h), (1440, 720))
+
+        def count(left, top, width, height, match):
+            return sum(match(*row[x * stride:x * stride + 3])
+                       for row in rows[top:top + height] for x in range(left, left + width))
+
+        def gold(r, g, b):
+            return r > 122 and r > g + 12 and g > 0.68 * r and g > 1.35 * b
+
+        def teal(r, g, b):
+            return g > r + 15 and b > r + 10 and g > 65
+
+        with self.subTest(model="Centaur"):
+            self.assertGreater(count(238, 350, 76, 39, gold), 55)
+        with self.subTest(model="Medusa"):
+            # Keep the gold facing at the sides and the center clear of a bar.
+            self.assertLess(count(578, 347, 9, 13, gold), 10)
+            self.assertGreater(count(558, 342, 49, 40, gold), 80)
+        for model, x in zip(models[2:], (854, 1134)):
+            with self.subTest(model=model):
+                self.assertGreater(count(x - 23, 358, 46, 45, teal), 30)
+
+    @model_generation.local
     def test_armor_keeps_the_pharaoh_panel_and_sentinel_neckline(self):
         from render_pixels import decode_png
 

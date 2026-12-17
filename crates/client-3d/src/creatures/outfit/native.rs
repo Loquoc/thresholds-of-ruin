@@ -7,7 +7,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
     if style.trailing_ghost() {
         let mut outfit = Outfit::base(l);
         outfit.bodice.cut = if fem { Neckline::WRAP } else { Neckline::SPLIT };
-        outfit.bodice.edge = l.cloth * 0.88;
+        outfit.bodice.edge = if fem {
+            Vec3::new(0.10, 0.47, 0.46)
+        } else {
+            l.cloth * 0.88
+        };
         if fem {
             outfit.bodice.straps = Straps::Strapless;
         }
@@ -310,7 +314,9 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 // Each kind's sheet sets how low her own garment plunges;
                 // a mage's robe is the open-front court plunge.
                 match style {
-                    Style::Hero | Style::Vampire | Style::Nymph | Style::Caster => Neckline::COURT,
+                    Style::Hero | Style::Vampire | Style::Nymph | Style::Caster | Style::Medusa => {
+                        Neckline::COURT
+                    }
                     // The ghosts' shrouds cross over, knotted at the waist.
                     Style::Phantom | Style::Wraith => Neckline::WRAP,
                     Style::Leprechaun | Style::Troll => Neckline::SPLIT,
@@ -419,6 +425,33 @@ pub(super) fn compose(l: &Look) -> Outfit {
 #[cfg(test)]
 mod waist_ownership_tests {
     use super::*;
+
+    #[test]
+    fn native_monster_cuts_preserve_the_wrap_and_frame_medusas_crown() {
+        for model in [
+            CreatureModel::Medusa,
+            CreatureModel::Ghost,
+            CreatureModel::SolidGhost,
+        ] {
+            let costume = |woman| {
+                compose(&Look::with_choice(
+                    model,
+                    18,
+                    Some(Variant { woman, ..default() }),
+                ))
+                .bodice
+            };
+            let female = costume(true);
+            if model == CreatureModel::Medusa {
+                assert_eq!(female.cut, Neckline::COURT);
+                assert_eq!(costume(false).cut, Neckline::Closed);
+            } else {
+                assert_eq!(female.cut, Neckline::WRAP);
+                assert_eq!(costume(false).cut, Neckline::SPLIT);
+                assert!(female.edge.y - female.edge.x > 0.2);
+            }
+        }
+    }
 
     #[test]
     fn native_role_cuts_frame_the_open_front_without_crossing_it() {

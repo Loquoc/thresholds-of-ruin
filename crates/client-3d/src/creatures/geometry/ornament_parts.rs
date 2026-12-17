@@ -268,8 +268,10 @@ pub(super) fn emit(
             }
         }
         TorsoOrnament::NeckBandAndDisc { metal } => {
-            // A gilt neckline and a bronze disc at the waist.
-            fitted_band(&mut p.metal, skin, 0.42, 0.44, 0.01, metal);
+            // The sewn facing frames an open neckline. Carry the gold
+            // band down to the disc so it never bridges the opening.
+            let y = if neckline.is_some() { 0.07 } else { 0.43 };
+            fitted_band(&mut p.metal, skin, y - 0.01, y + 0.01, 0.01, metal);
             let (at, normal) = torso_surface_frame(skin, Vec2::new(0.0, 0.07), true);
             p.metal
                 .torus(at + normal * 0.02, normal, 0.03, 0.01, 14, 4, metal);
