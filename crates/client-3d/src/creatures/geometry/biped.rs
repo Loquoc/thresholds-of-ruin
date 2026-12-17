@@ -54,6 +54,19 @@ pub(super) struct Figure {
 }
 
 impl Figure {
+    fn has_tabard(&self) -> bool {
+        self.cuirass && self.outfit.regalia.is_none() && !self.furry
+    }
+
+    fn skirt_carries_tabard(&self) -> bool {
+        !self.blocky
+            && self.outfit.robe.is_none()
+            && self
+                .outfit
+                .skirt
+                .is_some_and(|skirt| !skirt.sheer && skirt.length <= self.body.thigh.length)
+    }
+
     /// Only a single opaque, continuous waistband can hide the upper trousers.
     /// Cutaways, layered skirts and custom seams keep their own attachments.
     fn belted_tunic(&self) -> bool {
@@ -424,6 +437,39 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     cloak(kit, &figure, torso);
 }
 
+/// Sew the border and field into a single cloth surface. Intermediate
+/// rows and columns sample the skirt's belt and left/right thigh blends.
+fn tabard(p: &mut Parts, figure: &Figure) {
+    let hips = figure.body.profile.hips;
+    let Heraldry { edge, field, .. } = figure.heraldry;
+    for side in [-1.0, 1.0] {
+        let row = |y: f32| {
+            let t = (0.05 - y) / 0.4;
+            let w = (0.11 + 0.015 * t) * hips;
+            let inner = 0.88 * w;
+            [-w, -inner, -0.04, 0.0, 0.04, inner, w]
+                .map(|x| Vec3::new(x, y, side * (0.205 + 0.028 * t)))
+        };
+        let mut top = row(0.05);
+        for y in [0.0, -0.04, -0.08, -0.12, -0.26, -0.33, -0.35] {
+            let bottom = row(y);
+            for i in 0..top.len() - 1 {
+                let color = if i == 0 || i + 2 == top.len() || y < -0.33 {
+                    edge
+                } else {
+                    field
+                };
+                p.matte.quad_out(
+                    [top[i], bottom[i], bottom[i + 1], top[i + 1]],
+                    Vec3::ZERO,
+                    color,
+                );
+            }
+            top = bottom;
+        }
+    }
+}
+
 /// The pelvis, seat and lower garments that ride the hips.
 fn hip_parts(p: &mut Parts, figure: &Figure) {
     let &Figure {
@@ -431,11 +477,9 @@ fn hip_parts(p: &mut Parts, figure: &Figure) {
         style,
         body,
         outfit,
-        heraldry,
         fitted_robe,
         blocky,
         furry,
-        cuirass,
         ref waist_support,
         ..
     } = figure;
@@ -530,38 +574,8 @@ fn hip_parts(p: &mut Parts, figure: &Figure) {
         .emit(p);
         return;
     }
-    if cuirass && outfit.regalia.is_none() {
-        // Long tabard panels front and back, gilt-edged, falling past the belt.
-        for (z, lean) in [(0.19f32, -0.07f32), (-0.19, 0.07)] {
-            let down = Vec3::new(0.0, 1.0, lean).normalize();
-            let out = Vec3::Z * z.signum();
-            p.metal.extrude(
-                &[
-                    Vec2::new(-0.11 * body.profile.hips, 0.0),
-                    Vec2::new(0.11 * body.profile.hips, 0.0),
-                    Vec2::new(0.125 * body.profile.hips, -0.4),
-                    Vec2::new(-0.125 * body.profile.hips, -0.4),
-                ],
-                Vec3::new(0.0, 0.05, z),
-                Vec3::X,
-                down,
-                0.012,
-                heraldry.edge,
-            );
-            p.matte.extrude(
-                &[
-                    Vec2::new(-0.097 * body.profile.hips, 0.0),
-                    Vec2::new(0.097 * body.profile.hips, 0.0),
-                    Vec2::new(0.11 * body.profile.hips, -0.38),
-                    Vec2::new(-0.11 * body.profile.hips, -0.38),
-                ],
-                Vec3::new(0.0, 0.05, z) + out * 0.01,
-                Vec3::X,
-                down,
-                0.012,
-                heraldry.field,
-            );
-        }
+    if figure.has_tabard() && !figure.skirt_carries_tabard() {
+        tabard(p, figure);
     }
     let belt = super::robe::belt_on(body, BELT_CENTER_Y, waist_support);
     // Caster cloth and its band already share a dedicated hip-frame rig.
@@ -1804,6 +1818,9 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 &mut p.matte
             };
             skirt_cloth(b, surface, skirt);
+            if index == outfit_base && figure.has_tabard() && figure.skirt_carries_tabard() {
+                tabard(p, figure);
+            }
         };
         let leg_relief = if index == outfit_base
             && kit.rig.style == Style::Wraith
@@ -2840,6 +2857,23 @@ mod bilateral_tests;
 #[cfg(test)]
 mod retained_layer_tests {
     use super::*;
+
+    #[test]
+    fn sentinel_tabard_hem_shares_the_skirt_on_both_sides() {
+        use crate::creatures::rogue_tests::{points_under, spawn_one};
+        for woman in [false, true] {
+            let look =
+                Look::preview_adjusted(CreatureModel::Sentinel, 42, |body| body.woman = woman);
+            let (world, rig, _, meshes) = spawn_one(&look);
+            let points = points_under(&world, &meshes, rig.skirt_layers[0]);
+            for side in [-1.0, 1.0] {
+                assert!(points
+                    .iter()
+                    .any(|p| p.y < -0.31 * storybook_part(Plan::Biped, J::Hips).y
+                        && p.z * side > 0.1));
+            }
+        }
+    }
 
     #[test]
     fn tassets_and_tunics_stay_seated_in_the_belt_through_motion() {

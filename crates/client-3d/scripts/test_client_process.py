@@ -2151,6 +2151,16 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(window.child.wait(timeout=180), 0)
         frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
         self.assertEqual(len(frames), 13)
+        from render_pixels import decode_png
+
+        _, _, stride, rows = decode_png((output / "dodge.png").read_bytes())
+        # The cream underskirt should stay behind the center of the gray tabard.
+        exposed = 0
+        for row in rows[333:351]:
+            for x in range(630, 646):
+                r, g, b = row[x * stride:x * stride + 3]
+                exposed += r > 155 and g > 145 and r > b + 20
+        self.assertLess(exposed, 18)
         for actor in (0, 1):
             poses = {f["name"]: f["actors"][actor]["joints"] for f in frames}
 
