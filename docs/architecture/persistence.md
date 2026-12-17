@@ -203,7 +203,7 @@ payload.
 
 Castagnoli CRC32C covers an optional binding context (`save_id` for `TORJ` and
 `TORC`, `save_id || last_seq_le` for `TORH`, empty for `TORB`/`TORR`/`TORP`/`TORS`),
-followed by header bytes 4â€“19 and the encoded body. Binding `save_id` in the
+followed by header bytes 4–19 and the encoded body. Binding `save_id` in the
 checksum eliminates per-row JSON wrapper envelopes and obsolete `generation`
 fields while rejecting cross-save splicing. Uncompressed payloads are bounded to
 1 MiB for journal records, 16 MiB for region records, and 64 MiB for checkpoints,

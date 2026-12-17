@@ -49,7 +49,8 @@ pub enum Settled {
 pub enum Silence {
     /// A known failure arrived, but its input permissions did not.
     FailedWithoutPermissions,
-    /// The outcome is uncertain; history after reconnecting is authoritative.
+    /// Silence cannot establish admission. Reconnect and check the original
+    /// request before deciding whether another action is safe.
     Unanswered,
 }
 

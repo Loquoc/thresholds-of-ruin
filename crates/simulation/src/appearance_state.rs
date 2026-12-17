@@ -76,7 +76,7 @@ const HALLUCINATION_DURATION_RING: usize = 1024;
 
 /// Pure random-access disguise interval. key.phase is the condition generation
 /// for this duration stream, NOT the resulting catalog selector phase.
-/// The private ring repeats durations only after at least204800 ticks; selector
+/// The private ring repeats durations only after at least 204,800 ticks; selector
 /// interval numbers keep increasing, so catalog appearances do not loop with it.
 /// Typical reads stop at the requested interval, without generating the ring.
 /// No game RNG, per-entity state, world membership or query order is involved.

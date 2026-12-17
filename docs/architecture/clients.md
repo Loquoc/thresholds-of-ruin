@@ -524,7 +524,14 @@ views count once; self-sight is not discovery. A figure leaving perception is no
 assumed dead/moved. Door-change facts never name an unseen cause. Hidden-only
 boundaries can be suppressed; repeated or skipped pictures must neither repeat
 narration nor erase issued outcomes. Snapshot/reset establishes a new state base
-without replaying old notices. Narration is not durable history.
+without replaying old notices. The live narration queue is ephemeral. Live
+narration and authorized History can use the same committed facts, such as a
+queued action’s perceptible failure or an item label the character knew at
+the time. History does not recompute those facts from current knowledge;
+clients may present the shared facts differently. Character-private feedback
+(including automatic transfer refusal) follows the character; a manual transfer
+refusal is private to its submitter or resumer. Spectator attachments receive
+neither. See the [wire disclosure rules](../reference/protocol.md#connection-and-control).
 
 Ordered-strike presentation uses only the attached actor's disclosed `sequence`
 progress and each perceived ability event's actual primary ordinal. It describes

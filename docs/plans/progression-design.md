@@ -7,7 +7,7 @@ recovery, the starter class techniques and constructed Rogue roster are implemen
 Current ownership and effects live in [progression](../reference/progression.md),
 [combat](../reference/combat.md) and [creature rules](../reference/creature-rules.md).
 The [implementation record](progression.md) preserves sequence and acceptance;
-[status](../status.md) owns unfinished scope.
+[roadmap](README.md#roadmap) owns unfinished scope.
 
 The catalog here starts from the maintainer's *Thresholds of Ruin Simulation
 Talent Design* proposal (Revision 2, 12 October 2026). That proposal is kept

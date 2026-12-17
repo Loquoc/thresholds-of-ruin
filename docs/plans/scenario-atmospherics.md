@@ -1,7 +1,9 @@
 # Scenario atmospherics
 
-Proposed implementation plan for scenario authors and the server, Text, ASCII,
-headless and 3D maintainers. A biome supplies reusable atmospheric defaults.
+Original rollout design for scenario authors and the server, Text, ASCII,
+headless and 3D maintainers. Use the [current package reference](../reference/scenario-packages.md)
+and [script interface](../reference/scripting.md#build-time-region-dressing) for shipped syntax.
+The proposed fragments below are design material, not current authoring instructions. A biome supplies reusable atmospheric defaults.
 The server decides which shared details exist and which an actor perceives.
 Clients choose their words, glyphs, meshes and emphasis. The design target is
 a player who can switch clients halfway through exploring a place and still

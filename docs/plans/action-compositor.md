@@ -11,6 +11,8 @@ references describe current behavior.
 
 ## Problem
 
+This section describes the pre-compositor baseline. See [current status](../status.md#implemented-scope) for what shipped.
+
 The [3D client](../../crates/client-3d/README.md) draws each server update as it
 arrives, spaced only by a fixed 90 ms connection pace:
 

@@ -1,7 +1,9 @@
 # Python bot API and Rogue-O-Matic implementation plan
 
-Proposed follow-up to PR #27, based on merged main at `496de9a8`. The first
-checkpoint is a fresh campaign baseline and one recorded stair crossing.
+Original follow-up design for PR #27, based on `496de9a8`. Read the
+[bot API](../reference/bot-client.md) for shipped facilities and the
+[roadmap](README.md#roadmap) for the pause and resumption gates. The sequence
+below is retained as design rationale, not a queue to repeat from step one.
 
 ## Goals and ownership
 
@@ -85,15 +87,8 @@ records or reconstruct footprint geometry identifies work still to do. Replay
 each example successfully. Give each shared rule one implementation owner and
 a focused test.
 
-**Campaign reliability.** The agreed first qualification target is at least
-16 independently verified victories on held-out seeds 71001 through 71020.
-Reserve these seeds exclusively for qualification. Run each seed once from a fresh save with
-ordinary enemies and nutrition under the pinned configuration. Count all
-scheduled seeds in the denominator. Report deaths, budget exhaustion, stalls
-and infrastructure failures separately. Count a victory only when a fresh
-ordinary player connection confirms victory with the Amulet. Record the first
-bundled victory as an intermediate milestone. If held-out failures guide further
-tuning, reserve fresh seeds for the next qualification.
+**Campaign reliability.** The target and evidence rules are in [fresh campaign qualification](../development/rogue-o-matic-parity.md#fresh-campaign-qualification).
+The old numbered cohort is development evidence, not a fresh qualification set.
 
 ## Server, protocol and common-client findings
 

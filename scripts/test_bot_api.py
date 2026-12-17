@@ -302,7 +302,7 @@ class BotApiTests(unittest.TestCase):
 
     def test_cell_illumination_survives_recording_and_a_missing_field_is_unlit(self):
         import json
-        # Protocol 81 omits cell fields that hold their default, `lit: false` included.
+        # The wire omits cell fields that hold their default, `lit: false` included.
         cells = [{"key": str(x), "position": {"x": x, "y": 0, "z": 0}} for x in range(3)]
         cells[0]["lit"], cells[1]["lit"] = False, True
         turn = Turn({"state": {"observation": {"visible_cells": cells}}, "readiness": {}})

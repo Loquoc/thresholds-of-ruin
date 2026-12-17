@@ -290,7 +290,9 @@ gives terminal status, deepest floor and submitted actions.
 On seed 49 the bot waited until ground contact returned and then descended.
 Its final player observation did not establish a death. The seed-47 death on
 floor 17 followed two applied melee strikes. None of these runs acquired the
-Amulet. Seeds 71001–71020 remain reserved for the 16-of-20 qualification.
+Amulet. At this checkpoint, 71001–71020 were proposed for qualification.
+Later [development trials](rogue-o-matic-findings.md) used seeds from that
+range, so it is no longer an untouched cohort.
 
 A fresh diagnostic on seed 47 reproduced the floor-17 death at tick 780440.
 With a medusa adjacent, recovery from 34 to 35 of 69 Health made the bot
@@ -435,8 +437,25 @@ the existing ordinary player disclosures and action interfaces.
    decision tradeoffs and complete campaigns to measure victories, Amulet
    acquisition, survival depth, paid searches, and nutrition at floor
    transitions. Seeds 42, 47 and 49 are repeatable development cases. Seeds
-   45 and 46 were used in earlier evaluations. The current qualification
-   requires 16 independently verified wins on fresh seeds 71001 through 71020.
+   45 and 46 were used in earlier evaluations. Separate development seeds
+   from the [qualification cohort](#fresh-campaign-qualification).
+
+## Fresh campaign qualification
+
+When the [roadmap](../plans/README.md#roadmap) reopens campaign work, freeze
+the candidate server, scenario, bindings, policy, action budget and timeout.
+Before tuning against them, record 20 seeds that have not been used for
+development, diagnosis or replay. Do not reuse the originally proposed
+71001–71020 cohort: the findings log records development runs within it.
+
+The target remains **at least 16 independently verified escapes out of 20**.
+Start each scheduled seed from a fresh save with ordinary enemies and
+nutrition. Count every scheduled seed in the denominator. Report acquisition
+and escape separately, along with deaths, budget exhaustion, stalls and
+infrastructure failures. Count an escape only when a fresh ordinary player
+attachment confirms victory and possession of the Amulet. A development-seed
+victory demonstrates feasibility, not a fresh win rate. Once qualification
+results inform tuning, use another untouched cohort for the next qualification.
 
 ## Reproduce campaigns
 

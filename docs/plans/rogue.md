@@ -3,7 +3,7 @@
 The goal is Rogue's generated-dungeon, survival and descent/retrieval/ascent
 experience using **shared TOR mechanics**. The [pinned Rogue reference](../research/rogue-5.4.4/README.md)
 is evidence for content and behavior intent, not a second combat/timing engine or
-an executable-parity commitment. [Current status](../status.md) owns scope;
+an executable-parity commitment. [Current status](../status.md) owns shipped scope, the [roadmap](README.md#roadmap) owns sequencing, and
 [shared requirements](requirements.md) own reusable systems.
 
 ## Adaptation decisions
