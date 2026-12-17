@@ -147,6 +147,30 @@ pub(super) fn belt_with_finish(
         Some(HipDecoration::RaggedApron { .. }) if body.woman => Vec3::new(0.11, 0.15, 0.16),
         _ => uniform.leather.map_or(LEATHER * 0.8, insignia::rgb),
     };
+    if let Some(trim) = uniform.trim.filter(|_| body.woman && hip.is_none()) {
+        // The front dips into the split tabard. Fit each row to its actual
+        // height and reuse its edges for the next panel and binding.
+        let row = |step: usize| {
+            let angle = TAU * (step % 40) as f32 / 40.;
+            let dip = (1. - angle.sin().abs() * 1.35).max(0.) * angle.cos().max(0.);
+            let bottom = BELT_BOTTOM_Y + 0.009 - 0.047 * dip;
+            [0., 0.012, 0.045, 0.057].map(|dy| point(body, support, bottom + dy, angle, 0.008))
+        };
+        let mut a = row(0);
+        for step in 1..=40 {
+            let b = row(step);
+            for i in 0..3 {
+                let (layer, tint) = if i == 1 {
+                    (&mut p.satin, color)
+                } else {
+                    (&mut p.metal, insignia::rgb(trim))
+                };
+                layer.quad_out([a[i], b[i], b[i + 1], a[i + 1]], Vec3::Y * a[i].y, tint);
+            }
+            a = b;
+        }
+        return;
+    }
     band(
         &mut p.satin,
         body,

@@ -3,6 +3,35 @@ use super::*;
 const PLATE_KNEE_COP_RADII: Vec3 = Vec3::new(0.07, 0.07, 0.06);
 const PLATE_KNEE_WING_RADII: Vec3 = Vec3::new(0.015, 0.05, 0.04);
 
+/// A ridged knee cop. The rolled edge and face share vertices on the
+/// same outline, keeping the trim clear of the plate during a deep bend.
+fn heraldic_knee(surface: &mut Builder, face: Vec3, trim: Vec3) {
+    let outline = [
+        (0., 0.093),
+        (0.055, 0.062),
+        (0.074, 0.),
+        (0.052, -0.063),
+        (0., -0.09),
+        (-0.052, -0.063),
+        (-0.074, 0.),
+        (-0.055, 0.062),
+    ];
+    let center = Vec3::Z * 0.03;
+    for (&(x, y), &(u, v)) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+        let point = |x: f32, y: f32, s: f32, z: f32| Vec3::new(x * s, y * s, z - 0.32 * x.abs());
+        let a = point(x, y, 1., 0.074);
+        let b = point(u, v, 1., 0.074);
+        let c = point(x, y, 0.8, 0.08);
+        let d = point(u, v, 0.8, 0.08);
+        let e = point(x, y, 0.86, 0.012);
+        let f = point(u, v, 0.86, 0.012);
+        surface.tri_out([Vec3::Z * 0.101, c, d], center, face * 1.05);
+        surface.quad_out([a, b, d, c], center, trim);
+        surface.quad_out([a, e, f, b], center, face * 0.84);
+        surface.tri_out([e, Vec3::NEG_Z * 0.023, f], center, face * 0.7);
+    }
+}
+
 /// Everything a biped's parts are cut from: the wearer, what it wears and
 /// the colour of each layer, resolved once before any part is built.
 pub(super) struct Figure {
@@ -194,8 +223,22 @@ impl Figure {
         let mut outfit = composition.outfit;
         let uniform = insignia::uniform(&l);
         if l.equipment.body.is_none() {
-            if let (Some(skirt), Some(dye)) = (&mut outfit.skirt, uniform.secondary) {
-                skirt.color = insignia::rgb(dye);
+            if let Some(skirt) = &mut outfit.skirt {
+                if let Some(dye) = uniform.secondary {
+                    skirt.color = insignia::rgb(dye);
+                }
+                if let Some(field) = uniform.primary.filter(|_| fem) {
+                    // Cut the native skirt into open tails. Stop at the knee
+                    // so the tabard and both tails share the thigh solver.
+                    skirt.length = body.thigh.length;
+                    skirt.fullness = 1.32;
+                    skirt.cutaway = true;
+                    skirt.split = 0.154 * body.profile.hips;
+                    skirt.hem = Hem::HighLow(0.16);
+                    skirt.trim = uniform.trim.map(insignia::rgb).or(skirt.trim);
+                    skirt.color = insignia::rgb(field) * 0.84;
+                    skirt.panel = uniform.secondary.map(|dye| (insignia::rgb(dye), 0.036));
+                }
             }
         }
         if outfit.arms == Arms::Plate {
@@ -464,13 +507,32 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
 fn tabard(p: &mut Parts, figure: &Figure) {
     let hips = figure.body.profile.hips;
     let Heraldry { edge, field, .. } = figure.heraldry;
+    let pointed = figure.fem
+        && figure.uniform.primary.is_some()
+        && figure.outfit.skirt.is_some_and(|skirt| skirt.cutaway);
     for side in [-1.0, 1.0] {
+        // The cutaway already owns the back. Keep only the front tongue.
+        if pointed && side < 0.0 {
+            continue;
+        }
         let row = |y: f32| {
             let t = (0.05 - y) / 0.4;
-            let w = (0.11 + 0.015 * t) * hips;
+            let w = if pointed {
+                0.112 - 0.018 * t
+            } else {
+                0.11 + 0.015 * t
+            } * hips;
             let inner = 0.88 * w;
-            [-w, -inner, -0.04, 0.0, 0.04, inner, w]
-                .map(|x| Vec3::new(x, y, side * (0.205 + 0.028 * t)))
+            [-w, -inner, -0.04, 0.0, 0.04, inner, w].map(|x: f32| {
+                // Lift both final rows together to keep a continuous trim
+                // width at the V, with no extra overlay or degenerate tips.
+                let lift = if pointed {
+                    0.064 * (x.abs() / w) * ease((t - 0.45) / 0.5)
+                } else {
+                    0.0
+                };
+                Vec3::new(x, y + lift, side * (0.205 + 0.028 * t))
+            })
         };
         let mut top = row(0.05);
         for y in [0.0, -0.04, -0.08, -0.12, -0.26, -0.33, -0.35] {
@@ -1396,7 +1458,26 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             Vec3::new(-0.34, -0.025, -0.23) * b.max(1.0),
             Vec3::new(0.34, 0.55, 0.255) * b.max(1.0),
             0.008,
-            &|_, normal| plate_color * (0.92 + 0.08 * normal.z.abs()),
+            &|at, normal| {
+                // A fitted field rises into the center of the breastplate.
+                // Paint the existing shell instead of layering another bodice.
+                if let (Some(bust), Some(dye)) = (body.bust, figure.uniform.primary) {
+                    let x = at.x.abs() / b;
+                    let ridge = (0.072 - x).max(0.) * 1.45;
+                    let seam = bust.fold + 0.009 + ridge + (x - 0.115).max(0.) * 0.54;
+                    // Blend the binding over one mesh cell in the direction
+                    // normal to the seam, including its steeper center V.
+                    let distance = (at.y - seam) * if x < 0.072 { 0.57 } else { 1. };
+                    if at.z > 0. && distance < 0.006 {
+                        let field = insignia::rgb(dye) * 0.86;
+                        let metal = plate_color * (0.92 + 0.08 * normal.z.abs());
+                        return field
+                            .lerp(trim, ((distance + 0.019) / 0.012).clamp(0., 1.))
+                            .lerp(metal, ((distance + 0.006) / 0.012).clamp(0., 1.));
+                    }
+                }
+                plate_color * (0.92 + 0.08 * normal.z.abs())
+            },
         );
         fitted_band(surface, cuirass, 0.018, 0.034, 0.004, trim);
         if let Some(cut) = neckline {
@@ -2180,7 +2261,13 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     rim: figure.uniform.trim.map_or(GILT, insignia::rgb),
                     ..PauldronFinish::STEEL
                 };
-                biped_pauldron(p, side, body, finish);
+                fitted_pauldron(
+                    p,
+                    side,
+                    body,
+                    finish,
+                    body.woman && figure.uniform.trim.is_some(),
+                );
                 // Rerebrace lames below the pauldron, each tucked under the last.
                 plate_lames(&mut p.metal, &rerebrace_lames(body), sleeve);
             }
@@ -2379,9 +2466,14 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             } else if outfit.legs == Legs::Plate {
                 // Cuisses over the mail: overlapping lames down to the knee cop.
                 sculpted_limb(&mut p.matte, body.thigh, pants);
+                // The cutaway covers the top two rings. Leave their mail
+                // lining in place so the upper plate can't pierce the skirt.
+                let bands = cuisse_lames(body);
+                let open_skirt =
+                    body.woman && figure.uniform.primary.is_some() && l.equipment.body.is_none();
                 plate_lames(
                     insignia::plate(p, figure.uniform.metal),
-                    &cuisse_lames(body),
+                    if open_skirt { &bands[2..] } else { &bands },
                     figure.uniform.metal.map_or(STEEL, insignia::metal),
                 );
             } else if trousered {
@@ -2425,13 +2517,17 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 // A knee cop with a wing.
                 let face = figure.uniform.metal.map_or(STEEL, insignia::metal);
                 let surface = insignia::plate(p, figure.uniform.metal);
-                surface.blob(
-                    Vec3::new(0.0, 0.0, 0.03),
-                    PLATE_KNEE_COP_RADII,
-                    2,
-                    0.0,
-                    face * 1.05,
-                );
+                if let Some(trim) = figure.uniform.trim.filter(|_| body.woman) {
+                    heraldic_knee(surface, face, insignia::rgb(trim));
+                } else {
+                    surface.blob(
+                        Vec3::new(0.0, 0.0, 0.03),
+                        PLATE_KNEE_COP_RADII,
+                        2,
+                        0.0,
+                        face * 1.05,
+                    );
+                }
                 surface.blob(
                     Vec3::new(side * 0.05, 0.0, 0.02),
                     PLATE_KNEE_WING_RADII,
@@ -2917,6 +3013,71 @@ mod bilateral_tests;
 #[cfg(test)]
 mod retained_layer_tests {
     use super::*;
+
+    #[test]
+    fn female_livery_knee_has_a_closed_faceted_edge_and_uses_trim_in_its_cache_key() {
+        use tor_protocol::livery::Livery;
+        let mut parts = Parts::default();
+        heraldic_knee(&mut parts.metal, STEEL, GILT);
+        let mut edges = std::collections::HashMap::new();
+        for [a, b, c] in parts.metal.surface_triangles() {
+            assert!((b - a).cross(c - a).length_squared() > 1e-10);
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                let mut pair = [
+                    x.to_array().map(f32::to_bits),
+                    y.to_array().map(f32::to_bits),
+                ];
+                pair.sort();
+                *edges.entry(pair).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(edges.len(), 72);
+        assert!(edges.values().all(|n| *n == 2));
+        let first = Livery::CRIMSON;
+        let next = Livery {
+            trim: Livery::ROYAL.trim,
+            ..first
+        };
+        assert_ne!(
+            insignia::for_part(first, "shinl"),
+            insignia::for_part(next, "shinl")
+        );
+        assert_eq!(
+            insignia::for_part(first, "legl"),
+            insignia::for_part(next, "legl")
+        );
+    }
+
+    #[test]
+    fn female_livery_sews_the_pointed_tabard_and_split_tails_to_one_skirt() {
+        use crate::creatures::rogue_tests::{points_under, spawn_one};
+        use tor_protocol::livery::Livery;
+        let guard = Look::preview_adjusted(CreatureModel::Sentinel, 42, |body| body.woman = true);
+        let fit = |look: &Look| Figure::resolve(HumanoidBody::resolve(look), look);
+        let plain = fit(&guard).outfit.skirt.unwrap();
+        let only_mark = guard.clone().liveried(Some(Livery {
+            emblem: Livery::ROYAL.emblem,
+            ..default()
+        }));
+        assert_eq!(fit(&only_mark).outfit.skirt.unwrap(), plain);
+
+        let look = guard.liveried(Some(Livery::CRIMSON));
+        let figure = fit(&look);
+        let skirt = figure.outfit.skirt.unwrap();
+        assert!(skirt.cutaway && skirt.split > 0.1 && skirt.length > plain.length);
+        assert!(figure.skirt_carries_tabard());
+        let (world, rig, _, meshes) = spawn_one(&look);
+        assert_eq!(rig.skirt_layers.len(), 1);
+        let points = points_under(&world, &meshes, rig.skirt_layers[0]);
+        let scale = storybook_part(Plan::Biped, J::Hips);
+        let tip = Vec3::new(0., -0.35, 0.233) * scale;
+        assert!(points.iter().any(|p| p.distance(tip) < 0.001));
+        assert!(points.iter().any(|p| p.z < 0.0 && p.y < -0.42 * scale.y));
+        for side in [-1., 1.] {
+            let corner = Vec3::new(side * 0.094 * figure.body.profile.hips, -0.286, 0.233) * scale;
+            assert!(points.iter().any(|p| p.distance(corner) < 0.001));
+        }
+    }
 
     #[test]
     fn sentinel_tabard_hem_shares_the_skirt_on_both_sides() {

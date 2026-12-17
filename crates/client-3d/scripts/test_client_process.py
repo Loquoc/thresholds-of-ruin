@@ -2142,6 +2142,45 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_female_livery_keeps_the_guard_silhouette_and_markings_without_the_shield(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "crimson"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/crimson-guard.json", "--capture", output, "--offscreen",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual([f["name"] for f in frames],
+                         ["guard", "reverse", "gameplay", "brace", "dodge", "unshielded"])
+        _, _, stride, rows = decode_png((output / "unshielded.png").read_bytes())
+
+        def area(x0, x1, y0, y1, pigment):
+            return sum(pigment(*row[x * stride:x * stride + 3])
+                       for row in rows[y0:y1] for x in range(x0, x1))
+
+        def gold(r, g, b):
+            return r > 65 and r > g + 8 and g > b + 24
+
+        def crimson(r, g, b):
+            return r > 60 and r > g * 1.7 and r > b * 1.5
+
+        # The chest lion belongs to the bodice, independently of the shield.
+        self.assertGreater(area(437, 510, 423, 477, gold), 260)
+        self.assertGreater(area(430, 530, 492, 590, crimson), 2600)
+        # The sweep of the skirt continues outside the tapered front panel.
+        self.assertGreater(area(400, 440, 520, 605, crimson), 120)
+        self.assertGreater(area(514, 558, 520, 605, crimson), 120)
+        # The upper thigh plate used to cut through the moving side panel.
+        exposed = area(511, 526, 511, 530,
+                       lambda r, g, b: max(r, g, b) - min(r, g, b) < 36 and b > 52)
+        self.assertLess(exposed, 12)
+        for x in (449, 505):
+            self.assertGreater(area(x - 23, x + 23, 595, 645, gold), 45)
+        self.assertGreater(area(430, 525, 255, 328, gold), 75)
+
+    @model_generation.local
     def test_livery_marks_read_at_distance_and_captured_paint_stays_on_the_shield(self):
         from render_pixels import decode_png
 

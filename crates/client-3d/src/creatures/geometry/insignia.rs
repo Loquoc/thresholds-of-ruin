@@ -22,12 +22,20 @@ pub(super) fn for_part(dye: Livery, part: &str) -> Option<Livery> {
             trim: dye.trim,
             ..default()
         },
-        "fore" | "forel" | "forer" | "handl" | "handr" | "leg" | "legl" | "legr" => Livery {
+        "fore" | "forel" | "forer" | "handl" | "handr" => Livery {
+            metal: dye.metal,
+            ..default()
+        },
+        "leg" | "legl" | "legr" => Livery {
+            // Only presence selects the cutaway. Reuse the thigh mesh
+            // across houses with the same plate and different cloth.
+            primary: dye.primary.map(|_| Rgb::hex(0)),
             metal: dye.metal,
             ..default()
         },
         "shin" | "shinl" | "shinr" => Livery {
             metal: dye.metal,
+            trim: dye.trim,
             leather: dye.leather,
             ..default()
         },

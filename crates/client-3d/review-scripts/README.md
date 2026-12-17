@@ -61,6 +61,11 @@ This plays the Dragon's motion, not a live breath effect.
 [Faction liveries](faction-liveries.json) compares the ten founding
 presets on one native Sentinel recipe. The actor's optional `livery` names
 the uniform. Each `shield:crimson` or other shield carries its own preset.
+[Crimson guard](crimson-guard.json) shows the female Sentinel from the
+front, rear and gameplay cameras. Inspect the fitted visor, split skirt
+and pointed tabard through a hit, dodge and shield removal. Set
+`body.woman` to `true` on the ten lineup actors to compare all finishes.
+
 Studio captures accept `"lighting": "daylight"` (the default), `"torch"`
 or `"shade"`. These switch between the usual key light, four warm point
 lights along the lineup and diffuse ambient illumination.

@@ -4,6 +4,9 @@
 use super::super::outfit::{Earrings, Neck};
 use super::*;
 
+#[path = "sentinel_helm.rs"]
+mod sentinel_helm;
+
 #[derive(Clone, Copy, Debug)]
 struct Finish {
     headwear: Headwear,
@@ -275,28 +278,54 @@ impl Recipe {
                         let trim = dye.trim.map_or(HELM_RIM, insignia::rgb);
                         let mut helm_shell = p.metal.empty_like();
                         native_helm_shell(&mut helm_shell, face);
-                        // Retain shell-only support; visor, face and plume are not fit surfaces.
-                        // The visor: a dark slit, a raised ridge down the face, breathing holes.
-                        p.matte.cuboid(
-                            Vec3::new(0.0, 0.17, 0.128),
-                            Vec3::new(0.095, 0.011, 0.02),
-                            Quat::IDENTITY,
-                            DARK,
-                        );
-                        insignia::plate(p, dye.metal).cuboid(
-                            Vec3::new(0.0, 0.12, 0.138),
-                            Vec3::new(0.01, 0.06, 0.012),
-                            Quat::IDENTITY,
-                            face * 1.1,
-                        );
-                        for side in [-1.0f32, 1.0] {
-                            for k in 0..3 {
-                                p.matte.blob(
-                                    Vec3::new(side * 0.05, 0.085 + k as f32 * 0.02, 0.124),
-                                    Vec3::splat(0.006),
-                                    0,
-                                    0.0,
-                                    DARK,
+                        if let (true, Some(primary), Some(_)) = (fem, dye.primary, dye.metal) {
+                            sentinel_helm::dress(p, dye, insignia::rgb(primary));
+                        } else {
+                            // Retain shell-only support; visor, face and plume are not fit surfaces.
+                            // The visor: a dark slit, a raised ridge down the face, breathing holes.
+                            p.matte.cuboid(
+                                Vec3::new(0.0, 0.17, 0.128),
+                                Vec3::new(0.095, 0.011, 0.02),
+                                Quat::IDENTITY,
+                                DARK,
+                            );
+                            insignia::plate(p, dye.metal).cuboid(
+                                Vec3::new(0.0, 0.12, 0.138),
+                                Vec3::new(0.01, 0.06, 0.012),
+                                Quat::IDENTITY,
+                                face * 1.1,
+                            );
+                            for side in [-1.0f32, 1.0] {
+                                for k in 0..3 {
+                                    p.matte.blob(
+                                        Vec3::new(side * 0.05, 0.085 + k as f32 * 0.02, 0.124),
+                                        Vec3::splat(0.006),
+                                        0,
+                                        0.0,
+                                        DARK,
+                                    );
+                                }
+                            }
+                            // A plume of the house colour sweeping back from the crest.
+                            for k in 0..6 {
+                                let spread = (k as f32 - 2.5) * 0.012;
+                                let base = Vec3::new(spread, 0.33, 0.03);
+                                tube(
+                                    &mut p.matte,
+                                    &[
+                                        base,
+                                        base + Vec3::new(0.0, 0.09, -0.04),
+                                        base + Vec3::new(spread, 0.1, -0.16),
+                                        base + Vec3::new(spread * 2.0, 0.02, -0.26),
+                                    ],
+                                    &[
+                                        (0.016, 0.022),
+                                        (0.018, 0.026),
+                                        (0.013, 0.018),
+                                        (0.002, 0.002),
+                                    ],
+                                    dye.primary.map_or(l.cloth, insignia::rgb)
+                                        * (0.9 + 0.04 * k as f32),
                                 );
                             }
                         }
@@ -305,28 +334,6 @@ impl Recipe {
                         surface.absorb(helm_shell);
                         if fem && has_scalp_hair {
                             braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
-                        }
-                        // A plume of the house colour sweeping back from the crest.
-                        for k in 0..6 {
-                            let spread = (k as f32 - 2.5) * 0.012;
-                            let base = Vec3::new(spread, 0.33, 0.03);
-                            tube(
-                                &mut p.matte,
-                                &[
-                                    base,
-                                    base + Vec3::new(0.0, 0.09, -0.04),
-                                    base + Vec3::new(spread, 0.1, -0.16),
-                                    base + Vec3::new(spread * 2.0, 0.02, -0.26),
-                                ],
-                                &[
-                                    (0.016, 0.022),
-                                    (0.018, 0.026),
-                                    (0.013, 0.018),
-                                    (0.002, 0.002),
-                                ],
-                                dye.primary.map_or(l.cloth, insignia::rgb)
-                                    * (0.9 + 0.04 * k as f32),
-                            );
                         }
                     }
                     Headwear::HoodDown(hood) => {
