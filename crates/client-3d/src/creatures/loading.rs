@@ -416,15 +416,19 @@ enum Detail {
     Reduced,
     Compact,
     Batched,
+    CompactBatched,
 }
 
 impl Detail {
     fn for_actor(profile: &crate::render_profile::RenderProfile, own: bool) -> Self {
-        let mode = Self::for_npc(profile);
-        if own && mode != Self::Compact {
-            Self::Full
+        if !own {
+            return Self::for_npc(profile);
+        }
+        // The player's mesh budget is independent of NPC draw grouping.
+        if profile.lod && profile.lod_scale < 1.0 {
+            Self::Compact
         } else {
-            mode
+            Self::Full
         }
     }
 
@@ -436,14 +440,14 @@ impl Detail {
         // reserve the extra skin data for parts drawn in multiple passes.
         let automatic =
             cfg!(target_os = "windows") || (profile.shadows && profile.ambient_occlusion);
-        if profile.rigid_batches.unwrap_or(automatic) {
-            Self::Batched
-        } else if profile.lod_scale < 1.0 {
-            // Splitting rigid batches to reduce small parts costs more draws.
-            // Include smaller rigid surfaces only on unbatched, reduced-scale views.
-            Self::Compact
-        } else {
-            Self::Reduced
+        match (
+            profile.rigid_batches.unwrap_or(automatic),
+            profile.lod_scale < 1.0,
+        ) {
+            (false, false) => Self::Reduced,
+            (false, true) => Self::Compact,
+            (true, false) => Self::Batched,
+            (true, true) => Self::CompactBatched,
         }
     }
 }
@@ -508,13 +512,15 @@ impl Generator {
             hair.batch(&mut world, &mut self.meshes);
         }
         let mut detail = Vec::new();
-        let batches = if mode == Detail::Batched {
+        let compact = matches!(mode, Detail::Compact | Detail::CompactBatched);
+        let batches = if matches!(mode, Detail::Batched | Detail::CompactBatched) {
             detail::rigid::batch(
                 &mut world,
                 &mut self.meshes,
                 &self.library,
                 rig.joint(J::Lift).expect("live rig root"),
                 &mut detail,
+                compact,
             )
         } else {
             Vec::new()
@@ -539,7 +545,7 @@ impl Generator {
                 &self.meshes,
                 &mut self.sources,
                 &models,
-                mode == Detail::Compact,
+                compact,
             ));
         }
         let meshes = self.export_meshes(used, &models, &detail);

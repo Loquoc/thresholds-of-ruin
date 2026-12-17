@@ -122,8 +122,27 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
         .then_some(weights.as_slice())
 }
 
-/// Collapse coincident grid cells within a single material. Average in the
-/// source's linear color space. The original index order preserves winding.
+/// Reduce each joint in its original space before any joining or packing.
+/// Both grids sample the source. The far pass estimates whether the
+/// intermediate grid can be widened without losing dense features.
+fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<(Mesh, Option<Mesh>)> {
+    let far = clustered_mesh(mesh, far_grid(mesh, compact))?;
+    let full_triangles = mesh.indices()?.len() / 3;
+    let far_indices = far.indices()?.len();
+    let grid = if compact
+        && full_triangles >= 16_384
+        && far_indices / 3 > full_triangles / 10
+        && mesh.attributes().count() == 3
+    {
+        COMPACT_BODY_GRID
+    } else {
+        MID_GRID
+    };
+    let mid = clustered_mesh(mesh, grid).filter(|m| m.indices().unwrap().len() > far_indices);
+    Some((far, mid))
+}
+
+#[cfg(test)]
 fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
     let reduced = clustered_mesh(mesh, grid)?;
     Some(Reduced::new(reduced, mesh.indices()?.len() / 3))
@@ -375,20 +394,10 @@ pub(super) fn prepare(
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
-                    let far = simplify(mesh, far_grid(mesh, compact))?;
-                    // Both grids sample the original geometry and pigments.
-                    // Estimate density from the far pass without clustering a third time.
-                    // Keep dense surfaces (e.g. faces losing 90% or more) on the fine grid.
-                    let grid = if compact
-                        && far.full_triangles >= 16_384
-                        && far.triangles > far.full_triangles / 10
-                        && mesh.attributes().count() == 3
-                    {
-                        COMPACT_BODY_GRID
-                    } else {
-                        MID_GRID
-                    };
-                    let mid = simplify(mesh, grid).filter(|m| m.triangles > far.triangles);
+                    let (far, mid) = clustered_levels(mesh, compact)?;
+                    let full = mesh.indices()?.len() / 3;
+                    let far = Reduced::new(far, full);
+                    let mid = mid.map(|mesh| Reduced::new(mesh, full));
                     Geometry::New(Box::new(Reductions { far, mid }))
                 }
             };

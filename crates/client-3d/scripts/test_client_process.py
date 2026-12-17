@@ -2750,6 +2750,29 @@ class Native3DProcesses(ProcessTestCase):
                          {(worker, limit) for worker in range(limit)})
 
     @model_generation.local
+    def test_compact_batching_preserves_distant_geometry(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+
+        def capture(batching):
+            window = self.launch("tor-client-3d", [
+                "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", ROOT / "scenarios/peaceful-menagerie",
+                "--save-root", self.directory / ("batch-" + batching), "--seed", "7", "--distance", "16", "--frame-stats", "2",
+            ], executable=executable, extra_env={"TOR_RENDER_PROFILE": f"low,rigid_batches={batching},lod_scale=0.5"})
+            report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
+            self.assertEqual(window.child.wait(timeout=40), 0)
+            self.assertEqual(report["posed_rigs"], 27)
+            self.assertEqual(report["visible_geometry"]["missing"], 0)
+            self.assertLessEqual(report["mesh_detail"]["resident_bytes"], 32 * 1024 * 1024)
+            return report
+
+        separate, combined = capture("off"), capture("on")
+        self.assertLess(combined["mesh_entities"], separate["mesh_entities"] * 0.85)
+        self.assertGreater(combined["mesh_detail"]["player_triangles_saved"], 0)
+        # Walking turns can hide a few surfaces at the camera boundary.
+        expected = separate["visible_geometry"]["triangles"]["npc_body"]
+        self.assertAlmostEqual(combined["visible_geometry"]["triangles"]["npc_body"], expected, delta=expected * 0.04)
+
+    @model_generation.local
     def test_compact_far_menagerie_reduces_small_rigid_parts(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
@@ -2871,7 +2894,7 @@ class Native3DProcesses(ProcessTestCase):
         combined = self.hundred_crowd_stats(profile="low,rigid_batches=on")
         self.assertGreater(separate["mesh_detail"]["small_mesh_triangles_saved"], 0)
         self.assertGreater(separate["mesh_detail"]["player_triangles_saved"], 0)
-        self.assertEqual(combined["mesh_detail"]["player_triangles_saved"], 0)
+        self.assertGreater(combined["mesh_detail"]["player_triangles_saved"], 0)
         self.assertEqual(separate["shadowed_lights"], 0)
         self.assertEqual(combined["shadowed_lights"], 0)
         self.assertGreater(combined["skinned_meshes"], separate["skinned_meshes"])

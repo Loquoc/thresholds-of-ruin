@@ -22,6 +22,7 @@ pub(in crate::creatures) fn batch(
     library: &crate::props::PropLibrary,
     lift: Entity,
     detail: &mut Vec<Candidate>,
+    compact: bool,
 ) -> Vec<(String, crate::props::Model)> {
     let mut reusable = Vec::new();
     let mut groups =
@@ -59,14 +60,12 @@ pub(in crate::creatures) fn batch(
         // Cluster in the local frame of each joint before joining. Split
         // groups by available levels so one limb cannot force all the
         // others back to full resolution at intermediate distances.
-        let levels = if mesh.indices().unwrap().len() < MIN_TRIANGLES * 3 {
+        let levels = if mesh.indices().unwrap().len() < far_grid(mesh, compact).min_triangles * 3 {
             BatchLevels::Full
         } else {
-            let Some(far) = clustered_mesh(mesh, FAR_GRID) else {
+            let Some((far, mid)) = clustered_levels(mesh, compact) else {
                 continue;
             };
-            let mid = clustered_mesh(mesh, MID_GRID)
-                .filter(|m| m.indices().unwrap().len() > far.indices().unwrap().len());
             let levels = if mid.is_some() {
                 BatchLevels::MidAndFar
             } else {

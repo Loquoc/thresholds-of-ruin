@@ -146,7 +146,7 @@ fn only_compact_live_players_prepare_distance_variants() {
     use crate::render_profile::RenderProfile;
     for settings in [
         "full",
-        "low,rigid_batches=on",
+        "low,rigid_batches=on,lod_scale=1",
         "low,lod=off",
         "full,rigid_batches=off",
     ] {
@@ -157,8 +157,10 @@ fn only_compact_live_players_prepare_distance_variants() {
             Detail::for_npc(&profile)
         );
     }
-    let profile = RenderProfile::parse(true, "low,rigid_batches=off").unwrap();
-    assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
+    for settings in ["low,rigid_batches=off", "low,rigid_batches=on"] {
+        let profile = RenderProfile::parse(true, settings).unwrap();
+        assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
+    }
 }
 
 #[test]
@@ -166,7 +168,7 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     use crate::render_profile::RenderProfile;
     let mode = |settings| Detail::for_npc(&RenderProfile::parse(false, settings).unwrap());
     assert_eq!(mode("full,rigid_batches=off"), Detail::Reduced);
-    assert_eq!(mode("low,rigid_batches=on"), Detail::Batched);
+    assert_eq!(mode("low,rigid_batches=on"), Detail::CompactBatched);
     assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
@@ -176,7 +178,7 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
         Detail::Compact
     );
     let automatic = if cfg!(target_os = "windows") {
-        Detail::Batched
+        Detail::CompactBatched
     } else {
         Detail::Compact
     };
@@ -248,6 +250,7 @@ fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
         })
     };
     assert_eq!(counts(Detail::Batched), counts(Detail::Reduced));
+    assert_eq!(counts(Detail::CompactBatched), counts(Detail::Compact));
 }
 
 #[test]

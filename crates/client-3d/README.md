@@ -520,7 +520,7 @@ bound and baked sampling enabled.
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
 large, opaque body meshes on two grids. The far grid uses 0.026 model
 units and the intermediate grid normally uses 0.011. In compact mode
-(unbatched with `lod_scale` below 1), rigid meshes of 16,384 or more
+(`lod_scale` below 1), rigid meshes of 16,384 or more
 triangles that retain over 10% of their triangles at far detail use
 0.016 for the intermediate mesh. Both levels start from the original
 mesh and preserve its picking bounds and material. The far grid normally
@@ -542,7 +542,8 @@ side without drawing identical faces again in the shadow and depth passes.
 
 With rigid batching enabled, the worker simplifies each limb in its own
 joint space before combining three or more surfaces with the same material
-and detail levels. Each joint retains its own transform and picking bounds.
+and detail levels. The same grids apply with grouping on or off. Grouping
+only affects NPCs. The player retains the same detail policy in both runs. Each joint retains its own transform and picking bounds.
 Surfaces above 16,384 triangles stay separate so large parts such as horse
 bodies can be shared across outfits.
 
@@ -611,8 +612,9 @@ change eliminated regular three-refresh intervals. These checks
 cover one wide view on one device. Recheck closer views and release
 builds separately.
 
-Forcing `low,rigid_batches=on` also changes which meshes are eligible
-for reduction. In one run of that same view, drawn mesh instances fell
+Before separating detail selection from batching, forcing
+`low,rigid_batches=on` also changed which meshes were eligible for
+reduction. In one run of that same view, drawn mesh instances fell
 from about 650 to 370, but visible NPC body triangles rose to 687,548
 and player triangles rose from 90,060 to 165,086. Presentation fell to
 25.66 FPS with 281 of 820 intervals spanning at least three refreshes.
