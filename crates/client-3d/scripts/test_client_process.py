@@ -2142,6 +2142,36 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_phantom_walk_opens_the_arms_and_shows_the_binding_in_profile(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "phantom"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/phantom-walk.json", "--capture", output,
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(frames), 7)
+
+        def span(actor):
+            joints = actor["joints"]
+            return joints["HandL"][12] - joints["HandR"][12]
+
+        gaps = [span(a) - span(b) for a, b in (f["actors"] for f in frames)]
+        with self.subTest(motion="drift"):
+            self.assertGreater(min(gaps), 0.14, gaps)
+            self.assertGreater(max(gaps) - min(gaps), 0.07, gaps)
+        _, _, stride, rows = decode_png((output / "profile.png").read_bytes())
+        # The near cuff carries the blue of the wrap below the hair.
+        blue = 0
+        for row in rows[258:299]:
+            for x in range(404, 478):
+                r, g, b = row[x * stride:x * stride + 3]
+                blue += g > r + 22 and b > r + 32
+        self.assertGreater(blue, 10)
+
+    @model_generation.local
     def test_zombie_shamble_has_a_staggered_reach_and_a_visible_torn_patch(self):
         from render_pixels import decode_png
 

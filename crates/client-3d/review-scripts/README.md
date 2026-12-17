@@ -58,6 +58,11 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
+[Phantom walk](phantom-walk.json) pairs a Phantom with a Wraith. Follow
+the space between the Phantom's arms and waist as the hands sweep back.
+The Wraith keeps its arms close under the cloak. Check the blue cuff in
+profile at tick 25 when the hair covers the front binding.
+
 [Zombie walk](zombie-walk.json) pairs two native Zombies. Compare the reach
 at tick 25 with the step at tick 50 from both cameras. The left hand should
 rise as the right foot drags, with a loose wrist and a trailing right arm.

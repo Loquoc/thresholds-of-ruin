@@ -45,7 +45,11 @@ priorities for adult female variants.
   waistcoat. Both read in elevated walking captures on Windows and Kindle.
   Peaceful Menagerie seed 6 includes both female variants. At distance 12
   on the tablet, the coat still shows gold but the Phantom's pale hair
-  obscures much of the wrap in profile.
+  obscures much of the wrap in profile. Both Phantom variants now carry
+  the same blue on their existing cuffs. During travel the arms sweep
+  away from the waist, exposing the cuffs even from the side. Compare
+  that outline with the Wraith's close sleeves in the
+  [walking scene](review-scripts/phantom-walk.json).
 - **Orc and Troll** now use a dark harness with a red belt and a tan
   harness with a charcoal belt respectively. The Troll's rust apron reaches
   the lower belt and has a worn, asymmetric hem. A fine line of kilt can

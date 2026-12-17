@@ -3091,6 +3091,19 @@ fn biped_pose(
         );
         p.r(J::ForeL, fwd(0.25 + 0.2 * s));
         p.r(J::ForeR, fwd(0.3 + 0.2 * s));
+        if rig.style == Style::Phantom && blend > 0.0 {
+            // Open both arms as the body passes over the planted foot.
+            // The elbows trail the shoulders, like cloth in a current.
+            let spread = 0.39 * blend - 0.14 * lead;
+            let trail = (cycle - 0.65).cos() * blend;
+            for (arm, fore, side) in [(J::ArmL, J::ForeL, 1.), (J::ArmR, J::ForeR, -1.)] {
+                p.r(
+                    arm,
+                    Quat::from_rotation_z(side * spread) * fwd(-0.36 * blend),
+                );
+                p.r(fore, fwd(0.15 * trail - 0.15 * blend));
+            }
+        }
     }
     p.r(J::Head, bow(-rig.hunch * 0.7 + breath * 0.02));
     // At rest the weapon hangs point-down from the fist; a move takes it over.
@@ -5517,6 +5530,32 @@ mod support_tests {
         assert!(jump_profile(0.15).0 > 0.9, "retain takeoff crouch");
         assert!(jump_profile(0.85).0 > 0.8, "retain landing absorption");
         assert_eq!(jump_profile(0.5).0, 0.0);
+    }
+
+    #[test]
+    fn phantom_sweep_loops_and_releases_the_arms_for_actions() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Phantom, 18));
+        let pose_at = |cycle: f32, action| {
+            let mut pose = Pose::new();
+            biped_pose(
+                &mut pose,
+                &rig,
+                1.,
+                cycle / biped_gait(rig.style).cadence,
+                0.,
+                action,
+                WalkingCarriage::Native,
+            );
+            pose.rot
+        };
+        let action = Some((Move::Strike, Move::Strike.impact()));
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+            let j = joint as usize;
+            let start = pose_at(0., None)[j];
+            assert!(start.angle_between(pose_at(PI, None)[j]) > 0.18);
+            assert!(start.angle_between(pose_at(TAU - 0.01, None)[j]) < 0.01);
+            assert_eq!(pose_at(PI, action)[j], pose_at(0., action)[j]);
+        }
     }
 
     #[test]
