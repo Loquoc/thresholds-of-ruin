@@ -58,6 +58,15 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
+[Faction liveries](faction-liveries.json) compares the ten founding
+presets on one native Sentinel recipe. The actor's optional `livery` names
+the uniform. Each `shield:crimson` or other shield carries its own preset.
+Studio captures accept `"lighting": "daylight"` (the default), `"torch"`
+or `"shade"`. These switch between the usual key light, four warm point
+lights along the lineup and diffuse ambient illumination.
+The Royal guard changes from a matching shield to a captured one, braces
+against a hit and removes it without changing uniform.
+
 [Standing reactions](standing-reactions.json) follows a Hero and a Sentinel
 at rest, through a hit at tick 100 and through opposite dodges at tick 140.
 Watch the hands settle behind the shoulders during breathing, the knees

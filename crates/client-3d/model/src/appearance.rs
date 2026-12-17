@@ -73,6 +73,7 @@ pub enum ItemModel {
     Fruit,
     Torch,
     Staff,
+    Shield,
     LeatherArmor,
     StuddedLeather,
     RingMail,
@@ -108,10 +109,16 @@ pub enum ItemSurface {
     Wand(u8),
     Staff(u8),
     Ring(u8),
+    Shield(tor_protocol::livery::Livery),
+    Uniform(tor_protocol::livery::Livery),
 }
 
 /// Resolve a hierarchical public appearance asset within its model family.
 pub fn item_surface(kind: ItemModel, asset: &str) -> ItemSurface {
+    if kind == ItemModel::Shield {
+        return tor_protocol::livery::Livery::from_asset(asset)
+            .map_or(ItemSurface::Neutral, ItemSurface::Shield);
+    }
     let mut key = asset;
     loop {
         let surface = match (kind, key) {
@@ -287,6 +294,7 @@ fn items() -> &'static AssetTable<ItemModel> {
             ("item.wand.staff", ItemModel::Staff),
             ("item.weapon.greatsword", ItemModel::Greatsword),
             ("item.weapon.dagger", ItemModel::Dagger),
+            (tor_protocol::livery::SHIELD, ItemModel::Shield),
             ("item.armor", ItemModel::RingMail),
             ("item.armor.leather", ItemModel::LeatherArmor),
             ("item.armor.leather.studded", ItemModel::StuddedLeather),
@@ -418,6 +426,8 @@ pub struct Wearing {
     pub feet: Option<ItemModel>,
     pub back: Option<ItemModel>,
     pub shield: Option<ItemModel>,
+    pub shield_livery: Option<tor_protocol::livery::Livery>,
+    pub guard_livery: Option<tor_protocol::livery::Livery>,
     /// Main and off hand, by weapon socket occurrence.
     pub weapons: [Option<ItemModel>; 2],
     pub weapon_surfaces: [ItemSurface; 2],
@@ -450,7 +460,12 @@ pub fn wearing(palette: &Palette, worn: &[WornView]) -> Wearing {
             ("hands_armor", 0) => &mut result.hands,
             ("feet_armor", 0) => &mut result.feet,
             ("cloak", 0) => &mut result.back,
-            ("shield", 0) => &mut result.shield,
+            ("shield", 0) => {
+                if model == ItemModel::Shield {
+                    result.shield_livery = palette.livery(piece.asset.as_deref());
+                }
+                &mut result.shield
+            }
             ("weapon", n @ (0 | 1)) => &mut result.weapons[usize::from(n)],
             _ => continue,
         };
@@ -677,6 +692,31 @@ mod tests {
             appearance: "seen".into(),
             asset: Some(asset.into()),
         }
+    }
+
+    #[test]
+    fn livery_on_captured_shield_survives_removal_and_requires_palette_approval() {
+        use tor_protocol::livery::{Livery, SHIELD};
+        let id = Livery::CRIMSON.asset(SHIELD).unwrap();
+        let piece = piece("shield", 0, ItemClass::Armor, &id);
+        let mut palette = Palette::default();
+        assert!(wearing(&palette, std::slice::from_ref(&piece))
+            .shield_livery
+            .is_none());
+        palette.apply(&tor_protocol::PaletteUpdate {
+            revision: 1,
+            body: tor_protocol::PaletteBody::Full {
+                assets: [id.clone()].into(),
+            },
+        });
+        let worn = wearing(&palette, &[piece]);
+        assert_eq!(worn.shield, Some(ItemModel::Shield));
+        assert_eq!(worn.shield_livery, Some(Livery::CRIMSON));
+        assert_eq!(
+            surface_for_asset(&palette, ItemModel::Shield, Some(&id)),
+            ItemSurface::Shield(Livery::CRIMSON)
+        );
+        assert!(wearing(&palette, &[]).is_empty());
     }
 
     #[test]

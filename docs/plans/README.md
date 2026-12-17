@@ -43,7 +43,7 @@ delivery promise.
 | [Scenario atmospherics](scenario-atmospherics.md) | Original place-design record; read the package and scripting references for shipped recipes |
 | [Biome & atmospherics redesign](biome-atmospherics.md) | Redesign rationale and original milestones; the current package and scripting references supersede proposed syntax |
 | [Appearance composition](appearance-composition-contract.md) | First slice versus proposed general disclosure/composition contract |
-| [Faction liveries](faction-liveries.md) | Accepted design and concept sheet for future implementation |
+| [Faction liveries](faction-liveries.md) | Guard uniforms, issued shields and the ten-preset concept sheet |
 | [3D art continuation](3d-art-continuation.md) | Implemented art foundations, visual-review limits and unfinished model work |
 | [Model handoff](procedural-model-handoff.md) | Retained boundary/design and implementation handoff |
 | [Model experiments](procedural-model-experiments.md) | Experiment evidence and alternatives, not universal implementation claims |

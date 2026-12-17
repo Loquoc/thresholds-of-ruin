@@ -2142,6 +2142,52 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_livery_marks_read_at_distance_and_captured_paint_stays_on_the_shield(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        scene = json.loads((CLIENT / "review-scripts/faction-liveries.json").read_text(encoding="utf-8"))
+        # Sample the interiors of the ten shields, excluding the bright rim.
+        centers = (231, 386, 542, 698, 854, 1009, 1164, 1320, 1476, 1632)
+        for light in ("daylight", "torch", "shade"):
+            output = self.directory / light
+            script = self.directory / (light + ".json")
+            scene["lighting"] = light
+            if light != "daylight":
+                scene["events"] = []
+                scene["captures"] = [c for c in scene["captures"] if c["name"] == "gameplay"]
+            script.write_text(json.dumps(scene), encoding="utf-8")
+            window = self.launch("tor-client-3d", [
+                "--scene-script", script, "--capture", output, "--offscreen",
+            ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+            self.assertEqual(window.child.wait(timeout=180), 0)
+            _, _, stride, rows = decode_png((output / "gameplay.png").read_bytes())
+            for center, actor in zip(centers, scene["actors"]):
+                with self.subTest(light=light, emblem=actor["id"]):
+                    levels = []
+                    for row in rows[379:391]:
+                        for x in range(center - 11, center + 11):
+                            r, g, b = row[x * stride:x * stride + 3]
+                            levels.append((299 * r + 587 * g + 114 * b) // 1000)
+                    levels.sort()
+                    low, high = levels[len(levels) // 10], levels[-len(levels) // 10]
+                    self.assertGreater(high - low, max(12, high * 0.21))
+
+        for shot in ("issued", "captured", "removed"):
+            _, _, stride, rows = decode_png((self.directory / "daylight" / (shot + ".png")).read_bytes())
+            blue = red = 0
+            for row in rows[330:490]:
+                for x in range(870, 1070):
+                    r, g, b = row[x * stride:x * stride + 3]
+                    blue += x < 930 and b > r + 45 and b > g + 25
+                    red += x > 950 and r > g + 65 and r > b + 65
+            self.assertGreater(blue, 1800, shot)
+            if shot == "captured":
+                self.assertGreater(red, 5000)
+            else:
+                self.assertLess(red, 100)
+
+    @model_generation.local
     def test_standing_weight_hit_and_dodge_keep_a_support_foot(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         output = self.directory / "reactions"

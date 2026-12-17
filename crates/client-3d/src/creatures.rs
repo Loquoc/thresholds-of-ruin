@@ -50,6 +50,7 @@ pub(crate) struct BodyAppearance {
     pub model: CreatureModel,
     pub seed: Option<tor_protocol::AppearanceSeed>,
     pub gender: Option<AppearanceGender>,
+    pub livery: Option<tor_protocol::livery::Livery>,
 }
 
 impl BodyAppearance {
@@ -62,12 +63,20 @@ impl BodyAppearance {
             model,
             seed,
             gender,
+            livery: None,
         }
+    }
+    pub(crate) fn with_livery(mut self, finish: Option<tor_protocol::livery::Livery>) -> Self {
+        self.livery = finish;
+        self
     }
 
     pub(crate) fn resolve(self) -> (u64, Look) {
         let seed = individual(self.seed);
-        (seed, Look::observed(self.model, seed, self.gender))
+        (
+            seed,
+            Look::observed(self.model, seed, self.gender).liveried(self.livery),
+        )
     }
 }
 
@@ -104,6 +113,7 @@ pub struct Look {
     /// Preset identity is separate from independent equipped visual pieces.
     wardrobe: Wardrobe,
     equipment: Equipment,
+    livery: Option<tor_protocol::livery::Livery>,
 }
 
 /// How one individual differs from others of its kind: for people, sex,
@@ -445,6 +455,14 @@ impl Look {
         self.equipment
     }
 
+    pub(crate) fn liveried(mut self, finish: Option<tor_protocol::livery::Livery>) -> Self {
+        if self.style == Style::Sentinel && finish != self.livery {
+            self.livery = finish;
+            self.refresh_clothing_key();
+        }
+        self
+    }
+
     fn refresh_clothing_key(&mut self) {
         let body = self.body_key.take().unwrap_or_else(|| self.key.clone());
         self.key = body.clone();
@@ -455,7 +473,11 @@ impl Look {
             self.key
                 .push_str(&format!(":equipment:{:?}", self.equipment));
         }
-        if self.wardrobe != Wardrobe::Native || !self.equipment.is_empty() {
+        if let Some(finish) = self.livery {
+            self.key.push_str(&format!(":livery:{finish:?}"));
+        }
+        if self.wardrobe != Wardrobe::Native || !self.equipment.is_empty() || self.livery.is_some()
+        {
             self.body_key = Some(body);
         }
     }
@@ -676,6 +698,7 @@ impl Look {
             body_key: None,
             wardrobe: Wardrobe::Native,
             equipment: Equipment::default(),
+            livery: None,
         };
         let teal = Vec3::new(0.045, 0.6, 0.55);
         if model == CreatureModel::Placeholder {
@@ -1241,6 +1264,7 @@ pub struct Rig {
     cloth_head_contacts: Vec<visual_contact::Part>,
     /// The biped has no crown covering that would obstruct a scalp scratch.
     scalp_exposed: bool,
+    shield: Option<Entity>,
     stride: f32,
     hunch: f32,
     style: Style,
@@ -1436,6 +1460,7 @@ impl Rig {
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: self.scalp_exposed,
+            shield: self.shield.map(&entity),
             stride: self.stride,
             hunch: self.hunch,
             style: self.style,
@@ -2019,6 +2044,7 @@ pub(crate) use effects::is_authoritative_missile;
 pub use effects::{
     effects, public_effect, stage, stage_authoritative, Bolt, Fade, MISSILE_CELLS_PER_SECOND,
 };
+pub(crate) use geometry::shield::shield_mesh;
 pub use geometry::spawn;
 pub(crate) mod detail;
 pub(crate) mod loading;

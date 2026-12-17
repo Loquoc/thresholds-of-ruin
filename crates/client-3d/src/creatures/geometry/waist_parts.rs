@@ -131,11 +131,21 @@ pub(super) fn belt(
     support: &crate::sdf::Sculpt,
     hip: Option<HipDecoration>,
 ) {
+    belt_with_finish(p, body, support, hip, Default::default());
+}
+
+pub(super) fn belt_with_finish(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    hip: Option<HipDecoration>,
+    uniform: tor_protocol::livery::Livery,
+) {
     // Keep the band with its hanging panel when an outfit changes wearer.
     let color = match hip {
         Some(HipDecoration::Loincloth { cloth, .. }) if body.woman => cloth * 0.82,
         Some(HipDecoration::RaggedApron { .. }) if body.woman => Vec3::new(0.11, 0.15, 0.16),
-        _ => LEATHER * 0.8,
+        _ => uniform.leather.map_or(LEATHER * 0.8, insignia::rgb),
     };
     band(
         &mut p.satin,
@@ -152,7 +162,9 @@ pub(super) fn belt(
             point(body, support, BELT_CENTER_Y, 0.0, 0.008),
             Vec3::new(0.035, 0.03, 0.012),
             Quat::IDENTITY,
-            Vec3::new(0.74, 0.5, 0.26),
+            uniform
+                .trim
+                .map_or(Vec3::new(0.74, 0.5, 0.26), insignia::rgb),
         );
     }
 }

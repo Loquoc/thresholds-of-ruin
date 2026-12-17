@@ -1,7 +1,9 @@
 # Faction liveries
 
-Accepted design for future implementation. The [roadmap](README.md#roadmap)
-owns sequencing. This handoff leaves data formats open.
+The first implementation covers native Sentinel uniforms and removable
+heater shields. See [scenario authoring](../reference/scenario-packages.md#faction-liveries)
+and the [3D comparison](../../crates/client-3d/review-scripts/faction-liveries.json).
+The broader craft, rank and environment examples below remain design goals.
 
 ## Ten starting liveries
 

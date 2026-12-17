@@ -10,6 +10,27 @@ fn parse(value: Value) -> Result<Script, String> {
     Script::parse(&serde_json::to_vec(&value).unwrap())
 }
 #[test]
+fn livery_review_rejects_unknown_finishes_and_mixed_lighting_modes() {
+    let source = include_bytes!("../../review-scripts/faction-liveries.json");
+    let mut script: Value = serde_json::from_slice(source).unwrap();
+    for light in ["daylight", "torch", "shade"] {
+        script["lighting"] = json!(light);
+        assert_eq!(parse(script.clone()).unwrap().actors.len(), 10);
+    }
+    let mut bad = script.clone();
+    bad["dungeon"] = json!(true);
+    assert!(parse(bad).is_err());
+    for (field, value) in [
+        ("livery", json!("unknown")),
+        ("equipment", json!(["shield:unknown"])),
+        ("equipment", json!(["shield:solar", "shield:royal"])),
+    ] {
+        let mut bad = script.clone();
+        bad["actors"][0][field] = value;
+        assert!(parse(bad).is_err());
+    }
+}
+#[test]
 fn reactions_require_a_prior_pose_and_keep_the_action_running() {
     for name in ["hit", "dodge"] {
         let mut v = fixture();

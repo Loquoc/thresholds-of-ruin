@@ -115,6 +115,7 @@ pub(crate) enum BackItem {
 /// preset's piece; it does not erase it or mutate the wearer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Equipment {
+    pub shield: Option<tor_protocol::livery::Livery>,
     pub shirt: Option<ShirtAppearance>,
     pub hands: Option<GloveAppearance>,
     pub head: Option<HeadItem>,
@@ -195,6 +196,9 @@ impl Equipment {
     /// the body's own costume rather than being stripped.
     pub fn disclosed(wearing: &tor_client_3d_model::Wearing) -> Self {
         Self {
+            shield: wearing
+                .shield
+                .map(|_| wearing.shield_livery.unwrap_or_default()),
             shirt: wearing
                 .shirt_look
                 .and_then(|look| ShirtAppearance::parse(look.name())),

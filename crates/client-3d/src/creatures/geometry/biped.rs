@@ -18,6 +18,7 @@ pub(super) struct Figure {
     pub(super) outfit: Outfit,
     tassets: Option<Skirt>,
     pub(super) heraldry: Heraldry,
+    uniform: tor_protocol::livery::Livery,
     /// Dressed in its kind's own outfit.
     pub(super) fitted_robe: bool,
     pub(super) boots: Option<super::outfit::Boots>,
@@ -190,11 +191,22 @@ impl Figure {
         // dressed in another. A kind's own trimmings (lacing, straps, rags,
         // charms) come only with its own outfit; another outfit brings its own.
         let composition = Composition::resolve(&l);
-        let outfit = composition.outfit;
+        let mut outfit = composition.outfit;
+        let uniform = insignia::uniform(&l);
+        if l.equipment.body.is_none() {
+            if let (Some(skirt), Some(dye)) = (&mut outfit.skirt, uniform.secondary) {
+                skirt.color = insignia::rgb(dye);
+            }
+        }
+        if outfit.arms == Arms::Plate {
+            if let Some(finish) = uniform.metal {
+                outfit.cuffs = outfit.cuffs.map(|_| insignia::metal(finish) * 0.85);
+            }
+        }
         let forearm = forearm_plan::Plan::resolve(&l, &outfit);
         let heraldry = outfit.trimmings.heraldry.unwrap_or(Heraldry {
-            field: l.cloth,
-            edge: GILT,
+            field: uniform.primary.map_or(l.cloth, insignia::rgb),
+            edge: uniform.trim.map_or(GILT, insignia::rgb),
             emblem: CREAM,
             mark: l.v.pattern,
         });
@@ -241,7 +253,10 @@ impl Figure {
         let bare_arms = outfit.arms.bare();
         let barefoot = matches!(outfit.feet, Feet::Bare(_));
         let trousered = matches!(outfit.legs, Legs::Trousers(_));
-        let boot = outfit.boot(l.skin);
+        let boot = match (l.equipment.feet, uniform.leather) {
+            (None, Some(leather)) => insignia::rgb(leather),
+            _ => outfit.boot(l.skin),
+        };
         let native_shaft = if boots.is_some()
             && l.equipment.footwear().is_none()
             && outfit
@@ -269,12 +284,18 @@ impl Figure {
             (Some(shaft), Some(fringe)) => shaft.fringe_envelope(boot_shape, fringe, b),
             _ => boot_shape,
         };
-        let sleeve = outfit.sleeve(l.skin);
+        let sleeve = match (outfit.arms, uniform.metal) {
+            (Arms::Plate, Some(finish)) => insignia::metal(finish),
+            _ => outfit.sleeve(l.skin),
+        };
         let styled = match outfit.arms {
             Arms::Styled(sleeve) => Some(sleeve),
             _ => None,
         };
-        let hand_color = outfit.hands.resolve(l.skin);
+        let hand_color = match (l.equipment.hands, uniform.metal) {
+            (None, Some(finish)) => insignia::metal(finish),
+            _ => outfit.hands.resolve(l.skin),
+        };
         // Garment neck extensions use one policy regardless of whether a
         // recipe was native or copied. Bare anatomy is never trimmed, and
         // lower authored openings still determine the visible garment edge.
@@ -346,6 +367,7 @@ impl Figure {
             outfit,
             tassets: composition.tassets,
             heraldry,
+            uniform,
             fitted_robe,
             boots,
             shoes,
@@ -1366,14 +1388,17 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         // One fitted cuirass follows the rib cage and waist. Cloth
         // is an open panel laid on its surface, never a second torso
         // intersecting the metal or several circular gold bands.
+        let plate_color = figure.uniform.metal.map_or(STEEL, insignia::metal);
+        let trim = figure.uniform.trim.map_or(GILT, insignia::rgb);
+        let surface = insignia::plate(p, figure.uniform.metal);
         cuirass.mesh(
-            &mut p.metal,
+            surface,
             Vec3::new(-0.34, -0.025, -0.23) * b.max(1.0),
             Vec3::new(0.34, 0.55, 0.255) * b.max(1.0),
             0.008,
-            &|_, normal| STEEL * (0.92 + 0.08 * normal.z.abs()),
+            &|_, normal| plate_color * (0.92 + 0.08 * normal.z.abs()),
         );
-        fitted_band(&mut p.metal, cuirass, 0.018, 0.034, 0.004, GILT);
+        fitted_band(surface, cuirass, 0.018, 0.034, 0.004, trim);
         if let Some(cut) = neckline {
             // Bind the actual opening, not the idealized flat V. Retain the
             // uncut support only for this edge so a ribbon cannot jump through
@@ -1392,7 +1417,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 .chain(right.into_iter().map(|at| (at + Vec2::X * 0.006, 0.019)))
                 .collect();
             if path.len() >= 2 {
-                fitted_ribbon(&mut p.metal, &support, &path, true, 0.003, GILT);
+                fitted_ribbon(surface, &support, &path, true, 0.003, trim);
             }
         }
         for front in [true, false]
@@ -1431,6 +1456,20 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 TABARD_SURFACE_OFFSET,
                 heraldry.field,
             );
+            if let Some(mark) = figure.uniform.emblem {
+                // Fit the full silhouette inside the cut panel on both sides.
+                let radius = (0.115 * b).min((top - 0.035) * 0.39);
+                insignia::embroidered(
+                    &mut p.matte,
+                    cuirass,
+                    Vec2::new(0., rise(0.277)),
+                    radius,
+                    front,
+                    insignia::ink(figure.uniform, heraldry.field),
+                    mark,
+                );
+                continue;
+            }
             fitted_emblem(
                 &mut p.matte,
                 cuirass,
@@ -1501,7 +1540,13 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             body.torso,
         ));
         if outfit.belt {
-            waist_parts::belt(p, body, waist_support, outfit.details.hip);
+            waist_parts::belt_with_finish(
+                p,
+                body,
+                waist_support,
+                outfit.details.hip,
+                figure.uniform,
+            );
         }
         garment_details::emit_belt_static(p, outfit, body, waist_support);
         if let Some(worn) = fitted_waist {
@@ -2130,9 +2175,14 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 biped_pauldron(p, side, body, finish);
             }
             if metal {
-                biped_pauldron(p, side, body, PauldronFinish::STEEL);
+                let finish = PauldronFinish {
+                    face: sleeve,
+                    rim: figure.uniform.trim.map_or(GILT, insignia::rgb),
+                    ..PauldronFinish::STEEL
+                };
+                biped_pauldron(p, side, body, finish);
                 // Rerebrace lames below the pauldron, each tucked under the last.
-                plate_lames(&mut p.metal, &rerebrace_lames(body));
+                plate_lames(&mut p.metal, &rerebrace_lames(body), sleeve);
             }
             if let Some(fringe) = outfit.trimmings.shoulders {
                 fringe_parts::shoulder(
@@ -2229,9 +2279,10 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         | Style::Wraith
                 );
                 // A woman's free hand is open and relaxed, ready to gesture.
-                let open = clawed
-                    || body.bust.is_some()
-                    || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph);
+                let open = !(side > 0. && l.equipment.shield.is_some())
+                    && (clawed
+                        || body.bust.is_some()
+                        || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph));
                 if let Some(gloves) = l.equipment.hands {
                     equipment_gloves::emit_hand(
                         p,
@@ -2264,6 +2315,9 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     exposed_claws(p, roots, Vec3::new(0.0, -0.035, 0.012) * b, 0.008 * b);
                 }
             });
+        }
+        if side > 0. {
+            super::shield::mount(kit, grip, side, l);
         }
     }
 }
@@ -2325,7 +2379,11 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             } else if outfit.legs == Legs::Plate {
                 // Cuisses over the mail: overlapping lames down to the knee cop.
                 sculpted_limb(&mut p.matte, body.thigh, pants);
-                plate_lames(&mut p.metal, &cuisse_lames(body));
+                plate_lames(
+                    insignia::plate(p, figure.uniform.metal),
+                    &cuisse_lames(body),
+                    figure.uniform.metal.map_or(STEEL, insignia::metal),
+                );
             } else if trousered {
                 // Trousers ease over the thigh, which stays fullest above the middle.
                 trouser_leg(&mut p.matte, body.thigh, b, false, pants);
@@ -2365,19 +2423,21 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             }
             if outfit.legs == Legs::Plate {
                 // A knee cop with a wing.
-                p.metal.blob(
+                let face = figure.uniform.metal.map_or(STEEL, insignia::metal);
+                let surface = insignia::plate(p, figure.uniform.metal);
+                surface.blob(
                     Vec3::new(0.0, 0.0, 0.03),
                     PLATE_KNEE_COP_RADII,
                     2,
                     0.0,
-                    STEEL * 1.05,
+                    face * 1.05,
                 );
-                p.metal.blob(
+                surface.blob(
                     Vec3::new(side * 0.05, 0.0, 0.02),
                     PLATE_KNEE_WING_RADII,
                     2,
                     0.0,
-                    STEEL,
+                    face,
                 );
             }
             // Knee, calf, boot with a turned-down cuff, foot and toe.

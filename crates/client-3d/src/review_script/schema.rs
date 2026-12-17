@@ -10,6 +10,8 @@ use tor_client_3d_model::CreatureModel;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Script {
+    #[serde(default)]
+    pub lighting: ReviewLight,
     pub version: u32,
     pub hz: u32,
     pub viewport: [u32; 2],
@@ -33,6 +35,15 @@ pub(super) struct Script {
     #[serde(default)]
     pub captures: Vec<Capture>,
 }
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReviewLight {
+    #[default]
+    Daylight,
+    Torch,
+    Shade,
+}
+
 fn default_floor() -> [f32; 3] {
     [0.2, 0.21, 0.23]
 }
@@ -94,6 +105,7 @@ pub(super) fn item_model(name: &str) -> Result<tor_client_3d_model::ItemModel, S
         Fruit,
         Torch,
         Staff,
+        Shield,
         LeatherArmor,
         StuddedLeather,
         RingMail,
@@ -137,6 +149,8 @@ pub(super) struct Actor {
     pub carriage: WalkingCarriage,
     pub outfit: String,
     pub equipment: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub livery: Option<String>,
     pub position: [f32; 3],
     pub yaw: f32,
 }
@@ -244,6 +258,14 @@ pub(super) fn model(name: &str) -> Result<CreatureModel, String> {
         .find(|m| format!("{m:?}") == name)
         .ok_or_else(|| format!("unknown model {name}"))
 }
+fn finish(name: &str) -> Result<tor_protocol::livery::Livery, String> {
+    tor_protocol::livery::Livery::PRESETS
+        .into_iter()
+        .find(|(id, _)| *id == name)
+        .map(|(_, finish)| finish)
+        .ok_or_else(|| format!("unknown livery {name}"))
+}
+
 pub(super) fn equipment(items: &[String]) -> Result<Equipment, String> {
     let mut result = Equipment::default();
     let mut seen = HashSet::new();
@@ -251,7 +273,13 @@ pub(super) fn equipment(items: &[String]) -> Result<Equipment, String> {
         if !seen.insert(item) {
             return Err(format!("duplicate equipment {item}"));
         }
-        result.select(item)?;
+        if let Some(name) = item.strip_prefix("shield:") {
+            if result.shield.replace(finish(name)?).is_some() {
+                return Err("duplicate shield".into());
+            }
+        } else {
+            result.select(item)?;
+        }
     }
     Ok(result)
 }
@@ -290,7 +318,11 @@ impl Actor {
         let wardrobe = Wardrobe::parse(&self.outfit)
             .ok_or_else(|| format!("unknown outfit {}", self.outfit))?;
         let gear = equipment(&self.equipment)?;
-        base.composed(wardrobe, gear)
+        if self.livery.is_some() && (self.model != "Sentinel" || wardrobe != Wardrobe::Native) {
+            return Err("livery requires a native Sentinel".into());
+        }
+        base.liveried(self.livery.as_deref().map(finish).transpose()?)
+            .composed(wardrobe, gear)
             .map_err(|error| format!("{}: {error}", self.id))
     }
 }
@@ -332,6 +364,9 @@ impl Script {
         Ok(result)
     }
     fn validate(&self, timeline: Timeline) -> Result<(), String> {
+        if (timeline == Timeline::Live || self.dungeon) && self.lighting != ReviewLight::Daylight {
+            return Err("lighting overrides require a studio capture".into());
+        }
         if timeline == Timeline::Live && !self.effects.is_empty() {
             return Err("effect track is capture-only".into());
         }

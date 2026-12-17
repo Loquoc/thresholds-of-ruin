@@ -33,6 +33,7 @@ mod rogue_supplies;
 use tor_client_3d_model::ItemSurface;
 #[path = "props_rogue_weapons.rs"]
 mod rogue_weapons;
+mod shield;
 mod tube_path;
 
 // The shared palette.
@@ -1104,6 +1105,9 @@ impl PropLibrary {
             return self.item(kind, meshes);
         }
         self.get(format!("item:{kind:?}:{surface:?}"), meshes, move || {
+            if let (Kind::Shield, ItemSurface::Shield(mark)) = (kind, surface) {
+                return shield::on_ground(Some(mark));
+            }
             let mut parts = surface_base(kind);
             item_surfaces::apply(&mut parts, kind, surface);
             parts
@@ -1116,6 +1120,9 @@ impl PropLibrary {
         surface: ItemSurface,
         meshes: &mut Assets<Mesh>,
     ) -> Model {
+        if kind == Kind::Shield {
+            return self.item_surface(kind, surface, meshes);
+        }
         if surface == ItemSurface::Neutral {
             return self.ground_item(kind, meshes);
         }
@@ -1362,6 +1369,7 @@ fn build_item(kind: Kind, name: &str) -> Parts {
         Kind::Staff | Kind::Fruit | Kind::Torch => {
             return rogue_supplies::ground(kind).expect("supported supply")
         }
+        Kind::Shield => return shield::on_ground(None),
         Kind::Mace => mace(&mut p),
         Kind::Greatsword | Kind::ShortSword => sword(&mut p, sword_scale(kind).unwrap()),
         Kind::LeatherArmor

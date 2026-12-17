@@ -1805,6 +1805,36 @@ fn worn_gear_changes_do_not_snap_a_walking_body_to_its_goal() {
 }
 
 #[test]
+fn livery_swap_keeps_the_uniform_and_changes_the_held_shield() {
+    use tor_protocol::livery::Livery;
+    let mut app = app(CreatureModel::Sentinel);
+    let mut render = |shield| {
+        app.world_mut().resource_mut::<Fixture>().0.actors[0].wearing =
+            tor_client_3d_model::Wearing {
+                guard_livery: Some(Livery::ROYAL),
+                shield: Some(ItemModel::Shield),
+                shield_livery: Some(shield),
+                ..Default::default()
+            };
+        update(&mut app);
+        let entity = *app
+            .world()
+            .resource::<Game>()
+            .actors
+            .values()
+            .next()
+            .unwrap();
+        let body = app.world().get::<ActorBody>(entity).unwrap();
+        assert_eq!(body.appearance.livery, Some(Livery::ROYAL));
+        (entity, body.appearance_key.clone())
+    };
+    let issued = render(Livery::ROYAL);
+    let captured = render(Livery::CRIMSON);
+    assert_ne!(issued.1, captured.1);
+    assert_eq!(captured, render(Livery::CRIMSON));
+}
+
+#[test]
 fn disclosed_equipment_changes_rebuild_the_rig_and_removal_restores_the_costume() {
     let mut app = app(CreatureModel::Human);
     let rendered = |app: &mut App, wearing: tor_client_3d_model::Wearing| {

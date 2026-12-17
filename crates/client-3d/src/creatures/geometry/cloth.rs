@@ -742,7 +742,7 @@ pub(in crate::creatures) fn fitted_lames(
 }
 
 /// Draw overlapping lames as shallow metal bands with darker lower edges.
-pub(super) fn plate_lames(b: &mut Builder, bands: &[Lame]) {
+pub(super) fn plate_lames(b: &mut Builder, bands: &[Lame], color: Vec3) {
     for (k, &lame) in bands.iter().enumerate() {
         let shade = 1.0 - 0.04 * k as f32;
         b.tube(
@@ -752,7 +752,7 @@ pub(super) fn plate_lames(b: &mut Builder, bands: &[Lame]) {
                 Vec2::new(lame.radius_bottom, lame.radius_bottom * 0.96),
             ],
             16,
-            &|_, _, along| STEEL * shade * if along > 0.85 { 0.82 } else { 1.0 },
+            &|_, _, along| color * shade * if along > 0.85 { 0.82 } else { 1.0 },
         );
     }
 }

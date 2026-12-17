@@ -221,7 +221,11 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
         .insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
-            brightness: 180.0,
+            brightness: match script.lighting {
+                ReviewLight::Daylight => 180.,
+                ReviewLight::Torch => 75.,
+                ReviewLight::Shade => 260.,
+            },
             ..default()
         })
         .insert_resource(ReviewTiming::default())
@@ -492,14 +496,33 @@ fn setup(
             })),
             Transform::from_xyz(0.0, -0.5, 0.0),
         ));
-        commands.spawn((
-            DirectionalLight {
-                illuminance: 8000.0,
-                shadow_maps_enabled: true,
-                ..default()
-            },
-            Transform::from_xyz(3.0, 5.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
-        ));
+        match run.script.lighting {
+            ReviewLight::Daylight => {
+                commands.spawn((
+                    DirectionalLight {
+                        illuminance: 8000.0,
+                        shadow_maps_enabled: true,
+                        ..default()
+                    },
+                    Transform::from_xyz(3.0, 5.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+                ));
+            }
+            ReviewLight::Torch => {
+                for x in [-6., -2., 2., 6.] {
+                    commands.spawn((
+                        PointLight {
+                            color: Color::srgb(1., 0.65, 0.32),
+                            intensity: 9000.,
+                            range: 5.,
+                            radius: 0.15,
+                            ..default()
+                        },
+                        Transform::from_xyz(x, 1.5, 1.65),
+                    ));
+                }
+            }
+            ReviewLight::Shade => {}
+        }
     }
     let target = if run.offscreen {
         let image = images.add(offscreen_image(run.script.viewport));

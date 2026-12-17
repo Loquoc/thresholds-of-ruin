@@ -77,7 +77,7 @@ impl Plan {
             _ => None,
         };
         let surface = if metal {
-            Surface::Metal(outfit.sleeve(look.skin))
+            Surface::Metal(insignia::uniform(look).metal.map_or(STEEL, insignia::metal))
         } else if furry {
             Surface::NoOrganicBase
         } else if outfit.arms.bare()
@@ -195,14 +195,14 @@ impl Plan {
                     Vec3::new(0.07, 0.065, 0.07),
                     2,
                     0.0,
-                    STEEL * 1.05,
+                    color * 1.05,
                 );
                 p.metal.blob(
                     Vec3::new(side * 0.055, 0.0, -0.01),
                     Vec3::new(0.012, 0.05, 0.045),
                     2,
                     0.0,
-                    STEEL,
+                    color,
                 );
                 p.metal
                     .blob(Vec3::ZERO, Vec3::splat(0.058 * b), 2, 0.0, color);

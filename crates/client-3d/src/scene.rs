@@ -1239,7 +1239,8 @@ fn build_actors(
         let mut at = goal;
         let mut walk = crate::playback::Walk::default();
         let appearance =
-            creatures::BodyAppearance::new(actor.model, actor.appearance_seed, actor.gender);
+            creatures::BodyAppearance::new(actor.model, actor.appearance_seed, actor.gender)
+                .with_livery(actor.wearing.guard_livery);
         let existing = match game.actors.get(&actor.id).copied() {
             Some(entity) => Some((entity, None)),
             None => game
@@ -1908,7 +1909,11 @@ fn build_items(
                 item.corpse_model,
                 item.corpse_seed,
                 item.corpse_gender,
-            );
+            )
+            .with_livery(match item.surface {
+                ItemSurface::Uniform(mark) => Some(mark),
+                _ => None,
+            });
             if let Some(body) = game.dying.iter_mut().find(|d| {
                 !d.holds && d.cell == at && appearance.seed.is_some() && d.appearance == appearance
             }) {

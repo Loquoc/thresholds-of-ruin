@@ -103,6 +103,8 @@ pub(in crate::creatures) use fitting::*;
 mod torso;
 pub(in crate::creatures) use torso::*;
 mod biped;
+pub(in crate::creatures) mod insignia;
+pub(crate) mod shield;
 use biped::*;
 mod bird;
 pub(in crate::creatures) use bird::*;
@@ -1270,19 +1272,19 @@ fn model_key(look: &Look) -> String {
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
-    subsets: Vec<(Equipment, String)>,
+    subsets: Vec<(Equipment, Option<tor_protocol::livery::Livery>, String)>,
 }
 
 impl ModelKeys<'_> {
     fn for_part(&mut self, part: &str) -> &str {
         let gear = self.look.equipment;
-        if self.look.plan != Plan::Biped || gear.is_empty() {
+        if self.look.plan != Plan::Biped || (gear.is_empty() && self.look.livery.is_none()) {
             return &self.full;
         }
         // Retain the complete recipe for unknown parts and moving cloth.
         // Gloves meet forearm sleeves, boots meet knee armor, and the
         // torso collar can change with the head and back slots.
-        let selected = match part {
+        let mut selected = match part {
             "torso" | "hips" | "arml" | "armr" => Equipment {
                 hands: None,
                 feet: None,
@@ -1308,21 +1310,33 @@ impl ModelKeys<'_> {
             },
             _ => gear,
         };
-        if selected == gear {
+        // The shield is its own prop. Only the left hand changes shape to
+        // close around its grip, regardless of the paint on the shield.
+        selected.shield = if part == "handl" {
+            gear.shield.map(|_| Default::default())
+        } else {
+            None
+        };
+        let dye = self
+            .look
+            .livery
+            .and_then(|finish| insignia::for_part(finish, part));
+        if selected == gear && dye == self.look.livery {
             return &self.full;
         }
         if let Some(i) = self
             .subsets
             .iter()
-            .position(|(items, _)| *items == selected)
+            .position(|(items, finish, _)| *items == selected && *finish == dye)
         {
-            return &self.subsets[i].1;
+            return &self.subsets[i].2;
         }
         let mut projected = self.look.clone();
         projected.equipment = selected;
+        projected.livery = dye;
         projected.refresh_clothing_key();
-        self.subsets.push((selected, model_key(&projected)));
-        &self.subsets.last().unwrap().1
+        self.subsets.push((selected, dye, model_key(&projected)));
+        &self.subsets.last().unwrap().2
     }
 }
 
@@ -1386,6 +1400,7 @@ pub(super) fn spawn_with_mount(
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: false,
+            shield: None,
             ankle_floor: 0.081,
             legs: 1.0,
             limb_roles: [LimbRole::Support; 4],

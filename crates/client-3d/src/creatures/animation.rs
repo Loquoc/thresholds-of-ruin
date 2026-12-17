@@ -1225,6 +1225,22 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     if let Some((progress, weight)) = dance {
         macarena::perform(&mut p, rig, progress, weight);
     }
+    if rig.shield.is_some() {
+        // Carry the weight on a bent elbow. Counter the arm's rotation at
+        // the wrist so the shield faces forward even during a sidestep.
+        let weight = (1. - trick) * (1. - a.death_fall());
+        let brace = reaction.strength();
+        let arm = J::ArmL as usize;
+        let fore = J::ForeL as usize;
+        let hand = J::HandL as usize;
+        let lift = 0.18 + 0.08 * breath + 0.34 * brace;
+        p.rot[arm] = p.rot[arm].slerp(fwd(lift) * Quat::from_rotation_z(0.22), 0.82 * weight);
+        p.rot[fore] = p.rot[fore].slerp(fwd(0.93 + 0.22 * brace), 0.88 * weight);
+        let guard = (p.rot[arm] * p.rot[fore]).inverse()
+            * Quat::from_rotation_y(0.12 - 0.18 * brace)
+            * bow(-0.12 - 0.06 * breath);
+        p.rot[hand] = p.rot[hand].slerp(guard, weight);
+    }
     if rig.style == Style::Troll && rig.scalp_exposed && !a.quiet {
         let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
         rogue::troll_scratch(&mut p, rig, a.time + a.seed * 3.7, calm * uninterrupted);
