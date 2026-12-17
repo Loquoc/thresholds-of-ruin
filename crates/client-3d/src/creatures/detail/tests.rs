@@ -3,6 +3,22 @@ use bevy::ecs::system::SystemState;
 use bevy::mesh::Indices;
 
 #[test]
+fn tablet_gameplay_zoom_reduces_npcs_without_changing_player_or_desktop_detail() {
+    use crate::render_profile::RenderProfile;
+    // A 480-pixel viewport at nine units puts the back row near 59 px/unit.
+    let pixels = 59.;
+    let level =
+        |android| Level::Full.select(pixels * RenderProfile::for_platform(android).lod_scale);
+    assert!(level(true) == Level::Far);
+    assert!(level(false) == Level::Mid);
+    assert!(Level::Full.player(pixels) == Level::Mid);
+    let scale = RenderProfile::for_platform(true).lod_scale;
+    assert!(Level::Far.select(68. * scale) == Level::Far);
+    assert!(Level::Far.select(80. * scale) == Level::Mid);
+    assert!(Level::Far.select(200. * scale) == Level::Full);
+}
+
+#[test]
 fn compact_player_never_uses_far_detail_and_restores_full_for_portraits() {
     let mut level = Level::Full;
     for (pixels, expected) in [

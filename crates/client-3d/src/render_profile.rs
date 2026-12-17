@@ -163,10 +163,14 @@ impl RenderProfile {
     }
 
     const fn low_for_platform(android: bool) -> Self {
-        Self {
-            parallel_models: android,
-            ..Self::low()
+        let mut profile = Self::low();
+        if android {
+            // Keep the NPC geometry budget within two refreshes on the
+            // tablet without reducing the player's mesh or surface scale.
+            profile.lod_scale = 0.8;
+            profile.parallel_models = true;
         }
+        profile
     }
 
     pub(crate) const fn for_platform(android: bool) -> Self {

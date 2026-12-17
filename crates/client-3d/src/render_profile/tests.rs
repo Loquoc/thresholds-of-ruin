@@ -63,7 +63,9 @@ fn android_defaults_to_the_low_profile() {
             .unwrap()
             .grounding
     );
-    assert_eq!(low.lod_scale, 0.9);
+    assert_eq!(low.lod_scale, 0.8);
+    assert_eq!(RenderProfile::parse(true, "low").unwrap(), low);
+    assert_eq!(RenderProfile::parse(false, "low").unwrap().lod_scale, 0.9);
     assert_eq!(
         RenderProfile::parse(true, "low,lod_scale=1")
             .unwrap()
@@ -93,6 +95,7 @@ fn android_defaults_to_the_low_profile() {
         low,
         RenderProfile {
             parallel_models: true,
+            lod_scale: 0.8,
             ..RenderProfile::low()
         }
     );
