@@ -405,6 +405,9 @@ impl Game {
             // A separate stream must not change health, combat, or loot draws.
             choices.select(self.creature_gender_seed(id))
         });
+        // Some setup paths install the art before the creature identity.
+        self.content
+            .dress_guard(self.seed, &identity.faction, &mut actor.asset);
         actor.combat = Some(CombatState::from_creature(identity, creature));
         actor.cancel_preparation();
         Ok(outcome)

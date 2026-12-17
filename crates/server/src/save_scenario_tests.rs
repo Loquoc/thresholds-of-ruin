@@ -1597,6 +1597,32 @@ fn current_writer_matches_golden_scenario_fixture() {
 }
 
 #[test]
+fn stored_livery_requires_the_full_recipe_even_for_partial_finishes() {
+    let recipe: source::liveries::Liveries = serde_json::from_value(serde_json::json!({
+        "presets":{"watch":{"parent":"royal","metal":"bronze"}},
+        "assignments":{"guards":"generate"},"pool":["watch"]
+    }))
+    .unwrap();
+    let original = serde_json::to_value(Borrowed(&recipe)).unwrap();
+    assert_saved_nested_fields::<source::liveries::Liveries>(
+        &original,
+        "/presets/watch",
+        &[
+            "parent",
+            "primary",
+            "secondary",
+            "metal",
+            "trim",
+            "leather",
+            "emblem",
+        ],
+    );
+    let Owned(decoded) =
+        serde_json::from_value::<Owned<source::liveries::Liveries>>(original.clone()).unwrap();
+    assert_eq!(serde_json::to_value(Borrowed(&decoded)).unwrap(), original);
+}
+
+#[test]
 fn stored_package_metadata_requires_current_owned_fields() {
     let fixtures = current_scenarios();
     let original = &fixtures["first-dungeon"];

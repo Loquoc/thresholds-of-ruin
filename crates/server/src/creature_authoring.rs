@@ -1092,6 +1092,15 @@ impl CompiledCatalog {
         self.content = s::creatures::Content::with_presentation_catalog(&self.content, catalog);
         self
     }
+    pub(crate) fn with_liveries(
+        mut self,
+        assignments: BTreeMap<String, Vec<(String, String)>>,
+    ) -> Self {
+        if !assignments.is_empty() {
+            self.content = s::creatures::Content::with_liveries(&self.content, assignments);
+        }
+        self
+    }
     pub(crate) fn with_trap_ammunition(
         mut self,
         ammunition: BTreeMap<String, s::ItemSpec>,

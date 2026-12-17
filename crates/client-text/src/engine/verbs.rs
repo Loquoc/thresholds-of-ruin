@@ -1734,15 +1734,20 @@ pub fn examine(r: &Referent, scene: &Scene) -> String {
                 .iter()
                 .filter_map(|t| t.equipped.as_ref().map(|how| format!("{} ({how})", t.a())))
                 .collect();
-            if held.is_empty() {
-                diagnose(scene.state)
-            } else {
-                format!(
-                    "{} You have {}.",
-                    diagnose(scene.state),
-                    prose::and_list(&held)
-                )
+            let mut text = diagnose(scene.state);
+            if let Some(mark) = scene
+                .state
+                .observation
+                .self_appearance
+                .as_ref()
+                .and_then(|body| scene.palette.livery(body.asset.as_deref()))
+            {
+                text.push_str(&format!(" Your livery is {}.", mark.description()));
             }
+            if !held.is_empty() {
+                text.push_str(&format!(" You have {}.", prose::and_list(&held)));
+            }
+            text
         }
         Kind::Surface => surface(r, scene),
         Kind::Door => {
@@ -1797,6 +1802,16 @@ pub fn examine(r: &Referent, scene: &Scene) -> String {
             } else {
                 prose::sentence(&r.description)
             }];
+            // The generic description already includes the qualified item phrase.
+            if !r.description.is_empty() {
+                if let Some(mark) = r
+                    .item_label
+                    .as_ref()
+                    .and_then(|label| label.livery.as_ref())
+                {
+                    sentences.push(format!("Its livery is {mark}."));
+                }
+            }
             if r.quantity > 1 {
                 sentences.push(format!("There are {} of them.", prose::number(r.quantity)));
             }
@@ -1860,7 +1875,7 @@ fn attire(r: &Referent, scene: &Scene) -> Option<String> {
     };
     let o = &scene.state.observation;
     let actor = o.visible_actors.iter().find(|a| a.id == id)?;
-    let attire = narration::Attire::of(&actor.worn);
+    let attire = narration::Attire::with_palette(&actor.worn, scene.palette);
     // Armour names are mass nouns ("ring mail"); weapons are counted.
     let held: Vec<String> = attire
         .holds
@@ -1872,7 +1887,14 @@ fn attire(r: &Referent, scene: &Scene) -> Option<String> {
         .filter(|(_, items)| !items.is_empty())
         .map(|(verb, items)| format!("{verb} {}", prose::and_list(&items)))
         .collect();
-    (!clauses.is_empty()).then(|| format!("It {}.", prose::and_list(&clauses)))
+    let mut sentences = Vec::new();
+    if let Some(mark) = scene.palette.livery(actor.asset.as_deref()) {
+        sentences.push(format!("Its livery is {}.", mark.description()));
+    }
+    if !clauses.is_empty() {
+        sentences.push(format!("It {}.", prose::and_list(&clauses)));
+    }
+    (!sentences.is_empty()).then(|| sentences.join(" "))
 }
 
 fn stature(r: &Referent, scene: &Scene) -> Option<&'static str> {

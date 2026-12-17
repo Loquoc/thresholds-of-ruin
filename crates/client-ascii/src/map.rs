@@ -70,13 +70,32 @@ pub struct MapTile {
 
 /// A disclosed creature's visual, independent of its authored name.
 pub fn creature(palette: &Palette, asset: Option<&str>) -> AsciiAppearance {
-    presentation::resolve(palette, asset).map_or(
+    let look = presentation::resolve(palette, asset).map_or(
         AsciiAppearance {
             glyph: '&',
             color: CREATURE,
         },
         |entry| entry.ascii,
-    )
+    );
+    marked(palette, asset, look)
+}
+
+/// Keep the field's hue but lift dark dyes against the map background.
+/// The emblem remains readable when tint is lost to fog or monochrome.
+fn marked(palette: &Palette, asset: Option<&str>, mut look: AsciiAppearance) -> AsciiAppearance {
+    if let Some(mark) = palette.livery(asset) {
+        if let Some(emblem) = mark.emblem {
+            look.glyph = emblem.symbol();
+        }
+        if let Some(primary) = mark.primary {
+            let [r, g, b] = primary.0.map(u32::from);
+            let luma = (3 * r + 6 * g + b) / 10;
+            let lift = 126u32.saturating_sub(luma);
+            let [r, g, b] = [r, g, b].map(|c| c + (255 - c) * lift / (255 - luma).max(1));
+            look.color = (r << 16) | (g << 8) | b;
+        }
+    }
+    look
 }
 
 /// One disclosed occupant per drawn column, shared by map, look and bump input.
@@ -234,7 +253,7 @@ fn item_appearance(palette: &Palette, class: ItemClass, asset: Option<&str>) -> 
         }
         _ => {}
     }
-    look
+    marked(palette, asset, look)
 }
 
 fn potion_color(asset: &str) -> Option<u32> {
@@ -492,13 +511,16 @@ pub(crate) fn appearance_tiles(
         };
         let remembered = !column.cells.values().any(|c| current(c.position));
         let (kind, glyph, color) = if (*x, *y) == (feet.x, feet.y) {
-            let color = o
+            let asset = o
                 .visible_actors
                 .iter()
                 .find(|actor| actor.id == o.self_target)
-                .and_then(|actor| presentation::resolve(palette, actor.asset.as_deref()))
-                .map_or(SELF, |entry| entry.ascii.color);
-            (Kind::Player, '@', color)
+                .and_then(|actor| actor.asset.as_deref())
+                .or_else(|| o.self_appearance.as_ref()?.asset.as_deref());
+            let color =
+                presentation::resolve(palette, asset).map_or(SELF, |entry| entry.ascii.color);
+            let own = marked(palette, asset, AsciiAppearance { glyph: '@', color });
+            (Kind::Player, '@', own.color)
         } else if let Some(actor) = creatures.actor(*x, *y).filter(|_| !remembered) {
             let look = creature(palette, actor.asset.as_deref());
             (Kind::Creature, look.glyph, look.color)
@@ -687,6 +709,32 @@ pub fn echo_tiles(o: &Observation, occupied: &BTreeSet<(i32, i32)>) -> Vec<EchoT
 mod item_appearance_tests {
     use super::*;
     use tor_protocol::{PaletteBody, PaletteUpdate};
+
+    #[test]
+    fn livery_symbols_match_issued_shields_and_read_without_color() {
+        use tor_protocol::livery::{Livery, GUARD, SHIELD};
+        let mut symbols = BTreeSet::new();
+        for (_, mark) in Livery::PRESETS {
+            let guard = mark.asset(GUARD).unwrap();
+            let shield = mark.asset(SHIELD).unwrap();
+            let mut palette = Palette::default();
+            palette.apply(&PaletteUpdate {
+                revision: 1,
+                body: PaletteBody::Full {
+                    assets: [guard.clone(), shield.clone()].into(),
+                },
+            });
+            let body = creature(&palette, Some(&guard));
+            assert_eq!(
+                body,
+                item_appearance(&palette, ItemClass::Armor, Some(&shield))
+            );
+            assert!(symbols.insert(body.glyph));
+            assert_eq!(body.glyph, mark.emblem.unwrap().symbol());
+            let [_, r, g, b] = body.color.to_be_bytes().map(u32::from);
+            assert!((3 * r + 6 * g + b) / 10 >= 125);
+        }
+    }
 
     #[test]
     fn device_glyph_and_category_colors_do_not_depend_on_generic_asset_fallback() {

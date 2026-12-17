@@ -971,13 +971,34 @@ impl Game {
         at: Location,
         owner: Option<ActorId>,
         quantity: u64,
-        spec: ItemSpec,
+        mut spec: ItemSpec,
     ) -> Result<ItemId, GameError> {
         if quantity == 0 || (!spec.stackable && quantity != 1) || !spec.valid() {
             return Err(GameError::InvalidQuantity);
         }
         spec.validate_rules(self.content.rules())
             .map_err(|_| GameError::Rule(crate::abilities::RuleError::InvalidDefinition))?;
+        // Only a newly issued, undecorated shield takes its first owner's
+        // colors. Transfers and equipping keep the item's own stored art.
+        if !spec.concealed
+            && spec.asset.as_deref() == Some("item.armor.shield")
+            && spec.class == ItemClass::Armor
+            && spec
+                .equipment
+                .as_ref()
+                .is_some_and(|e| e.slot.as_str() == "shield")
+        {
+            if let Some((_, shield)) = owner
+                .and_then(|id| self.actors.get(&id))
+                .and_then(|actor| actor.combat.as_ref())
+                .and_then(|combat| {
+                    self.content
+                        .faction_livery(self.seed, &combat.identity.faction)
+                })
+            {
+                spec.asset = Some(shield.to_owned());
+            }
+        }
         let draw_owner = owner.map_or(crate::DrawOwner::Region(at.region), crate::DrawOwner::Actor);
         let mut rng = self.draws.stream(draw_owner);
         let condition = spec

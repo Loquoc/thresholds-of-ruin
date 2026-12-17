@@ -107,6 +107,13 @@ impl Palette {
         !self.stale && self.assets.contains(asset)
     }
 
+    /// Resolve only the visible finish of an approved asset. A forecast
+    /// containing the base model alone cannot authorize a marked variant.
+    pub fn livery(&self, asset: Option<&str>) -> Option<tor_protocol::livery::Livery> {
+        let asset = asset?;
+        tor_protocol::livery::Livery::from_asset(asset).filter(|_| self.holds(asset))
+    }
+
     /// The client's look for a named asset, or `None` for its own default
     /// look: when nothing is named, or the palette doesn't currently hold it.
     pub fn resolve<'t, V>(&self, table: &'t AssetTable<V>, asset: Option<&str>) -> Option<&'t V> {
@@ -193,11 +200,16 @@ pub fn observation_assets(observation: &Observation) -> impl Iterator<Item = &st
     let actors = observation
         .visible_actors
         .iter()
-        .map(|actor| actor.asset.as_deref());
-    let own = observation
-        .self_appearance
-        .as_ref()
-        .and_then(|body| body.asset.as_deref());
+        .map(|actor| (&actor.asset, &actor.worn))
+        .chain(
+            observation
+                .self_appearance
+                .iter()
+                .map(|body| (&body.asset, &body.worn)),
+        )
+        .flat_map(|(body, worn)| {
+            std::iter::once(body.as_deref()).chain(worn.iter().map(|piece| piece.asset.as_deref()))
+        });
     let effects = observation
         .combat
         .iter()
@@ -213,7 +225,6 @@ pub fn observation_assets(observation: &Observation) -> impl Iterator<Item = &st
     cells
         .chain(items)
         .chain(actors)
-        .chain([own])
         .chain(effects)
         .chain(sustained)
         .flatten()
@@ -243,6 +254,41 @@ pub(crate) fn map_assets(cells: &[tor_protocol::RememberedMapCell]) -> impl Iter
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn livery_repair_walks_both_worn_lists_and_requires_exact_palette_approval() {
+        use tor_protocol::{
+            livery::Livery, AppearanceSeed, CreatureAppearance, ItemClass, WornView,
+        };
+        let shield = |finish: Livery| WornView {
+            slot: "shield".into(),
+            occurrence: 0,
+            class: ItemClass::Armor,
+            appearance: "shield".into(),
+            asset: finish.asset("item.armor.shield"),
+        };
+        let mut view = crate::test_support::observation();
+        view.visible_actors[0].worn = vec![shield(Livery::CRIMSON)];
+        view.self_appearance = Some(CreatureAppearance {
+            seed: AppearanceSeed::from_digest([1; 32]),
+            gender: None,
+            asset: None,
+            worn: vec![shield(Livery::ROYAL)],
+        });
+        let mut palette = Palette::default();
+        palette.apply(&full(1, &["item.armor.shield"]));
+        assert!(palette.notice(observation_assets(&view)));
+        let issued = Livery::CRIMSON.asset("item.armor.shield").unwrap();
+        let captured = Livery::ROYAL.asset("item.armor.shield").unwrap();
+        let observed = observation_assets(&view).collect::<BTreeSet<_>>();
+        assert!(observed.contains(issued.as_str()) && observed.contains(captured.as_str()));
+        assert_eq!(palette.livery(Some(&issued)), None);
+        palette.apply(&full(2, &[&issued]));
+        assert_eq!(palette.livery(Some(&issued)), Some(Livery::CRIMSON));
+        assert_eq!(palette.livery(Some(&captured)), None);
+        palette.apply(&delta(4, 3, &[], &[]));
+        assert_eq!(palette.livery(Some(&issued)), None);
+    }
 
     #[test]
     fn observation_assets_include_self_and_both_corpse_carriers() {

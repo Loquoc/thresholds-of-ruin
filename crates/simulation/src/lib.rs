@@ -1432,8 +1432,13 @@ impl Game {
 
     /// Set the asset clients draw an actor with.
     pub fn set_actor_asset(&mut self, id: ActorId, asset: Option<String>) -> Result<(), GameError> {
-        let mut actor = self.actors.get_mut(&id).ok_or(GameError::UnknownActor)?;
+        let mut edit = self.actors.get_mut(&id).ok_or(GameError::UnknownActor)?;
+        let actor: &mut Actor = &mut edit;
         actor.asset = asset;
+        if let Some(combat) = &actor.combat {
+            self.content
+                .dress_guard(self.seed, &combat.identity.faction, &mut actor.asset);
+        }
         Ok(())
     }
 
@@ -1836,5 +1841,7 @@ mod behavior_tests;
 #[cfg(test)]
 mod discovery_time_tests;
 
+#[cfg(test)]
+mod livery_tests;
 #[cfg(test)]
 mod worn_view_tests;

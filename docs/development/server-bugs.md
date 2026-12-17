@@ -165,7 +165,8 @@ to the attacking character could also read it. The [merged follow-up](https://gi
 uses the same private, typed target-interruption record for melee and
 mutual sight, both before work starts and during its wind-up. The original
 intention and event-time target name remain available to the controller in
-live output and History, not to the same-character spectator. The changed journal report shipped in save format 105 without a protocol bump.
+live output and History, not to the same-character spectator. The format-105 build introduced
+this journal report without a protocol bump.
 
 ### A queued door command omits the visible reason it could not act
 

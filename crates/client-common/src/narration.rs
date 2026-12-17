@@ -876,17 +876,33 @@ pub struct Attire {
 
 impl Attire {
     pub fn of(worn: &[WornView]) -> Self {
-        let names = |class: ItemClass| {
-            worn.iter()
-                .filter(|piece| piece.class == class)
-                .map(|piece| label(&piece.appearance, ""))
-                .filter(|name| !name.trim().is_empty())
-                .collect()
-        };
-        Self {
-            wears: names(ItemClass::Armor),
-            holds: names(ItemClass::Weapon),
+        Self::describe(worn, |_| None)
+    }
+
+    /// A captured shield retains its own visible markings regardless of
+    /// the wearer's outfit. Keep unidentified equipment names intact.
+    pub fn with_palette(worn: &[WornView], palette: &crate::Palette) -> Self {
+        Self::describe(worn, |piece| palette.livery(piece.asset.as_deref()))
+    }
+
+    fn describe(worn: &[WornView], finish: impl Fn(&WornView) -> Option<livery::Livery>) -> Self {
+        let mut result = Self::default();
+        for piece in worn {
+            let items = match piece.class {
+                ItemClass::Armor if piece.slot != "shield" => &mut result.wears,
+                ItemClass::Weapon | ItemClass::Armor => &mut result.holds,
+                _ => continue,
+            };
+            let mut name = label(&piece.appearance, "");
+            if name.trim().is_empty() {
+                continue;
+            }
+            if let Some(mark) = finish(piece) {
+                name.push_str(&format!(" ({})", mark.description()));
+            }
+            items.push(name);
         }
+        result
     }
 
     pub fn is_empty(&self) -> bool {

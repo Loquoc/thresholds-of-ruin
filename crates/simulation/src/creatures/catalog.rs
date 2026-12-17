@@ -161,8 +161,11 @@ impl ScenarioCatalog {
     }
 }
 
+type LiveryRoster = BTreeMap<String, Vec<(String, String)>>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Content {
+    liveries: Arc<LiveryRoster>,
     presentation: Arc<crate::appearance_catalog::PresentationCatalog>,
     detection_appearances: Arc<BTreeMap<SpeciesId, crate::appearance_catalog::CreatureAppearance>>,
     pub(crate) rules: Arc<Ruleset>,
@@ -321,14 +324,50 @@ impl Content {
         }
         Ok(Arc::new(Self {
             detection_appearances: Arc::new(appearances),
-            presentation: content.presentation.clone(),
-            rules: content.rules.clone(),
-            catalog: content.catalog.clone(),
-            trap_ammunition: content.trap_ammunition.clone(),
-            body_packages: content.body_packages.clone(),
-            polymorph_forms: content.polymorph_forms.clone(),
+            ..(**content).clone()
         }))
     }
+    /// Immutable, compiled pairs of public guard and shield artwork. Explicit
+    /// assignments have one pair. Generated factions share an ordered pool
+    /// of distinct marks, with capacity checked by the scenario compiler.
+    pub fn with_liveries(content: &Arc<Self>, mut assignments: LiveryRoster) -> Arc<Self> {
+        // The same seed rotation applies to all generated factions. Stagger
+        // their starting positions once, in canonical faction order, so
+        // streamed region order and unrelated explicit choices cannot matter.
+        for (offset, pool) in assignments.values_mut().filter(|v| v.len() > 1).enumerate() {
+            let start = offset % pool.len();
+            pool.rotate_left(start);
+        }
+        Arc::new(Self {
+            liveries: Arc::new(assignments),
+            ..(**content).clone()
+        })
+    }
+
+    /// The persisted seed and scenario reconstruct the same assignment on
+    /// reload. Never publish the lookup key or consume a gameplay draw.
+    pub fn faction_livery(&self, seed: u64, faction: &str) -> Option<(&str, &str)> {
+        let pool = self.liveries.get(faction)?;
+        let index = match pool.len() {
+            0 => return None,
+            1 => 0,
+            n => {
+                let draw = crate::dice::random_word_at(seed ^ u64::from_le_bytes(*b"livery01"), 0);
+                (draw % n as u64) as usize
+            }
+        };
+        let (guard, shield) = &pool[index];
+        Some((guard, shield))
+    }
+
+    pub(crate) fn dress_guard(&self, seed: u64, faction: &str, asset: &mut Option<String>) {
+        if asset.as_deref() == Some("creature.humanoid.sentinel") {
+            if let Some((guard, _)) = self.faction_livery(seed, faction) {
+                *asset = Some(guard.to_owned());
+            }
+        }
+    }
+
     pub fn presentation_catalog(&self) -> &Arc<crate::appearance_catalog::PresentationCatalog> {
         &self.presentation
     }
@@ -337,13 +376,8 @@ impl Content {
         presentation: Arc<crate::appearance_catalog::PresentationCatalog>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            rules: content.rules.clone(),
-            catalog: content.catalog.clone(),
-            trap_ammunition: content.trap_ammunition.clone(),
-            body_packages: content.body_packages.clone(),
-            polymorph_forms: content.polymorph_forms.clone(),
             presentation,
-            detection_appearances: content.detection_appearances.clone(),
+            ..(**content).clone()
         })
     }
     pub fn trap_ammunition(&self, key: &str) -> Option<&crate::ItemSpec> {
@@ -370,13 +404,8 @@ impl Content {
             return Err(BuildError::InvalidDefinition);
         }
         Ok(Arc::new(Self {
-            presentation: content.presentation.clone(),
-            detection_appearances: content.detection_appearances.clone(),
-            rules: content.rules.clone(),
-            catalog: content.catalog.clone(),
             trap_ammunition: Arc::new(ammunition),
-            body_packages: content.body_packages.clone(),
-            polymorph_forms: content.polymorph_forms.clone(),
+            ..(**content).clone()
         }))
     }
     pub fn rules(&self) -> &Arc<Ruleset> {
@@ -420,6 +449,7 @@ impl Content {
         Ok(Arc::new(Self {
             rules,
             catalog: Arc::new(catalog),
+            liveries: Arc::new(BTreeMap::new()),
             presentation: crate::appearance_catalog::PresentationCatalog::new(vec![], vec![])?,
             trap_ammunition: Arc::new(BTreeMap::new()),
             body_packages: Arc::new(BTreeMap::new()),
