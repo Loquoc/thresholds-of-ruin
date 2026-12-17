@@ -239,6 +239,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Caster if fem => l.trim,
         Style::Sentinel | Style::Hero if fem => GILT,
         Style::Scout if fem => CREAM * 0.85,
+        Style::Phantom if fem => Vec3::new(0.17, 0.86, 0.98),
         _ => tunic * 0.72,
     };
     let torso_ornament = match style {
@@ -449,6 +450,23 @@ mod waist_ownership_tests {
                 assert_eq!(female.cut, Neckline::WRAP);
                 assert_eq!(costume(false).cut, Neckline::SPLIT);
                 assert!(female.edge.y - female.edge.x > 0.2);
+            }
+        }
+    }
+
+    #[test]
+    fn phantom_wrap_has_a_cool_binding_independent_of_the_wraith() {
+        for model in [CreatureModel::Phantom, CreatureModel::Wraith] {
+            for woman in [false, true] {
+                let look = Look::with_choice(model, 18, Some(Variant { woman, ..default() }));
+                let outfit = compose(&look);
+                let edge = outfit.bodice.edge;
+                if model == CreatureModel::Phantom && woman {
+                    assert_eq!(outfit.bodice.cut, Neckline::WRAP);
+                    assert!(edge.y > edge.x + 0.5 && edge.z > edge.y);
+                } else {
+                    assert_eq!(edge, look.cloth * 0.72);
+                }
             }
         }
     }

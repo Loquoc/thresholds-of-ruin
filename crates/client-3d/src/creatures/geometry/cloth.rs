@@ -49,6 +49,29 @@ pub(super) fn mended_linen(cloth: Vec3, thread: Vec3, at: Vec3, build: f32) -> V
 
 #[cfg(test)]
 #[test]
+fn wrap_facing_follows_the_wearer_to_the_waist_without_coloring_the_back() {
+    let look = Look::with_choice(
+        CreatureModel::Phantom,
+        18,
+        Some(Variant {
+            woman: true,
+            ..default()
+        }),
+    );
+    let body = HumanoidBody::resolve(&look);
+    let cut = NecklineCut::resolve(Neckline::WRAP, body).unwrap();
+    for shoulders in [0.8, 1.0, 1.2] {
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            let at = cut.crossover(shoulders, t).extend(0.1);
+            assert!(cut.wrap_facing(at, shoulders) > 0.9);
+            assert_eq!(cut.wrap_facing(at - Vec3::Z * 0.2, shoulders), 0.);
+            assert_eq!(cut.wrap_facing(at + Vec3::X * 0.12, shoulders), 0.);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn native_panels_follow_build_and_keep_the_waist_distinct() {
     for build in [0.8, 1.0, 1.2] {
         let at = |x: f32, y| Vec3::new(x * build, y, 0.13);
@@ -995,6 +1018,33 @@ impl NecklineCut {
     pub fn edge(&self, y: f32) -> f32 {
         let t = (y - self.bottom) / (self.collar - self.bottom);
         self.point + (self.wide - self.point) * if self.rounded { t.max(0.0).sqrt() } else { t }
+    }
+
+    /// Continue the left panel to the tie on the right hip. Both the
+    /// raised seam and cloth pigment follow this bowed line.
+    pub(super) fn crossover(self, shoulders: f32, t: f32) -> Vec2 {
+        let point = Vec2::new(self.point, self.bottom - 0.004);
+        let waist = Vec2::new(-0.11 * shoulders, 0.1);
+        let bow = (std::f32::consts::PI * t).sin() * 0.012;
+        point.lerp(waist, t) - Vec2::Y * bow
+    }
+
+    /// Widen the contrasting cloth outside the opening, leaving the
+    /// translucent wrap with a single painted surface beneath the seam.
+    pub(super) fn wrap_facing(self, at: Vec3, shoulders: f32) -> f32 {
+        if at.z <= 0.0 || at.y < 0.09 {
+            return 0.0;
+        }
+        let distance = if at.y >= self.bottom {
+            at.x.abs() - self.edge(at.y)
+        } else {
+            let start = self.crossover(shoulders, 0.0);
+            let axis = self.crossover(shoulders, 1.0) - start;
+            let t = (at.truncate() - start).dot(axis) / axis.length_squared();
+            at.truncate()
+                .distance(self.crossover(shoulders, t.clamp(0.0, 1.0)))
+        };
+        ease((0.035 * shoulders - distance) / 0.012)
     }
 
     /// Keep the inner edge of a scarf outside the shaped opening.

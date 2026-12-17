@@ -38,10 +38,13 @@ priorities for adult female variants.
   the leather. The patch is clear from the front, but the Zombie's hair
   and forward lean still hide much of it from above. Preserve the hunch
   and try a torn contrasting hem if more separation is needed.
-- **Phantom and Leprechaun** need one strong accent each. The Phantom's
-  scarf and pale hair almost meet over the wrap. Its edge could borrow the
-  ghost's approach to color without adding translucent surfaces. Enlarge
-  the Leprechaun's waistcoat facing before adding any smaller fasteners.
+- **Phantom and Leprechaun** now have contrasting facings on the existing
+  surfaces. The Phantom's blue binding follows the wrap to the waist. The
+  Leprechaun's gold trim follows the green coat opening around the plum
+  waistcoat. Both read in elevated walking captures on Windows and Kindle.
+  Peaceful Menagerie seed 6 includes both female variants. At distance 12
+  on the tablet, the coat still shows gold but the Phantom's pale hair
+  obscures much of the wrap in profile.
 - **Orc and Troll** retain a clear opening in motion. Separate the similar
   brown belt and leather values, keeping the Orc's red panel and the Troll's
   rough apron distinct.

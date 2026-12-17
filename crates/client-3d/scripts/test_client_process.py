@@ -2076,15 +2076,14 @@ class Native3DProcesses(ProcessTestCase):
                 return r > 120 and r > g + 18 and g > b + 12 and b > 65
             self.assertGreater(colored_rows(600, 280, 65, skin), 10)
 
-    @model_generation.local
-    def test_native_vest_yoke_and_mended_shirt_read_above_the_belt(self):
+    def native_pair_coverage(self, left, right, walking=False):
         from render_pixels import decode_png
 
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         actors = [
             {"id": model, "model": model, "seed": 18, "body": {"woman": True, "hair": 2},
              "outfit": "native", "equipment": [], "position": [x, 0, 0], "yaw": 0}
-            for model, x in (("Hobgoblin", -0.62), ("Zombie", 0.62))
+            for model, x in ((left, -0.62), (right, 0.62))
         ]
         script = {
             "version": 1, "hz": 50, "viewport": [800, 720], "actors": actors,
@@ -2092,6 +2091,13 @@ class Native3DProcesses(ProcessTestCase):
                          "target": [0, 1, 0], "fov_degrees": 42}],
             "events": [], "captures": [{"tick": 0, "name": "vests", "camera": "front"}],
         }
+        if walking:
+            script["cameras"].append({"id": "above", "position": [0, 4.2, 5.2],
+                                      "target": [0, 1, 0], "fov_degrees": 42})
+            script["events"] = [{"tick": 1, "actor": actor["id"],
+                                 "operation": {"type": "velocity", "value": [0, 0, 0.6]}}
+                                for actor in actors]
+            script["captures"] = [{"tick": 26, "name": "vests", "camera": "above"}]
         source = self.directory / "vests.json"
         source.write_text(json.dumps(script), encoding="utf-8")
         output = self.directory / "vests"
@@ -2105,6 +2111,24 @@ class Native3DProcesses(ProcessTestCase):
             return sum(matches(*row[x * stride:x * stride + 3])
                        for row in rows[y0:y1] for x in range(x0, x1))
 
+        return coverage
+
+    @model_generation.local
+    def test_native_wrap_and_coat_facings_read_in_motion(self):
+        coverage = self.native_pair_coverage("Phantom", "Leprechaun", walking=True)
+        with self.subTest(model="Phantom"):
+            # Follow the wrap below the opening, away from the hair and face.
+            self.assertGreater(coverage(285, 315, 398, 421,
+                                        lambda r, g, b: g > r + 14 and b > r + 25), 24)
+        with self.subTest(model="Leprechaun"):
+            # The coat frames the plum waistcoat on both sides above the belt.
+            for x in (487, 501):
+                self.assertGreater(coverage(x, x + 11, 425, 448,
+                                            lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
+
+    @model_generation.local
+    def test_native_vest_yoke_and_mended_shirt_read_above_the_belt(self):
+        coverage = self.native_pair_coverage("Hobgoblin", "Zombie")
         with self.subTest(model="Hobgoblin"):
             self.assertGreater(coverage(243, 283, 362, 389,
                                         lambda r, g, b: g > r + 30 and b > r + 15), 100)

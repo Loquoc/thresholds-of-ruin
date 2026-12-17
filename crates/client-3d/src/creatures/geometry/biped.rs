@@ -819,6 +819,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     let neckline = NecklineCut::resolve(outfit.bodice.cut, body);
     let body_shape = figure.body_support();
     let bare_shoulders = figure.bare_shoulders();
+    let wrap = neckline.filter(|cut| cut.wrap && style == Style::Phantom && body.woman);
     let repair = match outfit.torso_ornament {
         Some(TorsoOrnament::StitchedFront { thread }) if body.woman => Some(thread),
         _ => None,
@@ -895,6 +896,8 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 } else {
                     let ground = if let Some(thread) = repair {
                         mended_linen(tunic, thread, at, b)
+                    } else if let Some(cut) = wrap {
+                        tunic.lerp(outfit.bodice.edge, cut.wrap_facing(at, sh))
                     } else {
                         match outfit.bodice.pattern {
                             _ if style == Style::Ghost => {
@@ -1090,13 +1093,8 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             if cut.wrap && side > 0.0 {
                 // Her left panel crosses over beneath the point and
                 // runs down to the tie at the right of her waist.
-                let waist = Vec2::new(-0.11 * sh, 0.1);
-                let point = path[path.len() - 1].0;
                 for t in [0.25f32, 0.5, 0.75, 1.0] {
-                    let along = point.lerp(waist, t);
-                    // Bowed a little, as the panel wraps the rib cage.
-                    let bow = (std::f32::consts::PI * t).sin() * 0.012;
-                    path.push((along + Vec2::new(0.0, -bow), binding));
+                    path.push((cut.crossover(sh, t), binding));
                 }
             }
             fitted_ribbon(&mut p.matte, &body_shape, &path, true, 0.004, edge);
@@ -1197,6 +1195,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     ) = (shell, outfit.outer)
     {
         let top = shell_top(body, top, underbust);
+        let facing = (body.woman && opening == ShellOpening::OpenCoat).then(|| coat_opening(body));
         let yoke = body.woman
             && matches!(
                 outfit.torso_ornament,
@@ -1239,7 +1238,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 } else {
                     1.0
                 };
-                let panel = if yoke { vest_yoke(color, at, b) } else { color };
+                let panel = if yoke {
+                    vest_yoke(color, at, b)
+                } else if let Some(cutter) = facing {
+                    let inset = cutter.distance(at);
+                    color.lerp(GILT, ease((0.036 * b - inset) / 0.012))
+                } else {
+                    color
+                };
                 panel
                     * cloth_value(at, n)
                     * seam
