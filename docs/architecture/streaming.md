@@ -349,8 +349,10 @@ performance fixture) don't, so their measurements stay comparable.
 - **Growth and release.** A command's transition only adds regions, and
   settles nothing unless `Game::residency_may_grow` says a write may have
   changed a pin: a moved observer or pinned actor, changed geometry or
-  reference points, a pending region boundary, or a changed hold, light or
-  relocation footprint. Most commands settle nothing. Regions nothing pins
+  reference points, a pending region boundary, a changed hold or relocation
+  footprint, or a light that now shines into, or shows an observer, a region
+  that isn't resident. Within a command, a light stops time for the host only
+  in that last case. Most commands settle nothing. Regions nothing pins
   any more are frozen or detached only when a command's clock crosses a
   multiple of the scenario's `streaming.release_every` (1000 ticks by
   default), which settles every pin from the reference points. A period of 0

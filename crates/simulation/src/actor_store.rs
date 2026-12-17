@@ -25,6 +25,19 @@ pub(crate) struct ActorMutation {
     /// read besides its placement, or removed it. See [`PinInputs`].
     pub(crate) pins: bool,
 }
+impl ActorMutation {
+    /// Whether `actor`, as it is now, stands where it stood before the
+    /// interval and pins what it pinned then. Such an actor's own region
+    /// pins name the regions they named before.
+    pub(crate) fn kept_pins(&self, actor: &Actor) -> bool {
+        !self.pins
+            && self.before.as_ref().is_some_and(|before| {
+                before.location == actor.location
+                    && before.orientation == actor.orientation
+                    && before.body == actor.body
+            })
+    }
+}
 impl MutationChange for ActorMutation {
     /// The earliest placement is the interval's start; any write's pin
     /// change is the interval's.
@@ -34,13 +47,15 @@ impl MutationChange for ActorMutation {
 }
 
 /// What an actor's region pins read besides where its body stands: being
-/// alive, a fall it rides, its preparation's target, launch cells, step
-/// destination and paid items, and who reserved its conditions. See
+/// alive, how far its nonvisual sense reaches, a fall it rides, its
+/// preparation's target, launch cells, step destination and paid items, and
+/// who reserved its conditions. See
 /// `Game::live_regions` and the actor's contribution row. Compared before
 /// and after each write, so residency can skip actors that only moved.
 #[derive(PartialEq, Eq)]
 struct PinInputs {
     alive: bool,
+    sense: u8,
     fall: Option<ActorId>,
     target: Option<ActorId>,
     launch: Vec<Location>,
@@ -60,6 +75,7 @@ impl PinInputs {
             .collect();
         Self {
             alive: actor.alive(),
+            sense: actor.nonvisual_range(),
             fall: actor.motion.active_fall.map(|fall| fall.owner),
             target: plan.and_then(|plan| plan.work().target()),
             launch,

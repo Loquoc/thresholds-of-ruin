@@ -24,8 +24,10 @@ impl Game {
     /// hostility, frozen regions, reference points or floor activation
     /// changed; when a region boundary or transition is pending; when a
     /// reference point's target entered another region; and when an actor or
-    /// item that changed holds, has a relocation footprint, or carries or is a
-    /// light. The clock alone needs nothing: no region pin reads it.
+    /// item that changed holds or has a relocation footprint. A light that
+    /// changed, or whose carrier did, needs only the regions it shines into
+    /// and what observers see. The clock alone needs nothing: no region pin
+    /// reads it.
     pub fn residency_may_grow(&self) -> bool {
         if self.region_transition_pending()
             || self.population_entry_pending()
@@ -52,27 +54,27 @@ impl Game {
         let mut moved_actors = BTreeSet::new();
         let mut moved_items = BTreeSet::new();
         let mut points_moved = false;
+        let mut lights_moved = false;
         for (id, change) in &actors {
             let Some(actor) = self.actors.get(id) else {
                 // Removal frees pins; only users may now read a last known region.
                 moved_actors.insert(*id);
                 continue;
             };
+            if change.kept_pins(actor) {
+                // Neither where it stands nor anything else it pins changed.
+                continue;
+            }
             let placed = change.before.as_ref().is_some_and(|before| {
                 before.location == actor.location
                     && before.orientation == actor.orientation
                     && before.body == actor.body
             });
-            if placed && !change.pins {
-                // Neither where it stands nor anything else it pins changed.
-                continue;
-            }
-            if self.actors.has_relocation_footprint(id)
-                || actor.holds.has_links()
-                || self.items.carries_fuel(*id)
-            {
+            if self.actors.has_relocation_footprint(id) || actor.holds.has_links() {
                 return true;
             }
+            // A light it carries may now shine somewhere else.
+            lights_moved |= self.items.carries_fuel(*id);
             if point_actors.contains(id)
                 && change
                     .before
@@ -92,13 +94,15 @@ impl Game {
             }
         }
         for (id, change) in &items {
+            // A fuelled item may have been lit or put out where it lies.
+            lights_moved |= self.items.is_fuelled(id);
             if change.before == change.after {
                 continue;
             }
             let Some(item) = self.items.get(id) else {
                 continue;
             };
-            if point_items.contains(id) || self.items.is_fuelled(id) || !item.holds.is_empty() {
+            if point_items.contains(id) || !item.holds.is_empty() {
                 return true;
             }
             let region = match item.location {
@@ -109,14 +113,12 @@ impl Game {
                 moved_items.insert(*id);
             }
         }
-        if points_moved {
-            let resident = |region| current.loaded.contains(&region);
-            let need = self.point_requirements(&resident);
-            let loaded =
-                |r: &crate::RegionId| current.loaded.contains(r) || current.active.contains(r);
-            if !need.active.is_subset(&current.active) || !need.loaded.iter().all(loaded) {
-                return true;
-            }
+        if lights_moved && !self.lights_resident(&current) {
+            return true;
+        }
+        // What an observer sees depends on where lights shine.
+        if (points_moved || lights_moved) && !self.points_resident(&current) {
+            return true;
         }
         if moved_actors.is_empty() && moved_items.is_empty() {
             return false;
@@ -126,9 +128,29 @@ impl Game {
             .users_resident(self, &moved_actors, &moved_items, &current)
     }
 
+    /// Whether what the reference points require, and what their observers
+    /// see and sense, is resident in `current`.
+    pub(crate) fn points_resident(&self, current: &crate::RegionTransition) -> bool {
+        let resident = |region| current.loaded.contains(&region);
+        let need = self.point_requirements(&resident);
+        need.active.is_subset(&current.active)
+            && need
+                .loaded
+                .iter()
+                .all(|r| current.loaded.contains(r) || current.active.contains(r))
+    }
+
+    /// Whether every region the burning lights shine into is resident in
+    /// `current`.
+    pub(crate) fn lights_resident(&self, current: &crate::RegionTransition) -> bool {
+        self.light_required_regions()
+            .iter()
+            .all(|r| current.loaded.contains(r) || current.active.contains(r))
+    }
+
     /// The actors and items reference points follow, with each followed
     /// item's carrier among the actors.
-    fn reference_targets(&self) -> (BTreeSet<ActorId>, BTreeSet<crate::ItemId>) {
+    pub(crate) fn reference_targets(&self) -> (BTreeSet<ActorId>, BTreeSet<crate::ItemId>) {
         let mut actors = BTreeSet::new();
         let mut items = BTreeSet::new();
         for point in self.lifecycle.reference_points() {

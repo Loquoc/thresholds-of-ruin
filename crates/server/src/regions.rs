@@ -1244,7 +1244,6 @@ mod boundary_progress_tests {
         let mut progress = BoundaryProgress::default();
         let mut boundary = tor_simulation::LightRegionBoundary {
             tick: 7,
-            optical: None,
             required: regions(&[1, 2, 3]),
         };
         progress.light(&boundary, regions(&[2, 3])).unwrap();
