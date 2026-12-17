@@ -92,6 +92,7 @@ historical acceptance sequences are distinct from future proposals.
 - [Procedural 3D art continuation](plans/3d-art-continuation.md): implemented foundations, review limits, challenges and next work
 - [Procedural model refactor handoff](plans/procedural-model-handoff.md): current boundaries, proposed contracts and acceptance gaps
 - [Observer-facing appearance composition proposal](plans/appearance-composition-contract.md): disclosure, shared records, client interpretation and migration acceptance
+- [Faction liveries](plans/faction-liveries.md) covers the accepted design, ten presets and concept art.
 - [Rogue creature models](plans/rogue-creature-models.md): 3D recipes for every Rogue monster from the [concept sheets](art/rogue-concepts/README.md)
 - [Ghost models](art/ghost-models.md): legless spectral and solid variants, shared motion, and a native review scene
 
