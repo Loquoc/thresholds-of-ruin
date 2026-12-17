@@ -440,7 +440,7 @@ impl Detail {
             Self::Batched
         } else if profile.lod_scale < 1.0 {
             // Splitting rigid batches to reduce small parts costs more draws.
-            // Use the finer far grid only on unbatched, reduced-scale views.
+            // Include smaller rigid surfaces only on unbatched, reduced-scale views.
             Self::Compact
         } else {
             Self::Reduced

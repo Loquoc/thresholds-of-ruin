@@ -213,6 +213,16 @@ The tradeoff was slightly lower throughput at 29.65 and 29.58 FPS compared
 with 30.53 FPS. A separate 27-character Peaceful Menagerie check still
 measured 26.79 FPS at 40% scale, without resizes during the sample.
 
+In a later debug comparison of compact rigid limbs, four 32-second
+display samples used the same 27-character save, distance 9 and fixed
+40% scale. The original builds bracketing the trial measured 28.01 and
+27.83 FPS. The revised runs measured 28.71 and 28.41 FPS. Intervals of
+three or more refreshes fell from 298 of 1,787 to 228 of 1,828, with
+p95 still near 50 ms. Visible NPC body geometry fell from 548,269–549,096
+triangles to 466,622. Reduced assets used another 751 KiB. Compare
+`visible_geometry` across versions because `mesh_detail` now includes
+more eligible parts.
+
 In an earlier Fire HD 10 debug check of Peaceful Menagerie at distance 9 with 27
 posed rigs and 40% render scale, the client reported 24.97 FPS over 15
 seconds. A 10-second display sample during that run measured 24.91 FPS,

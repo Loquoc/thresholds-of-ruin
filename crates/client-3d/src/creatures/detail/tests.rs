@@ -48,6 +48,13 @@ fn collapsed_faces_keep_first_winding_and_drop_unused_cells() {
 }
 
 #[test]
+fn collapsed_islands_need_a_surviving_neighbor() {
+    let cells = HashMap::from_iter([(IVec3::ZERO, 0), (IVec3::ONE, 1), (IVec3::X * 3, 2)]);
+    assert!(lost_island(&cells, &[0, 1, u32::MAX]));
+    assert!(!lost_island(&cells, &[0, u32::MAX, 1]));
+}
+
+#[test]
 fn generated_body_grids_keep_every_distinct_oriented_face() {
     use crate::creatures::{spawn, CreatureModel, Look};
     use crate::props::{PropLibrary, PropMaterials};
@@ -88,7 +95,7 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         }
         (count, unique)
     };
-    for grid in [FAR_GRID, MID_GRID, SMALL_FAR_GRID] {
+    for grid in [FAR_GRID, MID_GRID, COMPACT_FAR_GRID] {
         let cell = grid.cell;
         let mut before = 0;
         let mut after = 0;

@@ -26,12 +26,14 @@ struct Grid {
     cell: f32,
     min_reduction: usize,
     min_triangles: usize,
+    guard_islands: bool,
 }
 
 // At intermediate distances, halving the geometry is preferable to
 // falling back to the full model. Keep the stricter far-grid budget.
 const MID_GRID: Grid = Grid {
     cell: 0.011,
+    guard_islands: false,
     min_reduction: 2,
     min_triangles: MIN_TRIANGLES,
 };
@@ -44,25 +46,24 @@ const COMPACT_BODY_GRID: Grid = Grid {
 };
 const FAR_GRID: Grid = Grid {
     cell: 0.026,
+    guard_islands: false,
     min_reduction: 3,
     min_triangles: MIN_TRIANGLES,
 };
 const MIN_TRIANGLES: usize = 4096;
 
-// Smaller rigid parts need finer cells to retain their silhouettes. At
-// the far transition each cell spans less than one projected pixel.
-const SMALL_FAR_GRID: Grid = Grid {
-    cell: 0.020,
-    min_triangles: 1536,
+// Compact rigid parts can share the far spacing, but sparse limbs rarely
+// reach a threefold reduction. Check for detached features before accepting.
+const COMPACT_FAR_GRID: Grid = Grid {
+    cell: FAR_GRID.cell,
+    min_triangles: 768,
     min_reduction: 2,
+    guard_islands: true,
 };
 
 fn far_grid(mesh: &Mesh, compact: bool) -> Grid {
-    if compact
-        && mesh.attributes().count() == 3
-        && mesh.indices().is_some_and(|i| i.len() < MIN_TRIANGLES * 3)
-    {
-        SMALL_FAR_GRID
+    if compact && mesh.attributes().count() == 3 {
+        COMPACT_FAR_GRID
     } else {
         FAR_GRID
     }
@@ -126,6 +127,30 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
 fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
     let reduced = clustered_mesh(mesh, grid)?;
     Some(Reduced::new(reduced, mesh.indices()?.len() / 3))
+}
+
+// A thin section can collapse to a line of cells with no drawable faces.
+// Keep the source if any such cell has no surviving neighbor. The grid is
+// already available, so this needs neither a second mesh nor a spatial tree.
+fn lost_island(cells: &HashMap<IVec3, usize>, compact: &[u32]) -> bool {
+    cells.iter().any(|(&key, &index)| {
+        if compact[index] != u32::MAX {
+            return false;
+        }
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if cells
+                        .get(&(key + IVec3::new(x, y, z)))
+                        .is_some_and(|&i| compact[i] != u32::MAX)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    })
 }
 
 fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
@@ -234,7 +259,8 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
         }
     }
     let triangles = indices.len() / 3;
-    if triangles == 0 {
+    // Avoid replacing small ornaments with just a handful of triangles.
+    if triangles == 0 || (grid.guard_islands && (triangles < 32 || lost_island(&cells, &compact))) {
         return None;
     }
     let indices = crate::props::compact_indices(indices, positions.len());

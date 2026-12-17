@@ -520,13 +520,20 @@ units and the intermediate grid normally uses 0.011. In compact mode
 (unbatched with `lod_scale` below 1), rigid meshes of 16,384 or more
 triangles that retain over 10% of their triangles at far detail use
 0.016 for the intermediate mesh. Both levels start from the original
-mesh and preserve its bounds and material. The far grid must remove at
-least two thirds of the vertices and triangles. The intermediate grid must
-remove at least half of each and retain more triangles than the far mesh.
-When batching is off and `lod_scale` is below 1 (the Android defaults),
-rigid parts with 1,536 to 4,095 triangles can also switch at the far level.
-They use a finer 0.020 grid and must save at least half the vertices and
-triangles. The worker counts triangles after keeping one face per winding
+mesh and preserve its picking bounds and material. The far grid normally
+removes at least two thirds of the vertices and triangles. The intermediate
+grid must remove at least half of each and retain more triangles than the
+far mesh.
+
+In compact mode (the Android default), rigid parts with at least 768
+triangles can switch at the far level if they save at least half the
+vertices and triangles. The worker rejects results with fewer than 32
+triangles or a collapsed cell with no surviving neighbor among the 26
+adjacent cells. This protects thin, separate features that could otherwise
+vanish. Parts below 4,096 triangles keep their original shape at intermediate
+and close distances.
+
+The worker counts triangles after keeping one face per winding
 for each set of three cells. This preserves thin surfaces seen from either
 side without drawing identical faces again in the shadow and depth passes.
 

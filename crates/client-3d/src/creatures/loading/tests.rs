@@ -281,6 +281,81 @@ fn compact_bodies_reduce_large_smooth_surfaces_before_far_zoom() {
 }
 
 #[test]
+fn compact_far_detail_reduces_small_limbs_without_losing_extremities() {
+    use bevy::mesh::VertexAttributeValues;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let mut saved = 0;
+    for model in [
+        CreatureModel::Quagga,
+        CreatureModel::Emu,
+        CreatureModel::Snake,
+        CreatureModel::Rattlesnake,
+    ] {
+        let prepared = generator.prepare_with_detail(&Look::of(model, 22), Detail::Compact);
+        let root = world.spawn_empty().id();
+        let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+        let original: Vec<_> = world
+            .query_filtered::<(Entity, &Mesh3d), (With<BodySurface>, Without<SkinnedMesh>)>()
+            .iter(&world)
+            .map(|(e, m)| (e, m.0.clone()))
+            .collect();
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        rig.detail
+            .select(25., &mut state.get_mut(&mut world).unwrap());
+        let meshes = world.resource::<Assets<Mesh>>();
+        for (e, full) in &original {
+            let selected = &world.get::<Mesh3d>(*e).unwrap().0;
+            if selected == full {
+                continue;
+            }
+            let source = meshes.get(full).unwrap();
+            let n = source.indices().unwrap().len() / 3;
+            if n >= 1536 {
+                continue;
+            }
+            let reduced = meshes.get(selected).unwrap();
+            let count = reduced.indices().unwrap().len() / 3;
+            assert!(count > 0 && count * 2 <= n);
+            saved += n - count;
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                for dir in [axis, -axis] {
+                    let support = |m: &Mesh| {
+                        let Some(VertexAttributeValues::Float32x3(p)) =
+                            m.attribute(Mesh::ATTRIBUTE_POSITION)
+                        else {
+                            panic!()
+                        };
+                        p.iter()
+                            .map(|v| Vec3::from_array(*v).dot(dir))
+                            .fold(f32::NEG_INFINITY, f32::max)
+                    };
+                    let loss = support(source) - support(reduced);
+                    assert!(loss * 48. < 1., "{model:?} {n} {dir:?} lost {loss}");
+                }
+            }
+        }
+        rig.detail
+            .select(90., &mut state.get_mut(&mut world).unwrap());
+        for (e, full) in original {
+            let n = world
+                .resource::<Assets<Mesh>>()
+                .get(&full)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .len()
+                / 3;
+            if n < 1536 {
+                assert_eq!(world.get::<Mesh3d>(e).unwrap().0, full);
+            }
+        }
+        world.despawn(root);
+    }
+    assert!(saved > 5000, "saved {saved} triangles on small limbs");
+}
+
+#[test]
 fn distant_small_body_parts_reduce_only_at_far_zoom() {
     let mut world = world();
     let mut generator = generator(&world);
