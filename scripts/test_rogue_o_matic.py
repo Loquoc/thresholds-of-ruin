@@ -7055,8 +7055,6 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 player = Adventurer(3, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
                 self.assertEqual(choose(player, player_turn(room, inventory=inventory)), (Move(direction), reason))
 
-
-class GeneralSolverPolicyTests(unittest.TestCase):
     def test_runner_retries_save_behind_with_bounded_backoff(self):
         from unittest.mock import Mock, patch
         import rogue_runner

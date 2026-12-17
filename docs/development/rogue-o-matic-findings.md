@@ -3117,7 +3117,7 @@ production player and `tor_client_bot` client on branch
   `hold-monster`, `scare-monster`, `wand-drain-life`, and broader `haste`.
 
 All automated suites pass on the frozen candidate: `test_bot_api.py` (60/60),
-`test_rogue_o_matic*.py` (635/635, including 12 new `GeneralSolverPolicyTests`),
+`test_rogue_o_matic*.py` (639/639, including 12 new tests in `RogueOMaticPolicyTests`),
 `test_rogue_bot_process.py` (167/167 live process tests), `test_documentation.py`
 (20/20), and `ruff check`.
 
