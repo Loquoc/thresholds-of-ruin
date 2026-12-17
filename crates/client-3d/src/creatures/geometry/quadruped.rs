@@ -106,7 +106,7 @@ impl CentaurChestWrap {
 
     fn emit_trim(self, b: &mut Builder, support: &crate::sdf::Sculpt) {
         for top in [true, false] {
-            self.trim(support, top).emit(b, LEATHER * 0.7, true);
+            self.trim(support, top).emit(b, GILT, true);
         }
     }
 }
@@ -305,7 +305,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             let core = super::anatomy::TorsoCoreProfile::centaur(&l);
             // Her chest is fitted to the rider's own rib cage, as a biped's is.
             let bust = super::anatomy::centaur_bust(&l);
-            let wrap = bust.map(CentaurChestWrap::new);
+            let wrap = bust.map(|chest| (CentaurChestWrap::new(chest), chest));
             if let Some(bust) = bust {
                 for side in [-1.0f32, 1.0] {
                     let (center, radii) = bust.mass(side, 0.0);
@@ -324,16 +324,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     Vec3::new(-0.34, -0.3, -0.22),
                     Vec3::new(0.34, 0.64, 0.27),
                     0.0085,
-                    &|at, _| {
+                    &|at, normal| {
                         // The wrapped leather follows the sculpted chest and
                         // waist, preserving the figure instead of a rigid tube.
-                        let wrapped = wrap.is_some_and(|wrap| wrap.covers(at));
                         if at.y < 0.035 {
                             // The coat transition is concealed by the belt;
                             // any overlap below it belongs to the equine body.
                             l.skin
-                        } else if wrapped {
-                            LEATHER
+                        } else if let Some((_, chest)) =
+                            wrap.as_ref().filter(|(wrap, _)| wrap.covers(at))
+                        {
+                            LEATHER * fitted_cloth_value(chest, at, normal)
                         } else {
                             l.cloth
                         }
@@ -341,7 +342,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 );
                 body
             };
-            if let Some(wrap) = wrap {
+            if let Some((wrap, _)) = wrap {
                 wrap.emit_trim(&mut p.matte, &body_shape);
             }
             // Body-specific knots and clasp style, shared fitted attachment path.

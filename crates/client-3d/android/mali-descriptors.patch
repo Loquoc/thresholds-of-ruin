@@ -1,0 +1,100 @@
+--- a/src/vulkan/descriptor.rs
++++ b/src/vulkan/descriptor.rs
+@@ -56,6 +56,7 @@
+     raw: vk::DescriptorPool,
+     capacity: u32,
+     available: u32,
++    fragmented: bool,
+ }
+
+ /// Keeps track of all pools created with this bucket's [`BucketKey`].
+@@ -173,41 +174,35 @@
+         // Prefer smaller/older/fuller pools for new allocations to prevent
+         // fragmentation and possibly fragmentation of hardware resources
+         // (VK_ERROR_FRAGMENTATION)
+-        let pool = bucket
+-            .pools
+-            .iter_mut()
+-            .enumerate()
+-            .find(|(_, pool)| pool.available != 0);
+-
+-        let (pool_index, pool) = if let Some(pool) = pool {
+-            pool
+-        } else {
+-            let capacity_hint = bucket.allocated_sets;
+-            bucket.create_pool(device, &key, capacity_hint)?
++        let mut next = 0;
++        let (pool_index, pool, raw) = loop {
++            let candidate = bucket.pools.iter_mut().enumerate().skip(next)
++                .find(|(_, pool)| pool.available != 0 && !pool.fragmented);
++            let fresh = candidate.is_none();
++            let (index, pool) = if let Some(found) = candidate {
++                found
++            } else {
++                bucket.create_pool(device, &key, bucket.allocated_sets)?
++            };
++            let info = vk::DescriptorSetAllocateInfo::default()
++                .descriptor_pool(pool.raw)
++                .set_layouts(core::slice::from_ref(&layout.raw));
++            match unsafe { device.allocate_descriptor_sets(&info) } {
++                Ok(sets) => break (index, pool, sets[0]),
++                Err(vk::Result::ERROR_FRAGMENTED_POOL | vk::Result::ERROR_OUT_OF_POOL_MEMORY) => {
++                    // Some Android drivers report fragmentation despite uniform
++                    // descriptor counts. Only a newly created pool is guaranteed
++                    // to have never held any sets. Bound retries to one new pool.
++                    if fresh {
++                        log::error!("Fresh descriptor pool refused allocation: {:?}", key);
++                        return Err(crate::DeviceError::OutOfMemory);
++                    }
++                    pool.fragmented = true;
++                    next = index + 1;
++                }
++                Err(err) => return Err(super::map_host_device_oom_err(err)),
++            }
+         };
+-
+-        let vk_info = vk::DescriptorSetAllocateInfo::default()
+-            .descriptor_pool(pool.raw)
+-            .set_layouts(core::slice::from_ref(&layout.raw));
+-
+-        let raw = match unsafe { device.allocate_descriptor_sets(&vk_info) } {
+-            Ok(sets) => Ok(sets[0]),
+-            // We make sure not to exceed the size of the pool.
+-            Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY) => unreachable!(),
+-            // We only allocate from a pool if the nr and type of descriptors
+-            // used by a layout is the same as those specified at pool
+-            // creation time.
+-            //
+-            // > Additionally, if all sets allocated from the pool since it was
+-            // created or most recently reset use the same number of
+-            // descriptors (of each type) and the requested allocation also
+-            // uses that same number of descriptors (of each type),
+-            // then fragmentation must not cause an allocation failure.
+-            //
+-            // from https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorPoolCreateInfo.html#_description
+-            Err(vk::Result::ERROR_FRAGMENTED_POOL) => unreachable!(),
+-            Err(err) => Err(super::map_host_device_oom_err(err)),
+-        }?;
+
+         pool.available -= 1;
+         bucket.available_sets -= 1;
+@@ -240,6 +235,12 @@
+         }
+
+         pool.available += 1;
++        if pool.available == pool.capacity {
++            // All sets have been freed. Reset the driver allocator before reuse.
++            pool.fragmented = unsafe {
++                device.reset_descriptor_pool(pool.raw, vk::DescriptorPoolResetFlags::empty())
++            }.is_err();
++        }
+         bucket.available_sets += 1;
+         bucket.allocated_sets -= 1;
+         if set.bucket_key.update_after_bind {
+@@ -335,5 +336,6 @@
+         raw,
+         capacity,
+         available: capacity,
++        fragmented: false,
+     })
+ }

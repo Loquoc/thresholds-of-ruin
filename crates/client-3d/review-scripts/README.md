@@ -254,6 +254,14 @@ of a successful run. The in-app 180-second watchdog runs once the application is
 updating, so an automated caller should also impose an outer process timeout
 (for example 240 seconds) to cover graphics-driver initialization hangs.
 
+On Android, offscreen capture waits for each GPU submission to finish before
+rendering another frame. This bounds queued work when there is no window to
+pace rendering. The directional shadow map uses 1024 pixels per side and the
+unused point shadow cube uses four pixels per side. Fine shadow edges may
+differ from desktop captures. These settings apply only to offscreen review.
+Allow time for shader assets and imports to load during startup. The renderer
+retries these while the watchdog runs and still reports compilation failures.
+
 Software-rendered captures can validate scene construction and image output, not
 hardware GPU performance, native window presentation, mouse/keyboard input, audio,
 or cross-driver pixel identity. Native client tests remain separate. Linux VM

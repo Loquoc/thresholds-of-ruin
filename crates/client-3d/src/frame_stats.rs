@@ -34,6 +34,8 @@ pub(crate) struct FrameStats {
     hair_ms: [f64; 4],
     hair_chain_solves: u64,
     hair_distant_solves: u64,
+    hair_wearer_frames: u64,
+    hair_contact_frames: u64,
     hair_idle_deferrals: u64,
     hair_mesh_reuses: u64,
     rigs: usize,
@@ -43,6 +45,7 @@ pub(crate) struct FrameStats {
     hip_bound_reuse_frames: u64,
     cloak_wearer_frames: u64,
     cloak_fit_frames: u64,
+    cloak_reuse_frames: u64,
     skinned_cloak_frames: u64,
 }
 
@@ -62,6 +65,8 @@ impl FrameStats {
             hair_ms: [0.0; 4],
             hair_chain_solves: 0,
             hair_distant_solves: 0,
+            hair_wearer_frames: 0,
+            hair_contact_frames: 0,
             hair_idle_deferrals: 0,
             hair_mesh_reuses: 0,
             rigs: 0,
@@ -71,6 +76,7 @@ impl FrameStats {
             hip_bound_reuse_frames: 0,
             cloak_wearer_frames: 0,
             cloak_fit_frames: 0,
+            cloak_reuse_frames: 0,
             skinned_cloak_frames: 0,
         }
     }
@@ -106,6 +112,44 @@ pub(crate) fn summarize(frames_ms: &[f32]) -> Option<Summary> {
     })
 }
 
+/// Keep counts only. Render-only meshes leave Assets<Mesh> after extraction,
+/// and retaining handles here would pin discarded models in the renderer.
+#[derive(Resource, Default)]
+pub(crate) struct Geometry(std::collections::HashMap<AssetId<Mesh>, usize>);
+
+pub(crate) fn track_geometry(
+    mut events: MessageReader<AssetEvent<Mesh>>,
+    meshes: Res<Assets<Mesh>>,
+    mut geometry: ResMut<Geometry>,
+) {
+    for event in events.read() {
+        match *event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } => {
+                if let Some(mesh) = meshes.get(id) {
+                    let triangles = match mesh.primitive_topology() {
+                        bevy::mesh::PrimitiveTopology::TriangleList => {
+                            mesh.indices()
+                                .map_or_else(|| mesh.count_vertices(), |indices| indices.len())
+                                / 3
+                        }
+                        bevy::mesh::PrimitiveTopology::TriangleStrip => mesh
+                            .indices()
+                            .map_or_else(|| mesh.count_vertices(), |indices| indices.len())
+                            .saturating_sub(2),
+                        _ => 0,
+                    };
+                    geometry.0.insert(id, triangles);
+                }
+            }
+            AssetEvent::Unused { id } => {
+                geometry.0.remove(&id);
+            }
+            // Removal from the main world alone need not retire the GPU mesh.
+            _ => {}
+        }
+    }
+}
+
 type ShapedBody = (
     With<Mesh3d>,
     With<creatures::BodySurface>,
@@ -122,9 +166,13 @@ pub(crate) struct Drawn<'w, 's> {
     unfinished: Query<'w, 's, (), UnfinishedModel>,
     bodies: Query<'w, 's, &'static ActorBody>,
     meshes: Query<'w, 's, &'static Mesh3d>,
-    rigs: Query<'w, 's, &'static creatures::Rig>,
+    geometry: Option<Res<'w, Geometry>>,
+    caves: Query<'w, 's, (), With<MeshMaterial3d<crate::cave::CaveMaterial>>>,
+    rigs: Query<'w, 's, (&'static creatures::Rig, Option<&'static ActorBody>)>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
+    contacts: Query<'w, 's, &'static ViewVisibility, With<creatures::grounding::Contact>>,
     lamps: Query<'w, 's, &'static PointLight>,
+    glows: Query<'w, 's, &'static PointLight, With<crate::render_profile::Glow>>,
     keys: Query<
         'w,
         's,
@@ -144,6 +192,59 @@ pub(crate) struct Drawn<'w, 's> {
 }
 
 impl Drawn<'_, '_> {
+    /// One count per visible instance, before occlusion and additional passes.
+    fn visible_geometry(&self) -> Option<serde_json::Value> {
+        let geometry = self.geometry.as_ref()?;
+        let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
+        let (_, _, visible) = views.next()?;
+        if views.next().is_some() {
+            return None;
+        }
+        let roots: std::collections::HashMap<_, _> = self
+            .rigs
+            .iter()
+            .flat_map(|(rig, _)| rig.drape_roots())
+            .collect();
+        let mut triangles = std::collections::BTreeMap::<_, usize>::new();
+        let mut missing = 0;
+        for &entity in visible.get(std::any::TypeId::of::<Mesh3d>()) {
+            let Some(count) = self
+                .meshes
+                .get(entity)
+                .ok()
+                .and_then(|m| geometry.0.get(&m.0.id()))
+            else {
+                missing += 1;
+                continue;
+            };
+            let mut ancestor = entity;
+            let group = loop {
+                if let Some(&group) = roots.get(&ancestor) {
+                    break group;
+                }
+                if let Ok(body) = self.bodies.get(ancestor) {
+                    break if !self.shaped.contains(entity) {
+                        "attachments"
+                    } else if body.own {
+                        "player_body"
+                    } else {
+                        "npc_body"
+                    };
+                }
+                let Ok(parent) = self.parents.get(ancestor) else {
+                    break if self.caves.contains(entity) {
+                        "cave"
+                    } else {
+                        "world"
+                    };
+                };
+                ancestor = parent.parent();
+            };
+            *triangles.entry(group).or_default() += count;
+        }
+        Some(serde_json::json!({"triangles":triangles,"missing":missing}))
+    }
+
     fn mesh_detail(&self) -> Option<serde_json::Value> {
         let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
         let (_, _, visible) = views.next()?;
@@ -314,6 +415,8 @@ pub(crate) fn frame_stats(
             stats.rigs = motion.rigs;
             stats.hair_chain_solves += motion.hair_chain_solves;
             stats.hair_distant_solves += motion.hair_distant_solves;
+            stats.hair_wearer_frames += motion.hair_wearer_frames;
+            stats.hair_contact_frames += motion.hair_contact_frames;
             stats.hair_idle_deferrals += motion.hair_idle_deferrals;
             stats.hair_mesh_reuses += motion.hair_mesh_reuses;
             stats.hip_wearer_frames += motion.hip_wearers as u64;
@@ -322,6 +425,7 @@ pub(crate) fn frame_stats(
             stats.hip_bound_reuse_frames += motion.hip_bound_reuses as u64;
             stats.cloak_wearer_frames += motion.cloak_wearers as u64;
             stats.cloak_fit_frames += motion.cloak_fits as u64;
+            stats.cloak_reuse_frames += motion.cloak_reuses as u64;
             stats.skinned_cloak_frames += motion.skinned_cloaks as u64;
         }
         return;
@@ -361,11 +465,14 @@ pub(crate) fn frame_stats(
                     surface.params.light.y == 1.0 && surface.lattice.is_some() && surface.sums.is_some()
                 }).count()
             }),
+            "visible_geometry": drawn.visible_geometry(),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
             "directional_casters_rejected": timings.rejected.as_deref().map(|count| count.0),
             "skinned_meshes": drawn.skinned.iter().count(),
             "point_lights": drawn.lamps.iter().count(),
+            "ground_contacts": drawn.contacts.iter().filter(|v| v.get()).count(),
+            "max_glow_range": drawn.glows.iter().map(|light| light.range).reduce(f32::max),
             "shadowed_lights": drawn.lamps.iter().filter(|lamp| lamp.shadow_maps_enabled).count(),
             "posed_rigs": stats.rigs,
             "hip_wearer_frames": stats.hip_wearer_frames,
@@ -374,6 +481,7 @@ pub(crate) fn frame_stats(
             "hip_bound_reuse_frames": stats.hip_bound_reuse_frames,
             "cloak_wearer_frames": stats.cloak_wearer_frames,
             "cloak_fit_frames": stats.cloak_fit_frames,
+            "cloak_reuse_frames": stats.cloak_reuse_frames,
             "skinned_cloak_frames": stats.skinned_cloak_frames,
             "motion_ms_per_frame": {
                 "pose": per_frame(stats.motion_ms)[0], "robes": per_frame(stats.motion_ms)[1],
@@ -381,11 +489,14 @@ pub(crate) fn frame_stats(
             },
             "hair_chain_solves": stats.hair_chain_solves,
             "hair_distant_solves": stats.hair_distant_solves,
+            "hair_wearer_frames": stats.hair_wearer_frames,
+            "hair_contact_frames": stats.hair_contact_frames,
             "hair_idle_deferrals": stats.hair_idle_deferrals,
             "hair_mesh_reuses": stats.hair_mesh_reuses,
             "hair_ms_per_frame": per_frame(stats.hair_ms),
             "passes_ms": passes(&diagnostics),
             "pipeline_ms": stats.pipeline.report(),
+            "slowest_render_interval_ms": stats.pipeline.slowest_render_interval(),
             "asset_work": stats.pipeline.asset_work(),
         })
     );
@@ -507,6 +618,45 @@ mod tests {
     }
 
     #[test]
+    fn visible_geometry_counts_instances_and_reports_unknown_handles() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let handle = meshes.add(Cuboid::default());
+        let mut geometry = Geometry::default();
+        geometry.0.insert(handle.id(), 12);
+        world.insert_resource(geometry);
+        let root = actor(&mut world);
+        world.get_mut::<ActorBody>(root).unwrap().own = true;
+        let joint = world.spawn(ChildOf(root)).id();
+        let parts = [0, 1, 2].map(|_| {
+            world
+                .spawn((
+                    Mesh3d(handle.clone()),
+                    creatures::BodySurface,
+                    ChildOf(joint),
+                ))
+                .id()
+        });
+        let prop = world.spawn(Mesh3d(handle)).id();
+        let missing = world.spawn(Mesh3d::default()).id();
+        camera(&mut world, &[parts[0], parts[1], prop, missing], true);
+        let report = world
+            .run_system_once(|drawn: Drawn| drawn.visible_geometry())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            report,
+            serde_json::json!({"triangles":{"player_body":24,"world":12},"missing":1})
+        );
+        camera(&mut world, &[], true);
+        assert!(world
+            .run_system_once(|drawn: Drawn| drawn.visible_geometry())
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn camera_body_count_deduplicates_parts_and_excludes_offscreen_and_loose_bounds() {
         let mut app = App::new();
         app.init_resource::<Observed>().add_systems(Update, observe);
@@ -534,7 +684,7 @@ mod tests {
             ))
             .id();
         let ring = world
-            .spawn((Mesh3d::default(), ChildOf(loose_only), HostileRing))
+            .spawn((Mesh3d::default(), ChildOf(loose_only), GroundDecoration))
             .id();
         let prop = world
             .spawn((Mesh3d::default(), creatures::BodySurface))

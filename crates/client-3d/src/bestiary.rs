@@ -612,8 +612,7 @@ fn setup(
                 player: Vec4::new(0.0, 0.0, 0.0, 100.0),
                 ..default()
             },
-            lattice: None,
-            sums: None,
+            ..Default::default()
         },
     });
     for chunk in cave.update(

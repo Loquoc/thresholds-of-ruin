@@ -36,7 +36,7 @@ struct SurfaceFace {
 
 pub type CaveMaterial = ExtendedMaterial<StandardMaterial, CaveExtension>;
 
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(CaveShaderKey)]
 pub struct CaveExtension {
     #[uniform(100)]
@@ -49,6 +49,9 @@ pub struct CaveExtension {
     pub lattice: Option<Handle<Image>>,
     #[texture(103, dimension = "3d")]
     pub sums: Option<Handle<Image>>,
+    /// Bedrock seam distance and three scales of floor grain for baked diffuse lighting.
+    #[texture(104)]
+    pub stone_gaps: Option<Handle<Image>>,
 }
 
 /// Ordinary sculpted rock can omit the other 23 surface recipes and their

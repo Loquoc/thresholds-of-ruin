@@ -1276,6 +1276,25 @@ pub(crate) enum Drape {
 }
 
 impl Rig {
+    /// Classify separate moving layers without reading hair state on a worker.
+    pub(crate) fn drape_roots(&self) -> impl Iterator<Item = (Entity, &'static str)> + '_ {
+        self.drapes
+            .iter()
+            .map(|&(entity, kind)| {
+                (
+                    entity,
+                    if kind == Drape::Hair {
+                        "loose_hair"
+                    } else {
+                        "drapes"
+                    },
+                )
+            })
+            .chain(self.cloaks.iter().map(|cloak| (cloak.entity, "drapes")))
+            .chain(self.skirt_layers.iter().map(|&entity| (entity, "drapes")))
+            .chain(self.hair.iter().map(|hair| (hair.entity, "loose_hair")))
+    }
+
     /// The proportions installed by mesh generation, not a requested appearance.
     pub(crate) fn biped_body_diagnostics(&self) -> Option<&'static str> {
         self.humanoid
@@ -1747,6 +1766,8 @@ struct DeathEntry {
 pub struct Anim {
     pub yaw: f32,
     pub target_yaw: Option<f32>,
+    // A movement heading can outlive a stride. Only explicit cue targets lock it.
+    action_has_target: bool,
     walk: f32,
     speed: f32,
     /// Smoothed visual turn lean, used by the legless ghost rig.
@@ -1806,6 +1827,7 @@ impl Anim {
         Self {
             yaw: rand(seed, 1) * TAU,
             target_yaw: None,
+            action_has_target: false,
             walk: 0.0,
             speed: 0.0,
             ghost_bank: 0.0,
@@ -1852,6 +1874,14 @@ impl Anim {
     }
 
     pub fn act(&mut self, action: Move) {
+        self.act_facing(action, None);
+    }
+
+    pub(crate) fn act_facing(&mut self, action: Move, facing: Option<f32>) {
+        self.action_has_target = facing.is_some();
+        if facing.is_some() {
+            self.target_yaw = facing;
+        }
         if self.action.is_some() {
             self.transition.begin(Some(action));
         }
@@ -1950,6 +1980,7 @@ mod deformation;
 mod effects;
 mod geometry;
 mod ghost_motion;
+pub(crate) mod grounding;
 mod hair_budget;
 mod hair_contact;
 mod outfit;

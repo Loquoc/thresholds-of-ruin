@@ -277,7 +277,7 @@ fn shade_with<M: ShadeMaterial>(
     removed_materials: &mut RemovedComponents<MeshMaterial3d<M>>,
     materials: &mut Query<
         (Entity, &mut MeshMaterial3d<M>, Has<NotShadowCaster>),
-        Without<HostileRing>,
+        Without<GroundDecoration>,
     >,
     state: &mut MaterialShadeState<M>,
     make_dark: impl FnOnce(&mut Assets<M>) -> Handle<M>,
@@ -429,7 +429,7 @@ pub(super) fn shade(
             &mut MeshMaterial3d<StandardMaterial>,
             Has<NotShadowCaster>,
         ),
-        Without<HostileRing>,
+        Without<GroundDecoration>,
     >,
     mut state: Local<MaterialShadeState<StandardMaterial>>,
 ) {
@@ -483,7 +483,7 @@ pub(super) fn shade_models(
             &mut MeshMaterial3d<crate::surface::ModelMaterial>,
             Has<NotShadowCaster>,
         ),
-        Without<HostileRing>,
+        Without<GroundDecoration>,
     >,
     mut state: Local<MaterialShadeState<crate::surface::ModelMaterial>>,
 ) {

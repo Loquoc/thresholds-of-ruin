@@ -930,6 +930,11 @@ fn native_troll_apron_clears_actual_lower_garments() {
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
             |(low, high), &p| (low.min(p), high.max(p)),
         );
+        assert!(
+            (BELT_BOTTOM_Y..=BELT_CENTER_Y).contains(&bounds.1.y),
+            "{model:?}/{woman}/{build}: apron root {} should reach the lower belt",
+            bounds.1.y
+        );
         for y in 0..=160 {
             for x in 0..=100 {
                 let xy = Vec2::new(

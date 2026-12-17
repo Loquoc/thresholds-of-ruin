@@ -278,11 +278,11 @@ approaches. The shared 7% strike ramp lasts only 43.4 ms on a basic Strike.
 
 | Rig or family | What reads and what to check next |
 | --- | --- |
-| Emu | The head retracts before the peck and the toes stay visible. Keep the warning while smoothing the neck. |
-| Bat and Kestrel | The gather, compressed dive and braking wings read well. The Kestrel now leads with its talons earlier. Check wing motion through delayed hits. |
+| Emu | The head retracts before the peck and the toes stay visible. The longer approach keeps the warning and reduces neck travel between frames. |
+| Bat and Kestrel | The gather, compressed dive and braking wings read well. The Kestrel leads with its talons earlier. The Bat sweeps its wings through contact and brakes before returning to flight. Check wing motion through delayed hits. |
 | Dragon and Griffin | The raised skull and sustained open jaw distinguish breath. Griffin wings open for the call. Check both at gameplay scale with the effect visible. |
-| Jabberwock and Xeroc | Keep the late jaw warning and forward rake. Xeroc Strike peaks at 49.4° at a front hoof. Check contact release and its interrupted ambush. |
-| Aquator and Ice | The tips and fan shapes are more informative than the torso. Preserve their delayed recoil. Aquator Shove reached 78.9° at a hind shin in the forced sweep. Check which actions are actually dispatched. |
+| Jabberwock and Xeroc | The rake and ambush now extend over 100 ms. Keep the late jaw warning. The forced Xeroc Strike (49.4° at a front hoof) is a separate action. |
+| Aquator and Ice | The tips and fan shapes are more informative than the torso. Corrosion uses Touch, with both tendril roots following the body's approach before delayed tip recoil. The 78.9° hind shin step was a forced Aquator Shove. |
 | Serpents and Rattlesnake | The bite opens and closes clearly. The side capture crops the snout at extension. Widen the camera and measure jaw, tongue and segment paths separately. |
 | Equines and Centaur | Prioritize hoof drift through braking, rearing and turning. Keep the Centaur's independent spear aligned to the grip. |
 | Flytrap, Wisp and marker | The Flytrap now closes from the displayed gape independently of stalk recoil. Check the Wisp's independent motes and the marker's lack of anatomical gestures separately. |
@@ -297,6 +297,32 @@ offset in the 4,833-sequence sweep. Only these two species changed.
 | --- | ---: | ---: | ---: |
 | Kestrel Strike, leg | 56.6° → 39.3° | 44.6° → 20.5° | 23.6° → 10.3° |
 | Flytrap Bite, jaw | 58.1° → 37.7° | 53.7° → 20.9° | 27.2° → 10.7° |
+
+The Bat dive and Emu peck now share this approach timing. In a separate
+Windows scene test at 50 Hz (seed 42, Strike at tick 18), the largest head
+displacement over two ticks fell from 0.505 to 0.313 world units for the Bat
+and from 0.569 to 0.356 for the Emu. Contact remains at tick 31.02. Sampling
+16 starting wing phases and four frame offsets at 25 Hz, the largest Bat
+wing step fell from 71.9° to 48.4°. These are pose changes at fixed intervals,
+not measurements of render throughput.
+
+The [beast attacks](src/creatures/animation/rogue.rs) now share the same
+approach across torso, grasping forelimbs and segmented tendrils. This applies
+to the Xeroc ambush, Aquator corrosion and Jabberwock rake. In 50 Hz scene
+captures (seed 42, action at tick 18), the largest world-space head movement
+over two ticks fell as follows. Both possible 25 Hz offsets are included.
+
+| Action | Before | After | Impact tick |
+| --- | ---: | ---: | ---: |
+| Xeroc ambush | 0.224 | 0.158 | 31.65 |
+| Aquator corrosion | 0.155 | 0.112 | 33.75 |
+| Jabberwock rake | 0.383 | 0.236 | 31.02 |
+
+The jaw still snaps closed late in the rake. The Aquator still curls the
+tips after contact and uses the same approach when a fall interrupts it.
+Sampling the local rotations at 25 Hz with offsets every 5 ms, the peak
+Jabberwock forearm step fell from 74.7° to 44.8° and the peak Aquator
+tendril root step from 57.5° to 37.1°.
 
 ## 5. Put related effects on one clock
 

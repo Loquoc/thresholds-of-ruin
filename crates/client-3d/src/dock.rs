@@ -900,6 +900,7 @@ fn spawn_hotbar_tile(
             Node {
                 border_radius: BorderRadius::all(Val::Px(3.0)),
                 width: Val::Px(size),
+                min_width: Val::Px(0.0),
                 height: Val::Px(size),
                 border: UiRect::all(Val::Px(if highlight_border { 2.0 } else { 1.0 })),
                 flex_direction: FlexDirection::Column,

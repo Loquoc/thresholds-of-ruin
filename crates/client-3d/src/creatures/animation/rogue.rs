@@ -21,7 +21,7 @@ pub(super) fn timing(m: Move, t: f32) -> (f32, f32, f32) {
 
 /// Let large arcs read over about six frames at 60 Hz. Even a short
 /// attack keeps the first half of its windup for the warning pose.
-fn reach_timing(m: Move, t: f32) -> (f32, f32) {
+pub(super) fn reach_timing(m: Move, t: f32) -> (f32, f32) {
     let hit = m.impact();
     let start = hit - (0.10 / m.duration()).clamp(0.10, hit * 0.48);
     let gather = envelope(t, 0.0, hit * 0.5, start, hit);
@@ -129,12 +129,7 @@ pub(super) fn flier_pose(
         return;
     };
     if m.offensive() {
-        let (gather, strike) = if bat {
-            let (gather, strike, _) = timing(m, t);
-            (gather, strike)
-        } else {
-            reach_timing(m, t)
-        };
+        let (gather, strike) = reach_timing(m, t);
         // Both climb and stoop. The kestrel strikes with its feet; the
         // bat keeps its feet trailing and snaps its fangs instead.
         p.o(
@@ -149,8 +144,6 @@ pub(super) fn flier_pose(
         // swing its talons past its beak. The bat still leads with its jaw.
         let contact_pitch = if bat { 0.55 } else { -1.23 };
         p.r(J::Body, bow(-0.35 * gather + contact_pitch * strike));
-        p.r(J::WingL, roll(0.9 * gather - 0.3 * strike));
-        p.r(J::WingR, roll(-0.9 * gather + 0.3 * strike));
         if bat {
             let contact = m.impact();
             bat_bite_wings(p, t, contact);
@@ -159,6 +152,8 @@ pub(super) fn flier_pose(
             p.r(J::Neck, bow(-0.20 * strike));
             p.r(J::Head, bow(0.05 * strike));
         } else {
+            p.r(J::WingL, roll(0.9 * gather - 0.3 * strike));
+            p.r(J::WingR, roll(-0.9 * gather + 0.3 * strike));
             for (leg, shin) in [(J::LegL, J::ShinL), (J::LegR, J::ShinR)] {
                 p.r(leg, fwd(1.45 * strike));
                 p.r(shin, fwd(0.35 * strike));
@@ -184,15 +179,13 @@ pub(super) fn flier_pose(
 /// Sweep the wing arms back into the bite, then catch air with both wings.
 fn bat_bite_wings(p: &mut Pose, phase: f32, contact: f32) {
     let recovery = (phase - contact) / (1.0 - contact);
-    let tuck = envelope(
-        phase,
-        contact * 0.58,
-        contact,
-        contact + 0.025,
-        contact + 0.14,
-    );
-    let brake = envelope(recovery, 0.09, 0.36, 0.49, 0.92);
-    let accent = tuck.max(brake);
+    // Take over the live wingbeat once for the entire stroke. Returning
+    // to a flapping wing between tuck and brake can reverse the wrist
+    // twice in a single tablet frame.
+    let raised_at = contact * 0.52;
+    let accent = envelope(phase, 0.0, raised_at, contact + (1.0 - contact) * 0.49, 1.0);
+    let tuck = ease((phase - raised_at) / (contact - raised_at));
+    let brake = ease((recovery - 0.04) / 0.32);
     if accent == 0.0 {
         return;
     }
@@ -200,9 +193,13 @@ fn bat_bite_wings(p: &mut Pose, phase: f32, contact: f32) {
         let flight = p.rot[wing as usize];
         let swept = turn(0.92 * side) * roll(-0.24 * side);
         let open = turn(-0.12 * side) * roll(0.29 * side);
-        p.rot[wing as usize] = flight.slerp(swept, tuck).slerp(open, brake);
-        // While deliberately sweeping or braking, quiet the idle tip beat so
-        // the two membrane sections carry the shape of the same stroke.
+        let stroke = if phase < contact {
+            roll(0.78 * side).slerp(swept, tuck)
+        } else {
+            swept.slerp(open, brake)
+        };
+        p.rot[wing as usize] = flight.slerp(stroke, accent);
+        // Keep the two sections of the membrane in the same stroke.
         p.rot[tip as usize] = p.rot[tip as usize].slerp(Quat::IDENTITY, accent);
     }
 }
@@ -399,6 +396,20 @@ pub(super) fn release_rooted_pose(p: &mut Pose, a: &Anim) {
 // ---------------------------------------------------------------------------
 // Beasts: jaws, wings and their signature moves.
 
+// Keep the body, grasping limbs and independent tendril chains on the
+// same approach, including when a fall takes over a live contact pose.
+fn beast_timing(style: Style, m: Move, t: f32) -> (f32, f32, f32) {
+    match (style, m) {
+        (Style::Xeroc, Move::Shove)
+        | (Style::Aquator, Move::Touch(Accent::Amber))
+        | (Style::Jabberwock, Move::Strike) => {
+            let (gather, reach) = reach_timing(m, t);
+            (gather, reach, timing(m, t).2)
+        }
+        _ => timing(m, t),
+    }
+}
+
 pub(super) fn beast_pose(
     p: &mut Pose,
     rig: &Rig,
@@ -427,11 +438,12 @@ pub(super) fn beast_pose(
         // It carries its chest high and its head forward.
         p.r(J::Neck, bow(0.1));
     }
-    grasping_forelimbs(p, rig, m, t, walk, cycle);
+    let weights = m.map_or((0.0, 0.0, 0.0), |motion| beast_timing(style, motion, t));
+    grasping_forelimbs(p, rig, m, weights, walk, cycle);
     let Some(m) = m else {
         return;
     };
-    let (gather, strike, act) = timing(m, t);
+    let (gather, strike, act) = weights;
     match m {
         Move::Breath(_) => {
             // Rear back drawing breath, then thrust the head forward, jaw wide.
@@ -507,7 +519,7 @@ pub(super) fn beast_pose(
             p.r(J::Head, bow(0.15 * gather - 0.15 * strike));
             let gape = if style == Style::Jabberwock && m == Move::Strike {
                 // Hold the snarl through the claw windup, then close the jaw
-                // on the rake. The neck and claws keep their existing timing.
+                // at contact after the neck and claws start forward.
                 let hit = m.impact();
                 envelope(t, 0.0, hit * 0.55, hit - 0.055, hit)
             } else {
@@ -593,8 +605,14 @@ fn xeroc_ambush(p: &mut Pose, rig: &Rig, phase: f32, impact: f32, gather: f32, s
 /// Free forelimbs balance the stride and reach into a two-handed rake. This
 /// follows limb roles, so another reared body can use the same motion without
 /// inheriting Jabberwock's neck, jaw, or tail recipe.
-fn grasping_forelimbs(p: &mut Pose, rig: &Rig, m: Option<Move>, t: f32, walk: f32, cycle: f32) {
-    let (gather, strike, act) = m.map_or((0.0, 0.0, 0.0), |m| timing(m, t));
+fn grasping_forelimbs(
+    p: &mut Pose,
+    rig: &Rig,
+    m: Option<Move>,
+    (gather, strike, act): (f32, f32, f32),
+    walk: f32,
+    cycle: f32,
+) {
     let attacking = m.is_some_and(Move::offensive);
     for (upper, fore, hand, side, phase) in [
         (J::FL, J::FLs, J::HoofFL, 1.0, 0.0),
@@ -1211,7 +1229,7 @@ pub(super) fn place(
     let d = ease(a.death_fall());
     let alive = 1.0 - d;
     let (gather, strike) = m.map_or((0.0, 0.0), |m| {
-        let (g, s, _) = timing(m, t);
+        let (g, s, _) = beast_timing(rig.style, m, t);
         (g, if m.offensive() { s } else { 0.0 })
     });
     let time = a.time + a.seed * 2.3;
@@ -1255,7 +1273,7 @@ pub(super) fn place(
             const CORRODE: Move = Move::Touch(Accent::Amber);
             let entry = touch_fall_entry(a, Accent::Amber);
             let (gather, strike) = entry.map_or((gather, strike), |(_, phase, fall)| {
-                let (g, s, _) = timing(CORRODE, phase);
+                let (g, s, _) = beast_timing(rig.style, CORRODE, phase);
                 (g * (1.0 - fall), s * (1.0 - fall))
             });
             let recoil = |phase| {

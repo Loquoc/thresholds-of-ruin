@@ -16,7 +16,10 @@ pub(super) fn emit(
         TorsoOrnament::LacedFront { cord } => {
             // The baldric crosses the third tie at the sternum. Seat that tie
             // in the strap's 4 mm of ease, leaving the exposed ties raised.
-            for k in 0..4 {
+            // The fourth tie sits across an open bodice. Keep it only
+            // on a full-height jerkin.
+            let ties = if neckline.is_some() { 3 } else { 4 };
+            for k in 0..ties {
                 let height = 0.1 + k as f32 * 0.08;
                 let rise = if k == 2 { 0.002 } else { 0.012 };
                 fitted_ribbon(
@@ -265,8 +268,10 @@ pub(super) fn emit(
             }
         }
         TorsoOrnament::NeckBandAndDisc { metal } => {
-            // A gilt neckline and a bronze disc at the waist.
-            fitted_band(&mut p.metal, skin, 0.42, 0.44, 0.01, metal);
+            // The sewn facing frames an open neckline. Carry the gold
+            // band down to the disc so it never bridges the opening.
+            let y = if neckline.is_some() { 0.07 } else { 0.43 };
+            fitted_band(&mut p.metal, skin, y - 0.01, y + 0.01, 0.01, metal);
             let (at, normal) = torso_surface_frame(skin, Vec2::new(0.0, 0.07), true);
             p.metal
                 .torus(at + normal * 0.02, normal, 0.03, 0.01, 14, 4, metal);
@@ -289,11 +294,15 @@ pub(super) fn emit(
                 fitted_ribbon(
                     &mut p.matte,
                     garment,
-                    &[
-                        (Vec2::new(-0.07 * b, 0.47), 0.04 * b),
-                        (Vec2::new(-0.06 * b, 0.32), 0.042 * b),
-                        (Vec2::new(-0.05 * b, 0.16), 0.036 * b),
-                    ],
+                    &NecklineCut::scarf_path(
+                        body,
+                        neckline,
+                        [
+                            (Vec2::new(-0.07 * b, 0.47), 0.04 * b),
+                            (Vec2::new(-0.06 * b, 0.32), 0.042 * b),
+                            (Vec2::new(-0.05 * b, 0.16), 0.036 * b),
+                        ],
+                    ),
                     true,
                     0.016,
                     color,

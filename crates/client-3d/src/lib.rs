@@ -449,6 +449,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
         },
         ..default()
     });
+    plugins = plugins.set(render_profile.task_pools(cfg!(target_os = "android")));
     if windowless {
         plugins = plugins.disable::<bevy::winit::WinitPlugin>();
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
@@ -663,8 +664,17 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     if app.world().resource::<Diagnostics>().frame_stats.is_some() {
         app.insert_resource(creatures::MotionProfile::default());
         app.init_resource::<shadow_slices::Rejected>();
+        app.init_resource::<frame_stats::Geometry>().add_systems(
+            PostUpdate,
+            frame_stats::track_geometry
+                .after(bevy::asset::AssetEventSystems)
+                .before(frame_stats::frame_stats),
+        );
         frame_stats::pipeline::install(&mut app);
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
+    if !render_profile.shadows && render_profile.grounding {
+        creatures::grounding::install(&mut app);
     }
     app.add_plugins(render_profile::plugin(render_profile));
     // Both decide which HUD buttons exist, so they precede its setup.
@@ -1137,8 +1147,7 @@ fn terrain_material(params: cave::CaveParams, roughness: f32) -> CaveMaterial {
         },
         extension: CaveExtension {
             params,
-            lattice: None,
-            sums: None,
+            ..Default::default()
         },
     }
 }
@@ -1191,7 +1200,7 @@ struct ActorBody {
 }
 
 #[derive(Component)]
-struct HostileRing;
+struct GroundDecoration;
 
 /// A found corpse retains its rig only while its disclosed source is unchanged.
 struct CachedCorpse {

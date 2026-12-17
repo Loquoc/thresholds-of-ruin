@@ -14,11 +14,60 @@ use bevy::{
 use std::sync::{Arc, Weak};
 
 const BUDGET: usize = 32 * 1024 * 1024;
-// Leave at least half of the shared budget available to far meshes.
-const MID_BUDGET: usize = BUDGET / 2;
-const MID_CELL: f32 = 0.011;
-const CELL: f32 = 0.026;
+// Windows batches include a joint palette per vertex. Reserve 20 MiB
+// for distant rigs so the last arrivals in a crowd can reduce too.
+const MID_BUDGET: usize = if cfg!(windows) {
+    12 * 1024 * 1024
+} else {
+    BUDGET / 2
+};
+#[derive(Clone, Copy)]
+struct Grid {
+    cell: f32,
+    min_reduction: usize,
+    min_triangles: usize,
+    guard_islands: bool,
+}
+
+// At intermediate distances, halving the geometry is preferable to
+// falling back to the full model. Keep the stricter far-grid budget.
+const MID_GRID: Grid = Grid {
+    cell: 0.011,
+    guard_islands: false,
+    min_reduction: 2,
+    min_triangles: MIN_TRIANGLES,
+};
+// Large rigid surfaces can be too sparse to halve at 11 mm. Use a
+// wider intermediate grid on compact devices, keeping small parts and
+// deforming meshes on the finer grid.
+const COMPACT_BODY_GRID: Grid = Grid {
+    cell: 0.016,
+    ..MID_GRID
+};
+const FAR_GRID: Grid = Grid {
+    cell: 0.026,
+    guard_islands: false,
+    min_reduction: 3,
+    min_triangles: MIN_TRIANGLES,
+};
 const MIN_TRIANGLES: usize = 4096;
+
+// Compact rigid parts can share the far spacing, but sparse limbs rarely
+// reach a threefold reduction. Check for detached features before accepting.
+const COMPACT_FAR_GRID: Grid = Grid {
+    cell: FAR_GRID.cell,
+    min_triangles: 768,
+    min_reduction: 2,
+    guard_islands: true,
+};
+
+fn far_grid(mesh: &Mesh, compact: bool) -> Grid {
+    if compact && mesh.attributes().count() == 3 {
+        COMPACT_FAR_GRID
+    } else {
+        FAR_GRID
+    }
+}
 
 #[derive(Default)]
 struct Cluster {
@@ -75,10 +124,39 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
 
 /// Collapse coincident grid cells within a single material. Average in the
 /// source's linear color space. The original index order preserves winding.
-fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
+fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
+    let reduced = clustered_mesh(mesh, grid)?;
+    Some(Reduced::new(reduced, mesh.indices()?.len() / 3))
+}
+
+// A thin section can collapse to a line of cells with no drawable faces.
+// Keep the source if any such cell has no surviving neighbor. The grid is
+// already available, so this needs neither a second mesh nor a spatial tree.
+fn lost_island(cells: &HashMap<IVec3, usize>, compact: &[u32]) -> bool {
+    cells.iter().any(|(&key, &index)| {
+        if compact[index] != u32::MAX {
+            return false;
+        }
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if cells
+                        .get(&(key + IVec3::new(x, y, z)))
+                        .is_some_and(|&i| compact[i] != u32::MAX)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    })
+}
+
+fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
     let source = mesh.indices()?;
     let full_triangles = source.len() / 3;
-    if full_triangles < MIN_TRIANGLES
+    if full_triangles < grid.min_triangles
         || mesh.primitive_topology() != PrimitiveTopology::TriangleList
     {
         return None;
@@ -106,14 +184,14 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
             return None;
         }
         let p = Vec3::from_array(p);
-        let key = (p / cell).round().as_ivec3();
+        let key = (p / grid.cell).round().as_ivec3();
         let index = *cells.entry(key).or_insert_with(|| {
             clusters.push(Cluster::default());
             clusters.len() - 1
         });
         // A finer grid can exceed the savings threshold early. No later
         // vertex can reduce the number of occupied cells.
-        if clusters.len() * 3 > positions.len() {
+        if clusters.len() * grid.min_reduction > positions.len() {
             return None;
         }
         let bin = &mut clusters[index];
@@ -131,7 +209,7 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
         sums
     });
     let mut reduced_weights = Vec::new();
-    // Keep eligibility independent of compaction. Clustered layers can
+    // Count only faces that reach the renderer. Clustered layers can
     // land on the same three cells. Rotate only the lookup key, so we
     // preserve the first face verbatim and keep reversed faces distinct.
     let mut seen = HashSet::with_capacity(clusters.len() * 2);
@@ -140,15 +218,10 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
     let mut positions = Vec::with_capacity(clusters.len());
     let mut normals = Vec::with_capacity(clusters.len());
     let mut colors = Vec::with_capacity(clusters.len());
-    let mut surviving = 0;
     let mut corners = source.iter().map(|i| remap[i]);
     while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
         if a == b || b == c || c == a {
             continue;
-        }
-        surviving += 1;
-        if surviving * 3 > full_triangles {
-            return None;
         }
         let key = if b < a && b < c {
             [b, c, a]
@@ -159,6 +232,9 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
         };
         if !seen.insert(key) {
             continue;
+        }
+        if seen.len() * grid.min_reduction > full_triangles {
+            return None;
         }
         // Emit vertices in draw order, skipping cells used only by
         // degenerate triangles. All attributes share the same remap.
@@ -183,7 +259,8 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
         }
     }
     let triangles = indices.len() / 3;
-    if triangles == 0 {
+    // Avoid replacing small ornaments with just a handful of triangles.
+    if triangles == 0 || (grid.guard_islands && (triangles < 32 || lost_island(&cells, &compact))) {
         return None;
     }
     let indices = crate::props::compact_indices(indices, positions.len());
@@ -202,14 +279,21 @@ fn simplify(mesh: &Mesh, cell: f32) -> Option<Reduced> {
         );
         mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, reduced_weights);
     }
-    pack_shading(&mut mesh);
-    let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes()?.len();
-    Some(Reduced {
-        mesh,
-        full_triangles,
-        triangles,
-        bytes,
-    })
+    Some(mesh)
+}
+
+impl Reduced {
+    fn new(mut mesh: Mesh, full_triangles: usize) -> Self {
+        pack_shading(&mut mesh);
+        let triangles = mesh.indices().expect("indexed reduction").len() / 3;
+        let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len();
+        Self {
+            mesh,
+            full_triangles,
+            triangles,
+            bytes,
+        }
+    }
 }
 
 pub(super) struct Candidate {
@@ -253,6 +337,7 @@ pub(super) fn prepare(
     meshes: &Assets<Mesh>,
     sources: &mut Sources,
     models: &[(String, crate::props::Model)],
+    compact: bool,
 ) -> Vec<Candidate> {
     let cached: HashMap<_, _> = models
         .iter()
@@ -264,12 +349,13 @@ pub(super) fn prepare(
         })
         .collect();
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
+    // Unlike rigid batching, this only swaps mesh handles on existing
+    // entities. Shadowless bodies keep their material and draw order.
     let mut surfaces = world.query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>), (
         With<BodySurface>,
         With<Aabb>,
         Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
         Without<crate::picking::LooseBounds>,
-        Without<bevy::light::NotShadowCaster>,
     )>();
     for (entity, mesh, skin) in surfaces.iter(world) {
         // Only cached ModelParts carry the fixed soft-body palette.
@@ -289,9 +375,20 @@ pub(super) fn prepare(
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
-                    let far = simplify(mesh, CELL)?;
+                    let far = simplify(mesh, far_grid(mesh, compact))?;
                     // Both grids sample the original geometry and pigments.
-                    let mid = simplify(mesh, MID_CELL).filter(|m| m.triangles > far.triangles);
+                    // Estimate density from the far pass without clustering a third time.
+                    // Keep dense surfaces (e.g. faces losing 90% or more) on the fine grid.
+                    let grid = if compact
+                        && far.full_triangles >= 16_384
+                        && far.triangles > far.full_triangles / 10
+                        && mesh.attributes().count() == 3
+                    {
+                        COMPACT_BODY_GRID
+                    } else {
+                        MID_GRID
+                    };
+                    let mid = simplify(mesh, grid).filter(|m| m.triangles > far.triangles);
                     Geometry::New(Box::new(Reductions { far, mid }))
                 }
             };
@@ -352,12 +449,24 @@ enum Level {
 }
 
 impl Level {
+    // The compact player's finest replacement is the intermediate mesh.
+    // Measure its widest cell against the actual viewport, ignoring the
+    // NPC scale bias. Zooming out never selects a far mesh for the player.
+    fn player(self, pixels: f32) -> Self {
+        let threshold = if self == Self::Full { 1.25 } else { 1.6 };
+        if pixels * COMPACT_BODY_GRID.cell < threshold {
+            Self::Mid
+        } else {
+            Self::Full
+        }
+    }
+
     fn select(self, pixels: f32) -> Self {
         // Apply hysteresis to each boundary independently. A zoom or
         // portrait change can cross both boundaries in one frame.
-        if pixels * CELL < if self == Self::Far { 1.6 } else { 1.25 } {
+        if pixels * FAR_GRID.cell < if self == Self::Far { 1.6 } else { 1.25 } {
             Self::Far
-        } else if pixels * MID_CELL < if self == Self::Full { 1.25 } else { 1.6 } {
+        } else if pixels * MID_GRID.cell < if self == Self::Full { 1.25 } else { 1.6 } {
             Self::Mid
         } else {
             Self::Full
@@ -457,7 +566,10 @@ impl Levels {
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
-        let next = self.level.select(pixels_per_unit);
+        self.apply(self.level.select(pixels_per_unit), meshes);
+    }
+
+    fn apply(&mut self, next: Level, meshes: &mut Query<&mut Mesh3d>) {
         if next == self.level {
             return;
         }
@@ -477,48 +589,81 @@ impl Levels {
     }
 }
 
+/// Project world lengths at an actor's center using the rendered viewport.
+#[derive(Clone, Copy)]
+pub(super) struct ScreenScale {
+    eye: Vec3,
+    forward: Vec3,
+    focal: f32,
+}
+
+impl ScreenScale {
+    pub(super) fn new((camera, eye): (&Camera, &GlobalTransform)) -> Option<Self> {
+        let height = camera.physical_viewport_size()?.y as f32;
+        let focal = height * camera.clip_from_view().y_axis.y.abs() * 0.5;
+        (camera.is_active && focal > 0.0).then(|| Self {
+            eye: eye.translation(),
+            forward: *eye.forward(),
+            focal,
+        })
+    }
+
+    pub(super) fn pixels(self, center: Vec3, length: f32) -> f32 {
+        let depth = (center - self.eye).dot(self.forward);
+        if depth > 0.0 {
+            self.focal * length / depth
+        } else {
+            f32::INFINITY
+        }
+    }
+}
+
 pub(crate) fn update(
     view: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
     portrait: Option<Res<crate::portrait::Portrait>>,
+    profile: Option<Res<crate::render_profile::RenderProfile>>,
     mut actors: Query<(Entity, &mut Rig, &Transform, &crate::ActorBody), Without<super::Parked>>,
     mut meshes: Query<&mut Mesh3d>,
 ) {
-    let projection = view.single().ok().and_then(|(camera, eye)| {
-        let height = camera.physical_viewport_size()?.y as f32;
-        let focal = height * camera.clip_from_view().y_axis.y.abs() * 0.5;
-        (camera.is_active && focal > 0.0).then_some((eye, focal))
-    });
+    let projection = view.single().ok().and_then(ScreenScale::new);
+    let lod_scale = profile.as_deref().map_or(1.0, |p| p.lod_scale);
     let owner = portrait.and_then(|p| p.owner);
     for (id, mut rig, transform, body) in &mut actors {
         if rig.detail.parts.is_empty() {
             continue;
         }
         let mut pixels = f32::INFINITY;
-        if !body.own && Some(id) != owner {
-            if let Some((eye, focal)) = projection {
+        if Some(id) != owner {
+            if let Some(view) = projection {
                 let center = transform.translation + Vec3::Y * (body.height * 0.5);
-                let depth = (center - eye.translation()).dot(*eye.forward());
-                if depth > 0.0 {
-                    pixels = focal * rig.scale / depth;
-                }
+                pixels = view.pixels(center, rig.scale);
             }
         }
-        rig.detail.select(pixels, &mut meshes);
+        if body.own {
+            let next = rig.detail.level.player(pixels);
+            rig.detail.apply(next, &mut meshes);
+        } else {
+            rig.detail.select(pixels * lod_scale, &mut meshes);
+        }
     }
 }
 
 /// Last frame's visible eligible parts. Count actual selected handles, not
 /// projected savings or total draws across shadow and depth passes.
 pub(crate) fn report(
-    rigs: &Query<&Rig>,
+    rigs: &Query<(&Rig, Option<&crate::ActorBody>)>,
     meshes: &Query<&Mesh3d>,
     visible: &[Entity],
 ) -> serde_json::Value {
     let visible: HashSet<_> = visible.iter().copied().collect();
     let mut seen = HashSet::new();
     let mut intermediate = 0;
+    let mut small_saved = 0;
     let (mut bytes, mut full, mut selected, mut reduced) = (0, 0, 0, 0);
-    for rig in rigs {
+    let mut player_saved = 0;
+    let mut player_selected = 0;
+    for (rig, body) in rigs {
+        let own = body.is_some_and(|body| body.own);
         for (entity, variants) in &rig.detail.parts {
             if seen.insert(variants.far.handle.id()) {
                 bytes += variants.bytes();
@@ -529,22 +674,39 @@ pub(crate) fn report(
             let Ok(mesh) = meshes.get(*entity) else {
                 continue;
             };
-            if mesh.0 == variants.far.handle {
+            let triangles = if mesh.0 == variants.far.handle {
                 reduced += 1;
-                selected += variants.far.triangles;
+                if variants.full_triangles < MIN_TRIANGLES {
+                    small_saved += variants.full_triangles - variants.far.triangles;
+                }
+                variants.far.triangles
             } else if let Some(mid) = variants.mid.as_ref().filter(|m| m.handle == mesh.0) {
                 intermediate += 1;
                 reduced += 1;
-                selected += mid.triangles;
+                mid.triangles
             } else if mesh.0 == variants.full {
-                selected += variants.full_triangles;
+                variants.full_triangles
             } else {
                 continue;
+            };
+            selected += triangles;
+            if own {
+                player_selected += triangles;
+                player_saved += variants.full_triangles - triangles;
             }
             full += variants.full_triangles;
         }
     }
-    serde_json::json!({"resident_bytes":bytes, "full_triangles":full, "selected_triangles":selected, "reduced_parts":reduced, "intermediate_parts":intermediate})
+    serde_json::json!({
+        "resident_bytes": bytes,
+        "full_triangles": full,
+        "selected_triangles": selected,
+        "reduced_parts": reduced,
+        "intermediate_parts": intermediate,
+        "small_mesh_triangles_saved": small_saved,
+        "player_triangles_saved": player_saved,
+        "player_selected_triangles": player_selected,
+    })
 }
 
 #[cfg(test)]

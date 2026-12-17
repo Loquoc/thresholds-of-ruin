@@ -534,13 +534,19 @@ pub(super) fn spawn(
                     .collect();
                 // The same-drape tatters are real lower cloth too.
                 support.extend(p.matte.surface_triangles());
+                // Catch the top under the belt below its buckle. Keep the
+                // worn lower edge at the original height as the root rises.
+                let root = (BELT_BOTTOM_Y + BELT_CENTER_Y) * 0.5;
+                let hem = -0.29 - root;
                 let outline = [
                     Vec2::new(-0.08 * b, 0.0),
                     Vec2::new(0.08 * b, 0.0),
-                    Vec2::new(0.07 * b, -0.32),
-                    Vec2::new(-0.07 * b, -0.32),
+                    Vec2::new(0.072 * b, hem + 0.065),
+                    Vec2::new(0.028 * b, hem + 0.018),
+                    Vec2::new(-0.045 * b, hem),
+                    Vec2::new(-0.069 * b, hem + 0.023),
                 ];
-                let origin = Vec3::new(0.0, 0.03, pelvis.z + 0.035);
+                let origin = Vec3::new(0.0, root, pelvis.z + 0.035);
                 let down = Vec3::new(0.0, 1.0, -0.1).normalize();
                 let fold = pattern_fold(&support, &outline, origin, down, 0.012, 1.0);
                 folded_extrusion(

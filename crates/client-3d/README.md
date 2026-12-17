@@ -46,6 +46,8 @@ selects FXC even when the pair is present. Startup logs report the requested
 compiler and selected paths. `RUST_LOG=info,wgpu_hal::dx12::instance=debug`
 also reports which compiler the native renderer loaded.
 
+See the [adult wardrobe audit](wardrobe-audit.md) for gameplay-distance comparisons of fitted clothing, native costumes and equipped layers.
+
 ## Run
 
 Build the release server once from the repository root, then run the client:
@@ -292,7 +294,9 @@ and stops it on exit. Other options:
   These counts cannot identify frames discarded by the compositor.
   The report gives the mean, nearest-rank
   p50/p95/p99 and maximum frame times; instantiated creatures, mesh entities,
-  skinned meshes, point and shadowed lights, posed rigs; per-frame animation work
+  skinned meshes, point and shadowed lights, the longest creature or crystal
+  light range (`max_glow_range`, null if absent), visible soft contact shadows
+  (`ground_contacts`), posed rigs; per-frame animation work
   on the main thread (pose, robes, drapes, hair) and hair's own stages; and each
   render pass's recent GPU and CPU time where the device can time passes.
   `pipeline_ms` reports wall-clock samples per stage (frames, mean, p50, p95
@@ -306,12 +310,27 @@ and stops it on exit. Other options:
   `window_prepare` is part of `views`. It brackets Bevy's window preparation,
   including swapchain acquisition, any reconfiguration on retry and scheduling
   delays. The probes run only for frame statistics and TOR_LINEUP_TIMING=1.
+  `slowest_render_interval_ms` keeps the longest interval between consecutive
+  render end markers and the stages that produced the later frame. Its
+  `gap` covers the time from the previous render end to the first command
+  marker. Add the render stages from `commands` through `render` to
+  `gap` to recover `interval`. The corresponding main, handoff and extract
+  times can overlap the previous render. This interval excludes compositor
+  timing and can differ from Bevy's `max_ms`. The value is null when no
+  complete pair of markers was observed.
   `hip_fit_frames` counts scheduled fits across `hip_wearer_frames` actor
   samples. The drapes timer includes the hip panel deformation work.
   Beyond six body heights, both profiles stagger idle NPC hip panel
   fits across three frames with a 100 ms refresh deadline. Joints still
-  move every frame. The player, nearby figures, portraits, moving actors
-  and dependent robe or apron layers keep full cadence. Set `pace_hips=off` in TOR_RENDER_PROFILE for comparison.
+  move every frame. With `lod=on`, idle NPCs beyond three body heights
+  also qualify when their projected height is below 144 physical pixels.
+  Both thresholds use a minimum body height of one world unit. The player,
+  close-ups, portraits, moving actors and dependent robe or apron layers
+  keep full cadence. Beyond three body heights with a measured viewport and
+  `lod=on`, the idle player checks every pose but can reuse the last published
+  panels within 0.0015 model units or one eighth of a rendered pixel at body
+  depth, whichever is smaller. Set `pace_hips=off` in TOR_RENDER_PROFILE for
+  comparison.
   `asset_work` totals extracted mesh and image counts and raw vertex, index
   and image bytes over its reported frames. Divide by those frames for means.
   The data excludes padding and does not measure actual bus traffic.
@@ -342,14 +361,23 @@ and stops it on exit. Other options:
   go to the wearers that have waited longest, sooner the nearer they are to the
   camera. Beyond six body heights (minimum six world units), other characters
   keep scalp pins and body-aware lock motion but skip per-face correction.
+  The same simplification applies to small idle NPCs under the 144-pixel
+  rule above. Moving actors immediately return to distance-based scheduling.
   Between solves at the same reduced detail level, locks reuse their
   last uploaded mesh until any vertex moves more than 0.003 world units.
   Initial fitting allows up to 48 relaxation passes per lock. Animated hair
   starts from the previous fit and keeps swept contact with up to eight passes,
   or four beyond ten body heights (minimum ten units) for other characters.
+  Idle NPCs beyond three body heights also use four passes when their
+  projected height is below 128 render pixels. The scalp still follows
+  the head every frame. Movement and reactions end this shortcut.
   At most one distant fit starts per frame, chosen by wait and proximity.
   Minor clipping is possible. The player, close views and initial fits keep
-  full contact. Frame stats count completed simplified fits in
+  full contact. Hair samples the current body pose when a solve starts,
+  sharing any contacts already computed for a fitted cloak. Frame stats
+  count candidate wearer-frames in `hair_wearer_frames` and those supplying
+  contacts to a solve in `hair_contact_frames`. A solve can finish in a
+  later frame. Frame stats count completed simplified fits in
   `hair_chain_solves`, including the subset with a four-pass limit in
   `hair_distant_solves`. Offline reviews and model benchmarks keep full contact
   inline. In the stage timings, constraint setup counts toward contact time.
@@ -418,22 +446,39 @@ An unknown name, setting or value stops the client with an error.
 | Setting | Values | Effect |
 | --- | --- | --- |
 | `scale` | 0.25 to 1 | Fraction of the screen's width and height that is drawn. Applied on Android only so far |
-| `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
+| `adaptive` | `on`, `off` | On Android, lower the selected scale by 5% for small misses or 10% at 25 FPS or below, down to 80% of the selected scale. Retry higher resolutions after sustained recovery. |
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
-| `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and base model materials |
+| `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
+| `grounding` | `on`, `off` | Add soft contact shadows to lit, grounded actors in live play without shadow maps. Enabled on low. The full profile keeps its mapped shadows. |
+| `local_glows` | `on`, `off` | Limit crystal and creature lights to 2.5 world units on low. Full keeps their original ranges. The player torch, doors, stairs and action effects keep their reach on both profiles. |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
-| `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering |
-| `rigid_batches` | `auto`, `on`, `off` | Group small opaque NPC surfaces by material. Automatic grouping requires shadows and ambient occlusion. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
-| `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and disabled in `low` |
-| `cloaks` | `auto`, `priority` or a nonnegative integer | Desktop uses `auto` and low uses `2`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
+| `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |
+| `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full. Low uses 0.8 on Android and 0.9 on desktop. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
+| `rigid_batches` | `auto`, `on`, `off` | Group opaque rigid NPC surfaces by material and available detail levels. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
+| `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and in Android’s `low` profile. Desktop `low` defaults to one generator. |
+| `cloaks` | `auto`, `priority` or a nonnegative integer | Both profiles default to `auto`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
+
+With `lighting=diffuse`, shadows off and ambient occlusion off, the model
+shader evaluates one GGX specular lobe for the game's point and directional
+lights. It retains emissive surfaces, alpha, fog and cavern reflections.
+A roughness floor of 0.28 softens the sharpest highlights at tablet resolution.
+Use Bevy's standard lighting for scenes that need spotlights or additional
+material layers. Enabling shadows or ambient occlusion selects standard
+lighting, while `lighting=full` also enables procedural surface detail.
 
 Live play and the bestiary use three cascades by default. To isolate the
 shadow change compare `full,cascades=2` with `full` at the same camera distance.
 Desktop bestiary and lineup runs honor `TOR_RENDER_PROFILE` for lighting,
 shadows, material detail and scheduling. The desktop window stays at native
 resolution even under `low`. Use the same profile when comparing captures.
+In live play, low uses a shared feathered mesh under each grounded figure.
+It follows the body's facing and shrinks as the figure jumps. The raised
+outer edge accommodates shallow rock slopes. It approximates floor contact
+and can intersect steep relief. Ghosts, fliers and unlit actors leave no
+mark. The mesh never participates in picking or portrait framing.
+
 The lineup uses the directional key for shadows and retains the warm point
 lights as fill. When shadows are off, the renderer binds 4×4 placeholder
 maps for the unused cube faces and directional layer. With shadows enabled
@@ -474,36 +519,105 @@ bound and baked sampling enabled.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
 large, opaque body meshes on two grids. The far grid uses 0.026 model
-units and the intermediate grid uses 0.011. Both start from the original
-mesh and preserve its bounds and material. Each reduction must remove at
-least two thirds of the vertices and triangles. The intermediate mesh must
-also retain more triangles than the far mesh. When multiple triangles
-collapse to the same three cells, the worker keeps one face per winding
-and drops unused vertices. This preserves thin surfaces seen from either
+units and the intermediate grid normally uses 0.011. In compact mode
+(unbatched with `lod_scale` below 1), rigid meshes of 16,384 or more
+triangles that retain over 10% of their triangles at far detail use
+0.016 for the intermediate mesh. Both levels start from the original
+mesh and preserve its picking bounds and material. The far grid normally
+removes at least two thirds of the vertices and triangles. The intermediate
+grid must remove at least half of each and retain more triangles than the
+far mesh.
+
+In compact mode (the Android default), rigid parts with at least 768
+triangles can switch at the far level if they save at least half the
+vertices and triangles. The worker rejects results with fewer than 32
+triangles or a collapsed cell with no surviving neighbor among the 26
+adjacent cells. This protects thin, separate features that could otherwise
+vanish. Parts below 4,096 triangles keep their original shape at intermediate
+and close distances.
+
+The worker counts triangles after keeping one face per winding
+for each set of three cells. This preserves thin surfaces seen from either
 side without drawing identical faces again in the shadow and depth passes.
 
-The live rigs share up to 32 MiB of reduced vertex and index data, including
-at most 16 MiB of intermediate meshes. This excludes temporary generation
+With rigid batching enabled, the worker simplifies each limb in its own
+joint space before combining three or more surfaces with the same material
+and detail levels. Each joint retains its own transform and picking bounds.
+Surfaces above 16,384 triangles stay separate so large parts such as horse
+bodies can be shared across outfits.
+
+The live rigs share up to 32 MiB of reduced vertex and index data. Intermediate
+meshes can use up to 12 MiB on Windows and 16 MiB elsewhere. Windows reserves
+more space for distant meshes because batched vertices carry joint data. This excludes temporary generation
 buffers and renderer overhead. If the intermediate mesh is unavailable,
 the part keeps its original mesh until the far level is appropriate.
 
 Each level becomes eligible when one grid cell projects to less than 1.25
 physical pixels at the body center. It stays eligible until that cell reaches
-1.6 pixels. The renderer chooses the coarsest eligible level. The player and
-open portrait owner retain full resolution. Soft body surfaces with a shared
+1.6 pixels. NPC selection uses the standard grid sizes and the profile's
+`lod_scale` bias. An open portrait always restores its owner's full mesh.
+The player stays at full resolution except in compact mode, where the
+intermediate mesh is eligible using the 0.016 grid and actual projected
+size without the NPC bias. Even at maximum zoom out the player never uses
+the far mesh. Soft body surfaces with a shared
 frame and up to three moving regions retain their original joints. Each grid
 cell averages the vertex weights so its center follows the average motion
 during breathing and movement. Cloth, hair, other skinning layouts, stand-ins
 and offline studies retain their existing geometry. Use `full,lod=off` or
 `low,lod=off` for the respective reference.
 
+The last sampled exploration view reports `visible_geometry.triangles`
+by visible mesh instance, including geometry outside the reduction system.
+The groups distinguish player and NPC body surfaces, loose hair, drape
+and cloak hierarchies, remaining actor attachments, cave materials and
+other world meshes. Fixed hair or clothing built into a body mesh counts
+with the body. Empty groups are omitted. Check `missing` for instances
+without a known triangle count. Visibility precedes GPU occlusion and
+clipping, and does not count additional render passes.
+
 The last sampled exploration view reports `mesh_detail` in frame stats.
 `full_triangles` and `selected_triangles` count the original and active meshes
-for eligible visible parts, once per instance. `reduced_parts` counts active
+for eligible visible parts, once per instance. `player_selected_triangles`
+and `player_triangles_saved` isolate the player's contribution to those
+totals. Pipeline stage and allocator summary times are printed to four
+decimal places in milliseconds to keep the Android log record compact.
+`reduced_parts` counts active
 replacements, including the subset reported by `intermediate_parts`.
+`small_mesh_triangles_saved` reports savings for visible meshes originally
+below 4,096 triangles. A combined draw counts as one mesh at its total size.
 `resident_bytes` counts each live reduced asset once across rigs, including
 offscreen rigs. These are mesh counts before clipping and exclude
 additional depth and shadow submissions.
+
+Check presentation intervals before trading away more distant detail.
+On a Fire HD 10 debug build, Peaceful Menagerie seed 2 at distance 16
+showed 27 creatures. An experimental coarser mesh level cut visible NPC
+body triangles from 455,539 to 323,362 and added 2.2 MiB of resident
+mesh data. We kept the existing meshes. Two 32-second presentation
+samples per version on copies of the same save gave these results in
+run order with the low profile.
+
+| Meshes | FPS | Median interval | p95 | Max | Intervals spanning at least three refreshes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Existing | 28.24 | 33.33 ms | 50.01 ms | 66.69 ms | 133 / 903 |
+| Coarser | 28.08 | 33.34 ms | 50.08 ms | 66.64 ms | 160 / 899 |
+| Coarser | 28.38 | 33.34 ms | 50.04 ms | 66.71 ms | 135 / 909 |
+| Existing | 28.38 | 33.33 ms | 50.01 ms | 50.27 ms | 128 / 908 |
+
+With the existing meshes, forcing `low,scale=0.32,adaptive=off` instead
+of the settled 0.40 gave 29.13 FPS and a 49.98 ms p95 in one sample.
+Disabling FXAA alone gave 28.63 FPS with a 50.01 ms p95. Neither
+change eliminated regular three-refresh intervals. These checks
+cover one wide view on one device. Recheck closer views and release
+builds separately.
+
+Forcing `low,rigid_batches=on` also changes which meshes are eligible
+for reduction. In one run of that same view, drawn mesh instances fell
+from about 650 to 370, but visible NPC body triangles rose to 687,548
+and player triangles rose from 90,060 to 165,086. Presentation fell to
+25.66 FPS with 281 of 820 intervals spanning at least three refreshes.
+To isolate the cost of grouping, hold player and NPC detail fixed and
+check both triangle counts before comparing timings.
 
 Free-hanging cloaks and high-back panels use the same GPU skinning path.
 The top two rows stay pinned while the hem follows the swing of the pivot.
@@ -512,22 +626,33 @@ Cloaks that need torso contact or inter-layer correction retain CPU fitting.
 The scheduling options below apply only to these CPU fits.
 
 In live play, `cloaks=auto` staggers cloth fitting for idle NPCs farther
-than six body heights from the camera (at least six world units). It skips
+than six body heights from the camera (at least six world units) and for
+smaller idle figures that meet the 144-pixel rule above. It skips
 at most two consecutive frames and fits again once 100 ms has elapsed.
-The player's cloak, nearby actors, movement, actions and reactions keep
-full-rate fitting. All poses and drape joints still advance every frame.
+The player's cloak, close-ups, movement, actions and reactions stay on the
+full-rate schedule. All poses and drape joints still advance every frame.
+
+On the automatic and nonzero interval schedules, a single idle back sheet
+over static torso armor can keep its last fitted mesh beyond three body
+heights. With a projection, the swing threshold is at most a quarter render
+pixel at the actor center. The threshold also caps the estimated motion at
+1.5 mm nearby or 3 mm for smaller NPCs. The player requires a projection.
+Each comparison uses the last fitted rotation so small swings accumulate.
+Wraps, layered mantles, portraits and active poses bypass this check.
 
 `cloaks=priority` schedules the player's cloak every frame and at most
 two NPC wearers. One slot favors nearby actors, movement and reactions,
 weighted by frames since the last scheduled fit. The other goes to the
 remaining wearer who waited longest. Hidden rigs consume no slots.
-Use `low,cloaks=priority` to compare smoother motion against the low default.
+Use `low,cloaks=2` to reproduce the previous tablet schedule.
 
 The frame report totals all cloak wearer-frames in `cloak_wearer_frames`.
 It counts those animated by joints in `skinned_cloak_frames` and those
 scheduled for CPU fitting in `cloak_fit_frames`. Use `full,cloaks=0` as the
-full-rate reference. The former `cloak_reuse_frames` counter tracked idle
-CPU reuse for free sheets, which now follow every pose on the GPU.
+full-rate reference. Of the scheduled CPU fits, `cloak_reuse_frames`
+counts those that kept the previous mesh under the idle swing threshold.
+Free sheets follow every pose on the GPU and contribute only to the
+skinned and total wearer counts.
 
 For meshes that still deform on the CPU, the renderer checks the vertex
 layout, indices and resident buffer range before streaming new vertex data
@@ -545,6 +670,38 @@ To compare frame scheduling with the same loading policy, compare
 `full,scheduling=parallel` and `full,scheduling=serial` on copies of the
 same save. To isolate model loading, keep scheduling fixed and change
 `parallel_models`.
+
+On the Fire HD 10 in the distance 16 Menagerie check above, a single
+`low,scheduling=parallel` run delivered 16.50 FPS with a 99.92 ms p95
+presentation interval. The default serial runs delivered 28.24–28.38 FPS
+with a 50.01 ms p95. Changing scheduling also changes task pool sizes
+and skips thread pinning on Android. Disabling pinning alone gave
+27.88 FPS with a 50.04 ms p95 in one run.
+
+With serial scheduling and parallel model loading on Android, Bevy assigns
+three eighths of available cores to background computation, rounded to the
+nearest thread and capped at four. An eight-core tablet gets three threads,
+so two model generators can work while leaving capacity for hair. Pools
+with fewer than three threads use one generator. The player still gets
+priority and only one finished rig is installed per update. Set
+`low,parallel_models=off` to use the original pool allocation and one
+generator on devices with limited memory.
+
+In a Fire HD 10 debug check at distance 9, two generators reduced time from
+first view to all models ready from 13.4 to 9.9 seconds in Peaceful Menagerie
+and from 12.7–12.9 to 9.6–9.8 seconds in the crowd. Settled throughput stayed
+near 25 FPS. Peak resident memory was typically about 20 MiB higher, with
+one Menagerie run reaching 1,344 MiB against 1,190–1,193 MiB with one
+generator. These are device checks on copies of the same saves.
+
+Android also requests wgpu’s `MemoryUsage` allocation policy, including
+during offscreen review. Smaller Vulkan memory blocks reduce unused space
+while models arrive. This does not cap individual mesh or texture sizes.
+In three debug runs per scene on the same Fire HD 10, peak resident memory
+was 1,113–1,154 MiB in Peaceful Menagerie and 1,093–1,163 MiB in the crowd.
+The earlier two-generator runs used 1,212–1,344 and 1,188–1,189 MiB
+respectively. All runs retained the same number of posed actors. Peak
+memory includes the native heap, graphics allocations and mapped files.
 
 Offline review modes and scripted captures always draw with `full` on desktop,
 so reference images do not depend on the environment.

@@ -30,8 +30,7 @@ fn room_rock_material(script: &Script, camera: Vec4) -> CaveMaterial {
         },
         extension: CaveExtension {
             params,
-            lattice: None,
-            sums: None,
+            ..Default::default()
         },
     }
 }
@@ -83,8 +82,7 @@ pub(super) fn setup(
                         },
                         extension: CaveExtension {
                             params: p,
-                            lattice: None,
-                            sums: None,
+                            ..Default::default()
                         },
                     })
                 })
@@ -105,8 +103,7 @@ pub(super) fn setup(
                         },
                         extension: CaveExtension {
                             params: p,
-                            lattice: None,
-                            sums: None,
+                            ..Default::default()
                         },
                     })
                 })

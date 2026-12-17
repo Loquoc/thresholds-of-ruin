@@ -107,9 +107,12 @@ pub(crate) struct MotionProfile {
     pub cloak_wearers: usize,
     pub hair_chain_solves: u64,
     pub hair_distant_solves: u64,
+    pub hair_wearer_frames: u64,
+    pub hair_contact_frames: u64,
     pub hair_idle_deferrals: u64,
     pub hair_mesh_reuses: u64,
     pub cloak_fits: usize,
+    pub cloak_reuses: usize,
     pub skinned_cloaks: usize,
     pub phases: [std::time::Duration; 4],
     pub hair_phases: [std::time::Duration; 4],
@@ -128,7 +131,12 @@ fn record_phase(
 /// Where hair solves run, and the camera that orders them.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct HairScheduling<'w, 's> {
-    camera: Query<'w, 's, &'static GlobalTransform, crate::portrait::ExplorationCamera>,
+    camera: Query<
+        'w,
+        's,
+        (&'static Camera, &'static GlobalTransform),
+        crate::portrait::ExplorationCamera,
+    >,
     solving: Option<Res<'w, super::hair_budget::HairSolving>>,
     cloaks: Option<ResMut<'w, CloakPacing>>,
     render: Option<Res<'w, crate::render_profile::RenderProfile>>,
@@ -248,11 +256,11 @@ pub fn animate(
 
     // Left alone for a minute, everyone starts to amuse themselves.
     let fun = clock.bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
-    let eye = scheduling
-        .camera
-        .iter()
-        .next()
-        .map(GlobalTransform::translation);
+    let view = scheduling.camera.iter().next();
+    let eye = view.map(|(_, transform)| transform.translation());
+    let projection = view
+        .filter(|_| scheduling.render.as_deref().is_some_and(|p| p.lod))
+        .and_then(detail::ScreenScale::new);
     // Wearers whose hair awaits a contact solve, with their head frames and
     // distance from the camera; solved together once every pose is set.
     let mut wearers = Vec::new();
@@ -353,7 +361,14 @@ pub fn animate(
             1.0
         };
         anim.walk += step * TAU * 0.9 * rig.stride / (rig.scale.max(0.2) * stride);
-        if moving && anim.action.is_none() {
+        let steer = match anim.action {
+            None => true,
+            Some((Move::Gesture | Move::Focus, _)) => {
+                rig.plan == Plan::Biped && !anim.action_has_target
+            }
+            _ => false,
+        };
+        if moving && steer && anim.dead.is_none() {
             anim.target_yaw = Some(moved.x.atan2(moved.z));
         }
         // Scene death chooses a corridor-aware heading during the negative
@@ -421,11 +436,6 @@ pub fn animate(
         } else {
             eye.map_or(0.0, |eye| eye.distance(at))
         };
-        let detail = match body {
-            Some(b) if !b.own && distance > 10.0 * b.height.max(1.0) => ContactDetail::Distant,
-            Some(b) if !b.own && distance > 6.0 * b.height.max(1.0) => ContactDetail::Chains,
-            _ => ContactDetail::Surface,
-        };
         let idle = !placed
             && !moving
             && delta.y.abs() <= 0.001
@@ -441,29 +451,55 @@ pub fn animate(
             && anim.trick.is_none()
             && (fun == 0.0 || antic(&anim, &rig).0 == 0.0);
 
+        let beyond_close = body.filter(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+        let detail = beyond_close.map_or(ContactDetail::Surface, |b| {
+            let height = b.height.max(1.0);
+            // Only a resting figure can use its projected size to reduce work.
+            // Use the actual viewport so changes in render scale count once.
+            let pixels = projection.filter(|_| idle).map_or(f32::INFINITY, |view| {
+                view.pixels(at + Vec3::Y * (b.height * 0.5), height)
+            });
+            if distance > 10.0 * height || pixels < 128.0 {
+                ContactDetail::Distant
+            } else if distance > 6.0 * height || pixels < 144.0 {
+                ContactDetail::Chains
+            } else {
+                ContactDetail::Surface
+            }
+        });
         let idle_outfit = idle && (!rig.hip_garments.is_empty() || !rig.cloaks.is_empty());
         let eligible = idle_outfit && detail != ContactDetail::Surface;
-        // Check every pose between three and six body heights. Limit
-        // corrections to half the distant error and never pace the player,
-        // portrait, active movements or outfits with dependent layers.
-        let nearby = idle_outfit
-            && !eligible
-            && body.is_some_and(|b| !b.own && distance > 3.0 * b.height.max(1.0));
+        // Larger nearby figures check every pose at half the distant tolerance.
+        let nearby = idle_outfit && !eligible && beyond_close.is_some();
 
         // Schedule the whole outfit together. Overlays with a dependent
         // contact solve must always receive this frame's baseline.
+        // The player never skips a pose check. With a measured viewport,
+        // allow at most an eighth of a pixel of idle drift at body depth.
+        let player_limit = body
+            .filter(|b| b.own && idle_outfit && distance > 3.0 * b.height.max(1.0))
+            .zip(projection)
+            .map_or(0.0, |(b, view)| {
+                let center = at + Vec3::Y * (b.height * 0.5);
+                (publication::DISTANT_TOLERANCE * 0.5).min(0.125 / view.pixels(center, rig.scale))
+            });
         let was_paced = anim.idle_hip_wait.is_some();
         let fit_hips = if rig.hip_garments.is_empty() {
             true
         } else {
-            let can_reuse = (eligible || nearby)
+            let can_reuse = (eligible || nearby || player_limit > 0.0)
                 && scheduling.render.as_deref().is_some_and(|p| p.pace_hips)
                 && rig.robe.is_none()
                 && rig.aprons.is_empty()
                 && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
             let due = hip_ordinal % 3 == slot;
             hip_ordinal += 1;
-            fit_idle_layer(&mut anim.idle_hip_wait, can_reuse, nearby || due, elapsed)
+            fit_idle_layer(
+                &mut anim.idle_hip_wait,
+                can_reuse,
+                !eligible || due,
+                elapsed,
+            )
         };
         // Re-enter the automatic budget with a full fit, including after
         // switching from an explicit cloak policy.
@@ -498,10 +534,35 @@ pub fn animate(
         };
         let hip_tolerance = if !was_paced || anim.idle_hip_wait.is_none() {
             0.0
+        } else if player_limit > 0.0 {
+            player_limit
         } else if nearby {
             publication::DISTANT_TOLERANCE * 0.5
         } else {
             publication::DISTANT_TOLERANCE
+        };
+        // A distant player can also wear a supported back sheet. Limit
+        // authored swing drift at the actor center to a quarter render pixel.
+        // Portraits have distance zero and never share this approximation.
+        let cloak_tolerance = if fit_cloaks
+            && idle
+            && !rig.cloaks.is_empty()
+            && matches!(policy, Some(CloakPolicy::Auto | CloakPolicy::Interval(1..)))
+        {
+            body.filter(|b| distance > 3.0 * b.height.max(1.0))
+                .map_or(0.0, |b| {
+                    let limit = if eligible {
+                        publication::DISTANT_TOLERANCE
+                    } else {
+                        publication::DISTANT_TOLERANCE * 0.5
+                    };
+                    projection.map_or(if b.own { 0.0 } else { limit }, |view| {
+                        let center = at + Vec3::Y * (b.height * 0.5);
+                        limit.min(0.25 / view.pixels(center, rig.scale))
+                    })
+                })
+        } else {
+            0.0
         };
         let hair = present_pose(
             &mut rig,
@@ -518,12 +579,13 @@ pub fn animate(
                 hips: fit_hips,
                 hip_tolerance,
                 cloaks: fit_cloaks,
+                cloak_tolerance,
             },
         );
-        if let Some(frame) = hair {
+        if let Some(pose) = hair {
             wearers.push(HairWearer {
                 rig,
-                frame,
+                pose,
                 distance,
                 detail,
                 idle,
@@ -538,15 +600,19 @@ pub fn animate(
             wearers,
             parked_jobs,
             dt,
+            &joints,
             &mut meshes,
             profile.as_deref_mut(),
         );
     } else if !wearers.is_empty() {
         let started = profile.as_ref().map(|_| std::time::Instant::now());
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.hair_contact_frames += wearers.len() as u64;
+        }
         super::hair_contact::place_group(
             wearers
                 .iter_mut()
-                .map(|w| (w.rig.hair.as_mut().expect("hair wearer"), w.frame)),
+                .map(|w| w.pose.prepare(&mut w.rig, &joints)),
             dt,
             &mut meshes,
             profile.as_deref_mut().map(|p| &mut p.hair_phases),
@@ -557,10 +623,44 @@ pub fn animate(
 
 struct HairWearer<'a> {
     rig: Mut<'a, Rig>,
-    frame: Affine3A,
+    pose: HairPose,
     distance: f32,
     detail: ContactDetail,
     idle: bool,
+}
+
+struct HairPose {
+    frame: Affine3A,
+    shared: Option<Vec<visual_contact::Cylinder>>,
+}
+
+fn posed_contacts(
+    rig: &Rig,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) -> Vec<visual_contact::Cylinder> {
+    visual_contact::posed(&rig.visual_contacts, |joint| {
+        rig.joint(joint)
+            .and_then(|entity| joints.get(entity).ok())
+            .map(Transform::compute_affine)
+    })
+}
+
+impl HairPose {
+    // Read this frame's joints only when a solve starts. A fitted cloak
+    // already sampled them, so transfer its contact list when available.
+    fn prepare<'a>(
+        &mut self,
+        rig: &'a mut Rig,
+        joints: &Query<&mut Transform, Without<Rig>>,
+    ) -> (&'a mut hair_contact::HairRig, Affine3A) {
+        let contacts = self
+            .shared
+            .take()
+            .unwrap_or_else(|| posed_contacts(rig, joints));
+        let hair = rig.hair.as_mut().expect("only wearers prepare hair");
+        hair.set_contacts(contacts);
+        (hair, self.frame)
+    }
 }
 
 /// Background hair: write the solves that have finished, then send the
@@ -569,6 +669,7 @@ fn solve_hair(
     mut wearers: Vec<HairWearer<'_>>,
     mut busy: usize,
     dt: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
     meshes: &mut Assets<Mesh>,
     mut profile: Option<&mut MotionProfile>,
 ) {
@@ -581,7 +682,7 @@ fn solve_hair(
         .map(
             |HairWearer {
                  rig,
-                 frame,
+                 pose,
                  distance,
                  detail,
                  idle,
@@ -606,7 +707,7 @@ fn solve_hair(
                 let wait = if hair.is_away() {
                     busy += 1;
                     0.0
-                } else if *idle && hair.defer_idle(*frame, *detail, hair.wait) {
+                } else if *idle && hair.defer_idle(pose.frame, *detail, hair.wait) {
                     if let Some(profile) = profile.as_deref_mut() {
                         profile.hair_idle_deferrals += 1;
                     }
@@ -628,13 +729,16 @@ fn solve_hair(
     let timing = profile.is_some();
     for index in super::hair_budget::choose(&waiting, workers.saturating_sub(busy)) {
         let HairWearer {
-            rig, frame, detail, ..
+            rig, pose, detail, ..
         } = &mut wearers[index];
-        let hair = rig.hair.as_mut().expect("chosen wearers have hair");
+        let (hair, frame) = pose.prepare(rig, joints);
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.hair_contact_frames += 1;
+        }
         // A solve covers all the motion since the last one; the chain's
         // recovery is exponential in time, so it catches up.
         let step = hair.wait.min(super::hair_budget::MAX_STEP);
-        hair.send(*frame, step, timing, *detail);
+        hair.send(frame, step, timing, *detail);
     }
     record_phase(&mut profile, 3, started);
 }
@@ -676,9 +780,11 @@ pub(crate) fn refresh_pose(
                 hips: true,
                 hip_tolerance: 0.0,
                 cloaks: true,
+                cloak_tolerance: 0.0,
             },
         );
-        if let (Some(hair), Some(frame)) = (rig.hair.as_mut(), frame) {
+        if let Some(mut pose) = frame {
+            let (hair, frame) = pose.prepare(&mut rig, &joints);
             super::hair_contact::place(hair, frame, 0.0, &mut meshes);
         }
         commands.entity(entity).remove::<PoseRefresh>();
@@ -689,6 +795,7 @@ struct ClothFits {
     hips: bool,
     hip_tolerance: f32,
     cloaks: bool,
+    cloak_tolerance: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -704,7 +811,7 @@ fn present_pose(
     joints: &mut Query<&mut Transform, Without<Rig>>,
     mut profile: Option<&mut MotionProfile>,
     fits: ClothFits,
-) -> Option<Affine3A> {
+) -> Option<HairPose> {
     if let Some(profile) = profile.as_deref_mut() {
         profile.rigs += 1;
         if !rig.hip_garments.is_empty() {
@@ -884,15 +991,7 @@ fn present_pose(
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let fit_cloaks = fits.cloaks;
     let needs_cloth_contacts = fit_cloaks && rig.cloaks.iter().any(|cloak| cloak.needs_contacts());
-    let contacts = if rig.hair.is_some() || needs_cloth_contacts {
-        super::visual_contact::posed(&rig.visual_contacts, |joint| {
-            rig.joint(joint)
-                .and_then(|entity| joints.get(entity).ok())
-                .map(Transform::compute_affine)
-        })
-    } else {
-        Vec::new()
-    };
+    let contacts = needs_cloth_contacts.then(|| posed_contacts(rig, joints));
     let cloth_surface = needs_cloth_contacts.then(|| {
         std::sync::Arc::new(super::cloak::ContactSurface::new(
             super::visual_contact::posed_triangles(&rig.visual_contacts, |joint| {
@@ -913,7 +1012,7 @@ fn present_pose(
     });
     for cloak in rig.cloaks.iter_mut().filter(|_| fit_cloaks) {
         if cloak.needs_contacts() {
-            cloak.set_contacts(contacts.clone());
+            cloak.set_contacts(contacts.as_ref().expect("wrapped cloak contacts").clone());
             if let Some(surface) = &cloth_surface {
                 cloak.set_contact_surface(surface.clone());
             }
@@ -924,7 +1023,20 @@ fn present_pose(
     }
     if fit_cloaks {
         let rotation = |entity| joints.get(entity).ok().map(|transform| transform.rotation);
-        super::cloak::place_layers(&mut rig.cloaks, rotation, meshes);
+        // The pivot still animates every frame. Only defer rebuilding the
+        // private mesh for small idle movements against static support.
+        let reuse = match rig.cloaks.as_slice() {
+            [sheet] if fits.cloak_tolerance > 0.0 => rotation(sheet.entity)
+                .is_some_and(|rot| sheet.reuse_idle_swing(rot, fits.cloak_tolerance)),
+            _ => false,
+        };
+        if reuse {
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.cloak_reuses += 1;
+            }
+        } else {
+            super::cloak::place_layers(&mut rig.cloaks, rotation, meshes);
+        }
     }
     record_phase(&mut profile, 2, started);
     let started = (profile.is_some() && rig.hair.is_some()).then(std::time::Instant::now);
@@ -933,10 +1045,15 @@ fn present_pose(
         .and_then(|entity| joints.get(entity).ok())
         .map(Transform::compute_affine);
     let mut deferred = None;
-    if let (Some(head), Some(hair)) = (head, &mut rig.hair) {
-        hair.set_contacts(contacts);
+    if let (Some(head), Some(hair)) = (head, &rig.hair) {
         if let Ok(drape) = joints.get(hair.entity) {
-            deferred = Some(head * drape.compute_affine());
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.hair_wearer_frames += 1;
+            }
+            deferred = Some(HairPose {
+                frame: head * drape.compute_affine(),
+                shared: contacts,
+            });
         }
     }
     record_phase(&mut profile, 3, started);
@@ -3433,10 +3550,8 @@ fn bird_pose(
     p.r(J::Head, bow(-pitch * 0.2));
     let mut kick = 0.0;
     if let Some(m) = m {
-        let hit = m.impact();
-        let gather = envelope(t, 0.0, hit * 0.55, hit - 0.1, hit);
-        let strike = envelope(t, hit - 0.07, hit, hit + 0.06, 1.0);
         if m.offensive() {
+            let (gather, strike) = rogue::reach_timing(m, t);
             if matches!(m, Move::Heavy | Move::Shove | Move::Hook | Move::Bash) {
                 // One foot bears the bird while the other drives out; no
                 // simultaneous hop masquerading as a planted kick.
@@ -4306,6 +4421,39 @@ mod support_tests {
         a.dead = Some(0.0);
         pose(&rig, &mut a, 1.0, 0.016, false, false);
         assert!(a.trick.is_none());
+    }
+
+    #[test]
+    fn bat_wings_move_continuously_from_any_beat_into_the_dive_and_back() {
+        let m = Move::Strike;
+        for hz in [25, 30, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            let mut peak = 0.0_f32;
+            for beat in 0..16 {
+                let seed = beat as f32 / (16.0 * 3.4);
+                let sample = |t: f32| {
+                    let mut p = Pose::new();
+                    let phase = t / m.duration();
+                    let action = (0.0..=1.0).contains(&phase).then_some((m, phase));
+                    rogue::flier_pose(&mut p, Style::Bat, t, seed, 0.0, action);
+                    [J::WingL, J::WingR, J::WingTipL, J::WingTipR].map(|j| p.rot[j as usize])
+                };
+                for offset in [0.0, 0.25, 0.5, 0.75] {
+                    let mut t = (offset - 1.0) * dt;
+                    let mut last = sample(t);
+                    while t < m.duration() {
+                        t += dt;
+                        let next = sample(t);
+                        for (a, b) in last.into_iter().zip(next) {
+                            peak = peak.max(a.angle_between(b));
+                        }
+                        last = next;
+                    }
+                }
+            }
+            eprintln!("Bat wings {hz} Hz peak {:.2} degrees", peak.to_degrees());
+            assert!(peak / dt < 23.0, "{hz} Hz: {} rad/s", peak / dt);
+        }
     }
 
     #[test]
@@ -6298,6 +6446,51 @@ mod profile_tests {
     use super::*;
 
     #[test]
+    fn walking_cues_follow_a_corner_unless_directed_at_a_target() {
+        for cue in [Move::Focus, Move::Gesture] {
+            for hz in [30, 60] {
+                let (mut app, root) = crate::creatures::rogue_tests::animate_look(
+                    Look::of(CreatureModel::Human, 9),
+                    32,
+                    |i| Vec3::Z * (i as f32 * 0.03),
+                );
+                let dt = 1.0 / hz as f32;
+                app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_secs_f32(dt),
+                ));
+                app.world_mut().get_mut::<Anim>(root).unwrap().act(cue);
+                for _ in 0..hz / 5 {
+                    app.world_mut()
+                        .get_mut::<Transform>(root)
+                        .unwrap()
+                        .translation
+                        .x += 2.0 * dt;
+                    app.update();
+                }
+                let anim = app.world().get::<Anim>(root).unwrap();
+                assert!(anim.action.is_some() && anim.contacts.blend > 0.9);
+                assert!(anim.yaw.sin() > 0.98, "{cue:?} {hz} Hz yaw {}", anim.yaw);
+
+                // Same path, now with a target straight ahead on the old heading.
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .act_facing(cue, Some(0.0));
+                for _ in 0..hz / 5 {
+                    app.world_mut()
+                        .get_mut::<Transform>(root)
+                        .unwrap()
+                        .translation
+                        .x += 2.0 * dt;
+                    app.update();
+                }
+                let anim = app.world().get::<Anim>(root).unwrap();
+                assert!(anim.action.is_some() && anim.yaw.cos() > 0.98);
+            }
+        }
+    }
+
+    #[test]
     fn distant_idle_cloaks_share_work_without_skipping_visible_motion() {
         let model = CreatureModel::Human;
         // A fitted torso still needs CPU contact work.
@@ -6333,7 +6526,18 @@ mod profile_tests {
         };
         assert_eq!(fits(&mut app), 1, "fit on entering distant idle");
         assert_eq!(app.world().resource::<MotionProfile>().skinned_cloaks, 0);
-        let history: Vec<_> = (0..12).map(|_| fits(&mut app)).collect();
+        let mut reused = 0;
+        let history: Vec<_> = (0..12)
+            .map(|_| {
+                let scheduled = fits(&mut app);
+                reused += app.world().resource::<MotionProfile>().cloak_reuses;
+                scheduled
+            })
+            .collect();
+        assert!(
+            reused > 0,
+            "small idle swings should reuse the last fitted sheet"
+        );
         assert!(
             history.windows(3).all(|w| w.contains(&1)),
             "bounded wait: {history:?}"
@@ -6349,6 +6553,7 @@ mod profile_tests {
             (0..4).all(|_| fits(&mut app) == 1),
             "explicit full-rate reference"
         );
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
         assert_eq!(app.world().resource::<MotionProfile>().skinned_cloaks, 0);
         app.insert_resource(crate::render_profile::RenderProfile::full());
         app.world_mut()
@@ -6361,12 +6566,18 @@ mod profile_tests {
             .unwrap()
             .own = true;
         assert!((0..4).all(|_| fits(&mut app) == 1), "player");
+        assert_eq!(
+            app.world().resource::<MotionProfile>().cloak_reuses,
+            0,
+            "player without projection"
+        );
         app.world_mut()
             .get_mut::<crate::ActorBody>(root)
             .unwrap()
             .own = false;
         *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = GlobalTransform::IDENTITY;
         assert!((0..4).all(|_| fits(&mut app) == 1), "close-up");
+        assert_eq!(app.world().resource::<MotionProfile>().cloak_reuses, 0);
         assert_eq!(app.world().resource::<MotionProfile>().skinned_cloaks, 0);
         *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
             GlobalTransform::from_xyz(0., 0., 34.);
@@ -6397,6 +6608,104 @@ mod profile_tests {
             let expected = if i < 2 { 0.0 } else { 2.0 };
             assert!((a.x - expected).abs() < 1e-4, "{a:?}");
         }
+    }
+
+    #[test]
+    fn idle_hair_builds_contacts_only_when_scheduled() {
+        check_idle_hair(34., None, ContactDetail::Distant, ContactDetail::Distant);
+    }
+
+    #[test]
+    fn idle_hair_uses_render_pixels_until_the_actor_moves() {
+        // At nine units the figure spans 116 or 135 render pixels.
+        check_idle_hair(
+            9.,
+            Some(480),
+            ContactDetail::Distant,
+            ContactDetail::Surface,
+        );
+        check_idle_hair(9., Some(560), ContactDetail::Chains, ContactDetail::Surface);
+        // Beyond six heights an active lock still uses the eight-pass chain.
+        check_idle_hair(
+            12.,
+            Some(480),
+            ContactDetail::Distant,
+            ContactDetail::Chains,
+        );
+    }
+
+    fn check_idle_hair(
+        distance: f32,
+        height: Option<u32>,
+        idle: ContactDetail,
+        active: ContactDetail,
+    ) {
+        let look = Look::with_choice(
+            CreatureModel::Nymph,
+            9,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (mut app, root) = crate::creatures::rogue_tests::animate_look(look, 4, |_| Vec3::ZERO);
+        app.init_resource::<MotionProfile>();
+        app.insert_resource(crate::creatures::hair_budget::HairSolving::Background);
+        let world = app.world_mut();
+        world.insert_resource(crate::render_profile::RenderProfile::low());
+        let mut camera = Camera::default();
+        if let Some(height) = height {
+            camera.viewport = Some(bevy::camera::Viewport {
+                physical_size: UVec2::new(16 * height / 9, height),
+                ..default()
+            });
+            camera.computed.clip_from_view = Projection::default().get_clip_from_view();
+        }
+        world.spawn((
+            Camera3d::default(),
+            camera,
+            GlobalTransform::from_xyz(0., 0., distance),
+        ));
+        let label = world.spawn_empty().id();
+        let ring = world.spawn_empty().id();
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance: BodyAppearance::new(CreatureModel::Nymph, None, None),
+            appearance_key: String::new(),
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::ZERO,
+            walk: default(),
+            own: false,
+            label,
+            ring,
+            name: String::new(),
+            height: 1.8,
+        });
+        app.update();
+        let finish = |app: &mut App| {
+            let mut rig = app.world_mut().get_mut::<Rig>(root).unwrap();
+            let hair = rig.hair.as_mut().unwrap();
+            hair.receive(true)
+                .flatten()
+                .expect("scheduled hair fit")
+                .detail
+        };
+        assert_eq!(finish(&mut app), idle);
+        app.update();
+        let p = app.world().resource::<MotionProfile>();
+        assert_eq!((p.hair_wearer_frames, p.hair_idle_deferrals), (1, 1));
+        assert_eq!(p.hair_contact_frames, 0);
+        app.world_mut()
+            .get_mut::<Transform>(root)
+            .unwrap()
+            .translation
+            .x += 0.05;
+        app.update();
+        assert_eq!(
+            app.world().resource::<MotionProfile>().hair_contact_frames,
+            1
+        );
+        assert_eq!(finish(&mut app), active);
     }
 
     #[test]
@@ -6432,9 +6741,12 @@ mod profile_tests {
                 cloak_wearers: 1,
                 hair_chain_solves: 1,
                 hair_distant_solves: 1,
+                hair_wearer_frames: 1,
+                hair_contact_frames: 1,
                 hair_idle_deferrals: 1,
                 hair_mesh_reuses: 1,
                 cloak_fits: 1,
+                cloak_reuses: 1,
                 skinned_cloaks: 1,
                 phases: [std::time::Duration::from_secs(1); 4],
                 hair_phases: [std::time::Duration::from_secs(1); 4],
