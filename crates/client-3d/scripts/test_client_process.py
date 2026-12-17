@@ -3363,6 +3363,8 @@ class Native3DProcesses(ProcessTestCase):
         script = json.loads((CLIENT / "review-scripts/rattlesnake-bite.json").read_text(encoding="utf-8"))
         ticks = range(26, 36)
         script["captures"] = [{"tick": t, "name": f"pose{t}", "camera": "profile"} for t in ticks]
+        script["captures"].extend({"tick": t, "name": f"body{t}", "camera": "raised"} for t in (27, 34))
+        script["captures"].sort(key=lambda frame: frame["tick"])
         source = self.directory / "bite.json"
         source.write_text(json.dumps(script), encoding="utf-8")
         output = self.directory / "bite"
@@ -3387,6 +3389,18 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLess(max(abs(snout[t + 1] - snout[t]) for t in range(26, 35)), 62, snout)
         self.assertGreater(mouth[29], 1200, mouth)
         self.assertLess(mouth[34], mouth[29] * 0.15, mouth)
+
+        def silhouette(tick):
+            width, _, stride, rows = decode_png((output / f"body{tick}.png").read_bytes())
+            # Olive head and cream rattle, excluding the blue floor and shadow.
+            xs = [x for row in rows for x in range(0, width, 2)
+                  if row[x * stride] > 100 and row[x * stride + 1] > row[x * stride + 2] + 15]
+            return min(xs), max(xs)
+
+        head, tail = silhouette(27)
+        hit, tip = silhouette(34)
+        self.assertGreater(head - hit, 65)
+        self.assertLess(abs(tail - tip), 38, "the strike must uncoil instead of sliding the tail")
 
     @model_generation.local
     def test_bat_dive_and_emu_peck_show_the_approach_before_contact(self):

@@ -283,7 +283,7 @@ approaches. The shared 7% strike ramp lasts only 43.4 ms on a basic Strike.
 | Dragon and Griffin | The raised skull and sustained open jaw distinguish breath. Griffin wings open for the call. Check both at gameplay scale with the effect visible. |
 | Jabberwock and Xeroc | The rake and ambush now extend over 100 ms. Keep the late jaw warning. The forced Xeroc Strike (49.4° at a front hoof) is a separate action. |
 | Aquator and Ice | The tips and fan shapes are more informative than the torso. Corrosion uses Touch, with both tendril roots following the body's approach before delayed tip recoil. The 78.9° hind shin step was a forced Aquator Shove. |
-| Serpents and Rattlesnake | The bite opens and closes clearly. The side capture crops the snout at extension. Widen the camera and measure jaw, tongue and segment paths separately. |
+| Serpents and Rattlesnake | The raised view shows the bends tighten and release. The profile includes the snout at extension. Watch the fangs fold against the palate as the eye line moves forward. |
 | Equines and Centaur | Prioritize hoof drift through braking, rearing and turning. Keep the Centaur's independent spear aligned to the grip. |
 | Flytrap, Wisp and marker | The Flytrap now closes from the displayed gape independently of stalk recoil. Check the Wisp's independent motes and the marker's lack of anatomical gestures separately. |
 
@@ -323,6 +323,19 @@ tips after contact and uses the same approach when a fall interrupts it.
 Sampling the local rotations at 25 Hz with offsets every 5 ms, the peak
 Jabberwock forearm step fell from 74.7° to 44.8° and the peak Aquator
 tendril root step from 57.5° to 37.1°.
+
+The [rattlesnake bite](review-scripts/rattlesnake-bite.json) now separates
+the 100 ms neck extension from the final jaw snap. The snake and rattler
+straighten opposing bends to reach forward while keeping the links the
+same length. The cheek stripe frames the eye, and the rattler repeats
+its dorsal pattern on the crown for the elevated camera.
+
+In 760 × 600 Windows low-profile captures at 60 Hz, the largest horizontal
+snout step in the same widened profile fell from 86 to 43 pixels. In the
+raised view, between ticks 27 and 34, the head advanced 80 pixels in both
+versions while horizontal rattle drift fell from 63 to 16 pixels. These
+are projected silhouette measurements from the scripted seed 42 bite.
+The separate pose tests sample both species at 25, 30 and 60 Hz.
 
 ## 5. Put related effects on one clock
 

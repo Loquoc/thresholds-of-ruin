@@ -58,9 +58,11 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
-[Rattlesnake bite](rattlesnake-bite.json) is a close-up of the windup,
-contact, and recovery. The forked tongue should stay behind the jaw
-during the bite rather than protruding ahead of the fangs.
+[Rattlesnake bite](rattlesnake-bite.json) shows the windup, contact and
+recovery. Compare the raised views at ticks 27 and 34. The spine should
+straighten as the head moves forward and the rattle should stay near its
+starting point. In profile, look for the fangs folding as the jaws close
+and the tongue staying behind the bite.
 
 [Griffin roar](griffin-roar.json) shows the head lift ahead of the call.
 The wings should begin folded, fan out as the beak opens, and fold again

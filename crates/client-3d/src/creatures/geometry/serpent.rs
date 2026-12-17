@@ -89,7 +89,7 @@ pub(super) fn serpent(kit: &mut Kit, lift: Entity, look: &Look) {
         beast_parts::FangArc {
             frame: Transform::from_xyz(0.0, 0.0, -1.3f32.cos() * 0.11)
                 .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-            half_width: 0.068,
+            half_width: 0.059,
             rise: 0.11,
             depth: 0.0,
             growth: Vec3::Z,
@@ -261,11 +261,8 @@ pub(super) fn serpent_jaw(p: &mut Parts, l: &Look) {
         Vec3::new(0.083, -0.01, 0.225),
         0.005,
         &|at, normal| {
-            if at.y > -0.021 && normal.y > 0.25 {
-                Vec3::new(0.48, 0.10, 0.14)
-            } else {
-                l.trim
-            }
+            let inner = ease((at.y + 0.024) / 0.008) * ease((normal.y - 0.3) / 0.6);
+            l.trim.lerp(Vec3::new(0.48, 0.10, 0.14), inner)
         },
     );
 }
@@ -324,7 +321,15 @@ impl SnakeLivePath {
     pub fn points(self, style: Style, n: usize) -> impl Iterator<Item = Vec3> {
         let wave = self.wave;
         let raised = self.neck_lift;
-        let amplitude = 0.18 + 0.4 * ease(self.speed * 3.0);
+        let travelling = ease(self.speed * 3.0);
+        // Store the strike's reach in two opposing bends. Tightening the S
+        // draws the head back, then straightening it leaves the tail braced.
+        let bend = 0.74 + 0.20 * self.gather - 0.54 * self.strike;
+        let mirror = if style == Style::Rattlesnake {
+            1.0
+        } else {
+            -1.0
+        };
         let head = Vec3::new(
             0.018 * wave.sin() * self.speed,
             snake_ground_height(0, 0.0, style) + raised,
@@ -339,7 +344,17 @@ impl SnakeLivePath {
                 let y =
                     snake_ground_height(i, 0.0, style) + raised * ease(front) + idle + tail_lift;
                 let dy = (y - at.y).clamp(-0.06, 0.06);
-                let yaw = (wave - f * 0.42).sin() * amplitude * (0.75 + 0.25 * f / n as f32);
+                // Keep the first link aimed forward and ease the ends of the
+                // bend into the neck and tail. The travelling wave takes over
+                // continuously as the animal starts moving.
+                let braced = match i {
+                    1 => 0.0,
+                    _ if i == 2 || i + 1 == SNAKE => 0.5,
+                    _ => ((f - 2.0) * std::f32::consts::TAU / (SNAKE - 3) as f32).cos(),
+                } * bend
+                    * mirror;
+                let slither = (wave - f * 0.42).sin() * 0.58 * (0.75 + 0.25 * f / n as f32);
+                let yaw = braced + (slither - braced) * travelling;
                 *at += snake_link(dy, yaw);
             }
             Some(*at)

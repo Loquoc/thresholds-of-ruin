@@ -350,6 +350,36 @@ fn raised_serpents_enter_and_leave_a_bite_without_resetting_the_neck() {
 }
 
 #[test]
+fn serpent_bite_straightens_both_bends_without_dragging_the_tail() {
+    for style in [Style::Snake, Style::Rattlesnake] {
+        let warning = f32::from(u8::from(style == Style::Rattlesnake));
+        let points = |gather: f32, strike: f32| {
+            SnakeLivePath {
+                neck_lift: (0.24_f32 * gather + 0.13 * strike).max(SNAKE_WARNING_LIFT * warning),
+                warning,
+                gather,
+                strike,
+                ..default()
+            }
+            .points(style, SNAKE)
+            .collect::<Vec<_>>()
+        };
+        let coil = points(1., 0.);
+        let hit = points(0., 1.);
+        assert!(coil[6].x * coil[14].x < -0.01, "opposing bends");
+        assert!(hit[0].z - coil[0].z > 0.32);
+        assert!(hit[SNAKE - 1].distance(coil[SNAKE - 1]) < 0.12);
+        for step in 0..=20 {
+            let t = step as f32 / 20.;
+            let spine = points(1. - t, t);
+            for pair in spine.windows(2) {
+                assert!((pair[0].distance(pair[1]) - 0.068).abs() < 1e-5);
+            }
+        }
+    }
+}
+
+#[test]
 fn rattlesnake_default_rest_has_an_extended_body_with_a_raised_head_and_rattle() {
     for quiet in [false, true] {
         for build in 0..3 {

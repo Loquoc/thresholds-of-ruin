@@ -76,7 +76,7 @@ impl SerpentHead {
     }
 
     pub fn fangs(&self) -> Vec3 {
-        Vec3::new(0.0, -0.016, 0.055 + 1.3f32.cos() * 0.11) * self.scale
+        Vec3::new(0.0, -0.010, 0.055 + 1.3f32.cos() * 0.11) * self.scale
     }
 
     pub fn ground(&self, roll: f32) -> f32 {

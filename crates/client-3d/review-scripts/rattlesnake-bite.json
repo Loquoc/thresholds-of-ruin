@@ -53,6 +53,12 @@
         0.68
       ],
       "fov_degrees": 32
+    },
+    {
+      "id": "raised",
+      "position": [2.8, 3.8, 0.33],
+      "target": [0, 0.1, 0.33],
+      "fov_degrees": 32
     }
   ],
   "events": [
@@ -72,6 +78,11 @@
       "camera": "profile"
     },
     {
+      "tick": 27,
+      "name": "02-coil",
+      "camera": "raised"
+    },
+    {
       "tick": 29,
       "name": "02-gather",
       "camera": "profile"
@@ -85,6 +96,11 @@
       "tick": 33,
       "name": "04-contact-oblique",
       "camera": "oblique"
+    },
+    {
+      "tick": 34,
+      "name": "04-extension",
+      "camera": "raised"
     },
     {
       "tick": 40,
