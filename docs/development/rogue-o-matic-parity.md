@@ -184,6 +184,22 @@ improvement from these runs. A later paired guarded-stair change took seed
 42 from floor 8 to 9. The [findings log](rogue-o-matic-findings.md) records
 the observed encounters and the separate experimental policies.
 
+The production player now also folds in fall-hole memory, `MappingChart`
+secret-door wall hints, `Food` chart provisioning, quiet high-tier melee
+weapon trials, food-buffered ring management, trap-consistent search site
+ranking, stair-bounce loop breaking, and lethal retreat/cancel guards. On the
+frozen 20-seed `71001–71020` evaluation cohort (held out from this branch's
+development tuning; release server `4e9f1c1d5db7`, scenario manifest
+`7483a1c2e2c2`), the policy completed all 20 runs without timeouts or client
+errors, achieving 3/20 independently verified victories (`71001`, `71007`,
+`71015`), 3/20 Amulets (all converted to full ascents), a median depth of 18.0
+(12/20 reaching floor 18+, 8/20 reaching floor 20+), 16 deaths, and 1
+`no_disclosed_route` (`71005` floor 9). This remains below the 16/20 target
+(which requires a new untouched 20-seed cohort per
+[Fresh campaign qualification](#fresh-campaign-qualification)); see the
+[findings log](rogue-o-matic-findings.md#general-solver-refinement-and-held-out-7100171020-qualification)
+for the breakdown by cause and remaining bottlenecks.
+
 ### Remaining decisions to verify on bundled Rogue
 
 | Decision | Historical precedent and proposed check |

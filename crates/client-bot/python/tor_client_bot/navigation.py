@@ -20,6 +20,7 @@ class RememberedCell:
     stairs_down: bool
     trapped: bool
     closed_door: bool = False
+    lit: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +72,7 @@ class FloorMap:
                 self._traps.discard(cell.key)
             self.cells[cell.key] = RememberedCell(
                 cell.key, cell.wall, cell.stairs_up, cell.stairs_down, cell.trap is not None,
-                cell.door is not None and not cell.door.open,
+                cell.door is not None and not cell.door.open, bool(cell.lit),
             )
             links = self._links.setdefault(cell.key, {})
             neighbors = self._neighbors.setdefault(cell.key, {})

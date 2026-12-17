@@ -86,6 +86,14 @@ class CarriedLoot:
     def needs_supply(self, item: Item) -> bool:
         if self.wants_first_melee_weapon(item):
             return True
+        if (item.identity in {"item.weapon.long-sword", "item.weapon.two-handed-sword"}
+                and self.by_identity[item.identity] == 0 and not item.known_cursed):
+            slot = primary_weapon_slot(self._turn)
+            if slot is None or not slot.removal_blocked:
+                return True
+            if (slot.occupant is not None and not self._turn.hostiles
+                    and weapon_curse_remedy(self._turn, slot.occupant) is not None):
+                return True
         if item.category == "armor":
             return item.identity not in self.usable_gear and self._wants_spare_armor
         if item.category == "ring":
@@ -105,6 +113,7 @@ class CarriedLoot:
         if returning:
             return seek_arrows and identity == "item.weapon.arrow" and count < 8
         return ((identity == "item.weapon.dart" and count < 12)
+                or (identity == "item.weapon.shuriken" and count < 8)
                 or (identity == "item.weapon.spear" and count == 0))
 
 
@@ -252,9 +261,12 @@ def route_to_loot(turn: Turn, memory: FloorMap, goals: LootGoals, danger: Set[st
     if arrows and (goals.nearby or goals.supplies):
         if trip := recovery.approach(turn, memory, arrows, avoid, max_steps=NEARBY_ARROW_STEPS):
             return trip
-    if goals.nearby and (action := memory.toward_avoiding_traps(turn, goals.nearby, avoid=avoid, max_steps=2)):
+    on_down_stair = turn.cell is not None and turn.cell.stairs_down
+    nearby_steps = 2 if on_down_stair else 6
+    supply_steps = 3 if on_down_stair else 10
+    if goals.nearby and (action := memory.toward_avoiding_traps(turn, goals.nearby, avoid=avoid, max_steps=nearby_steps)):
         return action, "seek_supplies"
-    if goals.supplies and (action := memory.toward_avoiding_traps(turn, goals.supplies, avoid=avoid, max_steps=3)):
+    if goals.supplies and (action := memory.toward_avoiding_traps(turn, goals.supplies, avoid=avoid, max_steps=supply_steps)):
         return action, "seek_supplies"
     if arrows:
         # Several spent arrows can lie beyond the same guard. While an

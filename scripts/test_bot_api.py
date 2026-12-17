@@ -1220,6 +1220,111 @@ class BotApiTests(unittest.TestCase):
             ],
         )
 
+    def test_result_save_behind_matches_only_save_behind_rejections(self):
+        from tor_client_bot import Result
+
+        self.assertTrue(Result.from_reply({"status": "rejected", "code": "save_behind", "message": "lagging"}).save_behind)
+        self.assertFalse(Result.from_reply({"status": "rejected", "code": "stale_context"}).save_behind)
+        self.assertFalse(Result.from_reply({"status": "confirmed", "receipt": {"intention": "1"}}).save_behind)
+
+    def test_item_exposes_disclosed_nutrition_rate_delta_and_equipment_bonus(self):
+        def field(fid, value):
+            return {"id": fid, "value": {"value": value}}
+
+        ring_dmg = {
+            "id": "r1",
+            "name": "ring of increase damage",
+            "quantity": 1,
+            "class": "ring",
+            "identity": "item.ring.ring-increase-damage",
+            "identified": True,
+        }
+        ring_prot = {
+            "id": "r2",
+            "name": "ring of protection",
+            "quantity": 1,
+            "class": "ring",
+            "identity": "item.ring.ring-protection",
+            "identified": True,
+        }
+        ring_unknown = {
+            "id": "r3",
+            "name": "opal ring",
+            "quantity": 1,
+            "class": "ring",
+            "identified": False,
+        }
+        offers = [
+            {
+                "item": "r1",
+                "known_equipment": {
+                    "modifiers": [
+                        {"id": "add", "fields": [field("scope", "always"), field("stat", "nutrition_rate_thirtieths"), field("value", 10)]},
+                        {"id": "add", "fields": [field("scope", "always"), field("stat", "attack_damage_roll_bonus"), field("value", 2)]},
+                    ]
+                },
+            },
+            {
+                "item": "r2",
+                "known_equipment": {
+                    "modifiers": [
+                        {"id": "add", "fields": [field("scope", "always"), field("stat", "nutrition_rate_thirtieths"), field("value", 30)]},
+                        {"id": "signed_reduction", "fields": [field("scope", "always"), field("category", {"id": "impact"}), field("amount", -1)]},
+                        {"id": "signed_reduction", "fields": [field("scope", "always"), field("category", {"id": "keen"}), field("amount", -1)]},
+                    ]
+                },
+            },
+            {"item": "r3"},
+        ]
+        turn = Turn({"state": {"observation": {"inventory": [ring_dmg, ring_prot, ring_unknown],
+                                               "interactions": {"inventory": offers}}}, "readiness": {}})
+        first, second, third = turn.inventory
+        self.assertEqual((first.nutrition_rate_delta, first.equipment_bonus), (10, 2))
+        self.assertEqual((second.nutrition_rate_delta, second.equipment_bonus), (30, -1))
+        self.assertEqual((third.nutrition_rate_delta, third.equipment_bonus), (None, None))
+
+    def test_turn_supported_charts_and_remembered_cell_lit(self):
+        from tor_client_bot import ChartKind
+
+        cells = [
+            {"key": "lit-room", "position": {"x": 0, "y": 0, "z": 0}, "wall": False,
+             "stairs_up": False, "stairs_down": False, "lit": True},
+            {"key": "dark-hall", "position": {"x": 1, "y": 0, "z": 0}, "wall": False,
+             "stairs_up": False, "stairs_down": False, "lit": False},
+        ]
+        charts = [
+            {"kind": "mapping", "supported": True, "chart": None},
+            {"kind": "food", "supported": True, "chart": {"acquired_at": "10"}},
+            {"kind": "monsters", "supported": False, "chart": None},
+        ]
+        turn = Turn({"state": {"observation": {"visible_cells": cells, "charts": charts}}, "readiness": {}})
+        self.assertEqual(turn.supported_charts, (ChartKind.MAPPING, ChartKind.FOOD))
+        self.assertEqual(turn.available_charts, (ChartKind.FOOD,))
+        memory = FloorMap()
+        memory.observe(turn)
+        self.assertTrue(memory.cells["lit-room"].lit)
+        self.assertFalse(memory.cells["dark-hall"].lit)
+
+    def test_wait_for_decision_backs_off_adaptively_and_resets_on_tick_advance(self):
+        from unittest.mock import patch
+        from tor_client_bot import Session
+
+        def snap(tick, *, ready=False):
+            m = Mock()
+            m.data.return_value = {
+                "state": {"observation": {"tick": str(tick), "ready": ready}},
+                "readiness": {"admission": ready, "resume": [], "cancel": []},
+            }
+            return m
+
+        transport = Mock()
+        transport.observe.side_effect = [snap(1), snap(1), snap(2), snap(2, ready=True)]
+        sleeps = []
+        with patch("tor_client_bot.game.time.sleep", side_effect=sleeps.append):
+            turn = Session(transport).wait_for_decision(timeout=5.0)
+        self.assertTrue(turn.can_act)
+        self.assertEqual(sleeps, [0.002, 0.004, 0.002])
+
 
 if __name__ == "__main__":
     unittest.main()

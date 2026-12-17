@@ -97,10 +97,56 @@ def _weapon_attack(equipment: dict | None) -> WeaponAttack | None:
     return WeaponAttack(attack["skill"]["id"], attack["bonus"], damage, attack["wind_up"], attack["recovery"])
 
 
+def _equipment_nutrition_delta(equipment: dict | None) -> int | None:
+    """Disclosed unconditional change to nutrition_rate_thirtieths, if known."""
+    if equipment is None:
+        return None
+    total = 0
+    for modifier in equipment.get("modifiers", ()):
+        if modifier["id"] != "add":
+            continue
+        fields = {field["id"]: field["value"]["value"] for field in modifier["fields"]}
+        if fields.get("scope") == "always" and fields.get("stat") == "nutrition_rate_thirtieths":
+            total += int(fields["value"])
+    return total
+
+
+def _equipment_bonus(equipment: dict | None) -> int | None:
+    """Primary signed potency bonus disclosed on identified rings and stat gear."""
+    if equipment is None:
+        return None
+    reductions = {"impact": 0, "keen": 0}
+    has_reduction = False
+    bonus = 0
+    has_bonus = False
+    for modifier in equipment.get("modifiers", ()):
+        fields = {field["id"]: field["value"]["value"] for field in modifier["fields"]}
+        if fields.get("scope") != "always":
+            continue
+        mid = modifier["id"]
+        if mid in {"reduction", "signed_reduction"}:
+            category = fields.get("category", {}).get("id")
+            if category in reductions:
+                reductions[category] += int(fields["amount"])
+                has_reduction = True
+        elif mid == "attribute_without_defense":
+            bonus += int(fields["value"])
+            has_bonus = True
+        elif mid == "add" and fields.get("stat") == "attack_damage_roll_bonus":
+            bonus += int(fields["value"])
+            has_bonus = True
+    if has_bonus:
+        return bonus
+    if has_reduction:
+        return min(reductions.values())
+    return None
+
+
 def _item(row: dict, uses: tuple[ItemUse, ...] = (), *, offer: dict | None = None,
           known_use: dict | None = None) -> Item:
     offer = offer or {}
     known_use = known_use or {}
+    equipment = offer.get("known_equipment")
     return Item(
         row["id"],
         row["name"],
@@ -109,14 +155,16 @@ def _item(row: dict, uses: tuple[ItemUse, ...] = (), *, offer: dict | None = Non
         uses,
         row.get("class", "misc"),
         row.get("appearance"),
-        _armor_reduction(offer.get("known_equipment")) if row.get("class") == "armor" else None,
+        _armor_reduction(equipment) if row.get("class") == "armor" else None,
         offer.get("known_cursed"),
-        _weapon_attack(offer.get("known_equipment")),
-        offer.get("known_equipment") is not None,
+        _weapon_attack(equipment),
+        equipment is not None,
         offer.get("known_protected"),
         tuple(known_use.get("identifies", ())),
         ProjectileRange(**known_use["throw_range"]) if known_use.get("throw_range") else None,
         ProjectileRange(**known_use["launch_range"]) if known_use.get("launch_range") else None,
+        _equipment_nutrition_delta(equipment),
+        _equipment_bonus(equipment),
     )
 
 
@@ -740,6 +788,13 @@ class Turn:
             ChartKind(row["kind"]) for row in self._view.get("charts", ()) if row["chart"] is not None
         )
 
+    @property
+    def supported_charts(self) -> tuple[ChartKind, ...]:
+        """Chart kinds supported on the current region, whether or not yet acquired."""
+        return tuple(
+            ChartKind(row["kind"]) for row in self._view.get("charts", ()) if row.get("supported")
+        )
+
     def chart(self, kind: ChartKind) -> Chart | None:
         """Read the common client's assembled chart. Positions use each component's frame."""
         if kind.value not in self._chart_pages:
@@ -1050,6 +1105,7 @@ class Session:
         """Observe until the actor needs input, the game ends, or progress stalls."""
         deadline = time.monotonic() + timeout
         last_tick = None
+        poll_delay = 0.002
         while True:
             turn = self.observe()
             if turn.terminal or turn.can_act or turn.can_resume or turn.needs_identification:
@@ -1058,9 +1114,11 @@ class Session:
             if turn.tick != last_tick:
                 last_tick = turn.tick
                 deadline = now + timeout
+                poll_delay = 0.002
             if now >= deadline:
                 raise ReadinessTimeout(turn)
-            time.sleep(0.05)
+            time.sleep(poll_delay)
+            poll_delay = min(0.05, poll_delay * 2)
 
     def decisions(self, *, timeout: float = 20.0, include_stalls: bool = False) -> Iterator[Decision]:
         """Yield decisions and the terminal picture. Opt in to inspecting a stalled turn before continuing."""
