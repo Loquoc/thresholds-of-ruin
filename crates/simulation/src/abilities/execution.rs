@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Game, GameError};
+use crate::combat::{contact::MeleeContact, AttackReach, StrikeUnavailableReason};
+use crate::{ActorId, Game, GameError};
 
 /// Live execution witnesses, separate from the immutable paid plan operands.
 struct BatchExecutionFacts<'a> {
@@ -47,10 +48,62 @@ impl<'a> PreparationOwner<'a> {
 pub(crate) enum PreparationAvailability {
     Available,
     Unavailable,
-    MeleeOutOfReach(AbilityAim),
+    TargetUnavailable {
+        aim: AbilityAim,
+        requirement: TargetRequirement,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TargetRequirement {
+    MeleeReach,
+    MutualSight,
 }
 
 impl Game {
+    /// Capture a proven unmet target requirement, but only in the reference
+    /// domain the actor selected. The same rule covers losing reach before
+    /// execution and interruption after a preparation has started.
+    pub(crate) fn disclosed_target_interruption(
+        &self,
+        actor: ActorId,
+        aim: crate::abilities::AbilityAim,
+        requirement: crate::abilities::TargetRequirement,
+    ) -> Option<crate::scripting::ActionInterruptionReason> {
+        use crate::abilities::{AbilityAim, TargetRequirement};
+        use crate::scripting::ActionInterruptionReason;
+
+        let target = aim.target(actor);
+        if target == actor || self.is_ai(actor) {
+            return None;
+        }
+        let reference = self.actor_disclosure(actor, target).ok()?.reference();
+        if reference != Some(aim.reference()) {
+            return None;
+        }
+        Some(match requirement {
+            TargetRequirement::MeleeReach => {
+                let target_name = if matches!(aim, AbilityAim::ActorTarget { .. }) {
+                    let observer = self.actors.get(&actor)?;
+                    let subject = self.actors.get(&target)?;
+                    if crate::hallucination_clock::hallucination_instance(observer).is_some() {
+                        None
+                    } else {
+                        let name = crate::observation::projected_actor_name(observer, subject);
+                        (!name.trim().is_empty()
+                            && name.len() <= crate::CreatureIdentity::MAX_NAME_BYTES
+                            && !name.chars().any(char::is_control))
+                        .then(|| name.to_owned())
+                    }
+                } else {
+                    None
+                };
+                ActionInterruptionReason::MeleeOutOfReach { target_name }
+            }
+            TargetRequirement::MutualSight => ActionInterruptionReason::MutualSightUnavailable,
+        })
+    }
+
     /// Consume exactly the available outgoing sources captured by a performed
     /// resistance check, never recompute selection after primary publication.
     pub(super) fn consume_resistance_tokens(
@@ -132,7 +185,7 @@ impl Game {
         preparation: &crate::combat::Preparation,
         sight: Option<&[tor_world::SightCell]>,
     ) -> PreparationAvailability {
-        use PreparationAvailability::{Available, MeleeOutOfReach, Unavailable};
+        use PreparationAvailability::{Available, TargetUnavailable, Unavailable};
         let plan = &preparation.plan;
         let owner = PreparationOwner::new(self, plan.actor());
         let paid_prefix = preparation.has_prefix();
@@ -164,17 +217,31 @@ impl Game {
                     &ability.reach,
                     sight,
                 );
-                if !in_reach
-                    && matches!(ability.reach, crate::rules::Reach::Melee)
-                    && ability.actor != ability.target
-                    && !self.actor_frozen(ability.target)
-                    && self
-                        .actors
-                        .get(&ability.target)
-                        .and_then(|state| state.combat.as_ref())
-                        .is_some_and(|target| target.hp() != 0)
-                {
-                    return MeleeOutOfReach(ability.invocation.aim);
+                if !in_reach && ability.actor != ability.target {
+                    let requirement = match ability.reach {
+                        crate::rules::Reach::Melee
+                            if !self.actor_frozen(ability.target)
+                                && self
+                                    .actors
+                                    .get(&ability.target)
+                                    .and_then(|state| state.combat.as_ref())
+                                    .is_some_and(|target| target.hp() != 0) =>
+                        {
+                            Some(TargetRequirement::MeleeReach)
+                        }
+                        crate::rules::Reach::MutualSight { .. }
+                            if self.reach_participants_available(ability.actor, ability.target) =>
+                        {
+                            Some(TargetRequirement::MutualSight)
+                        }
+                        _ => None,
+                    };
+                    if let Some(requirement) = requirement {
+                        return TargetUnavailable {
+                            aim: ability.invocation.aim,
+                            requirement,
+                        };
+                    }
                 }
                 in_reach
             }
@@ -332,11 +399,28 @@ impl Game {
                     self.melee_contact_in_scene(ability.actor, ability.target, &scene)
                 })
         });
-        let reachable = contact.as_ref().map_or_else(
-            || self.target_in_reach_snapshot(ability.actor, ability.target, &ability.reach, None),
-            crate::combat::contact::MeleeContact::reachable,
+        let reach = contact.as_ref().map_or_else(
+            || {
+                if matches!(ability.reach, crate::rules::Reach::Melee) {
+                    if self.reach_participants_available(ability.actor, ability.target) {
+                        self.attack_reach(ability.actor, ability.target)
+                    } else {
+                        AttackReach::Unavailable
+                    }
+                } else if self.target_in_reach_snapshot(
+                    ability.actor,
+                    ability.target,
+                    &ability.reach,
+                    None,
+                ) {
+                    AttackReach::Reachable
+                } else {
+                    AttackReach::Unavailable
+                }
+            },
+            MeleeContact::reach,
         );
-        if !reachable {
+        if reach != AttackReach::Reachable {
             let outcome = Outcome {
                 resistance: None,
                 actor: ability.actor,
@@ -363,8 +447,16 @@ impl Game {
             }
             let awareness =
                 self.capture_unavailable_attack_awareness(outcome.actor, outcome.target)?;
+            let reason = (reach == AttackReach::NoDisclosedEndpoint
+                && matches!(ability.reach, crate::rules::Reach::Melee)
+                && matches!(
+                    ability.invocation.aim,
+                    AbilityAim::ActorTarget { target } if target == ability.target
+                )
+                && origin.identified_target())
+            .then_some(StrikeUnavailableReason::MeleeOutOfReach);
             let receipt =
-                self.publish_unavailable_primary(outcome.clone(), index as u16, origin)?;
+                self.publish_unavailable_primary(outcome.clone(), index as u16, origin, reason)?;
             self.seal_participant_events()?;
             self.provoke_from_strike(&outcome, receipt, awareness)?;
             return Ok(outcome);

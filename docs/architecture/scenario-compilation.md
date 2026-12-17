@@ -1,7 +1,9 @@
 # Scenario compilation boundaries
 
 The scenario format describes content and world structure. It does not implement a
-second action, combat or scripting engine. The [package reference](../reference/scenario-packages.md)
+second action or combat engine. The compiler validates and pins optional
+[Luau sources](../reference/scripting.md); the server invokes them through
+bounded hooks. The [package reference](../reference/scenario-packages.md)
 owns supported syntax and limits; [status](../status.md) owns version identities.
 
 ## Source, compiled inputs and mutable state
@@ -16,7 +18,8 @@ owns supported syntax and limits; [status](../status.md) owns version identities
    and arena tools invoke the Rust resolver instead of reproducing its semantics.
 3. **Immutable compiled inputs:** canonical resolved catalogs, authored region
    inputs, compact procedural descriptors and versioned generator contracts.
-   Validation publishes a complete artifact before its certificate. Content export
+   Declared script digests join the certificate, and the model hash covers
+   scripted inputs. Validation publishes a complete artifact before its certificate. Content export
    copies this input bundle; it does not create potential procedural terrain.
 4. **Runtime:** resolve a stable logical address from the world seed, prepare a
    bounded group on demand, and publish through the normal region lifecycle.
@@ -41,7 +44,7 @@ not a secretly generated final floor or victory condition.
 
 ## Syntax decision
 
-TOML remains the sole authoring frontend because the hard examples can be
+TOML remains the sole declarative schema frontend because the hard examples can be
 expressed as named catalogs, tagged operators and references without executable
 expressions. Keeping one frontend avoids divergent coercion and error rules.
 This is a schema decision, not a commitment that TOML is a runtime or save format.
@@ -54,7 +57,7 @@ This is a schema decision, not a commitment that TOML is a runtime or save forma
 - A custom DSL or embedded language would require parsing, typing, tooling,
   determinism and resource contracts without evidence that current operators need
   it. Add a typed operator when a concrete general capability requires one; keep
-  arbitrary scripting a separate design decision.
+  gameplay scripting in the separate Luau hook API, not in TOML fields.
 - Maintaining equivalent TOML, YAML and JSON authoring frontends now would expand
   the compatibility and diagnostic matrix without improving the compiler boundary.
 

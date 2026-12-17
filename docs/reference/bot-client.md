@@ -103,6 +103,12 @@ also carry a `failure` such as `unfunded` or `cooling_down`. The server
 discloses these reasons to the controller when execution fails. A missing
 reason leaves the cause unknown.
 
+A definitive `Outcome.REJECTED` with code `save_behind` and no accepted or
+finished activity means the action was not admitted. Wait briefly, observe
+again, and choose from the fresh state. Do not blindly replay an old action.
+Rogue-o-matic uses bounded backoff for this case. An explicit Save with the
+same code can instead still be queued and is not yet durable.
+
 If a submission returns `Outcome.UNKNOWN`, keep its `request_id` when
 available. After reconnecting as the same player and actor, call
 `session.command_receipt(request_id)` to ask for the original receipt without

@@ -336,7 +336,14 @@ pub(crate) fn outcome_observation_keyed(
                 .events
                 .iter()
                 .cloned()
-                .filter_map(|event| combat_event_view(event, targets, &effect_anchors))
+                .filter_map(|event| {
+                    combat_event_projection(
+                        event,
+                        targets,
+                        &effect_anchors,
+                        CombatProjection::Outcome,
+                    )
+                })
                 .collect(),
             goal: combat
                 .goal
@@ -429,10 +436,7 @@ pub(crate) fn recorded_item_line(
     use crate::engine::ItemPresentationKind;
     if let (ItemPresentationKind::Operand, p::Event::ItemStarted { action }) = (kind, event) {
         let (work, _) = p::ItemWorkKind::from_action(action)?;
-        let name =
-            p::disclosed_item_name(label.bare_name(), label.knowledge.unwrap_or_default(), None);
-        let named = p::annotate_last_known_charges(name.into_owned(), label.last_known_charges);
-        let line = work.begin_line(&named);
+        let line = work.begin_line(&label.item_label());
         return p::valid_history_narration_line(&line).then_some(line);
     }
     let (verb, quantity) = match (kind, event) {

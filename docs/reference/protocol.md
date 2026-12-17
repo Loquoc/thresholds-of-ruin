@@ -358,7 +358,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":95,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":96,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -407,12 +407,23 @@ the actor. Disconnecting releases control. Switching actors requires reconnectin
 Typed strike wording extends to witnesses with both combatants disclosed at the
 time of the event. Anonymous attacks do not identify their source, and visual
 effects do not choose strike wording. The protocol distinguishes an unattempted
-follow-up strike from a rolled miss and carries the character's item-use label
+follow-up strike from a rolled miss. An authorized striker can receive
+`reason: "melee_out_of_reach"` on a `strike_unavailable` event when the cause was
+perceptible. This reason is retained in the character's History, is not disclosed
+to spectators, and does not assert the target moved or identify an obstruction.
+The protocol also carries the character's item-use label
 from the start of the action. Its archive retains those facts and perceptible
 resistance feedback. Character-private Travel stops and controller-private
-pickup refusals use `private_narration` with recipient `local`. Live underfoot,
+manual transfer refusals use `private_narration` with recipient `local`. Live underfoot,
 pickup and drop messages and History share committed, character-known labels,
 limited to facts that apply to each item's actual capabilities.
+
+Remembered floor items can carry structured `knowledge` and
+`last_known_charges` from that character's last observation, including zero.
+The qualifiers are nonactionable: map pages carry no item target and do not
+consult current inventory to fill in forgotten or stale facts. Spectator pages
+omit private qualifiers before page size and cursor calculation; an apparent
+object cannot carry them.
 
 A genuinely disclosed creature and its identified remains can carry an assigned
 `gender` appearance value: `male`, `female`, or `neither`. Omission means no

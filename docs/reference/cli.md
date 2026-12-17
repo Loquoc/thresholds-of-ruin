@@ -1,7 +1,8 @@
 # Command-line reference
 
 Options and environment variables for the server, the scenario tool, and the
-three clients. Arena evaluation and search have a [separate guide](../development/arena.md). The server and clients accept `--help`; `tor-scenario` prints
+Text, ASCII and headless clients. Optional [3D](../../crates/client-3d/README.md#run)
+and [Android](../../crates/client-3d/android/README.md) have separate guides. Arena evaluation and search have a [separate guide](../development/arena.md). The server and clients accept `--help`; `tor-scenario` prints
 its usage when its command arguments are missing or invalid.
 
 ## `tor-server`
@@ -22,6 +23,7 @@ cargo run -p tor-server -- [options]
 | `--save-target-ms <ms>` | `30000` | Prefer saving once the oldest unsaved record reaches this age. |
 | `--save-max-ms <ms>` | `60000` | Start saving even if activity continues. |
 | `--save-idle-ms <ms>` | `750` | Quiet time before a target-age save. |
+| `--save-reply-ms <ms>` | `5000` | Time an explicit Save waits before returning `save_behind`; the write remains queued. |
 | `--save-queue-bytes <n>` | `16777216` | Encoded pending-data budget; copied-source empty-queue exception applies (below). |
 | `--checkpoint-interval <n>` | `1024` | Journal entries between [checkpoints](../architecture/persistence.md); `0` disables them (for diagnostics), maximum 1,000,000. |
 | `--outbound-frame-bytes <n>` | `16777216` | Maximum encoded response frame size; must not exceed the protocol response limit. |
@@ -95,11 +97,16 @@ credential; the server decides the role.
 | `--actor <id>` | all | `1` | Actor to attach to. |
 | `--observe` | all | off | Attach without requesting control. This isn't an access restriction. |
 | `--omit-memory` | headless | off | Omit only top-level accumulated `memory` from diagnostic JSON; current observations and retained client memory are unchanged. |
+| `--compact-background` | headless | off | Keep raw background messages but omit their repeated derived fields. |
+| `--full-state` | headless | off | Repeat state and memory when present, without overriding omission options. |
 | `--script` | text | off | Original line-oriented diagnostic interface; see the [text client](../play/text.md#diagnostic-mode). |
 | `--pace <ms>` | text, ASCII | text `0`, ASCII `75` | Client presentation delay; never changes simulation time. |
 | `--bump-attacks hostile\|any\|off` | ASCII | `hostile` | Whether moving into an actor attacks it. |
+| `--auto-pickup <category,category>` | ASCII | off | Try to pick up selected categories after moving, such as `wand,potion`. |
+| `--recover-own-projectiles` | ASCII | off | Separately try to recover the actor’s own shots and throws. |
 | `--automation` | ASCII | off | Test-only: read JSON input events on stdin and report presented frames. |
 | `--report-frames` | ASCII | off | Test-only: report frames while keeping native keyboard input. |
+| `--report-ready` | ASCII | off | Test-only: report the first connected native presentation unless continuous reporting is enabled. |
 | `--capture <file.ppm>` | ASCII | none | With `--automation` or `--report-frames`, save the last presented frame. |
 
 See the [text client](../play/text.md), [ASCII client](../play/ascii.md), and

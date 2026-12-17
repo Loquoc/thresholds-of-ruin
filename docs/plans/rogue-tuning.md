@@ -1,7 +1,9 @@
 # Rogue tuning plan
 
-This plan tunes the `rogue-exploration` scenario so a run is recognizably
-Rogue: its pacing, food pressure, monster danger by depth and progression. It
+This is the tuning design and acceptance record for the standalone `rogue`
+package: pacing, food pressure, monster danger by depth and progression. The
+starter `rogue-exploration` package is a separate scenario. The [roadmap](README.md#roadmap)
+owns remaining work; earlier milestones and measured results are retained below. It
 builds on the functional content described in the [Rogue plan](rogue.md) and
 [player guide](../play/rogue.md), and specializes
 [progression phase 7](progression.md#phase-7-rogue-behavior-targets-and-arena-tooling).

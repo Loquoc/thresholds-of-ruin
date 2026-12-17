@@ -1539,39 +1539,43 @@ impl Engine {
                 if let Some(failure) = Failure::simulation_failure(error) {
                     return Err(failure);
                 }
-                if matches!(
-                    execution.intention.origin,
-                    tor_simulation::IntentionOrigin::Human
-                        | tor_simulation::IntentionOrigin::AutomaticPickup
-                ) {
-                    use tor_simulation::{abilities::RuleError, GameError};
-                    let reason = match error {
-                        GameError::Rule(RuleError::Unfunded) => {
-                            Some(OwnerIntentionFailure::Status(IntentionFailure::Unfunded))
-                        }
-                        GameError::Rule(RuleError::CoolingDown) => {
-                            Some(OwnerIntentionFailure::Status(IntentionFailure::CoolingDown))
-                        }
-                        _ => Failure::disclosed_action_refusal(error)
-                            .or_else(|| match admitted_work {
-                                crate::journal::AdmittedWork::Human(Action::TransferBatch(_))
-                                | crate::journal::AdmittedWork::AutomaticPickup(_) => {
-                                    Failure::batch_transfer_refusal(error)
-                                }
-                                _ => None,
-                            })
-                            .or_else(|| {
-                                (execution.intention.origin
-                                    == tor_simulation::IntentionOrigin::AutomaticPickup)
-                                    .then(|| {
-                                        Failure::new(
-                                            ErrorCode::InvalidAction,
-                                            "Automatic pickup could not take the selected items.",
-                                        )
-                                    })
-                            })
-                            .map(OwnerIntentionFailure::Requirement),
-                    };
+                use crate::journal::RecordedRefusal;
+                let ability_refusal = RecordedRefusal::for_ability_error(error);
+                let refusal = ability_refusal
+                    .or_else(|| RecordedRefusal::for_transfer_error(error))
+                    .filter(|detail| !continuation && detail.applies_to(admitted_work));
+                // Fresh executions use the committed refusal. Unrecorded legacy
+                // feedback stays on the existing controller-only channel.
+                if refusal.is_none()
+                    && matches!(
+                        execution.intention.origin,
+                        tor_simulation::IntentionOrigin::Human
+                            | tor_simulation::IntentionOrigin::AutomaticPickup
+                    )
+                {
+                    let reason = ability_refusal
+                        .and_then(RecordedRefusal::intention_status)
+                        .or_else(|| {
+                            (error == tor_simulation::GameError::Rule(
+                                tor_simulation::abilities::RuleError::CoolingDown,
+                            ))
+                            .then_some(tor_protocol::IntentionFailure::CoolingDown)
+                        })
+                        .map(OwnerIntentionFailure::Status)
+                        .or_else(|| {
+                            Failure::disclosed_action_refusal(error)
+                                .or_else(|| {
+                                    (execution.intention.origin
+                                        == tor_simulation::IntentionOrigin::AutomaticPickup)
+                                        .then(|| {
+                                            Failure::new(
+                                                ErrorCode::InvalidAction,
+                                                "Automatic pickup could not take the selected items.",
+                                            )
+                                        })
+                                })
+                                .map(OwnerIntentionFailure::Requirement)
+                        });
                     intention_failure = reason.map(|reason| (admission.clone(), reason));
                 }
                 validate_preparation_observers(&self.game, &candidate.game, actor)?;
@@ -1582,14 +1586,11 @@ impl Engine {
                         cause: crate::journal::FailureCause::Simulation,
                     }
                 } else {
-                    let refusal = crate::journal::RecordedRefusal::PickupStackCapacity;
                     JournalContent::IntentionFailed {
                         admission,
                         intention,
                         cause: crate::journal::FailureCause::Simulation,
-                        refusal: (error == tor_simulation::GameError::StackQuantityOverflow
-                            && refusal.applies_to(admitted_work))
-                        .then_some(refusal),
+                        refusal,
                     }
                 }
             }

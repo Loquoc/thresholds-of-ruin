@@ -1752,6 +1752,88 @@ fn projected_floor_charge_zero_is_private_once_per_physical_item() {
 }
 
 #[test]
+fn attachment_role_redacts_strike_cause_without_replacing_the_combat_beat() {
+    use std::borrow::Cow;
+    use tor_protocol::StrikeUnavailableReason::MeleeOutOfReach;
+
+    let engine = Engine::memory(Scenario::two_room(0)).unwrap();
+    let mut capture = engine.semantic_observation(ActorId(1)).unwrap();
+    let actor = capture.facts.self_target;
+    // This unit test supplies event-time combat facts explicitly. A fresh
+    // diagnostic room does not necessarily have combat enabled.
+    assert!(capture.facts.combat.is_none());
+    Arc::make_mut(&mut capture.facts).combat = Some(tor_protocol::OutcomeCombat {
+        status: tor_protocol::OutcomeStatusFacts {
+            hp: 10,
+            max_hp: 10,
+            dead: false,
+            victory: false,
+            terminal: false,
+            sequence: None,
+            preparation_remaining: None,
+            preparation_active: false,
+            recovery_remaining: 0,
+        },
+        abilities: Vec::new(),
+        public_plan: None,
+        actors: Vec::new(),
+        events: vec![CombatEventView::StrikeUnavailable {
+            caster: actor,
+            strike: 1,
+            reason: Some(MeleeOutOfReach),
+        }],
+        goal: None,
+    });
+    Arc::make_mut(&mut capture.facts).interactions = Some(tor_protocol::OutcomeInteractions {
+        completed: vec![tor_protocol::OutcomeItemCompletion {
+            action: tor_protocol::Action::Zap {
+                item: tor_protocol::ItemTarget::from_digest([23; 32]),
+                aim: tor_protocol::DeviceAim::SelfTarget {},
+            },
+            name: tor_protocol::OutcomeCompletionName::Committed(Some(
+                tor_protocol::OutcomeName::physical("ash wand".into(), Default::default(), Some(0)),
+            )),
+        }],
+        refused: vec![],
+        curse_blocked: vec![],
+    });
+    let label = |facts: &tor_protocol::OutcomeObservation| {
+        let completion = &facts.interactions.as_ref().unwrap().completed[0];
+        let tor_protocol::OutcomeCompletionName::Committed(Some(label)) = &completion.name else {
+            panic!("the committed label should remain present");
+        };
+        label.item_label()
+    };
+    let owner = semantic_attachment_facts(&capture, AccessRole::Player);
+    assert!(matches!(owner, Cow::Borrowed(_)));
+    let watcher = semantic_attachment_facts(&capture, AccessRole::Spectator);
+    assert_eq!(label(&watcher), "ash wand");
+    assert_eq!(label(&owner), "ash wand [last known charges: 0]");
+    let owner_again = semantic_attachment_facts(&capture, AccessRole::Player);
+    assert_eq!(*owner_again, *owner);
+    assert_eq!(
+        watcher.combat.as_ref().unwrap().events.last(),
+        Some(&CombatEventView::StrikeUnavailable {
+            caster: actor,
+            strike: 1,
+            reason: None,
+        }),
+    );
+    assert_eq!(
+        watcher.combat.as_ref().unwrap().events.len(),
+        owner.combat.as_ref().unwrap().events.len()
+    );
+    assert_eq!(
+        capture.facts.combat.as_ref().unwrap().events.last(),
+        Some(&CombatEventView::StrikeUnavailable {
+            caster: actor,
+            strike: 1,
+            reason: Some(MeleeOutOfReach),
+        }),
+    );
+}
+
+#[test]
 fn semantic_item_facts_require_projection_even_without_interactions() {
     let service = Service::new(Engine::memory(Scenario::two_room(0)).unwrap());
     for ground in [false, true] {

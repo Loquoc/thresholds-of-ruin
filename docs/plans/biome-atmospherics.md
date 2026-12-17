@@ -4,7 +4,9 @@ This accepted plan defines the redesign of the biome and atmospherics pipeline
 starting from `main` after PR #163 (`feat/biome-transitions-organic-geometry`).
 [Current status](../status.md) and the [scenario packages reference](../reference/scenario-packages.md)
 own currently implemented behavior; each milestone below requires explicit
-maintainer authorization before starting.
+maintainer authorization before starting. Names in this design record are
+historical: see the shipped [`dress_region` hook](../reference/scripting.md#build-time-region-dressing)
+and [runtime style and face effects](../reference/scripting.md#effects).
 
 ## 1. Architectural Decisions
 

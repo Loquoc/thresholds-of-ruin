@@ -1,8 +1,26 @@
-# Plans, design records and remaining work
+# Project roadmap and design records
 
-Plans are not alternate current references or a queue of automatically authorized
-milestones. [Status](../status.md) owns current scope; [references](../README.md#current-reference-map)
-own implemented behavior. Preserve useful rationale and label future work explicitly.
+[Current status](../status.md) describes what ships. This page owns sequencing
+and the gates for starting or extending work. [References](../README.md#current-reference-map)
+own implemented behavior; the [issue tracker](https://github.com/Loquoc/thresholds-of-ruin/issues)
+owns live tickets. A linked plan is not a commitment to implement it. Do not
+interpret milestone history, a passing fixture, or an experiment as an active
+delivery promise.
+
+## Roadmap
+
+| Work stream | Disposition and next gate |
+| --- | --- |
+| Current-tree maintenance | Fix confirmed regressions and update their owning reference and witnesses together. Use the [risk-based testing policy](../development/testing.md); selected CI lanes already run, with full coverage where the change requires it. Narrow further only when exact qualification still covers the affected contracts. |
+| Server performance and parallel regions | Deterministic identities and draw streams, some serial-commit savings, and read/write instrumentation have landed. Speculative workers have not. Use the [remaining phase-3 work](parallel-regions.md#phase-3-read-sets-december-14-2026) to reduce cross-region scans before changing execution order. Require serial-equivalent outcomes and replay, plus measured wins with several active clusters and clients before enabling workers by default. Follow the [performance methodology](../development/performance.md), including save/restore, long histories and tail latency. |
+| Ordered combat and presentation | Shared strike sequences and compositor playback already ship. Qualify ordinary combat and sequence-specific workloads separately. Only extend public phase disclosure when the server can expose it without guessing an opponent's final strike or revealing private timing. See the [compositor record](action-compositor.md) and [combat reference](../reference/combat.md). |
+| Rogue content and balance | The Rogue-only package already has the tuned profile, depth-weighted roster, supplemental stock and food support. [Tuning](rogue-tuning.md) retains scoped evidence, not final balance. Independently measure deep-run survival, food/XP/recovery and [earned routes](../development/rogue-earned-route.md); a topology or recovery success is not survival evidence. |
+| Rogue-o-matic | **Paused.** The save-backpressure recovery is shipped. If experiments resume, pin a current server, client and policy, measure acquisition separately from verified escape, and use paired development evidence to choose policy or reusable API changes. Use a separate, untouched cohort for [qualification](../development/rogue-o-matic-parity.md#fresh-campaign-qualification). |
+| Opt-in leaderboard | **Deferred**, not part of local scoring or the bot API. Revisit [#140](https://github.com/Loquoc/thresholds-of-ruin/issues/140) after its prerequisite run measurements are freshly verified and the feature is explicitly prioritized. Keep local results available independently of any public service. |
+| Presentation, 3D and tablet | Maintain the existing [semantic presentation boundary](presentation.md), [3D client](../../crates/client-3d/README.md) and [experimental Android build](../../crates/client-3d/android/README.md). Next fitting/animation work should name a visible defect and use local matched scenes; tablet performance claims need matched on-device measurements. Debug frame-delivery measurements are not release qualification or evidence of the 100+ creature target. |
+| Shared extensions | [Carrying, portable saved-game export and distribution](requirements.md), further [script hooks](scripting.md), temporary forms, and remote/multiplayer policy remain separately scoped. Each needs a defined contract, evidence and explicit scope before starting; do not infer them from a client, prototype or content feature that already ships. |
+
+## Design and evidence index
 
 | Document | Role / current reading rule |
 | --- | --- |
@@ -10,10 +28,10 @@ own implemented behavior. Preserve useful rationale and label future work explic
 | [Affected-observer index](affected-observers.md) | Per-action observer filtering for the 5 Hz goal: evidence, invariants, staging and measured results; Stages A, B and C implemented |
 | [Shared requirements](requirements.md) | Unfinished reusable capabilities and their acceptance boundaries |
 | [Action compositor](action-compositor.md) | Implemented beat/timeline plan and disclosure amendments; sequence follow-through is defined but not yet emitted |
-| [Parallel regions](parallel-regions.md) | Proposed speculative region execution in one commit order: evidence, shared-state inventory, critical review and phases; not implemented |
+| [Parallel regions](parallel-regions.md) | Partially shipped foundations and instrumentation; speculative workers and scaling qualification remain open |
 | [Rogue adaptation](rogue.md) | Accepted adaptation decisions and remaining full-run/calibration work |
-| [Python bot API and Rogue-O-Matic](python-bot-api.md) | Proposed API improvements, policy migrations and bundled campaign qualification |
-| [Rogue tuning](rogue-tuning.md) | Proposed locked-reference calibration sequence; not final balance |
+| [Python bot API and Rogue-O-Matic](python-bot-api.md) | Historical implementation sequence and API goals; qualification and pause are tracked above |
+| [Rogue tuning](rogue-tuning.md) | Shipped Rogue-only tuning and bounded historical acceptance; deep-run balance remains unqualified |
 | [Consumables/devices](rogue-missing-consumables.md) | Implemented design record, canonical-owner map and remaining scope |
 | [Spatial registry](rogue-spatial-registry-reconstruction.md) | Implemented reconstruction rationale/history; current architecture owns behavior |
 | [Baleful Polymorph](baleful-polymorph.md) | Implemented baleful foundation versus future temporary modes/consent/roster |
@@ -22,8 +40,8 @@ own implemented behavior. Preserve useful rationale and label future work explic
 | [Scripting](scripting.md) | Accepted Luau runtime; original rationale and open questions beyond the first milestone |
 | [Planes](planes.md) | Implemented coexisting planes, overlaps and generator identity blocks; the planes reference owns behavior |
 | [Presentation](presentation.md) | Implemented vocabulary foundations plus future authoring/traits/player choices |
-| [Scenario atmospherics](scenario-atmospherics.md) | Proposed biome recipes, face decoration, scenario coverage and client rollout |
-| [Biome & atmospherics redesign](biome-atmospherics.md) | Accepted post-PR #163 redesign: semantic vocabulary, TOML, World styles, data-driven 3D, Luau dressing, and Rogue biomes |
+| [Scenario atmospherics](scenario-atmospherics.md) | Original place-design record; read the package and scripting references for shipped recipes |
+| [Biome & atmospherics redesign](biome-atmospherics.md) | Redesign rationale and original milestones; the current package and scripting references supersede proposed syntax |
 | [Appearance composition](appearance-composition-contract.md) | First slice versus proposed general disclosure/composition contract |
 | [3D art continuation](3d-art-continuation.md) | Implemented art foundations, visual-review limits and unfinished model work |
 | [Model handoff](procedural-model-handoff.md) | Retained boundary/design and implementation handoff |

@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 103;
+pub(crate) const ARCHIVE_VERSION: u32 = 105;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -905,19 +905,8 @@ impl Failure {
     }
 
     pub(crate) fn batch_transfer_refusal(error: tor_simulation::GameError) -> Option<Self> {
-        let message = match error {
-            tor_simulation::GameError::InvalidQuantity => {
-                "A selected quantity is unavailable. Check the amounts and try again."
-            }
-            tor_simulation::GameError::StackQuantityOverflow => {
-                crate::journal::RecordedRefusal::PickupStackCapacity.player_message()
-            }
-            tor_simulation::GameError::ItemUnavailable => {
-                "A selected item is unavailable. Refresh the selection and try again."
-            }
-            _ => return None,
-        };
-        Some(Self::new(ErrorCode::InvalidAction, message))
+        crate::journal::RecordedRefusal::for_transfer_error(error)
+            .map(|detail| Self::new(ErrorCode::InvalidAction, &detail.player_message()))
     }
 
     pub(crate) fn simulation_failure(error: tor_simulation::GameError) -> Option<Self> {
@@ -1413,10 +1402,10 @@ impl Record {
 
     pub(crate) fn committed_action_feedback(
         &self,
-    ) -> impl Iterator<Item = tor_simulation::scripting::CommittedActionFeedback> + '_ {
+    ) -> impl Iterator<Item = &tor_simulation::scripting::CommittedActionFeedback> {
         self.hooks
             .iter()
-            .flat_map(|report| report.committed_action_feedback.iter().copied())
+            .flat_map(|report| &report.committed_action_feedback)
     }
 
     fn narration_for_actor(&self, actor: ActorId, player: bool) -> Vec<String> {
@@ -1472,6 +1461,27 @@ fn private_item_line(
         .filter(|line| tor_protocol::valid_history_narration_line(line))
 }
 
+fn describe_action_interruption(
+    reason: &tor_simulation::scripting::ActionInterruptionReason,
+) -> String {
+    use tor_simulation::scripting::ActionInterruptionReason::*;
+    match reason {
+        DoorAlreadyOpen => "The door is already open.",
+        DoorAlreadyClosed => "The door is already closed.",
+        MeleeOutOfReach { target_name } => {
+            if let Some(name) = target_name {
+                let line = format!("The {name} is out of reach before you strike.");
+                if tor_protocol::valid_history_narration_line(&line) {
+                    return line;
+                }
+            }
+            "Your target is out of reach before you strike."
+        }
+        MutualSightUnavailable => "The ability couldn't complete: you and your target need to see each other from within range.",
+    }
+    .to_owned()
+}
+
 /// The user-message facts `report` shows to an attachment for `actor`. Messages
 /// outside the protocol's vocabulary or bounds are never delivered; the
 /// simulation already rejects them, so this only guards the wire contract.
@@ -1479,11 +1489,11 @@ fn user_message_facts(
     game: &Game,
     report: &tor_simulation::scripting::ScriptReport,
     actor: ActorId,
-    read_private_items: bool,
+    read_character_private: bool,
 ) -> Vec<tor_protocol::OutcomeFact> {
-    use tor_protocol::UserMessageStyle;
-    use tor_simulation::scripting::MessageStyle;
-    report
+    use tor_protocol::{OutcomeFact, UserMessageSegment, UserMessageStyle};
+    use tor_simulation::scripting::{CommittedActionFeedback, MessageStyle};
+    let public = report
         .messages
         .iter()
         .chain(&report.gameplay_narration)
@@ -1495,12 +1505,30 @@ fn user_message_facts(
                 MessageStyle::Narration => UserMessageStyle::Narration,
             };
             let generic = adapt::message_segments(&message.segments)?;
-            let segments = private_item_line(message, read_private_items)
-                .map(|line| vec![tor_protocol::UserMessageSegment::Text(line.to_owned())])
+            let segments = private_item_line(message, read_character_private)
+                .map(|line| vec![UserMessageSegment::Text(line.to_owned())])
                 .unwrap_or(generic);
-            Some(tor_protocol::OutcomeFact::UserMessage { style, segments })
-        })
-        .collect()
+            Some(OutcomeFact::UserMessage { style, segments })
+        });
+    let private = report.committed_action_feedback.iter().filter_map(|fact| {
+        match fact {
+            CommittedActionFeedback::Interrupted {
+                actor: recipient,
+                reason,
+                ..
+            } if read_character_private && recipient.0 == actor.0 => {
+                Some(OutcomeFact::UserMessage {
+                    style: UserMessageStyle::Narration,
+                    segments: vec![UserMessageSegment::Text(describe_action_interruption(
+                        reason,
+                    ))],
+                })
+            }
+            // Strike facts already have a separately scoped live combat event.
+            _ => None,
+        }
+    });
+    public.chain(private).collect()
 }
 
 impl Engine {
@@ -1517,12 +1545,37 @@ impl Engine {
 }
 
 impl Engine {
+    /// Durable command guidance uses the same recipient scope in live updates
+    /// and History. Ordinary successful actions need no archive lookup.
+    pub(crate) fn committed_refusal(
+        &self,
+        result: &CommandResult,
+        user: &str,
+    ) -> Option<crate::journal::RecordedRefusal> {
+        let JournalContent::IntentionFailed {
+            refusal: Some(detail),
+            ..
+        } = result.entry.content
+        else {
+            return None;
+        };
+        let position = self.history_index.find(&result.entry.id)?;
+        let viewer = crate::history_index::Viewer {
+            actor: result.entry.actor,
+            user,
+            player: true,
+        };
+        self.history_index
+            .recorded_refusal_visible_to(viewer, &result.entry.branch, position)
+            .then_some(detail)
+    }
+
     /// Script messages the committed transaction `result` shows `actor`.
     pub(crate) fn transaction_user_messages(
         &self,
         result: &CommandResult,
         actor: ActorId,
-        read_private_items: bool,
+        read_character_private: bool,
     ) -> Vec<tor_protocol::OutcomeFact> {
         self.history_index
             .find(&result.entry.id)
@@ -1530,7 +1583,7 @@ impl Engine {
             .filter(|record| record.entry.id == result.entry.id)
             .and_then(|record| record.hooks.as_ref())
             .map_or_else(Vec::new, |report| {
-                user_message_facts(&self.game, report, actor, read_private_items)
+                user_message_facts(&self.game, report, actor, read_character_private)
             })
     }
 
@@ -2412,18 +2465,30 @@ impl Candidate {
                 .flatten();
             let build = |cells: &[tor_simulation::CellView],
                          exits: &[tor_simulation::ExitView],
-                         items: &[tor_simulation::GroundItemView]| {
+                         items: &[tor_simulation::GroundItemView],
+                         charge_facts: &[(tor_simulation::ItemId, u16)]| {
                 #[cfg(debug_assertions)]
                 if let Some(reuse) = &reuse {
-                    let full = crate::map_memory::appearance_inputs(cells, exits, items, terrain);
+                    let full = crate::map_memory::appearance_inputs(
+                        cells,
+                        exits,
+                        items,
+                        charge_facts,
+                        terrain,
+                    );
                     assert!(
                         reuse.agrees(&full),
                         "reused explored appearance differs from the current projection"
                     );
                 }
-                crate::map_memory::appearance_inputs_except(cells, exits, items, terrain, |at| {
-                    reuse.as_ref().is_some_and(|reuse| reuse.covers(at))
-                })
+                crate::map_memory::appearance_inputs_except(
+                    cells,
+                    exits,
+                    items,
+                    charge_facts,
+                    terrain,
+                    |at| reuse.as_ref().is_some_and(|reuse| reuse.covers(at)),
+                )
             };
             let (inputs, scene) = match self.observations.get(&actor) {
                 Some(view) => {
@@ -2436,6 +2501,7 @@ impl Candidate {
                             &observation.visible_cells,
                             &observation.exits,
                             &observation.ground_items,
+                            &observation.remembered_charge_facts,
                         ),
                         view.scene.clone(),
                     )
@@ -2449,7 +2515,12 @@ impl Candidate {
                             .observe_map_shared_scene(SimActor(actor.0))
                             .map_err(|_| invalid_archive())?
                     };
-                    let inputs = build(&view.visible_cells, &view.exits, &view.ground_items);
+                    let inputs = build(
+                        &view.visible_cells,
+                        &view.exits,
+                        &view.ground_items,
+                        &view.remembered_charge_facts,
+                    );
                     if let Some(profile) = profile.as_deref_mut() {
                         profile.perception += started.elapsed();
                         profile.map_appearance_projections += 1;
@@ -4156,11 +4227,11 @@ impl Engine {
 
     /// Resolve a completion against its original item start on this branch.
     /// A missing committed source must not guess from the current inventory.
-    fn completed_item_name(
+    fn completed_item_label(
         &self,
         actor: ActorId,
         completion: &tor_simulation::ItemCompletionView,
-    ) -> Option<String> {
+    ) -> Option<tor_protocol::OutcomeName> {
         let start = self
             .history_index
             .item_start(self.branch(), completion.intention?)?;
@@ -4178,9 +4249,9 @@ impl Engine {
         if adapt::work(action)? != completion.work {
             return None;
         }
-        // The completion references the original noun. Settlement effects and
-        // any newly learned knowledge have separate authorized outcomes.
-        Some(record.item_presentation.as_ref()?.text.clone())
+        // Preserve the facts captured at the original start. Recipient-level
+        // disclosure runs later; settlement discoveries are separate outcomes.
+        Some(record.item_presentation.as_ref()?.disclose(true))
     }
 
     /// Outcome facts derive only from the observer's retained view, the
@@ -4204,7 +4275,7 @@ impl Engine {
                     |completion| {
                         if completion.intention.is_some() {
                             tor_protocol::OutcomeCompletionName::Committed(
-                                self.completed_item_name(actor, completion),
+                                self.completed_item_label(actor, completion),
                             )
                         } else {
                             tor_protocol::OutcomeCompletionName::Observation
@@ -4376,13 +4447,14 @@ impl Engine {
         actor: ActorId,
         window: tor_protocol::MapWindow,
     ) -> Result<crate::PreparedMapProjection, Failure> {
-        self.explored_map_at(&self.presentation_boundary(), actor, window)
+        self.explored_map_at(&self.presentation_boundary(), actor, window, true)
     }
     pub fn explored_map_at(
         &self,
         boundary: &PresentationBoundary,
         actor: ActorId,
         window: tor_protocol::MapWindow,
+        include_private_item_facts: bool,
     ) -> Result<crate::PreparedMapProjection, Failure> {
         let game = self.presentation_game(boundary)?;
         let normal = tor_protocol::MapWindow::normal();
@@ -4428,7 +4500,14 @@ impl Engine {
             cells: projection
                 .cells
                 .into_iter()
-                .map(|c| crate::map_memory::wire_cell(c, &self.archive.view_salt, actor))
+                .map(|c| {
+                    crate::map_memory::wire_cell(
+                        c,
+                        &self.archive.view_salt,
+                        actor,
+                        include_private_item_facts,
+                    )
+                })
                 .collect(),
             complete: projection.complete,
             ambiguous: projection.ambiguous,
@@ -4602,8 +4681,11 @@ impl Engine {
                         JournalContent::IntentionFailed {
                             refusal: Some(detail),
                             ..
-                        } if self.history_index.has_refusal(viewer, branch, position) => {
-                            Some(detail.player_message().to_owned())
+                        } if self
+                            .history_index
+                            .recorded_refusal_visible_to(viewer, branch, position) =>
+                        {
+                            Some(detail.player_message().into_owned())
                         }
                         JournalContent::TravelStopped { obstruction, .. }
                             if self
@@ -4614,28 +4696,19 @@ impl Engine {
                         }
                         _ => None,
                     };
-                    if let Some(reason) = private_reason {
-                        return Some(HistoryEntry {
-                            id: record.entry.id.clone(),
-                            branch: record.entry.branch.clone(),
-                            actor,
-                            tick: record.after_tick,
-                            author: record.entry.author.clone(),
-                            audience: Audience::Private,
-                            content: HistoryContent::PrivateNarration {
-                                recipient: user.to_owned(),
-                            },
-                            narration: vec![reason],
-                        });
-                    }
                     let mut narration = record.narration_for_actor(actor, player);
-                    let can_read_feedback = self
-                        .history_index
-                        .has_character_private(viewer, branch, position);
+                    // Most rows have no committed failure facts. Only consult
+                    // the private index once we find a fact for this character.
                     let mut feedback = record
                         .committed_action_feedback()
-                        .filter(|fact| can_read_feedback && fact.recipient().0 == actor.0)
+                        .filter(|fact| viewer.player && fact.recipient().0 == actor.0)
                         .peekable();
+                    let can_read_feedback = feedback.peek().is_some()
+                        && self
+                            .history_index
+                            .has_character_private(viewer, branch, position);
+                    let mut feedback = feedback.take_while(|_| can_read_feedback).peekable();
+                    let has_primary_reason = private_reason.is_some();
                     let visible = record.entry.visible_to(actor, user);
                     let disclosed = visible
                         .then(|| self.disclose_entry(&record.entry))
@@ -4661,14 +4734,18 @@ impl Engine {
                             content: HistoryContent::Narration {},
                             narration: Vec::new(),
                         }
-                    } else if feedback.peek().is_some() {
+                    } else if has_primary_reason || feedback.peek().is_some() {
                         HistoryEntry {
                             id: record.entry.id.clone(),
                             branch: record.entry.branch.clone(),
                             actor,
                             tick: record.after_tick,
-                            author: Author::Backend {
-                                component: "resolution".into(),
+                            author: if has_primary_reason {
+                                record.entry.author.clone()
+                            } else {
+                                Author::Backend {
+                                    component: "resolution".into(),
+                                }
                             },
                             audience: Audience::Private,
                             content: HistoryContent::PrivateNarration {
@@ -4679,13 +4756,35 @@ impl Engine {
                     } else {
                         return None;
                     };
-                    let remaining = tor_protocol::MAX_HISTORY_NARRATION_LINES - narration.len();
-                    narration.extend(feedback.take(remaining).map(|fact| match fact {
+                    // Committed reasons already have a per-recipient bound. Reserve
+                    // space for them in the authorized History row, dropping only
+                    // trailing ordinary cues if both groups fill the page. A private
+                    // fact must not displace a spectator's public narration.
+                    let ordinary_lines = narration.len();
+                    let limit = tor_protocol::MAX_HISTORY_NARRATION_LINES;
+                    let reasons =
+                        private_reason.into_iter().chain(feedback.map(|fact| {
+                            match fact {
                         tor_simulation::scripting::CommittedActionFeedback::StrikeUnavailable {
                             strike,
+                            reason,
                             ..
-                        } => tor_protocol::describe_unavailable_strike("You", strike),
-                    }));
+                        } => tor_protocol::describe_unavailable_strike(
+                            "You",
+                            *strike,
+                            reason.map(adapt::strike_unavailable_reason),
+                        ),
+                        tor_simulation::scripting::CommittedActionFeedback::Interrupted {
+                            reason,
+                            ..
+                        } => describe_action_interruption(reason),
+                    }
+                        }));
+                    narration.extend(reasons.take(limit));
+                    let overflow = narration.len().saturating_sub(limit);
+                    if overflow != 0 {
+                        drop(narration.drain(ordinary_lines - overflow..ordinary_lines));
+                    }
                     if let (Some(recorded), HistoryContent::Action { event, .. }) = (
                         record
                             .item_presentation
@@ -7845,6 +7944,233 @@ mod retention_tests;
 #[cfg(test)]
 mod presentation_boundary_tests {
     use super::*;
+
+    #[test]
+    fn bounded_history_preserves_committed_feedback_without_changing_spectator_rows() {
+        use tor_protocol::{OutcomeFact, UserMessageSegment};
+        use tor_simulation::scripting::{
+            ActionInterruptionReason, Audience as ScriptAudience, CommittedActionFeedback,
+            MessageSegment, MessageStyle, ScriptMessage, ScriptReport,
+        };
+
+        let mut engine = Engine::memory(Scenario::two_room(42)).unwrap();
+        let actor = ActorId(1);
+        let branch = engine.branch().clone();
+        engine
+            .command(
+                "original-user",
+                "test",
+                actor,
+                "wait",
+                &branch,
+                Command::AdmitIntention {
+                    expected_boundary: 0,
+                    action: Action::Wait,
+                },
+            )
+            .unwrap();
+        let result = engine.execute_next_intention().unwrap().unwrap();
+        let position = engine.history_index.find(&result.entry.id).unwrap();
+        let record = &mut engine.archive.records[position];
+        let JournalContent::IntentionStarted { intention, .. } = record.entry.content else {
+            panic!("expected an ordinary resolved action row");
+        };
+
+        // This is a projection boundary fixture, not a claim that an
+        // ordinary Wait can generate this saturated mix of messages.
+        let public: Vec<_> = (0..tor_protocol::MAX_HISTORY_NARRATION_LINES)
+            .map(|index| format!("Observed event {index}."))
+            .collect();
+        record.hooks = Some(ScriptReport {
+            gameplay_narration: public
+                .iter()
+                .map(|line| ScriptMessage {
+                    tick: record.after_tick,
+                    audience: ScriptAudience::Actor(SimActor(1)),
+                    style: MessageStyle::Narration,
+                    segments: vec![MessageSegment::Text(line.clone())],
+                    private_item_detail: None,
+                })
+                .collect(),
+            ..ScriptReport::default()
+        });
+        engine.history_index =
+            crate::history_index::HistoryIndex::rebuild_records(&engine.archive.records);
+        let spectator_history = engine
+            .history_for_session(
+                actor,
+                "original-user",
+                &branch,
+                None,
+                1,
+                AccessRole::Spectator,
+            )
+            .unwrap();
+
+        let report = engine.archive.records[position].hooks.as_mut().unwrap();
+        report.committed_action_feedback = vec![
+            CommittedActionFeedback::Interrupted {
+                actor: SimActor(1),
+                intention,
+                reason: ActionInterruptionReason::DoorAlreadyClosed,
+            },
+            CommittedActionFeedback::Interrupted {
+                actor: SimActor(1),
+                intention,
+                reason: ActionInterruptionReason::MutualSightUnavailable,
+            },
+        ];
+        engine.history_index =
+            crate::history_index::HistoryIndex::rebuild_records(&engine.archive.records);
+
+        let message_lines = |player| {
+            engine
+                .transaction_user_messages(&result, actor, player)
+                .into_iter()
+                .map(|fact| match fact {
+                    OutcomeFact::UserMessage { segments, .. } => match segments.as_slice() {
+                        [UserMessageSegment::Text(line)] => line.clone(),
+                        other => panic!("unexpected segments: {other:?}"),
+                    },
+                    other => panic!("unexpected fact: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(message_lines(false), public);
+        let player_live = message_lines(true);
+        assert_eq!(player_live.len(), public.len() + 2);
+        assert_eq!(&player_live[..public.len()], public);
+        assert_eq!(player_live[public.len()], "The door is already closed.");
+
+        let page = engine
+            .history_for_session(actor, "new-user", &branch, None, 1, AccessRole::Player)
+            .unwrap();
+        let row = &page.entries[0];
+        assert_eq!(row.id, result.entry.id);
+        assert_eq!(
+            row.narration.len(),
+            tor_protocol::MAX_HISTORY_NARRATION_LINES
+        );
+        assert_eq!(
+            &row.narration[public.len() - 2..],
+            &player_live[public.len()..]
+        );
+        assert_eq!(
+            &row.narration[..public.len() - 2],
+            &public[..public.len() - 2]
+        );
+        assert_eq!(
+            engine
+                .history_for_session(
+                    actor,
+                    "original-user",
+                    &branch,
+                    None,
+                    1,
+                    AccessRole::Spectator
+                )
+                .unwrap(),
+            spectator_history,
+        );
+    }
+
+    #[test]
+    fn private_history_composes_authorized_reasons_on_one_row() {
+        use tor_simulation::scripting::{
+            ActionInterruptionReason, CommittedActionFeedback, ScriptReport,
+        };
+
+        for travel_stop in [false, true] {
+            let mut engine = Engine::memory(Scenario::two_room(42)).unwrap();
+            let actor = ActorId(1);
+            let branch = engine.branch().clone();
+            engine
+                .command(
+                    "original-user",
+                    "test",
+                    actor,
+                    "wait",
+                    &branch,
+                    Command::AdmitIntention {
+                        expected_boundary: 0,
+                        action: Action::Wait,
+                    },
+                )
+                .unwrap();
+            let result = engine.execute_next_intention().unwrap().unwrap();
+            let position = engine.history_index.find(&result.entry.id).unwrap();
+            let record = &mut engine.archive.records[position];
+            let JournalContent::IntentionStarted {
+                ref admission,
+                intention,
+                ..
+            } = record.entry.content
+            else {
+                panic!("expected a resolved action linked to its admission");
+            };
+
+            // Exercise composition at the projection boundary. Wait is used
+            // only to obtain the real admission, receipt and resolution IDs.
+            let primary = if travel_stop {
+                record.entry.content = JournalContent::TravelStopped {
+                    journey: admission.clone(),
+                    step: 0,
+                    direction: Direction::North,
+                    destination: tor_world::Location {
+                        region: tor_world::RegionId(1),
+                        position: tor_world::Position { x: 1, y: 0, z: 0 },
+                    },
+                    obstruction: tor_protocol::TravelObstruction::ClosedDoor,
+                };
+                "Travel stopped: a closed door blocks the way."
+            } else {
+                record.entry.content = JournalContent::IntentionFailed {
+                    admission: admission.clone(),
+                    intention,
+                    cause: crate::journal::FailureCause::Simulation,
+                    refusal: Some(crate::journal::RecordedRefusal::PickupStackCapacity),
+                };
+                "The destination stack cannot hold the selected amount. Try a smaller amount."
+            };
+            record.entry.audience = Audience::Private;
+            record.hooks = Some(ScriptReport {
+                committed_action_feedback: vec![CommittedActionFeedback::Interrupted {
+                    actor: SimActor(1),
+                    intention,
+                    reason: ActionInterruptionReason::MutualSightUnavailable,
+                }],
+                ..ScriptReport::default()
+            });
+            engine.history_index =
+                crate::history_index::HistoryIndex::rebuild_records(&engine.archive.records);
+
+            let page = |user, role, before| {
+                engine.history_for_session(actor, user, &branch, before, 1, role)
+            };
+            let player = page("original-user", AccessRole::Player, None).unwrap();
+            let row = &player.entries[0];
+            assert_eq!(row.id, result.entry.id);
+            assert_eq!(row.narration.first().map(String::as_str), Some(primary));
+            assert_eq!(row.narration.len(), 2);
+            assert_eq!(
+                row.narration[1],
+                describe_action_interruption(&ActionInterruptionReason::MutualSightUnavailable)
+            );
+
+            let successor = page("new-user", AccessRole::Player, None).unwrap();
+            assert_eq!(successor.entries[0].id, row.id);
+            let first_visible = usize::from(!travel_stop);
+            assert_eq!(
+                successor.entries[0].narration,
+                row.narration[first_visible..]
+            );
+
+            let spectator = page("original-user", AccessRole::Spectator, None).unwrap();
+            assert!(spectator.entries.is_empty());
+            assert!(spectator.older_before.is_none());
+            assert!(page("original-user", AccessRole::Spectator, Some(&row.id)).is_err());
+        }
+    }
 
     #[test]
     fn cell_styles_use_each_cells_gravity_at_the_observed_boundary() {

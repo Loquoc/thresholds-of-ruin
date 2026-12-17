@@ -8,7 +8,6 @@ use tor_protocol::*;
 use super::{
     chronicle::{Beat, Chronicler},
     narrate::{End, Entry, Episode, Record},
-    prose,
     scene::{direction_name, Key, Kind, Scene},
     verbs::Goal,
 };
@@ -679,11 +678,11 @@ fn object(goal: &Goal, scene: &Scene) -> String {
                         < scene
                             .referents
                             .iter()
-                            .filter(|o| o.identity == r.identity)
+                            .filter(|o| o.equivalence() == r.equivalence())
                             .map(|o| o.quantity)
                             .sum::<u64>() =>
                 {
-                    Some(prose::counted(*q, &r.name))
+                    Some(r.counted_item(*q))
                 }
                 (Some(r), _) => Some(r.the()),
                 (None, _) => None,

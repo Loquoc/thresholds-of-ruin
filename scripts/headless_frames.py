@@ -13,7 +13,7 @@ import json
 
 MARKERS = (("state", "state_unchanged"), ("memory", "memory_unchanged"))
 
-# The wire omits cell fields that hold these defaults (protocol 81). Process
+# The wire omits cell fields that hold these defaults. Process
 # tools read printed cells with them filled in, as earlier protocols sent them.
 CELL_DEFAULTS = {"object_presentation": None, "lit": False, "door": None, "trap": None,
                  "material": "", "stairs_up": False, "stairs_down": False, "wall": False,

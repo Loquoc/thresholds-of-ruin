@@ -125,8 +125,10 @@ illuminated sight for 808–892 actor turns. A second dose extends the remaining
 duration. Effective use does not identify this potion. Both can occur in the
 existing one-unit random potion stock. Sustain-strength rings prevent new
 restorable Strength loss. The Hallucination potion identifies on use, lasts
-808–892 base turns and changes observer-specific visual appearance each base turn.
-Repeating it extends the same cadence; real interaction targets and previously
+808–892 base turns. Apparent creatures and items reroll independently every
+200–2,000 active ticks, not on every turn, and a reroll can pick the same
+appearance. Another dose extends the condition without restarting those
+intervals. Real interaction targets and previously
 recognized stairs remain authoritative. Extra healing
 rolls independent d8s per active HD, cures blindness and Hallucination even while
 blind, and identifies on use; its

@@ -322,12 +322,12 @@ fn alike(objects: &[Object]) -> Vec<String> {
              }| {
                 let noun = match singular {
                     // Some of a stack is "two arrows"; a whole one "the two arrows".
-                    Some(name) if named.starts_with("the ") => prose::counted_definite(n, name),
-                    Some(name) => prose::counted(n, name),
+                    Some(name) if named.starts_with("the ") => {
+                        prose::ItemNoun(name).counted_definite(n)
+                    }
+                    Some(name) => prose::ItemNoun(name).counted(n),
                     None => match named.strip_prefix("the ") {
-                        Some(name) if n > 1 => {
-                            format!("the {} {}", prose::number(n), prose::plural(name))
-                        }
+                        Some(name) if n > 1 => prose::ItemNoun(name).counted_definite(n),
                         _ => named.to_owned(),
                     },
                 };
@@ -484,9 +484,9 @@ fn completed_transfer_object(e: &Episode) -> String {
         return e.object.clone();
     };
     let noun = if e.object.starts_with("the ") {
-        prose::counted_definite(fact.quantity, &fact.name)
+        prose::ItemNoun(&fact.name).counted_definite(fact.quantity)
     } else {
-        prose::counted(fact.quantity, &fact.name)
+        prose::ItemNoun(&fact.name).counted(fact.quantity)
     };
     with_last_known_charges(noun, fact.last_known_charges)
 }
@@ -815,7 +815,10 @@ fn own_actions(teller: &mut Teller, beats: &[Beat]) {
                 ..
             } => teller.say(format!(
                 "you pick up {}",
-                with_last_known_charges(prose::counted(*quantity, name), *last_known_charges)
+                with_last_known_charges(
+                    prose::ItemNoun(name).counted(*quantity),
+                    *last_known_charges
+                )
             )),
             Beat::Dropped {
                 name,
@@ -824,7 +827,10 @@ fn own_actions(teller: &mut Teller, beats: &[Beat]) {
                 ..
             } => teller.say(format!(
                 "you drop {}",
-                with_last_known_charges(prose::counted(*quantity, name), *last_known_charges)
+                with_last_known_charges(
+                    prose::ItemNoun(name).counted(*quantity),
+                    *last_known_charges
+                )
             )),
             Beat::SetDoor { name, open } => teller.say(format!(
                 "you {} the {name}",
@@ -1006,8 +1012,8 @@ mod tests {
     #[test]
     fn mixed_charge_knowledge_groups_only_matching_items_and_inflects_the_noun() {
         let object = |last_known_charges| Object {
-            named: "the oak wand".into(),
-            counted: Some((1, "oak wand".into())),
+            named: "the staff of light".into(),
+            counted: Some((1, "staff of light".into())),
             last_known_charges,
         };
         assert_eq!(
@@ -1018,9 +1024,9 @@ mod tests {
                 object(Some(3))
             ]),
             [
-                "the two oak wands [last known charges: 0]",
-                "the oak wand",
-                "the oak wand [last known charges: 3]",
+                "the two staves of light [last known charges: 0]",
+                "the staff of light",
+                "the staff of light [last known charges: 3]",
             ],
         );
     }

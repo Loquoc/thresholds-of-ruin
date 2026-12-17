@@ -2,8 +2,18 @@
 
 import json
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import rogue_runner as runner
+from tor_client_bot import Direction, Move, Outcome, Result
 
 from rogue_o_matic_cohort import summarize
+
+
+def refusal(status=Outcome.REJECTED, code="save_behind", intention=None):
+    return Result(status, intention, "message is not part of control flow", code=code)
+
 
 
 class CohortSummaryTests(unittest.TestCase):
@@ -945,3 +955,73 @@ assert get_type_hints(play)["player"] is Adventurer
         self.assertEqual((progress["actions"], progress["max_depth"]), (2, 3))
         self.assertTrue(progress["amulet_acquired"])
         self.assertIsNone(progress["floors"]["1"]["lowest_reserve"])
+
+    def run_policy(self, results, budget):
+        events = []
+        turns = []
+        actions = (Move(Direction.EAST), Move(Direction.WEST))
+        bot = Mock()
+        bot.depth = 3
+        bot.carrying_objective.return_value = False
+        bot.ready_to_train.return_value = False
+        bot.travel_times.ascent = {}
+
+        def choose(turn):
+            events.append(("choose", turn.tick))
+            return actions[(turn.tick - 100) % 2], "explore"
+
+        bot.choose.side_effect = choose
+
+        def decisions():
+            for index, result in enumerate([*results, None]):
+                tick = 100 + index
+                events.append(("observe", tick))
+                turn = Mock(terminal=False, tick=tick, devices=(), inventory=(), ground_items=(), equipment=())
+                turn.submit.return_value = result
+                turns.append(turn)
+                yield SimpleNamespace(turn=turn, previous=None, stalled=False, combat=None)
+
+        records = []
+        with (
+            patch.multiple(runner, trace_decision=Mock(return_value={}),
+                           trace_health=Mock(return_value={}),
+                           trace_position=Mock(return_value={}),
+                           trace_first_sightings=Mock(return_value={})),
+            patch.object(runner, "sleep", side_effect=lambda seconds: events.append(("wait", seconds))),
+        ):
+            report = runner.play(None, bot, budget, records.append, decisions=decisions())
+        return report, events, turns, bot, records
+
+    def test_only_definite_pre_admission_refusal_waits_then_replans(self):
+        good = Result(Outcome.CONFIRMED, "new", None)
+        report, events, turns, bot, records = self.run_policy([refusal(), good], 2)
+        self.assertEqual(events, [("observe", 100), ("choose", 100), ("wait", .25),
+                                  ("observe", 101), ("choose", 101), ("observe", 102)])
+        turns[0].submit.assert_called_once_with(Move(Direction.EAST))
+        turns[1].submit.assert_called_once_with(Move(Direction.WEST))
+        turns[2].submit.assert_not_called()
+        self.assertEqual(bot.admitted.call_count, 1)
+        self.assertEqual(bot.admitted.call_args.args[2], good)
+        self.assertEqual(report["terminal"], "action_budget")
+        self.assertEqual([x["result"]["status"] for x in records], ["rejected", "confirmed"])
+
+    def test_uncertain_outcome_and_unrelated_refusal_are_not_retried(self):
+        for result in (refusal(status=Outcome.UNKNOWN), refusal(code="invalid_request"),
+                       refusal(intention="already-admitted")):
+            with self.subTest(result=result):
+                _, events, turns, bot, _ = self.run_policy([result], 2)
+                self.assertEqual(events, [("observe", 100), ("choose", 100)])
+                self.assertEqual(len(turns), 1)
+                bot.admitted.assert_not_called()
+
+    def test_repeated_refusals_stop_at_bounded_limit(self):
+        _, events, turns, bot, _ = self.run_policy([refusal()] * 6, 20)
+        self.assertEqual([value for name, value in events if name == "wait"], [.25, .5, 1, 2, 4])
+        self.assertEqual(len(turns), 6)
+        bot.admitted.assert_not_called()
+
+    def test_no_wait_past_action_budget(self):
+        _, events, turns, _, _ = self.run_policy([refusal()], 1)
+        self.assertEqual(events, [("observe", 100), ("choose", 100)])
+        self.assertEqual(len(turns), 1)
+

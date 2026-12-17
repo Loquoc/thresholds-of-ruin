@@ -441,7 +441,7 @@ fn remembered_charges(view: &Observation, item: ItemTarget) -> Option<u16> {
 }
 
 /// Presentation semantics only. The interaction offer stays separate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ChargeLabel {
     LastKnown(u16),
     Current(u16),
@@ -468,10 +468,50 @@ pub fn label_with_charges(mut label: String, charges: Option<ChargeLabel>) -> St
     label
 }
 
+/// Phrase the observer's current carried item name without re-deriving knowledge.
+pub fn carried_item_label(
+    view: Option<&Observation>,
+    item: &ItemView,
+    phrase: impl FnOnce(&str) -> String,
+) -> String {
+    let label = display_item_name(item, None);
+    label_with_charges(
+        phrase(&label),
+        view.and_then(|view| carried_charge_label(view, item.id)),
+    )
+}
+
+/// Resolve an exact carried handle for display, not for lexing or admission.
+pub fn carried_item_label_for(
+    view: &Observation,
+    target: ItemTarget,
+    phrase: impl FnOnce(&str) -> String,
+) -> Option<String> {
+    view.inventory
+        .iter()
+        .find(|item| item.id == target)
+        .map(|item| carried_item_label(Some(view), item, phrase))
+}
+
+/// Phrase the disclosed ground item before appending any exact remembered count.
+pub fn ground_item_label(
+    view: &Observation,
+    ground: &tor_protocol::GroundItemView,
+    phrase: impl FnOnce(&str) -> String,
+) -> String {
+    with_last_known_charges(
+        phrase(&display_ground_name(ground)),
+        ground_charges(view, ground),
+    )
+}
+
 pub use tor_protocol::annotate_last_known_charges as with_last_known_charges;
 
-pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> &str {
-    item.presentation.as_ref().map_or(&item.name, object_name)
+pub fn map_item_name(item: &tor_protocol::MapItemAppearance) -> Cow<'_, str> {
+    if let Some(presentation) = &item.presentation {
+        return Cow::Borrowed(object_name(presentation));
+    }
+    disclosed_name(&item.name, item.knowledge, None)
 }
 
 /// Cell targeting retains the same disclosed device admission and never guesses

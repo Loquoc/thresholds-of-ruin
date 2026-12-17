@@ -70,7 +70,9 @@ interaction contracts. In particular, protection does not mean blessed, and
 uncursed does not mean unenchanted. No blessed state or new blessing mechanic is
 introduced.
 
-These are remembered, exact-instance facts. Existing learning events determine
+Knowledge belongs to the character, not to the person controlling them.
+Changing controllers does not give the character new knowledge or erase facts
+they had already learned. These are remembered, exact-instance facts. Existing learning events determine
 what is known; observation never fills an unknown field from hidden current
 condition. An unseen change does not refresh an old rust or enchantment fact.
 Consequently BUC can be known while type identity is unknown, type can be known
@@ -83,6 +85,15 @@ public display label alone does not grant semantic identity knowledge. The
 restriction applies to both inventory and ground rows according to the current
 access role. Command-control revocation alone does not change the established
 Player role's read-knowledge policy.
+
+## Device charges and committed labels
+
+A character’s last-known charge count, including zero, belongs to one physical
+device, not every other wand or staff of that kind. See the wire contracts for
+[remembered floor items](protocol.md#connection-and-control) and
+[committed item outcomes](protocol.md#disclosed-item-interactions). Live narration and
+History use the facts recorded for that outcome; later identification does
+not rewrite an earlier label.
 
 ## Cosmetic disguises and authority
 

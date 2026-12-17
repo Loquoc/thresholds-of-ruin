@@ -436,6 +436,7 @@ Interpret error scope before the code or prose:
 | `request_conflict` | An accepted command already owns this user/request ID with different actor, branch or payload; do not overwrite its meaning |
 | `invalid_request`, `invalid_anchor`, `invalid_annotation`, `invalid_action`, `actor_busy` | Invalid request semantics, anchor/content, action or availability; correct the cause. Gameplay rejection is not automatically a corrupt stream |
 | `resource_limit` | Bounded admission/execution/query capacity failed; the affected operation did not commit at that failing boundary. An earlier admitted intention can remain accepted and retryable when execution capacity fails |
+| `save_behind` | A definitive rejection of fresh gameplay admits nothing. An explicit Save can return the same code at its reply deadline and still remain queued. Transport silence proves neither. See [background saving](../architecture/persistence.md#admission-durability-and-save-policy). |
 | `storage_failure`, `invalid_archive` | Persistence or archive integrity problem; surface it. Do not claim durability, delete the save or substitute an empty game to continue |
 
 Recoverable stream inconsistency is different from a scoped gameplay rejection.

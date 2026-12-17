@@ -208,7 +208,17 @@ fn bind(
     domain: Domain,
     then: &dyn Fn(&Referent) -> Interpretation,
 ) -> Interpretation {
-    match resolve(np, scene, referents, domain) {
+    let resolution = resolve(np, scene, referents, domain);
+    bind_resolution(resolution, scene, referents, then)
+}
+
+fn bind_resolution(
+    resolution: Resolution,
+    scene: &Scene,
+    referents: &mut Referents,
+    then: &dyn Fn(&Referent) -> Interpretation,
+) -> Interpretation {
+    match resolution {
         Resolution::One(key) => {
             let r = scene.get(key).expect("resolved in scene");
             referents.mention(r);
@@ -1420,9 +1430,7 @@ fn transitive_meaning(
             take_meaning(direct, quantity, scene, referents)
         }
         (Verb::Drop, None | Some((Preposition::On | Preposition::In, _))) => {
-            bind(direct, scene, referents, Domain::Carried, &|r| {
-                drop(r, quantity, scene)
-            })
+            drop_meaning(direct, quantity, scene, referents)
         }
         (
             Verb::Wear
@@ -1440,9 +1448,7 @@ fn transitive_meaning(
                 .as_deref()
                 .is_some_and(|h| matches!(h, "floor" | "ground")) =>
         {
-            bind(direct, scene, referents, Domain::Carried, &|r| {
-                drop(r, quantity, scene)
-            })
+            drop_meaning(direct, quantity, scene, referents)
         }
         (Verb::Put, _) => bind(direct, scene, referents, Domain::Carried, &|_| {
             refuse("There's nowhere here to put things but the floor.")
@@ -1528,7 +1534,7 @@ fn take(r: &Referent, quantity: Option<u64>) -> Interpretation {
                 return say(format!(
                     "There {} only {}.",
                     if r.quantity == 1 { "is" } else { "are" },
-                    prose::counted(r.quantity, &r.name)
+                    prose::ItemNoun(&r.name).counted(r.quantity)
                 ));
             }
             goal(Goal::Take { item, quantity })
@@ -1539,9 +1545,55 @@ fn take(r: &Referent, quantity: Option<u64>) -> Interpretation {
     }
 }
 
-fn drop(r: &Referent, quantity: Option<u64>, scene: &Scene) -> Interpretation {
-    let held_light = match r.key {
-        Key::Item(item) => scene
+fn drop_meaning(
+    direct: &NounPhrase,
+    quantity: Option<u64>,
+    scene: &Scene,
+    referents: &mut Referents,
+) -> Interpretation {
+    let resolution =
+        super::resolve::resolve_preferring(direct, scene, referents, Domain::Carried, |r| {
+            drop_target(r, quantity, scene).is_ok()
+        });
+    bind_resolution(
+        resolution,
+        scene,
+        referents,
+        &|r| match drop_target(r, quantity, scene) {
+            Ok(item) => goal(Goal::Drop { item, quantity }),
+            Err(DropBlocker::Equipped(how)) => {
+                refuse(format!("You'll have to remove {} first ({how}).", r.the()))
+            }
+            Err(DropBlocker::InsufficientQuantity) => say(format!(
+                "You only have {}.",
+                prose::ItemNoun(&r.name).counted(r.quantity)
+            )),
+            Err(DropBlocker::NotCarried) => refuse(format!("You aren't carrying {}.", r.the())),
+        },
+    )
+}
+
+enum DropBlocker<'a> {
+    Equipped(&'a str),
+    NotCarried,
+    InsufficientQuantity,
+}
+
+/// Classify from the current player view. The same check ranks identical
+/// matches and explains an explicit refusal; the server still validates Drop.
+fn drop_target<'a>(
+    r: &'a Referent,
+    quantity: Option<u64>,
+    scene: &Scene,
+) -> Result<ItemTarget, DropBlocker<'a>> {
+    let Key::Item(item) = r.key else {
+        return Err(DropBlocker::NotCarried);
+    };
+    if !r.carried {
+        return Err(DropBlocker::NotCarried);
+    }
+    if let Some(how) = r.equipped.as_deref() {
+        let held_light = scene
             .state
             .observation
             .interactions
@@ -1550,24 +1602,15 @@ fn drop(r: &Referent, quantity: Option<u64>, scene: &Scene) -> Interpretation {
                 view.inventory
                     .iter()
                     .any(|row| row.item == item && row.portable_light.is_some())
-            }),
-        _ => false,
-    };
-    if let Some(how) = r.equipped.as_ref().filter(|_| !held_light) {
-        return refuse(format!("You'll have to remove {} first ({how}).", r.the()));
-    }
-    match r.key {
-        Key::Item(item) if r.carried => {
-            if quantity.is_some_and(|q| q > r.quantity) {
-                return say(format!(
-                    "You only have {}.",
-                    prose::counted(r.quantity, &r.name)
-                ));
-            }
-            goal(Goal::Drop { item, quantity })
+            });
+        if !held_light {
+            return Err(DropBlocker::Equipped(how));
         }
-        _ => refuse(format!("You aren't carrying {}.", r.the())),
     }
+    if quantity.is_some_and(|q| q > r.quantity) {
+        return Err(DropBlocker::InsufficientQuantity);
+    }
+    Ok(item)
 }
 
 fn door(r: &Referent, open: bool) -> Interpretation {
@@ -1893,57 +1936,38 @@ fn surface(r: &Referent, scene: &Scene) -> String {
 
 /// What the character carries, as a sentence.
 pub fn inventory(scene: &Scene) -> String {
-    use tor_client_common::items::{carried_charge_label, label_with_charges, ChargeLabel};
+    use tor_client_common::items::{carried_charge_label, ChargeLabel};
 
-    // Group only items that share both a description and the same known facts.
-    let items: std::collections::HashMap<_, _> = scene
-        .state
-        .observation
-        .inventory
-        .iter()
-        .map(|item| (item.id, item))
-        .collect();
+    // Group and name the same disclosed facts used in clarification.
     struct CarriedGroup<'a> {
-        identity: &'a str,
-        name: String,
+        representative: &'a Referent,
+        label: &'a super::scene::ItemLabel,
         count: u64,
         equipment: Option<&'a str>,
-        charges: Option<ChargeLabel>,
     }
     let mut kinds: Vec<CarriedGroup<'_>> = Vec::new();
     for r in scene.referents.iter().filter(|r| r.carried) {
-        let Key::Item(id) = r.key else {
+        let Some(label) = &r.item_label else {
             continue;
         };
-        let Some(item) = items.get(&id) else {
-            continue;
-        };
-        let name = safe(&tor_client_common::items::display_item_name(item, None));
         let equipment = r.equipped.as_deref();
-        let charges = carried_charge_label(&scene.state.observation, id);
         if let Some(group) = kinds.iter_mut().find(|group| {
-            group.identity == r.identity
-                && group.name == name
-                && group.equipment == equipment
-                && group.charges == charges
+            group.representative.equivalence() == r.equivalence() && group.equipment == equipment
         }) {
             group.count += r.quantity;
         } else {
             kinds.push(CarriedGroup {
-                identity: &r.identity,
-                name,
+                representative: r,
+                label,
                 count: r.quantity,
                 equipment,
-                charges,
             });
         }
     }
     let carried: Vec<String> = kinds
         .iter()
         .map(|group| {
-            // Inflect the item name before appending a charge suffix.
-            let mut label =
-                label_with_charges(prose::counted(group.count, &group.name), group.charges);
+            let mut label = group.label.counted(group.count);
             if let Some(equipment) = group.equipment {
                 label.push_str(&format!(" ({equipment})"));
             }

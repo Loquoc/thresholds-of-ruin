@@ -3081,3 +3081,76 @@ successes, the median number of actions through descent fell from 11 to 5.
 On seeds 17 and 20 the baseline stopped after three unsuccessful searches.
 The revised policy descended in eight actions on both. The process
 regression plays seed 20 from a fresh start through the normal bot CLI.
+
+### General-solver refinement and held-out 71001–71020 qualification
+
+Several validated behaviors and Python binding disclosures were folded into the
+production player and `tor_client_bot` client on branch
+`rogue-o-matic-general-solver` (branched from `70cfbf2a`), without modifying
+`tor-server`, `tor-protocol`, or `scenarios/rogue/`:
+
+- **Bindings:** Added `Result.save_behind`, `Item.nutrition_rate_delta`,
+  `Item.equipment_bonus`, `Turn.supported_charts`, `RememberedCell.lit`, and
+  adaptive decision polling in `Session.wait_for_decision` (complementing
+  `SaveBackoff` in `scripts/rogue_runner.py`).
+- **Navigation, search & fall handling:** Folded `FallExplorer` hole tracking
+  and `MappingChart` secret-door alignment into `Adventurer` / `SearchHistory`;
+  ranked search sites on trap-avoiding graph distances to prevent trap-detour
+  oscillation; prioritized charted entrances, dead ends, under-searched walls,
+  and room walls over corridor sides; and added bounded search escalation
+  (`wall_limit` 9, 12, 16 plus `teleportation`) when food remains and an exit
+  is missing.
+- **Equipment, loot & food:** Added quiet high-tier melee weapon trials
+  (`long-sword`, `two-handed-sword`) with `pending_melee_upgrade` to prevent
+  shortbow swap traps; expanded non-downstairs pickup ranges (`nearby: 6`,
+  `supplies: 10`) and shuriken/sword supply routing; added food-buffer gating
+  with hysteresis for high-drain rings (`ring-regeneration`, 2x and 1.33x
+  drain rings) and rejected non-positive `equipment_bonus` rings; added
+  `food_guards` and `ChartKind.FOOD` (`food-detection`) provisioning.
+- **Combat, retreat & survival:** Added `hostile_cells_until` avoidance across
+  search/recovery/stairs/exploration, `stair_bounces` and relaxed
+  `should_fight_blocking_threat` to break guarded-landing bounce loops,
+  `continue_retreat_to_stairs` across brief sight breaks, cardinal-first and
+  dead-end-avoiding retreat steps, lethal `break_contact` sidestep filtering
+  (falling through to `try_desperate_wand` / scrolls / potions / melee),
+  concrete non-melee checks in `should_cancel_paused`, and tactical use of
+  `hold-monster`, `scare-monster`, `wand-drain-life`, and broader `haste`.
+
+All automated suites pass on the frozen candidate: `test_bot_api.py` (60/60),
+`test_rogue_o_matic*.py` (639/639, including 12 new tests in `RogueOMaticPolicyTests`),
+`test_rogue_bot_process.py` (167/167 live process tests), `test_documentation.py`
+(20/20), and `ruff check`.
+
+On the 12-seed development baseline (`42, 47, 49, 4104–4107, 5101–5102, 71052,
+71053, 71073`) against the same release server (`server_sha256`
+`4e9f1c1d5db7`, `scenario_manifest_sha256` `7483a1c2e2c2`,
+`scenario_rules_sha256` `94f7329f136e`), `main` achieved 1/12 victories
+(`71052`; 10 deaths, 1 `no_disclosed_route` on `4104` floor 5). During
+development iteration the revised policy achieved victories on `71052`, `4106`,
+and `4104`, Amulet retrieval on `5101`, and deeper runs across the cohort.
+
+Running the frozen candidate once across all 20 held-out qualification seeds
+`71001–71020` (20,000-action budget, 900s timeout per seed, release server
+`4e9f1c1d5db7`) produced zero timeouts, zero `save_behind` aborts, and zero
+client errors:
+
+| Metric | Held-out 71001–71020 |
+| --- | --- |
+| Completed runs | 20 / 20 |
+| Independently verified victories | 3 / 20 (`71001`, `71007`, `71015`) |
+| Amulets acquired | 3 / 20 (3/3 converted to full ascents) |
+| Max depth (min / median / mean / max) | 3 / 18.0 / 16.4 / 26 |
+| Reached floor 14+ / 18+ / 20+ | 13 / 12 / 8 of 20 |
+| Terminal outcomes | 3 `victory`, 16 `death`, 1 `no_disclosed_route` (`71005` F9) |
+| Death causes | 13 `basic_melee`, 1 `rogue.drain_vitality`, 1 `measured_cut`, 1 `rogue.venomous_bite` |
+
+All three victories finished at full Health (`71001`: 89/89 HP in 15,659
+actions; `71007`: 99/99 HP in 10,800 actions; `71015`: 95/95 HP in 10,533
+actions). Nine of the 16 deaths occurred on floors 18–23 with 561–1,557 food
+reserve remaining against multi-strike melee opponents or Vitality drain, and
+three floor 7–10 deaths (`71009`, `71016`, `71018`) included `rogue.faint` in
+final combat events after extended secret-door searches. Reaching the 16/20
+parity target remains open and points to deep-floor melee lethality (earlier
+armor/weapon upgrades and proactive disengagement before lethal multi-strike
+contact) and lower search food cost on stubborn mid-dungeon secret doors.
+

@@ -262,8 +262,12 @@ class AsciiMessageProcesses(ProcessTestCase):
     def test_paused_removal_names_equipment_and_f8_finishes_it(self):
         self.server(scenario=self.combat_package(), seed=1)
         window, start = self.window()
-        sword, = [item["id"] for item in start["state"]["observation"]["inventory"]
-                  if item["name"] == "iron greatsword"]
+        weapon, = [item for item in start["state"]["observation"]["inventory"]
+                   if item["name"] == "iron greatsword"]
+        sword = weapon["id"]
+        self.assertEqual(weapon["knowledge"]["buc"], "item.buc.uncursed")
+        enchantments = weapon["knowledge"]["enchantments"]
+        self.assertEqual((enchantments["hit"], enchantments["damage"]), (0, 0))
 
         def equipped(frame):
             rows = frame["state"]["observation"]["interactions"]["inventory"]
@@ -276,13 +280,13 @@ class AsciiMessageProcesses(ProcessTestCase):
         paused = self.ascii_frame(window, lambda f: f["observation_current"]
                                   and "F8 resume" in (f["action_hint"] or ""))
         self.assertTrue(equipped(paused))
-        label = "Removing iron greatsword paused."
+        label = "Removing uncursed +0 iron greatsword paused."
         self.assertTrue(paused["action_hint"].startswith(label), paused["action_hint"])
         self.assertEqual(self.key(window, "help")["screen"]["help_paused_action"], label)
         self.key(window, "escape")
         window.write(json.dumps({"type": "key", "key": "resume_intention"}))
         finished = self.ascii_frame(window, lambda f: f["observation_current"] and not equipped(f))
-        self.assertIn("You finish removing the iron greatsword.", finished["messages"]["turn"])
+        self.assertIn("You finish removing the uncursed +0 iron greatsword.", finished["messages"]["turn"])
         self.assertNotIn(label, finished["action_hint"] or "")
 
     def test_paused_action_hud_and_help_agree_and_resume_same_attack(self):

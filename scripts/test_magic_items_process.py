@@ -189,8 +189,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(moved["error"])
         self.assertEqual(int(observation(moved)["tick"]) - int(observation(start)["tick"]), 72)
 
-    def starting_wand_package(self):
-        package = self.package()
+    def starting_wand_package(self, *, peer=False):
+        package = self.package(peer=peer)
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
         manifest["characters"][0]["loadout"] = [{"archetype": "ember", "quantity": 1}]
@@ -399,6 +399,85 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertIsNone(taken["error"])
             self.advance(subject, peers)
         return self.snapshot(subject)
+
+    @non_graphical
+    def test_adventure_groups_named_wands_without_sharing_charge_knowledge(self):
+        package = self.package()
+        region_path = package / "regions/1.toml"
+        region = tomllib.loads(region_path.read_text(encoding="utf-8"))
+        region["items"].append({"id": 32, "at": [1, 2, 0], "archetype": "ember"})
+        region_path.write_text(toml_source(region), encoding="utf-8")
+        validated = subprocess.run(
+            [self.bin / ("tor-scenario" + self.suffix), "validate", package],
+            capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        self.server("--checkpoint-interval", 0, scenario=package)
+        player, first = self.client()
+        full = self.collect(player, first)
+        wands = items(full, "wand")
+        self.assertEqual(len(wands), 3)
+        self.assertEqual(len({wand["id"] for wand in wands}), 3)
+        for wand in wands[:2]:
+            scroll, = items(self.snapshot(player), "scroll")
+            read = self.act(player, {"type": "read", "item": scroll["id"]})
+            self.assertIsNone(read["error"])
+            pending = interactions(read)["identification"]
+            self.assertIn(wand["id"], pending["items"])
+            learned = self.act(player, {
+                "type": "identify", "choice": pending["choice"], "item": wand["id"],
+            })
+            self.assertIsNone(learned["error"])
+            self.assertEqual(charges(learned, wand["id"]), 3)
+            self.assertIsNone(charges(learned, wands[2]["id"]))
+
+        player.stop(save=False)
+        text, _ = self.adventure()
+        inventory = self.say(text, "inventory")
+        plain = "the wand of embers"
+        known = f"{plain} [last known charges: 3]"
+
+        def choice_number(client, command, label):
+            prompt = self.say(client, command)
+            question, = [line for line in prompt.splitlines() if line.startswith("Which do you mean, ")]
+            labels = question.removeprefix("Which do you mean, ").removesuffix("?").split(" or ")
+            self.assertCountEqual(labels, [plain, known])
+            return str(labels.index(label) + 1)
+
+        unknown_option = choice_number(text, "drop wand of embers", plain)
+        self.assertIn("You drop", self.say(text, unknown_option))
+        text.stop(save=False)
+
+        player, after_choice = self.client()
+        self.assertCountEqual([wand["id"] for wand in items(after_choice, "wand")],
+                              [wand["id"] for wand in wands[:2]])
+        for wand in wands[:2]:
+            self.assertIsNone(self.act(player, {"type": "drop", "item": wand["id"]})["error"])
+        spectator, watched = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(len([row for row in observation(watched)["ground_items"]
+                              if row["item"]["class"] == "wand"]), 3)
+        self.assertNotIn("remembered_charge_facts", observation(watched))
+        spectator.stop(save=False)
+        player.stop(save=False)
+
+        text, _ = self.adventure()
+        floor = self.say(text, "look")
+        known_option = choice_number(text, "take wand of embers", known)
+        self.assertIn("You pick up", self.say(text, known_option))
+        text.stop(save=False)
+        player, picked_up = self.client()
+        carried, = items(picked_up, "wand")
+        self.assertIn(carried["id"], {wand["id"] for wand in wands[:2]})
+        # The label uses the character's remembered count, not the action offer.
+        self.assertIn({"item": carried["id"], "charges": 3},
+                      observation(picked_up)["remembered_charge_facts"])
+        player.stop(save=False)
+
+        for surface, body in (("inventory", inventory), ("floor", floor)):
+            with self.subTest(surface=surface):
+                self.assertIn("two wands of embers [last known charges: 3]", body.lower())
+                self.assertIn("a wand of embers", body.lower())
+                self.assertEqual(body.count("[last known charges: 3]"), 1)
 
     @non_graphical
     def test_adventure_inventory_reports_disclosed_wand_charges(self):
@@ -677,6 +756,10 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(observed[0][1].get("last_known_charges"))
         self.assertEqual(own[0][1].get("last_known_charges"), 1,
                          "the paid start should retain the character's count before the charge is spent")
+        self.assertEqual(own[1][1], "wand of embers [last known charges: 1]",
+                         "completion must keep the count from the committed start, not settlement zero")
+        self.assertEqual(observed[1][1], "wand of embers",
+                         "the same-PC spectator must not see the owner's committed count")
 
     @non_graphical
     def test_consumed_reading_keeps_the_prepared_operands_disclosed_name(self):
@@ -880,6 +963,115 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                 self.assertEqual(self.underfoot_movement_items(peer, start),
                                  [{"name": "wand of embers", "quantity": "1", **facts}])
             self.assertIsNone(self.act(player, {"type": "take", "item": device["id"]})["error"])
+
+    @non_graphical
+    def test_occluded_twins_keep_only_observed_charge_facts_after_reopen(self):
+        from process_harness import door
+
+        package = self.package()
+        region_path = package / "regions/1.toml"
+        region = tomllib.loads(region_path.read_text(encoding="utf-8"))
+        region["walls"] = [[5, y, z] for y in (0, 1, 3, 4) for z in (0, 1)]
+        region["doors"] = [{"id": 1, "at": [5, 2, 0], "open": True, "height": 2}]
+        region_path.write_text(toml_source(region), encoding="utf-8")
+        validated = subprocess.run(
+            [self.bin / ("tor-scenario" + self.suffix), "validate", package],
+            capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        owner, first = self.client()
+        full = self.collect(owner, first)
+        known, twin = items(full, "wand")
+        scroll, = items(full, "scroll")
+        choice = interactions(self.act(owner, {"type": "read", "item": scroll["id"]}))["identification"]
+        learned = self.act(owner, {"type": "identify", "choice": choice["choice"], "item": known["id"]})
+        self.assertEqual(charges(learned, known["id"]), 3)
+        self.assertIsNone(charges(learned, twin["id"]))
+        for count in (2, 1, 0):
+            paid = self.recorded_action(owner, {"type": "zap", "item": known["id"],
+                                               "aim": {"kind": "direction", "direction": "east"}})
+            self.assertEqual(charges(paid, known["id"]), count)
+        for device in (known, twin):
+            self.assertIsNone(self.act(owner, {"type": "drop", "item": device["id"]})["error"])
+        frame = self.snapshot(owner)
+        position = observation(frame)["position"]
+        key, = [row["key"] for row in observation(frame)["visible_cells"] if row["position"] == position]
+        self.assertEqual(sorted(
+            row["item"]["id"] for row in observation(frame)["ground_items"]
+            if row["position"] == position), sorted([known["id"], twin["id"]]))
+
+        for _ in range(5):
+            frame = self.act(owner, {"type": "move", "direction": "east"})
+            self.assertIsNone(frame["error"])
+        hidden = self.act(owner, {"type": "set_door", "door": door(frame)["id"], "open": False})
+        self.assertIsNone(hidden["error"])
+        self.assertNotIn(key, {row["key"] for row in observation(hidden)["visible_cells"]})
+        self.assertNotIn(known["id"], {row["item"]["id"] for row in observation(hidden)["ground_items"]})
+
+        def private_counts(view, expected):
+            memory, = [row for row in view["memory"] if row["key"] == key]
+            twins = [row["item"] for row in memory["ground_items"]]
+            self.assertEqual(len(twins), 2)
+            self.assertEqual({item["name"] for item in twins}, {"wand of embers"})
+            self.assertTrue(all("id" not in item for item in twins))
+            self.assertEqual([item["last_known_charges"] for item in twins
+                              if "last_known_charges" in item], expected)
+
+        private_counts(hidden, [0])
+        self.flush_save()
+        owner.stop(save=False)
+        server.stop(save=False)
+        from headless_frames import transcript_frames
+
+        def pages(peer):
+            return [frame["message"]["page"] for frame in transcript_frames(peer.transcript)
+                    if (frame.get("message") or {}).get("type") == "map_page"]
+
+        public_orders = []
+        for spectator_first in (False, True):
+            reopened = self.server("--checkpoint-interval", 0, "--outbound-frame-bytes", 4096, seed=None)
+            roles = (True, False) if spectator_first else (False, True)
+            peers = []
+            collected = {}
+            for is_spectator in roles:
+                peer, view = (self.client(SPECTATOR_TOKEN, observe=True) if is_spectator
+                              else self.client())
+                peers.append(peer)
+                if not view["map_hydration"]["complete"]:
+                    view = self.frame(peer, lambda value: value.get("map_hydration", {}).get("complete"))
+                self.assertNotIn(key, {row["key"] for row in observation(view)["visible_cells"]})
+                private_counts(view, [] if is_spectator else [0])
+                result = pages(peer)
+                self.assertGreaterEqual(len(result), 2, result)
+                self.assertIsNone(result[-1]["next"])
+                self.assertTrue(all(page["complete"] and not page["limited"] for page in result))
+                collected[is_spectator] = result
+                if not spectator_first:
+                    # Record an actual page with the occluded twin cell, not
+                    # an invented fixture or a page reconstructed from state.
+                    # Reparse so normalization below cannot mutate evidence.
+                    sample = next(frame["message"] for frame in transcript_frames(peer.transcript)
+                                  if (frame.get("message") or {}).get("type") == "map_page"
+                                  and any(cell.get("key") == key
+                                          for cell in frame["message"]["page"]["cells"]))
+                    if not is_spectator:
+                        self.remembered_floor_samples = {}
+                    role = "spectator" if is_spectator else "owner"
+                    self.remembered_floor_samples[role] = sample
+            owner_rows = [cell for page in collected[False] for cell in page["cells"]]
+            public_rows = [cell for page in collected[True] for cell in page["cells"]]
+            for cell in owner_rows:
+                for item in cell.get("ground_items", ()):
+                    item.pop("last_known_charges", None)
+                    item.pop("knowledge", None)
+            self.assertEqual(public_rows, owner_rows)
+            public_orders.append([(page["start"], page["total_cells"], page["cells"])
+                                  for page in collected[True]])
+            for peer in peers:
+                peer.stop(save=False)
+            reopened.stop(save=False)
+        self.assertEqual(public_orders[0], public_orders[1])
 
     @non_graphical
     def test_travel_retains_the_characters_known_empty_wand_label(self):
@@ -1732,8 +1924,25 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     def equip_unexamined_armor(self, text, probe):
         for name in ("first ring mail", "ring mail", "indigo page", "silver page"):
             self.assertIn("You pick up ", self.say(text, "take " + name))
-        self.assertIn("finish equipping", self.say(text, "wear first ring mail").lower())
-        return self.snapshot(probe)
+        before = {row["id"]: row["knowledge"] for row in items(self.snapshot(probe), "armor")}
+        self.assertEqual(len(before), 2)
+        for knowledge in before.values():
+            self.assertEqual(knowledge["buc"], "item.buc.unknown")
+            self.assertIsNone(knowledge["enchantments"]["armor"])
+
+        finished = self.say(text, "wear first ring mail").lower()
+        self.assertIn("you finish equipping the ring mail.", finished)
+        self.assertNotIn("you recognize ", finished)
+
+        after = self.snapshot(probe)
+        worn, = [row["item"] for row in interactions(after)["inventory"] if row["equipped_slot"] == 1]
+        learned = {row["id"]: row["knowledge"] for row in items(after, "armor")}
+        self.assertEqual(learned.keys(), before.keys())
+        self.assertIsNotNone(learned[worn]["enchantments"]["armor"])
+        self.assertEqual(learned[worn]["buc"], before[worn]["buc"])
+        for item in before.keys() - {worn}:
+            self.assertEqual(learned[item], before[item])
+        return after
 
     def test_native_inventory_explains_known_armor_protection(self):
         self.server(scenario=self.armor_package())
@@ -1824,7 +2033,9 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         remaining = next(i for i in items(enchanted, "scroll") if i["id"] == enchant)
         self.assertEqual(remaining["quantity"], "1")
         self.assertFalse(remaining["identified"])
-        said("remove first ring mail", "finish removing the ring mail")
+        self.assertEqual(knowledge(enchanted, worn)["buc"], "item.buc.uncursed")
+        said("remove first ring mail",
+             f"you finish removing the uncursed worn {after_enchant:+d} ring mail.")
         removed = self.snapshot(probe)
         self.assertIsNone(row(removed, worn)["equipped_slot"])
         self.assertIsNone(self.request(probe, {"type": "save"})["error"])
@@ -2333,6 +2544,9 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         fired = self.native_press(window, native, "Right", "right", wait_for_ready=True)
         self.assertEqual(charges(fired, second["id"]), 2)
         self.assertIsNone(charges(fired, first["id"]))
+        completion = f'You zap the {second["name"]} [last known charges: 3].'
+        self.assertEqual(fired["messages"]["turn"].count(completion), 1,
+                         fired["messages"])
         self.assertEqual(len(items(fired, "wand")), 2)
         self.assertIsNone(fired["zap_item"])
         self.assertTrue(fired["window_open"])
@@ -2380,6 +2594,43 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(len(items(completed, "wand")), 2)
         self.assertFalse(completed["state"]["wizard_game"])
 
+
+    @non_graphical
+    def test_known_paid_device_completion_follows_character_after_control_handoff(self):
+        self.server(scenario=self.starting_wand_package(peer=True))
+        peer, _ = self.client(actor=2)
+        original, initial = self.client(actor=1)
+        watcher, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=1)
+        wand, = items(initial, "wand")
+        self.assertEqual(charges(initial, wand["id"]), 3)
+        started = self.act(original, {"type": "zap", "item": wand["id"],
+                                      "aim": {"kind": "direction", "direction": "east"}})
+        self.assertIsNone(started["error"])
+        self.assertIsNotNone(interactions(started)["preparation"])
+        self.assertIsNone(self.request(original, {"type": "release_control"})["error"])
+        paused = self.snapshot(original)
+        if not any(row["phase"] == "paused" for row in paused["intentions"]):
+            paused = self.frame(original, lambda f: any(row["phase"] == "paused" for row in f["intentions"]))
+        successor, attached = self.client(actor=1)
+        self.assertEqual(attached["intentions"], paused["intentions"])
+        self.assertEqual(charges(attached, wand["id"]), 3)
+        self.snapshot(watcher)
+        self.snapshot(peer)
+        marks = len(successor.transcript), len(watcher.transcript), len(peer.transcript)
+        self.assertIsNone(self.command(successor, {"type": "resume_intention"})["error"])
+        final = self.advance(successor, [peer])
+        self.snapshot(watcher)
+        self.snapshot(peer)
+        self.assertEqual(charges(final, wand["id"]), 2)
+        own = self.item_work_phases(successor, marks[0], "zap")
+        observed = self.item_work_phases(watcher, marks[1], "zap")
+        self.assertEqual([phase for phase, _ in own], ["start", "completion"])
+        self.assertEqual([phase for phase, _ in observed], ["start", "completion"])
+        self.assertEqual(own[0][1].get("last_known_charges"), 3)
+        self.assertNotIn("last_known_charges", observed[0][1])
+        self.assertEqual(own[1][1], "wand of embers [last known charges: 3]")
+        self.assertEqual(observed[1][1], "wand of embers")
+        self.assertEqual(self.item_work_phases(peer, marks[2], "zap"), [])
 
     def recorded_action(self, owner, action):
         self.assertIsNone(self.act(owner, action)["error"])

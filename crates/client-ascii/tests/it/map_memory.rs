@@ -451,6 +451,8 @@ fn cold_hydrated_item_and_door_draw_without_action_handles_and_preserve_cell_tra
     };
     let mut item = cell(1, "remembered-floor");
     item.ground_items.push(MapItemAppearance {
+        knowledge: Default::default(),
+        last_known_charges: None,
         presentation: None,
         class: ItemClass::Potion,
         name: "amber bottle".into(),
@@ -467,6 +469,29 @@ fn cold_hydrated_item_and_door_draw_without_action_handles_and_preserve_cell_tra
         open: false,
         asset: None,
     });
+    let mut remembered_wand = cell(3, "remembered-known-wand");
+    let mut public_wand = cell(4, "remembered-public-wand");
+    let public = MapItemAppearance {
+        presentation: None,
+        class: ItemClass::Wand,
+        name: "wand of light".into(),
+        description: String::new(),
+        appearance: "ash wand".into(),
+        identified: true,
+        quantity: 1,
+        asset: None,
+        knowledge: Default::default(),
+        last_known_charges: None,
+    };
+    public_wand.ground_items.push(public.clone());
+    remembered_wand.ground_items.push(MapItemAppearance {
+        knowledge: tor_protocol::ItemKnowledge {
+            buc: tor_protocol::BucStatus::Cursed,
+            ..Default::default()
+        },
+        last_known_charges: Some(0),
+        ..public
+    });
     let page = MapPage {
         transfer: "cold".into(),
         actor: ActorId(1),
@@ -475,11 +500,11 @@ fn cold_hydrated_item_and_door_draw_without_action_handles_and_preserve_cell_tra
         window: query.window,
         start: 0,
         page: 0,
-        total_cells: 2,
+        total_cells: 4,
         complete: true,
         ambiguous: false,
         limited: false,
-        cells: vec![item, door],
+        cells: vec![item, door, remembered_wand, public_wand],
         next: None,
     };
     let response = ServerMessage::MapPage {
@@ -504,7 +529,21 @@ fn cold_hydrated_item_and_door_draw_without_action_handles_and_preserve_cell_tra
     presented
         .apply_map_memory_update(client.map_memory_update().unwrap())
         .unwrap();
-    let tiles = render::map_tiles(&presented, &Default::default());
+    let palette = Default::default();
+    let known = tor_client_ascii::describe(&presented, &palette, 3, 0);
+    assert!(known.contains("a cursed wand of light"), "{known}");
+    assert_eq!(
+        known.matches("[last known charges: 0]").count(),
+        1,
+        "{known}"
+    );
+    let public = tor_client_ascii::describe(&presented, &palette, 4, 0);
+    assert!(public.contains("a wand of light"), "{public}");
+    assert!(
+        !public.contains("cursed") && !public.contains("charges"),
+        "{public}"
+    );
+    let tiles = render::map_tiles(&presented, &palette);
     let bottle = tiles.iter().find(|tile| tile.position.x == 1).unwrap();
     assert_eq!(bottle.glyph, '!');
     assert!(bottle.remembered);

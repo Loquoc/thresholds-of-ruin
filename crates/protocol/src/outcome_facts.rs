@@ -169,6 +169,12 @@ impl OutcomeName {
         }
     }
 
+    /// Render item facts only after the recipient's disclosure has been applied.
+    pub fn item_label(&self) -> String {
+        let name = disclosed_item_name(self.bare_name(), self.knowledge.unwrap_or_default(), None);
+        annotate_last_known_charges(name.into_owned(), self.last_known_charges)
+    }
+
     pub fn clear_private_facts(&mut self) {
         self.knowledge = None;
         self.last_known_charges = None;
@@ -563,7 +569,7 @@ pub struct OutcomeItemCompletion {
 pub enum OutcomeCompletionName {
     /// A frame-only client fallback, not used for committed host outcomes.
     Observation,
-    Committed(Option<String>),
+    Committed(Option<OutcomeName>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1102,6 +1108,15 @@ impl OutcomeFacts {
         for fact in &self.facts {
             match fact {
                 OutcomeFact::Combat {
+                    event:
+                        CombatEventView::StrikeUnavailable {
+                            caster,
+                            reason: Some(_),
+                            ..
+                        },
+                    ..
+                } if *caster != self.self_target => return Err(InvalidState::InvalidCombat),
+                OutcomeFact::Combat {
                     event: effect @ CombatEventView::Effect { .. },
                     ..
                 } if !effect.valid_effect(u64::MAX) => return Err(InvalidState::InvalidCombat),
@@ -1409,7 +1424,9 @@ fn interaction_facts(
                 if let Some((work, item)) = ItemWorkKind::from_action(&completion.action) {
                     let name = match &completion.name {
                         OutcomeCompletionName::Observation => name(item),
-                        OutcomeCompletionName::Committed(value) => value.clone(),
+                        OutcomeCompletionName::Committed(value) => {
+                            value.as_ref().map(OutcomeName::item_label)
+                        }
                     };
                     facts.push(OutcomeFact::ItemCompleted { work, name });
                 }
@@ -2319,13 +2336,20 @@ mod tests {
             name: OutcomeName::bare("current inventory label".into(), OutcomeNameFallback::Item),
         });
         let completed = |name| OutcomeItemCompletion {
-            action: Action::Read { item },
+            action: Action::Zap {
+                item,
+                aim: DeviceAim::SelfTarget {},
+            },
             name: OutcomeCompletionName::Committed(name),
         };
+        let known = OutcomeName::physical("ash wand".into(), ItemKnowledge::default(), Some(0));
         after.interactions = Some(OutcomeInteractions {
             completed: vec![
-                completed(Some("old receipt".into())),
-                completed(Some("rune scroll".into())),
+                completed(Some(OutcomeName::bare(
+                    "old receipt".into(),
+                    OutcomeNameFallback::Item,
+                ))),
+                completed(Some(known)),
                 completed(None),
             ],
             refused: vec![],
@@ -2345,11 +2369,11 @@ mod tests {
             facts,
             [
                 OutcomeFact::ItemCompleted {
-                    work: ItemWorkKind::Read,
-                    name: Some("rune scroll".into())
+                    work: ItemWorkKind::Zap,
+                    name: Some("ash wand [last known charges: 0]".into())
                 },
                 OutcomeFact::ItemCompleted {
-                    work: ItemWorkKind::Read,
+                    work: ItemWorkKind::Zap,
                     name: None
                 },
             ]
@@ -2450,6 +2474,7 @@ mod tests {
                     event: CombatEventView::StrikeUnavailable {
                         caster: observer,
                         strike,
+                        reason: None,
                     },
                     basic_attack: false,
                 }],
@@ -2465,10 +2490,54 @@ mod tests {
         let event = CombatEventView::StrikeUnavailable {
             caster: observer,
             strike: 1,
+            reason: None,
         };
         let mut excess = serde_json::to_value(event).unwrap();
         excess["target"] = serde_json::to_value(observer).unwrap();
         assert!(serde_json::from_value::<CombatEventView>(excess).is_err());
+    }
+
+    #[test]
+    fn unavailable_strike_cause_is_valid_only_for_the_acting_character() {
+        let actor = ActorTarget::from_digest([13; 32]);
+        let other = ActorTarget::from_digest([14; 32]);
+        let mut facts = OutcomeFacts {
+            self_target: actor,
+            status: None,
+            actor_names: vec![],
+            facts: vec![OutcomeFact::Combat {
+                event: CombatEventView::StrikeUnavailable {
+                    caster: actor,
+                    strike: 1,
+                    reason: Some(crate::StrikeUnavailableReason::MeleeOutOfReach),
+                },
+                basic_attack: false,
+            }],
+        };
+        let encoded = serde_json::to_vec(&facts).unwrap();
+        let decoded: OutcomeFacts = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, facts);
+        assert!(decoded.validate().is_ok());
+        let mut state = StateView {
+            snapshot: crate::SnapshotId("reason-picture".into()),
+            wizard_game: false,
+            revision: 0,
+            observation: observation(),
+        };
+        assert!(state.validate().is_ok());
+        let OutcomeFact::Combat { event, .. } = &facts.facts[0] else {
+            unreachable!("fixture combat fact");
+        };
+        state
+            .observation
+            .combat
+            .as_mut()
+            .unwrap()
+            .events
+            .push(event.clone());
+        assert_eq!(state.validate(), Err(InvalidState::InvalidCombat));
+        facts.self_target = other;
+        assert_eq!(facts.validate(), Err(InvalidState::InvalidCombat));
     }
 
     #[test]

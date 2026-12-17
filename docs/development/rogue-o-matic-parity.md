@@ -184,6 +184,22 @@ improvement from these runs. A later paired guarded-stair change took seed
 42 from floor 8 to 9. The [findings log](rogue-o-matic-findings.md) records
 the observed encounters and the separate experimental policies.
 
+The production player now also folds in fall-hole memory, `MappingChart`
+secret-door wall hints, `Food` chart provisioning, quiet high-tier melee
+weapon trials, food-buffered ring management, trap-consistent search site
+ranking, stair-bounce loop breaking, and lethal retreat/cancel guards. On the
+frozen 20-seed `71001–71020` evaluation cohort (held out from this branch's
+development tuning; release server `4e9f1c1d5db7`, scenario manifest
+`7483a1c2e2c2`), the policy completed all 20 runs without timeouts or client
+errors, achieving 3/20 independently verified victories (`71001`, `71007`,
+`71015`), 3/20 Amulets (all converted to full ascents), a median depth of 18.0
+(12/20 reaching floor 18+, 8/20 reaching floor 20+), 16 deaths, and 1
+`no_disclosed_route` (`71005` floor 9). This remains below the 16/20 target
+(which requires a new untouched 20-seed cohort per
+[Fresh campaign qualification](#fresh-campaign-qualification)); see the
+[findings log](rogue-o-matic-findings.md#general-solver-refinement-and-held-out-7100171020-qualification)
+for the breakdown by cause and remaining bottlenecks.
+
 ### Remaining decisions to verify on bundled Rogue
 
 | Decision | Historical precedent and proposed check |
@@ -290,7 +306,9 @@ gives terminal status, deepest floor and submitted actions.
 On seed 49 the bot waited until ground contact returned and then descended.
 Its final player observation did not establish a death. The seed-47 death on
 floor 17 followed two applied melee strikes. None of these runs acquired the
-Amulet. Seeds 71001–71020 remain reserved for the 16-of-20 qualification.
+Amulet. At this checkpoint, 71001–71020 were proposed for qualification.
+Later [development trials](rogue-o-matic-findings.md) used seeds from that
+range, so it is no longer an untouched cohort.
 
 A fresh diagnostic on seed 47 reproduced the floor-17 death at tick 780440.
 With a medusa adjacent, recovery from 34 to 35 of 69 Health made the bot
@@ -435,8 +453,25 @@ the existing ordinary player disclosures and action interfaces.
    decision tradeoffs and complete campaigns to measure victories, Amulet
    acquisition, survival depth, paid searches, and nutrition at floor
    transitions. Seeds 42, 47 and 49 are repeatable development cases. Seeds
-   45 and 46 were used in earlier evaluations. The current qualification
-   requires 16 independently verified wins on fresh seeds 71001 through 71020.
+   45 and 46 were used in earlier evaluations. Separate development seeds
+   from the [qualification cohort](#fresh-campaign-qualification).
+
+## Fresh campaign qualification
+
+When the [roadmap](../plans/README.md#roadmap) reopens campaign work, freeze
+the candidate server, scenario, bindings, policy, action budget and timeout.
+Before tuning against them, record 20 seeds that have not been used for
+development, diagnosis or replay. Do not reuse the originally proposed
+71001–71020 cohort: the findings log records development runs within it.
+
+The target remains **at least 16 independently verified escapes out of 20**.
+Start each scheduled seed from a fresh save with ordinary enemies and
+nutrition. Count every scheduled seed in the denominator. Report acquisition
+and escape separately, along with deaths, budget exhaustion, stalls and
+infrastructure failures. Count an escape only when a fresh ordinary player
+attachment confirms victory and possession of the Amulet. A development-seed
+victory demonstrates feasibility, not a fresh win rate. Once qualification
+results inform tuning, use another untouched cohort for the next qualification.
 
 ## Reproduce campaigns
 

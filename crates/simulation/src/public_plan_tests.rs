@@ -859,6 +859,7 @@ fn public_plan_review_publication_and_saved_outcome_reject_inconsistent_evidence
                 strike: None,
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                 contact_cue: None,
+                unavailable_reason: None,
             },
         );
         assert!(
@@ -944,6 +945,7 @@ fn public_plan_status_review_typed_restore_rejects_noncanonical_results() {
                     strike: None,
                     source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                     contact_cue: None,
+                    unavailable_reason: None,
                 },
             );
             restored(&candidate).is_ok().then_some(label)
@@ -985,6 +987,7 @@ fn public_plan_status_review_coherent_erased_history_is_not_authenticated() {
                 strike: Some(0),
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                 contact_cue: None,
+                unavailable_reason: None,
             },
         );
         let restored = restored(&candidate)
@@ -1025,6 +1028,7 @@ fn public_plan_rider_review_restored_summary_requires_primary_event_context() {
                 strike,
                 source_disclosure: crate::combat::SourceAbilityDisclosure::Public,
                 contact_cue: None,
+                unavailable_reason: None,
             },
         );
         assert!(

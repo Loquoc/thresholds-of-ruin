@@ -1828,7 +1828,7 @@ fn ordered_strikes_scheduler_counts_sparse_work_at_two_and_256_actor_density() {
 #[test]
 fn ordered_strikes_death_ends_source_once_but_dead_target_keeps_tail_timing() {
     use crate::{
-        combat::{CombatEvent, SequenceEnd},
+        combat::{AttackReach, CombatEvent, SequenceEnd},
         rules::*,
         ActorId,
     };
@@ -1850,6 +1850,11 @@ fn ordered_strikes_death_ends_source_once_but_dead_target_keeps_tail_timing() {
             }],
         )
         .unwrap();
+        assert_eq!(
+            game.attack_reach(ActorId(1), ActorId(2)),
+            AttackReach::Unavailable,
+            "a dead participant is not evidence of a failed reachable endpoint",
+        );
         let rng = game.draws.clone();
         for tick in [20, 30] {
             game.tick = tick;
@@ -3409,7 +3414,8 @@ fn public_plan_review_unavailable_target_has_no_attempt_but_preserves_source_and
                     event,
                     DisclosedCombatEvent::StrikeUnavailable {
                         caster: ActorId(1),
-                        strike: 1
+                        strike: 1,
+                        reason: _,
                     }
                 )),
                 expected,
@@ -3426,13 +3432,16 @@ fn public_plan_review_unavailable_target_has_no_attempt_but_preserves_source_and
         for (actor, expected) in [(ActorId(1), true), (ActorId(2), visible)] {
             let view = game.observe(actor).unwrap();
             let events = view.combat.unwrap().events;
+            let reason = (actor == ActorId(1) && visible)
+                .then_some(crate::combat::StrikeUnavailableReason::MeleeOutOfReach);
             assert_eq!(
                 events.iter().any(|event| matches!(
                     event,
                     DisclosedCombatEvent::StrikeUnavailable {
                         caster: ActorId(1),
-                        strike: 1
-                    }
+                        strike: 1,
+                        reason: actual,
+                    } if *actual == reason
                 )),
                 expected
             );
@@ -3567,13 +3576,14 @@ fn follow_up_strike_projection_keeps_a_real_rolled_miss() {
 #[test]
 fn follow_up_strike_projection_does_not_call_an_unavailable_target_a_rolled_miss() {
     use crate::combat::DisclosedCombatEvent;
-    assert_eq!(
+    assert!(matches!(
         follow_up_strike_projection(true),
         DisclosedCombatEvent::StrikeUnavailable {
             caster: crate::ActorId(1),
-            strike: 1
+            strike: 1,
+            ..
         },
-    );
+    ));
 }
 
 #[test]
@@ -4383,5 +4393,134 @@ fn exhausted_condition_generation_rolls_back_mixed_resolution_payment_and_rng() 
             .conditions()
             .next_generation(),
         1
+    );
+}
+
+#[test]
+fn later_strike_is_unavailable_when_a_bystander_blocks_a_stationary_target() {
+    use crate::combat::{AttackReach, CombatEvent, DisclosedCombatEvent, StrikeUnavailableReason};
+    use crate::ActorId;
+
+    let source = ActorId(1);
+    let target = ActorId(2);
+    let (mut game, intention) = sequence_game_on_world_configured(
+        &[0, 10],
+        |_| {},
+        |_, _| {},
+        None,
+        |game| {
+            game.combat.characters.insert(source);
+            let mut diagonal = game.actors[&target].location;
+            diagonal.position.y += 1;
+            game.teleport(target, diagonal).unwrap();
+            game.set_region_light(diagonal.region, true).unwrap();
+        },
+    );
+    let source_at = game.actors[&source].location;
+    let target_at = game.actors[&target].location;
+    let mut barrier = target_at;
+    barrier.position.y = source_at.position.y;
+    // Leave one clear physical path around the corner initially.
+    game.set_wall(barrier, true).unwrap();
+    assert_eq!(game.attack_reach(source, target), AttackReach::Reachable);
+    game.tick = 10;
+    game.resolve_preparations().unwrap();
+    assert_eq!(game.health(target).unwrap().0, 97);
+    assert_eq!(game.preparation(source).unwrap().next_strike(), Some(1));
+    let hit = game
+        .combat_events()
+        .iter()
+        .find(|event| {
+            matches!(event,
+            CombatEvent::Resolved { outcome, strike: Some(0), .. }
+                if outcome.intention == Some(intention) && outcome.result == super::OutcomeStatus::Applied)
+        })
+        .expect("control must be the first attempted strike");
+    let mut invalid = serde_json::to_value(hit).unwrap();
+    let resolved = invalid["Resolved"].as_object_mut().unwrap();
+    resolved.insert("unavailable_reason".to_owned(), json!("melee_out_of_reach"));
+    assert!(serde_json::from_value::<CombatEvent>(invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("unavailability reason requires an unattempted primary"));
+    let mut other_side = target_at;
+    other_side.position.x = source_at.position.x;
+    let bystander = game
+        .spawn_actor(other_side, std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    assert_eq!(game.actors[&source].location, source_at);
+    assert_eq!(game.actors[&target].location, target_at);
+    assert_eq!(
+        game.attack_reach(source, target),
+        AttackReach::NoDisclosedEndpoint,
+        "the existing route query must distinguish this from an unavailable participant",
+    );
+    assert!(
+        game.observe(source)
+            .unwrap()
+            .visible_actors
+            .iter()
+            .any(|actor| actor.id == target),
+        "a visible stationary target is the non-movement control",
+    );
+
+    game.host_region_continuation = true;
+    game.begin_event_batch().unwrap();
+    let rng = game.draws.clone();
+    game.tick = 20;
+    game.resolve_preparations().unwrap();
+    game.seal_participant_events().unwrap();
+    game.host_region_continuation = false;
+    assert_eq!(game.draws.clone(), rng);
+    assert_eq!(game.health(target).unwrap().0, 97);
+    assert_eq!(game.actors[&source].ready_at, 40);
+    assert!(game.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::Resolved { outcome, strike: Some(1), .. }
+            if outcome.intention == Some(intention) && outcome.check.is_none()
+    )));
+    let visible_to_source = |game: &crate::Game| {
+        game.observe(source)
+            .unwrap()
+            .combat
+            .unwrap()
+            .events
+            .iter()
+            .any(|event| {
+                matches!(event, DisclosedCombatEvent::StrikeUnavailable {
+                caster, strike: 1, reason: Some(StrikeUnavailableReason::MeleeOutOfReach)
+            } if *caster == source)
+            })
+    };
+    assert!(visible_to_source(&game));
+
+    let feedback = game.take_script_report().committed_action_feedback;
+    let retained = feedback
+        .iter()
+        .find(|fact| matches!(fact, crate::scripting::CommittedActionFeedback::StrikeUnavailable {
+            actor, intention: action, strike: 1, reason: Some(StrikeUnavailableReason::MeleeOutOfReach)
+        } if *actor == source && *action == intention))
+        .expect("the committed feedback must carry the exact original reason");
+    let retained_json = serde_json::to_vec(retained).unwrap();
+    let read_back: crate::scripting::CommittedActionFeedback =
+        serde_json::from_slice(&retained_json).unwrap();
+    assert_eq!(read_back, *retained);
+    assert_eq!(serde_json::to_vec(&read_back).unwrap(), retained_json);
+
+    // Manual strike ticks bypass the scheduler. Retain a due bystander at
+    // the settled boundary so the snapshot represents a legal next turn.
+    game.actors.get_mut(&bystander).unwrap().ready_at = game.tick;
+    game.seal_event_observations().unwrap();
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_vec(&game.checkpoint(&mut shared)).unwrap();
+    let shared_json = serde_json::to_vec(&shared).unwrap();
+    let shared = serde_json::from_slice(&shared_json).unwrap();
+    let decoded: crate::checkpoint::Snapshot = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), snapshot);
+    let recovered =
+        crate::Game::restore_checkpoint(decoded, &shared, game.content().clone()).unwrap();
+    assert!(
+        visible_to_source(&recovered),
+        "checkpoint lost the original reason"
     );
 }

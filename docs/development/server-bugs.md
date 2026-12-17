@@ -94,6 +94,44 @@ The test checks both recovery modes, a same-account spectator, another
 controller, and paging and annotation anchors. A command rejected before
 admission still creates no History entry.
 
+### An admitted automatic pickup loses its failure in History
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). The
+stack-capacity fixture can overflow after a valid walk when automatic pickup
+is enabled. The live client receives the capacity refusal and the walk remains
+committed, but the admitted pickup previously retained no reason in History.
+
+Retain the same checked transfer reason for manual and automatic admissions.
+Live output and History use the committed reason and the same visibility rule.
+Manual refusals belong to the submitter or resumer; the committed automatic
+failure follows the character, not the account. A spectator cannot read or
+anchor on either private refusal. There is no extra turn or partial pickup.
+
+### An unfunded queued ability loses its explanation in History
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). An
+ordinary player can throw until a new Throw is admitted but cannot pay
+its Focus cost when dispatched. The controlling client receives the
+typed failure; History previously omitted it. Neither the throw nor
+its cost was committed on that attempt.
+
+Record the typed affordability refusal in the same execution record and
+requester scope used for other admitted refusals. Keep the existing live
+intention status for clients and use its wording in History. A spectator
+sees neither the private cause nor its History cursor. This regression
+covers fresh execution and source-free replay, not an already paid
+continuation or a cooldown refusal before admission.
+
+### A private History reason can hide other authorized feedback
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). A
+projection fixture puts a requester-only refusal and same-character feedback
+on one record. The submitter could read both facts, but the first reason
+returned a one-line row and hid the second. Combine independently authorized
+facts under the existing narration limit without creating another cursor.
+The Travel-stop projection uses the same rule. This fixture tests composition,
+not that these facts occur together in normal play.
+
 ### A closed door stops Travel without leaving its reason in History
 
 [Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
@@ -122,8 +160,38 @@ at the time of interruption. Name a still-perceived target only when the
 existing disclosure permits it. A move into darkness keeps generic feedback,
 and a completed miss still resolves as a combat outcome. The actor-scoped
 reason is verified both live and after reopening a journal without scenario
-sources or checkpoints. The changed narration requires a save-format
-cutover for affected existing journals; no new wire message is needed.
+sources or checkpoints. The earlier narration used an ordinary actor line, so spectators attached
+to the attacking character could also read it. The [merged follow-up](https://github.com/Loquoc/thresholds-of-ruin/pull/235)
+uses the same private, typed target-interruption record for melee and
+mutual sight, both before work starts and during its wind-up. The original
+intention and event-time target name remain available to the controller in
+live output and History, not to the same-character spectator. The changed journal report shipped in save format 105 without a protocol bump.
+
+### A queued door command omits the visible reason it could not act
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
+`1fcad7da9`, queue a close request while both controlled characters can
+reach the same visible open door. Have the earlier character close it
+before the queued request executes. The later character spends no turn
+and can see the closed door, but gets no explanation in live feedback
+or History. The ordinary step into a newly closed door already gives an
+explanation; it does not cover an explicit door action. Record an explicit
+door refusal as private committed-action feedback, separate from the
+public change to the door itself.
+
+### A prepared gaze can end without explaining lost eye contact
+
+[Issue #119](https://github.com/Loquoc/thresholds-of-ruin/issues/119). On
+`da789edb`, start the ordinary human gaze in the simulation's two-room
+fixture while both participants are lit. Darken the acting character's
+cell before completion. The target remains disclosed from the acting
+character's perspective, but the required mutual sight no longer holds.
+The preparation is interrupted without a roll or target effect, yet
+the acting character receives no specific cue. Darkening the target
+instead removes its disclosure and must not add an informative cue.
+Carry the disclosed interruption on the original intention, not on the
+actor whose transaction happens to settle it. The live message and
+History share the same presentation of that fact.
 
 ### An unattempted follow-up is shown as a miss
 

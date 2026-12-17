@@ -1,6 +1,6 @@
 # GitHub Actions usage review
 
-Reviewed November 11, 2026, for the account migration. GitHub limits hosted
+The original usage review was written for the November 11, 2026 account migration. GitHub limits hosted
 runner activity to work associated with the software project and also considers
 whether runner burden is proportionate to its benefit. Its acceptable use policy
 addresses bulk automation and inauthentic activity driven by rewards. The rules
@@ -27,8 +27,8 @@ seven core profile jobs, two Windows binary producers, four Windows test shards,
 and one 3D smoke job. They wait for one Linux lint preflight job. The longest configured individual timeout is 90 minutes.
 These are limits, not measured usage. Keep the selected plan, bounded fixtures
 and reusable build outputs, and use manual full
-runs when they answer a concrete release or regression question. Hosted timings
-have yet to be measured on the destination repository.
+runs when they answer a concrete release or regression question. See the
+[CI cost baseline](ci-cost-baseline.md) for measured hosted runs and their limits.
 
 ## Network and artifacts
 
@@ -573,3 +573,16 @@ server, or window, use the network, or produce artifacts. No workflow commands,
 jobs, runners, triggers, permissions, dependencies, caches, artifact retention,
 or time budgets change. The existing full qualification requirements still
 apply. Only the reviewed `ci_test_contracts.py` hash was refreshed.
+
+## December 16 Ruff dependency refresh
+
+Dependabot PR #233 updates the pinned Ruff version from 0.17.6 to 0.17.7.
+The new lint check flagged a projectile test helper's loop variable shadowing
+the imported `resource` module. Renaming that variable preserves the output
+and avoids changing or suppressing the lint rule.
+
+The existing pip install and read-only `ruff check scripts` command remain
+unchanged, as do the Ruff configuration and actionlint pin. The Ubuntu job,
+ten-minute budget, permissions, triggers, caches, retention, and application
+gates are unchanged. Only the reviewed lint requirements hash is updated;
+required hosted checks still apply to the final head.

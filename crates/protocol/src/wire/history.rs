@@ -115,14 +115,13 @@ pub enum Event {
     PlaneReturned,
 }
 
-/// Validated development inputs, never arbitrary world-state edits.
-
+/// Typed content of an actor-scoped History entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HistoryContent {
     /// A disclosed perception without access to the action that triggered it.
     Narration {},
-    /// Backend narration disclosed only to the authenticated player who acted.
+    /// Backend narration disclosed to the designated recipient for this actor.
     PrivateNarration {
         recipient: String,
     },
@@ -133,6 +132,7 @@ pub enum HistoryContent {
     Travel {
         destination: String,
     },
+    /// Validated development inputs, never arbitrary world-state edits.
     Wizard {
         summary: String,
         rewind: bool,

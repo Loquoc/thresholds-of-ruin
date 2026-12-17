@@ -577,20 +577,40 @@ pub const MAX_GAMEPLAY_NARRATION_LINES: usize = 16;
 
 /// Character-bound feedback from an actual committed resolution. The
 /// transaction that settled it need not belong to this character.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommittedActionFeedback {
     StrikeUnavailable {
         actor: crate::ActorId,
         intention: crate::IntentionId,
         strike: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<crate::combat::StrikeUnavailableReason>,
+    },
+    Interrupted {
+        actor: crate::ActorId,
+        intention: crate::IntentionId,
+        reason: ActionInterruptionReason,
     },
 }
 
+/// Disclosed reasons for an admitted action that could not complete.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ActionInterruptionReason {
+    DoorAlreadyOpen,
+    DoorAlreadyClosed,
+    MeleeOutOfReach {
+        /// Event-time display name; never a reference to a later observation.
+        target_name: Option<String>,
+    },
+    MutualSightUnavailable,
+}
+
 impl CommittedActionFeedback {
-    pub fn recipient(self) -> crate::ActorId {
+    pub fn recipient(&self) -> crate::ActorId {
         match self {
-            Self::StrikeUnavailable { actor, .. } => actor,
+            Self::StrikeUnavailable { actor, .. } | Self::Interrupted { actor, .. } => *actor,
         }
     }
 }

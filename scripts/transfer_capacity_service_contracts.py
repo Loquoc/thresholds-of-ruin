@@ -167,6 +167,74 @@ class TransferCapacityServiceContracts(UtilityServiceHarness):
                 invalid = page(peer, branch, refusal["id"])
                 self.assertIsInstance(invalid, tuple)
 
+    def test_automatic_pickup_refusal_follows_the_character_not_the_account(self):
+        owner = self.peers[1]
+
+        def drain(peer):
+            result = self.host.call("drain", case=self.case, connection=peer)
+            self.assertTrue(result["live"])
+            self.assertIsNone(result["closing"])
+            return [json.loads(raw) for raw in result["frames"]]
+
+        def query(peer, request):
+            self.serial += 1
+            self.host.request(case=self.case, connection=peer, request_id=f"automatic-{self.serial}",
+                              request=request)
+            return drain(peer)
+
+        def connect(role):
+            peer = self.host.call("connect", case=self.case, role=role, user="successor",
+                                  actors=[1])["connection"]
+            rows = query(peer, {"type": "attach", "actor": "1"})
+            self.assertFalse(any(r["type"] == "error" for r in rows))
+            return peer
+
+        def page(peer, branch=None, before=None):
+            req = {"type": "history", "limit": 1, "before": before}
+            if branch is not None:
+                req.update(type="history_branch", branch=branch)
+            row, = [r for r in query(peer, req) if r["type"] in ("history", "error")]
+            return row["page"] if row["type"] == "history" else (row["code"], row["message"])
+
+        successor = connect("player")
+        spectator = connect("spectator")
+        before = self.snapshot()
+        move = self.command(before, {"type": "move", "direction": "east"})
+        context = move["context"]
+        setting = query(owner, {"type": "set_auto_pickup", "context": context,
+                                "branch": before["branch"], "revision": "1",
+                                "policy": {"categories": ["misc"], "recover_own": False}})
+        self.assertFalse(any(r["type"] == "error" for r in setting))
+        move = self.command(self.snapshot(), {"type": "move", "direction": "east"})
+        move_receipt, = [r["receipt"] for r in query(owner, move) if r["type"] == "ack"]
+        self.assertEqual(move_receipt["phase"], "queued")
+        drain(successor)
+        drain(spectator)
+        errors = [[], [], []]
+        for _ in range(16):
+            self.assertEqual(self.host.call("step", case=self.case), {"status": "progress"})
+            for index, peer in enumerate((owner, successor, spectator)):
+                errors[index].extend(r["message"] for r in drain(peer) if r["type"] == "error")
+            if errors[0]:
+                break
+        self.assertEqual(errors, [[CAPACITY_MESSAGE], [], []])
+        self.assertFalse(any(r["type"] == "error" for r in query(owner, {"type": "release_control"})))
+        self.assertFalse(any(r["type"] == "error" for r in query(successor, {"type": "acquire_control"})))
+
+        for branch in (None, before["branch"]):
+            from_owner = page(owner, branch)
+            from_successor = page(successor, branch)
+            self.assertEqual([r.get("narration") for r in from_owner["entries"]], [[CAPACITY_MESSAGE]])
+            self.assertEqual([r.get("narration") for r in from_successor["entries"]], [[CAPACITY_MESSAGE]])
+            refusal, = from_successor["entries"]
+            self.assertEqual(refusal["id"], from_owner["entries"][0]["id"])
+            self.assertEqual(refusal["content"], {"type": "private_narration", "recipient": "successor"})
+            watched = page(spectator, branch)
+            self.assertEqual(watched, page(successor, branch, refusal["id"]))
+            self.assertIsNone(watched["older_before"])
+            self.assertEqual([r["content"]["action"]["type"] for r in watched["entries"]], ["move"])
+            self.assertIsInstance(page(spectator, branch, refusal["id"]), tuple)
+
     def test_item_history_belongs_to_the_character_across_controller_handoffs(self):
         first = self.peers[1]
 

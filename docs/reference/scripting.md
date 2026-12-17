@@ -52,6 +52,29 @@ a small work budget, and checks that every handler exists, every filter fits
 its kind and every anchor resolves. Script bytes join the certificate's files,
 so an edited script makes the certificate stale.
 
+## Build-time region dressing
+
+Set `dress_region = "biomes.dress_region"` in `[scripting]` and include
+`scripts/biomes.luau` in that section’s `scripts` list. See the
+[Rogue manifest](../../scenarios/rogue/scenario.toml) and
+[handler](../../scenarios/rogue/scripts/biomes.luau).
+
+This hook runs during construction after geometry and initial population.
+It receives a context with region identity, depth, optional family, size and
+room summaries with bounds, light, stairs and creature archetypes, not gameplay
+facts. Room kind uses generator metadata when available. The server does not
+currently supply a parent biome. Deterministic `random(min, max)` and
+`floor_roll(depth, tag, min, max)` are independent of gameplay randomness.
+
+Return optional `default_biome` and `default_style`, up to 64 ordered
+`areas` and up to 512 sparse `face_overrides`. An area takes inclusive local
+`min` and `max` triples; an override takes a local `at` triple and `face`:
+`-x`, `+x`, `-y`, `+y`, `-z` or `+z`. The server validates style tokens
+and bounds before installing the output. This hook does not expose gameplay
+effects or alter topology. See the [context and result parser](../../crates/scripting/src/dress.rs).
+
+## Gameplay hooks
+
 ### Hook kinds
 
 | Kind | Fact fields | Filters |
@@ -128,6 +151,8 @@ handler returns.
 | `ctx:reveal_plane(actor, plane)` | Teach an actor what a plane is |
 | `ctx:open_channel(observer, target)` | Let `observer` perceive and strike `target` across the planes until `target` next acts |
 | `ctx:win(actor?, { continue? })`, `ctx:lose(actor?)` | Win or lose an adventure run; `continue = true` records the victory and keeps playing |
+| `ctx:set_region_style(region, style, { area?, min?, max? }?)` | Set the region’s default style, a named area (new areas need inclusive bounds), or one cell (equal min and max without an area ID) |
+| `ctx:set_face_override(cell, face, override)`, `ctx:clear_face_override(cell, face)` | Set or clear one face’s style override using the same six directions as region dressing |
 | `ctx:end_arena(faction?)` | End an arena with a participant faction as winner, or nobody |
 | `ctx:set_goal(text, { cell?, to? })`, `ctx:clear_goal({ to? })` | The goal clients show; `to` is an actor, otherwise every character |
 

@@ -40,11 +40,8 @@ class IntentionProcesses(ProcessTestCase):
     def test_refusal_is_recorded_and_reopens_from_a_checkpoint(self):
         self.check_refusal(1)
 
-    def check_refusal(self, interval, *, verify_text=True):
-        from contextlib import closing
-
-        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE, fixture
-        from utility_potions_package import observation
+    def pickup_capacity_package(self):
+        from transfer_capacity_service_contracts import fixture
 
         data = fixture()
         package = self.directory / "pickup-capacity"
@@ -55,6 +52,82 @@ class IntentionProcesses(ProcessTestCase):
         result = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
+        return package
+
+    def test_admitted_automatic_pickup_explains_capacity_after_replay(self):
+        from contextlib import closing
+
+        from checkpoint_payload import read_records
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE
+        from utility_potions_package import observation
+
+        package = self.pickup_capacity_package()
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        owner, initial = self.client()
+        watcher, watched = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertFalse(watched["has_control"])
+        setting = self.request(owner, {
+            "type": "set_auto_pickup", "context": initial["input_context"],
+            "branch": initial["branch"], "revision": "1",
+            "policy": {"categories": ["misc"], "recover_own": False},
+        })
+        self.assertIsNone(setting["error"])
+        start = len(owner.transcript)
+        walked = self.act(owner, {"type": "move", "direction": "east"})
+        def capacity_error(frame):
+            m = frame.get("message") or {}
+            return m.get("type") == "error" and m.get("message") == CAPACITY_MESSAGE
+        if not any(capacity_error(json.loads(line)) for line in owner.transcript[start:]):
+            self.frame(owner, capacity_error)
+        self.assertIsNone(walked["error"])
+        after = observation(self.request(owner, {"type": "observe"}))
+        self.assertFalse(any(r["reachable"] for r in observation(initial)["ground_items"]))
+        self.assertGreater(int(after["tick"]), int(observation(initial)["tick"]))
+        self.assertEqual(after["tick"], observation(walked)["tick"])
+        self.assertEqual([i["quantity"] for i in after["inventory"]], ["2"])
+        self.assertEqual([r["item"]["quantity"] for r in after["ground_items"] if r["reachable"]],
+                         [str(LARGE_PILE)] * 2)
+
+        def reasons(peer):
+            return [row for row in paged_history(self, peer)
+                    if CAPACITY_MESSAGE in row.get("narration", [])]
+
+        visible = reasons(owner)
+        self.assertEqual(len(visible), 1, "the admitted automatic failure was visible live but lost from History")
+        reason, = visible
+        self.assertEqual(reason["audience"], "private")
+        self.assertEqual(reasons(watcher), [])
+        self.assertFalse(any(capacity_error(json.loads(line)) for line in watcher.transcript))
+        self.flush_save(actor=1)
+        owner.stop(save=False)
+        watcher.stop(save=False)
+        server.stop(save=False)
+        shutil.rmtree(package)
+        with closing(sqlite3.connect(self.save)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM checkpoint").fetchone(), (0,))
+            records = read_records(db)
+        automatic, = [r["entry"] for r in records
+                      if r["entry"]["content"]["type"] == "automatic_pickup_admitted"]
+        failure, = [r for r in records if r["entry"]["content"]["type"] == "intention_failed"]
+        self.assertEqual(failure["entry"]["id"], reason["id"])
+        content = failure["entry"]["content"]
+        self.assertEqual(content["admission"], automatic["id"])
+        self.assertEqual(content["refusal"], "pickup_stack_capacity")
+        self.assertEqual(content["intention"], automatic["content"]["intention"])
+        self.assertEqual(failure["before_tick"], failure["after_tick"])
+        self.server("--checkpoint-interval", 0, seed=None)
+        owner, _ = self.client()
+        watcher, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(reasons(owner), visible)
+        self.assertEqual(reasons(watcher), [])
+
+    def check_refusal(self, interval, *, verify_text=True):
+        from contextlib import closing
+
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE
+        from utility_potions_package import observation
+
+        package = self.pickup_capacity_package()
         server = self.server("--checkpoint-interval", interval, scenario=package, seed=42)
         player, initial = self.client()
         watcher, _ = self.client(SPECTATOR_TOKEN, observe=True)
@@ -166,6 +239,150 @@ class IntentionProcesses(ProcessTestCase):
             lines = text.command("history")
             self.assertEqual(lines.count(CAPACITY_MESSAGE), expected)
             text.stop(save=False)
+
+    def test_unfunded_execution_preserves_the_same_reason_in_private_history(self):
+        from checkpoint_payload import read_records
+        from discovery_package import write_package
+        from utility_potions_package import fixture, observation
+
+        data = fixture()
+        data["manifest"]["characters"][0]["loadout"] = [
+            {"archetype": "rogue.mace", "quantity": 1, "equipped_slot": 0},
+            {"archetype": "rogue.dart", "quantity": 12},
+        ]
+        data["regions"][0]["actors"][0].update(archetype="rogue.hobgoblin", at=[4, 2, 0])
+        package = write_package(self, data, "unfunded-throw-history")
+        server = self.server("--checkpoint-interval", 0, scenario=package)
+        player, current = self.client()
+        helper, _ = self.client(actor=3)
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        failure = None
+        for attempt in range(12):
+            before = observation(current)
+            dart = next(item["id"] for item in before["inventory"] if item["name"] == "dart")
+            action = {"type": "use_ability", "id": "rogue.throw", "supplies": {"kind": "carried"},
+                      "invocation": {"aim": {"kind": "directional_projectile", "direction": "east",
+                                             "delivery": {"kind": "throw", "source": {
+                                                 "kind": "carried", "item": dart, "socket": 10}}},
+                                     "weapon": {"kind": "default"}}}
+            accepted = self.command(player, {"type": "act", "action": action})
+            self.assertIsNone(accepted["error"], accepted["error"])
+            queued = next(i for i in accepted["intentions"] if i["phase"] == "queued")
+            if attempt == 0:
+                self.assertIsNone(self.command(helper, {"type": "act", "action": {"type": "wait"}})["error"])
+            settled = self.frame(player, lambda f: any(lifecycle(f, queued["intention"], phase)
+                                                       for phase in ("resolved", "failed")))
+            body = settled["message"]["update"]["body"]
+            current = self.picture_after(player, self.request(player, {"type": "observe"}))
+            if body["status"]["phase"] == "failed":
+                failure = body["failure"]
+                after = observation(current)
+                self.assertEqual(after["tick"], before["tick"])
+                self.assertEqual(after["inventory"], before["inventory"])
+                self.assertEqual(after["combat"]["own_stats"]["resources"],
+                                 before["combat"]["own_stats"]["resources"])
+                break
+        self.assertEqual(failure, "unfunded")
+        cue = "You cannot pay the cost of this action."
+        matching = [row for row in paged_history(self, player) if cue in row.get("narration", [])]
+        self.assertEqual(len(matching), 1)
+        row, = matching
+        self.assertEqual(row["audience"], "private")
+        self.assertEqual(row["content"], {"type": "private_narration", "recipient": "local"})
+        self.assertEqual(row["narration"], [cue])
+        spectator_rows = paged_history(self, spectator)
+        self.assertNotIn(row["id"], [r["id"] for r in spectator_rows])
+        bodies = ((json.loads(raw).get("message") or {}).get("update", {}).get("body", {})
+                  for raw in spectator.transcript if raw.startswith("{"))
+        self.assertTrue(all(body.get("failure") is None for body in bodies
+                            if body.get("type") == "intention"))
+        missing = row["id"][:-1] + ("a" if row["id"][-1] != "a" else "b")
+        for scope in ({"type": "history"}, {"type": "history_branch", "branch": row["branch"]}):
+            def refused_anchor(identity):
+                ready = self.request(spectator, scope | {"before": identity, "limit": 1})
+                self.assertIsNotNone(ready["error"])
+                return ready["error"]
+
+            self.assertEqual(refused_anchor(row["id"]), refused_anchor(missing))
+
+        self.flush_save()
+        for client in (spectator, helper, player):
+            client.stop(save=False)
+        server.stop(save=False)
+        with sqlite3.connect(self.save) as archive:
+            self.assertEqual(archive.execute("SELECT count(*) FROM checkpoint").fetchone(), (0,))
+            stored, = [r["entry"]["content"] for r in read_records(archive)
+                       if r["entry"]["id"] == row["id"]]
+        self.assertEqual((stored["type"], stored["refusal"]), ("intention_failed", "unfunded"))
+        self.assertNotIn(cue, json.dumps(stored))
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 0, seed=None)
+        player, _ = self.client()
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual([r for r in paged_history(self, player) if r["id"] == row["id"]], [row])
+        self.assertNotIn(row["id"], [r["id"] for r in paged_history(self, spectator)])
+        text = self.launch("tor-client-text", ["--script", "--observe", "--connect", self.address])
+        text.until(lambda line: line == "Ready.")
+        self.assertEqual(text.command("history").count(cue), 1)
+        text.stop(save=False)
+
+    def test_queued_transfer_refusal_survives_journal_replay_privately(self):
+        from transfer_capacity_service_contracts import fixture
+
+        data = fixture()
+        creature = dict(data["manifest"]["characters"][0]["creature"], name="carrier")
+        data["regions"][0]["actors"] = [{"id": 2, "at": [2, 2, 0],
+                                         "turn_ticks": 100, "controller": "external",
+                                         "creature": creature}]
+        package = self.directory / "queued-transfer"
+        (package / "regions").mkdir(parents=True)
+        (package / "scenario.toml").write_text(toml_source(data["manifest"]), encoding="utf-8")
+        (package / "regions/1.toml").write_text(toml_source(data["regions"][0]), encoding="utf-8")
+        (package / "rules.toml").write_text(data["rules"], encoding="utf-8")
+        subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                       check=True, capture_output=True, text=True, timeout=30)
+        server = self.server("--checkpoint-interval", 0, scenario=package, wizard=True)
+        wizard = self.wizard()
+        first, _ = self.client()
+        mover, before = self.client(actor=2)
+        spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
+        source = before["state"]["observation"]
+        pile = next(row["item"] for row in source["ground_items"] if row["reachable"])
+        queued = self.command(mover, {"type": "act", "action": {
+            "type": "take_batch", "selection": [{"item": pile["id"], "quantity": "1"}]}})
+        self.assertIsNone(queued["error"])
+        admission, = queued["intentions"]
+        self.assertEqual(admission["phase"], "queued")
+        self.wizard_command(wizard, "teleport 2 1 3 2 0")
+        self.assertIsNone(self.act(first, {"type": "wait"})["error"])
+        phase = self.frame(mover, lambda f: lifecycle(f, admission["intention"], "failed"))
+        self.assertEqual(phase["intentions"], [])
+        denial = self.frame(mover, lambda f: (f.get("message") or {}).get("type") == "error")
+        reason = denial["message"]["message"]
+        self.assertEqual(reason, "A selected item is unavailable. Refresh the selection and try again.")
+        own, = [row for row in paged_history(self, mover) if reason in row.get("narration", ())]
+        self.assertEqual(own["narration"], [reason])
+        self.assertEqual(own["content"], {"type": "private_narration", "recipient": "local"})
+        self.assertFalse(any(reason in row.get("narration", ())
+                             for row in paged_history(self, spectator)))
+        self.assertNotIn(reason, "\n".join(spectator.transcript))
+        self.flush_save()
+        for client in (first, mover, wizard, spectator):
+            client.stop(save=False)
+        server.stop(save=False)
+        from checkpoint_payload import read_records
+        with sqlite3.connect(self.save) as db:
+            refusal, = [row["entry"]["content"] for row in read_records(db)
+                        if row["entry"]["content"]["type"] == "intention_failed"]
+        self.assertEqual(refusal["refusal"], "transfer_item_unavailable")
+        self.assertNotIn(reason, json.dumps(refusal))
+        self.server("--checkpoint-interval", 0, seed=None, wizard=True)
+        restored, _ = self.client(actor=2)
+        restored_spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
+        self.assertEqual([row for row in paged_history(self, restored)
+                          if reason in row.get("narration", ())], [own])
+        self.assertFalse(any(reason in row.get("narration", ())
+                             for row in paged_history(self, restored_spectator)))
 
     def test_decimal_readiness_revisions_cross_digit_boundaries_in_real_play(self):
         self.server(scenario="two-room")
@@ -618,6 +835,174 @@ class IntentionProcesses(ProcessTestCase):
         owner, _ = self.client(WIZARD_TOKEN, actor=SPAWNED)
         self.assertEqual(history_rows(owner), stored)
 
+    def test_queued_door_command_explains_visible_already_closed_door(self):
+        self.check_queued_door_command_already_satisfied(open_before=True, checkpoint_interval=0)
+
+    def test_queued_door_command_explains_visible_already_open_door(self):
+        self.check_queued_door_command_already_satisfied(open_before=False, checkpoint_interval=1)
+
+    def test_displaced_door_request_does_not_name_current_state_out_of_reach(self):
+        self.check_queued_door_command_already_satisfied(open_before=True, displaced=True)
+
+    def check_queued_door_command_already_satisfied(self, *, open_before, displaced=False, checkpoint_interval=0):
+        package = self.directory / "interior-door"
+        shutil.copytree(ROOT / "scenarios/two-room", package)
+        region_file = package / "regions/1.toml"
+        region = tomllib.loads(region_file.read_text(encoding="utf-8"))
+        region["doors"].append({"id": 77, "at": [3, 1, 0], "open": open_before, "height": 2})
+        region_file.write_text(toml_source(region), encoding="utf-8")
+        validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix),
+                                    "validate", package],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        server = self.server("--checkpoint-interval", checkpoint_interval, wizard=True, scenario=package)
+        wizard = self.wizard()
+        self.wizard_command(wizard, "actor 75 1 3 0 0")
+        self.wizard_command(wizard, "teleport 1 1 2 1 0")
+        mover, _ = self.client()
+        closer, first = self.client(WIZARD_TOKEN, actor=SPAWNED)
+        self.assertIsNone(self.act(mover, {"type": "wait"})["error"])
+        pending = self.request(mover, {"type": "observe"})
+        watcher, watched = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(watched["state"]["observation"]["position"],
+                         pending["state"]["observation"]["position"])
+        view = pending["state"]["observation"]
+        start = view["position"]
+
+        def reachable_door(frame):
+            cells = frame["state"]["observation"]["visible_cells"]
+            matching, = [c for c in cells if c.get("door") and c["door"]["reachable"]]
+            return matching
+
+        first_cell = reachable_door(first)
+        pending_cell = reachable_door(pending)
+        self.assertEqual(first_cell["position"], {"x": 0, "y": 1, "z": 0})
+        self.assertEqual(pending_cell["position"], {"x": 1, "y": 0, "z": 0})
+        target = first_cell["door"]
+        pending_target = pending_cell["door"]
+        self.assertEqual(target["open"], open_before)
+        self.assertEqual(pending_target["open"], open_before)
+        change = {"type": "set_door", "door": target["id"], "open": not open_before}
+        accepted = self.command(mover, {"type": "act", "action": change | {"door": pending_target["id"]}})
+        self.assertIsNone(accepted["error"])
+        queued, = accepted["intentions"]
+        self.assertEqual(queued["phase"], "queued")
+        identity = queued["intention"]
+        self.assertEqual(accepted["state"]["observation"]["position"], start)
+        if displaced:
+            self.wizard_command(wizard, "teleport 1 1 0 0 0")
+            displaced_view = self.request(mover, {"type": "snapshot"})["state"]["observation"]
+            self.assertFalse(any((c.get("door") or {}).get("reachable")
+                                 for c in displaced_view["visible_cells"]))
+        changed = self.act(closer, change)
+        self.assertIsNone(changed["error"])
+        self.assertEqual(reachable_door(changed)["door"]["open"], not open_before)
+        # The faster closer has one more turn before the queued command is due.
+        self.assertIsNone(self.act(closer, {"type": "wait"})["error"])
+
+        live = []
+
+        def finished(frame):
+            body = ((frame.get("message") or {}).get("update") or {}).get("body") or {}
+            if body.get("type") == "outcome":
+                live.extend(s["text"] for f in body["facts"]["facts"]
+                            if f["kind"] == "user_message" for s in f["segments"] if "text" in s)
+            return lifecycle(frame, identity, "failed")
+
+        failure = self.frame(mover, finished)
+        self.assertEqual(failure["intentions"], [])
+        if not displaced:
+            self.assertEqual(failure["state"]["observation"]["position"], start)
+
+        if not displaced:
+            snapshot = self.request(mover, {"type": "snapshot"})
+            self.assertEqual(reachable_door(snapshot)["door"]["open"], not open_before)
+        if not displaced:
+            watched_now = self.request(watcher, {"type": "observe"})
+            watched_cell, = [cell for cell in watched_now["state"]["observation"]["visible_cells"]
+                             if cell["position"] == pending_cell["position"]]
+            self.assertEqual(watched_cell["door"]["open"], not open_before)
+        cue = "The door is already closed." if open_before else "The door is already open."
+        count = 0 if displaced else 1
+        with self.subTest(surface="live"):
+            self.assertEqual(live.count(cue), count, live)
+
+        def page(observer, scope, before=None):
+            observer.write(json.dumps({"type": "request", "request":
+                scope | {"before": before, "limit": 1}}))
+            result = self.frame(observer, lambda f: (f.get("message") or {}).get("type")
+                                in ("history", "error"))
+            ready = self.frame(observer, lambda f: f["type"] == "ready")
+            message = result["message"]
+            if message["type"] == "error":
+                self.assertIsNotNone(ready["error"])
+                return message["code"], message["message"]
+            self.assertIsNone(ready["error"])
+            return message["page"]
+
+        def history_rows(client, before=None):
+            return [entry for entry in paged_history(self, client, before) if cue in entry.get("narration", [])]
+
+        stored = history_rows(mover)
+        with self.subTest(surface="history"):
+            self.assertEqual(len(stored), count, stored)
+            if stored:
+                narrated, = stored
+                self.assertEqual(narrated["content"]["type"], "private_narration")
+                self.assertEqual(narrated["audience"], "private")
+                self.assertEqual(history_rows(mover, narrated["id"]), [])
+        self.assertEqual(history_rows(closer), [])
+
+        scopes = ({"type": "history"},
+                  {"type": "history_branch", "branch": pending["branch"]})
+
+        def spectator_pages(spectator, owner):
+            rows = paged_history(self, spectator)
+            self.assertNotIn(cue, "\n".join(spectator.transcript))
+            pages = [page(spectator, scope) for scope in scopes]
+            for scope, seen in zip(scopes, pages):
+                self.assertIsInstance(seen, dict, seen)
+                if stored:
+                    private_id = stored[0]["id"]
+                    self.assertFalse(any(row["id"] == private_id for row in rows))
+                    self.assertNotEqual(seen["older_before"], private_id)
+                    self.assertIsInstance(page(owner, scope, private_id), dict)
+                    unrelated = private_id[:-1] + ("a" if private_id[-1] != "a" else "b")
+                    rejected = page(spectator, scope, private_id)
+                    self.assertIsInstance(rejected, tuple)
+                    self.assertEqual(rejected, page(spectator, scope, unrelated))
+            return rows, pages
+
+        watched_history = spectator_pages(watcher, mover)
+        self.flush_save(actor=1)
+        for client in (mover, closer, watcher, wizard):
+            client.stop(save=False)
+        server.stop(save=False)
+        from checkpoint_payload import read_records
+        with sqlite3.connect(self.save) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM checkpoint").fetchone(),
+                             (int(checkpoint_interval > 0),))
+            records = read_records(db)
+        failed, = [row for row in records if row["entry"]["content"]["type"] == "intention_failed"
+                   and row["entry"]["content"]["admission"] == queued["entry_id"]]
+        self.assertEqual(failed["before_tick"], failed["after_tick"])
+        feedback = [fact for row in records
+                    for fact in (row.get("hooks") or {}).get("committed_action_feedback", [])
+                    if fact["kind"] == "interrupted"]
+        self.assertEqual(feedback, [] if displaced else [{
+            "kind": "interrupted", "actor": 1, "intention": failed["entry"]["content"]["intention"],
+            "reason": "door_already_closed" if open_before else "door_already_open",
+        }])
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", checkpoint_interval, wizard=True, seed=None)
+        owner, _ = self.client()
+        reopened_watcher, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        with self.subTest(surface="replay"):
+            restored = history_rows(owner)
+            self.assertEqual(len(restored), count, restored)
+            self.assertEqual(restored, stored)
+            self.assertEqual(spectator_pages(reopened_watcher, owner), watched_history)
+
     def test_queued_step_does_not_blame_a_wall_beside_its_displaced_origin(self):
         server = self.server("--checkpoint-interval", 0, wizard=True, scenario="two-room")
         wizard = self.wizard()
@@ -704,7 +1089,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertSpectatorStateEqual(resolved_watch["state"], resolved["state"])
         self.assertEqual(resolved_watch["intentions"], [])
 
-    def combat_pair(self, case, *, dark_landing=False, forced_miss=False):
+    def combat_pair(self, case, *, dark_landing=False, forced_miss=False, hallucination=False):
         package = self.directory / case
         shutil.copytree(ROOT / "scenarios/tests/dungeon-loop", package)
         path = package / "regions/1.toml"
@@ -721,6 +1106,13 @@ class IntentionProcesses(ProcessTestCase):
             bonus = "bonus = 100, wind_up = 20"
             self.assertEqual(manifest.count(bonus), 1)
             path.write_text(manifest.replace(bonus, "bonus = -100, wind_up = 20"), encoding="utf-8")
+        if hallucination:
+            rules = package / "rules.toml"
+            production = tomllib.loads((ROOT / "scenarios/rogue/rules.toml").read_text(encoding="utf-8"))
+            condition, = [row for row in production["overrides"]
+                          if row["path"] == ["conditions", "rogue.hallucinating"]]
+            rules.write_text(rules.read_text(encoding="utf-8")
+                             + "\n" + toml_source({"overrides": [condition]}), encoding="utf-8")
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix),
                                     "validate", package],
                                    capture_output=True, text=True, timeout=30)
@@ -763,12 +1155,30 @@ class IntentionProcesses(ProcessTestCase):
         return [segment["text"] for fact in facts if fact["kind"] == "user_message"
                 for segment in fact["segments"] if "text" in segment]
 
-    def reopened_history(self, package, server, delver, guard, owner):
+    def reopened_history(self, package, server, delver, guard, owner, *, interruption=None):
         self.flush_save(actor=1)
         delver.stop(save=False)
         guard.stop(save=False)
         server.stop(save=False)
         shutil.rmtree(package)
+        if interruption is not None:
+            from contextlib import closing
+
+            from checkpoint_payload import read_records
+
+            row_id, target_name, settled_elsewhere = interruption
+            with closing(sqlite3.connect(self.save)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM checkpoint").fetchone(), (0,))
+                entries = read_records(db)
+            admitted, = [row["entry"]["content"]["intention"] for row in entries
+                         if row["entry"]["actor"] == owner
+                         and row["entry"]["content"]["type"] == "intention_admitted"]
+            settled, = [row for row in entries if row["entry"]["id"] == row_id]
+            self.assertEqual(settled["entry"]["actor"] != owner, settled_elsewhere)
+            self.assertEqual(settled["hooks"]["committed_action_feedback"], [{
+                "kind": "interrupted", "actor": owner, "intention": admitted,
+                "reason": {"melee_out_of_reach": {"target_name": target_name}},
+            }])
         self.server("--checkpoint-interval", 0, wizard=True, seed=None)
         restored, _ = (self.client() if owner == 1 else self.client(WIZARD_TOKEN, actor=2))
         return paged_history(self, restored)
@@ -788,31 +1198,90 @@ class IntentionProcesses(ProcessTestCase):
         cue = f'The {target["name"]} is out of reach before you strike.'
         records = [row for row in history if cue in row.get("narration", [])]
         self.assertEqual((self.message_lines(facts).count(cue), len(records)), (1, 1))
-        self.assertEqual(records[0]["content"], {"type": "narration"})
         return cue, records
+
+    def assert_retreat_privacy(self, watcher, cue, records):
+        # Reading History also drains the preceding live outcome on this connection.
+        rows = paged_history(self, watcher)
+        leaked = [line for frame in watcher.transcript for line in json.loads(frame).get("narration", [])
+                  if line == cue]
+        self.assertEqual(leaked, [], "private failure appeared live")
+        self.assertNotIn(records[0]["id"], [row["id"] for row in rows])
+        self.assertEqual(records[0]["audience"], "private")
+        self.assertEqual(records[0]["content"]["type"], "private_narration")
+        return rows
 
     def test_visible_retreat_before_queued_melee_starts(self):
         package, server, (delver, _), (guard, current) = self.combat_pair("queued-melee-retreat")
         initial = current["state"]["observation"]
+        watcher, watched = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
+        self.assertFalse(watched["has_control"])
         aim, identity = self.admit_melee(guard, initial, "delver")
         movement = self.act(delver, {"type": "move", "direction": "west"})
         self.assertIsNone(movement["error"], movement["error"])
         cue, records = self.assert_retreat_failure(identity, guard, initial, aim, -1, 0)
         self.assertFalse(any(cue in r.get("narration", []) for r in paged_history(self, delver)))
-        restored = self.reopened_history(package, server, delver, guard, 2)
+        watched_history = self.assert_retreat_privacy(watcher, cue, records)
+        watcher.stop(save=False)
+        restored = self.reopened_history(package, server, delver, guard, 2,
+                                         interruption=(records[0]["id"], aim["name"], False))
         self.assertEqual([r for r in restored if cue in r.get("narration", [])], records)
+        reopened, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
+        self.assertEqual(self.assert_retreat_privacy(reopened, cue, records), watched_history)
 
     def test_visible_retreat_during_committed_melee_windup(self):
         package, server, (delver, current), (guard, _) = self.combat_pair("started-melee-retreat")
         initial = current["state"]["observation"]
+        watcher, watched = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertFalse(watched["has_control"])
         aim, identity = self.admit_melee(delver, initial, "ruin guard")
         self.frame(delver, lambda frame: lifecycle(frame, identity, "started"))
         movement = self.act(guard, {"type": "move", "direction": "east"})
         self.assertIsNone(movement["error"], movement["error"])
         cue, records = self.assert_retreat_failure(identity, delver, initial, aim, 1, 1)
         self.assertFalse(any(cue in r.get("narration", []) for r in paged_history(self, guard)))
-        restored = self.reopened_history(package, server, delver, guard, 1)
+        watched_history = self.assert_retreat_privacy(watcher, cue, records)
+        watcher.stop(save=False)
+        restored = self.reopened_history(package, server, delver, guard, 1,
+                                         interruption=(records[0]["id"], aim["name"], True))
         self.assertEqual([r for r in restored if cue in r.get("narration", [])], records)
+        reopened, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(self.assert_retreat_privacy(reopened, cue, records), watched_history)
+
+    def test_visible_retreat_during_hallucination_explains_reach_without_naming_target(self):
+        package, server, (delver, current), (guard, _) = self.combat_pair(
+            "partly-disclosed-melee-retreat", hallucination=True)
+        initial = current["state"]["observation"]
+        watcher, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        aim, identity = self.admit_melee(delver, initial, "ruin guard")
+        self.frame(delver, lambda frame: lifecycle(frame, identity, "started"))
+        wizard = self.wizard()
+        self.wizard_command(wizard, "condition apply 1 rogue.hallucinating 1000")
+        self.assertIsNone(self.act(guard, {"type": "move", "direction": "east"})["error"])
+        phase, pending, view, facts = self.finish_melee(delver, identity)
+        self.assertEqual((phase, pending, view["tick"]), ("failed", [], initial["tick"]))
+        self.assertTrue(any(row["condition"]["id"] == "rogue.hallucinating"
+                            for row in view["combat"]["own_stats"]["conditions"]))
+        visible, = [row for row in view["visible_actors"] if row["id"] == aim["id"]
+                    and row["position"]["z"] == 0]
+        self.assertEqual(visible["position"]["x"], aim["position"]["x"] + 1)
+        self.assertEqual(visible["name"], "", "the target is trackable but unnamed at failure")
+        self.assertFalse(any(fact["kind"] == "combat" for fact in facts))
+        cue = "Your target is out of reach before you strike."
+        live = [line for line in self.message_lines(facts) if "out of reach" in line]
+        self.assertEqual(live, [cue])
+        records = [row for row in paged_history(self, delver)
+                   if cue in row.get("narration", [])]
+        record, = records
+        self.assertEqual(record["narration"], [cue])
+        watched_history = self.assert_retreat_privacy(watcher, cue, records)
+        watcher.stop(save=False)
+        wizard.stop(save=False)
+        restored = self.reopened_history(package, server, delver, guard, 1,
+                                         interruption=(record["id"], None, True))
+        self.assertEqual([r for r in restored if r["id"] == record["id"]], records)
+        reopened, _ = self.client(SPECTATOR_TOKEN, observe=True)
+        self.assertEqual(self.assert_retreat_privacy(reopened, cue, records), watched_history)
 
     def test_retreat_into_darkness_does_not_disclose_hidden_cause(self):
         package, server, (delver, current), (guard, _) = self.combat_pair(

@@ -1396,8 +1396,14 @@ class Recorder(ProcessTestCase):
         self.record_nutrition(server_samples)
         self.record_named_levels(server_samples)
         self.record_magic_items(server_samples)
-        self.record_self_device(server_samples)
         from test_magic_items_process import MagicItemProcesses
+        remembered_floor = run_recording_case(
+            MagicItemProcesses("test_occluded_twins_keep_only_observed_charge_facts_after_reopen"),
+            "remembered_floor_samples")
+        self.assertEqual(set(remembered_floor), {"owner", "spectator"})
+        server_samples.update({f"zz.remembered_floor_{role}": sample
+                               for role, sample in remembered_floor.items()})
+        self.record_self_device(server_samples)
         server_samples["zz.known_zero_pickup"] = run_recording_case(
             MagicItemProcesses("test_owner_receives_known_zero_but_spectator_never_does"),
             "known_zero_pickup_sample")

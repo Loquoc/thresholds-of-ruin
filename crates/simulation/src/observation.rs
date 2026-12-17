@@ -700,6 +700,13 @@ pub struct GroundItemView {
     pub asset: Option<String>,
 }
 
+fn ground_charge_rows(items: &[GroundItemView]) -> impl Iterator<Item = ItemId> + '_ {
+    items
+        .iter()
+        .filter(|item| item.identified && item.presentation.is_none())
+        .map(|item| item.id)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownPlace {
     pub id: RegionId,
@@ -884,6 +891,7 @@ pub struct Observation {
 /// Shares the canonical projection and cosmetic policy with full Observation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapObservation {
+    pub remembered_charge_facts: Vec<(ItemId, u16)>,
     pub visible_cells: tor_world::Shared<Vec<CellView>>,
     pub ground_items: Vec<GroundItemView>,
     pub exits: Vec<ExitView>,
@@ -1307,11 +1315,23 @@ impl Game {
                 .raw_world_facts(self)
                 .project(self, id, &snapshot.cells);
         let mut view = MapObservation {
+            remembered_charge_facts: Vec::new(),
             visible_cells,
             ground_items,
             exits,
         };
         self.apply_hallucinated_map_presentation(id, &mut view, &snapshot.sight)?;
+        let actor = &self.actors[&id];
+        if !actor.known_charges.is_empty() {
+            view.remembered_charge_facts = ground_charge_rows(&view.ground_items)
+                .filter_map(|item| {
+                    actor
+                        .known_charges
+                        .remembered(item)
+                        .map(|count| (item, count))
+                })
+                .collect();
+        }
         self.validate_event_observation_capacity(id)?;
         Ok((view, snapshot.shared_cells()))
     }
@@ -1681,11 +1701,7 @@ impl Game {
         }
         self.apply_hallucinated_presentation(&mut view, sight)?;
         if !actor.known_charges.is_empty() {
-            view.remembered_charge_facts = view
-                .ground_items
-                .iter()
-                .filter(|item| item.identified && item.presentation.is_none())
-                .map(|item| item.id)
+            view.remembered_charge_facts = ground_charge_rows(&view.ground_items)
                 .chain(
                     view.inventory
                         .iter()

@@ -4,7 +4,7 @@ The largest demonstrated steady-state win came from publishing fewer deformed me
 
 ## What the measurements support
 
-These are Windows RTX 2060 DX12 optimized development observations at different commits. The crowd runs used a local server, the same saved scene, view distance 34 and 101 visible actors. Compare within a row only. The offline captures run the actual renderer on a scripted clock. They measure work and geometry independent of real-time presentation.
+The historical measurements below are Windows RTX 2060 DX12 optimized development observations at different commits. The crowd runs used a local server, the same saved scene, view distance 34 and 101 visible actors. Compare within a row only. The offline captures run the actual renderer on a scripted clock. They measure work and geometry independent of real-time presentation.
 
 | Investigation | Evidence | Decision |
 |---|---|---|
@@ -21,7 +21,7 @@ These are Windows RTX 2060 DX12 optimized development observations at different 
 2. **Compare animated crowds with the same number of visible garments.** High-back cloaks now use a static mesh and a small joint palette. Measure joint staging, propagation and GPU work alongside mesh uploads. Test moving and idle cost separately before extending this to native capes or fitted skirts. A simpler fallback is a lower resolution grid selected by projected size with hysteresis. Keep attachment rows and the torn edge.
 3. **Separate shape, fit and finish.** Reuse deterministic anatomical landmarks and unpainted surfaces across wardrobes. Resolve visible layers before mesh generation. Suppress a covered duplicate harness, retain visible side straps, and keep hidden support where a neighboring part still needs it. Do not drop an entire shirt because a chest plate covers its center. Test restore after removal, body extremes and mirrored poses. Keep material grain in local coordinates. Use tapered folds, seam geometry and lining contrast to distinguish fabrics. Fine embroidery needs more detail than vertex color on a sparse grid can carry. Use the cope as a reference for placing detail on the existing surface before increasing tessellation.
 4. **Budget terrain by visibility and motion.** Keep topology and silhouettes deterministic across chunk boundaries. Cache static material variation by world position and biome. Schedule distant decoration after nearby floors and walls, then measure movement through a seam, a light change, a door opening and pickup removal. Track remeshed chunks, peak resident bytes, upload size and p95 alongside screenshots. Reuse masonry edge profiles and vary wear, dampness and deposits by location. Keep contact edges and steps legible at tablet resolution.
-5. **Measure an Android tablet directly.** The default Low profile starts at half linear resolution with adaptive scaling, no bloom, ambient occlusion or shadows, and simplified rock shading. Use the same save, camera, route and action sequence. Record device, SoC, OS, graphics backend, refresh rate, effective render resolution, memory and temperature. Compare a cold run with at least ten minutes of repeated movement. Use Android FrameTimeline and GPU counters where available. Lock scale for CPU vs fill-rate experiments, then restore adaptive scaling. Compare serial and parallel scheduling on the device. Preserve text resolution and close facial detail. Treat 16.67 and 33.33 ms as candidate budgets for 60 and 30 Hz. Windows Low cannot establish either on Android.
+5. **Extend the Android measurements.** The [Android measurement guide](../../crates/client-3d/android/README.md#measuring-uneven-frame-delivery) includes a SurfaceFlinger sampler and matched Fire HD 10 debug runs. Those runs measured completed presentations, not release performance or the cost of embedded versus PC-hosted play. The default Low profile starts at half linear resolution with adaptive scaling, no bloom, ambient occlusion or shadows, and simplified rock shading. Use the same save, camera, route and action sequence. Record device, SoC, OS, graphics backend, refresh rate, effective render resolution, memory and temperature. Compare a cold run with at least ten minutes of repeated movement. Use Android FrameTimeline and GPU counters where available. Lock scale for CPU vs fill-rate experiments, then restore adaptive scaling. Compare serial and parallel scheduling on the device. Preserve text resolution and close facial detail. Treat 16.67 and 33.33 ms as candidate budgets for 60 and 30 Hz. Windows Low cannot establish either on Android.
 
 ## Cloak construction and limitations
 
@@ -41,9 +41,9 @@ The opaque cope now shares a procedurally drawn 512 × 512 textile across wearer
 
 The rear-view process test checks gold edges in two regions above the blue hem. Both regions had zero qualifying edges with the old vertex-painted trim. The new capture had 250 and 215. The final focused Windows run passed 228 Rust tests and six process tests. Android ARM64 compiled. No release or physical tablet timing is implied.
 
-## Engine decision
+## Engine and comparison baseline
 
-Keep both builds on Bevy 0.16.1 for this comparison. Evaluate [Bevy 0.20.1](https://github.com/bevyengine/bevy/releases/tag/v0.20.1) separately using the [migration guides](https://bevy.org/learn/migration-guides/). Port in version order and validate Android initialization, material and shader bindings, render schedule instrumentation, custom mesh extraction, offscreen capture and screenshots at each step. Recalibrate stage timers when schedules change. Use identical scenes and settings, compare startup, presentation, memory and thermals, and verify the visual baseline before switching. No measured improvement in this review depends on an engine upgrade.
+The comparisons above held Bevy at 0.16.1. The current [3D workspace manifest](../../crates/client-3d/Cargo.toml) uses 0.20.1. Do not compare current absolute stage timings with the older measurements as if the render schedule were unchanged. Use identical scenes and settings within a comparison and check startup, presentation, memory, thermals and the visual baseline separately.
 
 ## Verification scope
 
@@ -53,4 +53,4 @@ At a03f74a9, 200 selected Rust tests and five native Windows process tests passe
 
 - Use the client's `--frame-stats` option and `TOR_3D_PROFILE_BUILD=1` for live diagnostics. Toggle `TOR_RENDER_PROFILE=full,pace_hips=off` against `full` on identical copies of a closed save. Render and main schedule intervals overlap.
 - The [native process tests](../../crates/client-3d/scripts/test_client_process.py) contain the equipment and pose scripts. Inspect `cloth_contact.layers`, `cloaks` and `solver_fallbacks` together. An empty contact workload alone cannot prove cloth is drawn.
-- For release comparisons use the [performance harness](performance.md). These exploratory development samples have no release or tablet qualification.
+- For release comparisons use the [performance harness](performance.md). The historical Windows samples are not release or tablet qualification. See the Android guide for separate on-device evidence.
