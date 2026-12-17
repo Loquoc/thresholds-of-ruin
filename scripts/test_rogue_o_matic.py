@@ -7054,3 +7054,320 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             with self.subTest(depth=depth, reason=reason):
                 player = Adventurer(3, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
                 self.assertEqual(choose(player, player_turn(room, inventory=inventory)), (Move(direction), reason))
+
+
+class GeneralSolverPolicyTests(unittest.TestCase):
+    def test_runner_retries_save_behind_with_bounded_backoff(self):
+        from unittest.mock import Mock, patch
+        import rogue_runner
+        from tor_client_bot import Outcome, Result, Wait
+
+        save_behind = Result(Outcome.REJECTED, None, reason="lag", code="save_behind")
+        confirmed = Result(Outcome.CONFIRMED, "9", None)
+        turn = Mock(terminal=False, can_act=True, can_resume=False, needs_identification=False,
+                    falling=False, tick=10, cell=None, hostiles=(), ground_items=(),
+                    recent_combat=Mock(records=lambda: ()), health=None, nutrition=None,
+                    recovery=None, level_name="Dungeon Level 1", equipment=(), inventory=(),
+                    devices=(), abilities=(), conditions=(), holds=())
+        turn.submit.side_effect = [save_behind, save_behind, confirmed]
+        end_turn = Mock(terminal=True, victory=True, tick=20, health=None, nutrition=None,
+                        recovery=None, level_name="Dungeon Level 1", recent_combat=Mock(records=lambda: ()),
+                        self_target="me", equipment=(), inventory=(), devices=(), cell=None,
+                        ground_items=(), hostiles=())
+        game = Mock()
+        game.decisions.return_value = iter([
+            Mock(turn=turn, stalled=False),
+            Mock(turn=turn, stalled=False),
+            Mock(turn=turn, stalled=False),
+            Mock(turn=end_turn, stalled=False),
+        ])
+        player = Mock()
+        player.depth = 1
+        player.maps = {}
+        player.travel_times = Mock(ascent={})
+        player.ready_to_train.return_value = False
+        player.choose.return_value = (Wait(), "recover")
+        player.carrying_objective.return_value = False
+        sleeps = []
+        with patch.object(rogue_runner, "sleep", side_effect=sleeps.append):
+            report = rogue_runner.play(game, player, budget=5, emit=lambda _: None)
+        self.assertEqual(report["terminal"], "victory")
+        self.assertEqual(sleeps, list(rogue_runner.SaveBackoff().delays[:2]))
+        self.assertEqual(turn.submit.call_count, 3)
+
+    def test_quiet_high_tier_melee_weapon_trial_avoids_oscillation_and_holds_in_combat(self):
+        from rogue_gear import ready_weapon
+        from tor_client_bot import Equip, Unequip
+
+        slot = {"id": "weapon", "name": "Weapon"}
+        mace = {"id": "mace", "identity": "item.weapon.mace", "name": "mace", "class": "weapon",
+                "identified": True, "quantity": 1}
+        sword = {"id": "sword", "identity": "item.weapon.two-handed-sword", "name": "two-handed sword",
+                 "class": "weapon", "identified": True, "quantity": 1}
+        mace_attack = {"skill": {"id": "heavy_weaponry"}, "bonus": 1, "damage_enchantment": 1,
+                       "wind_up": 60, "recovery": 40,
+                       "damage": {"components": [{"amount": {"type": "rolled", "count": 2, "sides": 4, "bonus": 0}}]}}
+        mace_offer = {"item": "mace", "slot": slot, "equipped_slot": 0,
+                      "known_equipment": {"attack": mace_attack}}
+        sword_offer = {"item": "sword", "slot": slot, "equipped_slot": None}
+
+        # Step 1: Quiet turn un-equips +1 mace to trial two-handed sword (10.0 - 3.0 = 7.0 > 6.3).
+        turn1 = player_turn([cell("here")], inventory=[mace, sword],
+                            interactions={"slots": [slot], "inventory": [mace_offer, sword_offer]})
+        self.assertEqual(ready_weapon(turn1, bow=False), (Unequip(turn1.equipment[0]), "change_weapon"))
+
+        # Step 2: With empty slot, equips two-handed sword (not mace).
+        mace_offer_unworn = {**mace_offer, "equipped_slot": None}
+        turn2 = player_turn([cell("here")], inventory=[mace, sword],
+                            interactions={"slots": [slot], "inventory": [mace_offer_unworn, sword_offer]})
+        action, reason = ready_weapon(turn2, bow=False)
+        self.assertIsInstance(action, Equip)
+        self.assertEqual((action.item.target, reason), ("sword", "equip_melee"))
+
+        # Step 3: Once wielded and uncursed, neither quiet turns nor visible hostiles swap back to mace.
+        sword_offer_worn = {**sword_offer, "equipped_slot": 0, "removal_blocked": False}
+        turn3 = player_turn([cell("here")], inventory=[mace, sword],
+                            interactions={"slots": [slot], "inventory": [mace_offer_unworn, sword_offer_worn]})
+        self.assertIsNone(ready_weapon(turn3, bow=False))
+        foe = {"id": "orc", "name": "orc", "position": cell("far", 3)["position"]}
+        turn4 = player_turn([cell("here"), cell("far", 3)], actors=[foe], hostiles=["orc"],
+                            inventory=[mace, sword],
+                            interactions={"slots": [slot], "inventory": [mace_offer_unworn, sword_offer_worn]})
+        self.assertIsNone(ready_weapon(turn4, bow=False))
+
+    def test_ring_management_respects_regeneration_drain_bonuses_and_food_buffer(self):
+        from rogue_gear import choose_ring
+        from tor_client_bot import Unequip
+
+        def field(fid, value):
+            return {"id": fid, "value": {"value": value}}
+
+        slot = {"id": "ring", "name": "Finger"}
+        regen = {"id": "regen", "identity": "item.ring.ring-regeneration", "name": "regen",
+                 "class": "ring", "identified": True, "quantity": 1}
+        prot = {"id": "prot", "identity": "item.ring.ring-protection", "name": "prot",
+                "class": "ring", "identified": True, "quantity": 1}
+        cursed_bonus = {"id": "neg", "identity": "item.ring.ring-increase-damage", "name": "neg",
+                        "class": "ring", "identified": True, "quantity": 1}
+
+        # Healthy player unequips worn regeneration ring to stop 3x hunger burn.
+        turn = player_turn([cell("here")], inventory=[regen], combat={"hp": 20, "max_hp": 20},
+                           interactions={"slots": [slot], "inventory": [{"item": "regen", "slot": slot, "equipped_slot": 0}]})
+        self.assertEqual(choose_ring(turn), (Unequip(turn.equipment[0]), "conserve_food"))
+
+        # Heavy 2x drain ring is unequipped when out of rations without slow digestion.
+        tight_stats = {"nutrition": {"kind": "required", "hunger": "nourished", "reserve": 350,
+                                     "maximum": 1500, "unit_ticks": 100, "elapsed": 0}}
+        turn_tight = player_turn([cell("here")], inventory=[prot], stats=tight_stats,
+                                 interactions={"slots": [slot], "inventory": [{"item": "prot", "slot": slot, "equipped_slot": 0}]})
+        self.assertEqual(choose_ring(turn_tight), (Unequip(turn_tight.equipment[0]), "conserve_food"))
+
+        # Identified ring with non-positive equipment_bonus is not equipped.
+        neg_offer = {
+            "item": "neg", "slot": slot, "equipped_slot": None,
+            "known_equipment": {"modifiers": [
+                {"id": "add", "fields": [field("scope", "always"), field("stat", "attack_damage_roll_bonus"), field("value", -1)]}
+            ]},
+        }
+        turn_neg = player_turn([cell("here")], inventory=[cursed_bonus],
+                               interactions={"slots": [slot], "inventory": [neg_offer]})
+        self.assertIsNone(choose_ring(turn_neg))
+
+    def test_search_rank_prioritizes_dead_ends_under_searched_walls_and_rooms_over_corridors(self):
+        # Corridor side wall at (1,0) vs room wall at (0,0) vs dead end at (3,0).
+        cells = [
+            cell("room0", 0, 0), cell("room_s", 0, 1), cell("room_w", -1, 0), cell("room_sw", -1, 1),
+            cell("room_nwall", 0, -1, wall=True),
+            cell("corr", 1, 0), cell("corr_n", 1, -1, wall=True), cell("corr_s", 1, 1, wall=True),
+            cell("corr2", 2, 0), cell("corr2_n", 2, -1, wall=True), cell("corr2_s", 2, 1, wall=True),
+            cell("dead", 3, 0), cell("dead_n", 3, -1, wall=True), cell("dead_s", 3, 1, wall=True),
+            cell("dead_e", 4, 0, wall=True),
+        ]
+        turn = search_turn(cells)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+        player.observe(turn)
+        memory = player.maps[2]
+        history = player.search_history
+        ranked = list(history.ranked_search_sites(turn, memory, returning=False, allow_unseen=False, wall_limit=3))
+        self.assertIn("dead", ranked[0])
+        # Once dead end is exhausted, room wall beats straight corridor side wall.
+        history.completed_end_searches["dead"] = 6
+        ranked2 = list(history.ranked_search_sites(turn, memory, returning=False, allow_unseen=False, wall_limit=3))
+        self.assertIn("room0", ranked2[0])
+        # Once room wall is covered, under-searched corridor wall beats already-covered attempts==0 room wall.
+        history.wall_searches["room_nwall"] = 3
+        ranked3 = list(history.ranked_search_sites(turn, memory, returning=False, allow_unseen=False, wall_limit=3))
+        self.assertNotIn("room0", ranked3[0])
+
+    def test_ranked_search_sites_uses_trap_free_distances_to_prevent_oscillation(self):
+        # Trap directly east forces a detour south around it; ranked_search_sites must use detour distance.
+        trap_cell = {**cell("trap", 1, 0), "trap": {"id": "t1", "family": "dart", "reachable": True}}
+        cells = [
+            cell("here", 0, 0), trap_cell, cell("far", 2, 0), cell("far_w", 2, -1, wall=True),
+            cell("s0", 0, 1), cell("s1", 1, 1), cell("s2", 2, 1),
+            cell("west", -1, 0), cell("west_w", -1, -1, wall=True),
+        ]
+        turn = search_turn(cells)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+        player.observe(turn)
+        memory = player.maps[2]
+        ranked = list(player.search_history.ranked_search_sites(
+            turn, memory, returning=False, allow_unseen=False, wall_limit=3,
+        ))
+        # "west" is distance 1 trap-free whereas "far" is distance 4 trap-free (despite distance 2 via trap).
+        self.assertEqual(ranked[0], {"west"})
+
+    def test_retreat_step_prefers_cardinal_steps_and_avoids_dead_ends(self):
+        from rogue_retreat import choose_retreat_step
+        from tor_client_bot import FloorMap
+
+        cells = [
+            cell("here", 0, 0), cell("foe", -1, 0),
+            cell("east", 1, 0), cell("ne", 1, -1), cell("north", 0, -1),
+            cell("south", 0, 1), cell("se", 1, 1),
+        ]
+        foe = {"id": "g", "name": "griffin", "position": cells[1]["position"]}
+        turn = player_turn(cells, actors=[foe], hostiles=["g"])
+        step = choose_retreat_step(turn)
+        self.assertIsNotNone(step)
+        self.assertEqual(step.direction, Direction.EAST)
+
+        # Equal-clearance N vs S when N is a known dead end and S is open: choose S.
+        sym = [
+            cell("here", 0, 0), cell("west", -1, 0), cell("foe", -2, 0),
+            cell("north", 0, -1), cell("n_n", 0, -2, wall=True), cell("n_w", -1, -1, wall=True), cell("n_e", 1, -1, wall=True),
+            cell("south", 0, 1), cell("s_s", 0, 2), cell("s_w", -1, 1, wall=True), cell("s_e", 1, 1),
+            cell("east_wall", 1, 0, wall=True),
+        ]
+        foe_w = {"id": "g", "name": "griffin", "position": sym[2]["position"]}
+        t_sym = player_turn(sym, actors=[foe_w], hostiles=["g"])
+        memory = FloorMap()
+        memory.observe(t_sym)
+        step_open = choose_retreat_step(t_sym, memory=memory)
+        self.assertIsNotNone(step_open)
+        self.assertEqual(step_open.direction, Direction.SOUTH)
+
+    def test_continue_retreat_to_stairs_and_route_scroll_guard_under_pursuit(self):
+        corridor = [cell("stairs", -2, up=True), cell("mid", -1), cell("here", 0), cell("east", 1)]
+        scroll = {"id": "sc", "name": "unknown scroll", "class": "scroll", "identified": False, "quantity": 1}
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=5)
+        player.observe(player_turn(corridor, tick=100))
+        player.retreat_pursuit_until = 500
+        turn = player_turn(corridor, tick=200, combat={"hp": 20, "max_hp": 50},
+                           inventory=[scroll], interactions={"inventory": [{"item": "sc", "readable": True}]})
+        # Even with empty hostiles, active retreat_pursuit_until continues toward safe upstairs.
+        self.assertEqual(choose(player, turn), (Move(Direction.WEST), "retreat_to_stairs"))
+        # route_scroll refuses to read an unknown scroll while injured or retreating.
+        self.assertIsNone(player.route_scroll(turn, player.maps[5], False))
+
+    def test_should_cancel_paused_checks_polymorph_and_desperate_consumables(self):
+        from tor_client_bot import ActivityChoice
+
+        def paused_turn(inventory=(), offers=()):
+            foe = {"id": "dragon", "name": "dragon", "position": cell("e", 1)["position"]}
+            picture = state([cell("here"), cell("e", 1)], actors=[foe], hostiles=["dragon"], inventory=inventory)
+            view = picture["observation"]
+            view["tick"] = "10"
+            view["interactions"] = {"inventory": list(offers)}
+            view["combat"].update({"hp": 15, "max_hp": 60})
+            for actor in view["combat"]["actors"]:
+                actor["injury"] = "healthy"
+            view["visible_actors"] = [{"id": "player", "name": "you", "position": {"x": 0, "y": 0, "z": 0}}, foe]
+            return Turn({"state": picture, "readiness": {"admission": False}, "can_resume": True, "can_cancel": True})
+
+        wand = {"id": "poly", "name": "wand of polymorph", "class": "wand", "identified": True,
+                "identity": "item.wand.wand-polymorph", "quantity": 1}
+        turn = paused_turn(
+            inventory=[wand],
+            offers=[{"item": "poly", "zappable": True, "device_activation": "direction", "charges": 3}],
+        )
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=18)
+        player.opponents.damage_by_target["dragon"] = 18
+        self.assertEqual(choose(player, turn), (ActivityChoice.CANCEL, "cancel_for_survival"))
+
+        # Without any concrete escape or survival action, resumes melee instead of resetting wind-up.
+        self.assertEqual(choose(player, paused_turn()), (ActivityChoice.RESUME, "resume"))
+
+    def test_lethal_break_contact_sidestep_falls_through_to_desperate_wand(self):
+        from tor_client_bot import Zap
+
+        # Open corner: monster west (-1, 0), wall east (1, 0) & south (0, 1); north (0, -1) stays diagonally adjacent!
+        cells = [
+            cell("here", 0, 0), cell("foe", -1, 0), cell("north", 0, -1), cell("nn", 0, -2),
+            cell("nw", -1, -1), cell("w1", 1, 0, wall=True), cell("w2", 0, 1, wall=True),
+        ]
+        foe = {"id": "g", "name": "griffin", "position": cells[1]["position"]}
+        wand = {"id": "w", "name": "zinc wand", "class": "wand", "identified": False, "quantity": 1}
+        turn = player_turn(
+            cells, actors=[foe], hostiles=["g"], combat={"hp": 14, "max_hp": 70}, inventory=[wand],
+            interactions={"inventory": [{"item": "w", "zappable": True, "device_activation": "direction"}]},
+        )
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=19)
+        player.opponents.damage_by_target["g"] = 19
+        action, reason = choose(player, turn)
+        self.assertIsInstance(action, Zap)
+        self.assertEqual(reason, "test_unknown_device")
+
+    def test_stair_bounces_break_infinite_bounce_loop_on_guarded_landing(self):
+        cells = [cell("stairs", 0, up=True), cell("foe", 1)]
+        foe = {"id": "snake", "name": "rattlesnake", "position": cells[1]["position"]}
+        attack = {"id": "basic_melee", "name": "Attack", "target_kind": "actor", "basic_attack": True,
+                  "reach": {"kind": "melee"}, "cost": None, "cooldown_remaining": "0"}
+        turn = player_turn(
+            cells, actors=[foe], hostiles=["snake"], combat={"hp": 32, "max_hp": 38, "own_stats": {"abilities": [attack]}},
+        )
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=3)
+        player.opponents.draining_targets.add("snake")
+        player.opponents.damage_by_target["snake"] = 9
+        # Before bouncing twice, immediately retreats upstairs.
+        self.assertEqual(choose(player, turn), (Move(Direction.UP), "retreat_upstairs"))
+        # After 2 immediate bounces while healthy and not 1-hit threatened, engages instead of bouncing forever.
+        player.stair_bounces[(3, "stairs")] = 2
+        action, reason = choose(player, turn)
+        self.assertIsInstance(action, UseAbility)
+        self.assertEqual(reason, "melee")
+
+    def test_pending_melee_upgrade_completes_instead_of_drawing_shortbow(self):
+        from tor_client_bot import Equip
+
+        slot = {"id": "weapon", "name": "Weapon"}
+        bow = {"id": "bow", "identity": "item.weapon.shortbow", "name": "shortbow", "class": "weapon",
+               "identified": True, "quantity": 1}
+        arrow = {"id": "arrow", "identity": "item.weapon.arrow", "name": "arrow", "class": "weapon",
+                 "identified": True, "quantity": 10}
+        sword = {"id": "sword", "identity": "item.weapon.long-sword", "name": "long sword", "class": "weapon",
+                 "identified": True, "quantity": 1}
+        turn = player_turn([cell("here")], inventory=[bow, arrow, sword],
+                           interactions={"slots": [slot], "inventory": [
+                               {"item": "bow", "slot": slot}, {"item": "sword", "slot": slot}
+                           ]})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=5)
+        player.pending_melee_upgrade = True
+        action, reason = choose(player, turn)
+        self.assertIsInstance(action, Equip)
+        self.assertEqual((action.item.target, reason), ("sword", "equip_melee"))
+
+    def test_guarded_food_and_food_detection_chart_prevent_wasted_detours(self):
+        from tor_client_bot import CombatReport
+
+        food = {"id": "f", "name": "ration", "class": "food", "identity": "item.food.ration",
+                "identified": True, "quantity": 1}
+        foe = {"id": "orc", "name": "orc", "position": cell("food_tile", 2)["position"]}
+        cells = [cell("here"), cell("mid", 1), cell("food_tile", 2)]
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=3)
+        player.observe(player_turn(
+            cells, actors=[foe], hostiles=["orc"],
+            ground=[{**cells[2], "item": food, "reachable": False}],
+        ))
+        self.assertIn("food_tile", player.food_guards)
+        # Expire temporary supplies_guarded_until so food_guards specifically blocks guarded food.
+        quiet = player_turn(cells[:2], tick=5000, stats={"nutrition": {"kind": "required", "hunger": "nourished",
+                                                                       "reserve": 500, "maximum": 1500, "unit_ticks": 100, "elapsed": 0}})
+        player.observe(quiet)
+        self.assertIsNone(player.route_to_food(quiet, player.maps[3]))
+        # Once the guard dies, food_guards clears and route_to_food resumes.
+        dead_report = CombatReport("player", ({"type": "died", "actor": "orc"},))
+        player.observe(quiet, combat=dead_report)
+        self.assertNotIn("food_tile", player.food_guards)
+        self.assertEqual(player.route_to_food(quiet, player.maps[3]), Move(Direction.EAST))
+

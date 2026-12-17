@@ -102,7 +102,12 @@ class RetreatStep(NamedTuple):
     improves_immediately: bool
 
 
-def choose_retreat_step(turn: Turn, damage_estimate: Callable[[Creature], int] | None = None) -> RetreatStep | None:
+def choose_retreat_step(
+    turn: Turn,
+    damage_estimate: Callable[[Creature], int] | None = None,
+    *,
+    memory: FloorMap | None = None,
+) -> RetreatStep | None:
     """Reduce melee contacts first, then increase distance to the nearest pursuer."""
     if not turn.hostiles or not turn.walkable_directions:
         return None
@@ -123,8 +128,11 @@ def choose_retreat_step(turn: Turn, damage_estimate: Callable[[Creature], int] |
         score = safety(direction.offset)
         if score > current:
             contact_score, clearance = score
-            clear = turn.cell_at(direction.offset).trap is None
-            improving[direction] = contact_score, clear, clearance
+            cell = turn.cell_at(direction.offset)
+            clear = cell.trap is None
+            cardinal = direction.offset[0] == 0 or direction.offset[1] == 0
+            open_escape = memory is None or not memory.is_dead_end(cell.key)
+            improving[direction] = contact_score, clear, clearance, cardinal, open_escape
         elif score == current:
             sidesteps.append(direction)
 
@@ -134,7 +142,7 @@ def choose_retreat_step(turn: Turn, damage_estimate: Callable[[Creature], int] |
         return RetreatStep(onward, improves_immediately=False) if onward else None
 
     best = max(improving.values())
-    contact_score, clear, _ = best
+    contact_score, clear, _, _, _ = best
     if contact_score == 0 and not clear and not contacts_at((0, 0, 0)):
         # Outside melee reach, a clear sidestep can buy distance without crossing a trap.
         if onward := best_onward_escape(turn, sidesteps, safety, avoid_traps=True):
@@ -182,6 +190,7 @@ def best_onward_escape(
         cell = turn.cell_at(direction.offset)
         if avoid_traps and cell.trap is not None:
             continue
+        cardinal = direction.offset[0] == 0 or direction.offset[1] == 0
         first_safety = safety(direction.offset)
         for second in turn.walkable_from(cell):
             destination = tuple(a + b for a, b in zip(direction.offset, second.offset))
@@ -194,7 +203,7 @@ def best_onward_escape(
             if onward_safety < first_safety or onward_safety <= starting_safety:
                 continue
             contact_score, clearance = onward_safety
-            rank = contact_score, cell.trap is None, destination_clear, clearance
+            rank = contact_score, cell.trap is None, destination_clear, clearance, cardinal
             if best_rank is None or rank > best_rank:
                 best_direction, best_rank = direction, rank
     return best_direction
@@ -351,7 +360,7 @@ def _approach_visible_exit(turn: Turn, memory: FloorMap, exits: set[str], avoid:
         remaining = min(_stair_distance(offset, goal.offset) for goal in destinations)
         if remaining >= current_distance:
             continue
-        clearance = min(turn.distance_to(foe, from_offset=offset) for foe in turn.hostiles)
+        clearance = min((turn.distance_to(foe, from_offset=offset) for foe in turn.hostiles), default=0)
         steps, axis_distance = remaining
         rank = clearance, candidate.trap is None, -steps, -axis_distance, direction.value
         approaches.append((rank, direction, candidate.key))

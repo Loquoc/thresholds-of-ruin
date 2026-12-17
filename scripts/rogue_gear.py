@@ -22,6 +22,14 @@ BASE_PROTECTION = {
     "item.armor.scale-mail": 3, "item.armor.chain-mail": 4, "item.armor.splint-mail": 5,
     "item.armor.banded-mail": 5, "item.armor.plate-mail": 6,
 }
+# Public Rogue catalog mean base damage (all share 60/40 wind-up and recovery).
+BASE_MELEE_DAMAGE = {
+    "item.weapon.dagger": 3.5,
+    "item.weapon.spear": 4.0,
+    "item.weapon.mace": 5.0,
+    "item.weapon.long-sword": 7.5,
+    "item.weapon.two-handed-sword": 10.0,
+}
 
 
 def offered_item_use(turn: Turn, identity: str, use: ItemUse) -> UseItem | None:
@@ -67,7 +75,7 @@ def needs_identification(item: Item, turn: Turn) -> bool:
 
 
 def identification_target(turn: Turn, candidates: Iterable[Item]) -> Item | None:
-    """Prefer larger unidentified stacks, then check a prospective bow for curses before switching."""
+    """Prefer larger unidentified stacks, then check a prospective bow or high-tier gear."""
     worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
 
     slot = primary_weapon_slot(turn)
@@ -77,12 +85,17 @@ def identification_target(turn: Turn, candidates: Iterable[Item]) -> Item | None
                  and not any(item.identity == "item.weapon.shortbow" and item.known_cursed is False
                              for item in turn.inventory))
 
-    def rank(item: Item) -> tuple[int, bool, bool]:
+    def rank(item: Item) -> tuple[int, bool, bool, float]:
         units = 1
         if item.identity is None and item.category in {"potion", "scroll", "food"}:
             units = item.quantity
         untested_bow = item.identity == "item.weapon.shortbow" and item.known_cursed is None
-        return units, check_bow and untested_bow, item.target in worn
+        gear_potential = (
+            float(BASE_PROTECTION.get(item.identity or "", 0))
+            if item.category == "armor"
+            else BASE_MELEE_DAMAGE.get(item.identity or "", 0.0)
+        )
+        return units, check_bow and untested_bow, item.target in worn, gear_potential
 
     eligible = (item for item in candidates if needs_identification(item, turn))
     return max(eligible, key=rank, default=None)
@@ -169,13 +182,78 @@ def reveal_unseen_attacker(turn: Turn) -> Action | None:
     return offered_item_use(turn, "item.potion.see-invisible", ItemUse.DRINK)
 
 
+_HEAVY_DRAIN_RINGS = frozenset({
+    "item.ring.ring-regeneration",
+    "item.ring.ring-protection",
+    "item.ring.ring-add-strength",
+    "item.ring.ring-sustain-strength",
+    "item.ring.ring-maintain-armor",
+    "item.ring.ring-stealth",
+})
+_UTILITY_HEAVY_DRAIN_RINGS = frozenset({
+    "item.ring.ring-sustain-strength",
+    "item.ring.ring-maintain-armor",
+    "item.ring.ring-stealth",
+})
+_MODERATE_DRAIN_RINGS = frozenset({
+    "item.ring.ring-dexterity",
+    "item.ring.ring-increase-damage",
+    "item.ring.ring-searching",
+})
+
+
 def _ring_ranks(*preferred: str) -> dict[str, int]:
-    order = (*preferred, "sustain-strength", "see-invisible", "maintain-armor", "stealth")
+    order = (
+        *preferred,
+        "increase-damage",
+        "dexterity",
+        "add-strength",
+        "sustain-strength",
+        "see-invisible",
+        "maintain-armor",
+        "stealth",
+    )
     return {f"item.ring.ring-{name}": len(order) - index for index, name in enumerate(order)}
 
 
-_NORMAL_RING_RANKS = _ring_ranks("slow-digestion", "protection", "searching", "regeneration")
+_NORMAL_RING_RANKS = _ring_ranks("slow-digestion", "protection", "searching")
 _RECOVERY_RING_RANKS = _ring_ranks("regeneration", "slow-digestion", "protection", "searching")
+
+
+def _ring_is_usable(item: Item) -> bool:
+    """Reject identified rings whose disclosed potency bonus is zero or negative."""
+    if item.known_cursed:
+        return False
+    if item.equipment_bonus is not None and item.equipment_bonus <= 0:
+        return False
+    return True
+
+
+def _wearing_slow_digestion(turn: Turn) -> bool:
+    return any(
+        slot.kind == "ring" and slot.occupant
+        and slot.occupant.identity == "item.ring.ring-slow-digestion"
+        for slot in turn.equipment
+    )
+
+
+def _ring_food_affordable(turn: Turn, identity: str | None, *, worn: bool) -> bool:
+    """Require a food buffer (with hysteresis) before paying 2x or 1.33x ring hunger burn."""
+    nutrition = turn.nutrition
+    if identity is None or nutrition is None or _wearing_slow_digestion(turn):
+        return True
+    meals = sum(item.quantity for item in turn.inventory if ItemUse.EAT in item.uses)
+    if identity == "item.ring.ring-regeneration":
+        return meals >= 1 and (nutrition.reserve >= 400 if worn else nutrition.reserve >= 600)
+    if identity in _UTILITY_HEAVY_DRAIN_RINGS:
+        return meals >= (2 if worn else 3)
+    if identity in _HEAVY_DRAIN_RINGS:
+        if meals >= 2:
+            return True
+        return meals == 1 and nutrition.reserve >= (600 if worn else 800)
+    if identity in _MODERATE_DRAIN_RINGS:
+        return meals >= 1 or nutrition.reserve >= (300 if worn else 450)
+    return True
 
 
 def ring_upgrades(turn: Turn, *, can_remove_curse: bool = False) -> dict[str, dict[int, int]]:
@@ -183,17 +261,22 @@ def ring_upgrades(turn: Turn, *, can_remove_curse: bool = False) -> dict[str, di
     fingers = [slot for slot in turn.equipment if slot.kind == "ring"]
     worn = Counter(slot.occupant.identity for slot in fingers if slot.occupant)
     injured = turn.health is not None and turn.health.current < turn.health.maximum
-    ranks = _NORMAL_RING_RANKS
-    if injured and any(ItemUse.EAT in item.uses for item in turn.inventory):
-        ranks = _RECOVERY_RING_RANKS
+    has_food = any(ItemUse.EAT in item.uses for item in turn.inventory)
+    ranks = _RECOVERY_RING_RANKS if (injured and has_food) else _NORMAL_RING_RANKS
     upgrades: dict[str, dict[int, int]] = {}
-    unworn = {identity: rank for identity, rank in ranks.items() if identity not in worn}
+    unworn = {
+        identity: rank
+        for identity, rank in ranks.items()
+        if identity not in worn and _ring_food_affordable(turn, identity, worn=False)
+    }
     for slot in fingers:
         if slot.removal_blocked and not can_remove_curse:
             continue
         old = slot.occupant.identity if slot.occupant else None
         # Removing a duplicate keeps the same effect on another finger, even if that finger is blocked.
         lost_rank = ranks.get(old, 0) if old and worn[old] == 1 else 0
+        if old is not None and not _ring_food_affordable(turn, old, worn=True):
+            lost_rank = 0
         for identity, rank in unworn.items():
             if rank > lost_rank:
                 upgrades.setdefault(identity, {})[slot.index] = rank - lost_rank
@@ -201,8 +284,22 @@ def ring_upgrades(turn: Turn, *, can_remove_curse: bool = False) -> dict[str, di
 
 
 def choose_ring(turn: Turn) -> tuple[Action, str] | None:
+    injured = turn.health is not None and turn.health.current < turn.health.maximum
+    has_food = any(ItemUse.EAT in item.uses for item in turn.inventory)
+    # Take off a worn regeneration or drain ring once healed or when food is tight.
+    for slot in turn.equipment:
+        if slot.kind != "ring" or slot.occupant is None or slot.removal_blocked:
+            continue
+        identity = slot.occupant.identity
+        if identity == "item.ring.ring-regeneration" and (not injured or not has_food):
+            return Unequip(slot), "conserve_food"
+        if not _ring_food_affordable(turn, identity, worn=True):
+            return Unequip(slot), "conserve_food"
+        if slot.occupant.equipment_bonus is not None and slot.occupant.equipment_bonus <= 0:
+            return Unequip(slot), "change_ring"
+
     choices = [choice for choice in turn.equip_choices() if choice.slot.kind == "ring"
-               and choice.item.identity is not None and not choice.item.known_cursed]
+               and choice.item.identity is not None and _ring_is_usable(choice.item)]
     if not choices:
         return None
     cure = remove_curse_scroll(turn)
@@ -214,7 +311,8 @@ def choose_ring(turn: Turn) -> tuple[Action, str] | None:
         gain = upgrades.get(choice.item.identity, {}).get(choice.slot.index, 0)
         if gain <= 0:
             continue
-        rank = not choice.slot.removal_blocked, gain, choice.slot.occupant is None
+        bonus = choice.item.equipment_bonus or 0
+        rank = not choice.slot.removal_blocked, gain, bonus, choice.slot.occupant is None
         if best_rank is None or rank > best_rank:
             best, best_rank = choice, rank
     if best is None:
@@ -283,6 +381,31 @@ def ready_weapon_for_range(turn: Turn, nearest: int) -> tuple[Action, str] | Non
     return None
 
 
+_TRIAL_MELEE_WEAPONS = frozenset({"item.weapon.long-sword", "item.weapon.two-handed-sword"})
+
+
+def _weapon_score(
+    item: Item,
+    turn: Turn,
+    *,
+    allow_trial: bool,
+    can_identify_weapon: bool,
+    proven_uncursed: bool = False,
+) -> float:
+    """Use disclosed attack stats, or conservative catalog estimates for quiet high-tier weapon trials."""
+    if item.weapon_attack is not None or item.known_cursed or (not allow_trial and not proven_uncursed):
+        return melee_score(item)
+    if item.identity not in _TRIAL_MELEE_WEAPONS:
+        return melee_score(item)
+    base = BASE_MELEE_DAMAGE[item.identity]
+    if not proven_uncursed and can_identify_weapon and needs_identification(item, turn):
+        return melee_score(item)
+    if proven_uncursed or item.known_cursed is False or weapon_curse_remedy(turn, item) is not None:
+        return base / 100.0
+    # Account for worst-case -3 birth curse when no curse remedy is carried.
+    return max(0.0, (base - 3.0) / 100.0)
+
+
 def ready_weapon(turn: Turn, *, bow: bool) -> tuple[Action, str] | None:
     slot = primary_weapon_slot(turn)
     if slot is None or (slot.removal_blocked and turn.hostiles):
@@ -291,15 +414,24 @@ def ready_weapon(turn: Turn, *, bow: bool) -> tuple[Action, str] | None:
     if worn and melee_score(worn) >= 0 and any(turn.in_contact(foe) for foe in turn.hostiles):
         # Replacing a weapon takes two actions. Keep a usable one while a foe is in contact.
         return None
+    allow_trial = not bow and not turn.hostiles
+    can_identify_weapon = allow_trial and any("weapon" in identification_categories(item) for item in turn.inventory)
 
-    def rank(item: Item | None) -> tuple[bool, bool, float]:
+    def rank(item: Item | None, *, is_worn: bool = False) -> tuple[bool, bool, float, bool]:
         if item is None:
-            return False, False, -1
+            return False, False, -1.0, False
         preferred_bow = bow and item.identity == "item.weapon.shortbow"
         safe_or_worn = preferred_bow and (item is worn or item.known_cursed is False)
-        return preferred_bow, safe_or_worn, melee_score(item)
+        score = _weapon_score(
+            item,
+            turn,
+            allow_trial=allow_trial,
+            can_identify_weapon=can_identify_weapon,
+            proven_uncursed=is_worn and not slot.removal_blocked,
+        )
+        return preferred_bow, safe_or_worn, score, score >= 0 and item.weapon_attack is not None
 
-    best_rank = rank(worn)
+    best_rank = rank(worn, is_worn=True)
     upgrade = None
     for choice in turn.equip_choices():
         if choice.slot is not slot or choice.item.known_cursed:
