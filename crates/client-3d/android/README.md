@@ -70,11 +70,16 @@ a second.
 The low profile starts at half the screen width and height. Every two
 seconds the client checks mean frame time. Above 35 ms it removes five
 percentage points of the requested scale, or ten at 40 ms and above.
-It ignores loading windows above 100 ms. The default can therefore render
-at 50%, 47.5%, 45%, 42.5% or 40% of native width. Touch targets retain
-their logical size. After 15 steady seconds it tries the next larger
-ten-percent boundary. An unsuccessful trial increases the wait before
-the next attempt, up to two minutes.
+It ignores loading windows above 100 ms and lets the surface settle for
+350 ms after a resize before sampling again. The default can render at
+50%, 47.5%, 45%, 42.5% or 40% of native width. Touch targets retain
+their logical size.
+
+After 15 steady seconds the client checks the mean across the whole
+recovery period. At 33 ms or faster it tries the next larger ten-percent
+boundary. Between 33 and 35 ms it holds the current resolution and
+starts a fresh observation period. An unsuccessful trial increases the
+wait before the next attempt, up to two minutes.
 
 To check on a device, use `TOR_RENDER_PROFILE=low TOR_RENDER_REPORT=5`
 in a live session. Watch the `Render scale now` messages for at least a
@@ -188,7 +193,18 @@ On a 60 Hz panel, `refresh_counts` bins of 2 and 3 correspond to roughly
 pose. Compare the same camera, actor count and render scale and check the
 client's own timing alongside the display sample.
 
-In a Fire HD 10 debug check of Peaceful Menagerie at distance 9 with 27
+In a Fire HD 10 debug check with eight translucent ghosts and a player
+at distance 8.5, a 46-second SurfaceFlinger sample recorded 123 of 1,404
+intervals spanning three or more refreshes. Four of seven intervals lasting
+at least four refreshes were within 350 ms of a resize. With the recovery
+and settling rules above, two samples from the same save held 42.5% scale
+and recorded 47 of 1,364 and 53 of 1,361 intervals spanning three or more
+refreshes. Their 95th percentiles were 34.8 and 34.9 ms, down from 49.9 ms.
+The tradeoff was slightly lower throughput at 29.65 and 29.58 FPS compared
+with 30.53 FPS. A separate 27-character Peaceful Menagerie check still
+measured 26.79 FPS at 40% scale, without resizes during the sample.
+
+In an earlier Fire HD 10 debug check of Peaceful Menagerie at distance 9 with 27
 posed rigs and 40% render scale, the client reported 24.97 FPS over 15
 seconds. A 10-second display sample during that run measured 24.91 FPS,
 with 105 of 251 intervals lasting about three refreshes. Forcing

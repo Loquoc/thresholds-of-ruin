@@ -316,6 +316,7 @@ pub(crate) struct ScaleGovernor {
     /// Seconds of steady pace needed before a larger picture is tried again.
     patience: f64,
     steady: f64,
+    steady_frames: f64,
     /// Previous working step while trying a larger picture.
     trial_from: Option<u8>,
 }
@@ -326,6 +327,7 @@ impl Default for ScaleGovernor {
             step: 0,
             patience: Self::PATIENCE,
             steady: 0.0,
+            steady_frames: 0.0,
             trial_from: None,
         }
     }
@@ -336,6 +338,8 @@ impl ScaleGovernor {
     const PATIENCE: f64 = 15.0;
     /// A window slower than this missed the pace of thirty frames a second.
     const MISSED_MS: f64 = 35.0;
+    /// Hold the current scale near 30 FPS. A trial needs sustained headroom.
+    const RECOVERY_MS: f64 = 33.0;
     // A five-percent drop removes about a tenth of the fragment work.
     // At 25 fps or below take two steps to catch up promptly.
     const SLOW_MS: f64 = 40.0;
@@ -362,20 +366,30 @@ impl ScaleGovernor {
                 self.patience = (self.patience * 2.0).min(120.0);
             }
             self.steady = 0.0;
+            self.steady_frames = 0.0;
             let changed = next != self.step;
             self.step = next;
             return changed;
         }
+        if self.step == 0 && self.trial_from.is_none() {
+            return false;
+        }
         self.steady += seconds;
+        self.steady_frames += seconds * 1000.0 / mean_ms;
         if self.trial_from.is_some() && self.steady >= 6.0 {
             self.trial_from = None;
             self.patience = Self::PATIENCE;
         }
         if self.step > 0 && self.steady >= self.patience {
+            let average = self.steady * 1000.0 / self.steady_frames;
+            self.steady = 0.0;
+            self.steady_frames = 0.0;
+            if average > Self::RECOVERY_MS {
+                return false;
+            }
             self.trial_from = Some(self.step);
             // Recover to the next ten-percent boundary, even from a half step.
             self.step -= if self.step.is_multiple_of(2) { 2 } else { 1 };
-            self.steady = 0.0;
             return true;
         }
         false
