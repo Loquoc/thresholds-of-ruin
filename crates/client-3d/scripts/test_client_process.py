@@ -3892,6 +3892,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(frame["active_point_lights"], 0)
         log = window.stderr_path.read_text(encoding="utf-8")
         self.assertIn("baked=true diffuse=true", log)
+        self.assertIn("3d_cave_stone_gaps baked", log)
         output = log + window.stdout_path.read_text(encoding="utf-8")
         self.assertRegex(output, r"3d_model_materials count=[1-9]")
         errors = [line for line in output.splitlines() if "failed to process shader" in line]

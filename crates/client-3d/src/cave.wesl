@@ -57,6 +57,21 @@ struct CaveParams {
 @if(CAVE_BAKED_NOISE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var cave_sums: texture_3d<f32>;
 
+// Only the diffuse baked path trades the nine-site search for a
+// filtered gap. Other stone recipes still need their exact site or tint.
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var stone_gaps: texture_2d<f32>;
+
+@if(CAVE_BAKED_NOISE && CAVE_DIFFUSE)
+fn bedrock_gap(p: vec2<f32>) -> f32 {
+    return textureSampleLevel(stone_gaps, cave_noise_sampler, p / 8.0, 0.0).r * 0.125;
+}
+
+@if(!CAVE_BAKED_NOISE || !CAVE_DIFFUSE)
+fn bedrock_gap(p: vec2<f32>) -> f32 {
+    return stone_cells(p).y;
+}
+
 fn hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.3183099 + vec3<f32>(0.71, 0.113, 0.419));
     q = q * 17.0;
@@ -2205,17 +2220,17 @@ fn eval_surface(
         var fissure = 0.0;
         var quartz = 0.0;
         // Both terms vanish under sediment. Skip the warp samples and
-        // nine neighboring sites together on these sheltered patches.
+        // joint search together on these sheltered patches.
         if (exposed > 0.0) {
             let face_u = select(wp.x, wp.z, abs(n.x) > abs(n.z));
             let cut = mix(vec2(face_u, wp.y), wp.xz, floor_w);
             let warp = vec2(vnoise(wp * 0.86), vnoise(wp * 0.91 + 4.3));
-            let joint = stone_cells(cut * vec2(0.72, 0.88) + (warp - 0.5) * 0.57);
-            fissure = (1.0 - smoothstep(0.012, 0.070, joint.y)) * exposed;
+            let gap = bedrock_gap(cut * vec2(0.72, 0.88) + (warp - 0.5) * 0.57);
+            fissure = (1.0 - smoothstep(0.012, 0.070, gap)) * exposed;
             // Both sides of a vein share its mineral supply. The nearest
             // stone's tint jumps at the joint, right where the vein peaks.
             let mineral = smoothstep(0.51, 0.73, mix(weather, warp.x, 0.36));
-            quartz = (1.0 - smoothstep(0.004, 0.078, joint.y)) * mineral * exposed;
+            quartz = (1.0 - smoothstep(0.004, 0.078, gap)) * mineral * exposed;
         }
         if (floor_w < 1.0) {
             let broad = fbm(wp * 0.45);

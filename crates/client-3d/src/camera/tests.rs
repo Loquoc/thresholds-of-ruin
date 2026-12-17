@@ -196,8 +196,7 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
             base: StandardMaterial::default(),
             extension: CaveExtension {
                 params: crate::cave::CaveParams::default(),
-                lattice: None,
-                sums: None,
+                ..Default::default()
             },
         });
     app.insert_resource(Palette {

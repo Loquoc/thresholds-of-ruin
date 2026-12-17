@@ -1,4 +1,4 @@
-//! The rock's surface noise, baked into two small repeating textures so the
+//! The rock's surface noise, baked into repeating textures so the
 //! shader reads it instead of hashing it for every pixel.
 use bevy::{
     asset::RenderAssetUsages,
@@ -161,6 +161,59 @@ fn repeating(edge: usize, data: Vec<u8>, format: TextureFormat) -> Image {
         ..default()
     });
     image
+}
+
+// The sculpted bedrock shader only needs the distance gap between its
+// closest two sites. Retain the world-space weather and warp in the shader.
+// Eight cells at 64 samples per cell resolve the narrow quartz highlights.
+const CELLS: usize = 8;
+const SAMPLES: usize = 64;
+const EDGE: usize = CELLS * SAMPLES;
+
+/// Sample the same jitter as nearest_stone in cave.wesl. Wrap the hash
+/// coordinates, but keep the actual neighbor on its side of the boundary.
+fn sites(x: usize, y: usize) -> [Vec2; 9] {
+    std::array::from_fn(|i| {
+        let cell = Vec2::new((x + i % 3) as f32, (y + i / 3) as f32) - Vec2::ONE;
+        let key = cell.rem_euclid(Vec2::splat(CELLS as f32));
+        let jitter = Vec2::new(hash(key.extend(2.0)), hash(key.extend(5.0)));
+        cell + Vec2::splat(0.14) + jitter * 0.72
+    })
+}
+
+pub(super) fn stone_gaps() -> Image {
+    let mut pixels = vec![0; EDGE * EDGE];
+    for y in 0..CELLS {
+        for x in 0..CELLS {
+            let neighbors = sites(x, y);
+            for row in y * SAMPLES..(y + 1) * SAMPLES {
+                for col in x * SAMPLES..(x + 1) * SAMPLES {
+                    let p = (Vec2::new(col as f32, row as f32) + Vec2::splat(0.5)) / SAMPLES as f32;
+                    let mut nearest = f32::INFINITY;
+                    let mut second = f32::INFINITY;
+                    for site in &neighbors {
+                        let d = p.distance_squared(*site);
+                        second = second.min(nearest.max(d));
+                        nearest = nearest.min(d);
+                    }
+                    // Both seams fade out before 1/8 of a cell.
+                    pixels[row * EDGE + col] = byte((second.sqrt() - nearest.sqrt()) * 8.0);
+                }
+            }
+        }
+    }
+    // The shader shares the lattice's linear, repeating sampler.
+    Image::new(
+        Extent3d {
+            width: EDGE as u32,
+            height: EDGE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 pub(super) fn lattice_image() -> Image {

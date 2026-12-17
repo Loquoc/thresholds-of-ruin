@@ -383,11 +383,14 @@ struct Profiled;
 
 /// The baked rock textures, once any material needs them.
 #[derive(Resource, Default)]
-pub(crate) struct Baked(Option<(Handle<Image>, Handle<Image>)>);
+pub(crate) struct Baked {
+    volumes: Option<(Handle<Image>, Handle<Image>)>,
+    stone_gaps: Option<Handle<Image>>,
+}
 
 impl Baked {
     pub(crate) fn cached_sums(&self) -> Option<&Handle<Image>> {
-        self.0.as_ref().map(|(_, sums)| sums)
+        self.volumes.as_ref().map(|(_, sums)| sums)
     }
 
     pub(crate) fn sums(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
@@ -395,7 +398,7 @@ impl Baked {
     }
 
     fn textures(&mut self, images: &mut Assets<Image>) -> &(Handle<Image>, Handle<Image>) {
-        self.0.get_or_insert_with(|| {
+        self.volumes.get_or_insert_with(|| {
             (
                 images.add(baked::lattice_image()),
                 images.add(baked::sums_image()),
@@ -571,16 +574,33 @@ fn rock(
     mut materials: ResMut<Assets<CaveMaterial>>,
 ) {
     let switches = profile.rock_switches();
-    let textures = (profile.rock_noise == RockNoise::Baked).then(|| baked.textures(&mut images));
+    let use_noise = profile.rock_noise == RockNoise::Baked;
+    let use_gaps = use_noise && profile.rock_lighting == RockLighting::Diffuse;
     let stale: Vec<_> = materials
         .iter()
         .filter(|(_, material)| {
             let light = material.extension.params.light;
             Vec2::new(light.y, light.z) != switches
-                || material.extension.lattice.is_none() != textures.is_none()
+                || material.extension.lattice.is_some() != use_noise
+                || material.extension.stone_gaps.is_some() != use_gaps
         })
         .map(|(id, _)| id)
         .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let stone_gaps = use_gaps.then(|| {
+        baked
+            .stone_gaps
+            .get_or_insert_with(|| {
+                if crate::props::profile_builds() {
+                    eprintln!("3d_cave_stone_gaps baked");
+                }
+                images.add(baked::stone_gaps())
+            })
+            .clone()
+    });
+    let textures = use_noise.then(|| baked.textures(&mut images));
     for id in stale {
         if let Some(mut material) = materials.get_mut(id) {
             material.extension.params.light.y = switches.x;
@@ -588,6 +608,7 @@ fn rock(
             let (lattice, sums) = textures.cloned().unzip();
             material.extension.lattice = lattice;
             material.extension.sums = sums;
+            material.extension.stone_gaps = stone_gaps.clone();
         }
     }
 }

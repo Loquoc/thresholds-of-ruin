@@ -407,8 +407,7 @@ fn material() -> CaveMaterial {
         base: StandardMaterial::default(),
         extension: crate::cave::CaveExtension {
             params: crate::cave::CaveParams::default(),
-            lattice: None,
-            sums: None,
+            ..Default::default()
         },
     }
 }
@@ -426,7 +425,26 @@ fn rock_world(profile: RenderProfile) -> (World, Handle<CaveMaterial>) {
 }
 
 #[test]
-fn baked_rock_receives_both_textures_and_its_switches() {
+fn tablet_bakes_one_shared_stone_gap_map_without_charging_full_quality() {
+    use bevy::render::render_resource::{TextureDimension, TextureFormat};
+    for (profile, count) in [(RenderProfile::low(), 1), (RenderProfile::full(), 0)] {
+        let (mut world, _) = rock_world(profile);
+        let _later = world.resource_mut::<Assets<CaveMaterial>>().add(material());
+        world.run_system_once(rock).unwrap();
+        let images = world.resource::<Assets<Image>>();
+        let maps: Vec<_> = images
+            .iter()
+            .filter(|(_, image)| {
+                image.texture_descriptor.dimension == TextureDimension::D2
+                    && image.texture_descriptor.format == TextureFormat::R8Unorm
+            })
+            .collect();
+        assert_eq!(maps.len(), count);
+    }
+}
+
+#[test]
+fn baked_rock_shares_noise_and_bedrock_maps_across_materials() {
     let (mut world, handle) = rock_world(RenderProfile::low());
     let materials = world.resource::<Assets<CaveMaterial>>();
     let extension = &materials.get(&handle).unwrap().extension;
@@ -434,7 +452,8 @@ fn baked_rock_receives_both_textures_and_its_switches() {
     assert_eq!(extension.params.light.z, 1.0);
     let lattice = extension.lattice.clone().expect("lattice texture");
     let sums = extension.sums.clone().expect("sums texture");
-    assert_eq!(world.resource::<Assets<Image>>().len(), 2);
+    let gaps = extension.stone_gaps.clone().expect("bedrock map");
+    assert_eq!(world.resource::<Assets<Image>>().len(), 3);
 
     // Model surfaces use the same volume as rock, including on desktop.
     assert_eq!(world.resource::<Baked>().cached_sums(), Some(&sums));
@@ -446,7 +465,8 @@ fn baked_rock_receives_both_textures_and_its_switches() {
     let extension = &materials.get(&later).unwrap().extension;
     assert_eq!(extension.lattice.as_ref(), Some(&lattice));
     assert_eq!(extension.sums.as_ref(), Some(&sums));
-    assert_eq!(world.resource::<Assets<Image>>().len(), 2);
+    assert_eq!(extension.stone_gaps.as_ref(), Some(&gaps));
+    assert_eq!(world.resource::<Assets<Image>>().len(), 3);
 }
 
 #[test]
@@ -611,6 +631,45 @@ fn baked_sums_span_the_noise_range_and_carry_their_own_slope() {
             );
         }
     }
+}
+
+#[test]
+fn baked_stone_gaps_track_jittered_sites_across_tile_edges() {
+    // Reference the entire repeating tile, independent of the baker's
+    // nearest-pair scan. Include the first and last texels on each axis.
+    let map = baked::stone_gaps();
+    let pixels = map.data.unwrap();
+    assert_eq!(pixels.len(), 512 * 512);
+    let mut sites = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            let cell = Vec2::new(x as f32, y as f32);
+            let jitter = Vec2::new(baked::hash(cell.extend(2.0)), baked::hash(cell.extend(5.0)));
+            sites.push(cell + Vec2::splat(0.14) + 0.72 * jitter);
+        }
+    }
+    let mut edges = 0;
+    for row in (0..512).step_by(17).chain([511]) {
+        for col in (0..512).step_by(13).chain([511]) {
+            let p = (Vec2::new(col as f32, row as f32) + Vec2::splat(0.5)) / 64.0;
+            let mut distances = sites
+                .iter()
+                .map(|&site| {
+                    let delta = (site - p).abs();
+                    delta.min(Vec2::splat(8.0) - delta).length()
+                })
+                .collect::<Vec<_>>();
+            distances.sort_unstable_by(f32::total_cmp);
+            let gap = (distances[1] - distances[0]).min(0.125);
+            let decoded = f32::from(pixels[row * 512 + col]) / (255.0 * 8.0);
+            assert!(
+                (gap - decoded).abs() < 0.00026,
+                "{row},{col}: {gap} vs {decoded}"
+            );
+            edges += usize::from(gap < 0.07);
+        }
+    }
+    assert!(edges > 50);
 }
 
 #[test]

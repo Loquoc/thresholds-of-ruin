@@ -1141,8 +1141,7 @@ fn terrain_material(params: cave::CaveParams, roughness: f32) -> CaveMaterial {
         },
         extension: CaveExtension {
             params,
-            lattice: None,
-            sums: None,
+            ..Default::default()
         },
     }
 }
