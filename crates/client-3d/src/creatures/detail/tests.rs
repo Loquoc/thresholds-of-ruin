@@ -200,6 +200,30 @@ fn intermediate_grid_accepts_half_size_meshes_without_relaxing_far_limits() {
     assert!(simplify(&sheet_with_spacing(0.0165), FAR_GRID).is_none());
 }
 
+#[test]
+fn ungrouped_limbs_take_the_original_batch_reduction_and_remember_rejections() {
+    let mut meshes = Assets::<Mesh>::default();
+    let dense = meshes.add(sheet());
+    let sparse = meshes.add(sheet_with_spacing(0.03));
+    for compact in [false, true] {
+        let mut job = Clustering::new(compact);
+        let mesh = meshes.get(&dense).unwrap();
+        let buffers = |pair: &Clustered| {
+            [&pair.far, pair.mid.as_ref().unwrap()]
+                .map(|m| m.get_index_buffer_bytes().unwrap().as_ptr())
+        };
+        let original = buffers(job.for_batch(dense.id(), mesh).unwrap());
+        assert_eq!(buffers(job.for_batch(dense.id(), mesh).unwrap()), original);
+        let rejected = meshes.get(&sparse).unwrap();
+        assert!(job.for_batch(sparse.id(), rejected).is_none());
+        assert!(matches!(job.parts.get(&sparse.id()), Some(None)));
+        assert!(job.standalone(sparse.id(), rejected).is_none());
+        let standalone = job.standalone(dense.id(), mesh).unwrap();
+        assert_eq!(buffers(&standalone), original);
+        assert!(job.parts.is_empty());
+    }
+}
+
 fn sheet() -> Mesh {
     sheet_with_spacing(0.006)
 }

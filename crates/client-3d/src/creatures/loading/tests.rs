@@ -403,12 +403,18 @@ fn distant_small_body_parts_reduce_only_at_far_zoom() {
 
 #[test]
 fn dense_rigid_limbs_keep_their_palette_and_pick_bounds_at_every_distance() {
+    for mode in [Detail::Batched, Detail::CompactBatched] {
+        check_rigid_palette(mode);
+    }
+}
+
+fn check_rigid_palette(mode: Detail) {
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     use bevy::mesh::VertexAttributeValues;
     let mut world = world();
     let mut generator = generator(&world);
     let look = Look::of(CreatureModel::Hobgoblin, 22);
-    let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+    let prepared = generator.prepare_with_detail(&look, mode);
     let root = world.spawn_empty().id();
     let mut rig = prepared.install(&mut world, root, &mut generator.sources);
     let batches: Vec<_> = world

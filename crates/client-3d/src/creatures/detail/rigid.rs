@@ -22,12 +22,11 @@ pub(in crate::creatures) fn batch(
     library: &crate::props::PropLibrary,
     lift: Entity,
     detail: &mut Vec<Candidate>,
-    compact: bool,
+    clustering: &mut Clustering,
 ) -> Vec<(String, crate::props::Model)> {
     let mut reusable = Vec::new();
     let mut groups =
         HashMap::<(Handle<StandardMaterial>, BatchLevels), Vec<(Entity, AssetId<Mesh>)>>::new();
-    let mut reductions = HashMap::new();
     let recipes = library.materials.model_surfaces();
     let mut rigid = world.query_filtered::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>), (
         With<BodySurface>,
@@ -60,19 +59,16 @@ pub(in crate::creatures) fn batch(
         // Cluster in the local frame of each joint before joining. Split
         // groups by available levels so one limb cannot force all the
         // others back to full resolution at intermediate distances.
-        let levels = if mesh.indices().unwrap().len() < far_grid(mesh, compact).min_triangles * 3 {
+        let levels = if mesh.indices().unwrap().len()
+            < far_grid(mesh, clustering.compact).min_triangles * 3
+        {
             BatchLevels::Full
         } else {
-            let Some((far, mid)) = clustered_levels(mesh, compact) else {
-                continue;
-            };
-            let levels = if mid.is_some() {
-                BatchLevels::MidAndFar
-            } else {
-                BatchLevels::Far
-            };
-            reductions.insert(id, (far, mid));
-            levels
+            match clustering.for_batch(id, mesh) {
+                Some(levels) if levels.mid.is_some() => BatchLevels::MidAndFar,
+                Some(_) => BatchLevels::Far,
+                None => continue,
+            }
         };
         groups
             .entry((material.0.clone(), levels))
@@ -101,14 +97,14 @@ pub(in crate::creatures) fn batch(
             .map(|(_, id)| sources[id])
             .collect::<Option<Vec<_>>>();
         let reduced = (levels != BatchLevels::Full).then(|| {
-            let far = join(parts.iter().map(|(_, id)| &reductions[id].0));
-            let mid = (levels == BatchLevels::MidAndFar).then(|| {
-                join(
-                    parts
-                        .iter()
-                        .map(|(_, id)| reductions[id].1.as_ref().unwrap()),
-                )
-            });
+            let limbs = || {
+                parts
+                    .iter()
+                    .map(|(_, id)| clustering.parts[id].as_deref().unwrap())
+            };
+            let far = join(limbs().map(|limb| &limb.far));
+            let mid = (levels == BatchLevels::MidAndFar)
+                .then(|| join(limbs().map(|limb| limb.mid.as_ref().unwrap())));
             (far, mid)
         });
         let mut mesh = join(parts.iter().map(|(_, id)| meshes.get(*id).unwrap()));

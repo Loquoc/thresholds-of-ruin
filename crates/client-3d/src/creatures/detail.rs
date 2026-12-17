@@ -122,10 +122,59 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
         .then_some(weights.as_slice())
 }
 
+/// Temporary, unpacked meshes for one generation job. The batch pass
+/// needs to inspect each limb before it knows which groups can be joined.
+/// Keep rejected reductions too, so standalone parts never retry them.
+#[derive(Default)]
+pub(super) struct Clustering {
+    compact: bool,
+    parts: HashMap<AssetId<Mesh>, Option<Box<Clustered>>>,
+}
+
+struct Clustered {
+    far: Mesh,
+    mid: Option<Mesh>,
+}
+
+impl Clustering {
+    pub(super) fn new(compact: bool) -> Self {
+        Self {
+            compact,
+            ..default()
+        }
+    }
+
+    fn for_batch(&mut self, id: AssetId<Mesh>, mesh: &Mesh) -> Option<&Clustered> {
+        self.parts
+            .entry(id)
+            .and_modify(|_| Self::report_reuse(mesh))
+            .or_insert_with(|| clustered_levels(mesh, self.compact).map(Box::new))
+            .as_deref()
+    }
+
+    fn standalone(&mut self, id: AssetId<Mesh>, mesh: &Mesh) -> Option<Clustered> {
+        if let Some(result) = self.parts.remove(&id) {
+            Self::report_reuse(mesh);
+            result.map(|levels| *levels)
+        } else {
+            clustered_levels(mesh, self.compact)
+        }
+    }
+
+    fn report_reuse(mesh: &Mesh) {
+        if crate::props::profile_builds() {
+            eprintln!(
+                "3d_cluster_reuse triangles={}",
+                mesh.indices().unwrap().len() / 3
+            );
+        }
+    }
+}
+
 /// Reduce each joint in its original space before any joining or packing.
 /// Both grids sample the source. The far pass estimates whether the
 /// intermediate grid can be widened without losing dense features.
-fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<(Mesh, Option<Mesh>)> {
+fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
     let far = clustered_mesh(mesh, far_grid(mesh, compact))?;
     let full_triangles = mesh.indices()?.len() / 3;
     let far_indices = far.indices()?.len();
@@ -139,7 +188,7 @@ fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<(Mesh, Option<Mesh>)> 
         MID_GRID
     };
     let mid = clustered_mesh(mesh, grid).filter(|m| m.indices().unwrap().len() > far_indices);
-    Some((far, mid))
+    Some(Clustered { far, mid })
 }
 
 #[cfg(test)]
@@ -356,7 +405,7 @@ pub(super) fn prepare(
     meshes: &Assets<Mesh>,
     sources: &mut Sources,
     models: &[(String, crate::props::Model)],
-    compact: bool,
+    mut clustering: Clustering,
 ) -> Vec<Candidate> {
     let cached: HashMap<_, _> = models
         .iter()
@@ -394,7 +443,7 @@ pub(super) fn prepare(
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
-                    let (far, mid) = clustered_levels(mesh, compact)?;
+                    let Clustered { far, mid } = clustering.standalone(source, mesh)?;
                     let full = mesh.indices()?.len() / 3;
                     let far = Reduced::new(far, full);
                     let mid = mid.map(|mesh| Reduced::new(mesh, full));

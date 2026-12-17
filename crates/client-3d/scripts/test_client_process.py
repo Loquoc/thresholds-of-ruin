@@ -2757,12 +2757,19 @@ class Native3DProcesses(ProcessTestCase):
             window = self.launch("tor-client-3d", [
                 "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", ROOT / "scenarios/peaceful-menagerie",
                 "--save-root", self.directory / ("batch-" + batching), "--seed", "7", "--distance", "16", "--frame-stats", "2",
-            ], executable=executable, extra_env={"TOR_RENDER_PROFILE": f"low,rigid_batches={batching},lod_scale=0.5"})
+            ], executable=executable, extra_env={
+                "TOR_RENDER_PROFILE": f"low,rigid_batches={batching},lod_scale=0.5",
+                "TOR_3D_PROFILE_BUILD": "1",
+            })
             report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
             self.assertEqual(window.child.wait(timeout=40), 0)
             self.assertEqual(report["posed_rigs"], 27)
             self.assertEqual(report["visible_geometry"]["missing"], 0)
             self.assertLessEqual(report["mesh_detail"]["resident_bytes"], 32 * 1024 * 1024)
+            if batching == "on":
+                lines = window.stdout_path.read_text(encoding="utf-8").splitlines()
+                reused = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_cluster_reuse triangles=")]
+                self.assertGreater(sum(reused), 0, "avoid clustering the same limb twice during model loading")
             return report
 
         separate, combined = capture("off"), capture("on")

@@ -513,6 +513,7 @@ impl Generator {
         }
         let mut detail = Vec::new();
         let compact = matches!(mode, Detail::Compact | Detail::CompactBatched);
+        let mut clustering = detail::Clustering::new(compact);
         let batches = if matches!(mode, Detail::Batched | Detail::CompactBatched) {
             detail::rigid::batch(
                 &mut world,
@@ -520,7 +521,7 @@ impl Generator {
                 &self.library,
                 rig.joint(J::Lift).expect("live rig root"),
                 &mut detail,
-                compact,
+                &mut clustering,
             )
         } else {
             Vec::new()
@@ -545,7 +546,7 @@ impl Generator {
                 &self.meshes,
                 &mut self.sources,
                 &models,
-                compact,
+                clustering,
             ));
         }
         let meshes = self.export_meshes(used, &models, &detail);

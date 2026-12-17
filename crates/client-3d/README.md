@@ -393,7 +393,10 @@ and stops it on exit. Other options:
   or sampling from painting and triangle emission. `3d_rigid_batch` reports
   generated rigid mesh bytes. Each `3d_rigid_batch_reuse` reports the payload
   already present in the renderer when a batch arrives. These byte counts
-  exclude the joint palette and renderer overhead. Profiling is off by default.
+  exclude the joint palette and renderer overhead. `3d_cluster_reuse` counts
+  source triangles whose grid evaluation was already done in the same job.
+  That includes rejected reductions when a limb needs its original mesh.
+  Profiling is off by default.
 - CPU construction comparisons use `python scripts/perf_compare.py BASE --case models`
   from the repository root. Both revisions must contain the versioned `model_bench`
   example and its validator. Three fixed compositions each produce three cold/warm
@@ -620,6 +623,29 @@ and player triangles rose from 90,060 to 165,086. Presentation fell to
 25.66 FPS with 281 of 820 intervals spanning at least three refreshes.
 To isolate the cost of grouping, hold player and NPC detail fixed and
 check both triangle counts before comparing timings.
+
+With compact detail available in both modes, two more 32-second samples
+per setting on the same Fire HD 10 debug scene gave the following results.
+The order reversed for the second pair at each distance. The last column
+pools both samples. Scale was fixed at distance 6 and settled at 0.40
+at distances 9 and 16.
+
+| Distance | Scale | Rigid batches | FPS per run | Intervals spanning at least three refreshes |
+| ---: | ---: | --- | --- | ---: |
+| 6 | 0.45 | off | 29.54, 29.38 | 94 / 1,885 (5.0%) |
+| 6 | 0.45 | on | 28.07, 27.86 | 277 / 1,791 (15.5%) |
+| 9 | 0.40 | off | 28.96, 28.93 | 191 / 1,852 (10.3%) |
+| 9 | 0.40 | on | 29.26, 29.31 | 163 / 1,873 (8.7%) |
+| 16 | 0.40 | off | 27.23, 28.14 | 328 / 1,770 (18.5%) |
+| 16 | 0.40 | on | 29.10, 29.35 | 149 / 1,871 (8.0%) |
+
+At distance 16, both settings submitted 455,539 NPC and 90,060 player
+body triangles. Grouping reduced drawn mesh instances from about 650 to
+425 and added 1.2 MiB of reduced mesh data. At distance 6, a visible
+batch can include limbs outside the camera. NPC body triangles rose from
+320,530 to 393,696 for only about 20 fewer drawn instances. Keep the
+low Android profile unbatched by default. Recheck near and distant views
+when changing culling or grouping.
 
 Free-hanging cloaks and high-back panels use the same GPU skinning path.
 The top two rows stay pinned while the hem follows the swing of the pivot.
