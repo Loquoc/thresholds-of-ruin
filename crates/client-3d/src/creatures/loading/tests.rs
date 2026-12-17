@@ -231,6 +231,36 @@ fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
 }
 
 #[test]
+fn compact_bodies_reduce_large_smooth_surfaces_before_far_zoom() {
+    for model in [CreatureModel::Emu, CreatureModel::Quagga] {
+        let mut world = world();
+        let mut generator = generator(&world);
+        let prepared = generator.prepare_with_detail(&Look::of(model, 22), Detail::Compact);
+        let root = world.spawn_empty().id();
+        let mut rig = prepared.install(&mut world, root, &mut generator.sources);
+        let body = rig.joint(J::Body).unwrap();
+        let mut state = SystemState::<Query<&mut Mesh3d>>::new(&mut world);
+        let mut surfaces = world.query_filtered::<(&Mesh3d, &ChildOf), With<BodySurface>>();
+        let totals = [160., 75., 25., 75., 160.].map(|pixels| {
+            rig.detail
+                .select(pixels, &mut state.get_mut(&mut world).unwrap());
+            let assets = world.resource::<Assets<Mesh>>();
+            surfaces
+                .iter(&world)
+                .filter(|(_, parent)| parent.parent() == body)
+                .map(|(m, _)| assets.get(m).unwrap().indices().unwrap().len() / 3)
+                .sum::<usize>()
+        });
+        let [full, mid, far, return_mid, restored] = totals;
+        assert!(
+            far > 0 && far < mid && mid * 2 <= full,
+            "{model:?} {totals:?}"
+        );
+        assert_eq!([return_mid, restored], [mid, full]);
+    }
+}
+
+#[test]
 fn distant_small_body_parts_reduce_only_at_far_zoom() {
     let mut world = world();
     let mut generator = generator(&world);

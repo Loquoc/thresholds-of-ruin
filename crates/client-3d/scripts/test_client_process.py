@@ -2673,6 +2673,22 @@ class Native3DProcesses(ProcessTestCase):
                          {(worker, limit) for worker in range(limit)})
 
     @model_generation.local
+    def test_compact_menagerie_halves_visible_body_geometry_at_middle_distance(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--server-bin", self.bin / ("tor-server" + self.suffix), "--scenario", ROOT / "scenarios/peaceful-menagerie",
+            "--save-root", self.directory / "compact-saves", "--seed", "7", "--distance", "12", "--frame-stats", "2",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low,rigid_batches=off"})
+        report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
+        self.assertEqual(window.child.wait(timeout=40), 0)
+        self.assertEqual(report["posed_rigs"], 27)
+        detail = report["mesh_detail"]
+        self.assertGreater(detail["intermediate_parts"], 0)
+        self.assertGreater(detail["selected_triangles"], 0)
+        self.assertLessEqual(detail["selected_triangles"] * 2, detail["full_triangles"])
+        self.assertLessEqual(detail["resident_bytes"], 32 * 1024 * 1024)
+
+    @model_generation.local
     def test_low_profile_selects_intermediate_body_meshes(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [

@@ -35,6 +35,13 @@ const MID_GRID: Grid = Grid {
     min_reduction: 2,
     min_triangles: MIN_TRIANGLES,
 };
+// Large rigid surfaces can be too sparse to halve at 11 mm. Use a
+// wider intermediate grid on compact devices, keeping small parts and
+// deforming meshes on the finer grid.
+const COMPACT_BODY_GRID: Grid = Grid {
+    cell: 0.016,
+    ..MID_GRID
+};
 const FAR_GRID: Grid = Grid {
     cell: 0.026,
     min_reduction: 3,
@@ -344,7 +351,18 @@ pub(super) fn prepare(
                     let mesh = meshes.get(source)?;
                     let far = simplify(mesh, far_grid(mesh, compact))?;
                     // Both grids sample the original geometry and pigments.
-                    let mid = simplify(mesh, MID_GRID).filter(|m| m.triangles > far.triangles);
+                    // Estimate density from the far pass without clustering a third time.
+                    // Keep dense surfaces (e.g. faces losing 90% or more) on the fine grid.
+                    let grid = if compact
+                        && far.full_triangles >= 16_384
+                        && far.triangles > far.full_triangles / 10
+                        && mesh.attributes().count() == 3
+                    {
+                        COMPACT_BODY_GRID
+                    } else {
+                        MID_GRID
+                    };
+                    let mid = simplify(mesh, grid).filter(|m| m.triangles > far.triangles);
                     Geometry::New(Box::new(Reductions { far, mid }))
                 }
             };
