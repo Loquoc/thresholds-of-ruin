@@ -56,6 +56,7 @@ fn settle(p: &mut Pose, a: &Anim, weight: f32) {
 pub(super) struct Reaction {
     impact: f32,
     follow: f32,
+    brace: f32,
     catch: f32,
     slip: f32,
     guard: f32,
@@ -73,6 +74,9 @@ impl Reaction {
         {
             r.impact = r.impact.max(envelope(t, 0., 0.078, 0.078, 0.285));
             r.follow = r.follow.max(envelope(t, 0.025, 0.125, 0.125, 0.335));
+            // Let the chest lead. Flex the elbow after the shoulder starts
+            // moving, and keep the guard up into the recovery.
+            r.brace = r.brace.max(envelope(t, 0.055, 0.175, 0.19, 0.4));
             r.catch = r.catch.max(envelope(t, 0.13, 0.255, 0.255, 0.4));
         }
         for t in [a.dodge, a.previous_dodge]
@@ -102,7 +106,9 @@ impl Reaction {
 
     // Give a hand already holding a prop time to release its idle gesture.
     pub(super) fn gesture_release(&self) -> f32 {
-        (0.66 * self.follow + 0.38 * self.catch).max(0.55 * self.guard)
+        // A second hit can overlap the first recovery. Never reverse the
+        // idle pose by subtracting two simultaneous releases.
+        (0.68 * self.brace).max(0.55 * self.guard)
     }
 
     pub(super) fn strength(&self) -> f32 {
@@ -149,10 +155,13 @@ impl Reaction {
                 let leading = sign * side;
                 p.r(
                     arm,
-                    fwd(0.32 * hit + (0.12 - 0.43 * leading) * slip)
+                    fwd(0.27 * lag + (0.12 - 0.43 * leading) * slip)
                         * roll(sign * (0.24 * lag + 0.19 * guard)),
                 );
-                p.r(fore, fwd(0.46 * lag + (0.53 - 0.23 * leading) * guard));
+                p.r(
+                    fore,
+                    fwd(0.46 * self.brace * live + (0.53 - 0.23 * leading) * guard),
+                );
             }
         } else if rig.plan == Plan::Rooted {
             p.r(J::Torso, turn(twist) * roll(tilt) * bow(lean));
@@ -274,6 +283,30 @@ mod tests {
                         }
                     }
                     assert!(lifted && landed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_hits_keep_the_brace_behind_the_shoulder_and_idle_weight_positive() {
+        let mut a = Anim::new(18, Vec3::ZERO);
+        a.hurt = Some(0.05);
+        let onset = Reaction::sample(&a);
+        assert!(onset.impact > onset.follow && onset.follow > 0.);
+        assert_eq!(onset.brace, 0.);
+        for hz in [30, 60, 120] {
+            for tick in 0..hz {
+                let time = tick as f32 / hz as f32;
+                a.previous_hurt = Some(time);
+                a.hurt = Some(time - 0.13);
+                let r = Reaction::sample(&a);
+                assert!((0.0..=1.0).contains(&r.gesture_release()));
+                if (0.17..0.19).contains(&time) {
+                    assert!(r.brace > 0.98 && r.brace > r.follow);
+                }
+                if time >= 0.54 {
+                    assert_eq!(r.gesture_release(), 0.);
                 }
             }
         }

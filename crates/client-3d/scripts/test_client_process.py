@@ -2150,7 +2150,7 @@ class Native3DProcesses(ProcessTestCase):
         ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
         self.assertEqual(window.child.wait(timeout=180), 0)
         frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
-        self.assertEqual(len(frames), 13)
+        self.assertEqual(len(frames), 17)
         from render_pixels import decode_png
 
         _, _, stride, rows = decode_png((output / "dodge.png").read_bytes())
@@ -2173,6 +2173,11 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertLess(max(travel("stand", f, foot) for f in ("breathe", "ready") for foot in feet), 0.005)
             with self.subTest(actor=actor, motion="hit"):
                 self.assertGreater(travel("ready", "hit", "Head"), 0.09)
+                # A sharp chest recoil should lead the hands into the brace.
+                onset = ("ready", "impact-1", "impact-2", "impact-3", "hit", "brace", "hit-raised")
+                for hand in ("HandL", "HandR"):
+                    self.assertLess(max(travel(a, b, hand) for a, b in zip(onset, onset[1:])), 0.070)
+                    self.assertGreater(max(travel("ready", f, hand) for f in onset), 0.08)
                 self.assertLess(max(travel("ready", "hit", foot) for foot in feet), 0.005)
             with self.subTest(actor=actor, motion="dodge"):
                 self.assertGreater(travel("guard", "dodge", "Head"), 0.22)
