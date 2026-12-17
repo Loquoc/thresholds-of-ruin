@@ -163,6 +163,54 @@ fn serpent_bites_gape_in_preparation_close_at_impact_and_keep_the_root() {
 }
 
 #[test]
+fn serpent_neck_leads_the_snap_and_keeps_the_full_bite_reach() {
+    for (model, motion) in [
+        (CreatureModel::Snake, Move::Strike),
+        (CreatureModel::Rattlesnake, Move::Bite(Accent::Teal)),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let head = rig.segments[0];
+        let jaw = rig.joint(J::Jaw).unwrap();
+        let mut sample = |seconds: f32| {
+            let phase = motion.impact() + (seconds - 0.016) / motion.duration();
+            app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((motion, phase));
+            app.update();
+            let world = app.world();
+            (
+                world.get::<Transform>(head).unwrap().translation,
+                world
+                    .get::<Transform>(jaw)
+                    .unwrap()
+                    .rotation
+                    .angle_between(Quat::IDENTITY),
+            )
+        };
+        let (coil, open) = sample(-0.10);
+        let (lead, warning) = sample(-0.06);
+        let (contact, shut) = sample(0.0);
+        assert!(open > 0.8 && warning > 0.7 && shut < 0.02);
+        assert!(lead.z > coil.z + 0.08 && contact.z > 0.83);
+        for hz in [25., 30., 60.] {
+            let step = 1. / hz;
+            for offset in [0., 0.25, 0.5, 0.75] {
+                let mut t = -0.12 + offset * step;
+                let mut prior = sample(t).0;
+                while t < 0.0 {
+                    t += step;
+                    let next = sample(t).0;
+                    assert!(
+                        next.distance(prior) < step * 5.4,
+                        "{model:?} at {hz} Hz: {prior:?} to {next:?}"
+                    );
+                    prior = next;
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn serpent_fangs_fold_inside_the_closed_mouth_and_extend_with_the_bite() {
     for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
         let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);

@@ -3356,6 +3356,39 @@ class Native3DProcesses(ProcessTestCase):
         self.assertNotIn("panicked", window.stdout_path.read_text(encoding="utf-8"))
 
     @model_generation.local
+    def test_rattlesnake_lunge_shows_the_gape_and_closes_at_contact(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        script = json.loads((CLIENT / "review-scripts/rattlesnake-bite.json").read_text(encoding="utf-8"))
+        ticks = range(26, 36)
+        script["captures"] = [{"tick": t, "name": f"pose{t}", "camera": "profile"} for t in ticks]
+        source = self.directory / "bite.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "bite"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        snout, mouth = {}, {}
+        for tick in ticks:
+            width, _, stride, rows = decode_png((output / f"pose{tick}.png").read_bytes())
+            # The olive muzzle leads the silhouette against the cool gray floor.
+            front, red = width, 0
+            for row in rows:
+                for x in range(0, width, 2):
+                    r, g, b = row[x * stride:x * stride + 3]
+                    if r > 90 and g > 80 and b < 0.8 * g:
+                        front = min(front, x)
+                    if r > 105 and g < 0.56 * r and b < 0.7 * r:
+                        red += 1
+            snout[tick], mouth[tick] = front, red
+        self.assertGreater(min(snout.values()), 40, "snout must stay inside the frame")
+        self.assertGreater(snout[27] - snout[34], 150, snout)
+        self.assertLess(max(abs(snout[t + 1] - snout[t]) for t in range(26, 35)), 62, snout)
+        self.assertGreater(mouth[29], 1200, mouth)
+        self.assertLess(mouth[34], mouth[29] * 0.15, mouth)
+
+    @model_generation.local
     def test_bat_dive_and_emu_peck_show_the_approach_before_contact(self):
         self.check_attack_approach([
             ("Bat", "strike", 31, 0.35, 0.22, 0.40),

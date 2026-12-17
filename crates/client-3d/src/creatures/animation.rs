@@ -4032,7 +4032,7 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
             (gather, 0.0, 0.0)
         }
     };
-    let (gather, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
+    let (_, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
     if rogue::place(rig, a, gag, fun, joints) {
         return;
     }
@@ -4045,14 +4045,29 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
             // Release the last rendered bite into the fall. Clearing the
             // cancelled action immediately must not teleport the whole spine
             // out of its lunge, even during the live corridor-facing pre-roll.
-            let (gather, strike) = match (a.dead, a.death_entry) {
-                (Some(_), Some(entry)) => entry.action.map_or((0.0, 0.0), |(motion, phase)| {
-                    let (g, s, _) = attack_weights(motion, phase);
-                    let release = 1.0 - ease((a.time - entry.started_at) / 0.22);
-                    (g * release, s * release)
-                }),
-                _ => (gather, strike),
+            let (cue, keep) = match (a.dead, a.death_entry) {
+                (Some(_), Some(entry)) => {
+                    (entry.action, 1.0 - ease((a.time - entry.started_at) / 0.22))
+                }
+                _ => (m.map(|motion| (motion, t)), 1.0),
             };
+            // Lead with the neck. Keep the fangs extended into the approach
+            // and close the jaws on the original impact beat.
+            let (gather, strike, open) = cue.map_or((0.0, 0.0, 0.0), |(motion, phase)| {
+                if matches!(motion, Move::Strike | Move::Bite(_)) {
+                    let (coil, reach) = rogue::reach_timing(motion, phase);
+                    let hit = motion.impact();
+                    let gape = envelope(phase, 0.0, hit * 0.5, hit - 0.125, hit);
+                    (coil * keep, reach * keep, gape * keep)
+                } else {
+                    let (coil, reach, _) = attack_weights(motion, phase);
+                    (
+                        coil * keep,
+                        reach * keep,
+                        coil * keep * (1.0 - reach * keep),
+                    )
+                }
+            });
             // Keep the rattle on the existing drive-to-idle blend; starting
             // a death during a lunge must not pop it back to full height.
             let stopped = 1.0 - ease(a.speed * 4.0);
@@ -4144,7 +4159,7 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
                         * shake;
                 }
             }
-            let gape = (0.02 + 0.90 * gather) * (1.0 - strike) * alive;
+            let gape = 0.90 * open * alive;
             if let Some(jaw) = rig.joint(J::Jaw) {
                 if let Ok(mut transform) = joints.get_mut(jaw) {
                     transform.rotation = bow(gape);
