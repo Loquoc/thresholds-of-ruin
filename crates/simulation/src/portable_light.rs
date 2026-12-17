@@ -333,10 +333,15 @@ impl crate::Game {
             return;
         }
         let now = self.light_facts();
-        let resident = self
-            .light_settled
-            .as_ref()
-            .is_some_and(|settled| self.light_resident_since(settled, &now));
+        let resident = match &self.light_settled {
+            Some(settled) => self.light_resident_since(settled, &now),
+            // Nothing was settled: as dark, which a dark game still is.
+            None if now.emitters.0.is_empty() => {
+                self.light_region_boundary = None;
+                return;
+            }
+            None => false,
+        };
         if resident {
             self.light_settled = Some(LightSettled {
                 facts: now,

@@ -3322,3 +3322,11 @@ compares left that range out. An actor whose Awareness rose in place was
 skipped, so an observer that now sensed a frozen region left it frozen. No
 existing test exercised it. The new regression failed at the intended
 assertion before the range joined the pin inputs.
+
+The light pass itself had one production defect before it was published. A
+host that entered continuation without a settled light baseline left a light
+boundary pending in a dark game, where the old witness had read no baseline as
+no light. Existing checkpoint capture assertions caught it in 26 distinct test
+methods across event history, magic items, status conditions and strikes. No
+baseline now reads as dark again. That is one root cause; the 26 failing
+methods are distinct but share it.
