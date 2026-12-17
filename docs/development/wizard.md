@@ -42,7 +42,7 @@ do. Only grant the wizard credential to a trusted developer of this game.
 Spectators remain read-only, including same-user retries of privileged requests.
 
 Restart without `--wizard` and without `TOR_WIZARD_TOKEN` to disable privileged
-access. The save remains a wizard game and both frontends continue showing it.
+access. The save remains a wizard game; disabling access does not clear its marker.
 The trusted library equivalent is `Engine::enable_wizard()` before constructing
 the service; session accounts must separately have `AccessRole::Wizard`.
 

@@ -151,9 +151,10 @@ value is exactly the one most recently printed. A frame never carries both a
 field and its marker. A consumer that reads frames in order restores the
 field from the last frame that printed it; the Python process tools do this
 with `scripts/headless_frames.py`, and a transcript reader must start from the
-first line so the earlier values are known. `--full-state` prints both on
-every frame, as earlier versions did. The choice changes only stdout, never
-requests, the shared client state or gameplay.
+first line so the earlier values are known. `--full-state` replaces unchanged
+markers with actual fields. It does not override `--omit-memory` or
+`--compact-background`. These options change only stdout, never requests,
+shared client state or gameplay.
 
 Printed cells use the wire form, which omits fields holding their default
 (see [the protocol](protocol.md)). `headless_frames.HeadlessFrames` also fills

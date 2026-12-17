@@ -1,7 +1,7 @@
 # Procedural 3D art: implementation and continuation plan
 
-This plan records the current procedural-art foundation, its review limits and
-the next useful work. The [art direction](../art/3d-art-direction.md) owns the
+This record covers the procedural-art foundation, component design and dated
+validation. The [roadmap](README.md#roadmap) owns sequencing. The [art direction](../art/3d-art-direction.md) owns the
 visual principles; the [3D client guide](../../crates/client-3d/README.md) owns
 launch and diagnostic commands. This remains an independently verified frontend
 prototype, not a completed art pipeline or a new gameplay milestone.
@@ -31,14 +31,14 @@ byte-identical renders are neither required nor a substitute for review.
 
 ### Current verification limit
 
-The broader recovered-source debug and release library runs are not green:
+The following is the November 13 recovery checkpoint, not current-main CI.
+The recovered-source debug and release library runs at that checkpoint were not green:
 each reports 1,138 methods passing, nine cloth methods failing and two ignored.
 All nine failures reproduce on pristine main `97f72c6d` in debug with matching
 diagnostics; the exact-main release comparison has not been run. They remain
 unresolved, not waived; see the [exact failure list and scope](procedural-model-handoff.md#known-failures-and-verification-scope-13-november-2026).
-The remaining model targets pass in both profiles. Fresh native verification is
-blocked by the local display/socket environment, and hosted final-head CI remains
-pending. The hosted 3D smoke does not run the geometry
+The remaining model targets pass in both profiles. At that checkpoint the local display/socket environment blocked fresh native
+verification and hosted final-head CI was pending. The hosted 3D smoke does not run the geometry
 suite, so a successful smoke cannot qualify these model contracts.
 
 ### Reading the evidence
@@ -953,11 +953,10 @@ tests remain relevant without duplicating their assertions in art-specific tests
 
 ## Scripted scene fixture design
 
-Status: proposed extension to the existing offline client, not implemented. The
-user requested repeatable scripts for composition, placement, cameras, animation
-triggers and screenshots. This is review infrastructure within the model-quality
-work; it does not choose the game's future runtime scripting language or change
-protocol, save or scenario formats. Keep existing lineups as shortcuts.
+Historical design for the offline scene runner. The shipped [scripted model
+review guide](../../crates/client-3d/review-scripts/README.md) owns current
+syntax, capture options and windowless verification. This runner is not
+scenario scripting, and does not change save, scenario or protocol formats.
 
 ### Existing mechanisms and the actual gap
 
@@ -1138,8 +1137,9 @@ when a random-number library changes. Before each generated case the test emits
 its batch seed, index and resolved model/outfit/body/individual seed into captured
 test output, so a failure can be replayed with the same seed and source revision.
 Successful output stays in local test logs. Invalid seed text fails explicitly.
-The script fixture runner is not implemented yet, so these are replay records,
-not executable scene-fixture files.
+These composition-sampler records are not executable scene fixtures. The
+separate [scripted scene runner](../../crates/client-3d/review-scripts/README.md)
+uses its own input format.
 
 Future CI can rotate recorded seeds and weight extra samples toward changed
 parts and known conflict classes. That rotation and weighting are not automated

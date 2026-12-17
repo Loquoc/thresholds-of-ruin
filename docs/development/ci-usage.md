@@ -1,6 +1,6 @@
 # GitHub Actions usage review
 
-Reviewed November 11, 2026, for the account migration. GitHub limits hosted
+The original usage review was written for the November 11, 2026 account migration. GitHub limits hosted
 runner activity to work associated with the software project and also considers
 whether runner burden is proportionate to its benefit. Its acceptable use policy
 addresses bulk automation and inauthentic activity driven by rewards. The rules
@@ -27,8 +27,8 @@ seven core profile jobs, two Windows binary producers, four Windows test shards,
 and one 3D smoke job. They wait for one Linux lint preflight job. The longest configured individual timeout is 90 minutes.
 These are limits, not measured usage. Keep the selected plan, bounded fixtures
 and reusable build outputs, and use manual full
-runs when they answer a concrete release or regression question. Hosted timings
-have yet to be measured on the destination repository.
+runs when they answer a concrete release or regression question. See the
+[CI cost baseline](ci-cost-baseline.md) for measured hosted runs and their limits.
 
 ## Network and artifacts
 

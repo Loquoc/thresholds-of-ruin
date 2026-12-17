@@ -10,6 +10,7 @@ rather than treating a historical plan as current behavior.
 | I want to… | Read |
 | --- | --- |
 | Start playing | [Repository README](../README.md), then [text](play/text.md) or [ASCII](play/ascii.md) |
+| Resume an older save | [Current compatibility](status.md#current-compatibility), then [earlier cutovers](compatibility-history.md) |
 | Play the Rogue starter slice | [Rogue presets and launch](play/rogue.md), [encounters and survival](play/rogue-mechanics.md) |
 | Track a suspected server defect | [Server bug register](development/server-bugs.md) |
 | Build a Python gameplay bot | [Bot client and Rogue-O-Matic](reference/bot-client.md) |
@@ -17,6 +18,7 @@ rather than treating a historical plan as current behavior.
 | Try the optional 3D prototype | [3D client guide](../crates/client-3d/README.md) |
 | Spend points, learn expertise or respec | [Player advancement](play/advancement.md), [progression](reference/progression.md) |
 | Understand the current game and limitations | [Gameplay](play/gameplay.md), [current status](status.md) |
+| See what comes next or what is deferred | [Project roadmap](plans/README.md#roadmap) |
 | Set up a development machine | [Setup](development/setup.md), [contributing](../CONTRIBUTING.md), [testing](development/testing.md) |
 | Follow a request, wire session or combat action end to end | [Engineering reading paths and coverage](development/documentation-coverage.md) |
 | Understand ownership and design | [Architecture overview](architecture/overview.md), [decisions and evidence](architecture/decisions.md) |
@@ -49,6 +51,7 @@ rather than treating a historical plan as current behavior.
 | Coexisting planes, overlaps, shifting and plane movement modes | [Planes](reference/planes.md) |
 | Package structure, validation, pinning and overrides | [Scenario packages](reference/scenario-packages.md) |
 | Declarative recipes and generation groups | [Generation](reference/generation.md) |
+| Gameplay hooks, effects and region dressing | [Scenario scripting](reference/scripting.md) |
 | Complete message-family index, authority gates, paging and worked recovery | [Protocol lifecycle](reference/protocol-lifecycle.md) |
 | Authentication, envelopes, serialization and stream recovery | [Wire protocol](reference/protocol.md) |
 | Command-line arguments and environment | [CLI](reference/cli.md) |
@@ -109,7 +112,7 @@ historical acceptance sequences are distinct from future proposals.
 - [Stormlight starter armor comparison](research/stormlight-armor.md): pinned
   external reference, expertise effects and explicit nonconversion boundaries
 
-[Status](status.md) owns project sequencing. Research is neither an alternate TOR
+[Status](status.md) owns shipped scope and compatibility; the [roadmap](plans/README.md#roadmap) owns sequencing. Research is neither an alternate TOR
 ruleset nor a claim of executable parity. Useful rationale and historical evidence
 are linked from [decisions](architecture/decisions.md) and the performance guide;
 completed implementation diaries are not maintained as current references.

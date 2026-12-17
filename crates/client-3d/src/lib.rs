@@ -1,5 +1,5 @@
-//! Prototype 3D client: the character's knowledge of the dungeon as lit
-//! blocks, with the creatures it can see standing in it.
+//! Prototype 3D client: renders the terrain and entities disclosed to the
+//! character. Perception, illumination, and remembered terrain are distinct.
 //!
 //! The server describes cells in an observer frame that moves with the
 //! character. Matching cell keys between views recovers that motion, so the

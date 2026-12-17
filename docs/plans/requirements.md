@@ -2,7 +2,7 @@
 
 This page records accepted future requirements and open decisions. It is not a
 second description of implemented behavior. [Current status](../status.md) owns
-scope and sequence; [architecture](../architecture/overview.md) and the references
+shipped scope, the [roadmap](README.md#roadmap) owns sequence, and [architecture](../architecture/overview.md) and the references
 own current contracts. A requirement does not authorize a new milestone or select
 an undecided numerical formula, API or scripting runtime.
 

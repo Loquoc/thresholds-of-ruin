@@ -255,8 +255,11 @@ and the actual [spread expression](https://github.com/phs/rogue/blob/c7c119f893b
 Sustain-strength uses the shared worn attribute-loss protection above. Poison does
 not cure Hallucination in this accepted adaptation. The Hallucination potion
 identifies on use, including blind and repeated use, and applies `1d85 + 807` base
-turns of one pure actor-active condition. Its saved presentation phase shifts once
-per captured base turn; extending the same generation preserves that cadence.
+turns of one pure actor-active condition. Creature and object disguises reroll
+independently on a shorter, observer-specific schedule. Extending the same
+condition generation preserves the current disguise timing. See
+[hallucinated disguise persistence](../architecture/clients.md#hallucinated-disguise-persistence)
+for the exact tick intervals and replay behavior.
 Extra Healing cures it; ordinary healing and see-invisible do not. Cosmetic names,
 assets and glyph categories never replace actual action targets or physical item
 classes. Only genuine visual disclosure is changed; ordinary Awareness remains

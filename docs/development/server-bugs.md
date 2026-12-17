@@ -161,13 +161,11 @@ existing disclosure permits it. A move into darkness keeps generic feedback,
 and a completed miss still resolves as a combat outcome. The actor-scoped
 reason is verified both live and after reopening a journal without scenario
 sources or checkpoints. The earlier narration used an ordinary actor line, so spectators attached
-to the attacking character could also read it. The current local follow-up
+to the attacking character could also read it. The [merged follow-up](https://github.com/Loquoc/thresholds-of-ruin/pull/235)
 uses the same private, typed target-interruption record for melee and
 mutual sight, both before work starts and during its wind-up. The original
 intention and event-time target name remain available to the controller in
-live output and History, not to the same-character spectator. A changed
-journal report requires a coordinated save-format cutover; no new wire
-message is needed.
+live output and History, not to the same-character spectator. The changed journal report shipped in save format 105 without a protocol bump.
 
 ### A queued door command omits the visible reason it could not act
 

@@ -80,8 +80,9 @@ Neither means every code branch has prose or the referenced tests were freshly r
 | Geometry/movement | [Geometry](../architecture/geometry.md), [movement](../reference/movement.md) | Frames/portals, finite volume/body placement, swept motion/gravity, remembered travel, stairs/doors; automatic trap-hazard classification remains deferred |
 | Region lifecycle | [Streaming](../architecture/streaming.md) | State/transition/pin/reference-point contracts, freeze/no-catch-up, lazy sources/load/prefetch and first-entry activation |
 | Spatial source ownership | [Registry](../architecture/spatial-registry.md), [metadata](../reference/scenario-packages.md#canonical-room-and-passage-metadata) | Source membership, validation, retained roots, floor/room/passage meanings; membership predicates do not replace geometry validation |
-| Persistence/replay | [Persistence](../architecture/persistence.md) | Admission vs flush, bounded records/jobs, strict formats/checkpoints/atomic selection, pinned sources, replay and saved work; export remains proposed |
-| Compilation | [Compilation](../architecture/scenario-compilation.md), [packages](../reference/scenario-packages.md) | TOML/modules/identities, canonical compiled inputs vs mutable saves, source provenance and lazy immutable bundle requirements; no runtime scripting implied |
+| Persistence/replay | [Persistence](../architecture/persistence.md) | Admission vs flush, bounded records/jobs, strict formats/checkpoints/atomic selection, pinned sources, replay and saved work; portable saved-game export remains proposed (separate from compiled scenario export) |
+| Compilation | [Compilation](../architecture/scenario-compilation.md), [packages](../reference/scenario-packages.md) | TOML/modules/identities, canonical compiled inputs vs mutable saves, source provenance and lazy immutable bundle requirements; optional Luau source is pinned, not evaluated as TOML |
+| Scenario scripting | [Scripting](../reference/scripting.md) | Committed gameplay hooks and effects, with a separate deterministic region-dressing hook |
 | Progression/body | [Progression](../reference/progression.md), [Polymorph](../reference/polymorph.md) | Package/personal rows, locked pools, expertise/Intellect, XP, exact drain receipts, dormant choices and pending return; temporary modes/roster/consent future |
 | Physical items/equipment | [Items](../reference/items.md), [equipment](../reference/equipment.md) | Stacks/holds/transfers, actor knowledge, primary socket/grips, curses/corrosion/birth; general carrying/containers separate |
 | Magic/effects | [Magic](../reference/magic-items.md), [effects](../reference/consumable-effects.md) | Current growth/sensing/fuel/area effects promoted from history; real item Zap timing separated from ability metadata; torch not live stock |
@@ -101,7 +102,7 @@ Neither means every code branch has prose or the referenced tests were freshly r
   [qualified engineering findings](documentation-review.md#recommended-engineering-work).
 - Full-run balance, food/treasure/XP/recovery calibration and later-depth acceptance
   require separate play/measurement. Guard exhaustion is not intended endgame.
-- Optional 3D/native/art acceptance, scripting, export and temporary forms remain
+- Optional 3D/native/art acceptance, further scripting extensions, saved-game export and temporary forms remain
   separately scoped. Do not fill a future contract with invented current behavior.
 
 ## Maintaining useful depth

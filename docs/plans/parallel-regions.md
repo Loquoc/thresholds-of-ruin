@@ -1,6 +1,6 @@
 # Parallel regions
 
-**Status:** in progress. The maintainer authorized phases 1 to 5 on December
+**Status:** foundations and part of serial-commit/read-write-set work have shipped; speculative workers have not. See the [roadmap](README.md#roadmap) for sequencing. The maintainer authorized phases 1 to 5 on December
 13, 2026, for a target host with 4 cores. Keyed rules draws (phase 1) are
 implemented, followed by region-keyed identities; together they were the
 format change to save version 101. A release comparison of keyed draws against `dfe2eaf`

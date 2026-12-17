@@ -190,7 +190,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         lit = picture(True)
         self.assertIs(lit.cell.lit, True)
         self.assertNotIsInstance(choose(player, lit)[0], Zap)
-        # Protocol 81 omits `lit` when it is false: a missing field is darkness.
+        # The wire omits `lit` when it is false: a missing field is darkness.
         self.assertIs(picture(None).cell.lit, False)
         dark = picture(False)
         action, reason = choose(player, dark)

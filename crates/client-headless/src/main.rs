@@ -49,7 +49,8 @@ impl DiagnosticOutput {
         // Background transport is still emitted verbatim. Only the repeated
         // derived snapshot is omitted, and the absence is explicit. Every
         // observation/lifecycle update, ready result and error stays complete.
-        // ACKs carry their exact raw receipt but do not mutate ClientState.
+        // The raw ACK still exposes the receipt; this output path does not
+        // repeat derived fields for it.
         if self.compact_background
             && fields["type"] != "ready"
             && fields["error"].is_null()
