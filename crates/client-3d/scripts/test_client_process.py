@@ -3560,6 +3560,38 @@ class Native3DProcesses(ProcessTestCase):
         ])
 
     @model_generation.local
+    def test_grounded_beasts_shift_weight_over_planted_feet(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "beast-reactions"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/beast-reactions.json", "--capture", output,
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(frames), 12)
+        for model in ("Quagga", "Aquator", "Griffin", "Jabberwock"):
+            with self.subTest(model=model):
+                poses = {f["name"]: next(a["joints"] for a in f["actors"] if a["id"] == model)
+                         for f in frames}
+
+                def point(frame, joint):
+                    return poses[frame][joint][12:15]
+
+                self.assertIn("Body", poses["guard"])
+                self.assertGreater(point("ready", "Body")[2] - point("hit", "Body")[2], 0.025)
+                self.assertGreater(abs(point("guard", "Body")[0] - point("dodge", "Body")[0]), 0.05)
+                self.assertGreater(point("guard", "Body")[1] - point("dodge", "Body")[1], 0.02)
+                feet = ["HoofBL", "HoofBR"]
+                if model != "Jabberwock":
+                    feet.extend(["HoofFL", "HoofFR"])
+                for foot in feet:
+                    for start, samples in (("ready", ("recoil", "hit", "brace", "catch")),
+                                           ("guard", ("load", "duck", "dodge", "return"))):
+                        for frame in samples:
+                            self.assertLess(math.dist(point(start, foot), point(frame, foot)),
+                                            0.02, (model, foot, frame))
+
+    @model_generation.local
     def test_beast_lunges_show_the_approach_before_contact(self):
         self.check_attack_approach([
             ("Xeroc", "rogue.ambush_from_guise", 32, 0.25, 0.10, 0.17),

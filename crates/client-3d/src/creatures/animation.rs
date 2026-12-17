@@ -1170,6 +1170,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     let dance = antic_frame::apply(&mut p, rig, a, fun, calm, moving, dt);
     let world_walk = supported && (moving || a.contacts.rig.is_some());
+    let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
+    let resting = standing * (1. - trick);
     match rig.plan {
         Plan::Biped if rig.style.trailing_ghost() => {
             biped_pose(&mut p, rig, 0.0, w, breath, m.map(|m| (m, t)), a.carriage);
@@ -1190,7 +1192,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             }
         }
         Plan::Quadruped | Plan::Centaur => {
-            quad_pose(&mut p, rig, s, w, breath, m, t, !world_walk);
+            let plant = reaction.brace_beast(&mut p, rig, a, resting);
+            quad_pose(&mut p, rig, s, w, breath, m, t, !world_walk, plant);
             if let Some(transfer) = a.strike_entry {
                 beast_strike_entry_contacts(&mut p, rig, a, transfer.seed, t);
             }
@@ -1203,8 +1206,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         Plan::Serpent | Plan::Floater | Plan::Marker => {}
     }
     // Let the stride or action take over the supported resting stance.
-    let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
-    reaction.apply(&mut p, rig, a, standing * (1. - trick));
+    reaction.apply(&mut p, rig, a, resting);
     if !rig.style.trailing_ghost() {
         if world_walk {
             let base_y = p.off[J::Lift as usize].y;
@@ -3543,6 +3545,12 @@ fn beast_limb(
     let upper_rot = Quat::from_rotation_arc(upper.normalize(), knee.normalize());
     let lower_rot = upper_rot.inverse()
         * Quat::from_rotation_arc(lower.normalize(), (direction * distance - knee).normalize());
+    if weight == 1.0 {
+        p.rot[thigh as usize] = upper_rot;
+        p.rot[shin as usize] = lower_rot;
+        p.rot[foot as usize] = (root * body * upper_rot * lower_rot).inverse();
+        return;
+    }
     p.rot[thigh as usize] = p.rot[thigh as usize].slerp(upper_rot, weight);
     p.rot[shin as usize] = p.rot[shin as usize].slerp(lower_rot, weight);
     let actual = root * body * p.rot[thigh as usize] * p.rot[shin as usize];
@@ -3656,6 +3664,7 @@ fn quad_pose(
     m: Option<Move>,
     t: f32,
     local_legs: bool,
+    plant: f32,
 ) {
     let walk = ease(s * 4.0);
     let trot = ease((s - 0.38) / 0.45);
@@ -3762,7 +3771,10 @@ fn quad_pose(
             );
         }
     }
-    if !local_legs {
+    // Don't sample four foot trajectories or solve any chains at rest.
+    // The reaction has its own crouch, independent of travelling height.
+    let support = support.max(plant);
+    if !local_legs || support == 0.0 {
         return;
     }
     for (thigh, shin, hoof, offset, front, side) in [
@@ -3834,6 +3846,7 @@ fn release_quadruped_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
         Some(motion),
         phase,
         true,
+        0.,
     );
     for (index, rot) in p.rot.iter_mut().enumerate() {
         *rot = live.rot[index].slerp(*rot, fall);
@@ -6329,7 +6342,7 @@ mod support_tests {
         let hit = ambush.impact();
         let sample = |motion, phase| {
             let mut p = Pose::new();
-            quad_pose(&mut p, &rig, 0.0, 0.0, 0.0, motion, phase, true);
+            quad_pose(&mut p, &rig, 0.0, 0.0, 0.0, motion, phase, true, 0.);
             p
         };
         let rest = sample(None, 0.0);
@@ -6376,7 +6389,17 @@ mod support_tests {
             // A stationary guarded action invokes the local solver at full
             // support weight; no walking-memory target can mask this path.
             let mut pose = Pose::new();
-            quad_pose(&mut pose, &rig, 0.0, 0.0, 0.0, Some(Move::Step), 0.4, true);
+            quad_pose(
+                &mut pose,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                Some(Move::Step),
+                0.4,
+                true,
+                0.,
+            );
             let mut checked = 0;
             for leg in walk_legs(&rig, &animation).into_iter().flatten() {
                 let actual = posed_ankle(&pose, &rig, leg);

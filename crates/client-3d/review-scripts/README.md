@@ -64,6 +64,12 @@ Watch the hands settle behind the shoulders during breathing, the knees
 soften under the recoil and one foot stay planted through the sidestep.
 The raised camera shows the same reactions from above.
 
+[Beast reactions](beast-reactions.json) shows a Quagga, Griffin, Aquator
+and Jabberwock taking a hit and ducking sideways. Compare the barrel with
+the planted feet. The Jabberwock keeps its front claws free to grasp.
+The capture manifest reports Body, Neck and the four Hoof joints where
+present, including paws and claws.
+
 [Spell release](spell-release.json) shows a Mage casting fire at tick 25
 and a Leprechaun releasing Hex at tick 28. Compare each launch against the
 posed right hand or the midpoint of the two hands. The gameplay camera

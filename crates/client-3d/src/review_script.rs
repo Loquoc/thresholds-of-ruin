@@ -954,7 +954,8 @@ fn capture(
         "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
         "held_transform":rig.joint(J::HandR).and_then(|hand|held.iter().find(|(parent,_)|parent.parent()==hand)
             .map(|(_,transform)|transform.to_matrix().to_cols_array())),
-        "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear].into_iter().filter_map(|joint| {
+        "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear,
+            J::Body,J::Neck,J::HoofFL,J::HoofFR,J::HoofBL,J::HoofBR].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;
             let matrix=joints.get(entity).ok()?.to_matrix().to_cols_array();
             Some((format!("{joint:?}"),json!(matrix)))

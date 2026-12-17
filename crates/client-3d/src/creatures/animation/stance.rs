@@ -119,6 +119,34 @@ impl Reaction {
             * (1. - self.guard)
     }
 
+    /// Lower the barrel as the animal pulls back or ducks sideways.
+    /// Return the contact weight for the existing gait solver so a stride
+    /// or lunge can take over without a second pass over the legs.
+    pub(super) fn brace_beast(&self, p: &mut Pose, rig: &Rig, a: &Anim, resting: f32) -> f32 {
+        if resting == 0. || a.quiet || rig.plan != Plan::Quadruped {
+            return 0.;
+        }
+        let load = self.strength();
+        if load == 0. {
+            return 0.;
+        }
+        let side = if a.seed > 5. { 1. } else { -1. };
+        let shift = Vec3::new(
+            side * (0.22 * self.slip + 0.025 * self.follow),
+            -0.105 * self.impact - 0.045 * self.follow - 0.13 * self.slip,
+            -0.15 * self.impact + 0.045 * self.catch - 0.04 * self.guard,
+        );
+        p.o(J::Lift, shift * (rig.legs * resting));
+        p.r(
+            J::Body,
+            roll(-side * 0.09 * self.slip * resting)
+                * bow((-0.044 * self.impact + 0.036 * self.catch) * resting),
+        );
+        // Seat the feet before the barrel travels appreciably. Blending
+        // at the same rate lets each hoof follow half the shift halfway in.
+        resting * ease(3. * load)
+    }
+
     /// A hit drives the chest back, then the head and forearms catch up.
     /// A dodge turns one shoulder away while the opposite arm comes up.
     pub(super) fn apply(&self, p: &mut Pose, rig: &Rig, a: &Anim, standing: f32) {
@@ -240,6 +268,56 @@ impl Reaction {
 mod tests {
     use super::*;
     use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn beasts_load_their_support_limbs_without_planting_grasping_claws() {
+        for model in [
+            CreatureModel::Quagga,
+            CreatureModel::BlackUnicorn,
+            CreatureModel::Griffin,
+            CreatureModel::Dragon,
+            CreatureModel::Aquator,
+            CreatureModel::Xeroc,
+            CreatureModel::Jabberwock,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
+            for seed in [2., 8.] {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.seed = seed;
+                a.time = 1.;
+                let feet = walk_legs(&rig, &a);
+                for dodge in [false, true] {
+                    a.hurt = (!dodge).then_some(0.078);
+                    a.dodge = dodge.then_some(0.2);
+                    let p = pose(&rig, &mut a, 0., 0., true, false);
+                    let shift = p.off[J::Lift as usize] / rig.legs;
+                    assert!(shift.y < -0.09);
+                    if dodge {
+                        assert!(shift.x.abs() > 0.19);
+                        assert_eq!(shift.x > 0., seed > 5.);
+                    } else {
+                        assert!(shift.z < -0.12);
+                    }
+                    for leg in feet.into_iter().flatten() {
+                        let ankle = posed_ankle(&p, &rig, leg);
+                        let target = leg.rest.with_y(leg.floor);
+                        assert!(
+                            ankle.distance(target) < 0.005,
+                            "{model:?} {:?} {ankle:?} {target:?}",
+                            leg.foot
+                        );
+                        let sole = sole_parent(&p, leg.body, leg.thigh, leg.shin)
+                            * p.rot[leg.foot as usize];
+                        assert!((sole * Vec3::Y).distance(Vec3::Y) < 0.001);
+                    }
+                    if model == CreatureModel::Jabberwock {
+                        assert!(feet[0].is_none() && feet[1].is_none());
+                        assert_eq!(p.rot[J::HoofFL as usize], Quat::IDENTITY);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn standing_reactions_keep_the_support_sole_flat_across_frame_rates() {
