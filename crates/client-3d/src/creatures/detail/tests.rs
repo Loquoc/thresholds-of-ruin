@@ -3,6 +3,23 @@ use bevy::ecs::system::SystemState;
 use bevy::mesh::Indices;
 
 #[test]
+fn compact_player_never_uses_far_detail_and_restores_full_for_portraits() {
+    let mut level = Level::Full;
+    for (pixels, expected) in [
+        (88., Level::Full),
+        (75., Level::Mid),
+        (8., Level::Mid),
+        (88., Level::Mid),
+        (101., Level::Full),
+        (20., Level::Mid),
+        (f32::INFINITY, Level::Full),
+    ] {
+        level = level.player(pixels);
+        assert!(level == expected, "player at {pixels} pixels per unit");
+    }
+}
+
+#[test]
 fn reduction_budget_counts_only_distinct_surviving_faces() {
     let mut mesh = sheet();
     mesh.insert_indices(Indices::U32([0, 325, 330, 325, 330, 0].repeat(2048)));

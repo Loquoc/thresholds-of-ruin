@@ -2729,7 +2729,9 @@ class Native3DProcesses(ProcessTestCase):
         for group in ("player_body", "npc_body", "cave", "loose_hair", "drapes"):
             self.assertGreater(geometry["triangles"][group], 0, group)
         detail = report["mesh_detail"]
-        self.assertGreaterEqual(geometry["triangles"]["npc_body"], detail["selected_triangles"])
+        self.assertGreaterEqual(geometry["triangles"]["npc_body"],
+                                detail["selected_triangles"] - detail["player_selected_triangles"])
+        self.assertGreaterEqual(geometry["triangles"]["player_body"], detail["player_selected_triangles"])
         self.assertGreater(detail["intermediate_parts"], 0)
         self.assertGreater(detail["selected_triangles"], 0)
         self.assertLessEqual(detail["selected_triangles"] * 2, detail["full_triangles"])
@@ -2814,6 +2816,8 @@ class Native3DProcesses(ProcessTestCase):
         separate = self.hundred_crowd_stats(profile="low,rigid_batches=off")
         combined = self.hundred_crowd_stats(profile="low,rigid_batches=on")
         self.assertGreater(separate["mesh_detail"]["small_mesh_triangles_saved"], 0)
+        self.assertGreater(separate["mesh_detail"]["player_triangles_saved"], 0)
+        self.assertEqual(combined["mesh_detail"]["player_triangles_saved"], 0)
         self.assertEqual(separate["shadowed_lights"], 0)
         self.assertEqual(combined["shadowed_lights"], 0)
         self.assertGreater(combined["skinned_meshes"], separate["skinned_meshes"])

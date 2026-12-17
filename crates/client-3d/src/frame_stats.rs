@@ -168,7 +168,7 @@ pub(crate) struct Drawn<'w, 's> {
     meshes: Query<'w, 's, &'static Mesh3d>,
     geometry: Option<Res<'w, Geometry>>,
     caves: Query<'w, 's, (), With<MeshMaterial3d<crate::cave::CaveMaterial>>>,
-    rigs: Query<'w, 's, &'static creatures::Rig>,
+    rigs: Query<'w, 's, (&'static creatures::Rig, Option<&'static ActorBody>)>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
     contacts: Query<'w, 's, &'static ViewVisibility, With<creatures::grounding::Contact>>,
     lamps: Query<'w, 's, &'static PointLight>,
@@ -203,7 +203,7 @@ impl Drawn<'_, '_> {
         let roots: std::collections::HashMap<_, _> = self
             .rigs
             .iter()
-            .flat_map(creatures::Rig::drape_roots)
+            .flat_map(|(rig, _)| rig.drape_roots())
             .collect();
         let mut triangles = std::collections::BTreeMap::<_, usize>::new();
         let mut missing = 0;

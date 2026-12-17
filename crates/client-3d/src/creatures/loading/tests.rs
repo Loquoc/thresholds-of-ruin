@@ -142,6 +142,26 @@ fn unbatched_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
 }
 
 #[test]
+fn only_compact_live_players_prepare_distance_variants() {
+    use crate::render_profile::RenderProfile;
+    for settings in [
+        "full",
+        "low,rigid_batches=on",
+        "low,lod=off",
+        "full,rigid_batches=off",
+    ] {
+        let profile = RenderProfile::parse(true, settings).unwrap();
+        assert_eq!(Detail::for_actor(&profile, true), Detail::Full);
+        assert_eq!(
+            Detail::for_actor(&profile, false),
+            Detail::for_npc(&profile)
+        );
+    }
+    let profile = RenderProfile::parse(true, "low,rigid_batches=off").unwrap();
+    assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
+}
+
+#[test]
 fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     use crate::render_profile::RenderProfile;
     let mode = |settings| Detail::for_npc(&RenderProfile::parse(false, settings).unwrap());

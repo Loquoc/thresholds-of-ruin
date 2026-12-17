@@ -419,6 +419,15 @@ enum Detail {
 }
 
 impl Detail {
+    fn for_actor(profile: &crate::render_profile::RenderProfile, own: bool) -> Self {
+        let mode = Self::for_npc(profile);
+        if own && mode != Self::Compact {
+            Self::Full
+        } else {
+            mode
+        }
+    }
+
     fn for_npc(profile: &crate::render_profile::RenderProfile) -> Self {
         if !profile.lod {
             return Self::Full;
@@ -769,18 +778,13 @@ impl Worker {
             Job::Live { entity, .. } => Some(entity),
             Job::Generic { .. } => None,
         };
-        let mode = match job {
-            Job::Live { entity, .. }
-                if world
-                    .get::<crate::ActorBody>(entity)
-                    .is_some_and(|b| !b.own) =>
-            {
-                world
-                    .get_resource::<crate::render_profile::RenderProfile>()
-                    .map_or(Detail::Full, Detail::for_npc)
-            }
-            _ => Detail::Full,
-        };
+        let mode = self
+            .actor
+            .and_then(|entity| world.get::<crate::ActorBody>(entity))
+            .zip(world.get_resource::<crate::render_profile::RenderProfile>())
+            .map_or(Detail::Full, |(body, profile)| {
+                Detail::for_actor(profile, body.own)
+            });
         let generator = self.generator.take();
         let materials = world.resource::<PropLibrary>().materials.clone();
         let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);

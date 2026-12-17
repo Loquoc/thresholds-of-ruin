@@ -516,7 +516,10 @@ bound and baked sampling enabled.
 
 Live rigs use `lod=on` by default. The generation worker clusters vertices of
 large, opaque body meshes on two grids. The far grid uses 0.026 model
-units and the intermediate grid uses 0.011. Both start from the original
+units and the intermediate grid normally uses 0.011. In compact mode
+(unbatched with `lod_scale` below 1), rigid meshes of 16,384 or more
+triangles that retain over 10% of their triangles at far detail use
+0.016 for the intermediate mesh. Both levels start from the original
 mesh and preserve its bounds and material. The far grid must remove at
 least two thirds of the vertices and triangles. The intermediate grid must
 remove at least half of each and retain more triangles than the far mesh.
@@ -541,8 +544,12 @@ the part keeps its original mesh until the far level is appropriate.
 
 Each level becomes eligible when one grid cell projects to less than 1.25
 physical pixels at the body center. It stays eligible until that cell reaches
-1.6 pixels. The renderer chooses the coarsest eligible level. The player and
-open portrait owner retain full resolution. Soft body surfaces with a shared
+1.6 pixels. NPC selection uses the standard grid sizes and the profile's
+`lod_scale` bias. An open portrait always restores its owner's full mesh.
+The player stays at full resolution except in compact mode, where the
+intermediate mesh is eligible using the 0.016 grid and actual projected
+size without the NPC bias. Even at maximum zoom out the player never uses
+the far mesh. Soft body surfaces with a shared
 frame and up to three moving regions retain their original joints. Each grid
 cell averages the vertex weights so its center follows the average motion
 during breathing and movement. Cloth, hair, other skinning layouts, stand-ins
@@ -560,7 +567,11 @@ clipping, and does not count additional render passes.
 
 The last sampled exploration view reports `mesh_detail` in frame stats.
 `full_triangles` and `selected_triangles` count the original and active meshes
-for eligible visible parts, once per instance. `reduced_parts` counts active
+for eligible visible parts, once per instance. `player_selected_triangles`
+and `player_triangles_saved` isolate the player's contribution to those
+totals. Pipeline stage and allocator summary times are printed to four
+decimal places in milliseconds to keep the Android log record compact.
+`reduced_parts` counts active
 replacements, including the subset reported by `intermediate_parts`.
 `small_mesh_triangles_saved` reports savings for visible meshes originally
 below 4,096 triangles. A combined draw counts as one mesh at its total size.

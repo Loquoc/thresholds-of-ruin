@@ -423,6 +423,18 @@ enum Level {
 }
 
 impl Level {
+    // The compact player's finest replacement is the intermediate mesh.
+    // Measure its widest cell against the actual viewport, ignoring the
+    // NPC scale bias. Zooming out never selects a far mesh for the player.
+    fn player(self, pixels: f32) -> Self {
+        let threshold = if self == Self::Full { 1.25 } else { 1.6 };
+        if pixels * COMPACT_BODY_GRID.cell < threshold {
+            Self::Mid
+        } else {
+            Self::Full
+        }
+    }
+
     fn select(self, pixels: f32) -> Self {
         // Apply hysteresis to each boundary independently. A zoom or
         // portrait change can cross both boundaries in one frame.
@@ -528,7 +540,10 @@ impl Levels {
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
-        let next = self.level.select(pixels_per_unit);
+        self.apply(self.level.select(pixels_per_unit), meshes);
+    }
+
+    fn apply(&mut self, next: Level, meshes: &mut Query<&mut Mesh3d>) {
         if next == self.level {
             return;
         }
@@ -592,20 +607,25 @@ pub(crate) fn update(
             continue;
         }
         let mut pixels = f32::INFINITY;
-        if !body.own && Some(id) != owner {
+        if Some(id) != owner {
             if let Some(view) = projection {
                 let center = transform.translation + Vec3::Y * (body.height * 0.5);
-                pixels = view.pixels(center, rig.scale) * lod_scale;
+                pixels = view.pixels(center, rig.scale);
             }
         }
-        rig.detail.select(pixels, &mut meshes);
+        if body.own {
+            let next = rig.detail.level.player(pixels);
+            rig.detail.apply(next, &mut meshes);
+        } else {
+            rig.detail.select(pixels * lod_scale, &mut meshes);
+        }
     }
 }
 
 /// Last frame's visible eligible parts. Count actual selected handles, not
 /// projected savings or total draws across shadow and depth passes.
 pub(crate) fn report(
-    rigs: &Query<&Rig>,
+    rigs: &Query<(&Rig, Option<&crate::ActorBody>)>,
     meshes: &Query<&Mesh3d>,
     visible: &[Entity],
 ) -> serde_json::Value {
@@ -614,7 +634,10 @@ pub(crate) fn report(
     let mut intermediate = 0;
     let mut small_saved = 0;
     let (mut bytes, mut full, mut selected, mut reduced) = (0, 0, 0, 0);
-    for rig in rigs {
+    let mut player_saved = 0;
+    let mut player_selected = 0;
+    for (rig, body) in rigs {
+        let own = body.is_some_and(|body| body.own);
         for (entity, variants) in &rig.detail.parts {
             if seen.insert(variants.far.handle.id()) {
                 bytes += variants.bytes();
@@ -625,25 +648,39 @@ pub(crate) fn report(
             let Ok(mesh) = meshes.get(*entity) else {
                 continue;
             };
-            if mesh.0 == variants.far.handle {
+            let triangles = if mesh.0 == variants.far.handle {
                 reduced += 1;
-                selected += variants.far.triangles;
                 if variants.full_triangles < MIN_TRIANGLES {
                     small_saved += variants.full_triangles - variants.far.triangles;
                 }
+                variants.far.triangles
             } else if let Some(mid) = variants.mid.as_ref().filter(|m| m.handle == mesh.0) {
                 intermediate += 1;
                 reduced += 1;
-                selected += mid.triangles;
+                mid.triangles
             } else if mesh.0 == variants.full {
-                selected += variants.full_triangles;
+                variants.full_triangles
             } else {
                 continue;
+            };
+            selected += triangles;
+            if own {
+                player_selected += triangles;
+                player_saved += variants.full_triangles - triangles;
             }
             full += variants.full_triangles;
         }
     }
-    serde_json::json!({"resident_bytes":bytes, "full_triangles":full, "selected_triangles":selected, "reduced_parts":reduced, "intermediate_parts":intermediate, "small_mesh_triangles_saved":small_saved})
+    serde_json::json!({
+        "resident_bytes": bytes,
+        "full_triangles": full,
+        "selected_triangles": selected,
+        "reduced_parts": reduced,
+        "intermediate_parts": intermediate,
+        "small_mesh_triangles_saved": small_saved,
+        "player_triangles_saved": player_saved,
+        "player_selected_triangles": player_selected,
+    })
 }
 
 #[cfg(test)]
