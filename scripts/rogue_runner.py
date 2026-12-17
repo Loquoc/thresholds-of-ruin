@@ -4,11 +4,31 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from time import sleep
 
 from rogue_equipment_history import EquipmentHistory
 from rogue_player import Adventurer
 from tor_client_bot import Action, Decision, Direction, Outcome, Result, Session, TrainingRefused, Turn, describe_action
+
+
+@dataclass(slots=True)
+class SaveBackoff:
+    """Bound a burst of definitive pre-admission refusals, not lost replies."""
+
+    delays: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0)
+    refusals: int = 0
+
+    def delay_after(self, result: Result) -> float | None:
+        if result.status is Outcome.CONFIRMED:
+            self.refusals = 0
+        if (result.status is not Outcome.REJECTED or result.code != "save_behind"
+                or result.intention is not None or result.activity is not None
+                or self.refusals >= len(self.delays)):
+            return None
+        delay = self.delays[self.refusals]
+        self.refusals += 1
+        return delay
 
 
 def trace_result(result: Result) -> dict:
@@ -149,6 +169,7 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
     acquired = False
     detail: dict[str, object] = {}
     equipment = EquipmentHistory()
+    save_backoff = SaveBackoff()
     seen_hostiles: set[tuple[int, str]] = set()
     if decisions is None:
         decisions = game.decisions(include_stalls=True)
@@ -201,6 +222,12 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
             "result": trace_result(result),
             "amulet_acquired": acquired,
         })
+        delay = save_backoff.delay_after(result) if action is not None or result.status is Outcome.CONFIRMED else None
+        if delay is not None and count < budget:
+            # Do not replay the rejected command or mark it admitted. The iterator
+            # observes the server again and the policy chooses from that fresh view.
+            sleep(delay)
+            continue
         if result.status is Outcome.CONFIRMED:
             if action is not None:
                 player.admitted(turn, action, result, reason=reason)
@@ -237,3 +264,4 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
         "tick": turn.tick,
         **detail,
     }
+
