@@ -549,6 +549,15 @@ during breathing and movement. Cloth, hair, other skinning layouts, stand-ins
 and offline studies retain their existing geometry. Use `full,lod=off` or
 `low,lod=off` for the respective reference.
 
+The last sampled exploration view reports `visible_geometry.triangles`
+by visible mesh instance, including geometry outside the reduction system.
+The groups distinguish player and NPC body surfaces, loose hair, drape
+and cloak hierarchies, remaining actor attachments, cave materials and
+other world meshes. Fixed hair or clothing built into a body mesh counts
+with the body. Empty groups are omitted. Check `missing` for instances
+without a known triangle count. Visibility precedes GPU occlusion and
+clipping, and does not count additional render passes.
+
 The last sampled exploration view reports `mesh_detail` in frame stats.
 `full_triangles` and `selected_triangles` count the original and active meshes
 for eligible visible parts, once per instance. `reduced_parts` counts active

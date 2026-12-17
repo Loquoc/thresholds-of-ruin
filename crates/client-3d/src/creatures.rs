@@ -1276,6 +1276,25 @@ pub(crate) enum Drape {
 }
 
 impl Rig {
+    /// Classify separate moving layers without reading hair state on a worker.
+    pub(crate) fn drape_roots(&self) -> impl Iterator<Item = (Entity, &'static str)> + '_ {
+        self.drapes
+            .iter()
+            .map(|&(entity, kind)| {
+                (
+                    entity,
+                    if kind == Drape::Hair {
+                        "loose_hair"
+                    } else {
+                        "drapes"
+                    },
+                )
+            })
+            .chain(self.cloaks.iter().map(|cloak| (cloak.entity, "drapes")))
+            .chain(self.skirt_layers.iter().map(|&entity| (entity, "drapes")))
+            .chain(self.hair.iter().map(|hair| (hair.entity, "loose_hair")))
+    }
+
     /// The proportions installed by mesh generation, not a requested appearance.
     pub(crate) fn biped_body_diagnostics(&self) -> Option<&'static str> {
         self.humanoid

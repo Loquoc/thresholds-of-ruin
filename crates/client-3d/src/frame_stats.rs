@@ -112,6 +112,44 @@ pub(crate) fn summarize(frames_ms: &[f32]) -> Option<Summary> {
     })
 }
 
+/// Keep counts only. Render-only meshes leave Assets<Mesh> after extraction,
+/// and retaining handles here would pin discarded models in the renderer.
+#[derive(Resource, Default)]
+pub(crate) struct Geometry(std::collections::HashMap<AssetId<Mesh>, usize>);
+
+pub(crate) fn track_geometry(
+    mut events: MessageReader<AssetEvent<Mesh>>,
+    meshes: Res<Assets<Mesh>>,
+    mut geometry: ResMut<Geometry>,
+) {
+    for event in events.read() {
+        match *event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } => {
+                if let Some(mesh) = meshes.get(id) {
+                    let triangles = match mesh.primitive_topology() {
+                        bevy::mesh::PrimitiveTopology::TriangleList => {
+                            mesh.indices()
+                                .map_or_else(|| mesh.count_vertices(), |indices| indices.len())
+                                / 3
+                        }
+                        bevy::mesh::PrimitiveTopology::TriangleStrip => mesh
+                            .indices()
+                            .map_or_else(|| mesh.count_vertices(), |indices| indices.len())
+                            .saturating_sub(2),
+                        _ => 0,
+                    };
+                    geometry.0.insert(id, triangles);
+                }
+            }
+            AssetEvent::Unused { id } => {
+                geometry.0.remove(&id);
+            }
+            // Removal from the main world alone need not retire the GPU mesh.
+            _ => {}
+        }
+    }
+}
+
 type ShapedBody = (
     With<Mesh3d>,
     With<creatures::BodySurface>,
@@ -128,6 +166,8 @@ pub(crate) struct Drawn<'w, 's> {
     unfinished: Query<'w, 's, (), UnfinishedModel>,
     bodies: Query<'w, 's, &'static ActorBody>,
     meshes: Query<'w, 's, &'static Mesh3d>,
+    geometry: Option<Res<'w, Geometry>>,
+    caves: Query<'w, 's, (), With<MeshMaterial3d<crate::cave::CaveMaterial>>>,
     rigs: Query<'w, 's, &'static creatures::Rig>,
     skinned: Query<'w, 's, (), With<SkinnedMesh>>,
     contacts: Query<'w, 's, &'static ViewVisibility, With<creatures::grounding::Contact>>,
@@ -152,6 +192,59 @@ pub(crate) struct Drawn<'w, 's> {
 }
 
 impl Drawn<'_, '_> {
+    /// One count per visible instance, before occlusion and additional passes.
+    fn visible_geometry(&self) -> Option<serde_json::Value> {
+        let geometry = self.geometry.as_ref()?;
+        let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
+        let (_, _, visible) = views.next()?;
+        if views.next().is_some() {
+            return None;
+        }
+        let roots: std::collections::HashMap<_, _> = self
+            .rigs
+            .iter()
+            .flat_map(creatures::Rig::drape_roots)
+            .collect();
+        let mut triangles = std::collections::BTreeMap::<_, usize>::new();
+        let mut missing = 0;
+        for &entity in visible.get(std::any::TypeId::of::<Mesh3d>()) {
+            let Some(count) = self
+                .meshes
+                .get(entity)
+                .ok()
+                .and_then(|m| geometry.0.get(&m.0.id()))
+            else {
+                missing += 1;
+                continue;
+            };
+            let mut ancestor = entity;
+            let group = loop {
+                if let Some(&group) = roots.get(&ancestor) {
+                    break group;
+                }
+                if let Ok(body) = self.bodies.get(ancestor) {
+                    break if !self.shaped.contains(entity) {
+                        "attachments"
+                    } else if body.own {
+                        "player_body"
+                    } else {
+                        "npc_body"
+                    };
+                }
+                let Ok(parent) = self.parents.get(ancestor) else {
+                    break if self.caves.contains(entity) {
+                        "cave"
+                    } else {
+                        "world"
+                    };
+                };
+                ancestor = parent.parent();
+            };
+            *triangles.entry(group).or_default() += count;
+        }
+        Some(serde_json::json!({"triangles":triangles,"missing":missing}))
+    }
+
     fn mesh_detail(&self) -> Option<serde_json::Value> {
         let mut views = self.views.iter().filter(|(_, camera, _)| camera.is_active);
         let (_, _, visible) = views.next()?;
@@ -372,6 +465,7 @@ pub(crate) fn frame_stats(
                     surface.params.light.y == 1.0 && surface.lattice.is_some() && surface.sums.is_some()
                 }).count()
             }),
+            "visible_geometry": drawn.visible_geometry(),
             "mesh_detail": drawn.mesh_detail(),
             "directional_casters": drawn.directional_casters(),
             "directional_casters_rejected": timings.rejected.as_deref().map(|count| count.0),
@@ -521,6 +615,45 @@ mod tests {
                 visible,
             ))
             .id()
+    }
+
+    #[test]
+    fn visible_geometry_counts_instances_and_reports_unknown_handles() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let handle = meshes.add(Cuboid::default());
+        let mut geometry = Geometry::default();
+        geometry.0.insert(handle.id(), 12);
+        world.insert_resource(geometry);
+        let root = actor(&mut world);
+        world.get_mut::<ActorBody>(root).unwrap().own = true;
+        let joint = world.spawn(ChildOf(root)).id();
+        let parts = [0, 1, 2].map(|_| {
+            world
+                .spawn((
+                    Mesh3d(handle.clone()),
+                    creatures::BodySurface,
+                    ChildOf(joint),
+                ))
+                .id()
+        });
+        let prop = world.spawn(Mesh3d(handle)).id();
+        let missing = world.spawn(Mesh3d::default()).id();
+        camera(&mut world, &[parts[0], parts[1], prop, missing], true);
+        let report = world
+            .run_system_once(|drawn: Drawn| drawn.visible_geometry())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            report,
+            serde_json::json!({"triangles":{"player_body":24,"world":12},"missing":1})
+        );
+        camera(&mut world, &[], true);
+        assert!(world
+            .run_system_once(|drawn: Drawn| drawn.visible_geometry())
+            .unwrap()
+            .is_none());
     }
 
     #[test]

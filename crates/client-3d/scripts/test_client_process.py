@@ -2720,7 +2720,12 @@ class Native3DProcesses(ProcessTestCase):
         report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertEqual(report["posed_rigs"], 27)
+        geometry = report["visible_geometry"]
+        self.assertEqual(geometry["missing"], 0)
+        for group in ("player_body", "npc_body", "cave", "loose_hair", "drapes"):
+            self.assertGreater(geometry["triangles"][group], 0, group)
         detail = report["mesh_detail"]
+        self.assertGreaterEqual(geometry["triangles"]["npc_body"], detail["selected_triangles"])
         self.assertGreater(detail["intermediate_parts"], 0)
         self.assertGreater(detail["selected_triangles"], 0)
         self.assertLessEqual(detail["selected_triangles"] * 2, detail["full_triangles"])
