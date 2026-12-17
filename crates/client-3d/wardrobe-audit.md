@@ -11,7 +11,58 @@ already has visible bust projection, a defined waist and a readable plunge in
 Adventurer. Several layers erase the waist or replace the lower outfit. A
 larger global bust would leave these defects intact and reduce body variety.
 
-## Findings in priority order
+## Implementation follow-up
+
+The findings below describe the baseline. The current renderer preserves
+long and layered skirts under independent armor panels and carries the
+original hem and pattern through short layers. Hero and Scout waist leather
+ends at the wearer's fold. Sentinel plate and equipped armor use shaped
+openings with contrasting facings. Compare the same wearer in motion as
+well as from above, where the helmet or chin can still hide the top edge.
+
+The Centaur shares fitted cloth shading and retains its own sweetheart
+boundary. Medusa's open front uses the sewn facing and moves the gold band
+to the waist disc. Both ghost forms mark the same diagonal fold. On the
+translucent form the color is part of the existing surface to avoid a
+second blended layer.
+
+### Other native costumes at gameplay distance
+
+In a walking comparison from the elevated camera, these are the remaining
+priorities for adult female variants.
+
+- **Hobgoblin and Zombie** lose the most detail. The riveted leather reads
+  as one brown area and the Zombie's forward lean and hair obscure the torn
+  chest. Try a contrasting vest yoke and an asymmetric waist seam respectively.
+  Preserve the damaged fabric and the hunched gait.
+- **Phantom and Leprechaun** need one strong accent each. The Phantom's
+  scarf and pale hair almost meet over the wrap. Its edge could borrow the
+  ghost's approach to color without adding translucent surfaces. Enlarge
+  the Leprechaun's waistcoat facing before adding any smaller fasteners.
+- **Orc and Troll** retain a clear opening in motion. Separate the similar
+  brown belt and leather values, keeping the Orc's red panel and the Troll's
+  rough apron distinct.
+- **Wraith, Nymph and Vampire** read well through the dark hood and teal
+  sash, leaf shapes and contrasting red coat respectively. Keep these as
+  comparison cases when changing the shared fit.
+
+### What was exercised
+
+Two disposable Windows server fixtures used wandering actors with selected
+female appearances. With the low profile and a 0.5 detail scale, the client
+reported distant meshes at multiple visible positions for all 12 role and
+armor examples and 12 of the 13 creature variants. The translucent ghost
+moved at full detail. Its meshes carry `NotShadowCaster`, which excludes them
+from [detail preparation](src/creatures/detail.rs). The solid ghost switched
+detail normally. These fixtures exercise presentation independently of
+species behavior and normal spawn frequencies.
+
+On a Kindle test build, five scripted groups each rendered a front view and
+four elevated walking poses. The pale ghost's diagonal binding still has low
+contrast under light hair from above. The Sentinel helmet can hide part of
+the opening. Frame pacing was outside this visual check.
+
+## Baseline findings in priority order
 
 1. **Preserve the outfit below the belt.** On the same woman, equip leather,
    then plate over Pharaoh, Maiden and Courtier. All three long skirts become
