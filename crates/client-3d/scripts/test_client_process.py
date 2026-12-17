@@ -2114,6 +2114,21 @@ class Native3DProcesses(ProcessTestCase):
         return coverage
 
     @model_generation.local
+    def test_native_orc_and_troll_leathers_separate_in_motion(self):
+        coverage = self.native_pair_coverage("Orc", "Troll", walking=True)
+        # The red belt extends to both sides of the Orc's narrower hanging panel.
+        with self.subTest(model="Orc"):
+            for x in (279, 313):
+                self.assertGreater(coverage(x, x + 9, 428, 443,
+                                            lambda r, g, b: r > g * 2 and r > b * 2), 8)
+        with self.subTest(model="Troll"):
+            # A pale hide strap crosses the dark chest above the waist.
+            self.assertGreater(coverage(483, 514, 397, 420,
+                                        lambda r, g, b: r > 150 and r > g + 20 and b > 65), 18)
+            self.assertGreater(coverage(487, 508, 441, 465,
+                                        lambda r, g, b: r > 105 and r > g + 40 and g > b + 10), 60)
+
+    @model_generation.local
     def test_native_wrap_and_coat_facings_read_in_motion(self):
         coverage = self.native_pair_coverage("Phantom", "Leprechaun", walking=True)
         with self.subTest(model="Phantom"):

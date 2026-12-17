@@ -45,9 +45,13 @@ priorities for adult female variants.
   Peaceful Menagerie seed 6 includes both female variants. At distance 12
   on the tablet, the coat still shows gold but the Phantom's pale hair
   obscures much of the wrap in profile.
-- **Orc and Troll** retain a clear opening in motion. Separate the similar
-  brown belt and leather values, keeping the Orc's red panel and the Troll's
-  rough apron distinct.
+- **Orc and Troll** now use a dark harness with a red belt and a tan
+  harness with a charcoal belt respectively. The Troll's rust apron reaches
+  the lower belt and has a worn, asymmetric hem. A fine line of kilt can
+  still show from above during a step. Both outfits remain distinct in
+  front and walking views on Windows and Kindle. Peaceful Menagerie seeds
+  2 and 3 include both female variants. At distance 16 the Troll's side
+  view hides most of the apron.
 - **Wraith, Nymph and Vampire** read well through the dark hood and teal
   sash, leaf shapes and contrasting red coat respectively. Keep these as
   comparison cases when changing the shared fit.

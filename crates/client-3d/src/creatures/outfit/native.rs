@@ -257,9 +257,17 @@ pub(super) fn compose(l: &Look) -> Outfit {
             buttons: Vec3::new(0.9, 0.75, 0.35),
         }),
         Style::Orc | Style::Troll => Some(TorsoOrnament::Harness {
-            strap: LEATHER * 0.62,
+            strap: match (style, fem) {
+                (Style::Orc, true) => Vec3::new(0.12, 0.085, 0.095),
+                (Style::Troll, true) => Vec3::new(0.81, 0.55, 0.31),
+                _ => LEATHER * 0.62,
+            },
             ring: Vec3::new(0.82, 0.58, 0.26),
-            shoulder_straps: (style == Style::Troll).then_some(LEATHER * 0.7),
+            shoulder_straps: (style == Style::Troll).then_some(if fem {
+                Vec3::new(0.62, 0.4, 0.24)
+            } else {
+                LEATHER * 0.7
+            }),
         }),
         Style::Leprechaun => Some(TorsoOrnament::StockAndButtons {
             stock: CREAM,
@@ -351,7 +359,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 }),
                 Style::Troll => Some(HipDecoration::RaggedApron {
                     cloth: l.cloth,
-                    apron: LEATHER * 0.75,
+                    apron: if fem {
+                        Vec3::new(0.55, 0.25, 0.10)
+                    } else {
+                        LEATHER * 0.75
+                    },
                 }),
                 Style::Leprechaun => Some(HipDecoration::BucklePouch {
                     metal: GILT,

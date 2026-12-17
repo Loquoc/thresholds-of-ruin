@@ -1,5 +1,6 @@
 //! Thin bands fitted to the emitted support, including asymmetric hip sections.
 use super::*;
+use crate::creatures::outfit::HipDecoration;
 
 pub(super) fn point(
     body: HumanoidBody,
@@ -128,16 +129,25 @@ pub(super) fn belt(
     p: &mut Parts,
     body: HumanoidBody,
     support: &crate::sdf::Sculpt,
-    include_buckle: bool,
+    hip: Option<HipDecoration>,
 ) {
+    // Keep the band with its hanging panel when an outfit changes wearer.
+    let color = match hip {
+        Some(HipDecoration::Loincloth { cloth, .. }) if body.woman => cloth * 0.82,
+        Some(HipDecoration::RaggedApron { .. }) if body.woman => Vec3::new(0.11, 0.15, 0.16),
+        _ => LEATHER * 0.8,
+    };
     band(
         &mut p.satin,
         body,
         support,
         Vec2::new(BELT_BOTTOM_Y, BELT_TOP_Y),
-        LEATHER * 0.8,
+        color,
     );
-    if include_buckle {
+    if !matches!(
+        hip,
+        Some(HipDecoration::Loincloth { .. } | HipDecoration::BucklePouch { .. })
+    ) {
         p.metal.cuboid(
             point(body, support, BELT_CENTER_Y, 0.0, 0.008),
             Vec3::new(0.035, 0.03, 0.012),
@@ -163,8 +173,16 @@ mod belt_hardware_tests {
             let support = torso_shape(body, Some(TorsoMaterial::Leather), false);
             let mut default = Parts::default();
             let mut replacement = Parts::default();
-            belt(&mut default, body, &support, true);
-            belt(&mut replacement, body, &support, false);
+            belt(&mut default, body, &support, None);
+            belt(
+                &mut replacement,
+                body,
+                &support,
+                Some(HipDecoration::BucklePouch {
+                    metal: GILT,
+                    pouch: LEATHER,
+                }),
+            );
             assert!(!default.satin.is_empty());
             default.satin.assert_same_recipe(&replacement.satin);
             assert!(
@@ -183,7 +201,7 @@ mod belt_hardware_tests {
         ));
         let support = torso_shape(body, Some(TorsoMaterial::Leather), false);
         let mut actual = Parts::default();
-        belt(&mut actual, body, &support, true);
+        belt(&mut actual, body, &support, None);
         let mut expected = Builder::default();
         expected.cuboid(
             point(body, &support, BELT_CENTER_Y, 0.0, 0.008),

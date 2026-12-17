@@ -566,18 +566,7 @@ fn hip_parts(p: &mut Parts, figure: &Figure) {
     let belt = super::robe::belt_on(body, BELT_CENTER_Y, waist_support);
     // Caster cloth and its band already share a dedicated hip-frame rig.
     if outfit.belt && fitted_robe {
-        waist_parts::belt(
-            p,
-            body,
-            waist_support,
-            !matches!(
-                outfit.details.hip,
-                Some(
-                    crate::creatures::outfit::HipDecoration::Loincloth { .. }
-                        | crate::creatures::outfit::HipDecoration::BucklePouch { .. }
-                )
-            ),
-        );
+        waist_parts::belt(p, body, waist_support, outfit.details.hip);
     }
     if fitted_robe {
         garment_details::emit_belt_static(p, outfit, body, waist_support);
@@ -1498,18 +1487,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             body.torso,
         ));
         if outfit.belt {
-            waist_parts::belt(
-                p,
-                body,
-                waist_support,
-                !matches!(
-                    outfit.details.hip,
-                    Some(
-                        crate::creatures::outfit::HipDecoration::Loincloth { .. }
-                            | crate::creatures::outfit::HipDecoration::BucklePouch { .. }
-                    )
-                ),
-            );
+            waist_parts::belt(p, body, waist_support, outfit.details.hip);
         }
         garment_details::emit_belt_static(p, outfit, body, waist_support);
         if let Some(worn) = fitted_waist {
