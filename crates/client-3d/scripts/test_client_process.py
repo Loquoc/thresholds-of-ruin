@@ -2142,6 +2142,29 @@ class Native3DProcesses(ProcessTestCase):
                                             lambda r, g, b: r > 130 and r > g + 8 and g > b + 22), 12)
 
     @model_generation.local
+    def test_fey_filch_draws_the_reaching_hand_back_to_the_belt(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "filch"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/fey-filch.json", "--capture", output,
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        frames = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(frames), 12)
+        for actor in (0, 1):
+            with self.subTest(actor=actor):
+                def forward(frame):
+                    pose = frame["actors"][actor]["joints"]
+                    return pose["HandR"][14] - pose["Hips"][14]
+
+                reach, pull, pocket = map(forward, frames[4:10:2])
+                self.assertGreater(reach, 0.32)
+                self.assertGreater(reach, pull)
+                self.assertGreater(pull, pocket)
+                self.assertLess(pocket, 0.4 * reach)
+                self.assertGreater(pocket, 0.04)
+
+    @model_generation.local
     def test_phantom_walk_opens_the_arms_and_shows_the_binding_in_profile(self):
         from render_pixels import decode_png
 

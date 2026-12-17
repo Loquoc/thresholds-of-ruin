@@ -58,6 +58,11 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
+[Fey theft](fey-filch.json) shows the Nymph and Leprechaun distracting
+with the left hand and stealing with the right. Watch the empty hand travel
+from full reach at tick 22 to the belt at tick 33 in both views. The elbow
+should fold back smoothly without another forward jab or a step.
+
 [Phantom walk](phantom-walk.json) pairs a Phantom with a Wraith. Follow
 the space between the Phantom's arms and waist as the hands sweep back.
 The Wraith keeps its arms close under the cloak. Check the blue cuff in

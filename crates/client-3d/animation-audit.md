@@ -114,6 +114,16 @@ at gameplay scale. At tick 17 the wrist previously dropped to the thigh.
 The hand now stays forward, though the commoner still has a closed fist.
 These changes affect biped poses. Ice and Aquator keep their own animations.
 
+### Filch
+
+In the [Nymph and Leprechaun scene](review-scripts/fey-filch.json), the
+shoulder and elbow now move together from contact to the waist. The right
+hand used to dip and push forward a second time. Across ticks 22–37 at
+50 Hz, the largest single-frame displacement of that hand fell from 0.094
+to 0.051 world units for the Nymph and from 0.074 to 0.040 for the
+Leprechaun. The contact position at tick 22 and the paths of both feet
+matched the original Windows captures. No item appears in the hand.
+
 ### Remaining checks
 
 - **Strike** needs a second pass at small projected sizes. Check the hand
@@ -122,9 +132,9 @@ These changes affect biped poses. Ice and Aquator keep their own animations.
   expression during Touch separately from the reach.
 - **Cast and Hex** still need a comparison of the hand and effect origin on
   different rigs. Keep Hex's symmetrical sustained gesture distinct.
-- **Gesture, Filch, SpectralTouch, Focus, Drain, Guard, Step, Mend,
+- **Gesture, SpectralTouch, Focus, Drain, Guard, Step, Mend,
   Breath, Gaze and Bite** need role-specific checks rather than a blanket
-  speed change. Verify Filch's empty-hand withdrawal, the ghost's open-palm
+  speed change. Verify the ghost's open-palm
   reach, the guard silhouette, the kneeling support in Mend and the direction
   of gaze and breath against an actual target. An accent alone will not make
   identical silhouettes distinguishable from the normal game camera.

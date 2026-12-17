@@ -7619,7 +7619,25 @@ fn fey_filch_feints_reaches_and_withdraws_without_a_step() {
         };
         let plain = sample(Move::Gesture, Move::Gesture.impact());
         let reach = sample(Move::Filch, Move::Filch.impact());
+        let mut previous = reach[0];
+        for tick in 17..=30 {
+            let hand = sample(Move::Filch, tick as f32 / 40.)[0];
+            assert!(
+                hand.z <= previous.z + 0.01,
+                "{model:?}: hand bounced forward at {tick}"
+            );
+            assert!(
+                hand.distance(previous) < 0.095,
+                "{model:?}: abrupt withdrawal at {tick} from {previous:?} to {hand:?}"
+            );
+            previous = hand;
+        }
         let pocket = sample(Move::Filch, 0.70);
+        assert!(
+            pocket[0].z < 0.4 * reach[0].z,
+            "{model:?}: hand still extended at {:?}",
+            pocket[0]
+        );
         assert!(
             reach[0].z > plain[0].z + 0.10,
             "{model:?}: no quick forward reach"

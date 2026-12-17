@@ -52,23 +52,24 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Fliers.
-
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
 pub(super) fn filch(p: &mut Pose, phase: f32) {
     let feint = envelope(phase, 0.0, 0.20, 0.34, 0.64);
-    let reach = envelope(phase, 0.18, 0.40, 0.44, 0.59);
-    let pocket = envelope(phase, 0.42, 0.66, 0.76, 1.0);
+    // Crossfade directly from contact to the tucked elbow. Letting the
+    // shoulder fall before the elbow folds makes the hand bounce back out.
+    let contact = Move::Filch.impact();
+    let pull = ease((phase - contact) / (0.74 - contact));
+    let reach = ease((phase - 0.16) / (contact - 0.16)) * (1.0 - pull);
+    let pocket = pull * (1.0 - ease((phase - 0.76) / 0.24));
     p.r(J::ArmL, roll(0.48 * feint) * fwd(0.72 * feint));
     p.r(J::ForeL, fwd(0.86 * feint));
     p.r(J::HandL, fwd(-0.38 * feint));
     p.r(
         J::ArmR,
-        fwd(0.18 * feint + 1.29 * reach + 0.39 * pocket) * roll(-0.13 * reach + 0.34 * pocket),
+        fwd(0.18 * feint + 1.29 * reach - 0.30 * pocket) * roll(-0.13 * reach + 0.13 * pocket),
     );
-    p.r(J::ForeR, fwd(0.08 * reach + 0.69 * pocket));
+    p.r(J::ForeR, fwd(0.08 * reach + 1.22 * pocket));
     p.r(
         J::HandR,
         fwd(-0.22 * reach + 0.19 * pocket) * turn(-0.50 * pocket),
@@ -82,6 +83,9 @@ pub(super) fn filch(p: &mut Pose, phase: f32) {
         turn(0.23 * feint - 0.28 * pocket) * bow(0.08 * reach),
     );
 }
+
+// ---------------------------------------------------------------------------
+// Fliers.
 
 pub(super) fn flier_pose(
     p: &mut Pose,
