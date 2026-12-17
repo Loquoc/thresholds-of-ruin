@@ -691,7 +691,7 @@ impl AdvancementPages {
             rows.extend(self.supply_candidates(view).iter().map(|row| {
                 format!(
                     "{} #{} x{} ({})",
-                    row.name,
+                    row.label(),
                     row.item,
                     row.quantity,
                     if row.carried {

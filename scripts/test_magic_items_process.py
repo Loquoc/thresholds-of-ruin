@@ -434,10 +434,24 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         player.stop(save=False)
         text, _ = self.adventure()
         inventory = self.say(text, "inventory")
+        plain = "the wand of embers"
+        known = f"{plain} [last known charges: 3]"
+
+        def choice_number(client, command, label):
+            prompt = self.say(client, command)
+            question, = [line for line in prompt.splitlines() if line.startswith("Which do you mean, ")]
+            labels = question.removeprefix("Which do you mean, ").removesuffix("?").split(" or ")
+            self.assertCountEqual(labels, [plain, known])
+            return str(labels.index(label) + 1)
+
+        unknown_option = choice_number(text, "drop wand of embers", plain)
+        self.assertIn("You drop", self.say(text, unknown_option))
         text.stop(save=False)
 
-        player, _ = self.client()
-        for wand in wands:
+        player, after_choice = self.client()
+        self.assertCountEqual([wand["id"] for wand in items(after_choice, "wand")],
+                              [wand["id"] for wand in wands[:2]])
+        for wand in wands[:2]:
             self.assertIsNone(self.act(player, {"type": "drop", "item": wand["id"]})["error"])
         spectator, watched = self.client(SPECTATOR_TOKEN, observe=True)
         self.assertEqual(len([row for row in observation(watched)["ground_items"]
@@ -448,7 +462,16 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
 
         text, _ = self.adventure()
         floor = self.say(text, "look")
+        known_option = choice_number(text, "take wand of embers", known)
+        self.assertIn("You pick up", self.say(text, known_option))
         text.stop(save=False)
+        player, picked_up = self.client()
+        carried, = items(picked_up, "wand")
+        self.assertIn(carried["id"], {wand["id"] for wand in wands[:2]})
+        # The label uses the character's remembered count, not the action offer.
+        self.assertIn({"item": carried["id"], "charges": 3},
+                      observation(picked_up)["remembered_charge_facts"])
+        player.stop(save=False)
 
         for surface, body in (("inventory", inventory), ("floor", floor)):
             with self.subTest(surface=surface):

@@ -203,27 +203,22 @@ impl Game {
         };
         let displaced = self.physics.displaced.contains(&id);
         if availability != PreparationAvailability::Available || displaced {
-            // Only here read disclosure. A lost contact, unlike a real miss or a
-            // known reach failure, does not support a more specific explanation.
-            let cue = match availability {
-                PreparationAvailability::MeleeOutOfReach(aim)
-                    if !displaced && preparation.intention.is_some() && !self.is_ai(id) =>
-                {
-                    let reference = self
-                        .actor_disclosure(id, aim.target(id))
-                        .ok()
-                        .and_then(crate::perception::ActorDisclosure::reference);
-                    (reference == Some(aim.reference()))
-                        .then(|| self.disclosed_melee_refusal(id, aim))
-                        .flatten()
-                }
+            // Read disclosure only when retiring work with a proven unmet
+            // requirement. An undisclosed target keeps the generic outcome.
+            let feedback = match (availability, preparation.intention) {
+                (
+                    PreparationAvailability::TargetUnavailable { aim, requirement },
+                    Some(intention),
+                ) if !displaced => self
+                    .disclosed_target_interruption(id, aim, requirement)
+                    .map(|reason| (intention, reason)),
                 _ => None,
             };
             let mut outcome = self.actor_outcome(id)?;
             outcome.interrupt(crate::lifecycle::Interruption::Discard, self.tick)?;
             self.apply_outcome(outcome)?;
-            if let Some(cue) = cue {
-                self.narrate_gameplay(id, cue);
+            if let Some((intention, reason)) = feedback {
+                self.record_action_interruption(id, intention, reason);
             }
             return Ok(PreparationStep::NextActor);
         }

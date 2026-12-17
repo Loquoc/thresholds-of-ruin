@@ -1,7 +1,7 @@
 //! Derived journal lookup and privacy-scoped pagination. The archive remains
 //! authoritative; positions are stable because retained records are append-only.
 use crate::engine::Record;
-use crate::journal::{IntentionChange, JournalContent, JournalEntry};
+use crate::journal::{AdmittedWork, IntentionChange, JournalContent, JournalEntry};
 use std::collections::BTreeMap;
 use tor_protocol::{ActorId, Audience, Author, BranchId, EntryId};
 
@@ -26,6 +26,9 @@ pub(crate) struct HistoryIndex {
     forks: BTreeMap<String, (BranchId, usize)>,
     ends: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
     branches: BTreeMap<String, BTreeMap<ActorId, Scope>>,
+    // A row can contain both character-private facts and a requester refusal.
+    // Only these refusal positions themselves follow the character.
+    character_refusals: Vec<usize>,
     resume_by_branch: BTreeMap<String, BTreeMap<tor_simulation::IntentionId, usize>>,
 }
 
@@ -93,14 +96,11 @@ impl HistoryIndex {
         }
         self.index_player_refusal(record, preceding);
         for feedback in record.committed_action_feedback() {
-            let actor = ActorId(feedback.recipient().0);
-            let rows = &mut branch_mut(&mut self.branches, &record.entry.branch.0)
-                .entry(actor)
-                .or_default()
-                .character_private;
-            if rows.last() != Some(&position) {
-                rows.push(position);
-            }
+            self.index_character_private(
+                &record.entry.branch,
+                ActorId(feedback.recipient().0),
+                position,
+            );
         }
         if record.entry.audience != Audience::Actor {
             return;
@@ -118,6 +118,16 @@ impl HistoryIndex {
             if scope.public.last() != Some(&position) {
                 scope.public.push(position);
             }
+        }
+    }
+
+    fn index_character_private(&mut self, branch: &BranchId, actor: ActorId, position: usize) {
+        let rows = &mut branch_mut(&mut self.branches, &branch.0)
+            .entry(actor)
+            .or_default()
+            .character_private;
+        if rows.last() != Some(&position) {
+            rows.push(position);
         }
     }
 
@@ -142,9 +152,27 @@ impl HistoryIndex {
                     .resume_by_branch
                     .get_mut(&entry.branch.0)
                     .and_then(|entries| entries.remove(intention));
-                let Some(position) = resume.or_else(|| self.find(admission)) else {
+                let Some(admitted) = self.find(admission) else {
                     return;
                 };
+                let Some(source) = preceding
+                    .get(admitted)
+                    .filter(|row| row.entry.actor == entry.actor)
+                else {
+                    return;
+                };
+                match source.entry.admission() {
+                    // No user submitted this follow-on work: it is a consequence
+                    // of the character's landing, not a private request receipt.
+                    Some((_, AdmittedWork::AutomaticPickup(_))) => {
+                        self.character_refusals.push(preceding.len());
+                        self.index_character_private(&entry.branch, entry.actor, preceding.len());
+                        return;
+                    }
+                    Some((_, AdmittedWork::Human(_))) => {}
+                    _ => return,
+                }
+                let position = resume.unwrap_or(admitted);
                 let Some(receipt) = preceding
                     .get(position)
                     .filter(|source| source.entry.actor == entry.actor)
@@ -207,11 +235,7 @@ impl HistoryIndex {
             self.travel_boundaries.insert(journey.clone(), position);
         }
         if let TravelStopped { .. } = entry.content {
-            branch_mut(&mut self.branches, &entry.branch.0)
-                .entry(entry.actor)
-                .or_default()
-                .character_private
-                .push(position);
+            self.index_character_private(&entry.branch, entry.actor, position);
             return;
         }
         if let Some((intention, _)) = entry.admission() {
@@ -317,6 +341,17 @@ impl HistoryIndex {
                 .is_some_and(|rows| rows.binary_search(&position).is_ok())
     }
 
+    pub fn recorded_refusal_visible_to(
+        &self,
+        viewer: Viewer<'_>,
+        branch: &BranchId,
+        position: usize,
+    ) -> bool {
+        self.has_refusal(viewer, branch, position)
+            || (self.has_character_private(viewer, branch, position)
+                && self.character_refusals.binary_search(&position).is_ok())
+    }
+
     pub fn has_character_private(
         &self,
         viewer: Viewer<'_>,
@@ -399,6 +434,43 @@ mod tests {
     use super::*;
     use crate::journal::JournalContent;
     use tor_protocol::AnnotationCategory;
+
+    #[test]
+    fn unrelated_character_feedback_does_not_authorize_a_requester_refusal() {
+        let mut index = HistoryIndex::default();
+        let branch = BranchId("branch".into());
+        let viewer = Viewer {
+            actor: ActorId(1),
+            user: "first",
+            player: true,
+        };
+        let successor = Viewer {
+            user: "next",
+            ..viewer
+        };
+        let spectator = Viewer {
+            player: false,
+            ..successor
+        };
+        let requester_row = 1;
+        let automatic_row = 2;
+        let scope = branch_mut(&mut index.branches, &branch.0)
+            .entry(viewer.actor)
+            .or_default();
+        scope
+            .refusals
+            .insert(viewer.user.into(), vec![requester_row]);
+        // Both rows also contain character-visible facts. Only the automatic
+        // row has a character-scoped refusal itself.
+        index.index_character_private(&branch, viewer.actor, requester_row);
+        index.index_character_private(&branch, viewer.actor, automatic_row);
+        index.character_refusals.push(automatic_row);
+        assert!(index.has_character_private(successor, &branch, requester_row));
+        assert!(index.recorded_refusal_visible_to(viewer, &branch, requester_row));
+        assert!(!index.recorded_refusal_visible_to(successor, &branch, requester_row));
+        assert!(index.recorded_refusal_visible_to(successor, &branch, automatic_row));
+        assert!(!index.recorded_refusal_visible_to(spectator, &branch, automatic_row));
+    }
 
     #[test]
     fn private_refusals_do_not_change_other_viewers_cursor_or_page() {

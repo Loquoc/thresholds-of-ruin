@@ -177,6 +177,68 @@ fn mutual_sight_is_rechecked_at_completion_without_spending_a_check_roll() {
 }
 
 #[test]
+fn interrupted_gaze_records_unmet_mutual_sight_only_for_disclosed_target() {
+    let caster = ActorId(1);
+    let target = ActorId(2);
+    let ability = AbilityId::new("fixture_gaze").unwrap();
+    let mut explained = Vec::new();
+
+    for dark_actor in [caster, target] {
+        let mut game = fixture();
+        let target_reference = game.actor_disclosure(caster, target).unwrap().reference();
+        assert!(target_reference.is_some());
+        start(&mut game);
+        let intention = game.preparation(caster).unwrap().intention.unwrap();
+        game.take_script_report();
+        let before_draws = game.draws.clone();
+
+        let at = game.actors[&dark_actor].location;
+        game.set_cell_light(at, false).unwrap();
+        let still_disclosed = game.actor_disclosure(caster, target).unwrap().reference();
+        assert_eq!(
+            still_disclosed,
+            if dark_actor == caster {
+                target_reference
+            } else {
+                None
+            },
+            "the forward disclosure is independent of whether reciprocal sight still works",
+        );
+
+        game.tick = 100;
+        game.resolve_preparations().unwrap();
+        assert!(game.preparation(caster).is_none());
+        assert_eq!(game.draws, before_draws);
+        assert_eq!(
+            game.creature(caster)
+                .unwrap()
+                .cooldowns()
+                .remaining(&ability),
+            600
+        );
+        assert!(game
+            .creature(target)
+            .unwrap()
+            .conditions()
+            .instances()
+            .all(|entry| entry.condition != condition().id));
+        let report = game.take_script_report();
+        assert!(report.gameplay_narration.is_empty());
+        explained.push((intention, report.committed_action_feedback));
+    }
+    use crate::scripting::{ActionInterruptionReason, CommittedActionFeedback};
+    assert_eq!(
+        explained[0].1,
+        [CommittedActionFeedback::Interrupted {
+            actor: caster,
+            intention: explained[0].0,
+            reason: ActionInterruptionReason::MutualSightUnavailable,
+        }],
+    );
+    assert!(explained[1].1.is_empty());
+}
+
+#[test]
 fn gaze_uses_presence_spellcasting_three_dice_and_own_seven_hundred_cooldown() {
     let mut game = fixture();
     let ability = AbilityId::new("fixture_gaze").unwrap();
