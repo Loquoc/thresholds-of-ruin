@@ -52,7 +52,7 @@ fn pace(
     *window = (now, 0);
     if governor.observe(mean, seconds) {
         info!(
-            "Render scale now {:.2} after a mean frame of {mean:.1} ms",
+            "Render scale now {:.3} after a mean frame of {mean:.1} ms",
             governor.scale(&profile)
         );
     }
@@ -168,6 +168,29 @@ mod tests {
             app.update();
         }
         (app, id)
+    }
+
+    #[test]
+    fn small_misses_keep_an_intermediate_picture_and_stable_touch_coordinates() {
+        let (mut app, id) = tablet(RenderProfile::low());
+        for (mean, seconds, width) in [
+            (42.6, 2., 720),
+            (36.4, 2., 680),
+            (33.4, 16., 720),
+            // A failed trial should return to the last working size.
+            (41., 2., 680),
+            (33.4, 16., 680),
+            (33.4, 16., 720),
+            (33.4, 16., 800),
+        ] {
+            app.world_mut()
+                .resource_mut::<ScaleGovernor>()
+                .observe(mean, seconds);
+            app.update();
+            let window = app.world().get::<Window>(id).unwrap();
+            assert_eq!(window.physical_width(), width);
+            assert!((window.width() - 800.).abs() < 0.01);
+        }
     }
 
     #[test]

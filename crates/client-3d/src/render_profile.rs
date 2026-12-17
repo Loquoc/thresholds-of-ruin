@@ -311,13 +311,13 @@ impl RenderProfile {
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
 #[derive(Resource, Debug)]
 pub(crate) struct ScaleGovernor {
-    /// Tenths taken off the chosen scale: none, one or two.
+    /// Five-percent steps below the selected linear scale.
     step: u8,
     /// Seconds of steady pace needed before a larger picture is tried again.
     patience: f64,
     steady: f64,
-    /// Whether the last change was a trial of a larger picture.
-    trial: bool,
+    /// Previous working step while trying a larger picture.
+    trial_from: Option<u8>,
 }
 
 impl Default for ScaleGovernor {
@@ -326,7 +326,7 @@ impl Default for ScaleGovernor {
             step: 0,
             patience: Self::PATIENCE,
             steady: 0.0,
-            trial: false,
+            trial_from: None,
         }
     }
 }
@@ -336,11 +336,15 @@ impl ScaleGovernor {
     const PATIENCE: f64 = 15.0;
     /// A window slower than this missed the pace of thirty frames a second.
     const MISSED_MS: f64 = 35.0;
+    // A five-percent drop removes about a tenth of the fragment work.
+    // At 25 fps or below take two steps to catch up promptly.
+    const SLOW_MS: f64 = 40.0;
+    const MAX_STEP: u8 = 4;
     /// A stall this long, such as loading, says nothing about drawing.
     const STALLED_MS: f64 = 100.0;
 
     pub(crate) fn scale(&self, profile: &RenderProfile) -> f32 {
-        profile.scale * (1.0 - 0.1 * f32::from(self.step))
+        profile.scale * (1.0 - 0.05 * f32::from(self.step))
     }
 
     /// Takes the mean frame time over a window of `seconds`; returns whether
@@ -350,26 +354,27 @@ impl ScaleGovernor {
             return false;
         }
         if mean_ms > Self::MISSED_MS {
-            if self.trial {
-                // The larger picture did not hold; wait longer before retrying.
+            let drop = if mean_ms >= Self::SLOW_MS { 2 } else { 1 };
+            let mut next = (self.step + drop).min(Self::MAX_STEP);
+            if let Some(previous) = self.trial_from.take() {
+                // Keep the last working resolution available during a trial.
+                next = next.min(previous);
                 self.patience = (self.patience * 2.0).min(120.0);
             }
-            self.trial = false;
             self.steady = 0.0;
-            if self.step < 2 {
-                self.step += 1;
-                return true;
-            }
-            return false;
+            let changed = next != self.step;
+            self.step = next;
+            return changed;
         }
         self.steady += seconds;
-        if self.trial && self.steady >= 6.0 {
-            self.trial = false;
+        if self.trial_from.is_some() && self.steady >= 6.0 {
+            self.trial_from = None;
             self.patience = Self::PATIENCE;
         }
         if self.step > 0 && self.steady >= self.patience {
-            self.step -= 1;
-            self.trial = true;
+            self.trial_from = Some(self.step);
+            // Recover to the next ten-percent boundary, even from a half step.
+            self.step -= if self.step.is_multiple_of(2) { 2 } else { 1 };
             self.steady = 0.0;
             return true;
         }
@@ -633,7 +638,7 @@ fn report(
     }
     let frames = f64::from(meter.frames);
     info!(
-        "render-report fps {:.1} mean-ms {:.1} slowest-ms {:.1} update-ms {:.1} scale {:.2} creatures {} meshes-drawn {} point-lights {}",
+        "render-report fps {:.1} mean-ms {:.1} slowest-ms {:.1} update-ms {:.1} scale {:.3} creatures {} meshes-drawn {} point-lights {}",
         frames / seconds,
         seconds * 1000.0 / frames,
         meter.slowest * 1000.0,

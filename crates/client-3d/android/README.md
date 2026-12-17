@@ -65,6 +65,31 @@ schedule one wearer every two frames as in the earlier build.
 Without the `low` profile the same tablet draws the bestiary at about one frame
 a second.
 
+## Adaptive resolution checks
+
+The low profile starts at half the screen width and height. Every two
+seconds the client checks mean frame time. Above 35 ms it removes five
+percentage points of the requested scale, or ten at 40 ms and above.
+It ignores loading windows above 100 ms. The default can therefore render
+at 50%, 47.5%, 45%, 42.5% or 40% of native width. Touch targets retain
+their logical size. After 15 steady seconds it tries the next larger
+ten-percent boundary. An unsuccessful trial increases the wait before
+the next attempt, up to two minutes.
+
+To check on a device, use `TOR_RENDER_PROFILE=low TOR_RENDER_REPORT=5`
+in a live session. Watch the `Render scale now` messages for at least a
+minute. A 36 ms window at 45% should lead to 42.5%. If a subsequent
+45% trial fails, the first correction should return to 42.5%. Check
+the HUD after the transition and verify that tapping the map control
+still opens the map. Use `low,adaptive=off,scale=0.45` to isolate
+shader cost from resolution changes.
+
+The baked diffuse shader shares a 256 KiB repeating texture for the
+distance between the two nearest bedrock sites. The procedural warp
+and mineral coverage still vary in world space. The full lighting path
+retains the direct search. Compare quartz and moss at a fixed camera
+with the two bedrock process tests before changing the lookup.
+
 ## Workarounds to revisit
 
 - **Surface size.** A smaller picture is drawn by shrinking the window's

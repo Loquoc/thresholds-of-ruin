@@ -443,7 +443,7 @@ An unknown name, setting or value stops the client with an error.
 | Setting | Values | Effect |
 | --- | --- | --- |
 | `scale` | 0.25 to 1 | Fraction of the screen's width and height that is drawn. Applied on Android only so far |
-| `adaptive` | `on`, `off` | Lower the scale by up to a fifth while frames miss thirty a second, and restore it afterwards |
+| `adaptive` | `on`, `off` | On Android, lower the selected scale by 5% for small misses or 10% at 25 FPS or below, down to 80% of the selected scale. Retry higher resolutions after sustained recovery. |
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
 | `grounding` | `on`, `off` | Add soft contact shadows to lit, grounded actors in live play without shadow maps. Enabled on low. The full profile keeps its mapped shadows. |
