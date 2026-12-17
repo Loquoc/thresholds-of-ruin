@@ -31,10 +31,13 @@ second blended layer.
 In a walking comparison from the elevated camera, these are the remaining
 priorities for adult female variants.
 
-- **Hobgoblin and Zombie** lose the most detail. The riveted leather reads
-  as one brown area and the Zombie's forward lean and hair obscure the torn
-  chest. Try a contrasting vest yoke and an asymmetric waist seam respectively.
-  Preserve the damaged fabric and the hunched gait.
+- **Hobgoblin and Zombie** now use the existing vest and shirt vertices
+  for a teal yoke and a diagonal linen repair respectively. The accents
+  follow the native rivets and stitches when equipment hides those details.
+  In Windows and Kindle walking captures, the yoke stayed distinct from
+  the leather. The patch is clear from the front, but the Zombie's hair
+  and forward lean still hide much of it from above. Preserve the hunch
+  and try a torn contrasting hem if more separation is needed.
 - **Phantom and Leprechaun** need one strong accent each. The Phantom's
   scarf and pale hair almost meet over the wrap. Its edge could borrow the
   ghost's approach to color without adding translucent surfaces. Enlarge

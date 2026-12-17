@@ -15,6 +15,57 @@ pub(super) fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
     1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
 }
 
+// Color the existing fitted surface so the facing follows skinning and
+// stays flush under straps. Leave a dark welt along the lower edge.
+pub(super) fn vest_yoke(leather: Vec3, at: Vec3, build: f32) -> Vec3 {
+    let rise = if at.z > 0.0 { 0.68 } else { 0.24 };
+    let edge = at.y - (0.27 + rise * at.x.abs() / build);
+    if edge >= 0.0 {
+        Vec3::new(0.085, 0.51, 0.48)
+    } else if edge > -0.019 {
+        leather * 0.55
+    } else {
+        leather
+    }
+}
+
+// The patch runs up toward the existing stitched tear. A frayed edge
+// separates the salvaged linen from the original dark shirt.
+pub(super) fn mended_linen(cloth: Vec3, thread: Vec3, at: Vec3, build: f32) -> Vec3 {
+    let x = at.x / build;
+    let waist = at.y - (0.155 + 0.52 * x + 0.008 * (x * 106.0).sin());
+    // Carry the patch past the tear to one shoulder so it remains
+    // visible when the hunched walking pose hides the waist.
+    let shoulder = 0.048 - x - 0.58 * (at.y - 0.3) + 0.008 * (at.y * 85.).sin();
+    let edge = waist.min(shoulder);
+    if edge.abs() < 0.012 {
+        thread
+    } else if edge < 0.0 {
+        cloth.lerp(thread, 0.82)
+    } else {
+        cloth
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_panels_follow_build_and_keep_the_waist_distinct() {
+    for build in [0.8, 1.0, 1.2] {
+        let at = |x: f32, y| Vec3::new(x * build, y, 0.13);
+        let center = vest_yoke(LEATHER, at(0.0, 0.32), build);
+        assert!(center.y > 2. * LEATHER.y && center.z > center.x);
+        for x in [-0.12, 0.12] {
+            assert_eq!(vest_yoke(LEATHER, at(x, 0.32), build), LEATHER);
+            assert_eq!(vest_yoke(LEATHER, at(x, 0.39), build), center);
+        }
+        for y in [0.15, 0.44] {
+            assert_eq!(mended_linen(LEATHER, BONE, at(-0.1, y), build), LEATHER);
+            assert!(mended_linen(LEATHER, BONE, at(0.1, y), build).y > LEATHER.y * 2.);
+        }
+        assert_eq!(mended_linen(LEATHER, BONE, at(0., 0.155), build), BONE);
+    }
+}
+
 pub(in crate::creatures) fn limb_form(shape: LimbShape) -> crate::sdf::Sculpt {
     use crate::sdf::{Sculpt, Shape::*};
     if let Some(contour) = shape.contour {

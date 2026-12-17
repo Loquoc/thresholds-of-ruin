@@ -819,6 +819,10 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     let neckline = NecklineCut::resolve(outfit.bodice.cut, body);
     let body_shape = figure.body_support();
     let bare_shoulders = figure.bare_shoulders();
+    let repair = match outfit.torso_ornament {
+        Some(TorsoOrnament::StitchedFront { thread }) if body.woman => Some(thread),
+        _ => None,
+    };
     let skin_patch = |at: Vec3, normal: Vec3| {
         if style == Style::Zombie && normal.z > 0.35 {
             let tear = ((at.x - 0.055 * b) / (0.068 * b)).powi(2) + ((at.y - 0.25) / 0.105).powi(2);
@@ -889,12 +893,16 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 if bare {
                     skin_shade(at, normal)
                 } else {
-                    let ground = match outfit.bodice.pattern {
-                        _ if style == Style::Ghost => {
-                            ghost::spectral_linen(tunic, body, outfit.bodice.edge, at)
+                    let ground = if let Some(thread) = repair {
+                        mended_linen(tunic, thread, at, b)
+                    } else {
+                        match outfit.bodice.pattern {
+                            _ if style == Style::Ghost => {
+                                ghost::spectral_linen(tunic, body, outfit.bodice.edge, at)
+                            }
+                            Pattern::Brocade { .. } => tunic,
+                            pattern => pattern.paint(tunic, at),
                         }
-                        Pattern::Brocade { .. } => tunic,
-                        pattern => pattern.paint(tunic, at),
                     };
                     ground * Sculpt::weave(at) * cloth_value(at, normal)
                 }
@@ -1189,7 +1197,11 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     ) = (shell, outfit.outer)
     {
         let top = shell_top(body, top, underbust);
-        let c = color;
+        let yoke = body.woman
+            && matches!(
+                outfit.torso_ornament,
+                Some(TorsoOrnament::RivetedVest { .. })
+            );
         // Padded cloth is matte; leather and fine cloth keep their sheen.
         let builder = if quilted { &mut p.matte } else { &mut p.satin };
         // A plain vest can use a coarser grid. Center one column of surface
@@ -1227,7 +1239,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 } else {
                     1.0
                 };
-                c * cloth_value(at, n)
+                let panel = if yoke { vest_yoke(color, at, b) } else { color };
+                panel
+                    * cloth_value(at, n)
                     * seam
                     * quilting
                     * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())

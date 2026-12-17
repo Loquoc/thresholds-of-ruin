@@ -2077,6 +2077,44 @@ class Native3DProcesses(ProcessTestCase):
             self.assertGreater(colored_rows(600, 280, 65, skin), 10)
 
     @model_generation.local
+    def test_native_vest_yoke_and_mended_shirt_read_above_the_belt(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        actors = [
+            {"id": model, "model": model, "seed": 18, "body": {"woman": True, "hair": 2},
+             "outfit": "native", "equipment": [], "position": [x, 0, 0], "yaw": 0}
+            for model, x in (("Hobgoblin", -0.62), ("Zombie", 0.62))
+        ]
+        script = {
+            "version": 1, "hz": 50, "viewport": [800, 720], "actors": actors,
+            "cameras": [{"id": "front", "position": [0, 1.25, 4.3],
+                         "target": [0, 1, 0], "fov_degrees": 42}],
+            "events": [], "captures": [{"tick": 0, "name": "vests", "camera": "front"}],
+        }
+        source = self.directory / "vests.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "vests"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        _, _, stride, rows = decode_png((output / "vests.png").read_bytes())
+
+        # Broad color fields must survive the highlights and hanging hair.
+        def coverage(x0, x1, y0, y1, matches):
+            return sum(matches(*row[x * stride:x * stride + 3])
+                       for row in rows[y0:y1] for x in range(x0, x1))
+
+        with self.subTest(model="Hobgoblin"):
+            self.assertGreater(coverage(243, 283, 362, 389,
+                                        lambda r, g, b: g > r + 30 and b > r + 15), 100)
+        with self.subTest(model="Zombie"):
+            self.assertGreater(coverage(523, 547, 349, 366,
+                                        lambda r, g, b: g > 140 and g > b + 8 and r > g), 60)
+            self.assertGreater(coverage(519, 548, 392, 414,
+                                        lambda r, g, b: g > 105 and g > b + 8 and r > g), 55)
+
+    @model_generation.local
     def test_scarf_cowl_and_robe_keep_the_front_cut_visible(self):
         from render_pixels import decode_png
 
