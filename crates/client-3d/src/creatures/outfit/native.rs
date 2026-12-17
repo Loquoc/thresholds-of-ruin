@@ -129,6 +129,9 @@ pub(super) fn compose(l: &Look) -> Outfit {
             ..Skirt::PLAIN
         }
     });
+    // The adventurer and scout wear leather at the waist. Let the
+    // wearer's fold set its height and leave the colored bodice visible.
+    let waist_leather = fem && matches!(style, Style::Hero | Style::Scout);
     let shell = |color: Vec3, top: f32, sleeveless: bool, leather: bool| {
         Some(Outer::Shell {
             color,
@@ -136,8 +139,9 @@ pub(super) fn compose(l: &Look) -> Outfit {
             sleeveless,
             leather,
             quilted: false,
-            underbust: false,
+            underbust: waist_leather,
             opening: match style {
+                _ if waist_leather => ShellOpening::Closed,
                 Style::Hero | Style::Scout | Style::Orc => ShellOpening::ShapedNeck,
                 Style::Vampire | Style::Wraith if fem => ShellOpening::PlungingCoat,
                 Style::Leprechaun => ShellOpening::OpenCoat,
@@ -181,7 +185,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
             Style::Medusa => 0.05,
             _ => 0.0,
         },
-        trim: matches!(style, Style::Medusa | Style::Leprechaun).then_some(l.trim),
+        trim: match style {
+            Style::Sentinel if fem => Some(GILT),
+            Style::Medusa | Style::Leprechaun => Some(l.trim),
+            _ => None,
+        },
         cutaway: geometry::cutaway_coat(style),
         leg_relief: (style == Style::Medusa).then_some(skirt_motion::LegRelief::FITTED),
         swing_ease: if style == Style::Leprechaun {
@@ -222,10 +230,12 @@ pub(super) fn compose(l: &Look) -> Outfit {
         },
         _ => Headwear::Bare,
     };
-    let neckline_edge = if style == Style::Medusa || (fem && style == Style::Caster) {
-        l.trim
-    } else {
-        tunic * 0.72
+    let neckline_edge = match style {
+        Style::Medusa => l.trim,
+        Style::Caster if fem => l.trim,
+        Style::Sentinel | Style::Hero if fem => GILT,
+        Style::Scout if fem => CREAM * 0.85,
+        _ => tunic * 0.72,
     };
     let torso_ornament = match style {
         Style::Hero => Some(TorsoOrnament::LacedFront { cord: BONE }),
@@ -295,16 +305,12 @@ pub(super) fn compose(l: &Look) -> Outfit {
             cut: Neckline::fitted(
                 fem && !matches!(
                     style,
-                    Style::Sentinel
-                        | Style::Guardian
-                        | Style::Yeti
-                        | Style::Hobgoblin
-                        | Style::Zombie
+                    Style::Guardian | Style::Yeti | Style::Hobgoblin | Style::Zombie
                 ),
                 // Each kind's sheet sets how low her own garment plunges;
                 // a mage's robe is the open-front court plunge.
                 match style {
-                    Style::Vampire | Style::Nymph | Style::Caster => Neckline::COURT,
+                    Style::Hero | Style::Vampire | Style::Nymph | Style::Caster => Neckline::COURT,
                     // The ghosts' shrouds cross over, knotted at the waist.
                     Style::Phantom | Style::Wraith => Neckline::WRAP,
                     Style::Leprechaun | Style::Troll => Neckline::SPLIT,
@@ -312,8 +318,10 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 },
             ),
             edge: neckline_edge,
-            lacing: matches!(style, Style::Hero | Style::Scout).then_some(LEATHER * 0.6),
+            // On the open cuts the laces belong to the waist leather.
+            lacing: (!fem && matches!(style, Style::Hero | Style::Scout)).then_some(LEATHER * 0.6),
             support: match style {
+                _ if waist_leather => Support::Structured,
                 Style::Orc
                 | Style::Troll
                 | Style::Vampire
@@ -411,6 +419,52 @@ pub(super) fn compose(l: &Look) -> Outfit {
 #[cfg(test)]
 mod waist_ownership_tests {
     use super::*;
+
+    #[test]
+    fn native_role_cuts_frame_the_open_front_without_crossing_it() {
+        for model in [
+            CreatureModel::Sentinel,
+            CreatureModel::RedSentinel,
+            CreatureModel::BlueSentinel,
+            CreatureModel::Scout,
+            CreatureModel::Human,
+        ] {
+            for build in 0..3 {
+                let outfit = |woman| {
+                    compose(&Look::with_choice(
+                        model,
+                        18,
+                        Some(Variant {
+                            woman,
+                            build,
+                            ..default()
+                        }),
+                    ))
+                };
+                let open = outfit(true);
+                assert!(matches!(open.bodice.cut, Neckline::Plunge { .. }));
+                assert!(open.bodice.lacing.is_none());
+                assert_eq!(open.bodice.support, Support::Structured);
+                assert_eq!(outfit(false).bodice.cut, Neckline::Closed);
+                if matches!(model, CreatureModel::Human | CreatureModel::Scout) {
+                    assert!(matches!(
+                        open.outer,
+                        Some(Outer::Shell {
+                            underbust: true,
+                            opening: ShellOpening::Closed,
+                            ..
+                        })
+                    ));
+                    assert!(open.bodice.edge.length() > open.tunic.length());
+                    assert!(open.neck_drape.is_some());
+                } else {
+                    assert_eq!(open.outer, Some(Outer::Cuirass));
+                    assert_eq!(open.bodice.edge, GILT);
+                    assert_eq!(open.skirt.unwrap().trim, Some(GILT));
+                }
+            }
+        }
+    }
 
     #[test]
     fn native_caster_sash_replaces_generic_leather_belt() {

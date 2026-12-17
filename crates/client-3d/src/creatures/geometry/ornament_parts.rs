@@ -16,7 +16,10 @@ pub(super) fn emit(
         TorsoOrnament::LacedFront { cord } => {
             // The baldric crosses the third tie at the sternum. Seat that tie
             // in the strap's 4 mm of ease, leaving the exposed ties raised.
-            for k in 0..4 {
+            // The fourth tie sits across an open bodice. Keep it only
+            // on a full-height jerkin.
+            let ties = if neckline.is_some() { 3 } else { 4 };
+            for k in 0..ties {
                 let height = 0.1 + k as f32 * 0.08;
                 let rise = if k == 2 { 0.002 } else { 0.012 };
                 fitted_ribbon(

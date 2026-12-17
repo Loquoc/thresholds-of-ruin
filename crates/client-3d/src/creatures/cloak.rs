@@ -278,10 +278,17 @@ impl Recipe {
         let at = (point + Vec3::new(0.0, 0.53, -0.15)) / anatomy::HIP_SCALE;
         if at.y >= 0.075 {
             if let Some(back) = geometry::torso_surface_hit(&self.support, at.x, at.y, false) {
-                point.z = point.z.min(
-                    back.z * anatomy::HIP_SCALE.z - if self.contact { LAYER_GAP } else { 0.012 }
-                        + 0.15,
-                );
+                // The first hanging faces span the sharp lip of a back
+                // plate. Leave interpolation room here without moving the
+                // shoulder pins or pushing out the rest of the drape.
+                let gap = if !self.contact {
+                    0.012
+                } else if (1..=2).contains(&row) {
+                    LAYER_GAP + THICKNESS
+                } else {
+                    LAYER_GAP
+                };
+                point.z = point.z.min(back.z * anatomy::HIP_SCALE.z - gap + 0.15);
             }
         }
         point

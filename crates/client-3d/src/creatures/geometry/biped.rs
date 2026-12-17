@@ -300,8 +300,9 @@ impl Figure {
             .map(|shape| equipment_shirts::retained_support(body, outfit.bodice, shape));
         // Every torso armour shares one fitted shell; its recipe dresses the surface.
         let armor_item = composition.body;
-        let equipped_plate = armor_item.map(|_| {
-            armor_parts::shell(
+        let equipped_plate = armor_item.map(|item| {
+            armor_parts::shell_for(
+                item,
                 body,
                 native_plate.as_ref().or(shell_shape.as_ref()),
                 trim_neck,
@@ -703,6 +704,51 @@ fn bust_skin_shade(skin: Vec3, bust: Option<Bust>, at: Vec3, normal: Vec3) -> Ve
     (shadowed + lit_boost).clamp(Vec3::ZERO, Vec3::ONE)
 }
 
+/// Wide value changes survive mesh reduction where individual stitches
+/// disappear. Use each side's resolved fullness for the curved seam.
+fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
+    let (center, radii) = bust.mass(if at.x < 0.0 { -1.0 } else { 1.0 }, 0.0);
+    let across = ((at.x - center.x) / radii.x).clamp(-1.0, 1.0);
+    let height = (at.y - center.y) / radii.y;
+    let front = (normal.z * 2.0).clamp(0.0, 1.0);
+    let seam = -0.92 + 0.36 * across * across;
+    let under = (1.0 - (height - seam).abs() * 2.4).max(0.0);
+    let crown = (1.0 - height * height - across * across).max(0.0);
+    let waist = (1.0 - ((at.y - 0.14) / 0.14).abs()).max(0.0);
+    let side = (at.x.abs() / (2.0 * bust.root)).clamp(0.0, 1.0);
+    1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
+}
+
+#[cfg(test)]
+#[test]
+fn fitted_cloth_defines_both_folds_and_tapers_at_the_waist() {
+    for build in 0..3 {
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            18,
+            Some(Variant {
+                woman: true,
+                build,
+                bust: 2 * build,
+                bust_lean: build,
+                ..default()
+            }),
+        );
+        let bust = HumanoidBody::resolve(&look).bust.unwrap();
+        for side in [-1.0, 1.0] {
+            let (center, radii) = bust.mass(side, 0.0);
+            let fold = center - Vec3::Y * radii.y * 0.92;
+            assert!(fitted_cloth_value(&bust, center, Vec3::Z) > 1.0);
+            assert!(fitted_cloth_value(&bust, fold, Vec3::Z) < 0.85);
+            let waist = center.with_y(0.14);
+            assert!(
+                fitted_cloth_value(&bust, waist, Vec3::Z)
+                    < fitted_cloth_value(&bust, waist.with_x(0.0), Vec3::Z)
+            );
+        }
+    }
+}
+
 /// The chest, bust, waist and every garment layer on the torso.
 fn torso_parts(p: &mut Parts, figure: &Figure) {
     let &Figure {
@@ -801,6 +847,11 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         }
         None
     };
+    let cloth_value = |at: Vec3, normal: Vec3| {
+        body.bust
+            .as_ref()
+            .map_or(1.0, |bust| fitted_cloth_value(bust, at, normal))
+    };
     let skin_shade =
         |at: Vec3, normal: Vec3| -> Vec3 { bust_skin_shade(l.skin, body.bust, at, normal) };
     if l.equipment.shirt.is_some() && (native_plate.is_some() || equipped_plate.is_some()) {
@@ -836,7 +887,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     // Each cup's rim is bound in a darker edge.
                     return match bikini_cover(body, at) {
                         Some(rim) if rim > 0.86 => outfit.bodice.edge,
-                        Some(_) => tunic * Sculpt::weave(at),
+                        Some(_) => tunic * Sculpt::weave(at) * cloth_value(at, normal),
                         None => skin_shade(at, normal),
                     };
                 }
@@ -858,7 +909,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                         Pattern::Brocade { .. } => tunic,
                         pattern => pattern.paint(tunic, at),
                     };
-                    ground * Sculpt::weave(at)
+                    ground * Sculpt::weave(at) * cloth_value(at, normal)
                 }
             },
             Some(&|at| {
@@ -880,7 +931,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             Vec3::new(-0.38, -0.06, -0.21) * b.max(1.0),
             Vec3::new(0.38, 0.64, 0.28) * b.max(1.0),
             0.0085,
-            &|at, _| outfit.bodice.pattern.paint(tunic, at) * Sculpt::weave(at),
+            &|at, n| {
+                outfit.bodice.pattern.paint(tunic, at) * Sculpt::weave(at) * cloth_value(at, n)
+            },
             &covered,
             true,
         );
@@ -1031,10 +1084,11 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         // A sewn edge finishes the neckline on both sides, following
         // the chest's upper slope to the collarbones.
         let edge = outfit.bodice.edge;
+        let binding = if body.woman { 0.016 } else { 0.011 };
         for side in [-1.0f32, 1.0] {
             let at = |t: f32| {
                 let y = cut.bottom - 0.004 + (cut.collar - cut.bottom + 0.004) * t;
-                (Vec2::new(side * cut.edge(y.max(cut.bottom)), y), 0.011)
+                (Vec2::new(side * cut.edge(y.max(cut.bottom)), y), binding)
             };
             let mut path: Vec<(Vec2, f32)> =
                 [1.0, 0.8, 0.6, 0.4, 0.2, 0.0].into_iter().map(at).collect();
@@ -1047,7 +1101,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     let along = point.lerp(waist, t);
                     // Bowed a little, as the panel wraps the rib cage.
                     let bow = (std::f32::consts::PI * t).sin() * 0.012;
-                    path.push((along + Vec2::new(0.0, -bow), 0.011));
+                    path.push((along + Vec2::new(0.0, -bow), binding));
                 }
             }
             fitted_ribbon(&mut p.matte, &body_shape, &path, true, 0.004, edge);
@@ -1186,10 +1240,18 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 } else {
                     1.0
                 };
-                c * seam * quilting * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())
+                c * cloth_value(at, n)
+                    * seam
+                    * quilting
+                    * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())
             },
         );
-        if underbust {
+        if underbust
+            && !matches!(
+                outfit.torso_ornament,
+                Some(TorsoOrnament::LacedFront { .. })
+            )
+        {
             // A corset laces up its front between gilt eyelets.
             let rows = 5;
             let eyelet = |side: f32, k: usize| {

@@ -1,25 +1,43 @@
 //! Independent torso armor fitted over the selected garment layers.
+use super::super::outfit::BodyItem as Item;
 use super::*;
 
 pub(super) const TOP: f32 = 0.485;
 pub(super) const BOTTOM: f32 = 0.055;
 
-/// The female front uses the same anatomy-resolved opening as fitted bodices.
-/// Keep the cutter available to coverage checks and edge decoration as well.
-pub(super) fn opening(body: HumanoidBody) -> Option<crate::sdf::Shape> {
+/// The cutter used for the shell also controls its facing and hardware.
+fn opening_for(item: Item, body: HumanoidBody) -> Option<crate::sdf::Shape> {
     body.bust?;
+    // Flexible pieces follow a deep V. The rigid tiers widen at the
+    // collar and stop progressively higher to seat the articulated rows.
+    let (depth, width) = match item {
+        Item::Leather => (0.82, 0.16),
+        Item::StuddedLeather => (0.76, 0.17),
+        Item::RingMail => (0.72, 0.16),
+        Item::ChainMail => (0.80, 0.18),
+        Item::ScaleMail => (0.70, 0.18),
+        Item::SplintMail => (0.66, 0.15),
+        Item::BandedMail => (0.61, 0.18),
+        Item::SteelBreastplate | Item::PlateMail => (0.75, 0.19),
+    };
     NecklineCut::resolve(
         Neckline::Plunge {
-            depth: 0.65,
-            width: 0.16,
+            depth,
+            width,
             wrap: false,
         },
         body,
     )
-    .map(|cut| cut.opening(body, TOP, 0.012))
+    .map(|cut| cut.opening(body, TOP, 0.014))
 }
 
-pub(super) fn shell(
+#[cfg(test)]
+pub(super) fn opening(body: HumanoidBody) -> Option<crate::sdf::Shape> {
+    opening_for(Item::SteelBreastplate, body)
+}
+
+pub(super) fn shell_for(
+    item: Item,
     body: HumanoidBody,
     under: Option<&crate::sdf::Sculpt>,
     trim_neck: bool,
@@ -43,7 +61,7 @@ pub(super) fn shell(
         .inflate(0.020 + decoration_depth)
         .carve(Beyond(Vec3::Y, TOP), 0.003)
         .carve(Beyond(Vec3::NEG_Y, -BOTTOM), 0.003);
-    if let Some(cut) = opening(body) {
+    if let Some(cut) = opening_for(item, body) {
         plate.carve(cut, 0.003);
     }
     plate
@@ -53,6 +71,46 @@ pub(super) fn shell(
 const BOILED: Vec3 = Vec3::new(0.43, 0.24, 0.12);
 const BACKING: Vec3 = Vec3::new(0.29, 0.16, 0.08);
 const STITCH: Vec3 = Vec3::new(0.88, 0.8, 0.62);
+
+/// Broad bindings remain visible when the distant mesh averages its
+/// vertex colors. Follow the wearer's fold rather than a fixed garment row.
+fn facing(item: Item, bust: &Bust, at: Vec3, edge: f32, base: Vec3) -> Vec3 {
+    let (binding, recess) = match item {
+        Item::Leather => (STITCH * 0.86, BACKING * 0.64),
+        Item::StuddedLeather => (GILT, BACKING * 0.56),
+        Item::RingMail | Item::ChainMail => (STITCH, BACKING),
+        Item::ScaleMail => (GILT, BACKING),
+        Item::SplintMail | Item::BandedMail => (STEEL * 1.26, IRON * 0.54),
+        Item::PlateMail | Item::SteelBreastplate => (GILT, IRON * 0.55),
+    };
+    if edge < 0.021 {
+        return binding;
+    }
+    if edge < 0.036 || (0.085..0.12).contains(&at.y) {
+        return recess;
+    }
+    if at.z <= 0.0 {
+        return base;
+    }
+    let x = at.x.abs();
+    let across = ((x - bust.center.x) / bust.footprint).clamp(-1.0, 1.0);
+    let seam = bust.fold - 0.020 + 0.034 * across * across;
+    let delta = at.y - seam;
+    if delta.abs() < 0.016 {
+        return recess;
+    }
+    // A bright center ridge widens into the two curved upper borders.
+    if matches!(item, Item::SteelBreastplate | Item::PlateMail)
+        && ((0.016..0.030).contains(&delta) || (delta < 0.0 && x < 0.016))
+    {
+        return binding;
+    }
+    if delta < 0.0 {
+        // Shade the side panels more strongly where the waist draws in.
+        return base * (0.94 - 0.32 * (x / bust.center.x).min(1.0));
+    }
+    base
+}
 
 /// A detail site on the armour's surface: where it sits, its outward normal
 /// and a tangent running around the body.
@@ -83,7 +141,14 @@ pub(super) fn ring_sites(
         .collect();
     let lengths: Vec<f32> = around.windows(2).map(|w| w[0].distance(w[1])).collect();
     let total: f32 = lengths.iter().sum();
+    // A cutout changes the measured circumference. Keep equal counts
+    // on both sides so a half-step at the front stays staggered at the back.
     let count = (total / spacing).floor().max(1.0) as usize;
+    let count = if opening.is_some() {
+        count.next_multiple_of(2)
+    } else {
+        count
+    };
     let mut sites = Vec::with_capacity(count);
     let (mut segment, mut walked) = (0, 0.0);
     for k in 0..count {
@@ -94,7 +159,10 @@ pub(super) fn ring_sites(
         }
         let t = ((target - walked) / lengths[segment].max(1e-6)).clamp(0.0, 1.0);
         let at = around[segment].lerp(around[segment + 1], t);
-        if opening.is_some_and(|cut| cut.distance(at) < 0.014) {
+        // A chord crossing the lip of a deep opening can interpolate
+        // through air, even when both of its endpoints touch the shell.
+        if opening.is_some_and(|cut| cut.distance(at) < 0.038 || plate.distance(at).abs() >= 0.002)
+        {
             continue;
         }
         let horizontal = Vec3::new(at.x, 0.0, at.z).normalize_or(Vec3::Z);
@@ -133,32 +201,22 @@ fn rotation(site: &Site) -> Quat {
     ))
 }
 
-pub(super) fn emit(
-    p: &mut Parts,
-    plate: &crate::sdf::Sculpt,
-    body: HumanoidBody,
-    item: super::super::outfit::BodyItem,
-) {
-    use super::super::outfit::BodyItem as Item;
+pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody, item: Item) {
     let b = body.build.max(1.0);
-    let opening = opening(body).map(|shape| {
+    let cutter = opening_for(item, body);
+    let opening = cutter.map(|shape| {
         let mut cut = crate::sdf::Sculpt::default();
         cut.add(shape, 0.0);
         cut
     });
     let opening = opening.as_ref();
     let (low, high) = (BOTTOM + 0.018, TOP - 0.022);
-    let edge = |at: Vec3| {
-        opening.is_some_and(|cut| cut.distance(at).abs() < 0.008)
-            || at.y < BOTTOM + 0.008
-            || at.y > TOP - 0.008
-    };
     // Edges are bound in darker leather; a dashed stitch runs down the centre
     // seam and along the lower hem, thin enough not to fray the outline.
-    let stitched = |at: Vec3, leather: Vec3| {
+    let stitched = |at: Vec3, leather: Vec3, edge: bool| {
         let seam = at.x.abs() < 0.004;
         let hem = (at.y - (BOTTOM + 0.016)).abs() < 0.0025;
-        if edge(at) {
+        if edge {
             leather * 0.62
         } else if (seam || hem) && (at.y * 70.0 + at.x * 70.0).rem_euclid(1.0) < 0.5 {
             STITCH
@@ -172,44 +230,34 @@ pub(super) fn emit(
         Vec3::new(-0.42, 0.035, -0.32) * b,
         Vec3::new(0.42, 0.51, 0.35) * b,
     );
-    match item {
-        Item::Leather | Item::StuddedLeather => {
-            plate.mesh(&mut p.satin, min, max, 0.008, &|at, _| stitched(at, BOILED));
+    let builder = match item {
+        Item::Leather | Item::StuddedLeather | Item::RingMail | Item::SplintMail => &mut p.satin,
+        _ => &mut p.metal,
+    };
+    plate.mesh(builder, min, max, 0.008, &|at, normal| {
+        let hem = at.y < BOTTOM + 0.008 || at.y > TOP - 0.008;
+        let base = match item {
+            Item::Leather | Item::StuddedLeather => stitched(at, BOILED, hem),
+            Item::RingMail | Item::SplintMail => stitched(at, BACKING, hem),
+            Item::ChainMail if hem => BACKING,
+            Item::ChainMail => {
+                // Staggered rows of links at the sculpt's vertex spacing.
+                let around = at.x.atan2(at.z) * 0.18;
+                let row = (at.y / 0.017).floor();
+                let column = (around / 0.017 + row * 0.5).floor();
+                let lit = (row + column).rem_euclid(2.0) < 1.0;
+                IRON * if lit { 1.45 } else { 0.85 }
+            }
+            _ if hem => GILT,
+            Item::SteelBreastplate | Item::PlateMail => STEEL * (0.92 + 0.08 * normal.z.abs()),
+            Item::ScaleMail | Item::BandedMail => IRON * 0.9,
+        };
+        if let (Some(bust), Some(cut)) = (&body.bust, cutter) {
+            facing(item, bust, at, cut.distance(at).abs(), base)
+        } else {
+            base
         }
-        Item::RingMail | Item::SplintMail => {
-            plate.mesh(&mut p.satin, min, max, 0.008, &|at, _| {
-                stitched(at, BACKING)
-            });
-        }
-        Item::ChainMail => {
-            plate.mesh(&mut p.metal, min, max, 0.008, &|at, _| {
-                if edge(at) {
-                    BACKING
-                } else {
-                    // Interlocking links as staggered rows of light and shadow,
-                    // coarse enough for the sculpt's vertex spacing to carry.
-                    let around = at.x.atan2(at.z) * 0.18;
-                    let row = (at.y / 0.017).floor();
-                    let column = (around / 0.017 + row * 0.5).floor();
-                    let lit = (row + column).rem_euclid(2.0) < 1.0;
-                    IRON * if lit { 1.45 } else { 0.85 }
-                }
-            });
-        }
-        Item::ScaleMail | Item::BandedMail | Item::SteelBreastplate | Item::PlateMail => {
-            let polished = matches!(item, Item::SteelBreastplate | Item::PlateMail);
-            plate.mesh(&mut p.metal, min, max, 0.008, &|at, normal| {
-                if edge(at) {
-                    GILT
-                } else if polished {
-                    STEEL * (0.92 + 0.08 * normal.z.abs())
-                } else {
-                    // Backing between scales and bands is leather and mail.
-                    IRON * 0.9
-                }
-            });
-        }
-    }
+    });
     match item {
         Item::Leather => side_straps(p, plate, opening),
         Item::StuddedLeather => {
@@ -267,7 +315,7 @@ pub(super) fn emit(
                         plate.onto(Vec3::Y * y + outward * 0.45, -outward) + outward * 0.006
                     })
                     .collect();
-                let clear = |at: &Vec3| !opening.is_some_and(|cut| cut.distance(*at) < 0.016);
+                let clear = |at: &Vec3| !opening.is_some_and(|cut| cut.distance(*at) < 0.037);
                 for run in path.split(|at| !clear(at)).filter(|run| run.len() >= 3) {
                     p.metal.tube_framed(
                         run,
@@ -373,8 +421,7 @@ fn emit_scale(builder: &mut Builder, site: &Site, row: usize) {
 
 /// Shoulder caps for armours that leave the sleeves free; plated arms bring
 /// their own steel pauldrons, and mail shirts have none.
-pub(super) fn shoulder_finish(item: super::super::outfit::BodyItem) -> Option<PauldronFinish> {
-    use super::super::outfit::BodyItem as Item;
+pub(super) fn shoulder_finish(item: Item) -> Option<PauldronFinish> {
     let leather = |rim| PauldronFinish {
         leather: true,
         face: BOILED,
@@ -451,10 +498,38 @@ mod tests {
     }
 
     #[test]
-    fn leather_shells_bindings_and_tabs_use_leather_grain_instead_of_wool() {
-        use super::super::super::outfit::BodyItem as Item;
+    fn fitted_armor_tiers_have_distinct_openings_and_keep_the_waist_defined() {
         let body = woman(1);
-        let plate = shell(body, None, true, 0.0);
+        let bust = body.bust.unwrap();
+        let mut floors = Vec::new();
+        for (_, item) in Item::NAMES {
+            let opening = opening_for(item, body).unwrap();
+            let plate = shell_for(item, body, None, true, 0.0);
+            for side in [-1.0, 1.0] {
+                let apex = bust.apex(side);
+                let surface = torso_surface_hit(&plate, apex.x, apex.y, true).unwrap();
+                assert!(surface.z > apex.z + 0.012, "{item:?} coverage at {apex:?}");
+            }
+            let mut cut = crate::sdf::Sculpt::default();
+            cut.add(opening, 0.0);
+            let floor = opening_floor(Some(&cut)).unwrap();
+            floors.push((floor * 1000.0).round() as i32);
+            let front = Vec3::new(bust.center.x, bust.fold - 0.02, bust.center.z);
+            let seam = facing(item, &bust, front, 1.0, STEEL);
+            assert_ne!(seam, STEEL, "{item:?} underbust seam");
+            let waist = facing(item, &bust, front.with_y(0.102), 1.0, STEEL);
+            assert_ne!(waist, STEEL, "{item:?} waist");
+            let rim = facing(item, &bust, front.with_y(0.42), 0.017, STEEL);
+            assert_ne!(rim, STEEL, "{item:?} broad opening edge");
+        }
+        floors.sort_unstable();
+        floors.dedup();
+        assert!(floors.len() >= 4, "collapsed cuts: {floors:?}");
+    }
+
+    #[test]
+    fn leather_shells_bindings_and_tabs_use_leather_grain_instead_of_wool() {
+        let body = woman(1);
         for item in [
             Item::Leather,
             Item::StuddedLeather,
@@ -462,6 +537,7 @@ mod tests {
             Item::SplintMail,
             Item::ChainMail,
         ] {
+            let plate = shell_for(item, body, None, true, 0.0);
             let mut parts = Parts::default();
             emit(&mut parts, &plate, body, item);
             assert!(
@@ -486,6 +562,7 @@ mod tests {
                 assert!(shoulder.matte.surface_triangles().next().is_none());
             }
         }
+        let plate = shell_for(Item::SteelBreastplate, body, None, true, 0.0);
         let mut steel = Parts::default();
         emit(&mut steel, &plate, body, Item::SteelBreastplate);
         assert!(steel.satin.surface_triangles().next().is_none());
@@ -544,7 +621,7 @@ mod tests {
     fn surface_details_keep_out_of_the_opening_and_sit_on_the_armour() {
         for build in [0, 2] {
             let body = woman(build);
-            let plate = shell(body, None, true, 0.0);
+            let plate = shell_for(Item::SteelBreastplate, body, None, true, 0.0);
             let mut cut = crate::sdf::Sculpt::default();
             cut.add(opening(body).expect("female opening"), 0.0);
             let sites = lattice(&plate, Some(&cut), BOTTOM + 0.018, TOP - 0.022, 0.04, 0.042);
@@ -603,7 +680,7 @@ mod tests {
                         }),
                     );
                     let body = HumanoidBody::resolve(&look);
-                    let plate = shell(body, None, true, 0.0);
+                    let plate = shell_for(Item::SteelBreastplate, body, None, true, 0.0);
                     let skin = torso_shape(body, None, true);
                     let exposed = torso_surface_hit(&skin, 0.0, 0.455, true).unwrap();
                     assert!(

@@ -1966,6 +1966,50 @@ class Native3DProcesses(ProcessTestCase):
         self.check_layered_collar(["plate-mail", "coarse-mantelet"])
 
     @model_generation.local
+    def test_armor_keeps_the_pharaoh_panel_and_sentinel_neckline(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        actors = [
+            {"id": "figure" + str(i), "model": model, "seed": 18,
+             "body": {"woman": True, "hair": 2}, "outfit": outfit, "equipment": items,
+             "position": [(i - 1) * 0.96, 0, 0], "yaw": 0}
+            for i, (model, outfit, items) in enumerate((
+                ("Human", "pharaoh", ["leather"]), ("Sentinel", "native", []),
+                ("Human", "pharaoh", ["plate-mail"])))
+        ]
+        script = {
+            "version": 1, "hz": 50, "viewport": [1200, 800], "actors": actors,
+            "cameras": [{"id": "front", "position": [0, 1.1, 2.8],
+                         "target": [0, 0.81, 0], "fov_degrees": 42}],
+            "events": [], "captures": [{"tick": 0, "name": "armor", "camera": "front"}],
+        }
+        source = self.directory / "armor.json"
+        source.write_text(json.dumps(script), encoding="utf-8")
+        output = self.directory / "armor"
+        window = self.launch("tor-client-3d", ["--scene-script", source, "--capture", output],
+                             executable=executable, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        w, h, stride, rows = decode_png((output / "armor.png").read_bytes())
+        self.assertEqual((w, h), (1200, 800))
+
+        def colored_rows(x, y, count, matches):
+            return sum(sum(matches(*row[i * stride:i * stride + 3])
+                           for i in range(x - 42, x + 42)) >= 12
+                       for row in rows[y:y + count])
+
+        for x in (230, 970):
+            with self.subTest(panel=x):
+                # A broad gold vertical panel must extend well past the tassets.
+                def gold(r, g, b):
+                    return r > 105 and g > 0.68 * r and g > 1.28 * b
+                self.assertGreater(colored_rows(x, 531, 62, gold), 40)
+        with self.subTest(model="Sentinel"):
+            def skin(r, g, b):
+                return r > 120 and r > g + 18 and g > b + 12 and b > 65
+            self.assertGreater(colored_rows(600, 280, 65, skin), 10)
+
+    @model_generation.local
     def test_scarf_cowl_and_robe_keep_the_front_cut_visible(self):
         from render_pixels import decode_png
 
