@@ -2720,6 +2720,10 @@ class Native3DProcesses(ProcessTestCase):
         report = self.frame(window, lambda f: f.get("type") == "3d_frame_stats", seconds=240)
         self.assertEqual(window.child.wait(timeout=40), 0)
         self.assertEqual(report["posed_rigs"], 27)
+        # Keep stage summaries compact enough for the Android log record.
+        for stage in report["pipeline_ms"].values():
+            for key in ("p50_ms", "p95_ms", "mean_ms", "max_ms"):
+                self.assertEqual(stage[key], round(stage[key], 4))
         geometry = report["visible_geometry"]
         self.assertEqual(geometry["missing"], 0)
         for group in ("player_body", "npc_body", "cave", "loose_hair", "drapes"):

@@ -257,6 +257,16 @@ pub(super) struct Window {
     allocator: Vec<f32>,
 }
 
+// Avoid long f32-to-f64 decimal tails in Android's single logcat record.
+// Round only the published stage summaries, after all statistics are computed.
+fn stage_summary(s: super::Summary) -> serde_json::Value {
+    let ms = |value: f32| (f64::from(value) * 10_000.).round() / 10_000.;
+    serde_json::json!({
+        "mean_ms": ms(s.mean_ms), "p50_ms": ms(s.p50_ms),
+        "p95_ms": ms(s.p95_ms), "max_ms": ms(s.max_ms),
+    })
+}
+
 impl Window {
     pub(super) fn record(&mut self, clock: &mut MainClock) {
         if let Some(interval) = clock.interval.take() {
@@ -294,11 +304,7 @@ impl Window {
     }
 
     pub(super) fn asset_work(&self) -> serde_json::Value {
-        let allocator = super::summarize(&self.allocator).map(|s| {
-            serde_json::json!({
-                "mean_ms": s.mean_ms, "p50_ms": s.p50_ms, "p95_ms": s.p95_ms, "max_ms": s.max_ms,
-            })
-        });
+        let allocator = super::summarize(&self.allocator).map(stage_summary);
         serde_json::json!({
             "frames": self.allocator.len(), "allocator_ms": allocator,
             "in_place_meshes": self.totals.in_place_meshes,
@@ -313,13 +319,10 @@ impl Window {
         let mut result = serde_json::Map::new();
         for (name, series) in NAMES.into_iter().zip(&self.stages) {
             if let Some(s) = super::summarize(series) {
-                result.insert(
-                    name.to_owned(),
-                    serde_json::json!({
-                        "frames": s.frames, "mean_ms": s.mean_ms, "p50_ms": s.p50_ms,
-                        "p95_ms": s.p95_ms, "max_ms": s.max_ms,
-                    }),
-                );
+                let frames = s.frames;
+                let mut stage = stage_summary(s);
+                stage["frames"] = frames.into();
+                result.insert(name.to_owned(), stage);
             }
         }
         result.into()
@@ -329,6 +332,16 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_output_limits_decimal_tails_without_rounding_samples() {
+        let mut window = Window::default();
+        window.stages[0] = vec![0.12344, 0.12348];
+        let report = window.report();
+        assert_eq!(report["main"]["mean_ms"], 0.1235);
+        assert_eq!(report["main"]["max_ms"], 0.1235);
+        assert_eq!(window.stages[0], [0.12344, 0.12348]);
+    }
 
     #[test]
     fn slowest_interval_keeps_matching_submission_and_ignores_missing_boundaries() {
