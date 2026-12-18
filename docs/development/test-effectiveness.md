@@ -3251,6 +3251,16 @@ from those tests:
 
 Neither reached a published build, so neither is counted as an escaped defect.
 
+Save format 107 issues intention identities per region too, and the saved
+queue records each region's next sequence (`ids`) instead of one `next_id`.
+Hosted CI found that the two first-technique restart methods in
+`test_rogue_vampire_process` still read `next_id` from the checkpoint, and
+failed with a missing key before any assertion. They now compare the
+per-region counters, so the check is unchanged: a restore keeps the owned
+intention identities and their queued prefix. This is a stale test, one root
+cause, two methods. The Linux and Windows Python lanes are repeats. The local
+process checkpoint for that change ran other intention modules, not this one.
+
 ## Transaction base and in-place copy counts
 
 The first version of region-local scare contacts kept a copy of the committed
