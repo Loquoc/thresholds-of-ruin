@@ -510,8 +510,23 @@ The same 64-step run: commits that scan fell from 12,764 to 3,794. The only
 site left is the awareness pass's footprint exclusion, in 3,559 commits.
 The owner index changed in 11,098 commits and the settlement in 3,589, but
 only passes without a settled record read them. Lookahead is still 1.0,
-because every commit, scanning or not, still reads all 20 regions. The next
-step finds those readers.
+because every commit, scanning or not, still reads all 20 regions.
+
+A sampled trace of where the simulation phase first reads each region
+(every 50th recording, 5,260 first reads) names those readers:
+
+| Reader | Share of first reads |
+| --- | ---: |
+| awareness pass: every AI actor's eligibility (`reconcile_awareness` and its footprint candidates) | 67% |
+| preparation visits, in passes without a settled record | 20% |
+| intention identity issue (the actor's region) | 5% |
+| portable light reference witnesses | 5% |
+| polymorph physics | 3% |
+
+The awareness pass is next. It takes the preparation pass's shape: a
+settled record of the observers it reconciled, and a later pass at the
+same tick visits only observers that changed, whose footprint the changes
+touch, or that the record does not cover.
 
 ### Settled boundaries and audiences
 
