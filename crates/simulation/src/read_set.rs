@@ -5,7 +5,9 @@
 //! that location's region, and a lookup of an absent identity reads the
 //! region whose namespace would issue it. A read that visits every region,
 //! such as iterating all actors, is a *scan*. Scans are counted by call site,
-//! so the code paths that read the whole world can be found and narrowed.
+//! so the code paths that read the whole world can be found and narrowed. A
+//! pass that must visit every loaded actor or item, such as a clock advance,
+//! records a read of each loaded region instead (`loaded`).
 //!
 //! Recording exists only in test builds and with the `read-sets` feature.
 //! Elsewhere every hook compiles to nothing. Recording starts with
@@ -34,6 +36,9 @@ pub struct ReadSet {
     /// World-wide state read whose writers are recorded, such as
     /// [`crate::WorldState::IntentionCount`].
     pub world: BTreeSet<crate::WorldState>,
+    /// How many times the transition advanced the clock. Each advance reads
+    /// every loaded region.
+    pub clock_advances: usize,
 }
 
 impl ReadSet {
@@ -136,16 +141,33 @@ pub(crate) fn unrecorded<R>(check: impl FnOnce() -> R) -> R {
     answer
 }
 
-/// The name `clock_advance` records its scan under.
-pub const CLOCK_ADVANCE: &str = "clock advance";
-
-/// A clock advance: due work in every region, so a read of every region.
+/// A read of every loaded region: whatever lives in them, and any index over
+/// it. Loading or unloading a region changes geometry, which conflicts with
+/// every transition, so a write can't move an entry out of the regions read
+/// here unseen. Use it where a pass visits every loaded actor or item, so
+/// that the read names its regions rather than scanning.
 #[inline]
-pub(crate) fn clock_advance() {
+pub(crate) fn loaded(regions: impl Iterator<Item = RegionId>) -> Loaded {
     #[cfg(any(test, feature = "read-sets"))]
-    active::with(|reads| {
-        *reads.scans.entry(CLOCK_ADVANCE.to_owned()).or_default() += 1;
-    });
+    active::with(|reads| reads.regions.extend(regions));
+    #[cfg(not(any(test, feature = "read-sets")))]
+    let _ = regions;
+    Loaded(())
+}
+
+/// Proof that the running transaction read every loaded region (see
+/// [`loaded`]). Store accessors that visit every loaded actor or item take it
+/// in place of recording a scan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Loaded(());
+
+/// A clock advance: due work and physics in every loaded region, so a read of
+/// each of them. It is counted, so measurements can tell advances apart.
+#[inline]
+pub(crate) fn clock_advance(regions: impl Iterator<Item = RegionId>) -> Loaded {
+    #[cfg(any(test, feature = "read-sets"))]
+    active::with(|reads| reads.clock_advances += 1);
+    loaded(regions)
 }
 
 /// A read of items at `at`: ground in its region, or carried by an actor.

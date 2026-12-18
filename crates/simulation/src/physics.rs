@@ -1322,7 +1322,8 @@ impl Game {
     }
 
     pub(crate) fn retire_settled_falls(&mut self) {
-        let owners: Vec<_> = self.actors.active_fall_owners().collect();
+        let loaded = self.read_loaded();
+        let owners: Vec<_> = self.actors.loaded_active_fall_owners(loaded).collect();
         for id in owners {
             self.retire_settled_fall(id);
         }
@@ -1367,11 +1368,18 @@ impl Game {
         if until <= self.tick {
             return Ok(self.tick);
         }
-        crate::read_set::clock_advance();
+        let loaded = crate::read_set::clock_advance(self.world.loaded_regions());
         self.retire_settled_falls();
-        let moving = self.actors.values().any(|a| a.motion.velocity != [0; 3])
-            || self.items.values().any(|i| i.motion.velocity != [0; 3]);
-        if !self.world.has_gravity() && !moving {
+        let moving = || {
+            self.actors
+                .loaded_values(loaded)
+                .any(|a| a.motion.velocity != [0; 3])
+                || self
+                    .items
+                    .loaded_iter(loaded)
+                    .any(|(_, i)| i.motion.velocity != [0; 3])
+        };
+        if !self.world.has_gravity() && !moving() {
             return self.with_deferred_body_returns(|game| {
                 game.burn_light_fuel(until - game.tick);
                 game.tick = until;
@@ -1400,7 +1408,7 @@ impl Game {
                 }
                 let mut active = false;
                 let original_items = game.item_ids.clone();
-                let ids: Vec<_> = game.actors.keys().copied().collect();
+                let ids: Vec<_> = game.actors.loaded_keys(loaded).copied().collect();
                 for id in ids {
                     let a = &game.actors[&id];
                     if !a.alive() || game.actor_frozen(id) {
@@ -1460,7 +1468,7 @@ impl Game {
                 newborn_items.extend(game.retrieval_placements_at(tick));
                 let ids: Vec<_> = game
                     .items
-                    .iter()
+                    .loaded_iter(loaded)
                     .filter(|(id, _)| !newborn_items.contains(id))
                     // A host entry finishes the original tick cohort. A corpse
                     // created by a later collision is newborn too, even though it

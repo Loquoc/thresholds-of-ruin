@@ -214,27 +214,41 @@ fn settling_at_a_ready_actor_reads_no_other_region() {
     assert_eq!(game.actors[&next].location.region, RegionId(1));
     let ready_at = game.actors[&next].ready_at;
     game.tick = ready_at;
+    // Before the first commit the hunger pass reads every loaded region.
+    game.commit_settled();
     let reads = record(|| {
         game.advance_to_next_decision().unwrap();
         let _ = game.actors.get(&actors[1]);
     });
     assert_eq!(game.tick, ready_at, "the ready actor decides now");
     assert!(!reads.regions.contains(&RegionId(1)), "{reads:?}");
+    assert!(!reads.scanned(), "{reads:?}");
 }
 
 #[test]
-fn a_clock_advance_reads_every_region() {
-    let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
-    let start = game.tick();
-    let reads = record(|| {
-        assert_eq!(game.advance_physics(start).unwrap(), start);
-    });
-    assert!(
-        !reads.scans.contains_key(CLOCK_ADVANCE),
-        "staying at the same tick is a query: {reads:?}"
-    );
-    let reads = record(|| {
-        assert!(game.advance_physics(start + 50).unwrap() > start);
-    });
-    assert_eq!(reads.scans.get(CLOCK_ADVANCE), Some(&1), "{reads:?}");
+fn a_clock_advance_reads_every_loaded_region_without_scanning() {
+    // Without gravity the advance only settles due work; with it, every
+    // loaded actor and item is integrated each tick.
+    for gravity in [false, true] {
+        let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
+        if gravity {
+            for region in 1..=5 {
+                game.set_gravity(RegionId(region), [0, 0, -1]).unwrap();
+            }
+        }
+        let start = game.tick();
+        let reads = record(|| {
+            assert_eq!(game.advance_physics(start).unwrap(), start);
+        });
+        assert_eq!(
+            reads.clock_advances, 0,
+            "staying at the same tick is a query: {reads:?}"
+        );
+        let reads = record(|| {
+            assert!(game.advance_physics(start + 50).unwrap() > start);
+        });
+        assert_eq!(reads.clock_advances, 1, "{reads:?}");
+        assert!(!reads.scanned(), "gravity {gravity}: {:?}", reads.scans);
+        assert_eq!(reads.regions, regions(&[1, 2, 3, 4, 5]), "{reads:?}");
+    }
 }

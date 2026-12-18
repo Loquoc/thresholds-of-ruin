@@ -966,11 +966,15 @@ impl Game {
         // A carried scare scroll is not a ground effect. This exact predicate
         // avoids a new index/invalidation contract and is stable on the absent
         // path, which only clears obsolete actor-owned contact receipts.
-        let has_ground_scare = self.items.values().any(crate::item_store::is_ground_scare);
+        let loaded = self.read_loaded();
+        let has_ground_scare = self
+            .items
+            .loaded_iter(loaded)
+            .any(|(_, item)| crate::item_store::is_ground_scare(item));
         if !has_ground_scare {
             return self.clear_absent_control_contacts();
         }
-        let recipients: Vec<_> = self.actors.keys().copied().collect();
+        let recipients: Vec<_> = self.actors.loaded_keys(loaded).copied().collect();
         for recipient in recipients {
             self.reconcile_control_recipient(recipient)?;
         }

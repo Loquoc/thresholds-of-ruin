@@ -122,6 +122,21 @@ fn summary_counts_recorded_scanning_and_barrier_commits() {
 }
 
 #[test]
+fn a_clock_advance_is_counted_and_waits_only_for_the_regions_it_read() {
+    let mut advance = local(1);
+    let reads = advance.reads.as_mut().unwrap();
+    reads.clock_advances = 1;
+    reads.regions = regions(&[1, 2]);
+    // The advance runs beside region 3's first commit, and region 3's second
+    // commit waits only for the first.
+    let log = vec![local(3), advance, local(3)];
+    let report = summary(&log);
+    assert_eq!(report["clock_advances"], 1);
+    assert_eq!(report["barriers"], 0);
+    assert_eq!(lookahead_rate(&log, 4), 1.5);
+}
+
+#[test]
 fn only_a_begun_transaction_logs_its_reads() {
     let _ = take();
     let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());

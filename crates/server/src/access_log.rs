@@ -212,6 +212,10 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         }
     }
     let unscanned = recorded.iter().filter(|reads| !reads.scanned()).count();
+    let clock_advances = recorded
+        .iter()
+        .filter(|reads| reads.clock_advances > 0)
+        .count();
     let barriers = log.iter().filter(|access| barrier(access)).count();
     let regions: BTreeSet<RegionId> = log
         .iter()
@@ -222,6 +226,7 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         "recorded": recorded.len(),
         "unscanned": unscanned,
         "barriers": barriers,
+        "clock_advances": clock_advances,
         "regions_written": regions.len(),
         "read_regions": read_regions,
         "scans_by_site": scans,

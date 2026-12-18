@@ -464,7 +464,8 @@ The close-out order:
    become read and write keys.
 3. **Inverted preparation and observer passes.** Visit what the commit's
    writes can reach, not every candidate.
-4. **Clock advances.** Resolve due preparations as region work.
+4. **Clock advances.** Resolve due preparations as region work. (Done
+   differently: advances read every loaded region; see below.)
 5. **Re-measure and decide.** Phase 4 goes ahead only if the estimate,
    charging the commit thread's serial cost, still clears two commits per
    step with four workers.
@@ -602,6 +603,38 @@ neighbour reads are attack listeners whose hearing reaches the attack, which
 is a real dependency, and due preparations at clock advances. The estimate
 does not yet charge the commit thread's serial cost (step 5).
 
+**Clock advances, done.** A clock advance was a barrier: it recorded a scan,
+and so did the passes it runs, which visit every loaded actor or item. Those
+are fall retirement, physics integration under gravity, due creature timers,
+and, before the first commit or after the clock moved, the scare-contact and
+carried-hunger sweeps. Each now reads every loaded region instead
+(`read_set::loaded`), and the store accessors it uses take the proof that it
+did. Loading or unloading a region changes geometry, which conflicts with
+every transition, so the set of regions read can't change unseen. An advance
+then waits only for the regions' latest writers, not for every earlier
+commit.
+
+Resolving due preparations as separate region work was measured first and
+dropped. The estimate replayed each clock advance that wrote every region as
+a clock unit and one unit per region, each reading and writing its own
+region. Even with free region units, four workers gained about 0.05 commits
+per step. The strikes fall due in every region at the same tick, and each
+region's later turns depend on its own strikes however the work is split.
+
+The same 64-step run, with gameplay and saved bytes unchanged:
+
+| Measure | Heard cells | Clock advances |
+| --- | ---: | ---: |
+| Barriers | 835 | 283 |
+| Lookahead, 2 / 4 / 8 workers | 1.63 / 2.16 / 2.82 | 1.68 / 2.32 / 3.26 |
+
+Removing every remaining barrier would give 2.35 with four workers. They are
+the footprint exclusion's stamp table, scans in items, combat, streaming and
+theft, and the 488 advances still read every loaded region, since a world
+with gravity integrates every actor each tick. A rest index, visiting only
+actors that may move, would let an advance read just the regions with due
+work; the estimate, keeping the other barriers, puts that at 2.37.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
@@ -621,8 +654,9 @@ simulation and server suites pass with the check.
 next: the next decision, attack, creature timer, fuel expiry and periodic
 clock. These queries run on the commit thread, between transactions, so the
 recorder doesn't count them (`read_set::schedule`). They only borrow the game.
-When the answer moves the clock, the advance is recorded as a world-wide read
-(`clock advance`): it settles due work in every region, so it is a barrier.
+When the answer moves the clock, the advance reads every loaded region: it
+settles due work and integrates physics in each of them. It is counted, so
+measurements can tell advances apart, but it is not a barrier.
 
 **Touched actors.** A commit (`Game::commit_settled`) records the actor and
 item mutation ledgers' positions. A pass in the next transaction asks for the

@@ -658,7 +658,10 @@ thread. The actor and item stores report each read: an actor or ground item
 reads its region, a carried item its carrier's region, and a location lookup
 that location's region. Looking up a missing identity reads the region whose
 namespace would create it. Iterating every actor or item, or a world-wide
-index, is a scan, counted by call site. Recording exists only in tests and
+index, is a scan, counted by call site. A pass that must visit every loaded
+actor or item, as a clock advance does, reads each loaded region instead
+(`read_set::loaded`): loading or unloading a region changes geometry, so the
+set can't change unseen. Recording exists only in tests and
 with the simulation crate's `read-sets` feature; otherwise the hooks compile
 to nothing. Reads of state outside the two stores, such as geometry, content
 and scripts, aren't recorded: that state is world-wide, and a write to it

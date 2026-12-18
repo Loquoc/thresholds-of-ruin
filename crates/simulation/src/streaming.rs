@@ -1712,6 +1712,12 @@ impl Game {
         self.world.loaded_regions()
     }
 
+    /// Record a read of every loaded region, for a pass that visits every
+    /// loaded actor or item (see [`crate::read_set::loaded`]).
+    pub(crate) fn read_loaded(&self) -> crate::read_set::Loaded {
+        crate::read_set::loaded(self.world.loaded_regions())
+    }
+
     /// Actors in loaded regions, in identity order.
     pub fn loaded_actor_ids(&self) -> impl Iterator<Item = ActorId> + '_ {
         self.actors.keys().copied()

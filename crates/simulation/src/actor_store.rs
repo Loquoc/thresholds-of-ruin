@@ -484,6 +484,23 @@ impl ActorStore {
         self.entries.keys()
     }
 
+    /// Every loaded actor's identity, in identity order, read as every
+    /// loaded region.
+    pub(crate) fn loaded_keys(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> impl DoubleEndedIterator<Item = &ActorId> + ExactSizeIterator {
+        self.entries.keys()
+    }
+
+    /// Every loaded actor, in identity order, read as every loaded region.
+    pub(crate) fn loaded_values(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> impl DoubleEndedIterator<Item = &Actor> + ExactSizeIterator {
+        self.entries.values().map(|actor| &**actor)
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -616,15 +633,27 @@ impl ActorStore {
             .inspect(|_| crate::diagnostics::timer_candidate())
     }
 
+    /// [`scheduled_timers`](Self::scheduled_timers), read as every loaded
+    /// region.
+    pub(crate) fn loaded_scheduled_timers(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> impl Iterator<Item = (u64, ActorId)> + '_ {
+        self.timer_deadlines
+            .iter()
+            .copied()
+            .inspect(|_| crate::diagnostics::timer_candidate())
+    }
+
     /// Derived pending owners, ordered like ordinary timer settlement. This is
     /// rebuilt from authoritative actor clocks, never serialized or polled by UI.
     /// Whether `id`'s baseline hunger is suspended now.
     pub(crate) fn hunger_suspended(&self, id: &ActorId) -> bool {
         self.get(id).is_some_and(hunger_suspended)
     }
-    #[track_caller]
-    pub(crate) fn suspended_hunger(&self) -> &BTreeSet<ActorId> {
-        crate::read_set::scan();
+    /// Actors whose baseline hunger is suspended, read as every loaded
+    /// region.
+    pub(crate) fn suspended_hunger(&self, _: crate::read_set::Loaded) -> &BTreeSet<ActorId> {
         &self.suspended_hunger
     }
     // The three pending queues below are drained before every commit (see
@@ -750,6 +779,15 @@ impl ActorStore {
     #[track_caller]
     pub fn active_fall_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
         crate::read_set::scan();
+        self.active_falls.iter().copied()
+    }
+
+    /// [`active_fall_owners`](Self::active_fall_owners), read as every
+    /// loaded region.
+    pub(crate) fn loaded_active_fall_owners(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> impl Iterator<Item = ActorId> + '_ {
         self.active_falls.iter().copied()
     }
 
