@@ -211,3 +211,31 @@ fn bare_arms_share_only_with_matching_pigment_and_layers() {
     dressed.outfit = Some(outfit);
     check_upper_arms(first, dressed, false);
 }
+
+#[test]
+fn matching_grips_and_boots_share_across_houses_but_keep_their_own_finish() {
+    use tor_protocol::livery::Livery;
+    let wearer = |house, finish| {
+        let mut gear = Equipment::default();
+        for item in ["riding-gloves", "riding-boots"] {
+            gear.select_finished(item, Some(finish)).unwrap();
+        }
+        Look::with_choice(
+            CreatureModel::Human,
+            17,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .liveried(Some(house))
+        .equipped(gear)
+    };
+    let original = wearer(Livery::ROYAL, Livery::CRIMSON);
+    let allied = wearer(Livery::VERDANT, Livery::CRIMSON);
+    let swapped = wearer(Livery::ROYAL, Livery::ROYAL);
+    for joints in [[J::HandL, J::HandR], [J::FootL, J::FootR]] {
+        check_limbs(original.clone(), allied.clone(), joints, true);
+        check_limbs(original.clone(), swapped.clone(), joints, false);
+    }
+}

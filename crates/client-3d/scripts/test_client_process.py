@@ -1814,10 +1814,40 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(position[1:], [0.0, 0.0])
 
     @model_generation.local
+    def test_matching_gloves_and_boots_reuse_meshes_across_uniforms(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        scene = json.loads((CLIENT / "review-scripts/faction-wardrobe.json").read_text(encoding="utf-8"))
+        scene["actors"] = scene["actors"][:4]
+        scene["cameras"] = scene["cameras"][:1]
+        scene["captures"] = scene["captures"][:1]
+        for i, actor in enumerate(scene["actors"]):
+            finish = "royal" if i == 3 else "crimson"
+            items = [f"riding-gloves:{finish}", f"riding-boots:{finish}"]
+            if i == 2:
+                items.append("shield:solar")
+            actor.update(model="Human", outfit="native", body={"woman": True, "hair": 1}, equipment=items)
+        source = self.directory / "uniforms.json"
+        source.write_text(json.dumps(scene), encoding="utf-8")
+        output = self.directory / "uniforms"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", source, "--capture", output, "--offscreen",
+        ], executable=executable, extra_env={"TOR_3D_PROFILE_BUILD": "1"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        report = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(report["captures"][0]["actors"]), 4)
+        builds = [line for line in window.stderr_path.read_text(encoding="utf-8").splitlines()
+                  if "3d_model_build key=" in line]
+        # Two finishes and one closed left grip. All four tunics remain distinct.
+        for part, expected in (("torso", 4), ("handl", 3), ("handr", 2), ("foot", 2)):
+            with self.subTest(part=part):
+                self.assertEqual(sum(f'/{part}"' in line for line in builds), expected)
+
+    @model_generation.local
     def test_torso_survives_glove_and_boot_swaps_but_changes_with_shirt(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         looks = [["hawaiian-shirt"], ["hawaiian-shirt", "boots"],
-                 ["hawaiian-shirt", "riding-gloves"], ["t-shirt", "riding-gloves"]]
+                 ["hawaiian-shirt", "riding-gloves"], ["t-shirt", "riding-gloves"],
+                 ["t-shirt", "riding-gloves", "riding-boots"]]
         script = {
             "version": 1, "hz": 50, "viewport": [480, 640],
             "actors": [{"id": "wearer", "model": "Human", "seed": 18,
@@ -1842,12 +1872,13 @@ class Native3DProcesses(ProcessTestCase):
             self.assertCountEqual(shot["actors"][0]["composition"]["equipment"], items)
         builds = [line for line in window.stderr_path.read_text(encoding="utf-8").splitlines()
                   if "3d_model_build key=" in line]
-        # Two shirts, two footwear states, two glove states. Forearms
-        # also depend on the shirt, since cuffs meet the sleeves.
+        # Native and generic boots differ above the ankle but share the foot.
+        # Riding boots change both. Forearms also depend on the shirt.
+        extra = {"fore", "shinl", "shinr"}
         for part in ("torso", "hips", "arml", "armr", "handl", "handr", "shinl", "shinr", "foot", "fore"):
             with self.subTest(part=part):
                 matches = [line for line in builds if f'/{part}"' in line]
-                self.assertEqual(len(matches), 3 if part == "fore" else 2, matches)
+                self.assertEqual(len(matches), 3 if part in extra else 2, matches)
 
     @model_generation.local
     def test_moving_actions_keep_the_walking_gait(self):

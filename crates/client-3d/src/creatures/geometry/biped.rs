@@ -2413,23 +2413,25 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         kit.rig.joints[hand as usize] = Some(grip);
         kit.rig.rest[hand as usize] = body.hand;
         if !blocky {
-            kit.attach(grip, Transform::IDENTITY, &format!("hand{tag}"), |p| {
-                // Equipment presentation attaches props to HandR. The free
-                // left hand can express the role without opening a held grip.
-                let clawed = matches!(
-                    style,
-                    Style::Zombie
-                        | Style::Vampire
-                        | Style::Troll
-                        | Style::Medusa
-                        | Style::Phantom
-                        | Style::Wraith
-                );
-                // A woman's free hand is open and relaxed, ready to gesture.
-                let open = !(side > 0. && l.equipment.shield.is_some())
-                    && (clawed
-                        || body.bust.is_some()
-                        || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph));
+            let part = if side > 0.0 { "handl" } else { "handr" };
+            // Equipment presentation attaches props to HandR. The free
+            // left hand can express the role without opening a held grip.
+            let clawed = matches!(
+                style,
+                Style::Zombie
+                    | Style::Vampire
+                    | Style::Troll
+                    | Style::Medusa
+                    | Style::Phantom
+                    | Style::Wraith
+            );
+            // A woman's free hand is open and relaxed, ready to gesture.
+            let open = !(side > 0. && l.equipment.shield.is_some())
+                && (clawed
+                    || body.bust.is_some()
+                    || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph));
+            let relaxed = side > 0.0 && open;
+            let build = |p: &mut Parts| {
                 if let Some(gloves) = l.equipment.hands {
                     equipment_gloves::emit_hand(
                         p,
@@ -2437,10 +2439,10 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         Vec3::Y * (0.01 * arm_len),
                         side,
                         b,
-                        side > 0.0 && open,
+                        relaxed,
                         clawed,
                     );
-                } else if style.trailing_ghost() || (side > 0.0 && open) {
+                } else if style.trailing_ghost() || relaxed {
                     open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
                     fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);
@@ -2448,7 +2450,6 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 if furry && l.equipment.hands.is_none() {
                     // Resolve all roots against the finished bare hand before adding
                     // any claws, so one claw cannot become another's support.
-                    let relaxed = side > 0.0 && open;
                     let roots: Vec<_> = (0..3)
                         .filter_map(|k| {
                             let spread = if relaxed { 0.021 * 1.4 } else { 0.019 };
@@ -2461,7 +2462,25 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         .collect();
                     exposed_claws(p, roots, Vec3::new(0.0, -0.035, 0.012) * b, 0.008 * b);
                 }
-            });
+            };
+            if kit.ghost || furry || style.trailing_ghost() {
+                kit.attach(grip, Transform::IDENTITY, part, build);
+            } else {
+                // Only the palm shape, fitted glove and pigments enter the mesh.
+                // Shield paint, wrist placement and the rest of the outfit stay local.
+                let shape = [b, arm_len].map(f32::to_bits);
+                let claws = relaxed && clawed;
+                let finish = if let Some(kind) = l.equipment.hands {
+                    let dye = l.equipment.finishes.hands.unwrap_or_default();
+                    let color = kind.dyed_color(Some(dye)).to_array().map(f32::to_bits);
+                    format!("{kind:?}/{color:x?}/{:?}/{:?}", dye.trim, dye.primary)
+                } else {
+                    format!("{:x?}", hand_color.to_array().map(f32::to_bits))
+                };
+                let key = format!("creature/palm/{shape:x?}/{relaxed}/{claws}/{finish}/{part}");
+                let model = kit.shared_model(JointSource::Ordinary(key), build);
+                kit.attach_model(grip, Transform::IDENTITY, part, model);
+            }
         }
         if side > 0. {
             super::shield::mount(kit, grip, side, l);
@@ -2754,7 +2773,13 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 }
             }
         });
-        kit.joint(foot, lower_leg, body.ankle(), "foot", |p| {
+        // A boot below the ankle is independent of its fitted shaft, knee
+        // and wearer. Keep sandals with exposed toes on the anatomical path.
+        let footwear = l
+            .equipment
+            .footwear()
+            .map(|kind| (kind, kind.colors(l.equipment.finishes.feet).1));
+        let build = |p: &mut Parts| {
             p.set_transform(Affine3A::from_translation(Vec3::Y * 0.4));
             if blocky {
                 // The same stone foot, now articulated at the ankle
@@ -2768,7 +2793,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 );
                 return;
             }
-            if let Some(kind) = l.equipment.footwear() {
+            if let Some((kind, trim)) = footwear {
                 p.set_transform(Affine3A::IDENTITY);
                 equipment_footwear::emit_foot(
                     p,
@@ -2778,7 +2803,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                         heeled: kind.heeled(),
                     },
                     boot,
-                    kind.colors(l.equipment.finishes.feet).1,
+                    trim,
                 );
             } else if let Some(shoes) = shoes.filter(|_| !furry) {
                 p.set_transform(Affine3A::IDENTITY);
@@ -2836,7 +2861,30 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                     );
                 }
             }
-        });
+        };
+        if !kit.ghost
+            && !blocky
+            && !furry
+            && (footwear.is_some() || (shoes.is_none() && boots.is_some()))
+        {
+            let shape = b.to_bits();
+            let color = boot.to_array().map(f32::to_bits);
+            let cut = if let Some((kind, trim)) = footwear {
+                format!("{kind:?}/{:x?}", trim.to_array().map(f32::to_bits))
+            } else {
+                format!("native/{}", boots.is_some_and(|boot| boot.heel))
+            };
+            let key = format!("creature/boot/{shape:x}/{color:x?}/{cut}/foot");
+            kit.shared_joint(
+                foot,
+                lower_leg,
+                body.ankle(),
+                JointSource::Frequent(key),
+                build,
+            );
+        } else {
+            kit.joint(foot, lower_leg, body.ankle(), "foot", build);
+        }
     }
     rogue::biped_features(kit, l);
 }

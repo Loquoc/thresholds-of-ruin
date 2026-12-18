@@ -969,6 +969,11 @@ impl Kit<'_, '_, '_> {
         source: JointSource,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
+        let model = self.shared_model(source, build);
+        self.attach_joint(joint, parent, at, model)
+    }
+
+    fn shared_model(&mut self, source: JointSource, build: impl FnOnce(&mut Parts)) -> Model {
         debug_assert!(!self.ghost);
         let surfaces = self.library.surfaces.clone();
         let parts = || {
@@ -976,11 +981,10 @@ impl Kit<'_, '_, '_> {
             build(&mut parts);
             parts
         };
-        let model = match source {
+        match source {
             JointSource::Frequent(key) => self.library.get_shared(key, self.meshes, parts),
             JointSource::Ordinary(key) => self.library.get(key, self.meshes, parts),
-        };
-        self.attach_joint(joint, parent, at, model)
+        }
     }
 
     fn attach_joint(&mut self, j: J, parent: Entity, at: Vec3, model: Model) -> Entity {
@@ -1223,6 +1227,10 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
     ) {
         let model = self.part(part, build);
+        self.attach_model(parent, at, part, model);
+    }
+
+    fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
         // Biped hands are attached beneath a separately scaled grip, not built
         // by joint(). Register the actual cached model at its real boundary.
         if self.study_hand_contacts {
