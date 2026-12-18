@@ -101,6 +101,13 @@ An audit can therefore check a recorded population birth, named spawn or
 retrieval item by its identity and placement alone: it must be in the
 placement region's namespace and after the generated block.
 
+Queued intentions take identities the same way, from the namespace of the
+region their actor is in when the work is issued: admission, and a readied
+reaction. Their generated block is never used. Identity order is therefore
+admission order only within one region. Checkpoint validation compares a
+preparation's origin and latest intention only when one region issued both,
+and work left by unavailable actors resolves in identity order.
+
 The scheduler still breaks readiness ties by actor identity. Setup actors
 therefore come first, then each region's actors in creation order, lowest
 region first. Creation in one region never reorders another region's actors.

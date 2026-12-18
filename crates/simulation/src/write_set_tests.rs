@@ -157,3 +157,39 @@ fn a_write_set_is_empty_exactly_when_the_games_are_equal() {
         assert_eq!(game.clone().write_set_since(&game), WriteSet::default());
     }
 }
+
+#[test]
+fn queued_work_writes_its_actors_region_and_only_a_changed_count_is_world_wide() {
+    use crate::intention::IntentionOrigin;
+    let (game, actors) = corridor(&[(2, 3), (4, 4)]);
+    let mut candidate = game.clone();
+    let recording = crate::read_set::Recording::start();
+    let id = candidate
+        .admit_intention(actors[1], Action::Wait, IntentionOrigin::Human)
+        .unwrap();
+    let reads = recording.finish();
+    assert!(crate::identity::IdentitySpace::born_in(id.0, RegionId(4)));
+    assert!(
+        reads.world.contains(&WorldState::IntentionCount),
+        "admission reads the queue's occupancy: {reads:?}"
+    );
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[4]), "{writes:?}");
+    assert_eq!(writes.world, BTreeSet::from([WorldState::IntentionCount]));
+
+    // Work admitted and run in one transaction leaves the count as it was:
+    // only the actor's region, which holds its namespace, is written.
+    let mut turn = game.clone();
+    let id = turn
+        .admit_intention(actors[0], Action::Wait, IntentionOrigin::Human)
+        .unwrap();
+    let executed = turn.execute_next_intention().unwrap();
+    assert_eq!(executed.intention.id, id);
+    executed.outcome.unwrap();
+    let writes = turn.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[2]), "{writes:?}");
+    assert!(
+        !writes.world.contains(&WorldState::IntentionCount),
+        "{writes:?}"
+    );
+}

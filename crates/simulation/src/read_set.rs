@@ -12,9 +12,11 @@
 //! [`Recording::start`] and ends with [`Recording::finish`]. Only one recording
 //! runs on a thread at a time.
 //!
-//! World-wide state, such as geometry, content and scripts, is not recorded.
-//! Every write to it conflicts with every transition (see
-//! [`crate::WriteSet::conflicts_with`]).
+//! Most world-wide state, such as geometry, content and scripts, is not
+//! recorded: every write to it conflicts with every transition (see
+//! [`crate::WriteSet::conflicts_with`]). State whose readers are known, such
+//! as the intention queue's occupancy, records its reads as
+//! [`ReadSet::world`], so a write to it conflicts only with those readers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use tor_world::RegionId;
@@ -29,6 +31,9 @@ pub struct ReadSet {
     /// Actors whose carried items were read. Their regions join `regions`
     /// when the set is [resolved](ReadSet::resolve).
     pub carriers: BTreeSet<crate::ActorId>,
+    /// World-wide state read whose writers are recorded, such as
+    /// [`crate::WorldState::IntentionCount`].
+    pub world: BTreeSet<crate::WorldState>,
 }
 
 impl ReadSet {
@@ -67,6 +72,17 @@ mod active {
             }
         });
     }
+}
+
+/// A read of world-wide `state` that records its readers.
+#[inline]
+pub(crate) fn world(state: crate::WorldState) {
+    #[cfg(any(test, feature = "read-sets"))]
+    active::with(|reads| {
+        reads.world.insert(state);
+    });
+    #[cfg(not(any(test, feature = "read-sets")))]
+    let _ = state;
 }
 
 /// A read of `region`'s state.

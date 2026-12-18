@@ -339,7 +339,7 @@ impl Game {
         {
             return Err(GameError::Rule(crate::abilities::RuleError::InvalidPlan));
         }
-        let intention = self.issue_reaction_intention()?;
+        let intention = self.issue_reaction_intention(subject)?;
         self.start_readied_work(plan, intention)
     }
 }
@@ -483,7 +483,7 @@ mod tests {
             .compile_touch_strike_plan(OWNER, &id("basic_melee"), SUBJECT)
             .unwrap();
         let preparation = plan.preparation();
-        let intention = game.issue_reaction_intention().unwrap();
+        let intention = game.issue_reaction_intention(OWNER).unwrap();
         game.start_work(plan, Some(intention)).unwrap();
         assert!(matches!(
             game.actors[&SUBJECT].readied_ambush,

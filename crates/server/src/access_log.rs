@@ -93,8 +93,11 @@ pub fn take() -> Vec<CommitAccess> {
 
 /// World-wide writes that only the commit thread makes, in commit order. The
 /// estimate below doesn't count them as conflicts.
-const COMMIT_ORDERED: [WorldState; 3] =
-    [WorldState::Events, WorldState::Intentions, WorldState::Tick];
+const COMMIT_ORDERED: [WorldState; 2] = [WorldState::Events, WorldState::Tick];
+
+/// World-wide state whose reads are recorded, so a write to it conflicts
+/// only with the commits that read it.
+const KEYED: [WorldState; 1] = [WorldState::IntentionCount];
 
 fn barrier(access: &CommitAccess) -> bool {
     access.reads.as_ref().is_none_or(ReadSet::scanned)
@@ -102,12 +105,12 @@ fn barrier(access: &CommitAccess) -> bool {
             .writes
             .world
             .iter()
-            .any(|state| !COMMIT_ORDERED.contains(state))
+            .any(|state| !COMMIT_ORDERED.contains(state) && !KEYED.contains(state))
 }
 
 /// Commits per step if `workers` ran commits ahead in commit order, each
 /// costing one step. A commit waits for every earlier commit that wrote a
-/// region it read. A barrier, a commit that scanned, wasn't recorded or
+/// region or keyed world-wide state it read. A barrier, a commit that scanned, wasn't recorded or
 /// wrote other world-wide state, waits for every earlier commit, and every
 /// later commit waits for it.
 pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
@@ -117,16 +120,19 @@ pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
     let mut free: BinaryHeap<std::cmp::Reverse<u64>> =
         (0..workers.max(1)).map(|_| std::cmp::Reverse(0)).collect();
     let mut written: BTreeMap<RegionId, u64> = BTreeMap::new();
+    let mut keyed: BTreeMap<WorldState, u64> = BTreeMap::new();
     let (mut fence, mut latest) = (0u64, 0u64);
     for access in log {
         let ready = if barrier(access) {
             latest
         } else {
-            let reads = &access.reads.as_ref().expect("recorded").regions;
-            reads
+            let reads = access.reads.as_ref().expect("recorded");
+            let regions = reads
+                .regions
                 .iter()
-                .filter_map(|region| written.get(region).copied())
-                .fold(fence, u64::max)
+                .filter_map(|region| written.get(region));
+            let world = reads.world.iter().filter_map(|state| keyed.get(state));
+            regions.chain(world).copied().fold(fence, u64::max)
         };
         let std::cmp::Reverse(worker) = free.pop().expect("worker");
         let end = ready.max(worker) + 1;
@@ -137,6 +143,15 @@ pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
         }
         for region in &access.writes.regions {
             let last = written.entry(*region).or_default();
+            *last = (*last).max(end);
+        }
+        for state in access
+            .writes
+            .world
+            .iter()
+            .filter(|state| KEYED.contains(state))
+        {
+            let last = keyed.entry(*state).or_default();
             *last = (*last).max(end);
         }
     }
@@ -192,7 +207,7 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         "write_regions": write_regions,
         "world_writes": world,
         "lookahead_commits_per_step": {
-            "assumes": "unit cost per commit; event history, intention queue and clock are commit-ordered; host reads after an AI turn's execution run on the commit thread",
+            "assumes": "unit cost per commit; event history and clock are commit-ordered; host reads after an AI turn's execution run on the commit thread",
             "2": lookahead_rate(log, 2),
             "4": lookahead_rate(log, 4),
             "8": lookahead_rate(log, 8),

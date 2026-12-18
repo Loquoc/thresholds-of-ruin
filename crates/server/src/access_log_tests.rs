@@ -66,6 +66,26 @@ fn barriers_wait_for_everything_and_everything_waits_for_them() {
 }
 
 #[test]
+fn keyed_world_state_orders_only_its_readers() {
+    let mut admits = local(2);
+    admits.writes.world.insert(WorldState::IntentionCount);
+    let mut reads_count = local(3);
+    reads_count
+        .reads
+        .as_mut()
+        .unwrap()
+        .world
+        .insert(WorldState::IntentionCount);
+    assert!(!barrier(&admits));
+    // Region 3's reader of the count waits for region 2's writer; region 4
+    // runs beside them.
+    let log = vec![admits.clone(), reads_count.clone(), local(4)];
+    assert_eq!(lookahead_rate(&log, 4), 1.5);
+    let log = vec![admits, local(3), local(4)];
+    assert_eq!(lookahead_rate(&log, 4), 3.0);
+}
+
+#[test]
 fn summary_counts_recorded_scanning_and_barrier_commits() {
     let log = vec![
         local(1),
@@ -120,7 +140,22 @@ fn only_a_begun_transaction_logs_its_reads() {
 }
 
 #[test]
-fn host_reads_after_the_execution_are_reported_apart_and_never_block() {
+fn host_scans_are_reported_apart_and_never_block() {
+    let mut host = local(1);
+    host.host_reads = scanning().reads;
+    assert!(!barrier(&host), "the commit thread's scans block nothing");
+    let log = vec![host, local(2), scanning()];
+    assert_eq!(lookahead_rate(&log, 4), 1.5);
+    let report = summary(&log);
+    assert_eq!(report["host_phase_commits"], 1);
+    assert_eq!(report["barriers"], 1);
+    assert_eq!(report["host_scans_by_site"]["somewhere.rs:1"], 1);
+    assert_eq!(report["host_read_regions"]["1"], 1);
+    assert_eq!(report["scans_by_site"]["somewhere.rs:1"], 1);
+}
+
+#[test]
+fn the_host_phase_splits_a_recorded_transaction() {
     let _ = take();
     let mut base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
     let mut spawn = |region, x| {
@@ -133,12 +168,11 @@ fn host_reads_after_the_execution_are_reported_apart_and_never_block() {
     };
     let actor = spawn(1, 1);
     spawn(2, 2);
-    let region = RegionId(1);
     let result = base.clone();
 
     begin();
     // The simulation reads one actor; the host then walks every actor.
-    assert_eq!(result.known_actor_region(actor), Some(region));
+    assert_eq!(result.known_actor_region(actor), Some(RegionId(1)));
     host_phase();
     assert!(result.loaded_actor_ids().count() > 1);
     commit(true, &base, &result);
@@ -146,17 +180,20 @@ fn host_reads_after_the_execution_are_reported_apart_and_never_block() {
     begin();
     assert!(result.loaded_actor_ids().count() > 1);
     commit(true, &base, &result);
+    // Marking the host phase outside a recorded transaction does nothing.
+    host_phase();
+    commit(false, &base, &result);
 
     let log = take();
-    let reads = log[0].reads.as_ref().unwrap();
-    assert_eq!(reads.regions, BTreeSet::from([region]));
-    assert!(!reads.scanned() && !barrier(&log[0]));
-    assert!(log[0].host_reads.as_ref().unwrap().scanned());
-    assert!(log[1].host_reads.is_none() && barrier(&log[1]));
-
-    let report = summary(&log);
-    assert_eq!(report["host_phase_commits"], 1);
-    assert_eq!(report["barriers"], 1);
-    assert_eq!(report["host_scans_by_site"].as_object().unwrap().len(), 1);
-    assert_eq!(report["scans_by_site"].as_object().unwrap().len(), 1);
+    assert_eq!(log.len(), 3);
+    assert!(log[0].reads.is_some() && log[0].host_reads.is_some());
+    assert!(log[1].reads.is_some() && log[1].host_reads.is_none());
+    assert!(log[2].reads.is_none() && log[2].host_reads.is_none());
+    if s::read_set::Recording::available() {
+        let reads = log[0].reads.as_ref().unwrap();
+        assert_eq!(reads.regions, BTreeSet::from([RegionId(1)]));
+        assert!(!reads.scanned() && !barrier(&log[0]));
+        assert!(log[0].host_reads.as_ref().unwrap().scanned());
+        assert!(barrier(&log[1]));
+    }
 }

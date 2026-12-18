@@ -8,7 +8,8 @@ use tor_world::Shared;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Snapshot {
-    next_id: u64,
+    /// Each region namespace that issued intentions, and its next sequence.
+    ids: BTreeMap<u32, u64>,
     entries: Vec<usize>,
 }
 
@@ -45,7 +46,7 @@ impl Pool {
             references.push(index);
         }
         Snapshot {
-            next_id: queue.next_id,
+            ids: queue.ids.counters().clone(),
             entries: references,
         }
     }
@@ -70,7 +71,8 @@ impl Restore {
         if let Some(queue) = self.queues.get(&snapshot) {
             return Some(queue.clone());
         }
-        let mut entries = BTreeMap::new();
+        let ids = crate::identity::IdentitySpace::from_counters(snapshot.ids.clone())?;
+        let mut entries = crate::chunked_map::ChunkedMap::default();
         let mut previous = None;
         for &index in &snapshot.entries {
             let entry = pool.entries.get(index)?;
@@ -80,10 +82,7 @@ impl Restore {
             previous = Some(entry.actor);
             entries.insert(entry.actor, entry.clone());
         }
-        let queue = Shared::new(IntentionQueue {
-            next_id: snapshot.next_id,
-            entries,
-        });
+        let queue = Shared::new(IntentionQueue { ids, entries });
         self.queues.insert(snapshot, queue.clone());
         Some(queue)
     }
@@ -108,11 +107,18 @@ mod tests {
         }
     }
 
+    /// Counters under which setup identities 1 and 2 are issued.
+    fn issued() -> BTreeMap<u32, u64> {
+        BTreeMap::from([(0, 3)])
+    }
+
     #[test]
     fn pool_compares_complete_values_and_rebuilds_its_capture_index_after_decode() {
         let mut queue = IntentionQueue {
-            next_id: 3,
-            entries: BTreeMap::from([(ActorId(1), entry(1, 1)), (ActorId(2), entry(2, 2))]),
+            ids: crate::identity::IdentitySpace::from_counters(issued()).unwrap(),
+            entries: [(ActorId(1), entry(1, 1)), (ActorId(2), entry(2, 2))]
+                .into_iter()
+                .collect(),
         };
         let mut pool = Pool::default();
         let original = pool.capture(&queue);
@@ -150,7 +156,7 @@ mod tests {
             assert!(Restore::default()
                 .restore(
                     Snapshot {
-                        next_id: 3,
+                        ids: issued(),
                         entries
                     },
                     &pool
@@ -158,12 +164,34 @@ mod tests {
                 .is_none());
         }
         let snapshot = Snapshot {
-            next_id: 3,
+            ids: issued(),
             entries: vec![0, 1],
         };
         let mut restore = Restore::default();
         let first = restore.restore(snapshot.clone(), &pool).unwrap();
         let second = restore.restore(snapshot, &pool).unwrap();
         assert!(first.shares_storage(&second));
+        assert!(first.ids.issued(2) && !first.ids.issued(3));
+    }
+
+    #[test]
+    fn restore_rejects_counters_no_namespace_could_hold() {
+        let pool = Pool {
+            entries: vec![entry(1, 1)],
+            ..Pool::default()
+        };
+        // A region's counter starts past its generated block; one that never
+        // moved is not saved, and none passes the end of the namespace.
+        for ids in [
+            BTreeMap::from([(1, crate::identity::GENERATED + 1)]),
+            BTreeMap::from([(0, 1)]),
+            BTreeMap::from([(0, (1 << crate::identity::SEQUENCE_BITS) + 1)]),
+        ] {
+            let snapshot = Snapshot {
+                ids,
+                entries: vec![0],
+            };
+            assert!(Restore::default().restore(snapshot, &pool).is_none());
+        }
     }
 }

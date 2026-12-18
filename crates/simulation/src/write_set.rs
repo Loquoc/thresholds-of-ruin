@@ -46,8 +46,9 @@ pub enum WorldState {
     SetupIdentities,
     /// The actors' world-wide perception and visibility revisions.
     ActorRevisions,
-    /// The queue of declared intentions.
-    Intentions,
+    /// How many intentions are queued, which bounds admission. The entries
+    /// and their identities belong to their actors' regions.
+    IntentionCount,
     /// Region streaming: frozen and detached regions.
     Lifecycle,
     /// Scenario policy, floor activation and retrieval objectives.
@@ -289,10 +290,14 @@ impl Game {
             WorldState::ActorRevisions,
             actors.revisions() != base.actors.revisions(),
         );
-        record.world(
-            WorldState::Intentions,
-            !intentions.shares_storage(&base.intentions) && **intentions != *base.intentions,
-        );
+        if !intentions.shares_storage(&base.intentions) {
+            record.actors(intentions.changed_actors(&base.intentions));
+            record.identities(intentions.ids(), base.intentions.ids());
+            record.world(
+                WorldState::IntentionCount,
+                intentions.len() != base.intentions.len(),
+            );
+        }
         record.world(WorldState::Lifecycle, *lifecycle != base.lifecycle);
         record.world(
             WorldState::Scenario,

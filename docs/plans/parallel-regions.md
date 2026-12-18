@@ -469,6 +469,19 @@ The close-out order:
    charging the commit thread's serial cost, still clears two commits per
    step with four workers.
 
+**Intention queue, done.** An intention's identity now comes from the
+namespace of the region its actor is in when it is issued, as actor and item
+identities do, and the queue is chunked by actor. A commit writes the queue
+entries of its own actors and its region's counter, both region writes. Its
+occupancy, which bounds admission, is a world-wide key: admission records it
+as a read, and only a commit that changes the number of entries writes it.
+An AI turn admits and resolves its decision in one commit, so it leaves the
+count as it was. Identity order is admission order only within one region,
+so checkpoint validation compares a preparation's origin and latest
+intention only when one region issued both. Unavailable actors' queued work
+resolves in identity order. Save format 106 records the per-region
+counters.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
@@ -608,7 +621,7 @@ below:
 | `tick` and the scheduler | World-wide | Commit thread (unchanged order) |
 | `ActorStore` entries and indexes (timer deadlines, suspended timers, falls, hunger, searches, relocations, aggravation, guises) | One `Shared` map or set each, copied whole on write | Region-partitioned |
 | `ItemStore`, `spatial_registry` | World-wide | Region-partitioned |
-| `intentions` queue | World-wide | Per region, merged by the commit thread |
+| `intentions` queue | Entries chunked by actor and identities per region; occupancy is a world-wide read key (done) | Per region, merged by the commit thread |
 | `event_log`, `event_receipts`, `event_origins` | Appended in commit order | Commit thread |
 | `navigation`, `explored_maps`, `chart_history` | Per actor, in world-wide maps | Owned by the actor's region |
 | Combat `selected`, `hostility`, `characters`, `input_boundaries` | World-wide | Read-mostly; a change is world-wide |

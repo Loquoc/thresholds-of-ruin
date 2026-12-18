@@ -142,7 +142,8 @@ fn planned_travel_destination_is_checked_without_consuming_queue_identity() {
         ..wrong
     };
     let id = game.admit_travel_intention(actor, step).unwrap();
-    assert_eq!(id, IntentionId(1));
+    // The first intention issued in the actor's region.
+    assert_eq!(id, IntentionId(crate::identity::runtime(1, 1)));
     assert_eq!(
         game.pending_intention(actor).unwrap().origin,
         IntentionOrigin::Travel
@@ -606,11 +607,11 @@ fn cancelling_original_progress_preserves_independent_queued_work() {
         .admit_intention(actor, Action::Wait, IntentionOrigin::Human)
         .unwrap();
     let queued = game.pending_intention(actor).unwrap().clone();
-    let next_id = game.intentions.next_id;
+    let issued = game.intentions.ids.clone();
     game.cancel_intention(actor, original).unwrap();
     assert!(game.preparation(actor).is_none());
     assert_eq!(game.pending_intention(actor), Some(&queued));
-    assert_eq!(game.intentions.next_id, next_id);
+    assert_eq!(game.intentions.ids, issued);
     let executed = game.execute_next_intention().unwrap();
     assert_eq!(executed.intention.id, later);
     executed.outcome.unwrap();
@@ -634,7 +635,7 @@ fn cancelling_paused_or_queued_continuation_removes_original_progress_without_ti
             game.combat, before.combat,
             "cancellation preserves RNG and combat events"
         );
-        assert_eq!(game.intentions.next_id, before.intentions.next_id);
+        assert_eq!(game.intentions.ids, before.intentions.ids);
         assert!(game.preparation(actor).is_none());
         assert!(game.pending_intention(actor).is_none());
         assert!(game.resume_intention(actor, intention).is_err());
@@ -1312,7 +1313,11 @@ fn capacity_and_busy_rejections_preserve_state_and_identity_allocation() {
             IntentionOrigin::Human,
         )
         .unwrap();
-    assert_eq!(id.0, MAX_QUEUED_INTENTIONS as u64 + 1);
+    // The fixture's actors are all in region 1, which issued every identity.
+    assert_eq!(
+        id.0,
+        crate::identity::runtime(1, MAX_QUEUED_INTENTIONS as u64 + 1)
+    );
 }
 
 #[test]
@@ -1347,7 +1352,8 @@ fn recovery_availability_distinguishes_capacity_from_new_identity_exhaustion() {
             .unwrap();
     }
     // Exhausted fresh identities do not prohibit reusing existing identities.
-    game.intentions.next_id = u64::MAX;
+    game.intentions.ids.exhaust(RegionId(1));
+    let exhausted = game.intentions.ids.clone();
     let before = game.clone();
     let input = game.intention_input(actor);
     assert!(!input.slot_available);
@@ -1375,7 +1381,7 @@ fn recovery_availability_distinguishes_capacity_from_new_identity_exhaustion() {
     assert!(control.can_resume);
     assert_eq!(game, full);
     game.resume_intention(target, existing).unwrap();
-    assert_eq!(game.intentions.next_id, u64::MAX);
+    assert_eq!(game.intentions.ids, exhausted);
     game.cancel_intention(target, existing).unwrap();
 
     let input = game.intention_input(actor);
@@ -1391,7 +1397,7 @@ fn recovery_availability_distinguishes_capacity_from_new_identity_exhaustion() {
     assert_eq!(restored.intention_input(actor), input);
     restored.resume_intention(actor, original).unwrap();
     assert_eq!(restored.pending_intention(actor).unwrap().id, original);
-    assert_eq!(restored.intentions.next_id, u64::MAX);
+    assert_eq!(restored.intentions.ids, exhausted);
 }
 
 #[test]
