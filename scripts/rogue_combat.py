@@ -151,14 +151,82 @@ class MeleeExposure:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class SpeciesThreat:
+    """Public Rogue catalog combat profile (melee strikes, high-typical burst, speed)."""
+
+    strikes: int
+    burst: int
+    speed: int = 1
+    heavy: bool = False
+
+
+# Public Rogue catalog profiles derived from scenarios/rogue/catalog/creatures.toml.
+# Physical armor reduction applies once per strike.
+SPECIES_THREAT: dict[str, SpeciesThreat] = {
+    "emu": SpeciesThreat(1, 3, speed=1),
+    "bat": SpeciesThreat(1, 3, speed=2),
+    "snake": SpeciesThreat(1, 4, speed=2),
+    "kestrel": SpeciesThreat(1, 4, speed=2),
+    "zombie": SpeciesThreat(1, 6, speed=0),
+    "rattlesnake": SpeciesThreat(1, 6, speed=2),
+    "wraith": SpeciesThreat(1, 6, speed=2),
+    "orc": SpeciesThreat(1, 6, speed=1),
+    "hobgoblin": SpeciesThreat(1, 7, speed=1),
+    "vampire": SpeciesThreat(1, 10, speed=2, heavy=True),
+    "quagga": SpeciesThreat(2, 11, speed=1),
+    "yeti": SpeciesThreat(2, 12, speed=1),
+    "xeroc": SpeciesThreat(1, 13, speed=1),
+    "phantom": SpeciesThreat(1, 13, speed=2),
+    "centaur": SpeciesThreat(3, 15, speed=1),
+    "griffin": SpeciesThreat(2, 25, speed=2, heavy=True),
+    "jabberwock": SpeciesThreat(2, 26, speed=1, heavy=True),
+    "troll": SpeciesThreat(3, 26, speed=1, heavy=True),
+    "black unicorn": SpeciesThreat(3, 32, speed=2, heavy=True),
+    "dragon": SpeciesThreat(3, 34, speed=1, heavy=True),
+    "medusa": SpeciesThreat(3, 35, speed=1, heavy=True),
+    # Non-damaging or utility specials (speed still informs pursuit geometry).
+    "ice monster": SpeciesThreat(0, 0, speed=0),
+    "venus flytrap": SpeciesThreat(0, 0, speed=0),
+    "aquator": SpeciesThreat(0, 0, speed=1),
+    "nymph": SpeciesThreat(0, 0, speed=2),
+    "leprechaun": SpeciesThreat(0, 0, speed=3),
+}
+
+
 @dataclass
 class OpponentHistory:
-    """Highest health loss attributed to each attacker and observed draining effects."""
+    """Highest health loss attributed to each attacker, AC-aware catalog priors, and draining effects."""
 
     damage_by_target: Counter[str] = field(default_factory=Counter)
     damage_by_name: Counter[str] = field(default_factory=Counter)
     draining_names: set[str] = field(default_factory=set)
     draining_targets: set[str] = field(default_factory=set)
+    player_armor: int = 0
+    hallucinating: bool = False
+
+    def observe_player(self, turn: Turn) -> None:
+        """Update armor mitigation and hallucination state from disclosed player equipment."""
+        from rogue_gear import BASE_PROTECTION
+
+        self.hallucinating = turn.has_condition("rogue.hallucinating")
+        total = 0
+        for slot in turn.equipment:
+            item = slot.occupant
+            if item is None:
+                continue
+            if slot.kind == "body_armor":
+                if item.physical_reduction is not None:
+                    total += item.physical_reduction
+                elif item.identity is not None:
+                    base = BASE_PROTECTION.get(item.identity, 0)
+                    total += base if item.known_cursed is False else max(0, base - 1)
+            elif slot.kind == "ring" and item.identity == "item.ring.ring-protection":
+                if item.equipment_bonus is not None:
+                    total += item.equipment_bonus
+                elif item.known_cursed is False:
+                    total += 1
+        self.player_armor = max(0, total)
 
     def record_injury(self, hostiles: tuple[Creature, ...], incoming: tuple[IncomingAbility, ...],
                       health_loss: int, *, lasting_injury: bool) -> None:
@@ -171,6 +239,8 @@ class OpponentHistory:
             self.damage_by_target[source] = max(health_loss, self.damage_by_target[source])
         if lasting_injury:
             self.draining_targets.add(source)
+        if self.hallucinating:
+            return
         for foe in hostiles:
             if foe.target == source:
                 if health_loss > 0:
@@ -179,14 +249,55 @@ class OpponentHistory:
                     self.draining_names.add(foe.name)
                 return
 
-    def damage_estimate(self, foe: Creature) -> int:
+    def observed_damage(self, foe: Creature) -> int:
+        if self.hallucinating:
+            return self.damage_by_target[foe.target]
         return max(self.damage_by_target[foe.target], self.damage_by_name[foe.name])
+
+    def prior_damage(self, foe: Creature) -> int:
+        if self.hallucinating:
+            return 0
+        profile = SPECIES_THREAT.get(foe.name.casefold())
+        # Focus pre-hit priors on multi-strike or heavy/high-burst species so early F1-F5
+        # enemies (emu/bat/snake/orc/hobgoblin/wraith) are fought cleanly for XP.
+        if profile is None or (profile.strikes < 2 and not profile.heavy and profile.burst < 11):
+            return 0
+        return max(1, profile.burst - profile.strikes * self.player_armor)
+
+    def damage_estimate(self, foe: Creature) -> int:
+        observed = self.observed_damage(foe)
+        profile = SPECIES_THREAT.get(foe.name.casefold())
+        if observed > 0 and (profile is None or profile.strikes <= 1):
+            return observed
+        return max(observed, self.prior_damage(foe))
+
+    @staticmethod
+    def species_speed(foe: Creature) -> int:
+        profile = SPECIES_THREAT.get(foe.name.casefold())
+        return profile.speed if profile is not None else 1
+
+    @staticmethod
+    def is_heavy_threat(foe: Creature) -> bool:
+        profile = SPECIES_THREAT.get(foe.name.casefold())
+        return bool(profile and profile.heavy)
+
+    def is_rust_threat(self, turn: Turn, foe: Creature) -> bool:
+        """True when an Aquator threatens unprotected metal body armor with AC >= 2."""
+        if self.hallucinating or foe.name.casefold() != "aquator":
+            return False
+        armor = next((s.occupant for s in turn.equipment if s.kind == "body_armor" and s.occupant), None)
+        if armor is None or armor.identity == "item.armor.leather-armor" or armor.known_protected is True:
+            return False
+        ac = armor.physical_reduction if armor.physical_reduction is not None else 2
+        return ac >= 2
 
     def melee_exposure(self, turn: Turn, offset: tuple[int, int, int] = (0, 0, 0)) -> MeleeExposure:
         foes = [foe for foe in turn.hostiles if turn.in_contact(foe, from_offset=offset)]
         return MeleeExposure(foes, sum(self.damage_estimate(foe) for foe in foes))
 
     def is_drainer(self, foe: Creature) -> bool:
+        if self.hallucinating:
+            return foe.target in self.draining_targets
         return foe.target in self.draining_targets or foe.name in self.draining_names
 
     def nearby_drainer(self, turn: Turn, foe: Creature) -> bool:

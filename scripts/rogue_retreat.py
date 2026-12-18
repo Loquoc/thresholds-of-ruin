@@ -64,8 +64,9 @@ def route_to_recovery_shelter(turn: Turn, memory: FloorMap, danger: Set[str]) ->
     return step
 
 
-def evade_unseen_attacker(turn: Turn, attack_origin: str, memory: FloorMap | None = None) -> Move | None:
-    """Favor clear steps away from the attack site, using the mapped route when it leaves sight."""
+def evade_unseen_attacker(turn: Turn, attack_origin: str, memory: FloorMap | None = None,
+                          *, recent: Set[str] = frozenset()) -> Move | None:
+    """Favor clear non-recent steps away from the attack site, using the mapped route when it leaves sight."""
     steps = [(direction, cell) for direction in turn.walkable_directions
              if (cell := turn.cell_at(direction.offset)) is not None and cell.key != attack_origin]
     if not steps:
@@ -90,7 +91,9 @@ def evade_unseen_attacker(turn: Turn, attack_origin: str, memory: FloorMap | Non
         else:
             distance = mapped_distances.get(cell.key, 0)
         blind_alley = memory is not None and memory.is_dead_end(cell.key)
-        rank = cell.trap is None, distance, not blind_alley
+        not_recent = cell.key not in recent
+        cardinal = direction.offset[0] == 0 or direction.offset[1] == 0
+        rank = cell.trap is None, not_recent, distance, not blind_alley, cardinal
         if best_rank is None or rank > best_rank:
             best_rank = rank
             step = Move(direction)
@@ -102,13 +105,102 @@ class RetreatStep(NamedTuple):
     improves_immediately: bool
 
 
+class _VoronoiEscape(NamedTuple):
+    reaches_exit: bool
+    open_territory: bool
+    safe_area: int
+
+
+_VORONOI_MAX_TIME = 16
+_VORONOI_OPEN_AREA = 6
+_VORONOI_AREA_CAP = 24
+
+
+def _enemy_arrival_times(
+    turn: Turn,
+    memory: FloorMap,
+    speed_of: Callable[[Creature], int] | None,
+) -> dict[str, int]:
+    """Compute bounded minimum weighted enemy arrival times across the mapped floor."""
+    import heapq
+
+    times: dict[str, int] = {}
+    heap: list[tuple[int, int, str]] = []
+    for foe in turn.hostiles:
+        speed = speed_of(foe) if speed_of is not None else 1
+        step_cost = 2 if speed >= 2 else (3 if speed == 1 else 4)
+        for cell in turn.cells_of(foe):
+            if cell.key not in times:
+                times[cell.key] = 0
+                heapq.heappush(heap, (0, step_cost, cell.key))
+    while heap:
+        elapsed, step_cost, key = heapq.heappop(heap)
+        if elapsed > times.get(key, _VORONOI_MAX_TIME + 1):
+            continue
+        nxt_time = elapsed + step_cost
+        if nxt_time > _VORONOI_MAX_TIME:
+            continue
+        for neighbor in memory.passages(key):
+            if nxt_time < times.get(neighbor, _VORONOI_MAX_TIME + 1):
+                times[neighbor] = nxt_time
+                heapq.heappush(heap, (nxt_time, step_cost, neighbor))
+    return times
+
+
+def _voronoi_escape(
+    start_key: str,
+    origin_key: str | None,
+    first_cost: int,
+    memory: FloorMap,
+    enemy_times: dict[str, int],
+    *,
+    exits: Set[str],
+    occupied: Set[str],
+    frontier: Set[str],
+) -> _VoronoiEscape:
+    """Measure safe territory reachable strictly before any visible hostile."""
+    from collections import deque
+
+    if start_key in occupied or first_cost >= enemy_times.get(start_key, _VORONOI_MAX_TIME + 1):
+        return _VoronoiEscape(start_key in exits, False, 0)
+    traps = memory.known_traps
+    blocked = set(occupied)
+    if origin_key is not None:
+        blocked.add(origin_key)
+    seen = {start_key}
+    queue = deque([(start_key, first_cost)])
+    reaches_exit = start_key in exits
+    reaches_frontier = start_key in frontier
+    while queue and len(seen) < _VORONOI_AREA_CAP:
+        key, elapsed = queue.popleft()
+        nxt_time = elapsed + 2
+        if nxt_time > _VORONOI_MAX_TIME:
+            continue
+        for neighbor in memory.passages(key, occupied=occupied):
+            if neighbor in seen or neighbor in blocked or neighbor in traps:
+                continue
+            if nxt_time >= enemy_times.get(neighbor, _VORONOI_MAX_TIME + 1):
+                continue
+            seen.add(neighbor)
+            if neighbor in exits:
+                reaches_exit = True
+            if neighbor in frontier:
+                reaches_frontier = True
+            queue.append((neighbor, nxt_time))
+    area = len(seen)
+    return _VoronoiEscape(reaches_exit, area >= _VORONOI_OPEN_AREA or reaches_frontier, area)
+
+
 def choose_retreat_step(
     turn: Turn,
     damage_estimate: Callable[[Creature], int] | None = None,
     *,
     memory: FloorMap | None = None,
+    exits: Set[str] = frozenset(),
+    recent: Set[str] = frozenset(),
+    speed_of: Callable[[Creature], int] | None = None,
 ) -> RetreatStep | None:
-    """Reduce melee contacts first, then increase distance to the nearest pursuer."""
+    """Reduce melee contacts first, then choose Voronoi-safe open escape routes."""
     if not turn.hostiles or not turn.walkable_directions:
         return None
 
@@ -122,32 +214,139 @@ def choose_retreat_step(
         return -len(contacts_at(offset)), clearance
 
     current = safety((0, 0, 0))
-    improving = {}
-    sidesteps = []
+    close_pursuer = current[1] <= 3  # reuse the cached nearest-pursuer clearance
+
+    if memory is None:
+        improving = {}
+        sidesteps = []
+        for direction in turn.walkable_directions:
+            score = safety(direction.offset)
+            if score > current:
+                contact_score, clearance = score
+                cell = turn.cell_at(direction.offset)
+                clear = cell.trap is None
+                cardinal = direction.offset[0] == 0 or direction.offset[1] == 0
+                improving[direction] = contact_score, clear, clearance, cardinal, True
+            elif score == current:
+                sidesteps.append(direction)
+
+        if not improving:
+            onward = best_onward_escape(turn, sidesteps, safety)
+            return RetreatStep(onward, improves_immediately=False) if onward else None
+
+        best = max(improving.values())
+        contact_score, clear, _, _, _ = best
+        if contact_score == 0 and not clear and not contacts_at((0, 0, 0)):
+            if onward := best_onward_escape(turn, sidesteps, safety, avoid_traps=True):
+                return RetreatStep(onward, improves_immediately=False)
+        candidates = [direction for direction, rank in improving.items() if rank == best]
+        if damage_estimate is not None and contact_score < 0 and len(candidates) > 1:
+            candidates = _lowest_damage_steps(candidates, contacts_at, damage_estimate)
+        direction = candidates[0]
+        if len(candidates) > 1:
+            direction = best_onward_escape(turn, candidates, safety) or direction
+        return RetreatStep(direction, improves_immediately=True)
+
+    # Graph-aware Voronoi escape selection.
+    enemy_times = _enemy_arrival_times(turn, memory, speed_of)
+    occupied = {cell.key for actor in turn.creatures for cell in turn.cells_of(actor)}
+    # Cells the enemy can reach within 2-3 turns cannot be safely crossed to loop back to stairs.
+    enemy_claimed = occupied | {key for key, elapsed in enemy_times.items() if elapsed <= 6}
+    frontier = memory.frontier
+    origin_key = turn.cell.key if turn.cell else None
+
+    improving_ranks: dict[Direction, tuple] = {}
+    sidesteps: list[Direction] = []
+    sidestep_escapes: dict[Direction, tuple] = {}
+
     for direction in turn.walkable_directions:
         score = safety(direction.offset)
+        cell = turn.cell_at(direction.offset)
+        if cell is None:
+            continue
+        contact_score, clearance = score
+        clear = cell.trap is None
+        cardinal = direction.offset[0] == 0 or direction.offset[1] == 0
+        open_escape = not memory.is_dead_end(cell.key)
+        not_recent = cell.key not in recent
+        first_cost = 2 if cardinal else 3
+        voronoi = _voronoi_escape(
+            cell.key, origin_key, first_cost, memory, enemy_times,
+            exits=exits, occupied=occupied, frontier=frontier,
+        )
+        # Beyond the bounded Voronoi radius, require a path to exits that avoids the enemy's
+        # immediate Voronoi zone so stepping deeper into a dead-end room does not look exit-connected.
+        exit_avoid = (enemy_claimed | ({origin_key} if origin_key is not None else set())) - {cell.key} - set(exits)
+        connected_to_exit = voronoi.reaches_exit or (
+            bool(exits)
+            and (
+                cell.key in exits
+                or memory.distance(cell.key, set(exits), avoid=exit_avoid) is not None
+            )
+        )
+        avoid_slow_diag = cardinal if close_pursuer else True
         if score > current:
-            contact_score, clearance = score
-            cell = turn.cell_at(direction.offset)
-            clear = cell.trap is None
-            cardinal = direction.offset[0] == 0 or direction.offset[1] == 0
-            open_escape = memory is None or not memory.is_dead_end(cell.key)
-            improving[direction] = contact_score, clear, clearance, cardinal, open_escape
+            improving_ranks[direction] = (
+                contact_score,
+                clear,
+                not_recent,
+                voronoi.reaches_exit,
+                connected_to_exit,
+                voronoi.open_territory,
+                avoid_slow_diag,
+                clearance,
+                voronoi.safe_area,
+                cardinal,
+                open_escape,
+            )
         elif score == current:
             sidesteps.append(direction)
+            if contact_score == 0 and (voronoi.reaches_exit or connected_to_exit or voronoi.open_territory):
+                sidestep_escapes[direction] = (
+                    contact_score,
+                    clear,
+                    not_recent,
+                    voronoi.reaches_exit,
+                    connected_to_exit,
+                    voronoi.open_territory,
+                    avoid_slow_diag,
+                    clearance,
+                    voronoi.safe_area,
+                    cardinal,
+                    open_escape,
+                )
 
-    if not improving:
-        # A sidestep earns its turn only when the next step improves safety.
+    if not improving_ranks:
+        if sidestep_escapes and current[0] == 0:
+            # Prefer a sidestep with Voronoi escape to a corner-bound onward step.
+            onward = best_onward_escape(
+                turn,
+                sorted(sidestep_escapes, key=sidestep_escapes.__getitem__, reverse=True),
+                safety,
+            )
+            if onward is not None:
+                return RetreatStep(onward, improves_immediately=False)
         onward = best_onward_escape(turn, sidesteps, safety)
         return RetreatStep(onward, improves_immediately=False) if onward else None
 
-    best = max(improving.values())
-    contact_score, clear, _, _, _ = best
+    best_improving = max(improving_ranks.values())
+    contact_score, clear, _, imp_exit, imp_conn, imp_open = best_improving[:6]
+
     if contact_score == 0 and not clear and not contacts_at((0, 0, 0)):
-        # Outside melee reach, a clear sidestep can buy distance without crossing a trap.
         if onward := best_onward_escape(turn, sidesteps, safety, avoid_traps=True):
             return RetreatStep(onward, improves_immediately=False)
-    candidates = [direction for direction, rank in improving.items() if rank == best]
+
+    # Allow a contact-free sidestep when improving steps either dead-end (not open, no exit)
+    # or retreat into an exitless room while a clear sidestep stays connected to stairs.
+    if contact_score == 0 and not imp_exit and not imp_conn and sidestep_escapes:
+        best_side = max(sidestep_escapes.values())
+        side_clear, side_exit, side_conn, side_open = best_side[1], best_side[3], best_side[4], best_side[5]
+        if side_clear and (side_exit or side_conn or (not imp_open and side_open)):
+            side_candidates = [d for d, r in sidestep_escapes.items() if r == best_side]
+            chosen = best_onward_escape(turn, side_candidates, safety) or side_candidates[0]
+            return RetreatStep(chosen, improves_immediately=False)
+
+    candidates = [direction for direction, rank in improving_ranks.items() if rank == best_improving]
     if damage_estimate is not None and contact_score < 0 and len(candidates) > 1:
         candidates = _lowest_damage_steps(candidates, contacts_at, damage_estimate)
     direction = candidates[0]

@@ -59,11 +59,15 @@ class FloorMap:
         self._neighbors: dict[str, dict[Direction, str]] = {}
         self._traps: set[str] = set()
         self._links: dict[str, dict[Direction, _Link]] = {}
+        self._coords: dict[str, tuple[int, int, int]] = {}
+        self._component_cells: dict[int, dict[tuple[int, int], str]] = {}
+        self._next_component: int = 0
 
     def observe(self, turn: Turn) -> None:
         if turn.cell:
             self.visited.add(turn.cell.key)
         plane = {cell.offset[:2]: cell for cell in turn.visible_cells if cell.offset[2] == 0}
+        self._observe_coordinates(plane)
         self._observe_ground_items(turn, plane.values())
         for (x, y), cell in plane.items():
             if cell.trap:
@@ -92,6 +96,68 @@ class FloorMap:
                     links[direction] = _Link(neighbor.key, (horizontal.key, vertical.key))
                 elif direction in links and not links[direction].matches_partial_diagonal(neighbor.key, horizontal, vertical):
                     del links[direction]
+
+    def _observe_coordinates(self, plane: dict[tuple[int, int], Cell]) -> None:
+        """Assign rigid relative 2D coordinates per connected component, merging when views meet."""
+        if not plane:
+            return
+        by_component: dict[int, list[tuple[int, int, int, int]]] = {}
+        for (px, py), cell in plane.items():
+            existing = self._coords.get(cell.key)
+            if existing is not None:
+                comp, gx, gy = existing
+                by_component.setdefault(comp, []).append((px, py, gx, gy))
+        if not by_component:
+            anchor_comp = self._next_component
+            self._next_component += 1
+            self._component_cells[anchor_comp] = {}
+            ox, oy = 0, 0
+        else:
+            anchor_comp = max(by_component, key=lambda cid: (len(self._component_cells[cid]), -cid))
+            apx, apy, agx, agy = by_component[anchor_comp][0]
+            ox, oy = agx - apx, agy - apy
+            anchor_grid = self._component_cells[anchor_comp]
+            for other_comp, matches in by_component.items():
+                if other_comp == anchor_comp:
+                    continue
+                shifts = {(px + ox - gx, py + oy - gy) for px, py, gx, gy in matches}
+                if len(shifts) != 1:
+                    continue
+                sdx, sdy = next(iter(shifts))
+                other_grid = self._component_cells.pop(other_comp)
+                for (gx, gy), key in other_grid.items():
+                    nx, ny = gx + sdx, gy + sdy
+                    self._coords[key] = (anchor_comp, nx, ny)
+                    anchor_grid[(nx, ny)] = key
+        anchor_grid = self._component_cells[anchor_comp]
+        for (px, py), cell in plane.items():
+            if cell.key not in self._coords:
+                gx, gy = px + ox, py + oy
+                self._coords[cell.key] = (anchor_comp, gx, gy)
+                anchor_grid[(gx, gy)] = cell.key
+
+    def coordinates(self, key: str) -> tuple[int, int, int] | None:
+        """Return (component_id, x, y) for a mapped floor/wall cell, if observed."""
+        return self._coords.get(key)
+
+    def wall_faces_unmapped(self, key: str) -> bool:
+        """True when a mapped wall separates an adjacent floor cell from unmapped space."""
+        cell = self.cells.get(key)
+        if cell is None or not cell.wall:
+            return False
+        coord = self._coords.get(key)
+        if coord is None:
+            return False
+        comp, wx, wy = coord
+        grid = self._component_cells.get(comp, {})
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+            near_key = grid.get((wx + dx, wy + dy))
+            if near_key is None:
+                continue
+            near = self.cells.get(near_key)
+            if near is not None and not near.wall and (wx - dx, wy - dy) not in grid:
+                return True
+        return False
 
     def _observe_ground_items(self, turn: Turn, visible_floor: Iterable[Cell]) -> None:
         """Replace piles on visible floor squares and retain the last sighting elsewhere."""
@@ -146,6 +212,10 @@ class FloorMap:
         if cell is None or cell.wall or sides is None or len(sides) != 4:
             return False
         return sum(self.cells[neighbor].wall for neighbor in sides.values()) == 3
+
+    def passages(self, key: str, *, occupied: Set[str] = frozenset()) -> tuple[str, ...]:
+        """Known walkable neighbor keys from key, respecting current walls, closed doors, and occupied cells."""
+        return tuple(self._passages_from(key, occupied))
 
     def _passages_from(self, key: str, occupied: Set[str] = frozenset()) -> Iterator[str]:
         """Use current terrain for both the destination and any diagonal corners."""
@@ -204,8 +274,22 @@ class FloorMap:
         """Return the first step and the destination reached by the same trap-free route."""
         return self._route(turn, goals, self._traps | avoid, max_steps)
 
+    def _passages_with_cost(self, key: str, occupied: Set[str] = frozenset()) -> Iterator[tuple[str, int]]:
+        """Yield (neighbor_key, move_cost) with 10 for cardinal and 14 for diagonal moves."""
+        for direction, link in self._links.get(key, {}).items():
+            if self.cells[link.destination].wall:
+                continue
+            if link.corners and any(
+                self.cells[k].wall or self.cells[k].closed_door or k in occupied for k in link.corners
+            ):
+                continue
+            cost = 10 if direction in CARDINAL else 14
+            yield link.destination, cost
+
     def _route(self, turn: Turn, goals: set[str], excluded: Set[str],
                max_steps: int | None) -> tuple[Move | OpenDoor, str] | None:
+        import heapq
+
         here = turn.cell
         if here is None or here.key in goals or not goals or (max_steps is not None and max_steps < 1):
             return None
@@ -213,25 +297,36 @@ class FloorMap:
         occupied = {cell.key for actor in turn.creatures for cell in turn.cells_of(actor)}
         if goals <= occupied:
             return None
-        seen = {here.key, *excluded, *occupied}
-        queue: deque[tuple[str, Move | OpenDoor, int]] = deque()
+        blocked = {here.key, *excluded, *occupied}
+        best_cost: dict[str, int] = {here.key: 0}
+        heap: list[tuple[int, int, int, str, Move | OpenDoor]] = []
+        order = 0
         # The first action and its destination must come from the same view of the actor.
         for direction in ROUTE_DIRECTIONS:
             destination = turn.cell_at(direction.offset)
-            if destination is None or destination.key in seen:
+            if destination is None or destination.key in blocked:
                 continue
             first = turn.step(direction)
             if first is not None:
-                queue.append((destination.key, first, 1))
-                seen.add(destination.key)
-        while queue:
-            key, first, distance = queue.popleft()
+                cost = 10 if direction in CARDINAL else 14
+                if cost < best_cost.get(destination.key, 10**9):
+                    best_cost[destination.key] = cost
+                    heapq.heappush(heap, (cost, 1, order, destination.key, first))
+                    order += 1
+        while heap:
+            cost, distance, _, key, first = heapq.heappop(heap)
+            if cost > best_cost.get(key, 10**9):
+                continue
             if key in goals:
                 return first, key
             if max_steps is not None and distance >= max_steps:
                 continue
-            for neighbor in self._passages_from(key, occupied):
-                if neighbor not in seen:
-                    seen.add(neighbor)
-                    queue.append((neighbor, first, distance + 1))
+            for neighbor, step_cost in self._passages_with_cost(key, occupied):
+                if neighbor in blocked:
+                    continue
+                next_cost = cost + step_cost
+                if next_cost < best_cost.get(neighbor, 10**9):
+                    best_cost[neighbor] = next_cost
+                    heapq.heappush(heap, (next_cost, distance + 1, order, neighbor, first))
+                    order += 1
         return None

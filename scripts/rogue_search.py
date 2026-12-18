@@ -22,12 +22,22 @@ class SearchCoverage(NamedTuple):
     @classmethod
     def from_turn(cls, turn: Turn) -> Self:
         nearby, direct = set(), set()
-        for cell in turn.visible_cells:
-            x, y, z = cell.offset
-            if not cell.wall or z != 0 or max(abs(x), abs(y)) > 3:
+        by_offset = {cell.offset: cell for cell in turn.visible_cells if cell.offset[2] == 0}
+        for (x, y, _), cell in by_offset.items():
+            dist = max(abs(x), abs(y))
+            if not cell.wall or dist > 3:
                 continue
-            nearby.add(cell.key)
-            if abs(x) + abs(y) == 1:
+            manhattan = abs(x) + abs(y)
+            # Visual search in light covers distance <= 3; tactile search in darkness only reaches
+            # cardinally adjacent walls or diagonal inside corners whose two cardinal neighbors are open.
+            if cell.lit or manhattan == 1:
+                nearby.add(cell.key)
+            elif dist == 1:
+                horiz = by_offset.get((x, 0, 0))
+                vert = by_offset.get((0, y, 0))
+                if horiz is not None and not horiz.wall and vert is not None and not vert.wall:
+                    nearby.add(cell.key)
+            if manhattan == 1:
                 direct.add(cell.key)
         return cls(frozenset(nearby), frozenset(direct))
 
@@ -142,7 +152,9 @@ class SearchRank(NamedTuple):
     has_searchable_walls: bool
     is_dead_end: bool
     has_under_searched_walls: bool
+    faces_unmapped: bool
     prefer_room_or_end: bool
+    stay_and_finish: bool
     value_after_travel: int
     negative_distance: int
 
@@ -208,13 +220,21 @@ class SearchHistory:
         return max(0, DEAD_END_SEARCHES - self.completed_end_searches[site.key])
 
     def overlooked_boundary_sites(self, memory: FloorMap, origin: str, *, limit: int = ORDINARY_WALL_SEARCHES) -> set[str]:
-        """Find reachable wall faces or unmapped edges with few searches from that square."""
+        """Find reachable wall faces not yet directly searched or unmapped edges with few searches."""
         sites = set()
         for site, _ in memory.reachable(origin):
             if self.attempts_at(site.key) >= limit:
                 continue
             neighbors = memory.adjacent(site.key)
-            if len(neighbors) < 4 or any(cell.wall for cell in neighbors):
+            if len(neighbors) < 4 or any(
+                cell.wall and self.direct_wall_searches[cell.key] < limit
+                and (
+                    not site.lit
+                    or self.wall_searches[cell.key] < limit
+                    or (limit > ORDINARY_WALL_SEARCHES and self.direct_wall_searches[cell.key] == 0)
+                )
+                for cell in neighbors
+            ):
                 sites.add(site.key)
         return sites
 
@@ -293,23 +313,30 @@ class SearchHistory:
                 return None
             candidate_walls = set()
             if attempts < wall_limit:
-                # A search from another square can miss a concealed door around a dark corner.
-                candidate_walls = {key for key in wall_keys if attempts == 0 or self.wall_searches[key] < wall_limit}
-            under_searched = any(self.wall_searches[key] < wall_limit for key in candidate_walls)
+                candidate_walls = {key for key in wall_keys if self.wall_searches[key] < wall_limit}
+            under_searched = bool(candidate_walls)
             value = sum(max(1, wall_limit - self.wall_searches[key]) for key in candidate_walls)
         if not candidate_walls and not can_search_unseen:
             return None
         near_exit = returning and any(
             neighbor.stairs_up for key in candidate_walls for neighbor in memory.adjacent(key)
         )
-        # One search checks several boundaries. Favor charted doors, dead ends, and under-searched room walls.
+        faces_unmapped = (
+            (not under_searched)
+            or (memory.coordinates(site.key) is None)
+            or any(memory.wall_faces_unmapped(key) for key in candidate_walls)
+        )
+        # One search checks several boundaries. Favor charted doors, dead ends, unmapped-facing room walls,
+        # and finish searching the current site before walking to the next nearest perimeter tile.
         return SearchRank(
             charted_entrance=bool(charted_walls),
             near_return_stairs=near_exit,
             has_searchable_walls=bool(candidate_walls),
             is_dead_end=is_dead_end,
             has_under_searched_walls=under_searched or (distance == 0 and len(candidate_walls) >= 2),
+            faces_unmapped=faces_unmapped,
             prefer_room_or_end=(distance == 0) or (not under_searched) or (not _is_corridor_side(site, memory)),
-            value_after_travel=value - distance * 2,
+            stay_and_finish=(distance == 0) and under_searched,
+            value_after_travel=value - distance * 4,
             negative_distance=-distance,
         )
