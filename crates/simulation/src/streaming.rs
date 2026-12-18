@@ -1736,7 +1736,7 @@ impl Game {
         proposed: &RegionTransition,
         records: &mut dyn RecordStore,
     ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
-        self.transition_regions_counted_inner(proposed, records, true)
+        self.transition_regions_counted_inner(proposed, &RegionTransition::default(), records, true)
     }
 
     /// Apply an ordinary frontier without advancing time. As with
@@ -1747,17 +1747,38 @@ impl Game {
         proposed: &RegionTransition,
         records: &mut dyn RecordStore,
     ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
-        self.transition_regions_counted_inner(proposed, records, false)
+        self.transition_regions_counted_inner(
+            proposed,
+            &RegionTransition::default(),
+            records,
+            false,
+        )
+    }
+
+    /// [`Game::transition_regions_counted_deferred`], also keeping `keep`
+    /// resident as [`Game::settle_growing_from_source`] plans it: how a
+    /// transaction grows residency between scheduled releases. Settling
+    /// `proposed` alone would release what `keep` holds.
+    pub fn transition_regions_keeping_deferred(
+        &mut self,
+        proposed: &RegionTransition,
+        keep: &RegionTransition,
+        records: &mut dyn RecordStore,
+    ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
+        self.transition_regions_counted_inner(proposed, keep, records, false)
     }
 
     fn transition_regions_counted_inner(
         &mut self,
         proposed: &RegionTransition,
+        keep: &RegionTransition,
         records: &mut dyn RecordStore,
         advance: bool,
     ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
         let mut cache = PinCache::default();
-        let mut t = self.settle(proposed, &mut cache, &|region| records.can_prepare(region));
+        let mut t = self.settle_keeping(proposed, keep, &mut cache, &|region| {
+            records.can_prepare(region)
+        });
         let work = PinWork {
             actors: cache.live.len(),
             reaches: cache.reach.len(),

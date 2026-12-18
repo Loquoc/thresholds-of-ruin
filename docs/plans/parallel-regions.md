@@ -479,7 +479,10 @@ outside the active regions, since a pin on it can ask no more than active. A
 reference-point target that enters another region moves its horizon, so it
 settles; one that moves within its region has the points' requirements
 checked. Kept regions join a settlement as supplemental regions do: their
-pins hold, but they never become floor-expansion roots. Changed
+pins hold, but they never become floor-expansion roots. The transition that
+applies a growing plan keeps them the same way; settling the horizon alone
+would release them. Settlements inside a command, a wizard operation's
+preload and a host handoff, only grow too, unless the period is 0. Changed
 geometry, frozen regions, reference points, floor activation, a pending
 boundary, holds and relocation footprints still settle in full. A light that
 changed, or whose carrier did, needs only the regions it shines into to be

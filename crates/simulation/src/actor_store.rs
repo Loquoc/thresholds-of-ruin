@@ -637,6 +637,7 @@ impl ActorStore {
 
     /// Whether no aggravation trial, periodic search or periodic relocation
     /// is pending: true at every commit boundary.
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn drained(&self) -> bool {
         self.pending_aggravation.is_empty()
             && self.pending_searches.is_empty()

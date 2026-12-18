@@ -3330,3 +3330,11 @@ no light. Existing checkpoint capture assertions caught it in 26 distinct test
 methods across event history, magic items, status conditions and strikes. No
 baseline now reads as dark again. That is one root cause; the 26 failing
 methods are distinct but share it.
+
+Timing releases afterwards found a third production defect, from the
+original residency change. A command that grew residency between scheduled
+releases applied its plan by settling the horizon without the kept regions,
+so it also froze and detached regions no longer needed. No test walked far
+enough at the default radii to grow while a region behind was out of reach;
+the existing schedule test only walks east at radius 0. The new regression
+failed at the intended assertion before the fix. One root cause, one method.

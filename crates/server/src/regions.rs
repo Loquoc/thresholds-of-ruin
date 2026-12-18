@@ -772,7 +772,12 @@ impl Regions {
             .collect();
         t.active.extend(known.iter().copied());
         t.loaded.extend(known);
-        // Between scheduled releases keep every resident region.
+        // Between scheduled releases keep every resident region, in the plan
+        // and in the transition that applies it.
+        let keep = match residency {
+            Residency::Grow => game.current_regions(),
+            Residency::Release => RegionTransition::default(),
+        };
         let (settled, pins) = match residency {
             Residency::Grow => game.settle_growing_from_source(&t, self),
             Residency::Release => game.settle_counted_from_source(&t, self),
@@ -869,7 +874,7 @@ impl Regions {
                 made: &mut staged,
                 built: &mut built_cache,
             };
-            let result = next.transition_regions_counted_deferred(&t, &mut store);
+            let result = next.transition_regions_keeping_deferred(&t, &keep, &mut store);
             if result.is_err() {
                 if let Some(owner) = self.group_needed.take() {
                     groups.insert(owner);
@@ -1291,6 +1296,10 @@ mod tests {
         assert_eq!(scheduled.residency_for(950, 1050), Residency::Release);
         assert_eq!(scheduled.residency_for(1000, 1999), Residency::Grow);
         assert_eq!(streaming(0).residency_for(100, 101), Residency::Release);
+        // A settlement inside a command, before its clock moves, only grows
+        // unless every command releases.
+        assert_eq!(scheduled.residency_for(1000, 1000), Residency::Grow);
+        assert_eq!(streaming(0).residency_for(1000, 1000), Residency::Release);
         assert_eq!(Streaming::default().release_every, RELEASE_EVERY);
     }
 
