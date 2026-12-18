@@ -762,11 +762,22 @@ fn apply(
     }
     for (entity, mut actor, mut anim, mut transform, rig) in &mut actors {
         let mut rebuild = false;
+        let mut previous_gear = None;
+        let mut redressed = false;
         for event in run.script.events.iter().filter(|e| e.tick == run.tick) {
             if actor.spec.id != event.actor {
                 continue;
             }
             let ActorState { spec, velocity } = &mut *actor;
+            match &event.operation {
+                Operation::Equipment { .. } => {
+                    previous_gear.get_or_insert_with(|| {
+                        equipment(&spec.equipment).expect("validated equipment")
+                    });
+                }
+                Operation::Dress { .. } => redressed = true,
+                _ => {}
+            }
             rebuild |= apply_operation(spec, velocity, &mut anim, &mut transform, &event.operation);
             if let Operation::Action {
                 spell_target: Some(point),
@@ -801,6 +812,14 @@ fn apply(
         }
         if rebuild {
             readiness.0.lock().unwrap().ready = false;
+            if !redressed
+                && previous_gear.is_some_and(|old| {
+                    let next = equipment(&actor.spec.equipment).expect("validated equipment");
+                    rig.swap_shield(&mut commands, &mut library, &mut meshes, old, next)
+                })
+            {
+                continue;
+            }
             if let Some(lift) = rig.joint(J::Lift) {
                 commands.entity(lift).despawn();
             }

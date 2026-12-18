@@ -189,6 +189,47 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
 }
 
 #[test]
+fn installed_shield_belongs_to_the_live_left_hand_and_hides_on_death() {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_protocol::livery::Livery;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Sentinel, 42).equipped(Equipment {
+        shield: Some(Livery::ROYAL),
+        ..default()
+    });
+    // Different allocation order in the render world must not redirect
+    // the shield reference to some unrelated occupant of the same index.
+    for _ in 0..256 {
+        world.spawn_empty();
+    }
+    for mode in [Detail::Full, Detail::CompactBatched] {
+        let prepared = generator.prepare_with_detail(&look, mode);
+        let root = world.spawn_empty().id();
+        let rig = prepared.install(&mut world, root, &mut generator.sources);
+        let shield = rig.shield.unwrap();
+        assert_eq!(
+            world.get::<ChildOf>(shield).map(ChildOf::parent),
+            rig.joint(J::HandL)
+        );
+        assert!(world
+            .get::<Children>(shield)
+            .unwrap()
+            .iter()
+            .all(|e| world.get::<Mesh3d>(e).is_some()));
+        world.entity_mut(root).insert((rig, Anim::corpse(42)));
+        world.run_system_once(snuff).unwrap();
+        assert_eq!(world.get::<Visibility>(shield), Some(&Visibility::Hidden));
+        world.entity_mut(root).insert(Anim::new(42, Vec3::ZERO));
+        world.run_system_once(snuff).unwrap();
+        assert_eq!(
+            world.get::<Visibility>(shield),
+            Some(&Visibility::Inherited)
+        );
+    }
+}
+
+#[test]
 fn repeated_rigid_batches_share_geometry_across_workers_but_keep_distinct_joints() {
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     let mut world = world();

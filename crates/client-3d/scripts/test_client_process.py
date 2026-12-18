@@ -2192,6 +2192,13 @@ class Native3DProcesses(ProcessTestCase):
 
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         scene = json.loads((CLIENT / "review-scripts/faction-liveries.json").read_text(encoding="utf-8"))
+        # Match the royal guard's recoil with a same-seed control. Change
+        # boards partway through the brace, after sampling the captured paint.
+        scene["events"].extend([
+            {"tick": 58, "actor": "verdant", "operation": {"type": "hit"}},
+            {"tick": 61, "actor": "royal", "operation": {"type": "equipment", "items": ["shield:solar"]}},
+        ])
+        scene["events"].sort(key=lambda event: event["tick"])
         # Sample the interiors of the ten shields, excluding the bright rim.
         centers = (231, 386, 542, 698, 854, 1009, 1164, 1320, 1476, 1632)
         for light in ("daylight", "torch", "shade"):
@@ -2217,6 +2224,19 @@ class Native3DProcesses(ProcessTestCase):
                     levels.sort()
                     low, high = levels[len(levels) // 10], levels[-len(levels) // 10]
                     self.assertGreater(high - low, max(12, high * 0.21))
+
+        frames = json.loads((self.directory / "daylight/manifest.json").read_text(encoding="utf-8"))["captures"]
+        poses = {frame["name"]: {a["id"]: a for a in frame["actors"]} for frame in frames}
+
+        def relative(shot, actor, joint):
+            state = poses[shot][actor]
+            return [p - base for p, base in zip(state["joints"][joint][12:15], state["position"])]
+
+        for joint in ("HandL", "Torso", "Head"):
+            with self.subTest(joint=joint):
+                brace = relative("brace", "royal", joint)
+                self.assertLess(math.dist(brace, relative("brace", "verdant", joint)), 0.002)
+                self.assertGreater(math.dist(brace, relative("captured", "royal", joint)), 0.02)
 
         for shot in ("issued", "captured", "removed"):
             _, _, stride, rows = decode_png((self.directory / "daylight" / (shot + ".png")).read_bytes())

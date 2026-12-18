@@ -1366,6 +1366,7 @@ impl Rig {
         entity: impl Fn(Entity) -> Entity,
         mut mesh: impl FnMut(&Handle<Mesh>) -> Handle<Mesh>,
     ) {
+        self.shield = self.shield.map(&entity);
         for joint in self.joints.iter_mut().flatten() {
             *joint = entity(*joint);
         }
@@ -1840,6 +1841,19 @@ pub struct Anim {
 }
 
 impl Anim {
+    /// Move the wearer's clocks and reactions to a replacement rig. The
+    /// previous joint samples and garment fit belong to the outgoing rig.
+    pub(crate) fn take_for_refit(&mut self) -> Self {
+        let mut carried = std::mem::replace(self, Self::new(0, self.last));
+        carried.idle_cloak_wait = None;
+        carried.idle_hip_wait = None;
+        carried.cloak_skips = 0;
+        carried.transition = Default::default();
+        carried.contacts = WalkContacts::default();
+        carried.strike_entry = None;
+        carried
+    }
+
     pub(crate) fn snap(&mut self, at: Vec3) {
         self.idle_cloak_wait = None;
         self.idle_hip_wait = None;

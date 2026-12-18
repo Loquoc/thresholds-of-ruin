@@ -1241,6 +1241,8 @@ fn build_actors(
         let appearance =
             creatures::BodyAppearance::new(actor.model, actor.appearance_seed, actor.gender)
                 .with_livery(actor.wearing.guard_livery);
+        let next = creatures::Equipment::disclosed(&actor.wearing);
+        let mut carried_anim = None;
         let existing = match game.actors.get(&actor.id).copied() {
             Some(entity) => Some((entity, None)),
             None => game
@@ -1251,11 +1253,18 @@ fn build_actors(
         if let Some((entity, dormant_hand)) = existing {
             let from_dormant = dormant_hand.is_some();
             if let Ok(mut body) = bodies.get_mut(entity) {
-                // Held weapons follow the hand; only worn pieces rebuild the body.
-                if body.appearance == appearance
-                    && creatures::Equipment::disclosed(&body.wearing)
-                        == creatures::Equipment::disclosed(&actor.wearing)
-                {
+                let same_body = body.appearance == appearance;
+                let previous = creatures::Equipment::disclosed(&body.wearing);
+                // A pending worker still owns the old recipe. Never patch its stand-in.
+                let swapped = same_body
+                    && previous != next
+                    && actor_states.get(entity).is_ok_and(|(_, _, rig, pending)| {
+                        !pending && rig.swap_shield(commands, library, meshes, previous, next)
+                    });
+                if same_body && (previous == next || swapped) {
+                    if swapped {
+                        body.appearance_key = appearance.resolve().1.equipped(next).key;
+                    }
                     lit.apply(commands, entity);
                     commands.entity(entity).insert(crate::picking::Pick(
                         tor_client_3d_model::Focus::Actor(actor.id),
@@ -1306,7 +1315,10 @@ fn build_actors(
                     && body.own == actor.is_self
                     && (body.goal == goal || body.walk.walking())
                 {
-                    if let Ok((current, _, _, _)) = actor_states.get(entity) {
+                    if let Ok((current, mut anim, _, _)) = actor_states.get_mut(entity) {
+                        if same_body {
+                            carried_anim = Some(anim.take_for_refit());
+                        }
                         at = current.translation;
                         walk = std::mem::take(&mut body.walk);
                     }
@@ -1318,7 +1330,7 @@ fn build_actors(
             game.hands.remove(&entity);
         }
         let (individual, look) = appearance.resolve();
-        let look = look.equipped(creatures::Equipment::disclosed(&actor.wearing));
+        let look = look.equipped(next);
         let name = if actor.is_self {
             String::new()
         } else {
@@ -1368,7 +1380,7 @@ fn build_actors(
                     name: actor.name.clone(),
                     height: look.height(),
                 },
-                Anim::new(individual, at),
+                carried_anim.unwrap_or_else(|| Anim::new(individual, at)),
                 Transform::from_translation(at),
                 Visibility::default(),
             ))

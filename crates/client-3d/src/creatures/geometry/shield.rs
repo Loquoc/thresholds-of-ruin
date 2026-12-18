@@ -7,14 +7,7 @@ pub(super) fn mount(kit: &mut Kit, grip: Entity, side: f32, look: &Look) {
     let Some(finish) = look.equipment.shield else {
         return;
     };
-    let surfaces = kit.library.surfaces.clone();
-    let model = kit
-        .library
-        .get(format!("shield/{finish:?}"), kit.meshes, || {
-            let mut p = Parts::creature(surfaces);
-            shield_mesh(&mut p, Some(finish));
-            p
-        });
+    let model = model(kit.library, kit.meshes, finish);
     // Cancel the fist's exaggerated storybook scale. Keep the grip in the
     // palm even while the forearm rolls into a block.
     let at = Transform::from_xyz(0., 0., 0.11 / 1.22)
@@ -27,6 +20,43 @@ pub(super) fn mount(kit: &mut Kit, grip: Entity, side: f32, look: &Look) {
         .id();
     kit.rig.shield = Some(shield);
     kit.commands.entity(grip).add_child(shield);
+}
+
+fn model(library: &mut PropLibrary, meshes: &mut Assets<Mesh>, finish: Livery) -> Model {
+    let surfaces = library.surfaces.clone();
+    library.get(format!("shield/{finish:?}"), meshes, || {
+        let mut p = Parts::creature(surfaces);
+        shield_mesh(&mut p, Some(finish));
+        p
+    })
+}
+
+impl Rig {
+    /// Swapping boards leaves the animated grip intact. Equipping or removing
+    /// one changes the fist, and spectral meshes need the full shadow pass.
+    pub(crate) fn swap_shield(
+        &self,
+        commands: &mut Commands,
+        library: &mut PropLibrary,
+        meshes: &mut Assets<Mesh>,
+        mut previous: Equipment,
+        next: Equipment,
+    ) -> bool {
+        let (Some(mount), Some(old), Some(finish)) = (self.shield, previous.shield, next.shield)
+        else {
+            return false;
+        };
+        previous.shield = next.shield;
+        if old == finish || previous != next || self.style == Style::Ghost {
+            return false;
+        }
+        let board = model(library, meshes, finish);
+        commands
+            .entity(mount)
+            .despawn_related::<Children>()
+            .with_children(|p| board.attach(p));
+        true
+    }
 }
 
 pub(crate) fn shield_mesh(p: &mut Parts, livery: Option<Livery>) {
