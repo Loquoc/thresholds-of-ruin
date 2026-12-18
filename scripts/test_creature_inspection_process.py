@@ -1024,23 +1024,26 @@ class CreatureInspectionProcesses(ProcessTestCase):
                 def observed(report):
                     return {field: report[field] for field in ("conditions", "hp", "injury", "stats")}
 
+                def wait_until_ready():
+                    # Another actor can take a turn during Wait. The first
+                    # picture may show that intermediate tick, while the
+                    # wizard's inspection already sees the next player turn.
+                    waited = self.act(player, {"type": "wait"})
+                    self.assertIsNone(waited["error"])
+                    if not waited["state"]["observation"]["ready"]:
+                        waited = self.frame(player, lambda frame: frame.get("state") is not None
+                                            and frame["state"]["observation"]["ready"])
+                        self.assertIsNone(waited["error"])
+                    return int(waited["state"]["observation"]["tick"])
+
                 before_tick = int(before["tick"])
                 operation(f"teleport 1 {destination} 16 1 0")
                 # Leaving does not pause the subject: its region keeps running
                 # until a command crosses the next scheduled release.
                 tick = before_tick
                 while True:
-                    waited = self.act(player, {"type": "wait"})
-                    self.assertIsNone(waited["error"])
-                    # A resolved Wait may publish before intervening NPC work
-                    # finishes. Compare the wizard report to the next player
-                    # decision picture, when the server is waiting for input.
-                    view = waited["state"]["observation"]
-                    if not view["ready"]:
-                        settled = self.frame(player, lambda frame: (
-                            (frame.get("state") or {}).get("observation") or {}).get("ready") is True)
-                        view = settled["state"]["observation"]
-                    previous, tick = tick, int(view["tick"])
+                    previous, tick = tick, wait_until_ready()
+                    self.assertGreater(tick, previous)
                     if previous // release_every != tick // release_every:
                         break
                     running = inspect()
@@ -1062,8 +1065,7 @@ class CreatureInspectionProcesses(ProcessTestCase):
                 paused_elapsed = pause_point(inspect()) if destination == 3 else None
                 for restart in (False, True):
                     for _ in range(20):
-                        waited = self.act(player, {"type": "wait"})
-                        self.assertIsNone(waited["error"])
+                        waited_tick = wait_until_ready()
                         if destination == 3:
                             self.assertEqual(pause_point(inspect()), paused_elapsed)
                         else:
@@ -1071,7 +1073,7 @@ class CreatureInspectionProcesses(ProcessTestCase):
                             unavailable = self.command(wizard, {"type": "wizard", "command": "creature inspect 2"})
                             self.assertIn("InvalidAction", unavailable["error"])
                             self.assertIn("unavailable", unavailable["error"])
-                    self.assertGreaterEqual(int(waited["state"]["observation"]["tick"]) - tick, 2000)
+                    self.assertGreaterEqual(waited_tick - tick, 2000)
                     if not restart:
                         self.assertIsNone(self.request(wizard, {"type": "save"})["error"])
                         player.stop()
@@ -1094,8 +1096,9 @@ class CreatureInspectionProcesses(ProcessTestCase):
                 thaw_tick = int(thawed["tick"])
                 final = expected(10 ** 9)
                 for _ in range(80):
-                    self.assertIsNone(self.act(player, {"type": "wait"})["error"])
+                    active_tick = wait_until_ready()
                     active = inspect()
+                    self.assertEqual(int(active["tick"]), active_tick)
                     elapsed = int(active["tick"]) - thaw_tick
                     self.assertEqual(observed(active), expected(paused_elapsed + elapsed),
                                      f"after {elapsed} active ticks since the thaw")

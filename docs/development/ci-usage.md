@@ -587,6 +587,19 @@ ten-minute budget, permissions, triggers, caches, retention, and application
 gates are unchanged. Only the reviewed lint requirements hash is updated;
 required hosted checks still apply to the final head.
 
+## December 18 faction livery test ownership review
+
+The maintainer approved registering `FactionLiveryProcesses` in
+`scripts/ci_test_contracts.py`. Three process tests validate a small local
+scenario, run a loopback server and check captured equipment through save
+recovery, visible text descriptions and native ASCII shield glyphs. The
+fixture checks that private faction assignments stay out of client views.
+The three tests took 8.5 seconds together on the Windows development host.
+They use the existing process harness and graphical test lane. No additional
+jobs, external destinations, credentials, dependencies, triggers, runner
+types, timeouts or artifact retention changes are needed. Only the reviewed
+test contract registry hash changes.
+
 ## December 18: ASCII tutorial test owners
 
 PR #243 registers the tutorial's existing Python test owners. TutorialContent

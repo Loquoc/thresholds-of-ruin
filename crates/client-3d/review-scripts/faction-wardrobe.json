@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1600, 600],
+  "actors": [
+    {"id": "company-0","model": "Scout","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "crimson","equipment": [],"position": [-27.4,-0.5,0],"yaw": 0},
+    {"id": "company-1","model": "Mage","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "royal","equipment": [],"position": [-25.8,-0.5,0],"yaw": 0},
+    {"id": "company-2","model": "Human","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "royal-princess","livery": "verdant","equipment": [],"position": [-24.2,-0.5,0],"yaw": 0},
+    {"id": "company-3","model": "Human","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "knight","livery": "imperial","equipment": [],"position": [-22.6,-0.5,0],"yaw": 0},
+    {"id": "mythic-0","model": "Centaur","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "solar","equipment": [],"position": [-17.4,-0.5,0],"yaw": 0},
+    {"id": "mythic-1","model": "Medusa","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "royal","equipment": [],"position": [-15.8,-0.5,0],"yaw": 0},
+    {"id": "mythic-2","model": "Ghost","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "crimson","equipment": [],"position": [-14.2,-0.5,0],"yaw": 0},
+    {"id": "mythic-3","model": "Nymph","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "imperial","equipment": [],"position": [-12.6,-0.5,0],"yaw": 0},
+    {"id": "retainers-0","model": "Hobgoblin","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "verdant","equipment": [],"position": [-7.4,-0.5,0],"yaw": 0},
+    {"id": "retainers-1","model": "Orc","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "crimson","equipment": [],"position": [-5.8,-0.5,0],"yaw": 0},
+    {"id": "retainers-2","model": "Troll","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "royal","equipment": [],"position": [-4.2,-0.5,0],"yaw": 0},
+    {"id": "retainers-3","model": "Leprechaun","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "imperial","equipment": [],"position": [-2.6,-0.5,0],"yaw": 0},
+    {"id": "undead-0","model": "Vampire","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "imperial","equipment": [],"position": [2.6,-0.5,0],"yaw": 0},
+    {"id": "undead-1","model": "Zombie","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "solar","equipment": [],"position": [4.2,-0.5,0],"yaw": 0},
+    {"id": "undead-2","model": "Wraith","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "verdant","equipment": [],"position": [5.8,-0.5,0],"yaw": 0},
+    {"id": "undead-3","model": "Phantom","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "crimson","equipment": [],"position": [7.4,-0.5,0],"yaw": 0},
+    {"id": "issued-0","model": "Human","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "royal","equipment": ["plate-mail:crimson","plumed-helmet:crimson","riding-gloves:crimson","riding-boots:crimson"],"held_item": "LongSword","held_livery": "royal","position": [12.6,-0.5,0],"yaw": 0},
+    {"id": "issued-1","model": "Human","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "verdant","equipment": ["robe:royal"],"held_item": "Staff","held_livery": "solar","position": [14.2,-0.5,0],"yaw": 0},
+    {"id": "issued-2","model": "Human","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "native","livery": "royal","equipment": ["t-shirt:verdant","fedora:solar","combat-boots:solar"],"position": [15.8,-0.5,0],"yaw": 0},
+    {"id": "issued-3","model": "Human","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "native","livery": "crimson","equipment": ["hooded-cloak:imperial","chain-mail:solar","shield:royal"],"held_item": "Mace","held_livery": "crimson","position": [17.4,-0.5,0],"yaw": 0},
+    {"id": "court-0","model": "Human","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "royal-bride","livery": "crimson","equipment": [],"position": [22.6,-0.5,0],"yaw": 0},
+    {"id": "court-1","model": "Human","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "royal-groom","livery": "crimson","equipment": [],"position": [24.2,-0.5,0],"yaw": 0},
+    {"id": "court-2","model": "Human","seed": 42,"body": {"woman": true,"hair": 1},"outfit": "witch","livery": "royal","equipment": [],"position": [25.8,-0.5,0],"yaw": 0},
+    {"id": "court-3","model": "Human","seed": 42,"body": {"woman": false,"hair": 1},"outfit": "bard","livery": "royal","equipment": [],"position": [27.4,-0.5,0],"yaw": 0}
+  ],
+  "cameras": [
+    {"id": "company","position": [-25,1.16,5.4],"target": [-25,0.54,0],"fov_degrees": 32},
+    {"id": "mythic","position": [-15,1.16,5.4],"target": [-15,0.54,0],"fov_degrees": 32},
+    {"id": "retainers","position": [-5,1.16,5.4],"target": [-5,0.54,0],"fov_degrees": 32},
+    {"id": "undead","position": [5,1.16,5.4],"target": [5,0.54,0],"fov_degrees": 32},
+    {"id": "issued","position": [15,1.16,5.4],"target": [15,0.54,0],"fov_degrees": 32},
+    {"id": "court","position": [25,1.16,5.4],"target": [25,0.54,0],"fov_degrees": 32}
+  ],
+  "events": [],
+  "captures": [
+    {"tick": 36,"name": "company","camera": "company"},
+    {"tick": 36,"name": "mythic","camera": "mythic"},
+    {"tick": 36,"name": "retainers","camera": "retainers"},
+    {"tick": 36,"name": "undead","camera": "undead"},
+    {"tick": 36,"name": "issued","camera": "issued"},
+    {"tick": 36,"name": "court","camera": "court"}
+  ]
+}

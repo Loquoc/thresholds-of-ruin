@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [960, 800],
+  "actors": [
+    {"id": "guard", "model": "Sentinel", "seed": 42, "body": {"woman": true, "hair": 1}, "outfit": "native", "livery": "crimson", "equipment": ["shield:crimson"], "position": [0, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "portrait", "position": [-1.24, 0.98, 3.35], "target": [0.1, 0.46, 0], "fov_degrees": 35},
+    {"id": "front", "position": [0, 0.85, 3.65], "target": [0, 0.46, 0], "fov_degrees": 35},
+    {"id": "rear", "position": [1.55, 1.12, -3.25], "target": [0, 0.46, 0], "fov_degrees": 35},
+    {"id": "play", "position": [-1.3, 5.6, 4.6], "target": [0, 0.45, 0.1], "fov_degrees": 41}
+  ],
+  "events": [
+    {"tick": 44, "actor": "guard", "operation": {"type": "hit"}},
+    {"tick": 90, "actor": "guard", "operation": {"type": "dodge"}},
+    {"tick": 145, "actor": "guard", "operation": {"type": "equipment", "items": []}}
+  ],
+  "captures": [
+    {"tick": 36, "name": "guard", "camera": "portrait"},
+    {"tick": 36, "name": "reverse", "camera": "rear"},
+    {"tick": 36, "name": "gameplay", "camera": "play"},
+    {"tick": 50, "name": "brace", "camera": "portrait"},
+    {"tick": 100, "name": "dodge", "camera": "portrait"},
+    {"tick": 155, "name": "unshielded", "camera": "front"}
+  ]
+}

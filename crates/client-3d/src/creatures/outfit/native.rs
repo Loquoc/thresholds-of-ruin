@@ -1,6 +1,8 @@
 //! Species-native outfit recipes; geometry and composition remain separate.
 use super::*;
 
+const PHANTOM_BINDING: Vec3 = Vec3::new(0.17, 0.86, 0.98);
+
 pub(super) fn compose(l: &Look) -> Outfit {
     let style = l.style;
     let fem = l.v.woman;
@@ -109,7 +111,8 @@ pub(super) fn compose(l: &Look) -> Outfit {
     };
     let cuffs = match style {
         Style::Hero | Style::Scout | Style::Hobgoblin => Some(LEATHER),
-        Style::Orc | Style::Troll | Style::Nymph | Style::Phantom => Some(LEATHER * 0.85),
+        Style::Orc | Style::Troll | Style::Nymph => Some(LEATHER * 0.85),
+        Style::Phantom => Some(PHANTOM_BINDING),
         Style::Leprechaun => Some(CREAM),
         Style::Medusa => Some(l.trim),
         Style::Sentinel => Some(STEEL * 0.85),
@@ -196,6 +199,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
         },
         cutaway: geometry::cutaway_coat(style),
         leg_relief: (style == Style::Medusa).then_some(skirt_motion::LegRelief::FITTED),
+        pattern: if style == Style::Zombie {
+            Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35))
+        } else {
+            Pattern::Plain
+        },
         swing_ease: if style == Style::Leprechaun {
             0.075
         } else {
@@ -239,7 +247,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Caster if fem => l.trim,
         Style::Sentinel | Style::Hero if fem => GILT,
         Style::Scout if fem => CREAM * 0.85,
-        Style::Phantom if fem => Vec3::new(0.17, 0.86, 0.98),
+        Style::Phantom if fem => PHANTOM_BINDING,
         _ => tunic * 0.72,
     };
     let torso_ornament = match style {
@@ -326,6 +334,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     Style::Hero | Style::Vampire | Style::Nymph | Style::Caster | Style::Medusa => {
                         Neckline::COURT
                     }
+                    Style::Sentinel => Neckline::CUIRASS,
                     // The ghosts' shrouds cross over, knotted at the waist.
                     Style::Phantom | Style::Wraith => Neckline::WRAP,
                     Style::Leprechaun | Style::Troll => Neckline::SPLIT,
@@ -467,11 +476,31 @@ mod waist_ownership_tests {
     }
 
     #[test]
+    fn zombie_repair_crosses_the_existing_torn_hem_on_a_diagonal() {
+        for woman in [false, true] {
+            let look = Look::with_choice(
+                CreatureModel::Zombie,
+                18,
+                Some(Variant { woman, ..default() }),
+            );
+            let skirt = Composition::resolve(&look).outfit.skirt.unwrap();
+            let dye = |x, y| skirt.pattern.paint(skirt.color, Vec3::new(x, y, 0.14));
+            assert_eq!(dye(0., 0.), skirt.color);
+            assert!(dye(-0.16, -0.13).y > 2. * dye(0.16, -0.13).y);
+            assert!(dye(0., -0.25).y > skirt.color.y);
+        }
+    }
+
+    #[test]
     fn phantom_wrap_has_a_cool_binding_independent_of_the_wraith() {
         for model in [CreatureModel::Phantom, CreatureModel::Wraith] {
             for woman in [false, true] {
                 let look = Look::with_choice(model, 18, Some(Variant { woman, ..default() }));
                 let outfit = compose(&look);
+                assert_eq!(
+                    outfit.cuffs == Some(PHANTOM_BINDING),
+                    model == CreatureModel::Phantom
+                );
                 let edge = outfit.bodice.edge;
                 if model == CreatureModel::Phantom && woman {
                     assert_eq!(outfit.bodice.cut, Neckline::WRAP);

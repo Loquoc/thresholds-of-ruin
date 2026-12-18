@@ -7,8 +7,54 @@ use std::time::Duration;
 
 const FALLBACK_FLIGHT: Duration = Duration::from_millis(320);
 
+#[derive(Clone, Copy)]
+enum SpellSource {
+    Cast(Entity),
+    Hex(Entity),
+}
+
+type PoseNodes<'w, 's> =
+    Query<'w, 's, (&'static Transform, Option<&'static ChildOf>), (Without<Bolt>, Without<Fade>)>;
+
+// Effects run after animation but before transform propagation. Follow the
+// current local transforms once at launch, including the caster's root.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SpellPoses<'w, 's> {
+    rigs: Query<'w, 's, &'static Rig>,
+    nodes: PoseNodes<'w, 's>,
+}
+
+impl SpellPoses<'_, '_> {
+    fn origin(&self, source: SpellSource) -> Option<Vec3> {
+        let (caster, paired) = match source {
+            SpellSource::Cast(entity) => (entity, false),
+            SpellSource::Hex(entity) => (entity, true),
+        };
+        let rig = self.rigs.get(caster).ok()?;
+        let hand = |joint| {
+            let mut node = rig.joint(joint)?;
+            let mut point = Vec3::ZERO;
+            loop {
+                let (transform, parent) = self.nodes.get(node).ok()?;
+                point = transform.transform_point(point);
+                let Some(parent) = parent else {
+                    return Some(point);
+                };
+                node = parent.parent();
+            }
+        };
+        let right = hand(J::HandR)?;
+        if paired {
+            Some(right.lerp(hand(J::HandL)?, 0.5))
+        } else {
+            Some(right)
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct Bolt {
+    source: Option<SpellSource>,
     from: Vec3,
     to: Vec3,
     delay: Duration,
@@ -19,6 +65,12 @@ pub struct Bolt {
     arc: bool,
     impact: bool,
     physical: bool,
+}
+
+impl Bolt {
+    pub(crate) fn launched_origin(&self) -> Option<Vec3> {
+        (self.arc && self.delay.is_zero()).then_some(self.from)
+    }
 }
 
 #[derive(Component)]
@@ -120,11 +172,13 @@ fn bolt(
     delay: f32,
     wobble: f32,
     landed: bool,
+    source: Option<SpellSource>,
 ) {
     let model = sphere(library, meshes, accent);
     commands
         .spawn((
             Bolt {
+                source,
                 from,
                 to,
                 delay: Duration::from_secs_f32(delay.max(0.0)),
@@ -223,7 +277,9 @@ pub fn ward(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn effects(
+    poses: SpellPoses,
     mut commands: Commands,
     time: Res<Time>,
     mut library: ResMut<PropLibrary>,
@@ -240,6 +296,9 @@ pub fn effects(
             if delta < bolt.delay {
                 bolt.delay -= delta;
                 continue;
+            }
+            if let Some(origin) = bolt.source.take().and_then(|source| poses.origin(source)) {
+                bolt.from = origin;
             }
             let remaining = delta - bolt.delay;
             bolt.delay = Duration::ZERO;
@@ -336,12 +395,12 @@ pub fn stage(
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
     action: Move,
-    from: (Vec3, f32),
+    from: (Entity, Vec3, f32),
     to: Option<(Vec3, f32)>,
     landed: bool,
 ) -> Option<f32> {
     let impact = action.impact() * action.duration();
-    let (caster, height) = from;
+    let (entity, caster, height) = from;
     let chest = |(at, h): (Vec3, f32)| at + Vec3::Y * h * 0.55;
     let toward = to.map_or(Vec3::Z, |(at, _)| (at - caster).normalize_or(Vec3::Z));
     let hand = caster + Vec3::Y * height * 0.7 + toward * 0.35;
@@ -427,6 +486,7 @@ pub fn stage(
                 impact,
                 0.0,
                 landed,
+                Some(SpellSource::Cast(entity)),
             );
             FALLBACK_FLIGHT.as_secs_f32()
         }
@@ -441,6 +501,7 @@ pub fn stage(
                 impact,
                 0.2,
                 landed,
+                Some(SpellSource::Hex(entity)),
             );
             FALLBACK_FLIGHT.as_secs_f32()
         }
@@ -458,6 +519,7 @@ pub fn stage(
                     impact + k as f32 * 0.07,
                     0.1,
                     landed,
+                    None,
                 );
             }
             FALLBACK_FLIGHT.as_secs_f32()
@@ -484,6 +546,7 @@ pub fn stage(
                 impact,
                 0.0,
                 landed,
+                None,
             );
             FALLBACK_FLIGHT.as_secs_f32()
         }
@@ -500,6 +563,7 @@ pub fn stage(
                     impact + k as f32 * 0.12,
                     0.12,
                     landed,
+                    None,
                 );
             }
             0.0
@@ -679,6 +743,7 @@ pub fn stage_authoritative(
         commands
             .spawn((
                 Bolt {
+                    source: None,
                     from,
                     to: Vec3::from_array(leg.to),
                     delay: launch + Duration::from_secs_f64(leg.delay),
@@ -722,7 +787,7 @@ mod authoritative_tests {
                     &mut library,
                     &mut Assets::default(),
                     action,
-                    (Vec3::ZERO, 1.0),
+                    (Entity::PLACEHOLDER, Vec3::ZERO, 1.0),
                     Some((Vec3::X, 1.0)),
                     landed,
                 )
@@ -754,6 +819,59 @@ mod authoritative_tests {
     }
 
     #[test]
+    fn fallback_cast_reads_the_live_pose_once_and_survives_a_missing_rig() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut world, rig, mut library, mut meshes) =
+            super::super::rogue_tests::spawn_one(&Look::of(CreatureModel::Mage, 7));
+        let root = world
+            .get::<ChildOf>(rig.joint(J::Lift).unwrap())
+            .unwrap()
+            .parent();
+        let hand = rig.joint(J::HandR).unwrap();
+        world.entity_mut(root).insert(rig);
+        for entity in [root, Entity::PLACEHOLDER] {
+            stage(
+                &mut world.commands(),
+                &mut library,
+                &mut meshes,
+                Move::Cast(Accent::Ember),
+                (entity, Vec3::ZERO, 1.),
+                Some((Vec3::Z * 3., 1.)),
+                false,
+            );
+        }
+        world.flush();
+        world.insert_resource(library);
+        world.insert_resource(meshes);
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(400));
+        world.insert_resource(time);
+        // Transform propagation has not run. A stale global transform would
+        // miss both this root movement and the local hand movement.
+        world.get_mut::<Transform>(root).unwrap().translation = Vec3::X * 4.;
+        world.get_mut::<Transform>(hand).unwrap().translation += Vec3::Y * 2.;
+        world.run_system_once(effects).unwrap();
+        let mut origins = world
+            .query::<&Bolt>()
+            .iter(&world)
+            .map(|b| b.from)
+            .collect::<Vec<_>>();
+        origins.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(origins.len(), 2);
+        assert_eq!(origins[0], Vec3::new(0., 0.7, 0.35));
+        assert!(origins[1].x > 3. && origins[1].y > 2.);
+        world.get_mut::<Transform>(root).unwrap().translation = Vec3::ZERO;
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(20));
+        world.run_system_once(effects).unwrap();
+        assert!(world
+            .query::<&Bolt>()
+            .iter(&world)
+            .any(|b| b.from == origins[1]));
+    }
+
+    #[test]
     fn delayed_effect_roots_hide_the_light_and_mesh_until_launch() {
         let mut app = App::new();
         let mut materials = Assets::<StandardMaterial>::default();
@@ -764,7 +882,7 @@ mod authoritative_tests {
             &mut library,
             &mut meshes,
             Move::Gaze,
-            (Vec3::ZERO, 1.0),
+            (Entity::PLACEHOLDER, Vec3::ZERO, 1.0),
             Some((Vec3::X, 1.0)),
             false,
         );
@@ -840,6 +958,7 @@ mod authoritative_tests {
                 .world_mut()
                 .spawn((
                     Bolt {
+                        source: None,
                         from: Vec3::ZERO,
                         to: Vec3::X,
                         delay: Duration::from_secs_f64(delay),
@@ -877,6 +996,7 @@ mod authoritative_tests {
         for index in 0..4 {
             app.world_mut().spawn((
                 Bolt {
+                    source: None,
                     from: Vec3::X * index as f32,
                     to: Vec3::X * (index + 1) as f32,
                     delay: Duration::from_millis(index as u64 * 80),

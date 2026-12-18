@@ -543,6 +543,39 @@ fn outcome_facts_keep_cosmetic_ground_name_fallbacks_client_rendered() {
 }
 
 #[test]
+fn shield_livery_uses_only_its_own_approved_markings() {
+    use tor_protocol::livery::Livery;
+    let asset = Livery::CRIMSON.asset("item.armor.shield").unwrap();
+    let worn = [WornView {
+        slot: "shield".into(),
+        occurrence: 0,
+        class: ItemClass::Armor,
+        appearance: "painted shield".into(),
+        asset: Some(asset.clone()),
+    }];
+    let mut palette = crate::Palette::default();
+    assert_eq!(
+        Attire::with_palette(&worn, &palette).holds,
+        ["painted shield"]
+    );
+    palette.apply(&PaletteUpdate {
+        revision: 1,
+        body: PaletteBody::Full {
+            assets: [asset].into(),
+        },
+    });
+    let attire = Attire::with_palette(&worn, &palette);
+    assert!(attire.wears.is_empty());
+    assert_eq!(
+        attire.holds,
+        [format!(
+            "painted shield ({})",
+            Livery::CRIMSON.description()
+        )]
+    );
+}
+
+#[test]
 fn attire_names_visible_armour_and_weapons_without_control_text() {
     let piece = |slot: &str, class, appearance: &str| WornView {
         slot: slot.into(),

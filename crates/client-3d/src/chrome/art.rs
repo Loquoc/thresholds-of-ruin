@@ -6,7 +6,7 @@ use tor_protocol::ItemClass;
 pub const TILE: usize = 96;
 pub const ATLAS: usize = TILE * 4;
 pub const ATLAS_HEIGHT: usize = TILE * 8;
-const ICON_COUNT: usize = 29;
+const ICON_COUNT: usize = 30;
 
 pub fn icon_index(class: ItemClass, model: ItemModel) -> usize {
     match model {
@@ -31,6 +31,7 @@ pub fn icon_index(class: ItemClass, model: ItemModel) -> usize {
         ItemModel::Fruit => return 26,
         ItemModel::Torch => return 27,
         ItemModel::Staff => return 28,
+        ItemModel::Shield => return 29,
         ItemModel::LeatherArmor | ItemModel::StuddedLeather => return 1,
         ItemModel::Potion => return 2,
         ItemModel::Ration => return 3,
@@ -660,6 +661,36 @@ pub fn atlas_pixels() -> Vec<u8> {
                 );
                 p.circle(25., 84., 5., STEEL);
             }
+            29 => {
+                let rim = [
+                    [48., 8.],
+                    [82., 16.],
+                    [78., 51.],
+                    [68., 70.],
+                    [48., 87.],
+                    [28., 70.],
+                    [18., 51.],
+                    [14., 16.],
+                ];
+                for (scale, color) in [
+                    (1., SHADE),
+                    (0.94, BRASS),
+                    (0.82, STEEL),
+                    (0.75, [41, 67, 99, 255]),
+                ] {
+                    p.poly(
+                        &rim.map(|[x, y]| [48. + (x - 48.) * scale, 45. + (y - 45.) * scale]),
+                        color,
+                    );
+                }
+                p.poly(
+                    &[[48., 20.], [48., 74.], [33., 60.], [26., 28.]],
+                    [74, 109, 142, 255],
+                );
+                for (x, y) in [(22., 21.), (74., 21.), (48., 79.)] {
+                    p.circle(x, y, 2., LIGHT);
+                }
+            }
             _ => {
                 p.poly(&[[48., 17.], [78., 48.], [48., 79.], [18., 48.]], BRASS);
                 p.poly(
@@ -695,6 +726,7 @@ mod tests {
             ItemModel::Fruit,
             ItemModel::Torch,
             ItemModel::Staff,
+            ItemModel::Shield,
         ] {
             let rect = icon_rect(ItemClass::Misc, model);
             assert!(rect.min.cmpge(Vec2::ZERO).all());

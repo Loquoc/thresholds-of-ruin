@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [864, 540],
+  "actors": [
+    {"id": "left", "model": "Zombie", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, 0, 0], "yaw": 0},
+    {"id": "right", "model": "Zombie", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [0.76, 0, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 1.32, 4.1], "target": [0, 0.74, 0.52], "fov_degrees": 34},
+    {"id": "play", "position": [0, 5.8, 4.52], "target": [0, 0.65, 0.52], "fov_degrees": 40}
+  ],
+  "events": [
+    {"tick": 1, "actor": "left", "operation": {"type": "velocity", "value": [0, 0, 0.85]}},
+    {"tick": 1, "actor": "right", "operation": {"type": "velocity", "value": [0, 0, 0.85]}}
+  ],
+  "captures": [
+    {"tick": 14, "name": "start", "camera": "front"},
+    {"tick": 25, "name": "reach", "camera": "front"},
+    {"tick": 25, "name": "raised", "camera": "play"},
+    {"tick": 38, "name": "drag", "camera": "front"},
+    {"tick": 50, "name": "step", "camera": "front"},
+    {"tick": 50, "name": "step-raised", "camera": "play"}
+  ]
+}

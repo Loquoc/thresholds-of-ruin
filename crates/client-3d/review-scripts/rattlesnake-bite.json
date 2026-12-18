@@ -29,14 +29,14 @@
     {
       "id": "profile",
       "position": [
-        1.35,
-        0.66,
-        1.33
+        1.8,
+        0.72,
+        1.45
       ],
       "target": [
         0,
         0.25,
-        0.63
+        0.8
       ],
       "fov_degrees": 34
     },
@@ -52,6 +52,12 @@
         0.25,
         0.68
       ],
+      "fov_degrees": 32
+    },
+    {
+      "id": "raised",
+      "position": [2.8, 3.8, 0.33],
+      "target": [0, 0.1, 0.33],
       "fov_degrees": 32
     }
   ],
@@ -72,6 +78,11 @@
       "camera": "profile"
     },
     {
+      "tick": 27,
+      "name": "02-coil",
+      "camera": "raised"
+    },
+    {
       "tick": 29,
       "name": "02-gather",
       "camera": "profile"
@@ -85,6 +96,11 @@
       "tick": 33,
       "name": "04-contact-oblique",
       "camera": "oblique"
+    },
+    {
+      "tick": 34,
+      "name": "04-extension",
+      "camera": "raised"
     },
     {
       "tick": 40,

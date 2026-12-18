@@ -37,9 +37,8 @@ const MID_GRID: Grid = Grid {
     min_reduction: 2,
     min_triangles: MIN_TRIANGLES,
 };
-// Large rigid surfaces can be too sparse to halve at 11 mm. Use a
-// wider intermediate grid on compact devices, keeping small parts and
-// deforming meshes on the finer grid.
+// The widest intermediate spacing accepted on compact devices. Keep
+// deforming meshes on the finer grid and check small rigid features.
 const COMPACT_BODY_GRID: Grid = Grid {
     cell: 0.016,
     ..MID_GRID
@@ -122,8 +121,92 @@ fn soft_weights(mesh: &Mesh, vertices: usize) -> Option<&[[f32; 4]]> {
         .then_some(weights.as_slice())
 }
 
-/// Collapse coincident grid cells within a single material. Average in the
-/// source's linear color space. The original index order preserves winding.
+/// Temporary, unpacked meshes for one generation job. The batch pass
+/// needs to inspect each limb before it knows which groups can be joined.
+/// Keep rejected reductions too, so standalone parts never retry them.
+#[derive(Default)]
+pub(super) struct Clustering {
+    compact: bool,
+    parts: HashMap<AssetId<Mesh>, Option<Box<Clustered>>>,
+}
+
+struct Clustered {
+    far: Mesh,
+    mid: Option<Mesh>,
+}
+
+impl Clustering {
+    pub(super) fn new(compact: bool) -> Self {
+        Self {
+            compact,
+            ..default()
+        }
+    }
+
+    fn for_batch(&mut self, id: AssetId<Mesh>, mesh: &Mesh) -> Option<&Clustered> {
+        self.parts
+            .entry(id)
+            .and_modify(|_| Self::report_reuse(mesh))
+            .or_insert_with(|| clustered_levels(mesh, self.compact).map(Box::new))
+            .as_deref()
+    }
+
+    fn standalone(&mut self, id: AssetId<Mesh>, mesh: &Mesh) -> Option<Clustered> {
+        if let Some(result) = self.parts.remove(&id) {
+            Self::report_reuse(mesh);
+            result.map(|levels| *levels)
+        } else {
+            clustered_levels(mesh, self.compact)
+        }
+    }
+
+    fn report_reuse(mesh: &Mesh) {
+        if crate::props::profile_builds() {
+            eprintln!(
+                "3d_cluster_reuse triangles={}",
+                mesh.indices().unwrap().len() / 3
+            );
+        }
+    }
+}
+
+/// Reduce each joint in its original space before any joining or packing.
+/// Both grids sample the source. The far pass estimates whether the
+/// intermediate grid can be widened without losing dense features.
+fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
+    let far_policy = far_grid(mesh, compact);
+    let far = clustered_mesh(mesh, far_policy)?;
+    let full_triangles = mesh.indices()?.len() / 3;
+    let far_indices = far.indices()?.len();
+    let compact_rigid = compact && mesh.attributes().count() == 3;
+    let mid = if compact_rigid && full_triangles >= 16_384 && far_indices / 3 > full_triangles / 10
+    {
+        clustered_mesh(mesh, COMPACT_BODY_GRID)
+    } else if compact_rigid {
+        // Prefer the finer grid. A small or sparsely sampled limb that
+        // misses the 2:1 target might otherwise jump straight to full detail.
+        // Both attempts must keep the same islands protected at far zoom.
+        let fine = Grid {
+            cell: MID_GRID.cell,
+            ..far_policy
+        };
+        clustered_mesh(mesh, fine).or_else(|| {
+            clustered_mesh(
+                mesh,
+                Grid {
+                    cell: COMPACT_BODY_GRID.cell,
+                    ..far_policy
+                },
+            )
+        })
+    } else {
+        clustered_mesh(mesh, MID_GRID)
+    }
+    .filter(|m| m.indices().unwrap().len() > far_indices);
+    Some(Clustered { far, mid })
+}
+
+#[cfg(test)]
 fn simplify(mesh: &Mesh, grid: Grid) -> Option<Reduced> {
     let reduced = clustered_mesh(mesh, grid)?;
     Some(Reduced::new(reduced, mesh.indices()?.len() / 3))
@@ -300,6 +383,7 @@ pub(super) struct Candidate {
     source: AssetId<Mesh>,
     nodes: Vec<Entity>,
     geometry: Geometry,
+    batch: Option<rigid::Key>,
 }
 
 struct Reductions {
@@ -308,17 +392,36 @@ struct Reductions {
 }
 
 enum Geometry {
+    // Single-level batches have no reductions to register or select.
+    Fixed(Option<Arc<Handle<Mesh>>>),
     New(Box<Reductions>),
     Shared(Arc<Variants>),
 }
 
 impl Candidate {
     pub(super) fn shared_source(&self) -> Option<AssetId<Mesh>> {
-        matches!(self.geometry, Geometry::Shared(_)).then_some(self.source)
+        matches!(
+            self.geometry,
+            Geometry::Shared(_) | Geometry::Fixed(Some(_))
+        )
+        .then_some(self.source)
+    }
+
+    // The worker reserves a local ID for a shared batch without ever
+    // materializing its mesh. The job pins the render handle until install.
+    pub(super) fn shared_batch(&self) -> Option<(AssetId<Mesh>, Handle<Mesh>)> {
+        match &self.geometry {
+            Geometry::Fixed(Some(handle)) => Some((self.source, handle.as_ref().clone())),
+            Geometry::Shared(variants) if self.batch.is_some() => {
+                Some((self.source, variants.full.clone()))
+            }
+            _ => None,
+        }
     }
 
     fn full_triangles(&self) -> usize {
         match &self.geometry {
+            Geometry::Fixed(_) => 0,
             Geometry::New(reduced) => reduced.far.full_triangles,
             Geometry::Shared(variants) => variants.full_triangles,
         }
@@ -329,7 +432,10 @@ impl Candidate {
 /// cannot keep a retired rig alive. Only a job actually using the variants pins
 /// the full and reduced handles through installation.
 #[derive(Default)]
-pub(super) struct Sources(HashMap<AssetId<Mesh>, Weak<Variants>>);
+pub(super) struct Sources {
+    parts: HashMap<AssetId<Mesh>, Weak<Variants>>,
+    pub(super) batches: rigid::Cache,
+}
 
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
@@ -337,7 +443,7 @@ pub(super) fn prepare(
     meshes: &Assets<Mesh>,
     sources: &mut Sources,
     models: &[(String, crate::props::Model)],
-    compact: bool,
+    mut clustering: Clustering,
 ) -> Vec<Candidate> {
     let cached: HashMap<_, _> = models
         .iter()
@@ -366,29 +472,19 @@ pub(super) fn prepare(
         }
     }
     sources
-        .0
+        .parts
         .retain(|id, variants| variants.strong_count() > 0 && meshes.contains(*id));
     let mut candidates: Vec<_> = nodes
         .into_iter()
         .filter_map(|(source, nodes)| {
-            let geometry = match sources.0.get(&source).and_then(Weak::upgrade) {
+            let geometry = match sources.parts.get(&source).and_then(Weak::upgrade) {
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
-                    let far = simplify(mesh, far_grid(mesh, compact))?;
-                    // Both grids sample the original geometry and pigments.
-                    // Estimate density from the far pass without clustering a third time.
-                    // Keep dense surfaces (e.g. faces losing 90% or more) on the fine grid.
-                    let grid = if compact
-                        && far.full_triangles >= 16_384
-                        && far.triangles > far.full_triangles / 10
-                        && mesh.attributes().count() == 3
-                    {
-                        COMPACT_BODY_GRID
-                    } else {
-                        MID_GRID
-                    };
-                    let mid = simplify(mesh, grid).filter(|m| m.triangles > far.triangles);
+                    let Clustered { far, mid } = clustering.standalone(source, mesh)?;
+                    let full = mesh.indices()?.len() / 3;
+                    let far = Reduced::new(far, full);
+                    let mid = mid.map(|mesh| Reduced::new(mesh, full));
                     Geometry::New(Box::new(Reductions { far, mid }))
                 }
             };
@@ -396,6 +492,7 @@ pub(super) fn prepare(
                 source,
                 nodes,
                 geometry,
+                batch: None,
             })
         })
         .collect();
@@ -420,6 +517,7 @@ impl RenderMesh {
 }
 
 struct Variants {
+    small_mid: bool,
     full: Handle<Mesh>,
     full_triangles: usize,
     mid: Option<RenderMesh>,
@@ -434,7 +532,8 @@ impl Variants {
     fn handle(&self, level: Level) -> &Handle<Mesh> {
         match level {
             Level::Full => &self.full,
-            Level::Mid => self.mid.as_ref().map_or(&self.full, |m| &m.handle),
+            Level::NearMid if self.small_mid => &self.full,
+            Level::Mid | Level::NearMid => self.mid.as_ref().map_or(&self.full, |m| &m.handle),
             Level::Far => &self.far.handle,
         }
     }
@@ -444,6 +543,8 @@ impl Variants {
 enum Level {
     #[default]
     Full,
+    // Use intermediate meshes only on large surfaces.
+    NearMid,
     Mid,
     Far,
 }
@@ -466,10 +567,20 @@ impl Level {
         // portrait change can cross both boundaries in one frame.
         if pixels * FAR_GRID.cell < if self == Self::Far { 1.6 } else { 1.25 } {
             Self::Far
-        } else if pixels * MID_GRID.cell < if self == Self::Full { 1.25 } else { 1.6 } {
-            Self::Mid
-        } else {
+        } else if pixels * MID_GRID.cell >= if self == Self::Full { 1.25 } else { 1.6 } {
             Self::Full
+        } else {
+            // Silhouette details get a tighter limit than large surfaces.
+            let small_limit = if matches!(self, Self::Mid | Self::Far) {
+                1.4
+            } else {
+                1.25
+            };
+            if pixels * COMPACT_BODY_GRID.cell < small_limit {
+                Self::Mid
+            } else {
+                Self::NearMid
+            }
         }
     }
 }
@@ -481,6 +592,8 @@ struct Registry(HashMap<AssetId<Mesh>, Weak<Variants>>);
 
 #[derive(Default)]
 pub(crate) struct Levels {
+    // Hold only while a wearer is live. These never enter the per-frame LOD loop.
+    fixed: Vec<Arc<Handle<Mesh>>>,
     parts: Vec<(Entity, Arc<Variants>)>,
     level: Level,
 }
@@ -514,10 +627,19 @@ impl Levels {
                 source,
                 nodes,
                 geometry,
+                batch,
             } in candidates
             {
                 let full = &meshes[&source];
                 let variants = match geometry {
+                    Geometry::Fixed(cached) => {
+                        let mesh = cached.unwrap_or_else(|| Arc::new(full.clone()));
+                        sources
+                            .batches
+                            .remember_fixed(batch.expect("rigid batch key"), &mesh);
+                        self.fixed.push(mesh);
+                        continue;
+                    }
                     Geometry::Shared(variants) => {
                         debug_assert_eq!(variants.full.id(), full.id());
                         variants
@@ -540,6 +662,11 @@ impl Levels {
                                         RenderMesh::install(&mut assets, m)
                                     });
                             let variants = Arc::new(Variants {
+                                small_mid: batch
+                                    .as_ref()
+                                    .map_or(far.full_triangles < MIN_TRIANGLES, |key| {
+                                        key.small_mid
+                                    }),
                                 full: full.clone(),
                                 full_triangles: far.full_triangles,
                                 far: RenderMesh::install(&mut assets, far),
@@ -550,7 +677,11 @@ impl Levels {
                         }
                     }
                 };
-                sources.0.insert(source, Arc::downgrade(&variants));
+                if let Some(key) = batch {
+                    sources.batches.remember(key, &variants);
+                } else {
+                    sources.parts.insert(source, Arc::downgrade(&variants));
+                }
                 self.parts.extend(
                     nodes
                         .into_iter()
@@ -562,7 +693,11 @@ impl Levels {
 
     pub(crate) fn distant(&self) -> bool {
         self.level == Level::Far
-            || (self.level == Level::Mid && self.parts.iter().any(|(_, v)| v.mid.is_some()))
+            || (self.level != Level::Full
+                && self
+                    .parts
+                    .iter()
+                    .any(|(_, v)| v.handle(self.level) != &v.full))
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
@@ -659,6 +794,7 @@ pub(crate) fn report(
     let mut seen = HashSet::new();
     let mut intermediate = 0;
     let mut small_saved = 0;
+    let mut small_mid_saved = 0;
     let (mut bytes, mut full, mut selected, mut reduced) = (0, 0, 0, 0);
     let mut player_saved = 0;
     let mut player_selected = 0;
@@ -683,6 +819,9 @@ pub(crate) fn report(
             } else if let Some(mid) = variants.mid.as_ref().filter(|m| m.handle == mesh.0) {
                 intermediate += 1;
                 reduced += 1;
+                if variants.small_mid {
+                    small_mid_saved += variants.full_triangles - mid.triangles;
+                }
                 mid.triangles
             } else if mesh.0 == variants.full {
                 variants.full_triangles
@@ -704,6 +843,7 @@ pub(crate) fn report(
         "reduced_parts": reduced,
         "intermediate_parts": intermediate,
         "small_mesh_triangles_saved": small_saved,
+        "small_mid_triangles_saved": small_mid_saved,
         "player_triangles_saved": player_saved,
         "player_selected_triangles": player_selected,
     })

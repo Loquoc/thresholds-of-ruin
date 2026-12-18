@@ -26,6 +26,9 @@ fn assert_shape(a: Shape, b: Shape) {
             assert_eq!((ac, ar, az), (bc, br, bz))
         }
         (Shape::Beyond(an, ad), Shape::Beyond(bn, bd)) => assert_eq!((an, ad), (bn, bd)),
+        (Shape::Notch { base: a, side: x }, Shape::Notch { base: b, side: y }) => {
+            assert_eq!((a, x), (b, y))
+        }
         _ => panic!("shape variant changed"),
     }
 }

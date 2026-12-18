@@ -124,6 +124,26 @@ pub(super) fn pouch(
     }
 }
 
+// A pointed belt can dip below the torso. Fit against the union so
+// the front tip stays on the hips even where the waist has ended.
+fn pointed_belt_point(
+    body: HumanoidBody,
+    waist: &crate::sdf::Sculpt,
+    pelvis: &crate::sdf::Sculpt,
+    height: f32,
+    angle: f32,
+    clearance: f32,
+) -> Vec3 {
+    surface_field_ray_hit(
+        &|at| waist.distance(at - body.torso).min(pelvis.distance(at)),
+        Vec3::Y * height,
+        Vec3::new(angle.sin(), 0.0, angle.cos()),
+        clearance,
+        0.7 * body.build,
+    )
+    .expect("pointed belt requires waist or pelvic support")
+}
+
 /// The fitted leather band stays present when a garment supplies its own buckle.
 pub(super) fn belt(
     p: &mut Parts,
@@ -131,12 +151,48 @@ pub(super) fn belt(
     support: &crate::sdf::Sculpt,
     hip: Option<HipDecoration>,
 ) {
+    belt_with_finish(p, body, support, hip, Default::default());
+}
+
+pub(super) fn belt_with_finish(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    hip: Option<HipDecoration>,
+    uniform: tor_protocol::livery::Livery,
+) {
     // Keep the band with its hanging panel when an outfit changes wearer.
     let color = match hip {
         Some(HipDecoration::Loincloth { cloth, .. }) if body.woman => cloth * 0.82,
         Some(HipDecoration::RaggedApron { .. }) if body.woman => Vec3::new(0.11, 0.15, 0.16),
-        _ => LEATHER * 0.8,
+        _ => uniform.leather.map_or(LEATHER * 0.8, insignia::rgb),
     };
+    if let Some(trim) = uniform.trim.filter(|_| body.woman && hip.is_none()) {
+        // The front dips into the split tabard. Fit each row to its actual
+        // height and reuse its edges for the next panel and binding.
+        let pelvis = pelvis_shape(body);
+        let row = |step: usize| {
+            let angle = TAU * (step % 40) as f32 / 40.;
+            let dip = (1. - angle.sin().abs() * 1.35).max(0.) * angle.cos().max(0.);
+            let bottom = BELT_BOTTOM_Y + 0.009 - 0.047 * dip;
+            [0., 0.012, 0.045, 0.057]
+                .map(|dy| pointed_belt_point(body, support, &pelvis, bottom + dy, angle, 0.008))
+        };
+        let mut a = row(0);
+        for step in 1..=40 {
+            let b = row(step);
+            for i in 0..3 {
+                let (layer, tint) = if i == 1 {
+                    (&mut p.satin, color)
+                } else {
+                    (&mut p.metal, insignia::rgb(trim))
+                };
+                layer.quad_out([a[i], b[i], b[i + 1], a[i + 1]], Vec3::Y * a[i].y, tint);
+            }
+            a = b;
+        }
+        return;
+    }
     band(
         &mut p.satin,
         body,
@@ -152,7 +208,9 @@ pub(super) fn belt(
             point(body, support, BELT_CENTER_Y, 0.0, 0.008),
             Vec3::new(0.035, 0.03, 0.012),
             Quat::IDENTITY,
-            Vec3::new(0.74, 0.5, 0.26),
+            uniform
+                .trim
+                .map_or(Vec3::new(0.74, 0.5, 0.26), insignia::rgb),
         );
     }
 }
@@ -316,14 +374,7 @@ pub(super) fn pointed_band(
                     let a = k as f32 * TAU / 64.0;
                     let y =
                         height_dip.x - height_dip.y * a.cos().max(0.0).powi(2) + edge * half_width;
-                    surface_field_ray_hit(
-                        &|at| support.distance(at - body.torso).min(pelvis.distance(at)),
-                        Vec3::Y * y,
-                        Vec3::new(a.sin(), 0.0, a.cos()),
-                        0.010,
-                        0.7 * body.build,
-                    )
-                    .expect("pointed belt requires waist or pelvic support")
+                    pointed_belt_point(body, support, &pelvis, y, a, 0.010)
                 })
                 .collect()
         })

@@ -122,6 +122,22 @@ impl Shape {
                 };
                 FieldSample { distance, gradient }
             }
+            Shape::Notch { base, side } => {
+                let wall = (point.x.abs() - base.x) * side.x - (point.y - base.y) * side.y;
+                let floor = base.y - point.y;
+                let back = base.z - point.z;
+                let distance = wall.max(floor).max(back);
+                let gradient = if !WITH_GRADIENT {
+                    Vec3::ZERO
+                } else if distance == back {
+                    -Vec3::Z
+                } else if distance == floor {
+                    -Vec3::Y
+                } else {
+                    Vec3::new(side.x * point.x.signum(), -side.y, 0.)
+                };
+                FieldSample { distance, gradient }
+            }
             Shape::Beyond(normal, offset) => FieldSample {
                 distance: offset - point.dot(normal),
                 gradient: if WITH_GRADIENT { -normal } else { Vec3::ZERO },
@@ -304,6 +320,10 @@ mod tests {
             Shape::Torus(Vec3::new(0.01, 0.02, -0.03), Vec2::new(0.11, 0.02), 0.75),
             Shape::Torus(Vec3::new(0.01, 0.02, -0.03), Vec2::new(0.11, 0.02), 1.25),
             Shape::Beyond(Vec3::new(0.3, 0.7, 0.2).normalize(), 0.03),
+            Shape::Notch {
+                base: Vec3::new(0.014, 0.06, 0.033),
+                side: Vec2::new(0.8, 0.6),
+            },
         ];
         for (index, shape) in shapes.into_iter().enumerate() {
             for x in [-0.19, -0.083, 0.017, 0.091, 0.22] {

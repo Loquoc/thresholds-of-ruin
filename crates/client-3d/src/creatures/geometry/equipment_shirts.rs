@@ -127,6 +127,7 @@ fn short_sleeve_form(body: HumanoidBody, side: f32, arm_length: f32) -> crate::s
     cloth
 }
 
+#[cfg(test)]
 pub(super) fn emit_short_sleeve(
     p: &mut Parts,
     kind: ShirtAppearance,
@@ -134,10 +135,22 @@ pub(super) fn emit_short_sleeve(
     side: f32,
     arm_length: f32,
 ) {
+    emit_short_sleeve_dyed(p, kind, body, side, arm_length, None);
+}
+
+pub(super) fn emit_short_sleeve_dyed(
+    p: &mut Parts,
+    kind: ShirtAppearance,
+    body: HumanoidBody,
+    side: f32,
+    arm_length: f32,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
     let build = body.build;
     let cloth = short_sleeve_form(body, side, arm_length);
     let hem = -0.155 * arm_length;
-    let color = kind.color(body.woman);
+    let dye = crate::props::Finish(finish.unwrap_or_default());
+    let color = dye.primary(kind.color(body.woman));
     // The fold is painted. Resolve the arm and print on the grid and
     // let projection refine the cut. Centre the grid on the joint so
     // mirrored sleeves sample the same distances from the arm axis.
@@ -166,6 +179,7 @@ pub(super) fn emit_short_sleeve(
     );
 }
 
+#[cfg(test)]
 pub(super) fn emit(
     p: &mut Parts,
     kind: ShirtAppearance,
@@ -173,6 +187,38 @@ pub(super) fn emit(
     surface: &crate::sdf::Sculpt,
     armor: Option<&crate::sdf::Sculpt>,
 ) {
+    emit_dyed(p, kind, body, surface, armor, None);
+}
+
+pub(super) fn emit_dyed(
+    p: &mut Parts,
+    kind: ShirtAppearance,
+    body: HumanoidBody,
+    surface: &crate::sdf::Sculpt,
+    armor: Option<&crate::sdf::Sculpt>,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
+    // Use the sewn chest patch for the issued crest. Keep the mimic print
+    // on unmarked shirts. The same visibility test clips it under armour.
+    if kind == ShirtAppearance::TShirt {
+        if let Some(dye) = finish.filter(|d| d.emblem.is_some()) {
+            let field = crate::props::Finish(dye).primary(kind.color(body.woman));
+            let ink = insignia::ink(dye, field);
+            insignia::triangles(dye.emblem.unwrap(), |face| {
+                let [a, b, c] = face.map(|uv| {
+                    visible_at(
+                        surface,
+                        armor,
+                        Vec2::new(0.105 * body.build, 0.405) + uv * (0.042 * body.build),
+                    )
+                });
+                if let [Some(a), Some(b), Some(c)] = [a, b, c] {
+                    p.matte.tri([a, b, c].map(|v| v + Vec3::Z * 0.003), ink);
+                }
+            });
+            return;
+        }
+    }
     let mut depth = 0.0;
     let mut patch = |points: [Vec2; 4], color: Vec3, fold: f32| {
         depth += 0.0003;
@@ -234,7 +280,8 @@ pub(super) fn emit(
             patch(quad(-0.003, -0.019, 0.003, -0.010), GILT, 0.0);
         }
         ShirtAppearance::HawaiianShirt => {
-            let color = kind.color(body.woman);
+            let dye = crate::props::Finish(finish.unwrap_or_default());
+            let color = dye.primary(kind.color(body.woman));
             // Buttons run only below the shirt's open collar.
             let neckline = NecklineCut::resolve(kind.neckline(body.woman), body).unwrap();
             let sh = body.shoulders * body.build;
@@ -250,7 +297,7 @@ pub(super) fn emit(
                         Vec2::new(side * 0.15 * sh, 0.425),
                         Vec2::new(inner, 0.465),
                     ],
-                    color * 0.83,
+                    dye.secondary(color) * 0.83,
                     0.004 * body.build,
                 );
                 patch(
@@ -307,7 +354,7 @@ pub(super) fn emit(
                             Vec2::new(0.0055, y + 0.0055),
                             Vec2::new(-0.0055, y + 0.0055),
                         ],
-                        Vec3::new(0.48, 0.27, 0.11),
+                        dye.trim(Vec3::new(0.48, 0.27, 0.11)),
                         0.0,
                     );
                     patch(

@@ -434,12 +434,10 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             // The standalone title is drawn in this window, so it shows at once.
             visible: shown_at_once,
             focused: shown_at_once,
-            // Timing frames measures headroom, so it lifts the display cap.
-            present_mode: if diagnostics.frame_stats.is_some() && !diagnostics.frame_stats_vsync {
-                bevy::window::PresentMode::AutoNoVsync
-            } else {
-                bevy::window::PresentMode::default()
-            },
+            present_mode: render_profile::present_mode(
+                cfg!(target_os = "android"),
+                diagnostics.frame_stats.is_some() && !diagnostics.frame_stats_vsync,
+            ),
             ..default()
         }),
         exit_condition: if windowless {

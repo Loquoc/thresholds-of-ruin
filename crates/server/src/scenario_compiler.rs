@@ -417,6 +417,7 @@ pub(super) fn compile_content_decorations(
     catalog: CompiledCatalog,
 ) -> Result<CompiledCatalog, Failure> {
     let catalog = catalog.with_presentation_catalog(super::presentation::compile(manifest)?);
+    let catalog = catalog.with_liveries(super::liveries::compile(manifest)?);
     compile_trap_ammunition(manifest, catalog)
 }
 

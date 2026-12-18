@@ -1143,6 +1143,19 @@ ordinary-map knowledge from its rows.
 
 ## Asset palettes
 
+A palette-approved `creature.humanoid.sentinel` or `item.armor.shield`
+can have a public finish suffix, for example
+`item.armor.shield.liv1-aa162c-201d23-1-efbf56-201d23-1`.
+The six fields carry primary and secondary sRGB colors, metal finish,
+trim and leather colors, and emblem. Each color is six lowercase hex
+digits. A single zero leaves a slot at its model default. Metal and
+emblem numbers index the one-based tables in
+[the asset vocabulary](../../crates/protocol/src/livery.rs).
+No faction name, recipe key or owner is encoded. Resolve the exact approved
+asset before interpreting a suffix. A shield and its wearer can display
+different marks. Forecast all eligible finishes together, regardless of
+which ones the seed selects.
+
 A scenario can name assets: dotted lowercase identifiers such as
 `creature.rat` (see [scenario packages](scenario-packages.md#assets)). Two
 things then reach clients:

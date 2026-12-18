@@ -166,7 +166,7 @@ fn garter_fits_real_bare_and_clothed_thighs_and_keeps_tie_attached() {
                                 } else {
                                     sculpted_limb(&mut p.matte, body.thigh, look.skin);
                                     if layer == 2 {
-                                        plate_lames(&mut p.metal, &cuisse_lames(body));
+                                        plate_lames(&mut p.metal, &cuisse_lames(body), STEEL);
                                     }
                                 }
                                 p

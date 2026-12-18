@@ -181,6 +181,10 @@ impl WearableLook {
 /// Palette validation happens before recipe selection. Unknown appearance
 /// prefixes retain the ordinary slot fallback, without guessing an effect.
 pub(crate) fn resolve(palette: &Palette, asset: Option<&str>, slot: &str) -> Option<WearableLook> {
+    from_asset(asset.filter(|key| palette.holds(key))?).filter(|look| look.slot() == slot)
+}
+
+pub(crate) fn from_asset(asset: &str) -> Option<WearableLook> {
     static TABLE: OnceLock<AssetTable<WearableLook>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         AssetTable::new([
@@ -255,10 +259,7 @@ pub(crate) fn resolve(palette: &Palette, asset: Option<&str>, slot: &str) -> Opt
             ("item.armor.feet.snow-boots", WearableLook::SnowBoots),
         ])
     });
-    palette
-        .resolve(table, asset)
-        .copied()
-        .filter(|look| look.slot() == slot)
+    table.get(asset).copied()
 }
 
 #[cfg(test)]

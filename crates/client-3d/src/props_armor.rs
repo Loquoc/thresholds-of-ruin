@@ -1,7 +1,7 @@
 //! Sculpted tabletop armor: known construction, not enchantment or worn anatomy.
 use super::*;
 
-pub(crate) fn append(p: &mut Parts, kind: Kind) {
+pub(crate) fn append(p: &mut Parts, kind: Kind, dye: Finish) {
     const OUTLINE: [Vec2; 11] = [
         Vec2::new(-0.17, -0.25),
         Vec2::new(0.17, -0.25),
@@ -20,11 +20,11 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
         Kind::LeatherArmor | Kind::StuddedLeather | Kind::RingMail | Kind::SplintMail
     );
     let base = match kind {
-        Kind::LeatherArmor | Kind::StuddedLeather => LEATHER * 1.15,
-        Kind::RingMail | Kind::SplintMail => LEATHER * 0.85,
-        Kind::ChainMail => IRON * 0.95,
-        Kind::PlateMail => STEEL,
-        _ => IRON * 0.8,
+        Kind::LeatherArmor | Kind::StuddedLeather => dye.leather(LEATHER) * 1.15,
+        Kind::RingMail | Kind::SplintMail => dye.leather(LEATHER) * 0.85,
+        Kind::ChainMail => dye.metal(IRON) * 0.95,
+        Kind::PlateMail => dye.metal(STEEL),
+        _ => dye.metal(IRON) * 0.8,
     };
     let body = if leathern {
         &mut p.satin
@@ -60,15 +60,22 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                     0.0045,
                     10,
                     4,
-                    STEEL,
+                    dye.metal(STEEL),
                 );
             }
         }
         Kind::StuddedLeather => {
             for at in grid(8, 6, 0.054, 0.048) {
                 let at = Vec3::new(at.x, top - 0.002, at.y);
-                p.metal
-                    .prism(at, at + Vec3::Y * 0.008, 0.008, 0.006, 8, BRONZE, 0.0);
+                p.metal.prism(
+                    at,
+                    at + Vec3::Y * 0.008,
+                    0.008,
+                    0.006,
+                    8,
+                    dye.trim(BRONZE),
+                    0.0,
+                );
             }
         }
         Kind::ScaleMail => {
@@ -85,7 +92,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                     Vec3::X,
                     Vec3::NEG_Z,
                     0.004,
-                    STEEL * (0.9 + 0.1 * (at.y * 40.0).sin().abs()),
+                    dye.metal(STEEL) * (0.9 + 0.1 * (at.y * 40.0).sin().abs()),
                 );
             }
         }
@@ -96,7 +103,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                     Vec3::new(x, top + 0.003, -0.03),
                     Vec3::new(0.018, 0.004, 0.17),
                     Quat::IDENTITY,
-                    STEEL,
+                    dye.metal(STEEL),
                 );
             }
         }
@@ -106,7 +113,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                     Vec3::new(0.0, top + 0.003 + 0.002 * k as f32, 0.15 - k as f32 * 0.058),
                     Vec3::new(0.17, 0.004, 0.032),
                     Quat::IDENTITY,
-                    STEEL * (1.0 - 0.03 * k as f32),
+                    dye.metal(STEEL) * (1.0 - 0.03 * k as f32),
                 );
             }
         }
@@ -119,7 +126,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                     0.0027,
                     8,
                     3,
-                    STEEL * 0.94,
+                    dye.metal(STEEL) * 0.94,
                 );
             }
         }
@@ -128,7 +135,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                 Vec3::new(0.0, top + 0.003, -0.24),
                 Vec3::new(0.17, 0.005, 0.012),
                 Quat::IDENTITY,
-                GOLD,
+                dye.trim(GOLD),
             );
         }
         _ => {}
@@ -137,13 +144,13 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
         Vec3::new(0.0, 0.054, 0.17),
         Vec3::new(0.172, 0.01, 0.022),
         Quat::IDENTITY,
-        LEATHER,
+        dye.primary(dye.leather(LEATHER)),
     );
     p.metal.cuboid(
         Vec3::new(0.0, 0.066, 0.17),
         Vec3::new(0.03, 0.006, 0.026),
         Quat::IDENTITY,
-        BRONZE,
+        dye.trim(BRONZE),
     );
     p.matte.torus(
         Vec3::new(0.0, 0.05, -0.2),
@@ -152,7 +159,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
         0.012,
         9,
         4,
-        LEATHER,
+        dye.secondary(dye.leather(LEATHER)),
     );
     // A rolled sleeve opening, not a flat shirt tab. This is loose ground armor,
     // never the character's equipped costume or an implied extra item.
@@ -166,7 +173,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
             0.033,
             0.033,
             10,
-            LEATHER * 0.33,
+            dye.leather(LEATHER) * 0.33,
             0.0,
         );
     }
@@ -178,7 +185,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                 0.004,
                 0.004,
                 5,
-                LEATHER * 0.55,
+                dye.leather(LEATHER) * 0.55,
                 0.0,
             );
             for z in [-0.12, -0.075, -0.03, 0.015, 0.06, 0.105] {
@@ -188,7 +195,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
                     0.002,
                     0.002,
                     4,
-                    Vec3::new(0.63, 0.48, 0.29),
+                    dye.trim(Vec3::new(0.63, 0.48, 0.29)),
                     0.0,
                 );
             }
@@ -201,7 +208,7 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
             0.005,
             0.005,
             5,
-            STEEL * 0.78,
+            dye.metal(STEEL) * 0.78,
             0.0,
         );
         p.metal.prism(
@@ -210,9 +217,46 @@ pub(crate) fn append(p: &mut Parts, kind: Kind) {
             0.008,
             0.008,
             7,
-            STEEL,
+            dye.metal(STEEL),
             0.0,
         );
+    }
+    if dye.0.emblem.is_some() {
+        // A stitched leather patch or an enamel escutcheon. Its lower
+        // point stops above the belt, leaving construction visible on both sides.
+        let height = match kind {
+            Kind::BandedMail => 0.073,
+            Kind::PlateMail | Kind::StuddedLeather => 0.065,
+            Kind::LeatherArmor => 0.052,
+            _ => 0.061,
+        };
+        let patch = if leathern { &mut p.satin } else { &mut p.metal };
+        let center = Vec3::new(0., height, 0.);
+        let field = dye.primary(base);
+        let outline = [
+            Vec2::new(-0.087, 0.095),
+            Vec2::new(-0.087, -0.054),
+            Vec2::new(0., -0.119),
+            Vec2::new(0.087, -0.054),
+            Vec2::new(0.087, 0.095),
+        ];
+        patch.extrude(
+            &outline,
+            center,
+            Vec3::X,
+            Vec3::NEG_Z,
+            0.006,
+            dye.trim(BRONZE),
+        );
+        patch.extrude(
+            &outline.map(|v| v * 0.88),
+            center + Vec3::Y * 0.004,
+            Vec3::X,
+            Vec3::NEG_Z,
+            0.004,
+            field,
+        );
+        dye.badge(patch, center + Vec3::Y * 0.010, 0.065, field);
     }
     for builder in p.all_builders_mut() {
         fold(builder);
@@ -319,7 +363,7 @@ mod tests {
             Kind::PlateMail,
         ] {
             let mut p = Parts::default();
-            append(&mut p, kind);
+            append(&mut p, kind, Finish::default());
             let points: Vec<_> = p
                 .all_builders()
                 .into_iter()

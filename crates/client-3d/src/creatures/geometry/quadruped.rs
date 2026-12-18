@@ -104,9 +104,14 @@ impl CentaurChestWrap {
         )
     }
 
+    #[cfg(test)]
     fn emit_trim(self, b: &mut Builder, support: &crate::sdf::Sculpt) {
+        self.emit_binding(b, support, GILT);
+    }
+
+    fn emit_binding(self, b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
         for top in [true, false] {
-            self.trim(support, top).emit(b, GILT, true);
+            self.trim(support, top).emit(b, color, true);
         }
     }
 }
@@ -115,7 +120,12 @@ impl CentaurChestWrap {
 #[path = "chest_wrap_tests.rs"]
 mod chest_wrap_tests;
 
+#[cfg(test)]
 fn centaur_waist_belt(b: &mut Builder, support: &crate::sdf::Sculpt) {
+    centaur_waist_belt_dyed(b, support, LEATHER);
+}
+
+fn centaur_waist_belt_dyed(b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
     radial_parts::RadialBandProfile {
         heights: Vec2::new(0.015, 0.055),
         support_to_output_y: 0.0,
@@ -125,10 +135,15 @@ fn centaur_waist_belt(b: &mut Builder, support: &crate::sdf::Sculpt) {
         rows: 4,
         sides: 48,
     }
-    .emit(b, support, LEATHER * 0.72);
+    .emit(b, support, color * 0.72);
 }
 
+#[cfg(test)]
 fn centaur_forearm_band(b: &mut Builder, width: f32, muscle: f32) {
+    centaur_forearm_band_dyed(b, width, muscle, LEATHER);
+}
+
+fn centaur_forearm_band_dyed(b: &mut Builder, width: f32, muscle: f32, color: Vec3) {
     let support = forearm_form(width, 1.0, muscle);
     radial_parts::RadialBandProfile {
         heights: Vec2::new(-0.25, -0.13),
@@ -139,7 +154,7 @@ fn centaur_forearm_band(b: &mut Builder, width: f32, muscle: f32) {
         rows: 6,
         sides: 24,
     }
-    .emit(b, &support, LEATHER);
+    .emit(b, &support, color);
 }
 
 pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
@@ -300,6 +315,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
     };
     let neck_at = Vec3::new(0.0, 0.12, 0.45);
     if centaur {
+        // The rider's exposed skin is stored in l.cloth. Dye only the
+        // wrap, harness and spear pennon, never the skin or equine coat.
+        let dye = crate::props::Finish(l.livery.unwrap_or_default());
         let torso = kit.joint(J::Torso, body, Vec3::new(0.0, 0.15, 0.42), "torso", |p| {
             // One torso rising out of the withers: waist, ribs, chest.
             let core = super::anatomy::TorsoCoreProfile::centaur(&l);
@@ -334,7 +352,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                         } else if let Some((_, chest)) =
                             wrap.as_ref().filter(|(wrap, _)| wrap.covers(at))
                         {
-                            LEATHER * fitted_cloth_value(chest, at, normal)
+                            dye.primary(LEATHER) * fitted_cloth_value(chest, at, normal)
                         } else {
                             l.cloth
                         }
@@ -343,7 +361,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 body
             };
             if let Some((wrap, _)) = wrap {
-                wrap.emit_trim(&mut p.matte, &body_shape);
+                wrap.emit_binding(&mut p.matte, &body_shape, dye.trim(GILT));
             }
             // Body-specific knots and clasp style, shared fitted attachment path.
             let path = [
@@ -363,7 +381,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     0.01,
                     StrapEdgePolicy::EndUnsupportedRows,
                 );
-                strap.emit(&mut p.satin, LEATHER * 0.72, true);
+                strap.emit(&mut p.satin, dye.primary(LEATHER * 0.72), true);
                 if front {
                     if let Some(mount) = strap.at_height(path[2].0.y) {
                         p.metal.blob(
@@ -371,12 +389,12 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                             Vec3::splat(0.018),
                             0,
                             0.0,
-                            Vec3::new(0.74, 0.5, 0.26),
+                            dye.trim(Vec3::new(0.74, 0.5, 0.26)),
                         );
                     }
                 }
             }
-            centaur_waist_belt(&mut p.satin, &body_shape);
+            centaur_waist_belt_dyed(&mut p.satin, &body_shape, dye.leather(LEATHER));
         });
         kit.joint(J::Head, torso, Vec3::Y * 0.6, "head", |p| {
             // The rider's face and hair are a person's; men wear full beards.
@@ -392,7 +410,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             );
             human_face(p, &rider, true);
             if let Some(kind) = l.equipment.headwear() {
-                equipment_headwear::emit(p, kind);
+                equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
                 equipment_hair(p, &rider, kind);
             } else {
                 hair(p, &rider, true);
@@ -426,12 +444,23 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             );
             let lower = kit.joint(fore, upper, Vec3::Y * -0.3, &format!("fore{tag}"), |p| {
                 organic_forearm(&mut p.matte, arms.width, 1.0, arms.muscle, true, l.cloth);
-                centaur_forearm_band(&mut p.satin, arms.width, arms.muscle);
+                centaur_forearm_band_dyed(
+                    &mut p.satin,
+                    arms.width,
+                    arms.muscle,
+                    dye.secondary(LEATHER),
+                );
                 if let Some(gloves) = l.equipment.hands {
-                    equipment_gloves::emit_cuff(p, gloves, Vec3::Y * -0.3, arms.width, 1.0);
+                    equipment_gloves::emit_cuff(
+                        p,
+                        (gloves, l.equipment.finishes.hands),
+                        Vec3::Y * -0.3,
+                        arms.width,
+                        1.0,
+                    );
                     equipment_gloves::emit_hand(
                         p,
-                        gloves,
+                        (gloves, l.equipment.finishes.hands),
                         Vec3::Y * -0.3,
                         side,
                         arms.width,
@@ -472,8 +501,15 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             |p| {
                 p.wood
                     .prism(Vec3::Y * -0.7, Vec3::Y * 0.9, 0.02, 0.02, 6, WOOD, 0.0);
-                p.satin
-                    .prism(Vec3::Y * 0.78, Vec3::Y * 0.9, 0.024, 0.024, 6, LEATHER, 0.0);
+                p.satin.prism(
+                    Vec3::Y * 0.78,
+                    Vec3::Y * 0.9,
+                    0.024,
+                    0.024,
+                    6,
+                    dye.leather(LEATHER),
+                    0.0,
+                );
                 p.steel
                     .prism(Vec3::Y * 0.9, Vec3::Y * 1.14, 0.045, 0.0, 4, STEEL, 0.0);
                 p.matte.prism(
@@ -482,7 +518,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     0.012,
                     0.0,
                     3,
-                    Vec3::new(0.6, 0.15, 0.1),
+                    dye.primary(Vec3::new(0.6, 0.15, 0.1)),
                     0.0,
                 );
             },
