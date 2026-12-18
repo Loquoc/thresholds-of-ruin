@@ -3338,3 +3338,17 @@ so it also froze and detached regions no longer needed. No test walked far
 enough at the default radii to grow while a region behind was out of reach;
 the existing schedule test only walks east at radius 0. The new regression
 failed at the intended assertion before the fix. One root cause, one method.
+
+Hosted CI then found one stale process test from the same fix.
+`test_resource_recovery_and_fear_pause_while_frozen_or_detached` teleported
+the player away and expected the subject's region to pause at once. That
+held only because the teleport grew residency and so released through the
+defect. Under the schedule, the region runs until the next release
+crossing, about 830 ticks later in this fixture, and the 300-tick fear had
+expired by then. The test now lengthens its timers past that crossing. It
+checks that the subject keeps running until the release, then holds the
+paused state exactly through waits and a restart, and resumes it on the
+thaw. It also checks that the pause catches the subject mid-recovery and
+still afraid. This is a stale test, not a production defect. One method
+failed in two CI lanes (debug and release Linux Python). The lanes are
+repeats, not separate failures.
