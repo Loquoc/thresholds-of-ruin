@@ -16,7 +16,7 @@
   "scripts/ci_python_shards.py": "e6dc055d797f9f4ee5bff7b2fd7f25cecc93bd5d82ce36ca7fab2641e0eaec48",
   "scripts/ci_scope.py": "e183ebe49603b818077ca0c5b44cb85f11f48dc3001b3c4eac01c247218984bb",
   "scripts/ci_selected.py": "fd221004e4b8ab1e02935673fd28371b1007dfaaeef784bdc12a30df77942268",
-  "scripts/ci_test_contracts.py": "38958168020a84962ddd96321e4725668bdaa86b7be4679f977e25c0ba8ae4f0",
+  "scripts/ci_test_contracts.py": "8b8fc4cf276505835275bf096ce10b9a719aac8174113a0ddb4bcb3a0641b86a",
   "scripts/ci_test_plan.py": "7e457f3436ae18dd7f59700b968f1c0bc6614ca9e2a9f5c724bfacc630cf83ba",
   "scripts/ci_usage_review.py": "2844832a48ddee0e84b940cd1ec44735713bb0708c1dc079f0a54e0508f4de04",
   "scripts/test_runner.py": "114ef8b4da80b5297cae808119e6aebc2e129ad8169f9314b723061286526528",

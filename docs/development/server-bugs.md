@@ -7,6 +7,18 @@ fix when available. A workaround belongs in the same entry. Keep the entry
 open until a server-side explanation or fix has been checked against the
 reproduction. If the cause proves to be elsewhere, record that finding here.
 
+## Open: region RNG for authored items with rolled starting charges
+
+PR #243 exposed a difference in the seed-0 authored tutorial between an eager
+build and loading all six regions individually. The placed Room Light devices in
+region 3 advanced its draw stream in the eager build, but the lazy result lacked
+that advanced stream. The revealing assertion is
+`every_package_selected_regions_match_their_reference_in_any_order` with the
+tutorial light device authored at 10–19 starting charges.
+The tutorial uses a fixed initial count as a content workaround. A server fix
+should make both build paths preserve the same draw state without changing
+procedural Rogue or altering the ownership of gameplay draws.
+
 ## Server fixes
 
 ### Natural bite narration repeats the same contact

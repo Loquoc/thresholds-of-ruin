@@ -599,3 +599,14 @@ They use the existing process harness and graphical test lane. No additional
 jobs, external destinations, credentials, dependencies, triggers, runner
 types, timeouts or artifact retention changes are needed. Only the reviewed
 test contract registry hash changes.
+
+## December 18: ASCII tutorial test owners
+
+PR #243 registers the tutorial's existing Python test owners. TutorialContent
+compares local authored files. RogueTutorialProcesses uses the existing server
+and headless client over loopback, with temporary saves, to exercise scripted
+lessons through ordinary game actions. No new external destination, dependency,
+workflow, trigger, runner, permission, cache, artifact, or time budget is
+introduced. Existing test discovery already runs this module in full CI.
+Only the reviewed planner registry hash changes; the final PR still needs
+its automatic qualification.

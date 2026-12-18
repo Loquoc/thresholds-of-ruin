@@ -5049,9 +5049,9 @@ pub fn describe(
     out
 }
 
-fn base_status_lines(app: &App, state: &ClientState) -> [String; 2] {
+fn base_status_lines(app: &App, state: &ClientState, include_goal: bool) -> [String; 2] {
     let running = app.running.is_some().then_some("Running");
-    tor_client_common::status::lines(state, running.as_slice())
+    tor_client_common::status::lines_with_goal(state, running.as_slice(), include_goal)
 }
 
 /// Active personal conditions are already filtered for this observer by the server.
@@ -5072,7 +5072,7 @@ fn active_condition_names(state: &ClientState) -> impl Iterator<Item = &str> {
 /// Compact disclosed attributes and location, then health, resource balances,
 /// reserved amounts, identified gold, time and conditions.
 pub fn status_lines(app: &App, state: &ClientState) -> [String; 2] {
-    let [first, mut second] = base_status_lines(app, state);
+    let [first, mut second] = base_status_lines(app, state, true);
     for condition in active_condition_names(state) {
         second.push_str("  ");
         second.push_str(condition);
@@ -5080,10 +5080,18 @@ pub fn status_lines(app: &App, state: &ClientState) -> [String; 2] {
     [first, second]
 }
 
+/// The server's current objective, rendered with this client's control names.
+pub fn objective_line(state: &ClientState) -> Option<String> {
+    let goal = state.state().observation.combat.as_ref()?.goal.as_ref()?;
+    let text =
+        tor_client_common::narration::goal_text(&goal.segments, &crate::messages::control_key);
+    (!text.is_empty()).then(|| format!("Goal: {text}"))
+}
+
 /// Readable, bounded status rows. Whole fields wrap before optional details are
 /// omitted; `+` marks omissions, never an abbreviated numeric value.
 pub fn status_lines_at_width(app: &App, state: &ClientState, columns: usize) -> [String; 3] {
-    let [first, second] = base_status_lines(app, state);
+    let [first, second] = base_status_lines(app, state, false);
     let mut fields = Vec::new();
     for field in second.split("  ") {
         if field.starts_with("Sequence") {
