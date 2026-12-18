@@ -2404,6 +2404,40 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertGreater(pixels, 900)
 
     @model_generation.local
+    def test_silver_and_copper_trim_reach_the_sandal_laces(self):
+        from render_pixels import decode_png
+
+        scene = json.loads((CLIENT / "review-scripts/faction-wardrobe.json").read_text(encoding="utf-8"))
+        scene["actors"] = scene["actors"][:4]
+        scene["cameras"] = scene["cameras"][:1]
+        scene["captures"] = scene["captures"][:1]
+        for actor, outfit, dye in zip(scene["actors"], ("valkyrie", "valkyrie", "goddess", "goddess"),
+                                     ("obsidian", "argent", "obsidian", "argent")):
+            actor.update(model="Human", outfit=outfit, livery=dye, body={"woman": True, "hair": 1})
+        script = self.directory / "footwear.json"
+        script.write_text(json.dumps(scene), encoding="utf-8")
+        output = self.directory / "footwear"
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--scene-script", script, "--capture", output, "--offscreen",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        width, _, stride, rows = decode_png((output / "company.png").read_bytes())
+
+        # Inspect the lacing below the split skirts. Skin and the floor
+        # contribute almost no bright, cool pixels in this region.
+        def silver(column):
+            center = int(width / 2 + (column - 1.5) * 307)
+            count = 0
+            for row in rows[450:478]:
+                for x in range(center - 22, center + 22):
+                    r, _, b = row[x * stride:x * stride + 3]
+                    count += b > 150 and b >= r
+            return count
+
+        self.assertGreater(silver(3), silver(2) + 45)
+
+    @model_generation.local
     def test_livery_marks_read_at_distance_and_captured_paint_stays_on_the_shield(self):
         from render_pixels import decode_png
 

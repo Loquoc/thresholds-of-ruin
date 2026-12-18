@@ -137,6 +137,9 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         _ => {}
     }
     dye_trimmings(&mut outfit.trimmings, field, lining, trim, leather);
+    if outfit.trimmings.plate_shoulder_mount {
+        tint(&mut outfit.trimmings.peaks, dye.metal.map(metal));
+    }
     if let Some(regalia) = &mut outfit.regalia {
         regalia.metal = trim.unwrap_or(regalia.metal);
         regalia.gem = field.unwrap_or(regalia.gem);
@@ -162,12 +165,36 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
     tint(&mut outfit.cuffs, binding);
     tint(&mut outfit.details.shoulder_discs, trim);
     tint(&mut outfit.details.sleeve_tatters, cloth);
-    if let Feet::Boots(Boots {
-        color: Pigment::Fixed(color),
-        ..
-    }) = &mut outfit.feet
-    {
-        *color = leather.unwrap_or(*color);
+    // Resolve the preset before composition replaces the boots or leg
+    // armor. Captured footwear carries an independent item finish.
+    match &mut outfit.feet {
+        Feet::Boots(Boots {
+            color: Pigment::Fixed(color),
+            ..
+        }) => {
+            let finish = if outfit.legs == Legs::Plate {
+                dye.metal.map(metal)
+            } else {
+                leather
+            };
+            *color = finish.unwrap_or(*color);
+        }
+        Feet::Shoes(shoes) => {
+            // Only the straps and sole of a sandal take this pigment.
+            let finish = match look.wardrobe {
+                Wardrobe::Maiden | Wardrobe::Witch => leather,
+                Wardrobe::Princess => lining,
+                Wardrobe::Goddess
+                | Wardrobe::Pharaoh
+                | Wardrobe::Genie
+                | Wardrobe::Juliet
+                | Wardrobe::RoyalPrincess
+                | Wardrobe::RoyalBride => trim,
+                _ => None,
+            };
+            shoes.color = finish.unwrap_or(shoes.color);
+        }
+        Feet::Bare(_) | Feet::Boots(_) => {}
     }
     if let Pigment::Fixed(color) = &mut outfit.hands {
         *color = if outfit.arms == Arms::Plate {
@@ -272,6 +299,19 @@ fn dye_trimmings(
     trim: Option<Vec3>,
     leather: Option<Vec3>,
 ) {
+    if let Some(fringe) = &mut pieces.shoulders {
+        match fringe.kind {
+            FringeKind::Leaves => {
+                fringe.color = field.unwrap_or(fringe.color);
+                fringe.accent = trim.unwrap_or(fringe.accent);
+            }
+            FringeKind::Feathers => fringe.accent = trim.unwrap_or(fringe.accent),
+            FringeKind::Fur => {}
+        }
+    }
+    if let Some(garter) = &mut pieces.garter {
+        garter.color = leather.unwrap_or(garter.color);
+    }
     tint(&mut pieces.armlets, trim);
     tint(&mut pieces.bracelets, trim);
     tint(&mut pieces.calf_bindings, leather);
@@ -492,6 +532,73 @@ mod tests {
             worn.boot(Vec3::ZERO),
             rgb(Livery::OBSIDIAN.leather.unwrap())
         );
+    }
+
+    #[test]
+    fn wardrobe_finishes_follow_footwear_and_shoulder_materials() {
+        let dye = Livery::VERDANT;
+        let steel = metal(dye.metal.unwrap());
+        let trim = rgb(dye.trim.unwrap());
+        let leather = rgb(dye.leather.unwrap());
+        let field = rgb(dye.primary.unwrap());
+        for woman in [false, true] {
+            let base = wearer(CreatureModel::Human, woman);
+            for style in [Wardrobe::Knight, Wardrobe::Paladin, Wardrobe::Valkyrie] {
+                let plain = base.clone().dressed(style);
+                let hide = Livery {
+                    leather: dye.leather,
+                    ..default()
+                };
+                assert_eq!(
+                    Outfit::worn(&plain.clone().liveried(Some(hide))).feet,
+                    Outfit::worn(&plain).feet
+                );
+                let plate = Livery {
+                    metal: dye.metal,
+                    ..default()
+                };
+                let fitted = Outfit::worn(&plain.clone().liveried(Some(plate)));
+                assert_eq!(fitted.boot(Vec3::ZERO), steel);
+                if style == Wardrobe::Valkyrie {
+                    assert_eq!(fitted.trimmings.peaks, Some(steel));
+                    let wing = Outfit::worn(&plain.liveried(Some(dye)))
+                        .trimmings
+                        .shoulders
+                        .unwrap();
+                    assert_eq!(wing.accent, trim);
+                    assert_eq!(
+                        wing.color,
+                        Outfit::worn(&base.clone().dressed(style))
+                            .trimmings
+                            .shoulders
+                            .unwrap()
+                            .color
+                    );
+                }
+            }
+            let dressed = |style| Outfit::worn(&base.clone().dressed(style).liveried(Some(dye)));
+            for style in [
+                Wardrobe::Goddess,
+                Wardrobe::Pharaoh,
+                Wardrobe::Genie,
+                Wardrobe::Juliet,
+            ] {
+                assert_eq!(dressed(style).boot(Vec3::ZERO), trim);
+            }
+            assert_eq!(dressed(Wardrobe::Maiden).boot(Vec3::ZERO), leather);
+            assert_eq!(
+                dressed(Wardrobe::Jungle).trimmings.garter.unwrap().color,
+                leather
+            );
+            let leaves = dressed(Wardrobe::Druid).trimmings.shoulders.unwrap();
+            assert_eq!((leaves.color, leaves.accent), (field, trim));
+            assert_eq!(
+                dressed(Wardrobe::Barbarian).trimmings.shoulders,
+                Outfit::worn(&base.clone().dressed(Wardrobe::Barbarian))
+                    .trimmings
+                    .shoulders
+            );
+        }
     }
 
     #[test]
