@@ -45,13 +45,16 @@ impl GloveAppearance {
     }
 
     pub(in crate::creatures) fn dyed_color(self, finish: Option<Livery>) -> Vec3 {
-        let dye = finish.unwrap_or_default();
+        self.dyed_color_or(finish.unwrap_or_default(), self.color())
+    }
+
+    pub(crate) fn dyed_color_or(self, dye: Livery, unmarked: Vec3) -> Vec3 {
         let pigment = match self {
             Self::Old | Self::Riding => dye.leather.or(dye.primary),
             Self::Padded => dye.primary.or(dye.leather),
             Self::Fencing => dye.secondary.or(dye.primary),
         };
-        pigment.map_or(self.color(), insignia::rgb)
+        pigment.map_or(unmarked, insignia::rgb)
     }
 
     pub(crate) const fn color(self) -> Vec3 {

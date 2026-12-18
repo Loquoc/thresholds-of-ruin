@@ -120,6 +120,32 @@ mod tests {
     }
 
     #[test]
+    fn dropped_uniform_pieces_keep_their_worn_material_channels() {
+        use WearableLook::*;
+        let dye = Livery::ROYAL;
+        for (look, pigment, min_y) in [
+            (SnowBoots, dye.primary, 0.),
+            (JungleBoots, dye.secondary, 0.19),
+            (FencingGloves, dye.secondary, 0.),
+            (PaddedGloves, dye.primary, 0.),
+            (CrestedHelmet, dye.primary, 0.1),
+        ] {
+            let parts = wearables::folded(look, Finish(dye));
+            let color = insignia::rgb(pigment.unwrap()).extend(1.).to_array();
+            assert!(
+                parts.all_builders().into_iter().any(|builder| {
+                    builder
+                        .positions
+                        .iter()
+                        .zip(&builder.colors)
+                        .any(|(point, ink)| point[1] > min_y && *ink == color)
+                }),
+                "{look:?}"
+            );
+        }
+    }
+
+    #[test]
     fn fixed_cutting_edges_and_exposed_wood_do_not_take_the_faction_dye() {
         for kind in [
             Kind::LongSword,

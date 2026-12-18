@@ -2065,9 +2065,11 @@ pub(crate) use effects::is_authoritative_missile;
 pub use effects::{
     effects, public_effect, stage, stage_authoritative, Bolt, Fade, MISSILE_CELLS_PER_SECOND,
 };
-pub(crate) use geometry::insignia;
 pub(crate) use geometry::shield::shield_mesh;
 pub use geometry::spawn;
+pub(crate) use geometry::{
+    equipment_footwear::FootwearAppearance, equipment_gloves::GloveAppearance, insignia,
+};
 pub(crate) mod detail;
 pub(crate) mod loading;
 pub(crate) use hair_budget::HairSolving;

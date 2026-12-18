@@ -25,7 +25,9 @@ fn gloves(p: &mut Parts, look: WearableLook, dye: Finish) {
         RidingGloves => (0.108, LEATHER),
         _ => (0.055, LEATHER * 0.78),
     };
-    let leather = dye.leather(color);
+    let leather = crate::creatures::GloveAppearance::parse(look.name())
+        .expect("glove recipe")
+        .dyed_color_or(dye.0, color);
     for sign in [-1., 1.] {
         let center = Vec3::new(sign * 0.103, 0.033, 0.);
         let palm = &mut p.satin;
@@ -49,7 +51,7 @@ fn gloves(p: &mut Parts, look: WearableLook, dye: Finish) {
             wrist.lerp(end, 0.5),
             Vec3::new(0.069, 0.026, length * 0.5),
             Quat::IDENTITY,
-            dye.primary(color),
+            leather,
         );
         palm.cuboid(
             end,
@@ -73,7 +75,14 @@ fn shoes(p: &mut Parts, look: WearableLook, dye: Finish) {
         Jackboots | CombatBoots => LEATHER * 0.52,
         _ => LEATHER,
     };
-    let leather = dye.leather(hide);
+    let binding = if look == SnowBoots {
+        CLOTH
+    } else {
+        LEATHER * 1.22
+    };
+    let (leather, edge) = crate::creatures::FootwearAppearance::parse(look.name())
+        .expect("footwear recipe")
+        .colors_or(dye.0, (hide, binding));
     for sign in [-1., 1.] {
         let center = Vec3::X * (sign * 0.096);
         let toe = center + Vec3::new(sign * 0.02, 0.065, 0.132);
@@ -99,11 +108,6 @@ fn shoes(p: &mut Parts, look: WearableLook, dye: Finish) {
             leather * 0.34,
             0.,
         );
-        let edge = if look == SnowBoots {
-            CLOTH
-        } else {
-            dye.primary(LEATHER * 1.22)
-        };
         p.satin.torus(cuff, Vec3::Y, 0.069, 0.014, 9, 4, edge);
         if matches!(look, BuckledBoots | RidingBoots | CombatBoots) {
             p.metal.cuboid(
@@ -159,7 +163,7 @@ fn hat(p: &mut Parts, look: WearableLook, dye: Finish) {
             let color = if look == PlumedHelmet {
                 dye.primary(Vec3::new(0.67, 0.12, 0.09))
             } else {
-                dye.trim(BRONZE)
+                dye.primary(BRONZE)
             };
             body.blob(
                 y(height + 0.027),

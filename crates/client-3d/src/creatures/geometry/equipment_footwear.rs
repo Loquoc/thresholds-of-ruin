@@ -69,9 +69,14 @@ impl FootwearAppearance {
         self,
         finish: Option<tor_protocol::livery::Livery>,
     ) -> (Vec3, Vec3) {
-        let Some(dye) = finish else {
-            return (self.color(), self.trim());
-        };
+        self.colors_or(finish.unwrap_or_default(), (self.color(), self.trim()))
+    }
+
+    pub(crate) fn colors_or(
+        self,
+        dye: tor_protocol::livery::Livery,
+        (base, trim): (Vec3, Vec3),
+    ) -> (Vec3, Vec3) {
         let upper = match self {
             Self::JungleBoots | Self::SnowBoots => dye.primary.or(dye.leather),
             _ => dye.leather.or(dye.primary),
@@ -84,8 +89,8 @@ impl FootwearAppearance {
             _ => dye.trim.or(dye.secondary),
         };
         (
-            upper.map_or(self.color(), insignia::rgb),
-            edge.map_or(self.trim(), insignia::rgb),
+            upper.map_or(base, insignia::rgb),
+            edge.map_or(trim, insignia::rgb),
         )
     }
 

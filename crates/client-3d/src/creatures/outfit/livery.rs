@@ -11,7 +11,19 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         return outfit;
     };
     // The guard has its own tailored tabard. Stone and fur are anatomy.
-    if !dresses(look) || (look.style == Style::Sentinel && look.outfit.is_none()) {
+    if !dresses(look) {
+        return outfit;
+    }
+    if look.style == Style::Sentinel && look.outfit.is_none() {
+        // Replacing articulated plate exposes the tunic at the arms. A
+        // separately equipped shirt still replaces this base in composition.
+        if look
+            .equipment
+            .body
+            .is_some_and(|armor| !armor.articulated_limbs())
+        {
+            outfit.tunic = dye.primary.map_or(outfit.tunic, rgb);
+        }
         return outfit;
     }
     let field = dye.primary.map(rgb);
@@ -296,6 +308,26 @@ mod tests {
                 );
                 assert_eq!(Outfit::worn(&dyed.liveried(None)), native);
             }
+        }
+    }
+
+    #[test]
+    fn guard_under_light_armor_keeps_uniform_sleeves_until_a_shirt_replaces_them() {
+        for woman in [false, true] {
+            let guard = wearer(CreatureModel::Sentinel, woman).liveried(Some(Livery::ROYAL));
+            let mut gear = Equipment::default();
+            gear.select_finished("leather", Some(Livery::VERDANT))
+                .unwrap();
+            let light = Outfit::worn(&guard.clone().equipped(gear));
+            assert_eq!(
+                light.arms,
+                Arms::Sleeves(rgb(Livery::ROYAL.primary.unwrap()))
+            );
+            gear.select_finished("t-shirt", Some(Livery::CRIMSON))
+                .unwrap();
+            let replaced = Outfit::worn(&guard.equipped(gear));
+            assert_eq!(replaced.tunic, rgb(Livery::CRIMSON.primary.unwrap()));
+            assert_ne!(replaced.arms, light.arms);
         }
     }
 

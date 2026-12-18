@@ -1843,6 +1843,36 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(sum(f'/{part}"' in line for line in builds), expected)
 
     @model_generation.local
+    def test_sentinel_sleeves_retain_house_colors_under_leather(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        scene = json.loads((CLIENT / "review-scripts/faction-wardrobe.json").read_text(encoding="utf-8"))
+        scene["actors"] = scene["actors"][:4]
+        scene["cameras"] = scene["cameras"][:1]
+        scene["captures"] = scene["captures"][:1]
+        for i, actor in enumerate(scene["actors"]):
+            actor.update(model="Sentinel", outfit="native", body={"woman": i < 2},
+                         livery=("royal", "crimson")[i % 2], equipment=["leather"])
+        source = self.directory / "guards.json"
+        source.write_text(json.dumps(scene), encoding="utf-8")
+        output = self.directory / "guards"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", source, "--capture", output, "--offscreen",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=180), 0)
+        _, _, stride, rows = decode_png((output / "company.png").read_bytes())
+        # Sample both sleeves between the leather shoulder caps and bracers.
+        for column, center in enumerate((344, 652, 960, 1268)):
+            channel = (2, 0)[column % 2]
+            for side in (-1, 1):
+                with self.subTest(column=column, side=side):
+                    pixels = [row[x * stride:x * stride + 3] for row in rows[316:340]
+                              for x in (center + side * offset for offset in range(35, 47))]
+                    self.assertGreater(sum(p[channel] > max(p[1], p[2 - channel]) + 25
+                                           for p in pixels), 50)
+
+    @model_generation.local
     def test_arm_meshes_follow_plate_and_cuffs_across_cloak_changes(self):
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         scene = json.loads((CLIENT / "review-scripts/faction-wardrobe.json").read_text(encoding="utf-8"))

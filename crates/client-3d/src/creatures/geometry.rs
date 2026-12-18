@@ -1329,7 +1329,15 @@ impl ModelKeys<'_> {
         selected.retain_worn_finishes();
         let dye = self.look.livery.and_then(|finish| {
             if self.look.style == Style::Sentinel && self.look.outfit.is_none() {
-                insignia::for_part(finish, part)
+                // Light armor exposes the uniform sleeves. Preserve their
+                // pigment in the fallback keys for layered arm meshes.
+                if matches!(part, "arml" | "armr" | "fore" | "forel" | "forer")
+                    && gear.body.is_some_and(|armor| !armor.articulated_limbs())
+                {
+                    Some(finish)
+                } else {
+                    insignia::for_part(finish, part)
+                }
             } else {
                 // Different styles put their fields and bindings on different
                 // parts (including sleeves, leggings and spectral ribbons).
