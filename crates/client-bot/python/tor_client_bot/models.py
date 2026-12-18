@@ -226,6 +226,16 @@ class Pickup:
 
 
 @dataclass(frozen=True, slots=True)
+class Drop:
+    item: Item
+    quantity: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.quantity is not None and self.quantity < 1:
+            raise ValueError("Drop quantity must be positive")
+
+
+@dataclass(frozen=True, slots=True)
 class EquipmentSlot:
     index: int
     kind: str
@@ -572,6 +582,7 @@ Action = (
     | Wait
     | UseItem
     | Pickup
+    | Drop
     | Identify
     | ActivityChoice
     | UseAbility
@@ -580,7 +591,7 @@ Action = (
 )
 
 
-def _direct_command(action: Move | Wait | UseItem | Pickup | Equip | Escape | OpenDoor | Zap) -> dict:
+def _direct_command(action: Move | Wait | UseItem | Pickup | Drop | Equip | Escape | OpenDoor | Zap) -> dict:
     """These actions use the same operands in the player trace and the submitted command."""
     if isinstance(action, Move):
         return {"type": "move", "direction": action.direction.value}
@@ -590,6 +601,11 @@ def _direct_command(action: Move | Wait | UseItem | Pickup | Equip | Escape | Op
         return {"type": action.use.value, "item": action.item.target}
     if isinstance(action, Pickup):
         return {"type": "take", "item": action.item.target}
+    if isinstance(action, Drop):
+        command: dict[str, object] = {"type": "drop", "item": action.item.target}
+        if action.quantity is not None:
+            command["quantity"] = str(action.quantity)
+        return command
     if isinstance(action, Equip):
         return {"type": "equip", "item": action.item.target, "slot": action.slot.index}
     if isinstance(action, Escape):

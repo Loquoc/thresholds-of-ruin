@@ -30,6 +30,7 @@ from .models import (
     DeviceActivation,
     Direction,
     Door,
+    Drop,
     Equip,
     EquipmentSlot,
     Escape,
@@ -944,7 +945,7 @@ class Turn:
             return any(action.item is item for item in self.inventory) and any(
                 action.slot is slot for slot in self.equipment
             )
-        if isinstance(action, UseItem):
+        if isinstance(action, (UseItem, Drop)):
             return any(action.item is item for item in self.inventory)
         if isinstance(action, Pickup):
             return any(action.item is ground.item and ground.reachable for ground in self.ground_items)
