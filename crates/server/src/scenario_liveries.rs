@@ -145,6 +145,27 @@ pub(super) fn compile(manifest: &Manifest) -> Result<Roster, Failure> {
     Ok(roster)
 }
 
+/// Apply every candidate to the public shapes already in the forecast.
+/// Deduplicate generated pools before expanding the cross product.
+pub(super) fn forecast(manifest: &Manifest, assets: &mut BTreeSet<String>) {
+    if manifest.liveries.is_none() {
+        return;
+    }
+    let Ok(roster) = compile(manifest) else {
+        return;
+    };
+    let choices: BTreeSet<_> = roster.into_values().flatten().collect();
+    let mut variants = BTreeSet::new();
+    for (guard, shield) in choices {
+        variants.extend(assets.iter().filter_map(|base| {
+            tor_simulation::creatures::Content::liveried_asset(base, (&guard, &shield))
+        }));
+        variants.insert(guard);
+        variants.insert(shield);
+    }
+    assets.append(&mut variants);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +227,37 @@ mod tests {
         assert_ne!(before["house-a"], after["house-a"]);
         assert_eq!(before["house-b"], after["house-b"]);
     }
+    #[test]
+    fn livery_forecast_covers_outfits_and_weapons_without_wildlife_or_nested_finishes() {
+        let m = example();
+        let shapes = [
+            "creature.centaur",
+            "creature.undead.ghost",
+            "item.armor.head.fedora",
+            "item.weapon.sword.long",
+            "item.armor.cloak.robe",
+        ];
+        let mut assets: BTreeSet<_> = shapes.into_iter().map(str::to_owned).collect();
+        assets.insert("creature.bird.emu".into());
+        forecast(&m, &mut assets);
+        for pair in compile(&m).unwrap().into_values().flatten() {
+            let finish = Livery::from_asset(&pair.0).unwrap();
+            for base in shapes {
+                assert!(assets.contains(&finish.asset(base).unwrap()));
+            }
+        }
+        assert_eq!(
+            assets
+                .iter()
+                .filter(|s| s.starts_with("creature.bird"))
+                .count(),
+            1
+        );
+        let once = assets.clone();
+        forecast(&m, &mut assets);
+        assert_eq!(assets, once);
+    }
+
     #[test]
     fn livery_rejects_cycles_ambiguous_heraldry_and_unassigned_references() {
         let m = example();

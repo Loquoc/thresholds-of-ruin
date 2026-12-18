@@ -11,6 +11,8 @@ from status_condition_package import checkpoint, observation
 
 GUARD = "creature.humanoid.sentinel"
 SHIELD = "item.armor.shield"
+SCOUT = "creature.humanoid.scout"
+PLATE = "item.armor.plate"
 CRIMSON = ".liv1-aa162c-201d23-1-efbf56-201d23-1"
 ROYAL = ".liv1-224aa7-faf8ee-2-d7e0e8-814427-2"
 ASSIGNMENTS = {"private-west": "royal", "private-east": "crimson", "private-hill": "generate"}
@@ -28,7 +30,7 @@ def livery_package(test):
     rules = tomllib.loads(rules_path.read_text(encoding="utf-8"))
     manifest["factions"] = {name: [] for name in ASSIGNMENTS}
     manifest["liveries"] = {"assignments": ASSIGNMENTS}
-    manifest["assets"] = {"stone": [GUARD, SHIELD]}
+    manifest["assets"] = {"stone": [GUARD, SHIELD, SCOUT, PLATE]}
     manifest["characters"][0]["asset"] = GUARD
     manifest["characters"][0]["creature"]["faction"] = "private-west"
     species = manifest["creatures"]["species"]["human"]
@@ -54,10 +56,17 @@ def livery_package(test):
         "asset": SHIELD, "equipment": {"slot": "shield", "modifiers": [],
                                       "armor": {"physical_reduction": 2, "material": "nonmetal"}},
     }
+    manifest["archetypes"]["outrider"]["asset"] = SCOUT
+    manifest["archetypes"]["plate"] = {
+        "class": "armor", "name": "plate", "identity": "item.armor.fixture.plate",
+        "asset": PLATE, "equipment": {"slot": "body_armor", "modifiers": [],
+                                     "armor": {"physical_reduction": 2, "material": "nonmetal"}},
+    }
     # The loose shield is a control for physical properties and lack of issuance.
     region["items"] = [
         {"id": 20, "at": [2, 1, 0], "archetype": "shield", "carried_by": 2, "equipped_slot": 1},
         {"id": 21, "at": [0, 1, 0], "archetype": "shield"},
+        {"id": 22, "at": [3, 0, 0], "archetype": "plate", "carried_by": 3, "equipped_slot": 2},
     ]
     # A guaranteed lethal strike produces ordinary death loot without privileged commands.
     bolt = next(a for a in rules["abilities"] if a["id"] == "fixture_mana_bolt")
@@ -104,7 +113,9 @@ class FactionLiveryProcesses(ProcessTestCase):
         self.assertEqual(view["self_appearance"]["asset"], GUARD + ROYAL)
         self.assertEqual(view["interactions"]["slots"][1]["id"], "shield")
         guard_asset = guard(view, "outrider")["asset"]
-        self.assertTrue(guard_asset.startswith(GUARD + ".liv1-"))
+        self.assertTrue(guard_asset.startswith(SCOUT + ".liv1-"))
+        plate_asset = PLATE + guard_asset.removeprefix(SCOUT)
+        self.assertEqual(guard(view, "outrider")["worn"][0]["asset"], plate_asset)
         self.assertNotIn(guard_asset.rsplit("-", 1)[-1], ("1", "2"))
         view = self.play_action(client, type="wait")
         enemy = guard(view, "watchman")
@@ -140,6 +151,7 @@ class FactionLiveryProcesses(ProcessTestCase):
         view = observation(current)
         self.check_mixed(view)
         self.assertEqual(guard(view, "outrider")["asset"], guard_asset)
+        self.assertEqual(guard(view, "outrider")["worn"][0]["asset"], plate_asset)
         item = next(row["id"] for row in view["inventory"] if row.get("asset") == SHIELD + CRIMSON)
         self.play_action(resumed, type="unequip", item=item)
         view = self.play_action(resumed, type="drop", item=item)

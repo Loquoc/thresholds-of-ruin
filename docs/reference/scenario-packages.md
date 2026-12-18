@@ -1218,10 +1218,17 @@ first. A seeded rotation assigns the remaining marks in sorted faction
 order without consuming gameplay randomness. The saved scenario and seed
 reproduce this choice on reload.
 
-Use `creature.humanoid.sentinel` for the guard and `item.armor.shield` for
-an unconcealed armor item with the `shield` equipment slot. A shield created
-in a character's inventory takes that character's faction colors once.
-Floor items start plain. Taking, equipping or dropping an item preserves
+The native clothing of humanoids, goblins, trolls, centaurs, medusae,
+leprechauns, nymphs and clothed undead takes the assigned colors. Wildlife
+keeps its natural appearance. Use `creature.humanoid.sentinel` for a guard,
+`creature.humanoid.scout` for an outrider or `creature.humanoid.mage` for
+a caster. Give equipment its ordinary public asset, such as
+`item.armor.plate`, `item.armor.cloak.robe` or `item.weapon.sword.long`.
+
+Unconcealed equipment created in a character's inventory takes that
+character's faction colors once. An existing finish is preserved. A base
+asset too long for the decorated identifier to fit within 80 bytes keeps
+its authored appearance. Floor items start plain. Taking, equipping or dropping an item preserves
 its finish and physical properties. The asset palette includes every
 eligible public choice independent of current ownership or sight. A mark
 describes visible artwork and carries no allegiance or ownership claim.

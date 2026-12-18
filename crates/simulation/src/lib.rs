@@ -1437,7 +1437,7 @@ impl Game {
         actor.asset = asset;
         if let Some(combat) = &actor.combat {
             self.content
-                .dress_guard(self.seed, &combat.identity.faction, &mut actor.asset);
+                .dress_actor(self.seed, &combat.identity.faction, &mut actor.asset);
         }
         Ok(())
     }

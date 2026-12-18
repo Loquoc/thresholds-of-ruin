@@ -136,6 +136,60 @@ fn captured_shield_keeps_its_mark_and_stats_through_equipment_and_checkpoint() {
 }
 
 #[test]
+fn livery_keeps_native_models_and_capture_preserves_issued_armor() {
+    let content = Content::with_liveries(
+        &test_creatures::content(),
+        BTreeMap::from([
+            ("east".into(), vec![pair(CRIMSON)]),
+            ("west".into(), vec![pair(ROYAL)]),
+        ]),
+    );
+    let mut game = Game::region_corridor(42, 1, content);
+    let issuer = guard(&mut game, 1, "east", false);
+    let wearer = guard(&mut game, 2, "west", true);
+    for base in [
+        "creature.humanoid.scout",
+        "creature.centaur",
+        "creature.medusa",
+        "creature.undead.ghost",
+        "creature.humanoid.human.mage",
+    ] {
+        game.set_actor_asset(issuer, Some(base.into())).unwrap();
+        assert_eq!(
+            game.actors[&issuer].current_body_asset(),
+            Some(format!("{base}{CRIMSON}"))
+        );
+    }
+    for base in [
+        "creature.centaurian",
+        "creature.bird.emu",
+        "creature.ape.yeti",
+        "creature.elemental.ice",
+        "creature.plant.venus.flytrap",
+    ] {
+        game.set_actor_asset(issuer, Some(base.into())).unwrap();
+        assert_eq!(
+            game.actors[&issuer].current_body_asset().as_deref(),
+            Some(base)
+        );
+    }
+    let at = game.actors[&issuer].location;
+    let mut armor = shield();
+    armor.identity = "item.armor.plate".parse().unwrap();
+    armor.asset = Some("item.armor.plate".into());
+    armor.equipment.as_mut().unwrap().slot = EquipmentSlot::new("body_armor").unwrap();
+    let item = game
+        .spawn_setup_item_stack(at, Some(issuer), 1, armor.clone())
+        .unwrap();
+    let transfer = game
+        .prepare_owned_transfer(item, issuer, wearer, 1)
+        .unwrap();
+    game.apply_owned_transfer(transfer).unwrap();
+    armor.asset = Some(format!("item.armor.plate{CRIMSON}"));
+    assert_eq!(*game.items[&item].spec, armor);
+}
+
+#[test]
 fn existing_art_and_unissued_shields_keep_their_authored_assets() {
     let content = Content::with_liveries(
         &test_creatures::content(),

@@ -978,25 +978,25 @@ impl Game {
         }
         spec.validate_rules(self.content.rules())
             .map_err(|_| GameError::Rule(crate::abilities::RuleError::InvalidDefinition))?;
-        // Only a newly issued, undecorated shield takes its first owner's
-        // colors. Transfers and equipping keep the item's own stored art.
-        if !spec.concealed
-            && spec.asset.as_deref() == Some("item.armor.shield")
-            && spec.class == ItemClass::Armor
-            && spec
-                .equipment
-                .as_ref()
-                .is_some_and(|e| e.slot.as_str() == "shield")
-        {
-            if let Some((_, shield)) = owner
+        // Issue colors exactly once, never on a later transfer or equip.
+        // Concealed items keep their independent public appearance pool.
+        if !spec.concealed && spec.equipment.is_some() {
+            if let Some(finished) = owner
                 .and_then(|id| self.actors.get(&id))
                 .and_then(|actor| actor.combat.as_ref())
                 .and_then(|combat| {
                     self.content
                         .faction_livery(self.seed, &combat.identity.faction)
                 })
+                .and_then(|pair| {
+                    let base = spec
+                        .asset
+                        .as_deref()
+                        .filter(|key| key.starts_with("item."))?;
+                    crate::creatures::Content::liveried_asset(base, pair)
+                })
             {
-                spec.asset = Some(shield.to_owned());
+                spec.asset = Some(finished);
             }
         }
         let draw_owner = owner.map_or(crate::DrawOwner::Region(at.region), crate::DrawOwner::Actor);

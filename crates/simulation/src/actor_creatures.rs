@@ -407,7 +407,7 @@ impl Game {
         });
         // Some setup paths install the art before the creature identity.
         self.content
-            .dress_guard(self.seed, &identity.faction, &mut actor.asset);
+            .dress_actor(self.seed, &identity.faction, &mut actor.asset);
         actor.combat = Some(CombatState::from_creature(identity, creature));
         actor.cancel_preparation();
         Ok(outcome)

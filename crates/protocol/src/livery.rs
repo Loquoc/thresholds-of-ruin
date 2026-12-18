@@ -8,6 +8,27 @@ pub const GUARD: &str = "creature.humanoid.sentinel";
 pub const SHIELD: &str = "item.armor.shield";
 const TAG: &str = ".liv1-";
 
+/// Only body art and equippable item families can carry an optional finish.
+/// A second tag would make provenance ambiguous after capture.
+fn eligible(base: &str) -> bool {
+    let mut components = base.split('.');
+    let family = match components.next() {
+        Some("creature") => base.contains('.'),
+        Some("item") => matches!(
+            components.next(),
+            Some("armor" | "weapon" | "wand" | "tool" | "amulet" | "ring" | "spellbook" | "pouch")
+        ),
+        _ => false,
+    };
+    family
+        && !base.contains(TAG)
+        && components.all(|p| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Metal {
@@ -323,7 +344,7 @@ impl Livery {
     /// Six positional slots. A zero denotes an unused slot, distinct from
     /// six-digit black. Codes follow the published ALL tables (one-based).
     pub fn asset(self, base: &str) -> Option<String> {
-        if !matches!(base, GUARD | SHIELD) || self == Self::default() {
+        if base.len() > 80 || !eligible(base) || self == Self::default() {
             return None;
         }
         let mut out = String::with_capacity(base.len() + 40);
@@ -341,12 +362,17 @@ impl Livery {
         out.push('-');
         rgb(&mut out, self.leather);
         write!(out, "-{}", self.emblem.map_or(0, |m| m as u8 + 1)).unwrap();
-        Some(out)
+        (out.len() <= 80).then_some(out)
     }
 
     pub fn from_asset(asset: &str) -> Option<Self> {
+        Self::split_asset(asset).map(|(_, finish)| finish)
+    }
+
+    /// Recover both the authored shape and its visible finish.
+    pub fn split_asset(asset: &str) -> Option<(&str, Self)> {
         let (base, fields) = asset.split_once(TAG)?;
-        if !matches!(base, GUARD | SHIELD) || asset.len() > 80 {
+        if asset.len() > 80 || !eligible(base) {
             return None;
         }
         let rgb = |s: &str| match s {
@@ -377,7 +403,7 @@ impl Livery {
             leather: rgb(f.next()?)?,
             emblem: code(f.next()?, &Emblem::ALL)?,
         };
-        (f.next().is_none() && value != Self::default()).then_some(value)
+        (f.next().is_none() && value != Self::default()).then_some((base, value))
     }
 }
 
@@ -412,7 +438,33 @@ mod tests {
         };
         assert_eq!(Livery::from_asset(&dye.asset(GUARD).unwrap()), Some(dye));
         assert_eq!(Livery::ROYAL.overlay(dye).emblem, Some(Emblem::FleurDeLis));
-        assert!(dye.asset("item.weapon.sword").is_none());
+        for base in [
+            "item.weapon.sword",
+            "item.armor.cloak.robe",
+            "item.wand.staff.oak",
+            "creature.centaur",
+            "creature.humanoid.scout",
+            "creature.undead.ghost.haunted-chapel",
+        ] {
+            let asset = dye.asset(base).unwrap();
+            assert_eq!(Livery::from_asset(&asset), Some(dye));
+            assert!(dye.asset(&asset).is_none());
+        }
+        for base in [
+            "item.potion.amber",
+            "item.corpse",
+            "item.weaponry",
+            "item.weapon.",
+            "item.armor..plate",
+            "item.weapon.Æ",
+            "terrain.cave",
+        ] {
+            assert!(dye.asset(base).is_none(), "{base}");
+            assert!(Livery::from_asset(&format!("{base}{TAG}ffffff-0-0-0-0-1")).is_none());
+        }
+        assert!(Livery::ROYAL
+            .asset(&format!("item.weapon.{}", "a".repeat(60)))
+            .is_none());
         for suffix in [
             "0-0-0-0-0-0",
             "0-0-0-0-0-01",

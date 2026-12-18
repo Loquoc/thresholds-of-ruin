@@ -360,11 +360,44 @@ impl Content {
         Some((guard, shield))
     }
 
-    pub(crate) fn dress_guard(&self, seed: u64, faction: &str, asset: &mut Option<String>) {
-        if asset.as_deref() == Some("creature.humanoid.sentinel") {
-            if let Some((guard, _)) = self.faction_livery(seed, faction) {
-                *asset = Some(guard.to_owned());
+    /// Apply a compiled public finish to an eligible authored shape. Forecasts
+    /// call the same projection as issuance, without looking up any live owner.
+    pub fn liveried_asset(base: &str, (guard, shield): (&str, &str)) -> Option<String> {
+        const TAG: &str = ".liv1-";
+        if base.contains(TAG) {
+            return None;
+        }
+        let mut path = base.split('.');
+        let source = match (path.next()?, path.next()?) {
+            ("creature", "humanoid" | "goblin" | "centaur" | "medusa" | "troll") => guard,
+            ("creature", "undead")
+                if matches!(
+                    path.next(),
+                    Some("zombie" | "vampire" | "phantom" | "ghost" | "ghost-solid" | "wraith")
+                ) =>
+            {
+                guard
             }
+            ("creature", "fey") if matches!(path.next(), Some("nymph" | "leprechaun")) => guard,
+            (
+                "item",
+                "armor" | "weapon" | "wand" | "tool" | "ring" | "amulet" | "spellbook" | "pouch",
+            ) => shield,
+            _ => return None,
+        };
+        let (_, finish) = source.split_once(TAG)?;
+        (base.len() + TAG.len() + finish.len() <= 80).then(|| format!("{base}{TAG}{finish}"))
+    }
+
+    pub(crate) fn dress_actor(&self, seed: u64, faction: &str, asset: &mut Option<String>) {
+        let Some(base) = asset.as_deref().filter(|key| key.starts_with("creature.")) else {
+            return;
+        };
+        if let Some(finished) = self
+            .faction_livery(seed, faction)
+            .and_then(|pair| Self::liveried_asset(base, pair))
+        {
+            *asset = Some(finished);
         }
     }
 

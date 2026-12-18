@@ -3046,14 +3046,6 @@ impl Package {
     /// Concealed archetypes contribute only their pool asset, never identity.
     pub fn palette<'a>(&self, themes: impl IntoIterator<Item = &'a String>) -> BTreeSet<String> {
         let mut assets = self.theme_assets(themes);
-        // Always forecast the entire candidate pool. Runtime assignment
-        // and equipment ownership never influence the palette revision.
-        if let Ok(roster) = liveries::compile(&self.manifest) {
-            for (guard, shield) in roster.into_values().flatten() {
-                assets.insert(guard);
-                assets.insert(shield);
-            }
-        }
         assets.extend(
             self.manifest
                 .characters
@@ -3067,6 +3059,7 @@ impl Package {
                 .flat_map(|archetype| compiler::item_assets(archetype, &self.manifest))
                 .map(str::to_owned),
         );
+        liveries::forecast(&self.manifest, &mut assets);
         assets
     }
 
