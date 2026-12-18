@@ -2,7 +2,7 @@
 //! preparation registers immutable inputs only; it never rolls or spawns.
 use crate::prepared_spawn::{DepthGrowth, PreparedActor};
 use crate::quantity::QuantityExpr;
-use crate::{ActorId, Game, GameError, ItemId, ItemLocation, ItemSpec};
+use crate::{ActorId, Game, GameError, ItemId, ItemLocation, ItemRecipe};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -285,7 +285,7 @@ pub struct PreparedItemChoice {
     pub content: String,
     pub weight: u32,
     pub quantity: QuantityExpr,
-    pub spec: ItemSpec,
+    pub spec: crate::ItemRecipe,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -597,7 +597,7 @@ impl<'de> Deserialize<'de> for PreparedItemChoice {
             content: String,
             weight: u32,
             quantity: QuantityExpr,
-            spec: ItemSpec,
+            spec: crate::ItemRecipe,
         }
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         Ok(Self {
@@ -3038,8 +3038,9 @@ mod tests {
             position: Position { x, y, z: 0 },
         }
     }
-    fn marker() -> ItemSpec {
-        let mut spec = ItemSpec::ordinary("item.test.marker".parse().unwrap(), "marker".into());
+    fn marker() -> crate::ItemSpec {
+        let mut spec =
+            crate::ItemSpec::ordinary("item.test.marker".parse().unwrap(), "marker".into());
         spec.stackable = true;
         spec
     }
@@ -3066,7 +3067,7 @@ mod tests {
                         content: "marker".into(),
                         weight: 1,
                         quantity: QuantityExpr::Fixed { quantity: 1 },
-                        spec: marker(),
+                        spec: marker().into(),
                     }],
                 }],
             },

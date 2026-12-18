@@ -1059,7 +1059,7 @@ The manifest’s `ruleset = "rules.toml"` names a relative TOML file inside the
 package. Ordinary scenarios import the general rules rather than copy them:
 
 ```toml
-import = "interactions-v73"
+import = "interactions-v74"
 
 [[overrides]]
 op = "set"
@@ -1338,6 +1338,26 @@ remain in Python/Rust, with explicit stable fixture references. Memory-building
 journeys, hidden changes, and wizard authorization/rewind operations stay in the
 test harness. Rewind now returns to the package start, retaining its geometry;
 tests assert restoration of runtime mutations and clearing of later knowledge.
+
+## Named item recipes
+
+A typed catalog can give an item additional creation policies in the same
+source file. The following recipe references an existing arrow definition.
+
+```toml
+[item_recipes."rogue.generated_arrow"]
+definition = "rogue.arrow"
+equipment_generation = { kind = "weapon", curse_percent = 10, enchant_percent = 5, minimum = 1, maximum = 3 }
+```
+
+The base key remains available for ordinary creation. An explicit recipe
+under the base key can replace that default. A recipe references a definition
+directly and cannot chain through another recipe or replace physical fields.
+For devices, set `capacity` on the device and `initial_charges` on a recipe.
+Typed item definitions reject inline roll policies. Low-level archetypes
+retain their combined authoring syntax and infer capacity from the upper
+charge bound when unspecified.
+The recipe range must fit the device even when a particular draw would fit.
 
 ## Item quantities and knowledge
 

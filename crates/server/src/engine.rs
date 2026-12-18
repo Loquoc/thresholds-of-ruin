@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 105;
+pub(crate) const ARCHIVE_VERSION: u32 = 107;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -7644,7 +7644,7 @@ mod earned_growth_identity_tests {
         let engine = Engine::memory(Scenario::two_room(42)).unwrap();
         Engine::replay(engine.archive.clone(), None, None).unwrap();
         assert_eq!(engine.archive.version, ARCHIVE_VERSION);
-        assert_eq!(engine.archive.ruleset, "interactions-v73");
+        assert_eq!(engine.archive.ruleset, "interactions-v74");
         for (version, ruleset) in [
             (ARCHIVE_VERSION - 1, RULESET),
             (ARCHIVE_VERSION, "interactions-v42"),

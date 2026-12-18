@@ -4,6 +4,7 @@ The generated room is ordinary source. Wizard operations only position the
 controlled encounter; all theft, death, transfer and pickup use paid actions.
 Transport, native rendering and source-free recovery belong to the process owner.
 """
+from rogue_item_table import resolve_item_recipes
 import copy
 import json
 import os
@@ -24,7 +25,7 @@ def fixture():
     manifest = tomllib.loads((source / "scenario.toml").read_text(encoding="utf-8"))
     species = tomllib.loads((source / "catalog/creatures.toml").read_text(encoding="utf-8"))["creatures"]["species"]
     actors = tomllib.loads((source / "catalog/actors.toml").read_text(encoding="utf-8"))["actors"]
-    items = tomllib.loads((source / "catalog/items.toml").read_text(encoding="utf-8"))
+    items = resolve_item_recipes(tomllib.loads((source / "catalog/items.toml").read_text(encoding="utf-8")))
     rules = tomllib.loads((ROOT / "crates/simulation/data/default-ruleset.toml").read_text(encoding="utf-8"))
     # Complete owned N/L rows and source damage survive. Both real checks roll
     # against an explicitly vulnerable fixture target, without seed searching.

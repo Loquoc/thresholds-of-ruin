@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_identity_contracts import IDENTITIES
@@ -27,7 +28,7 @@ BASELINE_STAGE_IDS = (
 
 
 def source(name):
-    return tomllib.loads((PACKAGE / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PACKAGE / name).read_text(encoding="utf-8")))
 
 
 class RoguePlayableContent(unittest.TestCase):

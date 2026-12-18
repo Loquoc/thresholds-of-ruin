@@ -22,7 +22,7 @@ pub struct UniqueRetrievalPolicy {
     pub protagonist: ActorId,
     pub family: String,
     pub minimum_depth: u32,
-    pub item: ItemSpec,
+    pub item: crate::ItemRecipe,
     pub exit: TerminalExit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,7 +124,7 @@ named_record!(UniqueRetrievalPolicy {
     protagonist: ActorId,
     family: String,
     minimum_depth: u32,
-    item: ItemSpec,
+    item: crate::ItemRecipe,
     exit: TerminalExit,
 });
 named_record!(RetrievalEntry {
@@ -169,7 +169,7 @@ impl UniqueRetrievalPolicy {
             && scope.scope == format!("{}/{}", self.family, scope.depth)
     }
     pub(crate) fn reserves(&self, spec: &ItemSpec) -> bool {
-        spec.archetype == self.item.archetype || spec.identity == self.item.identity
+        spec.identity == self.item.identity
     }
 }
 fn invalid() -> GameError {
@@ -340,7 +340,7 @@ impl Game {
         policy: &UniqueRetrievalPolicy,
     ) -> Result<crate::ItemLocation, GameError> {
         let item = self.items.get(&id).ok_or(GameError::ItemUnavailable)?;
-        if *item.spec != policy.item
+        if item.spec != policy.item.definition
             || item.quantity != 1
             || !item.holds.is_empty()
             || self

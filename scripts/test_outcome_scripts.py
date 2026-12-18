@@ -52,7 +52,7 @@ class OutcomeScripts(unittest.TestCase):
         # Copying nothing would silently remove the package's outcome.
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
-                outcome_scripts.copy_declared({"format": 38}, directory, SCENARIOS / "rogue")
+                outcome_scripts.copy_declared({"format": 39}, directory, SCENARIOS / "rogue")
             manifest = tomllib.loads((SCENARIOS / "rogue/scenario.toml").read_text(encoding="utf-8"))
             outcome_scripts.copy_declared(manifest, directory, SCENARIOS / "rogue")
             self.assertEqual((Path(directory) / "scripts/outcome.luau").read_text(encoding="utf-8"),

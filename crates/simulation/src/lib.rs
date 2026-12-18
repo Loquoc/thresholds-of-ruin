@@ -192,7 +192,9 @@ mod item_transfer;
 pub use item_transfer::{TransferBatch, TransferOperand, TransferTarget};
 mod auto_pickup;
 pub use auto_pickup::PickupLanding;
+mod item_recipe;
 mod items;
+pub use item_recipe::{ItemInitialization, ItemOrigin, ItemRecipe};
 mod projectile_recovery;
 pub use equipment_generation::EquipmentGeneration;
 mod equipment_magic;
@@ -718,6 +720,7 @@ struct Item {
     fuel: Option<portable_light::FuelState>,
     motion: MotionState,
     orientation: u8,
+    origin: ItemOrigin,
     spec: Shared<ItemSpec>,
     quantity: u64,
     #[serde(deserialize_with = "supplies::read_holds")]
@@ -742,6 +745,7 @@ impl<'de> serde::Deserialize<'de> for Item {
             fuel: Option<portable_light::FuelState>,
             motion: MotionState,
             orientation: u8,
+            origin: ItemOrigin,
             spec: Shared<ItemSpec>,
             quantity: u64,
             #[serde(deserialize_with = "supplies::read_holds")]
@@ -759,6 +763,7 @@ impl<'de> serde::Deserialize<'de> for Item {
             fuel: fields.fuel,
             motion: fields.motion,
             orientation: fields.orientation,
+            origin: fields.origin,
             spec: fields.spec,
             quantity: fields.quantity,
             holds: fields.holds,
@@ -1297,6 +1302,7 @@ impl Game {
                 holds: vec![],
                 motion: MotionState::default(),
                 orientation: 0,
+                origin: ItemOrigin::Direct,
                 spec: Shared::new(ItemSpec::ordinary(identity, name)),
                 quantity: 1,
                 location: ItemLocation::Ground(location),

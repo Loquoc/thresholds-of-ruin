@@ -1,9 +1,9 @@
 # Item generation, definitions and instances
 
-**Dedicated refactoring milestone · design review.** See the
+**Dedicated refactoring milestone · in progress.** See the
 [proposed model and upgrade sequence](item-refactor-review.md) and
 [roadmap](README.md#roadmap). Compatibility changes are authorized.
-Review the proposed design with the maintainer before implementation.
+The maintainer approved choices A, B and C. Work began with the arrow regression and deterministic generation tests.
 [Current items](../reference/items.md), [observer knowledge](../reference/item-knowledge.md)
 and [current compatibility](../status.md#current-compatibility) remain authoritative
 until the corresponding changes ship.

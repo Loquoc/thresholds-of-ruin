@@ -12,6 +12,7 @@ for the ratified run-shape tolerances, never a balance proof on their own.
 
     python scripts/rogue_campaign.py --output .local/campaign --seeds 0-7
 """
+from rogue_item_table import resolve_item_recipes
 import argparse
 from collections import Counter
 from copy import deepcopy
@@ -306,7 +307,7 @@ class CampaignRun(ProcessTestCase):
         potions = expected_healing(self.start_depth)
         if potions:
             character["loadout"].append({"archetype": "rogue.healing", "quantity": potions})
-        catalog = tomllib.loads((package / "catalog/items.toml").read_text(encoding="utf-8"))["items"]
+        catalog = resolve_item_recipes(tomllib.loads((package / "catalog/items.toml").read_text(encoding="utf-8")))["items"]
         character["known_identities"] += [catalog[key]["identity"] for key in (armor, *HEALING)]
         build = character["creature"]
         grown = min(level - 1, len(build["growth_schedule"]))

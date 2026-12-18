@@ -81,6 +81,105 @@ struct ItemDefinition {
     asset: Option<String>,
 }
 
+/// Expand only direct references to definitions in this source unit. Resolve
+/// against the original table so order cannot accidentally enable chaining.
+fn expand_item_recipes(table: &mut toml::Table, file: &str) -> Result<(), Failure> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RecipeSource {
+        definition: String,
+        equipment_generation: Option<EquipmentGeneration>,
+        initial_charges: Option<ChargeRange>,
+    }
+    if let Some(items) = table.get("items").and_then(toml::Value::as_table) {
+        for (key, item) in items {
+            require(
+                item.get("equipment_generation").is_none(),
+                format!("{file}: items.{key}: move equipment_generation to item_recipes"),
+            )?;
+            if let Some(device) = item.get("device") {
+                require(device.get("initial_charges").is_none() && device.get("capacity").is_some(),
+                    format!("{file}: items.{key}.device: specify capacity and put initial_charges in item_recipes"))?;
+            }
+        }
+    }
+    let Some(raw) = table.remove("item_recipes") else {
+        return Ok(());
+    };
+    let recipes: BTreeMap<String, RecipeSource> = raw
+        .try_into()
+        .map_err(|e| fail(format!("{file}: item_recipes: {e}")))?;
+    let items = table
+        .get_mut("items")
+        .and_then(toml::Value::as_table_mut)
+        .ok_or_else(|| {
+            fail(format!(
+                "{file}: item_recipes requires local item definitions"
+            ))
+        })?;
+    let mut expanded = BTreeMap::new();
+    let mut remaining = MAX_SOURCE_BYTES;
+    for (key, recipe) in recipes {
+        let context = format!("{file}: item_recipes.{key}");
+        require(
+            key == recipe.definition || !items.contains_key(&key),
+            format!("{context}: recipe conflicts with another definition"),
+        )?;
+        let source = items.get(&recipe.definition).ok_or_else(|| {
+            fail(format!(
+                "{context}: unknown item definition {}",
+                recipe.definition
+            ))
+        })?;
+        // Bound expansion separately from the raw TOML byte limit. Large
+        // definitions can otherwise be replicated by many tiny references.
+        let size = toml::to_string(source)
+            .map_err(|e| fail(e.to_string()))?
+            .len() as u64;
+        remaining = remaining
+            .checked_sub(size)
+            .ok_or_else(|| fail(format!("{context}: expanded recipes too large")))?;
+        let mut value = source.clone();
+        let item = value
+            .as_table_mut()
+            .ok_or_else(|| fail(format!("{context}: expected item table")))?;
+        if let Some(policy) = recipe.equipment_generation {
+            item.insert(
+                "equipment_generation".into(),
+                toml::Value::try_from(policy).map_err(|e| fail(e.to_string()))?,
+            );
+        }
+        match (item.get_mut("device"), recipe.initial_charges) {
+            (Some(device), Some(range)) => {
+                let device = device
+                    .as_table_mut()
+                    .ok_or_else(|| fail(format!("{context}: expected device table")))?;
+                let capacity = device
+                    .get("capacity")
+                    .and_then(toml::Value::as_integer)
+                    .ok_or_else(|| fail(format!("{context}: expected device capacity")))?;
+                require(
+                    range.minimum <= range.maximum && i64::from(range.maximum) <= capacity,
+                    format!("{context}: invalid initial_charges for capacity {capacity}"),
+                )?;
+                device.insert(
+                    "initial_charges".into(),
+                    toml::Value::try_from(range).map_err(|e| fail(e.to_string()))?,
+                );
+            }
+            (None, None) => {}
+            _ => {
+                return Err(fail(format!(
+                    "{context}: initial charges required only for devices"
+                )))
+            }
+        }
+        expanded.insert(key, value);
+    }
+    items.extend(expanded);
+    Ok(())
+}
+
 fn normalize_catalog_views(
     value: &mut toml::Value,
     file: &str,
@@ -88,6 +187,7 @@ fn normalize_catalog_views(
     let table = value
         .as_table_mut()
         .ok_or_else(|| fail(format!("{file}: expected document table")))?;
+    expand_item_recipes(table, file)?;
     let mut origins = BTreeMap::new();
     let mut changed = false;
     for field in ["actors", "items"] {
@@ -937,7 +1037,9 @@ domain = { kind = "finite", count = 3 }
     #[test]
     fn typed_item_catalog_preserves_magic_capabilities_and_source_provenance() {
         let root = source_package("[\"magic.toml\"]");
-        std::fs::write(root.path().join("magic.toml"), r#"
+        std::fs::write(
+            root.path().join("magic.toml"),
+            r#"
             namespace = "magic"
             [items."magic.scroll"]
             name = "readable tablet"
@@ -946,8 +1048,13 @@ domain = { kind = "finite", count = 3 }
             [items."magic.device"]
             name = "charged stone"
             class = "gem"
-            device = { ability = "magic.ray", initial_charges = { minimum = 3, maximum = 7 }, discovery = "on_use" }
-        "#).unwrap();
+            device = { ability = "magic.ray", capacity = 7, discovery = "on_use" }
+            [item_recipes."magic.device"]
+            definition = "magic.device"
+            initial_charges = { minimum = 3, maximum = 7 }
+        "#,
+        )
+        .unwrap();
         let resolved = resolve_source(root.path()).unwrap();
         let readable = resolved.manifest.archetypes["magic.scroll"]
             .readable
@@ -1133,6 +1240,90 @@ domain = { kind = "finite", count = 3 }
 #[cfg(test)]
 mod projectile_catalog_tests {
     use super::*;
+
+    #[test]
+    fn typed_definitions_reject_creation_instructions() {
+        for field in [
+            "equipment_generation = { kind = 'authored' }",
+            "device = { ability = 'magic.ray', initial_charges = { minimum = 3, maximum = 7 } }",
+            "device = { ability = 'magic.ray', capacity = 7 }",
+        ] {
+            let mut value: toml::Value = toml::from_str(&format!(
+                "[items.item]\nname = 'item'\nclass = 'gem'\n{field}"
+            ))
+            .unwrap();
+            assert!(
+                normalize_catalog_views(&mut value, "items.toml").is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn device_recipe_keeps_definition_capacity() {
+        let mut value: toml::Value = toml::from_str(
+            r#"
+[items.wand]
+identity = "item.device.wand"
+name = "wand"
+class = "gem"
+device = { ability = "magic.ray", capacity = 7 }
+[item_recipes.wand]
+definition = "wand"
+initial_charges = { minimum = 3, maximum = 7 }
+[item_recipes.used]
+definition = "wand"
+initial_charges = { minimum = 1, maximum = 2 }
+"#,
+        )
+        .unwrap();
+        normalize_catalog_views(&mut value, "items.toml").unwrap();
+        let device: DeviceSpec = value["archetypes"]["used"]["device"]
+            .clone()
+            .try_into()
+            .unwrap();
+        assert_eq!(device.capacity, 7);
+        assert_eq!(device.initial_charges.maximum, 2);
+    }
+
+    #[test]
+    fn recipes_share_a_definition_without_inheriting_another_roll() {
+        let source = r#"
+[items.arrow]
+identity = "item.weapon.arrow"
+name = "arrow"
+class = "weapon"
+stackable = true
+[item_recipes.arrow]
+definition = "arrow"
+equipment_generation = { kind = "authored", hit_enchantment = 1, damage_enchantment = 0 }
+[item_recipes.loot]
+definition = "arrow"
+"#;
+        let mut value: toml::Value = toml::from_str(source).unwrap();
+        normalize_catalog_views(&mut value, "items.toml").unwrap();
+        assert_eq!(
+            value["archetypes"]["arrow"]["equipment_generation"]["hit_enchantment"].as_integer(),
+            Some(1)
+        );
+        assert!(value["archetypes"]["loot"]
+            .get("equipment_generation")
+            .is_none());
+        assert_eq!(
+            value["archetypes"]["loot"]["identity"].as_str(),
+            Some("item.weapon.arrow")
+        );
+        for invalid in [
+            "[item_recipes.extra]\ndefinition = 'loot'",
+            "[item_recipes.other]\ndefinition = 'missing'",
+            "[item_recipes.other]\ndefinition = 'arrow'\ninitial_charges = { minimum = 1, maximum = 1 }",
+            "[items.loot]\nname = 'collision'",
+            "[item_recipes.extra]\ndefinition = 'arrow'\nname = 'override'",
+        ] {
+            let mut value: toml::Value = toml::from_str(&format!("{source}\n{invalid}")).unwrap();
+            assert!(normalize_catalog_views(&mut value, "items.toml").is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn item_catalog_lowering_preserves_projectile_without_equipment() {

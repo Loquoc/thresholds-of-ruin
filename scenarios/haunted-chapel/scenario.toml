@@ -2,7 +2,7 @@
 # nave. A hit may give the victim a glimpse of its attacker; only a magical
 # weapon harms a glimpsed ghost. The vestry lies outside the Ethereal overlap.
 # Validate after every edit.
-format = 38
+format = 39
 id = "haunted-chapel"
 version = "1.0"
 ruleset = "rules.toml"

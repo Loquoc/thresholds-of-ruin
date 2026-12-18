@@ -1,8 +1,8 @@
 # Item refactor design review
 
-**For maintainer review before implementation.** The milestone has started
-with design review. Compatibility changes are authorized. No schema, version
-number or gameplay change has been adopted. This proposal refines the
+**Approved for implementation.** The maintainer approved A (implicit
+ordinary recipes with same-key overrides), B (bounded diagnostic origin)
+and C (inline resolved definitions). This design refines the
 [implementation plan](item-generation.md) and [future requirements](item-ontology.md).
 
 ## Recommendation
@@ -164,5 +164,5 @@ when the first real scenario needs a new action, public class or relationship.
 
 The immediate review choices are the same-key default recipe rule, retention
 of a bounded diagnostic origin, and use of inline resolved definitions in
-saves. If approved, start with the reproduction. This review provides no
+saves. Implementation began with the reproduction. This review provides no
 runtime or performance qualification.

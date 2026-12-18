@@ -165,7 +165,7 @@ to the attacking character could also read it. The [merged follow-up](https://gi
 uses the same private, typed target-interruption record for melee and
 mutual sight, both before work starts and during its wind-up. The original
 intention and event-time target name remain available to the controller in
-live output and History, not to the same-character spectator. The changed journal report shipped in save format 105 without a protocol bump.
+live output and History, not to the same-character spectator. The changed journal report shipped in archive revision 105 without a protocol bump.
 
 ### A queued door command omits the visible reason it could not act
 
@@ -458,19 +458,21 @@ step 0-37 before the fix, when region 1 froze as region 5 loaded.
 
 ### Starting and found arrows stay separate
 
-**Open.** On desktop ASCII build `81efdad74443`, Rogue seed 42, the player
+**Fixed on the item refactoring branch.** On desktop ASCII build `81efdad74443`, Rogue seed 42, the player
 carried 26 starting arrows. The 11 and 14 found arrows combined. After
 identification at entry 5814, dropping and taking the 25 at entries 5820
 and 5822 kept them separate from the 26. The report is at tick 212210.
 Both stacks were uncursed with zero hit and damage bonuses. The saved
 equipment facts match. The two specifications differ in archetype and
-equipment generation policy, both included in the current physical stack key.
+equipment generation policy, both included in that build’s physical stack key.
 
-The [item refactoring milestone](../plans/item-generation.md) proposes that
-ordinary pickup retain the carried ID and yield 51 when condition, knowledge
-and transfer eligibility agree. Reproduce through ordinary play with a
-controlled fixture and verify mismatched knowledge still blocks the merge
-before closing this report.
+The [item refactoring milestone](../plans/item-generation.md) separates
+creation inputs from the resolved stack key. The simulation regression
+repeats identification, drop and pickup and gets 51 under the carried ID.
+The process regression exercises three equally unexamined stacks through
+the real client and server. Matching units merge without revealing bonuses,
+while mismatched knowledge keeps the stacks separate. The original desktop
+save remains tied to its original build.
 
 ### A purchase's resolution seemed to precede its changed observation
 

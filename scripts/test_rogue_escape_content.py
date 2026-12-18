@@ -1,6 +1,7 @@
 """Independent authored contracts for ordinary escape and levitation items."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_identity_contracts import IDENTITIES
@@ -9,7 +10,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((PACKAGE / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PACKAGE / name).read_text(encoding="utf-8")))
 
 
 class RogueEscapeContent(unittest.TestCase):
@@ -46,7 +47,7 @@ class RogueEscapeContent(unittest.TestCase):
             with self.subTest(device=suffix):
                 identity = "rogue.wand_teleport_" + suffix
                 self.assertEqual(items[identity]["device"], {
-                    "ability": identity, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"})
+                    "ability": identity, "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"})
                 ability = abilities[identity]
                 self.assertEqual(ability["interaction"], "hostile_to_target")
                 self.assertEqual(ability["invocation"], "directional_contact_ray")

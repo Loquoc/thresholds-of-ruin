@@ -62,7 +62,7 @@ pub(super) fn retrieval_game() -> Game {
         protagonist,
         family: "dungeon".into(),
         minimum_depth: 26,
-        item,
+        item: item.into(),
         exit: TerminalExit {
             at: at(1, 1, 1),
             direction: Direction::Up,
@@ -155,7 +155,6 @@ fn the_surface_exit_never_ends_the_run_by_itself() {
     );
     decoy.class = ItemClass::Amulet;
     decoy.identity = "item.test.decoy".parse().unwrap();
-    decoy.archetype = "decoy".into();
     let id = game.spawn_item_stack(at(1, 1, 1), None, 1, decoy).unwrap();
     game.act(
         ActorId(1),

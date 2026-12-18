@@ -382,7 +382,7 @@ impl Regions {
         identity: Option<&str>,
         appearance: Option<&str>,
         recipe: Option<&str>,
-    ) -> Result<tor_simulation::ItemSpec, Failure> {
+    ) -> Result<tor_simulation::ItemRecipe, Failure> {
         self.index.wizard_item(identity, appearance, recipe)
     }
     pub(crate) fn standalone_creature(

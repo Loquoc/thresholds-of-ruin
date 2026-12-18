@@ -392,7 +392,8 @@ fn every_projection_source_revokes_omission() {
                         item: crate::ItemSpec::ordinary(
                             "item.test.memo-relic".parse().unwrap(),
                             "relic".into(),
-                        ),
+                        )
+                        .into(),
                         exit: crate::unique_retrieval::TerminalExit {
                             at: at(10, 10),
                             direction: Direction::Up,

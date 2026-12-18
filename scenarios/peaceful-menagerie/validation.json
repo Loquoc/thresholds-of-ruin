@@ -1,21 +1,21 @@
 {
-  "validator": "tor-scenario-52",
-  "ruleset": "interactions-v73",
-  "ruleset_hash": "f6e7cfb56f4ed9ab7fdd8b96c39c740560d60bf9debc51980c3e2001295ded20",
+  "validator": "tor-scenario-53",
+  "ruleset": "interactions-v74",
+  "ruleset_hash": "a5b45ac2b2f731dca16cdb2bc9b65809bdb354a7a7571ee20c51422b7202a461",
   "ruleset_dependencies": {
-    "interactions-v73": "88f4420962d955ad49de5812e186badf7c8e31c2d1f5e12a7feed32314698b62"
+    "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "29b00eded073da37315b991844967e5db0bffaad5d467dbb507306ccd8b54dbf",
+  "content_hash": "9a8d7cad6907beca14e2d83e5ed125823b59dcc63f5a015ec5a77f01454b9aa7",
   "files": {
     "catalog/actors.toml": "260a6343ecff2246d80142d01c8edda6628a33958e47a6c004b693be3e0fffb5",
     "catalog/bodies.toml": "bbe18281cf810fcc7bf158de7ca07f153114c980c166cada9a4c83e108f8a16f",
     "catalog/creatures.toml": "27f39c9113751a388d9431ba016f4c6793c3243b95532670de10b6c3906017f5",
-    "catalog/items.toml": "238a97de3ee9a9eb34eb1539a499f3e9b82b68445f8cdb1bf1645954327922c6",
+    "catalog/items.toml": "9c85d4a873fa7464d93ed731e08ad389d7b52c8f1e48f8707540eb5e508dcda4",
     "index.json": "458f8fe0a490d50911d6862e6f9677238e89662498bec0acfe19f8e362c47c79",
-    "rules.toml": "8a3aec4353396077f2a3a8312712971d9955a04e4cfa70eb753643db4c5344dc",
-    "scenario.toml": "562eef78bce26d15fa7c2b4c420b2d6d3ccc95170428f3fb0b11ccbeefad47ef"
+    "rules.toml": "00d680276671b15af7ca485b25d26e5af62a3926bb23b9ddd26a16d8a24d69fb",
+    "scenario.toml": "22d94aa157b807d9c2dc07db1c94f195a1547751bbba4251c45c0fadc8de092c"
   },
   "regions": 1,
-  "model_hash": "982b0e66f3b6373cff68fef3e5c6cbbb82ff030fa899a5041cd78826e188389a",
+  "model_hash": "5acbf2332fd853ad79276f980baa7bb2c71e01c6453ef6d68abf685712627a7a",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

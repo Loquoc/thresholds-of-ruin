@@ -1,6 +1,7 @@
 """Opt-in first-body devices preserve original profiles and unchanged live stock."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_staves_package import expected_forms
@@ -11,7 +12,7 @@ PRODUCTION = Path(__file__).resolve().parents[1] / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8")))
 
 
 def expected_item(kind, name, discovery):
@@ -19,7 +20,7 @@ def expected_item(kind, name, discovery):
     return {"asset": "item.wand", "name": "wand of " + name, "identity": IDENTITIES[identity],
             "magical": True, "class": "wand", "stackable": False,
             "appearance_pool": "rogue.wands", "forms": expected_forms(name), "device": {"ability": identity,
-            "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": discovery}}
+            "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": discovery}}
 
 
 def expected_ability(kind, name, tags, strike):

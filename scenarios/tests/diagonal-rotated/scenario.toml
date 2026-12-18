@@ -1,5 +1,5 @@
 # Ordinary authored scenario; validate after every edit.
-format = 38
+format = 39
 id = "diagonal-rotated"
 version = "1.0"
 ruleset = "rules.toml"

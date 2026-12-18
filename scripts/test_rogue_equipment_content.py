@@ -1,6 +1,7 @@
 """Finite equipment birth/content contracts; no compiler or runtime invocation."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_identity_contracts import IDENTITIES
@@ -9,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1] / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((ROOT / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((ROOT / name).read_text(encoding="utf-8")))
 
 
 class RogueEquipmentContent(unittest.TestCase):

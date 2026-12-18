@@ -1992,6 +1992,7 @@ struct HeldLightSpec {
 struct DeviceSpec {
     ability: String,
     #[serde(with = "mapped")]
+    capacity: u16,
     initial_charges: source::ChargeRange,
     #[serde(with = "mapped")]
     discovery: source::ItemDiscovery,

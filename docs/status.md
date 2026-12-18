@@ -24,12 +24,12 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **105**, scenario format **38**,
-ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 105
-persists the reasons characters could perceive when queued actions failed.
-Protocol 96 is unchanged. Finish existing format-104 games with the
-[format-104 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b6412da92997d47d27339dd530814d7fea3d49e2/README.md#play-from-source).
+**Current formats:** protocol **96**, save format **107**, scenario format **39**,
+ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
+Unsupported identities are rejected rather than migrated. Save format 107
+separates future item recipes from realized stacks. Scenario format 39
+supports named item recipes. Protocol 96 is unchanged. Finish existing
+games with the build that created them.
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 

@@ -57,6 +57,21 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Item creation and stacking
+
+The same pickup defect was visible through two independent boundaries.
+A simulation fixture identified the combined 11 and 14 arrows and repeated
+the drop and pickup against 26 starting arrows. The old transfer returned
+the ground ID. A real client instead used equally unexamined stacks and
+saw 26 and 11 after the second pickup. Both isolate the recipe difference.
+The second witness alone cannot establish identified pickup behavior.
+
+An initial generation vector used the wrong seed for the expected magnitude.
+Pin both the sampled state and the next random word for each owner, including
+failed placement and restore. Compare the catalog tools with actual compiled
+packages too. Reading only definitions lost generated aliases in the model
+review and omitted authored bonuses in the utility encounter.
+
 ## Named action receipts need their own item-knowledge witness
 
 A known wand's label could retain its charges while both Text pickup paths
@@ -1996,8 +2011,8 @@ Two production defects and one class of stale pins, counted by root cause:
   combat view, so clients cannot see a scripted victory; that was tutorial
   content, fixed by giving its character a build. One method, one root cause.
 - **Stale version pins (stale tests, expected with the format change).**
-  The then-new wire revision (73), archive revision (72), scenario format 38 and validator
-  `tor-scenario-52` failed the explicit pin and golden tests until the
+  The then-new wire revision (73), archive revision (72), scenario format 38
+  and validator revision 52 failed the explicit pin and golden tests until the
   matching wire samples and the archive 72 scenario golden were
   recorded and the pins updated. These are deliberate first-red pins, not defects.
 

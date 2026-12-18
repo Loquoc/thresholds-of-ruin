@@ -1,6 +1,7 @@
 """Independent physical-form and unchanged effect-family authoring contracts."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_staves_package import METALS, WOODS, expected_forms
@@ -18,7 +19,7 @@ EFFECTS = {
 
 
 def source(name):
-    return tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8")))
 
 
 class RogueStavesContent(unittest.TestCase):

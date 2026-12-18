@@ -100,6 +100,8 @@ fn resolve(package: &Package, key: &str, seed: u64) -> tor_simulation::ItemSpec 
         .definitions
         .population_item(key, 1, seed, &index.appearances)
         .unwrap()
+        .definition
+        .into_inner()
 }
 
 #[test]

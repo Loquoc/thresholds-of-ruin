@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,7 @@ class RogueItemModelCoverage(unittest.TestCase):
         self.assertEqual(len(old_to_new), 83)
         self.assertEqual(len(new_to_old), 83)
         for package in ("rogue", "rogue-exploration"):
-            catalog = tomllib.loads((ROOT / "scenarios" / package / "catalog/items.toml").read_text())["items"]
+            catalog = resolve_item_recipes(tomllib.loads((ROOT / "scenarios" / package / "catalog/items.toml").read_text()))["items"]
             self.assertEqual({key: value["identity"] for key, value in catalog.items() if key != "rogue.generated_arrow"},
                              {row["archetype"]: row["new_identity"] for row in rows})
 
@@ -75,7 +76,7 @@ class RogueItemModelCoverage(unittest.TestCase):
         recipes = dict(re.findall(r'\("([^"]+)", ItemModel::(\w+)\)', table))
         for package in ("rogue", "rogue-exploration"):
             root = ROOT / "scenarios" / package
-            catalog = tomllib.loads((root / "catalog/items.toml").read_text())
+            catalog = resolve_item_recipes(tomllib.loads((root / "catalog/items.toml").read_text()))
             palette = tomllib.loads((root / "scenario.toml").read_text())["assets"]["dungeon"]
             self.assertEqual(set(catalog["items"]), set(EXPECTED["items"]), package)
             forms = 0
@@ -113,7 +114,7 @@ class RogueItemModelCoverage(unittest.TestCase):
                           index["appearance_labels"], index["unique_recipes"]), (86, 100, 74, 28))
         self.assertEqual(index["true_identity_groups"], 83)
         self.assertEqual(len(index["forms"]), 100)
-        catalog = tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text())["items"]
+        catalog = resolve_item_recipes(tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text()))["items"]
         self.assertEqual({row.get("archetype") for row in index["forms"]}, set(catalog))
         for row in index["forms"]:
             self.assertEqual(row["identity"], catalog[row["archetype"]]["identity"])

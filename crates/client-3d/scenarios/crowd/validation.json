@@ -1,20 +1,20 @@
 {
-  "validator": "tor-scenario-52",
-  "ruleset": "interactions-v73",
-  "ruleset_hash": "67ad98a9dee39a2b1369b0dbf5cd8af998819a68c1004f7eef648b3e372d0f8a",
+  "validator": "tor-scenario-53",
+  "ruleset": "interactions-v74",
+  "ruleset_hash": "6020617d80bf43506d2786b257cb7aa961ad521a1b9843bbc79a089e25fca422",
   "ruleset_dependencies": {
-    "interactions-v73": "88f4420962d955ad49de5812e186badf7c8e31c2d1f5e12a7feed32314698b62"
+    "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "68e2b56dc4bdf016351a85940bc8345b13a181794cc239da061fb2d110ff02b3",
+  "content_hash": "c2f2538857d38cb63e6a556b608480749b10d1f5daf72c1f75fa7f45a61cefef",
   "files": {
     "catalog/actors.toml": "3d194afe045bdc4b3bea8360e9540b04968fd00d92cd3a33339b63c26f622d70",
     "catalog/creatures.toml": "7bcc929400bc34e652a7f88e0c9f2cdad3127137952424fcbda373c085d2cc1b",
     "catalog/items.toml": "24a598610b238220dc3622eca62eeb1c34ff06fd9f13e9ae69d7a4e378cff5dc",
     "index.json": "05604c4785bc1b31b040e9c98ffc7b217e1f63cb65dfcd9377490926ab8e79ad",
-    "rules.toml": "ab57dabe2d2cde5eaf14e9aadee4feb319224be95d3aba7e5bcd9853a5e05f92",
-    "scenario.toml": "50f3479278f753a75fb0916fd75fe0d0816c7a703439fcc72f08af2c20930f5d"
+    "rules.toml": "f5a87341d9493f9cf95182bc9c57d91fc21d712905a1c4fa2e8598c8416b94ed",
+    "scenario.toml": "e89e300d7a77b4cc0c55882ac2302700c4f19a65472913de1c3cd959717406cf"
   },
   "regions": 1,
-  "model_hash": "c9e302a46fc8d9009c05da05818718c7974b507256ea0c8a77b71b64e6e106b5",
+  "model_hash": "e37b944dee65efb284a1578f4fb023b707f7140746f8550e5eb0ef27c7384604",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

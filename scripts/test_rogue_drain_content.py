@@ -1,6 +1,7 @@
 """Opt-in Drain Life catalog contract, independent from live generation stock."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_staves_package import expected_forms
@@ -9,7 +10,7 @@ PRODUCTION = Path(__file__).resolve().parents[1] / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8")))
 
 
 class RogueDrainContent(unittest.TestCase):
@@ -18,7 +19,7 @@ class RogueDrainContent(unittest.TestCase):
             "asset": "item.wand", "name": "wand of drain life", "identity": "item.wand.wand-drain-life",
             "magical": True, "class": "wand", "stackable": False, "appearance_pool": "rogue.wands",
             "forms": expected_forms("drain life"),
-            "device": {"ability": "rogue.wand_drain_life", "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"}})
+            "device": {"ability": "rogue.wand_drain_life", "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"}})
         definitions = [row["value"] for row in source("rules.toml")["overrides"]
                        if row["path"] == ["abilities", "rogue.wand_drain_life"]]
         self.assertEqual(definitions, [{"id": "rogue.wand_drain_life", "name": "Drain Life",

@@ -995,6 +995,26 @@ class ProjectileProcesses(ProcessTestCase):
         self.assertEqual(self.arrow_positions(after), [])
 
     @non_graphical
+    def test_distinct_arrow_recipes_merge_without_disclosing_bonuses(self):
+        self.setup_encounter(distinct_arrow_recipes=True)
+        owner, frame = self.client()
+        retained = None
+        for quantity, expected in (("26", "26"), ("11", "37"), ("14", "51")):
+            ground, = [row["item"] for row in view(frame)["ground_items"]
+                       if row["item"]["name"] == "arrow" and row["item"]["quantity"] == quantity]
+            self.assertIsNone(ground["knowledge"]["enchantments"]["hit"])
+            self.assertIsNone(self.act(owner, {"type": "take", "item": ground["id"], "quantity": None})["error"])
+            self.settle()
+            frame = self.request(owner, {"type": "snapshot"})
+            stacks = [row for row in view(frame)["inventory"] if row["name"] == "arrow"]
+            self.assertEqual([row["quantity"] for row in stacks], [expected])
+            if retained is None:
+                retained = stacks[0]["id"]
+            self.assertEqual(stacks[0]["id"], retained)
+            self.assertIsNone(stacks[0]["knowledge"]["enchantments"]["hit"])
+        self.assertEqual(self.arrow_positions(frame), [])
+
+    @non_graphical
     def test_two_unexamined_arrow_stacks_still_merge_without_new_knowledge(self):
         self.setup_encounter(ground_arrows=3, unexamined_carried_arrows=True)
         owner, frame = self.client()

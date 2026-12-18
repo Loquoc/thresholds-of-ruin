@@ -1258,6 +1258,7 @@ impl Game {
                 // Exhaustive field inventory: a new item field must be classified,
                 // rather than silently inheriting this narrowly optical exception.
                 let crate::Item {
+                    origin,
                     corpse,
                     condition,
                     charges,
@@ -1273,6 +1274,7 @@ impl Game {
                     location,
                 } = item;
                 corpse == &old.corpse
+                    && origin == &old.origin
                     && condition == &old.condition
                     && charges == &old.charges
                     && ward == &old.ward

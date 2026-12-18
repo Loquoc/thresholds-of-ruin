@@ -1080,6 +1080,7 @@ impl HeldLightSpec {
 #[serde(deny_unknown_fields)]
 pub struct DeviceSpec {
     pub ability: String,
+    pub capacity: u16,
     pub initial_charges: ChargeRange,
     pub discovery: ItemDiscovery,
 }
@@ -1089,6 +1090,7 @@ impl<'de> Deserialize<'de> for DeviceSpec {
         #[serde(deny_unknown_fields)]
         struct Fields {
             ability: String,
+            capacity: Option<u16>,
             initial_charges: ChargeRange,
             #[serde(default)]
             discovery: ItemDiscovery,
@@ -1096,6 +1098,7 @@ impl<'de> Deserialize<'de> for DeviceSpec {
         let fields: Fields = crate::creature_authoring::named_map(d)?;
         Ok(Self {
             ability: fields.ability,
+            capacity: fields.capacity.unwrap_or(fields.initial_charges.maximum),
             initial_charges: fields.initial_charges,
             discovery: fields.discovery,
         })
@@ -1108,12 +1111,14 @@ impl DeviceSpec {
     ) -> Result<tor_simulation::DeviceSpec, crate::Failure> {
         let ability = tor_simulation::content_ids::AbilityId::new(&self.ability)
             .map_err(|_| super::fail(format!("Invalid device ability {:?}", self.ability)))?;
+        if self.initial_charges.minimum > self.initial_charges.maximum
+            || self.initial_charges.maximum > self.capacity
+        {
+            return Err(super::fail("Invalid device charge range"));
+        }
         let spec = tor_simulation::DeviceSpec {
             ability,
-            initial_charges: tor_simulation::ChargeRange {
-                minimum: self.initial_charges.minimum,
-                maximum: self.initial_charges.maximum,
-            },
+            capacity: self.capacity,
             discovery: self.discovery.into(),
         };
         spec.validate_rules(rules)
@@ -1788,7 +1793,7 @@ mod tests {
         for name in ["self_effect", "on_use", "never"] {
             let canonical = serde_json::json!({
                 "ability":"fixture.device_ray",
-                "initial_charges":{"minimum":3,"maximum":7},
+                "capacity":7,"initial_charges":{"minimum":3,"maximum":7},
                 "discovery":name
             });
             let decoded: DeviceSpec = serde_json::from_value(canonical.clone()).unwrap();
@@ -1927,6 +1932,7 @@ mod tests {
         for ability in ["missing", "basic_melee"] {
             let device = DeviceSpec {
                 ability: ability.into(),
+                capacity: 7,
                 initial_charges: ChargeRange {
                     minimum: 3,
                     maximum: 7,
@@ -1961,6 +1967,7 @@ mod tests {
         "#).unwrap();
         let source = DeviceSpec {
             ability: "fixture.device_ray".into(),
+            capacity: 7,
             initial_charges: ChargeRange {
                 minimum: 3,
                 maximum: 7,
@@ -1972,8 +1979,7 @@ mod tests {
         let valid = Ruleset::validate(document).unwrap();
         let compiled = source.compile(&valid).unwrap();
         assert_eq!(compiled.ability.as_str(), "fixture.device_ray");
-        assert_eq!(compiled.initial_charges.minimum, 3);
-        assert_eq!(compiled.initial_charges.maximum, 7);
+        assert_eq!(compiled.capacity, 7);
         for (field, operand) in [
             (
                 "cost",
@@ -2061,6 +2067,7 @@ mod tests {
             .expect("ordinary self no-op is legal before device validation");
         let device = DeviceSpec {
             ability: "fixture.nothing".into(),
+            capacity: 3,
             initial_charges: ChargeRange {
                 minimum: 3,
                 maximum: 3,
@@ -2071,7 +2078,7 @@ mod tests {
             .compile(&rules)
             .expect("a legal self no-op must be usable as a device");
         assert_eq!(compiled.ability.as_str(), "fixture.nothing");
-        assert_eq!(compiled.initial_charges.minimum, 3);
+        assert_eq!(compiled.capacity, 3);
     }
 
     #[test]

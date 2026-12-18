@@ -1815,6 +1815,7 @@ impl Game {
         actor.equipment.clear();
         actor.motion.active_fall = None;
         let body = Item {
+            origin: crate::ItemOrigin::Direct,
             ward: None,
             projectile_claims: None,
             relocation_elapsed: None,

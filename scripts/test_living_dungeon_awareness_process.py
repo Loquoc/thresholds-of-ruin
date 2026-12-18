@@ -5,6 +5,7 @@ explicit Stealth operands guarantee concealment without making the PC invisible.
 The pulse fixture overrides only cadence probability to 1/1; production 1/3
 selection and protected sleep/Xeroc boundaries remain simulation-test owners.
 """
+from rogue_item_table import resolve_item_recipes
 import copy
 from contextlib import closing
 import shutil
@@ -29,7 +30,7 @@ class LivingDungeonAwarenessProcesses(ProcessTestCase):
         shutil.copytree(ROOT / "scenarios/tests/magic-items", package)
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
-        catalog = tomllib.loads((ROOT / "scenarios/rogue-exploration/catalog/items.toml").read_text(encoding="utf-8"))
+        catalog = resolve_item_recipes(tomllib.loads((ROOT / "scenarios/rogue-exploration/catalog/items.toml").read_text(encoding="utf-8")))
         archetypes = {}
         for name, identity in [("stealth", "rogue.ring_stealth"),
                                ("aggravation", "rogue.ring_aggravation"),

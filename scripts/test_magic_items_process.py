@@ -3,6 +3,7 @@
 Backend contracts own outcome permutations. These witnesses own actual input,
 paid-choice UI recovery, spectator presentation and one retained device plan.
 """
+from rogue_item_table import resolve_item_recipes
 from contextlib import closing
 import json
 import re
@@ -1192,7 +1193,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         package = self.package()
         manifest = package / "scenario.toml"
         document = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        rogue = tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text(encoding="utf-8"))["items"]
+        rogue = resolve_item_recipes(tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text(encoding="utf-8")))["items"]
         archetypes = ("ring_add_strength", "ring_sustain_strength", "ring_maintain_armor", "generated_arrow")
         for archetype in archetypes:
             spec = dict(rogue[f"rogue.{archetype}"])
@@ -2591,6 +2592,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(final["actors"]["1"]["pending"])
         device = final["items"][str(pending["plan"]["item"])]
         self.assertEqual(device["charges"], 2)
+        self.assertEqual(device["origin"], {"recipe": "ember"})
+        self.assertEqual(device["spec"]["device"]["capacity"], 3)
+        self.assertNotIn("initial_charges", device["spec"]["device"])
+        self.assertNotIn("equipment_generation", device["spec"])
+        self.assertNotIn("initialization", device)
         self.assertEqual(len(items(completed, "wand")), 2)
         self.assertFalse(completed["state"]["wizard_game"])
 

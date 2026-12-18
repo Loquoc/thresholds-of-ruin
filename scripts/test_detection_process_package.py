@@ -1,4 +1,5 @@
 """Pure fixture/page/relay contracts; no applications or sockets are launched."""
+from rogue_item_table import resolve_item_recipes
 import copy
 import os
 from pathlib import Path
@@ -391,7 +392,7 @@ class DetectionAuthoredFixtureContracts(unittest.TestCase):
         root = self.source()
         with patch("subprocess.run", side_effect=AssertionError("pure fixture must not compile")):
             fixture = detection.fixture(production=root)
-        source_items = tomllib.loads((root / "catalog/items.toml").read_text())["items"]
+        source_items = resolve_item_recipes(tomllib.loads((root / "catalog/items.toml").read_text()))["items"]
         source_species = tomllib.loads((root / "catalog/creatures.toml").read_text())["creatures"]["species"]
         self.assertEqual({key: fixture["manifest"]["archetypes"][key] for key in source_items}, source_items)
         self.assertEqual({key: fixture["manifest"]["creatures"]["species"][key] for key in source_species}, source_species)
