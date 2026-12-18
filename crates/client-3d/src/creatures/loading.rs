@@ -522,6 +522,7 @@ impl Generator {
                 rig.joint(J::Lift).expect("live rig root"),
                 &mut detail,
                 &mut clustering,
+                &mut self.sources.batches,
             )
         } else {
             Vec::new()
@@ -583,7 +584,9 @@ impl Generator {
         for id in detail.iter().filter_map(detail::Candidate::shared_source) {
             used.remove(&id);
             if crate::props::profile_builds() {
-                let mesh = self.meshes.get(id).expect("shared source");
+                let Some(mesh) = self.meshes.get(id) else {
+                    continue;
+                };
                 reused_bytes += mesh.get_vertex_buffer_size()
                     + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
             }
@@ -613,13 +616,18 @@ impl Prepared {
         parent: Entity,
         detail_sources: &mut detail::Sources,
     ) -> Rig {
-        let meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
+        let mut meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
             library.import_prepared(
                 &mut world.resource_mut::<Assets<Mesh>>(),
                 self.models,
                 self.meshes,
             )
         });
+        meshes.extend(
+            self.detail
+                .iter()
+                .filter_map(detail::Candidate::shared_batch),
+        );
         let entities: HashMap<_, _> = rig_entities(&self.world)
             .map(|source| {
                 (

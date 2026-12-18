@@ -2892,6 +2892,8 @@ class Native3DProcesses(ProcessTestCase):
                                 "dense limbs should share draws across zoom levels")
                 self.assertTrue(any(line.startswith("3d_rigid_batch_reuse ") for line in lines),
                                 "repeated articulated bodies should share their rigid mesh data")
+                self.assertTrue(any(line.startswith("3d_rigid_batch_shared ") for line in lines),
+                                "workers should skip rebuilding live rigid batches")
             for batch in rigid_batches:
                 self.assertEqual(int(batch["vertex_bytes"]), 32 * int(batch["vertices"]))
             hair_batches = [int(line.split("=")[-1]) for line in lines if line.startswith("3d_hair_batch locks=")]

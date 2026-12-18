@@ -70,6 +70,12 @@ fn stand_in_budget_survives_reuse_after_gpu_extraction() {
 
 #[test]
 fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
+    for mode in [Detail::Batched, Detail::CompactBatched] {
+        check_repeat_payload(mode);
+    }
+}
+
+fn check_repeat_payload(mode: Detail) {
     let mut world = world();
     let mut generator = generator(&world);
     let look = Look::of(CreatureModel::Hobgoblin, 22);
@@ -82,7 +88,7 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
             })
             .sum::<usize>()
     };
-    let first = generator.prepare_with_detail(&look, Detail::Batched);
+    let first = generator.prepare_with_detail(&look, mode);
     let bytes = payload(&first);
     let parts = first.detail.len();
     assert!(parts > 0);
@@ -90,11 +96,29 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
     let rig = first.install(&mut world, root, &mut generator.sources);
     world.entity_mut(root).insert(rig);
 
-    let second = generator.prepare_with_detail(&look, Detail::Batched);
+    let second = generator.prepare_with_detail(&look, mode);
     assert_eq!(second.detail.len(), parts);
+    assert!(
+        !second
+            .models
+            .iter()
+            .any(|(key, _)| key.starts_with("rigid-batch/")),
+        "repeated batches should bypass mesh construction and import"
+    );
     let repeated = payload(&second);
     eprintln!("rigid repeat payload: {repeated} of {bytes} bytes");
     assert!(repeated < bytes);
+    assert!(second
+        .detail
+        .iter()
+        .any(|part| part.shared_batch().is_some()));
+    assert!(
+        second
+            .detail
+            .iter()
+            .all(|part| part.shared_source().is_some()),
+        "rebuilt detail levels for a repeated rig in {mode:?}"
+    );
     // The last previous owner can leave while the job is in flight.
     world.despawn(root);
     let root = world.spawn_empty().id();
@@ -106,7 +130,7 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
     world.entity_mut(root).insert(rig);
     world.despawn(root);
     // No worker entry keeps an unused detail pair alive.
-    let again = generator.prepare_with_detail(&look, Detail::Batched);
+    let again = generator.prepare_with_detail(&look, mode);
     assert_eq!(payload(&again), bytes);
     assert_eq!(again.detail.len(), parts);
 }

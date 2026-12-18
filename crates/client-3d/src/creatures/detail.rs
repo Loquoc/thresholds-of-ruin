@@ -368,6 +368,7 @@ pub(super) struct Candidate {
     source: AssetId<Mesh>,
     nodes: Vec<Entity>,
     geometry: Geometry,
+    batch: Option<rigid::Key>,
 }
 
 struct Reductions {
@@ -376,17 +377,36 @@ struct Reductions {
 }
 
 enum Geometry {
+    // Single-level batches have no reductions to register or select.
+    Fixed(Option<Arc<Handle<Mesh>>>),
     New(Box<Reductions>),
     Shared(Arc<Variants>),
 }
 
 impl Candidate {
     pub(super) fn shared_source(&self) -> Option<AssetId<Mesh>> {
-        matches!(self.geometry, Geometry::Shared(_)).then_some(self.source)
+        matches!(
+            self.geometry,
+            Geometry::Shared(_) | Geometry::Fixed(Some(_))
+        )
+        .then_some(self.source)
+    }
+
+    // The worker reserves a local ID for a shared batch without ever
+    // materializing its mesh. The job pins the render handle until install.
+    pub(super) fn shared_batch(&self) -> Option<(AssetId<Mesh>, Handle<Mesh>)> {
+        match &self.geometry {
+            Geometry::Fixed(Some(handle)) => Some((self.source, handle.as_ref().clone())),
+            Geometry::Shared(variants) if self.batch.is_some() => {
+                Some((self.source, variants.full.clone()))
+            }
+            _ => None,
+        }
     }
 
     fn full_triangles(&self) -> usize {
         match &self.geometry {
+            Geometry::Fixed(_) => 0,
             Geometry::New(reduced) => reduced.far.full_triangles,
             Geometry::Shared(variants) => variants.full_triangles,
         }
@@ -397,7 +417,10 @@ impl Candidate {
 /// cannot keep a retired rig alive. Only a job actually using the variants pins
 /// the full and reduced handles through installation.
 #[derive(Default)]
-pub(super) struct Sources(HashMap<AssetId<Mesh>, Weak<Variants>>);
+pub(super) struct Sources {
+    parts: HashMap<AssetId<Mesh>, Weak<Variants>>,
+    pub(super) batches: rigid::Cache,
+}
 
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
@@ -434,12 +457,12 @@ pub(super) fn prepare(
         }
     }
     sources
-        .0
+        .parts
         .retain(|id, variants| variants.strong_count() > 0 && meshes.contains(*id));
     let mut candidates: Vec<_> = nodes
         .into_iter()
         .filter_map(|(source, nodes)| {
-            let geometry = match sources.0.get(&source).and_then(Weak::upgrade) {
+            let geometry = match sources.parts.get(&source).and_then(Weak::upgrade) {
                 Some(variants) => Geometry::Shared(variants),
                 None => {
                     let mesh = meshes.get(source)?;
@@ -454,6 +477,7 @@ pub(super) fn prepare(
                 source,
                 nodes,
                 geometry,
+                batch: None,
             })
         })
         .collect();
@@ -539,6 +563,8 @@ struct Registry(HashMap<AssetId<Mesh>, Weak<Variants>>);
 
 #[derive(Default)]
 pub(crate) struct Levels {
+    // Hold only while a wearer is live. These never enter the per-frame LOD loop.
+    fixed: Vec<Arc<Handle<Mesh>>>,
     parts: Vec<(Entity, Arc<Variants>)>,
     level: Level,
 }
@@ -572,10 +598,19 @@ impl Levels {
                 source,
                 nodes,
                 geometry,
+                batch,
             } in candidates
             {
                 let full = &meshes[&source];
                 let variants = match geometry {
+                    Geometry::Fixed(cached) => {
+                        let mesh = cached.unwrap_or_else(|| Arc::new(full.clone()));
+                        sources
+                            .batches
+                            .remember_fixed(batch.expect("rigid batch key"), &mesh);
+                        self.fixed.push(mesh);
+                        continue;
+                    }
                     Geometry::Shared(variants) => {
                         debug_assert_eq!(variants.full.id(), full.id());
                         variants
@@ -608,7 +643,11 @@ impl Levels {
                         }
                     }
                 };
-                sources.0.insert(source, Arc::downgrade(&variants));
+                if let Some(key) = batch {
+                    sources.batches.remember(key, &variants);
+                } else {
+                    sources.parts.insert(source, Arc::downgrade(&variants));
+                }
                 self.parts.extend(
                     nodes
                         .into_iter()

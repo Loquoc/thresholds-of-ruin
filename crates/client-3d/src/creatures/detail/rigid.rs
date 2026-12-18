@@ -16,6 +16,52 @@ enum BatchLevels {
     MidAndFar,
 }
 
+/// Mesh IDs are generational and local to one worker. The ordered list
+/// determines the skin's joint slots, including repeated left/right meshes.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct Key {
+    compact: bool,
+    limbs: Vec<AssetId<Mesh>>,
+}
+
+#[derive(Default)]
+pub(in crate::creatures) struct Cache {
+    live: HashMap<Key, Weak<Variants>>,
+    fixed: HashMap<Key, Weak<Handle<Mesh>>>,
+    levels: HashMap<(bool, AssetId<Mesh>), BatchLevels>,
+}
+
+impl Cache {
+    pub(super) fn remember(&mut self, key: Key, variants: &Arc<Variants>) {
+        self.live.insert(key, Arc::downgrade(variants));
+    }
+
+    pub(super) fn remember_fixed(&mut self, key: Key, mesh: &Arc<Handle<Mesh>>) {
+        self.fixed.insert(key, Arc::downgrade(mesh));
+    }
+
+    fn lookup(&self, key: &Key, levels: BatchLevels) -> Option<Geometry> {
+        if levels == BatchLevels::Full {
+            self.fixed
+                .get(key)?
+                .upgrade()
+                .map(|mesh| Geometry::Fixed(Some(mesh)))
+        } else {
+            self.live.get(key)?.upgrade().map(Geometry::Shared)
+        }
+    }
+
+    fn prune(&mut self, meshes: &Assets<Mesh>) {
+        self.fixed.retain(|key, weak| {
+            weak.strong_count() > 0 && key.limbs.iter().all(|id| meshes.contains(*id))
+        });
+        self.live.retain(|key, weak| {
+            weak.strong_count() > 0 && key.limbs.iter().all(|id| meshes.contains(*id))
+        });
+        self.levels.retain(|(_, id), _| meshes.contains(*id));
+    }
+}
+
 pub(in crate::creatures) fn batch(
     world: &mut World,
     meshes: &mut Assets<Mesh>,
@@ -23,7 +69,9 @@ pub(in crate::creatures) fn batch(
     lift: Entity,
     detail: &mut Vec<Candidate>,
     clustering: &mut Clustering,
+    cache: &mut Cache,
 ) -> Vec<(String, crate::props::Model)> {
+    cache.prune(meshes);
     let mut reusable = Vec::new();
     let mut groups =
         HashMap::<(Handle<StandardMaterial>, BatchLevels), Vec<(Entity, AssetId<Mesh>)>>::new();
@@ -63,12 +111,16 @@ pub(in crate::creatures) fn batch(
             < far_grid(mesh, clustering.compact).min_triangles * 3
         {
             BatchLevels::Full
+        } else if let Some(&known) = cache.levels.get(&(clustering.compact, id)) {
+            known
         } else {
-            match clustering.for_batch(id, mesh) {
+            let levels = match clustering.for_batch(id, mesh) {
                 Some(levels) if levels.mid.is_some() => BatchLevels::MidAndFar,
                 Some(_) => BatchLevels::Far,
                 None => continue,
-            }
+            };
+            cache.levels.insert((clustering.compact, id), levels);
+            levels
         };
         groups
             .entry((material.0.clone(), levels))
@@ -92,24 +144,42 @@ pub(in crate::creatures) fn batch(
         }
         // The joint index stream depends on part order. Include each recipe
         // and slot in that order, leaving any private geometry unshared.
-        let recipe = parts
-            .iter()
-            .map(|(_, id)| sources[id])
-            .collect::<Option<Vec<_>>>();
-        let reduced = (levels != BatchLevels::Full).then(|| {
-            let limbs = || {
-                parts
-                    .iter()
-                    .map(|(_, id)| clustering.parts[id].as_deref().unwrap())
-            };
-            let far = join(limbs().map(|limb| &limb.far));
-            let mid = (levels == BatchLevels::MidAndFar)
-                .then(|| join(limbs().map(|limb| limb.mid.as_ref().unwrap())));
-            (far, mid)
-        });
-        let mut mesh = join(parts.iter().map(|(_, id)| meshes.get(*id).unwrap()));
-        pack_shading(&mut mesh);
-        let full_triangles = mesh.indices().unwrap().len() / 3;
+        let batch = Key {
+            compact: clustering.compact,
+            limbs: parts.iter().map(|&(_, id)| id).collect(),
+        };
+        let (handle, geometry) = if let Some(shared) = cache.lookup(&batch, levels) {
+            if crate::props::profile_builds() {
+                eprintln!(
+                    "3d_rigid_batch_shared parts={} dense={}",
+                    parts.len(),
+                    levels != BatchLevels::Full
+                );
+            }
+            (meshes.reserve_handle(), shared)
+        } else {
+            let recipe = parts
+                .iter()
+                .map(|(_, id)| sources[id])
+                .collect::<Option<Vec<_>>>();
+            let (handle, geometry) = build_batch(meshes, &parts, levels, clustering);
+            if let Some(recipe) = recipe {
+                let part = crate::props::ModelPart {
+                    mesh: handle.clone(),
+                    material: material.clone(),
+                    bounds: None,
+                    skinned: true,
+                };
+                reusable.push((
+                    format!("rigid-batch/{}/{recipe:?}", clustering.compact),
+                    crate::props::Model {
+                        parts: vec![part],
+                        ..default()
+                    },
+                ));
+            }
+            (handle, geometry)
+        };
         let mut joints = Vec::with_capacity(parts.len());
         for (entity, _) in parts {
             // The original leaves retain their scale, parent and pick bounds.
@@ -118,16 +188,6 @@ pub(in crate::creatures) fn batch(
                 .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
             joints.push(entity);
         }
-        if crate::props::profile_builds() {
-            eprintln!(
-                "3d_rigid_batch parts={} dense={} vertices={} bytes={} vertex_bytes={}",
-                joints.len(),
-                reduced.is_some(),
-                mesh.count_vertices(),
-                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len(),
-                mesh.get_vertex_buffer_size()
-            );
-        }
         // Local vertices are already in the owning joint's space.
         let inverse_bindposes = world
             .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
@@ -135,22 +195,6 @@ pub(in crate::creatures) fn batch(
                 Mat4::IDENTITY;
                 joints.len()
             ]));
-        let handle = meshes.add(mesh);
-        if let Some(recipe) = recipe {
-            let part = crate::props::ModelPart {
-                mesh: handle.clone(),
-                material: material.clone(),
-                bounds: None,
-                skinned: true,
-            };
-            reusable.push((
-                format!("rigid-batch/{recipe:?}"),
-                crate::props::Model {
-                    parts: vec![part],
-                    ..default()
-                },
-            ));
-        }
         let source = handle.id();
         let node = world
             .spawn((
@@ -166,19 +210,64 @@ pub(in crate::creatures) fn batch(
                 DynamicSkinnedMeshBounds,
             ))
             .id();
-        if let Some((far, mid)) = reduced {
-            let far = Reduced::new(far, full_triangles);
-            let mid = mid
-                .map(|mesh| Reduced::new(mesh, full_triangles))
-                .filter(|mesh| mesh.triangles > far.triangles);
-            detail.push(Candidate {
-                source,
-                nodes: vec![node],
-                geometry: Geometry::New(Box::new(Reductions { far, mid })),
-            });
-        }
+        detail.push(Candidate {
+            source,
+            nodes: vec![node],
+            geometry,
+            batch: Some(batch),
+        });
     }
     reusable
+}
+
+/// Build only on a cache miss. Cluster each limb in joint space before
+/// joining the palette, and pack the full mesh only after deriving levels.
+fn build_batch(
+    meshes: &mut Assets<Mesh>,
+    parts: &[(Entity, AssetId<Mesh>)],
+    levels: BatchLevels,
+    clustering: &mut Clustering,
+) -> (Handle<Mesh>, Geometry) {
+    let reduced = (levels != BatchLevels::Full).then(|| {
+        // A familiar limb may be paired with new neighbors. Only
+        // build its reductions if the assembled batch missed.
+        for &(_, id) in parts {
+            if !clustering.parts.contains_key(&id) {
+                clustering.for_batch(id, meshes.get(id).unwrap());
+            }
+        }
+        let limbs = || {
+            parts
+                .iter()
+                .map(|(_, id)| clustering.parts[id].as_deref().unwrap())
+        };
+        let far = join(limbs().map(|limb| &limb.far));
+        let mid = (levels == BatchLevels::MidAndFar)
+            .then(|| join(limbs().map(|limb| limb.mid.as_ref().unwrap())));
+        (far, mid)
+    });
+    let mut mesh = join(parts.iter().map(|(_, id)| meshes.get(*id).unwrap()));
+    pack_shading(&mut mesh);
+    let full_triangles = mesh.indices().unwrap().len() / 3;
+    if crate::props::profile_builds() {
+        eprintln!(
+            "3d_rigid_batch parts={} dense={} vertices={} bytes={} vertex_bytes={}",
+            parts.len(),
+            reduced.is_some(),
+            mesh.count_vertices(),
+            mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len(),
+            mesh.get_vertex_buffer_size()
+        );
+    }
+    let handle = meshes.add(mesh);
+    let geometry = reduced.map(|(far, mid)| {
+        let far = Reduced::new(far, full_triangles);
+        let mid = mid
+            .map(|mesh| Reduced::new(mesh, full_triangles))
+            .filter(|mesh| mesh.triangles > far.triangles);
+        Geometry::New(Box::new(Reductions { far, mid }))
+    });
+    (handle, geometry.unwrap_or(Geometry::Fixed(None)))
 }
 
 fn join<'a>(mut parts: impl Iterator<Item = &'a Mesh>) -> Mesh {
