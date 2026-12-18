@@ -37,9 +37,8 @@ const MID_GRID: Grid = Grid {
     min_reduction: 2,
     min_triangles: MIN_TRIANGLES,
 };
-// Large rigid surfaces can be too sparse to halve at 11 mm. Use a
-// wider intermediate grid on compact devices, keeping small parts and
-// deforming meshes on the finer grid.
+// The widest intermediate spacing accepted on compact devices. Keep
+// deforming meshes on the finer grid and check small rigid features.
 const COMPACT_BODY_GRID: Grid = Grid {
     cell: 0.016,
     ..MID_GRID
@@ -175,19 +174,35 @@ impl Clustering {
 /// Both grids sample the source. The far pass estimates whether the
 /// intermediate grid can be widened without losing dense features.
 fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
-    let far = clustered_mesh(mesh, far_grid(mesh, compact))?;
+    let far_policy = far_grid(mesh, compact);
+    let far = clustered_mesh(mesh, far_policy)?;
     let full_triangles = mesh.indices()?.len() / 3;
     let far_indices = far.indices()?.len();
-    let grid = if compact
-        && full_triangles >= 16_384
-        && far_indices / 3 > full_triangles / 10
-        && mesh.attributes().count() == 3
+    let compact_rigid = compact && mesh.attributes().count() == 3;
+    let mid = if compact_rigid && full_triangles >= 16_384 && far_indices / 3 > full_triangles / 10
     {
-        COMPACT_BODY_GRID
+        clustered_mesh(mesh, COMPACT_BODY_GRID)
+    } else if compact_rigid {
+        // Prefer the finer grid. A small or sparsely sampled limb that
+        // misses the 2:1 target might otherwise jump straight to full detail.
+        // Both attempts must keep the same islands protected at far zoom.
+        let fine = Grid {
+            cell: MID_GRID.cell,
+            ..far_policy
+        };
+        clustered_mesh(mesh, fine).or_else(|| {
+            clustered_mesh(
+                mesh,
+                Grid {
+                    cell: COMPACT_BODY_GRID.cell,
+                    ..far_policy
+                },
+            )
+        })
     } else {
-        MID_GRID
-    };
-    let mid = clustered_mesh(mesh, grid).filter(|m| m.indices().unwrap().len() > far_indices);
+        clustered_mesh(mesh, MID_GRID)
+    }
+    .filter(|m| m.indices().unwrap().len() > far_indices);
     Some(Clustered { far, mid })
 }
 
@@ -502,6 +517,7 @@ impl RenderMesh {
 }
 
 struct Variants {
+    small_mid: bool,
     full: Handle<Mesh>,
     full_triangles: usize,
     mid: Option<RenderMesh>,
@@ -516,7 +532,8 @@ impl Variants {
     fn handle(&self, level: Level) -> &Handle<Mesh> {
         match level {
             Level::Full => &self.full,
-            Level::Mid => self.mid.as_ref().map_or(&self.full, |m| &m.handle),
+            Level::NearMid if self.small_mid => &self.full,
+            Level::Mid | Level::NearMid => self.mid.as_ref().map_or(&self.full, |m| &m.handle),
             Level::Far => &self.far.handle,
         }
     }
@@ -526,6 +543,8 @@ impl Variants {
 enum Level {
     #[default]
     Full,
+    // Use intermediate meshes only on large surfaces.
+    NearMid,
     Mid,
     Far,
 }
@@ -548,10 +567,20 @@ impl Level {
         // portrait change can cross both boundaries in one frame.
         if pixels * FAR_GRID.cell < if self == Self::Far { 1.6 } else { 1.25 } {
             Self::Far
-        } else if pixels * MID_GRID.cell < if self == Self::Full { 1.25 } else { 1.6 } {
-            Self::Mid
-        } else {
+        } else if pixels * MID_GRID.cell >= if self == Self::Full { 1.25 } else { 1.6 } {
             Self::Full
+        } else {
+            // Silhouette details get a tighter limit than large surfaces.
+            let small_limit = if matches!(self, Self::Mid | Self::Far) {
+                1.4
+            } else {
+                1.25
+            };
+            if pixels * COMPACT_BODY_GRID.cell < small_limit {
+                Self::Mid
+            } else {
+                Self::NearMid
+            }
         }
     }
 }
@@ -633,6 +662,11 @@ impl Levels {
                                         RenderMesh::install(&mut assets, m)
                                     });
                             let variants = Arc::new(Variants {
+                                small_mid: batch
+                                    .as_ref()
+                                    .map_or(far.full_triangles < MIN_TRIANGLES, |key| {
+                                        key.small_mid
+                                    }),
                                 full: full.clone(),
                                 full_triangles: far.full_triangles,
                                 far: RenderMesh::install(&mut assets, far),
@@ -659,7 +693,11 @@ impl Levels {
 
     pub(crate) fn distant(&self) -> bool {
         self.level == Level::Far
-            || (self.level == Level::Mid && self.parts.iter().any(|(_, v)| v.mid.is_some()))
+            || (self.level != Level::Full
+                && self
+                    .parts
+                    .iter()
+                    .any(|(_, v)| v.handle(self.level) != &v.full))
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
@@ -756,6 +794,7 @@ pub(crate) fn report(
     let mut seen = HashSet::new();
     let mut intermediate = 0;
     let mut small_saved = 0;
+    let mut small_mid_saved = 0;
     let (mut bytes, mut full, mut selected, mut reduced) = (0, 0, 0, 0);
     let mut player_saved = 0;
     let mut player_selected = 0;
@@ -780,6 +819,9 @@ pub(crate) fn report(
             } else if let Some(mid) = variants.mid.as_ref().filter(|m| m.handle == mesh.0) {
                 intermediate += 1;
                 reduced += 1;
+                if variants.small_mid {
+                    small_mid_saved += variants.full_triangles - mid.triangles;
+                }
                 mid.triangles
             } else if mesh.0 == variants.full {
                 variants.full_triangles
@@ -801,6 +843,7 @@ pub(crate) fn report(
         "reduced_parts": reduced,
         "intermediate_parts": intermediate,
         "small_mesh_triangles_saved": small_saved,
+        "small_mid_triangles_saved": small_mid_saved,
         "player_triangles_saved": player_saved,
         "player_selected_triangles": player_selected,
     })

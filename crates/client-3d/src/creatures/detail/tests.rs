@@ -111,7 +111,7 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         }
         (count, unique)
     };
-    for grid in [FAR_GRID, MID_GRID, COMPACT_FAR_GRID] {
+    for grid in [FAR_GRID, MID_GRID, COMPACT_BODY_GRID, COMPACT_FAR_GRID] {
         let cell = grid.cell;
         let mut before = 0;
         let mut after = 0;
@@ -201,6 +201,51 @@ fn intermediate_grid_accepts_half_size_meshes_without_relaxing_far_limits() {
 }
 
 #[test]
+fn small_details_restore_earlier_than_broad_surfaces() {
+    let mut level = Level::Full;
+    for (pixels, expected) in [
+        (90., Level::NearMid),
+        (77., Level::Mid),
+        (83., Level::Mid),
+        (90., Level::NearMid),
+        (83., Level::NearMid),
+        (35., Level::Far),
+        (90., Level::NearMid),
+        (160., Level::Full),
+    ] {
+        level = level.select(pixels);
+        assert!(level == expected, "zoom at {pixels} px/unit");
+    }
+}
+
+#[test]
+fn compact_limbs_get_a_guarded_middle_level_before_falling_back_to_full() {
+    // Short, dense pieces can fit the fine grid even though they are below
+    // the large body threshold. A wider piece needs the 16 mm compact grid.
+    for (size, spacing, grid) in [(33, 0.006, MID_GRID), (65, 0.0085, COMPACT_BODY_GRID)] {
+        let source = patch(size, spacing);
+        let levels = clustered_levels(&source, true).expect("far level");
+        let mid = levels.mid.expect("intermediate level");
+        let expected = clustered_mesh(
+            &source,
+            Grid {
+                min_triangles: COMPACT_FAR_GRID.min_triangles,
+                guard_islands: true,
+                ..grid
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            mid.get_index_buffer_bytes(),
+            expected.get_index_buffer_bytes()
+        );
+        assert!(mid.indices().unwrap().len() > levels.far.indices().unwrap().len());
+        assert!(mid.indices().unwrap().len() * 2 <= source.indices().unwrap().len());
+        assert!(clustered_levels(&source, false).is_none_or(|levels| levels.mid.is_none()));
+    }
+}
+
+#[test]
 fn ungrouped_limbs_take_the_original_batch_reduction_and_remember_rejections() {
     let mut meshes = Assets::<Mesh>::default();
     let dense = meshes.add(sheet());
@@ -229,14 +274,18 @@ fn sheet() -> Mesh {
 }
 
 fn sheet_with_spacing(spacing: f32) -> Mesh {
+    patch(65, spacing)
+}
+
+fn patch(size: u32, spacing: f32) -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
-    for i in 0..65u32 {
-        for j in 0..65u32 {
+    for i in 0..size {
+        for j in 0..size {
             positions.push([i as f32 * spacing, j as f32 * spacing, 0.0]);
             if i > 0 && j > 0 {
-                let k = i * 65 + j;
-                indices.extend([k - 66, k - 1, k, k - 66, k, k - 65]);
+                let k = i * size + j;
+                indices.extend([k - size - 1, k - 1, k, k - size - 1, k, k - size]);
             }
         }
     }

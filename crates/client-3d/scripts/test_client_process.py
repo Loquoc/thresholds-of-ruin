@@ -3296,6 +3296,7 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreaterEqual(geometry["triangles"]["npc_body"],
                                 detail["selected_triangles"] - detail["player_selected_triangles"])
         self.assertGreaterEqual(geometry["triangles"]["player_body"], detail["player_selected_triangles"])
+        self.assertGreater(detail.get("small_mid_triangles_saved", 0), 0)
         self.assertGreater(detail["intermediate_parts"], 0)
         self.assertGreater(detail["selected_triangles"], 0)
         self.assertLessEqual(detail["selected_triangles"] * 2, detail["full_triangles"])

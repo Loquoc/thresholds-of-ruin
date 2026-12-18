@@ -14,6 +14,7 @@ enum BatchLevels {
     Full,
     Far,
     MidAndFar,
+    SmallMidAndFar,
 }
 
 /// Mesh IDs are generational and local to one worker. The ordered list
@@ -22,6 +23,7 @@ enum BatchLevels {
 pub(super) struct Key {
     compact: bool,
     limbs: Vec<AssetId<Mesh>>,
+    pub(super) small_mid: bool,
 }
 
 #[derive(Default)]
@@ -115,7 +117,15 @@ pub(in crate::creatures) fn batch(
             known
         } else {
             let levels = match clustering.for_batch(id, mesh) {
-                Some(levels) if levels.mid.is_some() => BatchLevels::MidAndFar,
+                Some(levels) if levels.mid.is_some() => {
+                    // Batch by the zoom transition of the individual limbs,
+                    // never the combined triangle count of the palette.
+                    if mesh.indices().unwrap().len() < MIN_TRIANGLES * 3 {
+                        BatchLevels::SmallMidAndFar
+                    } else {
+                        BatchLevels::MidAndFar
+                    }
+                }
                 Some(_) => BatchLevels::Far,
                 None => continue,
             };
@@ -147,6 +157,7 @@ pub(in crate::creatures) fn batch(
         let batch = Key {
             compact: clustering.compact,
             limbs: parts.iter().map(|&(_, id)| id).collect(),
+            small_mid: levels == BatchLevels::SmallMidAndFar,
         };
         let (handle, geometry) = if let Some(shared) = cache.lookup(&batch, levels) {
             if crate::props::profile_builds() {
@@ -242,7 +253,7 @@ fn build_batch(
                 .map(|(_, id)| clustering.parts[id].as_deref().unwrap())
         };
         let far = join(limbs().map(|limb| &limb.far));
-        let mid = (levels == BatchLevels::MidAndFar)
+        let mid = matches!(levels, BatchLevels::MidAndFar | BatchLevels::SmallMidAndFar)
             .then(|| join(limbs().map(|limb| limb.mid.as_ref().unwrap())));
         (far, mid)
     });
