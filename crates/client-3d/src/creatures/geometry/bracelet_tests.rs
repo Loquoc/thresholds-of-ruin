@@ -302,13 +302,18 @@ fn bracelet_production_caller_retains_forearm_layer_boundary() {
     // selection out of geometry. Emitted-geometry tests own actual clearance.
     let source = include_str!("biped.rs");
     let start = source
-        .find("let lower = kit.joint(fore,")
+        .find("let build_forearm = |p: &mut Parts|")
         .expect("forearm joint");
     let lower = &source[start..];
     let lower = &lower[..lower.find("let grip = kit").expect("hand boundary")];
     let call = "forearm.emit(p, body, side);";
     assert_eq!(source.matches(call).count(), 1);
     assert!(lower.contains(call), "plan remains in forearm frame");
+    for attach in ["kit.joint(", "kit.shared_joint("] {
+        let compact = lower.split_whitespace().collect::<String>();
+        assert!(compact.contains(&format!("{attach}fore,upper,body.elbow(),")));
+    }
+    assert_eq!(lower.matches("build_forearm").count(), 3);
     let source = include_str!("forearm_plan.rs");
     assert_eq!(
         source

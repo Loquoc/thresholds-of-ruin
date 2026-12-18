@@ -213,6 +213,46 @@ fn bare_arms_share_only_with_matching_pigment_and_layers() {
 }
 
 #[test]
+fn cloak_changes_preserve_arm_meshes_but_cuffs_and_plate_stay_distinct() {
+    use tor_protocol::livery::Livery;
+    let wearer = |armor, cloak: Option<&str>, gloves| {
+        let mut gear = Equipment::default();
+        if let Some(dye) = armor {
+            gear.select_finished("plate-mail", Some(dye)).unwrap();
+        }
+        if let Some(item) = cloak {
+            gear.select_finished(item, Some(Livery::VERDANT)).unwrap();
+        }
+        if gloves {
+            gear.select("riding-gloves").unwrap();
+        }
+        Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .equipped(gear)
+    };
+    let fore = [J::ForeL, J::ForeR];
+    for armor in [None, Some(Livery::CRIMSON)] {
+        let plain = wearer(armor, None, false);
+        let cape = wearer(armor, Some("opera-cloak"), false);
+        let gloved = wearer(armor, Some("hooded-cloak"), true);
+        check_upper_arms(plain.clone(), cape.clone(), true);
+        check_limbs(plain.clone(), cape, fore, true);
+        check_upper_arms(plain.clone(), gloved.clone(), true);
+        check_limbs(plain, gloved, fore, false);
+    }
+    let red = wearer(Some(Livery::CRIMSON), None, false);
+    let blue = wearer(Some(Livery::ROYAL), None, false);
+    check_upper_arms(red.clone(), blue.clone(), false);
+    check_limbs(red, blue, fore, false);
+}
+
+#[test]
 fn matching_grips_and_boots_share_across_houses_but_keep_their_own_finish() {
     use tor_protocol::livery::Livery;
     let wearer = |house, finish| {

@@ -93,6 +93,11 @@ pub(crate) struct OuterwearRecipe {
 }
 
 impl OuterwearAppearance {
+    /// Only these cuts add geometry to the upper and lower arms.
+    pub(crate) fn has_sleeves(self) -> bool {
+        matches!(self, Self::Robe | Self::MummyWrapping)
+    }
+
     pub const ALL: [Self; 12] = [
         Self::MummyWrapping,
         Self::FadedPall,

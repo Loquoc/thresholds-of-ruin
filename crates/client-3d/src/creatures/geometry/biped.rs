@@ -2234,18 +2234,28 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
     // The wrap owns the upper sleeve. Use the fitted cloth surface
     // directly, avoiding a second shell over hidden puffs and pauldrons.
     let wrap = l.equipment.wrap_robe(body.woman);
-    let plain = !kit.ghost
+    let outer_sleeve = l.equipment.outerwear().filter(|kind| kind.has_sleeves());
+    let light_cap = armor_item.and_then(armor_parts::shoulder_finish);
+    let plate = (metal && !wrap).then(|| {
+        let trim = armor_parts::limb_finish(l).trim;
+        let finish = PauldronFinish {
+            face: sleeve,
+            rim: trim.map_or(GILT, insignia::rgb),
+            ..PauldronFinish::STEEL
+        };
+        (finish, body.woman && trim.is_some())
+    });
+    let share_upper = !kit.ghost
         && !style.trailing_ghost()
         && !blocky
         && !furry
-        && !metal
-        && armor_item.is_none()
+        && (metal || light_cap.is_none())
         && styled.is_none()
         && outfit.trimmings.shoulders.is_none()
         && outfit.trimmings.armlets.is_none()
         && outfit.trimmings.peaks.is_none()
         && outfit.regalia.is_none()
-        && l.equipment.outerwear().is_none();
+        && outer_sleeve.is_none();
     for (side, arm, fore, hand) in [
         (1.0f32, J::ArmL, J::ForeL, J::HandL),
         (-1.0, J::ArmR, J::ForeR, J::HandR),
@@ -2292,9 +2302,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             if style.trailing_ghost() {
                 ghost::sleeve(p, body, side, l);
             }
-            if let (false, Some(mut finish)) =
-                (metal, armor_item.and_then(armor_parts::shoulder_finish))
-            {
+            if let (false, Some(mut finish)) = (metal, light_cap) {
                 // Lighter armours cap the shoulder over the sleeve, as on the sheets.
                 if let Some(dye) = l.equipment.finishes.body {
                     finish.face = if finish.leather {
@@ -2306,14 +2314,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 }
                 biped_pauldron(p, side, body, finish);
             }
-            if metal {
-                let limb = armor_parts::limb_finish(l);
-                let finish = PauldronFinish {
-                    face: sleeve,
-                    rim: limb.trim.map_or(GILT, insignia::rgb),
-                    ..PauldronFinish::STEEL
-                };
-                fitted_pauldron(p, side, body, finish, body.woman && limb.trim.is_some());
+            if let Some((finish, crested)) = plate {
+                fitted_pauldron(p, side, body, finish, crested);
                 // Rerebrace lames below the pauldron, each tucked under the last.
                 plate_lames(&mut p.metal, &rerebrace_lames(body), sleeve);
             }
@@ -2365,7 +2367,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             if let Some(color) = outfit.trimmings.peaks {
                 accessory_parts::peak(p, color, side, b);
             }
-            if let Some(outerwear) = l.equipment.outerwear() {
+            if let Some(outerwear) = outer_sleeve {
                 equipment_outerwear::emit_robe_sleeve_dyed(
                     p,
                     outerwear,
@@ -2376,8 +2378,18 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 );
             }
         };
-        let upper = if plain || (wrap && !kit.ghost) {
-            kit.shared_joint(arm, torso, shoulder, surface.source(), build)
+        let upper = if share_upper || (wrap && !kit.ghost) {
+            let source = if let Some((finish, crested)) = plate {
+                let shape = [b, arm_len, body.profile.muscle].map(f32::to_bits);
+                let face = finish.face.to_array().map(f32::to_bits);
+                let rim = finish.rim.to_array().map(f32::to_bits);
+                JointSource::Frequent(format!(
+                    "creature/plate/{shape:x?}/{face:x?}/{rim:x?}/{crested}/arm{tag}"
+                ))
+            } else {
+                surface.source()
+            };
+            kit.shared_joint(arm, torso, shoulder, source, build)
         } else {
             kit.joint(arm, torso, shoulder, &format!("arm{tag}"), build)
         };
@@ -2386,7 +2398,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             side,
             forearm.is_sided() || styled.is_some_and(|s| s.cut == SleeveCut::Bishop),
         );
-        let lower = kit.joint(fore, upper, body.elbow(), &fore_key, |p| {
+        let build_forearm = |p: &mut Parts| {
             forearm.emit(p, body, side);
             if let Some(sleeve) = styled.filter(|s| s.cut == SleeveCut::Bishop) {
                 bishop_sleeve::lower(
@@ -2401,7 +2413,23 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 let support = forearm_sleeve_form(b, arm_len, body.profile.muscle);
                 wedding_groom::bracer(p, &support, b, arm_len, regalia.metal);
             }
-        });
+        };
+        let lower = if kit.ghost
+            || furry
+            || blocky
+            || outfit.regalia.is_some()
+            || styled.is_some_and(|s| s.cut == SleeveCut::Bishop)
+        {
+            kit.joint(fore, upper, body.elbow(), &fore_key, build_forearm)
+        } else {
+            kit.shared_joint(
+                fore,
+                upper,
+                body.elbow(),
+                forearm.source(body, &fore_key),
+                build_forearm,
+            )
+        };
         let grip = kit
             .commands
             .spawn((

@@ -172,6 +172,28 @@ impl Plan {
             && self.outer_sleeve.is_none()
     }
 
+    /// Reuse the resolved forearm across clothing changes. A cloak can
+    /// change where a glove seats under a bell, even without a sleeve.
+    /// Preserve that decision before dropping the non-rendering back slot.
+    pub(super) fn source(mut self, body: HumanoidBody, part: &str) -> JointSource {
+        let under_bell = self.glove_under_cloth_bell();
+        if !self
+            .outer_sleeve
+            .is_some_and(OuterwearAppearance::has_sleeves)
+        {
+            self.outer_sleeve = None;
+            self.back_finish = None;
+        }
+        let shape = [body.build, body.arm_length, body.profile.muscle].map(f32::to_bits);
+        let wrist = self.glove.map(|_| body.hand.to_array().map(f32::to_bits));
+        let key = format!("creature/forearm/{shape:x?}/{wrist:x?}/{under_bell}/{self:?}/{part}");
+        if self.glove.is_none() && !matches!(self.surface, Surface::Bare(_)) {
+            JointSource::Frequent(key)
+        } else {
+            JointSource::Ordinary(key)
+        }
+    }
+
     /// Material batching remains downstream of these selected relationships:
     /// bracelet fits the selected support; outer sleeve fits retained pieces
     /// plus fur. An ordinary opaque bell covers a forearm-fitted glove cuff;
