@@ -222,10 +222,19 @@ impl ItemStore {
     }
 
     /// Derived candidates only; actor, equipment and residency eligibility stay live.
-    #[track_caller]
+    /// Reads the fuel index, then each fuelled item where it is.
     pub(crate) fn fuel_candidates(&self) -> impl Iterator<Item = (ItemId, &Item)> {
-        crate::read_set::scan();
-        self.fuel.iter().map(|id| (*id, &self.entries[id]))
+        crate::read_set::world(crate::WorldState::FuelledItems);
+        self.fuel.iter().map(|id| {
+            let item = &self.entries[id];
+            crate::read_set::item_at(item.location);
+            (*id, item)
+        })
+    }
+
+    /// Whether the fuel index differs from `base`'s.
+    pub(crate) fn fuel_changed(&self, base: &Self) -> bool {
+        !self.fuel.shares_storage(&base.fuel) && *self.fuel != *base.fuel
     }
 
     #[track_caller]

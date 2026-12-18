@@ -677,10 +677,62 @@ impl ActorStore {
         }
     }
 
-    #[track_caller]
+    /// Actors whose recovery depends on context, in identity order. Reads
+    /// the index, then each owner's region as it is yielded.
     pub fn contextual_recovery_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
-        self.contextual_recovery.iter().copied()
+        self.owners(
+            &self.contextual_recovery,
+            crate::WorldState::ContextualRecoveryOwners,
+        )
+    }
+
+    /// Whether any actor's recovery depends on context: a read of that index
+    /// alone.
+    pub(crate) fn has_contextual_recovery(&self) -> bool {
+        crate::read_set::world(crate::WorldState::ContextualRecoveryOwners);
+        !self.contextual_recovery.is_empty()
+    }
+
+    /// The members of an owner index: a read of the index as `key`, and of
+    /// each owner's region as it is yielded, never of the regions of actors
+    /// outside it.
+    fn owners<'a>(
+        &'a self,
+        index: &'a BTreeSet<ActorId>,
+        key: crate::WorldState,
+    ) -> impl Iterator<Item = ActorId> + 'a {
+        crate::read_set::world(key);
+        index.iter().map(|id| {
+            if let Some(actor) = self.entries.get(id) {
+                crate::read_set::region(actor.location.region);
+            }
+            *id
+        })
+    }
+
+    /// The owner indexes whose membership differs from `base`'s. Membership
+    /// follows the actors it lists, whose regions are written too.
+    pub(crate) fn changed_owner_indexes(&self, base: &Self) -> Vec<crate::WorldState> {
+        let differs = |now: &Shared<BTreeSet<ActorId>>, then: &Shared<BTreeSet<ActorId>>| {
+            !now.shares_storage(then) && **now != **then
+        };
+        [
+            (
+                crate::WorldState::ContextualRecoveryOwners,
+                differs(&self.contextual_recovery, &base.contextual_recovery),
+            ),
+            (
+                crate::WorldState::GuiseOwners,
+                differs(&self.guised_owners, &base.guised_owners),
+            ),
+            (
+                crate::WorldState::HallucinationClockOwners,
+                differs(&self.hallucination_clocks, &base.hallucination_clocks),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, changed)| changed.then_some(key))
+        .collect()
     }
 
     /// Derived lookup over only actors carrying one unsettled causal episode.
@@ -781,17 +833,19 @@ impl ActorStore {
             .collect()
     }
 
-    #[track_caller]
+    /// Whether any actor wears a guise: a read of that index alone.
     pub(crate) fn has_guises(&self) -> bool {
-        crate::read_set::scan();
+        crate::read_set::world(crate::WorldState::GuiseOwners);
         !self.guised_owners.is_empty()
     }
 
-    /// Actors carrying a hallucination clock, in identity order.
-    #[track_caller]
+    /// Actors carrying a hallucination clock, in identity order. Reads the
+    /// index, then each owner's region as it is yielded.
     pub(crate) fn hallucination_clock_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
-        self.hallucination_clocks.iter().copied()
+        self.owners(
+            &self.hallucination_clocks,
+            crate::WorldState::HallucinationClockOwners,
+        )
     }
 
     /// Detach only the handles a write of `id` touches: the chunk directory

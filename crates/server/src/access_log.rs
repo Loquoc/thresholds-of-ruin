@@ -95,17 +95,13 @@ pub fn take() -> Vec<CommitAccess> {
 /// estimate below doesn't count them as conflicts.
 const COMMIT_ORDERED: [WorldState; 2] = [WorldState::Events, WorldState::Tick];
 
-/// World-wide state whose reads are recorded, so a write to it conflicts
-/// only with the commits that read it.
-const KEYED: [WorldState; 1] = [WorldState::IntentionCount];
-
 fn barrier(access: &CommitAccess) -> bool {
     access.reads.as_ref().is_none_or(ReadSet::scanned)
         || access
             .writes
             .world
             .iter()
-            .any(|state| !COMMIT_ORDERED.contains(state) && !KEYED.contains(state))
+            .any(|state| !COMMIT_ORDERED.contains(state) && !state.reads_recorded())
 }
 
 /// Commits per step if `workers` ran commits ahead in commit order, each
@@ -149,7 +145,7 @@ pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
             .writes
             .world
             .iter()
-            .filter(|state| KEYED.contains(state))
+            .filter(|state| state.reads_recorded())
         {
             let last = keyed.entry(*state).or_default();
             *last = (*last).max(end);

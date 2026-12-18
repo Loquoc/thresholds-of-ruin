@@ -482,6 +482,16 @@ intention only when one region issued both. Unavailable actors' queued work
 resolves in identity order. Save format 106 records the per-region
 counters.
 
+**Owner indexes, done.** The guise, contextual-recovery, hallucination-clock
+and fuel indexes are world-wide keys. Asking whether one is empty reads its
+key alone. Listing its members reads the key and each member where it is,
+so a lit torch read in region 3 reads region 3. A commit writes the key only
+when the index's membership changes, which also writes the member's region.
+The same 64-step run now shows no intention-queue writes at all. The
+discovery, emitter and recovery scans are gone. The preparation pass and the
+footprint exclusion still scan on every commit, so every commit is still a
+barrier.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.

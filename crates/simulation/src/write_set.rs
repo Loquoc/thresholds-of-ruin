@@ -49,6 +49,14 @@ pub enum WorldState {
     /// How many intentions are queued, which bounds admission. The entries
     /// and their identities belong to their actors' regions.
     IntentionCount,
+    /// Which actors recover by context.
+    ContextualRecoveryOwners,
+    /// Which actors wear a guise.
+    GuiseOwners,
+    /// Which actors carry a hallucination clock.
+    HallucinationClockOwners,
+    /// Which items carry fuel.
+    FuelledItems,
     /// Region streaming: frozen and detached regions.
     Lifecycle,
     /// Scenario policy, floor activation and retrieval objectives.
@@ -59,6 +67,21 @@ pub enum WorldState {
     Planes,
     /// Script values, timers, bindings and hooks.
     Script,
+}
+
+impl WorldState {
+    /// Whether reads of this state are recorded ([`crate::read_set::ReadSet::world`]),
+    /// so a write to it conflicts only with the transitions that read it.
+    pub fn reads_recorded(self) -> bool {
+        matches!(
+            self,
+            Self::IntentionCount
+                | Self::ContextualRecoveryOwners
+                | Self::GuiseOwners
+                | Self::HallucinationClockOwners
+                | Self::FuelledItems
+        )
+    }
 }
 
 /// The regions and world-wide state a transition changed.
@@ -220,6 +243,10 @@ impl Game {
 
         // Region-partitioned state.
         record.actors(actors.changed_actors(&base.actors));
+        for index in actors.changed_owner_indexes(&base.actors) {
+            record.writes.world.insert(index);
+        }
+        record.world(WorldState::FuelledItems, items.fuel_changed(&base.items));
         for item in items.changed_items(&base.items) {
             record.item(item);
         }

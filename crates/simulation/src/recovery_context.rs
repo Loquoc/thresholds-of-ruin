@@ -186,7 +186,7 @@ impl Game {
         change: impl FnOnce(&mut Self) -> Result<R, GameError>,
     ) -> Result<R, GameError> {
         if !requires_candidate
-            && self.actors.contextual_recovery_owners().next().is_none()
+            && !self.actors.has_contextual_recovery()
             && (!self.lifecycle.discovery_started || !self.has_discovery_cues())
             // Setup geometry/placement is also a causal awareness/control event.
             // Keep its fallible reconciliation inside a rollback-capable owner.
@@ -207,7 +207,7 @@ impl Game {
     /// Called only at authoritative mutation/time boundaries. Unchanged policy
     /// never settles lazy time, and unrelated actors never request an observation.
     pub(crate) fn reconcile_recovery_contexts(&mut self) -> Result<(), GameError> {
-        if self.actors.contextual_recovery_owners().next().is_none()
+        if !self.actors.has_contextual_recovery()
             || self
                 .lifecycle
                 .recovery_contexts
