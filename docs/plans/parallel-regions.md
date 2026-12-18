@@ -482,7 +482,9 @@ checked. Kept regions join a settlement as supplemental regions do: their
 pins hold, but they never become floor-expansion roots. The transition that
 applies a growing plan keeps them the same way; settling the horizon alone
 would release them. Settlements inside a command, a wizard operation's
-preload and a host handoff, only grow too, unless the period is 0. Changed
+preload and a host handoff, only grow too, unless the period is 0. With
+settling this rare, the planning memo that reused the previous command's
+settlement no longer paid for its witness and was removed. Changed
 geometry, frozen regions, reference points, floor activation, a pending
 boundary, holds and relocation footprints still settle in full. A light that
 changed, or whose carrier did, needs only the regions it shines into to be
@@ -571,7 +573,7 @@ it live?
   `preparation_facts.rs`, plus their tests and specifications. About 19
   witness types in 11 files record what such a proof read. The mutation frame
   in `mutation_frame.rs` is already a shared form of this, but only the
-  settlement memo and the region contribution index use it.
+  region contribution index uses it.
 - **World-wide copy-on-write collections.** `Shared<BTreeMap<…>>` and
   `Shared<BTreeSet<…>>` indexes copy the whole collection on the first write
   after each candidate capture. Partitioning by region fixes both a
