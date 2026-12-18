@@ -416,15 +416,19 @@ enum Detail {
     Reduced,
     Compact,
     Batched,
+    CompactBatched,
 }
 
 impl Detail {
     fn for_actor(profile: &crate::render_profile::RenderProfile, own: bool) -> Self {
-        let mode = Self::for_npc(profile);
-        if own && mode != Self::Compact {
-            Self::Full
+        if !own {
+            return Self::for_npc(profile);
+        }
+        // The player's mesh budget is independent of NPC draw grouping.
+        if profile.lod && profile.lod_scale < 1.0 {
+            Self::Compact
         } else {
-            mode
+            Self::Full
         }
     }
 
@@ -436,14 +440,14 @@ impl Detail {
         // reserve the extra skin data for parts drawn in multiple passes.
         let automatic =
             cfg!(target_os = "windows") || (profile.shadows && profile.ambient_occlusion);
-        if profile.rigid_batches.unwrap_or(automatic) {
-            Self::Batched
-        } else if profile.lod_scale < 1.0 {
-            // Splitting rigid batches to reduce small parts costs more draws.
-            // Include smaller rigid surfaces only on unbatched, reduced-scale views.
-            Self::Compact
-        } else {
-            Self::Reduced
+        match (
+            profile.rigid_batches.unwrap_or(automatic),
+            profile.lod_scale < 1.0,
+        ) {
+            (false, false) => Self::Reduced,
+            (false, true) => Self::Compact,
+            (true, false) => Self::Batched,
+            (true, true) => Self::CompactBatched,
         }
     }
 }
@@ -508,13 +512,17 @@ impl Generator {
             hair.batch(&mut world, &mut self.meshes);
         }
         let mut detail = Vec::new();
-        let batches = if mode == Detail::Batched {
+        let compact = matches!(mode, Detail::Compact | Detail::CompactBatched);
+        let mut clustering = detail::Clustering::new(compact);
+        let batches = if matches!(mode, Detail::Batched | Detail::CompactBatched) {
             detail::rigid::batch(
                 &mut world,
                 &mut self.meshes,
                 &self.library,
                 rig.joint(J::Lift).expect("live rig root"),
                 &mut detail,
+                &mut clustering,
+                &mut self.sources.batches,
             )
         } else {
             Vec::new()
@@ -539,7 +547,7 @@ impl Generator {
                 &self.meshes,
                 &mut self.sources,
                 &models,
-                mode == Detail::Compact,
+                clustering,
             ));
         }
         let meshes = self.export_meshes(used, &models, &detail);
@@ -576,7 +584,9 @@ impl Generator {
         for id in detail.iter().filter_map(detail::Candidate::shared_source) {
             used.remove(&id);
             if crate::props::profile_builds() {
-                let mesh = self.meshes.get(id).expect("shared source");
+                let Some(mesh) = self.meshes.get(id) else {
+                    continue;
+                };
                 reused_bytes += mesh.get_vertex_buffer_size()
                     + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
             }
@@ -606,13 +616,18 @@ impl Prepared {
         parent: Entity,
         detail_sources: &mut detail::Sources,
     ) -> Rig {
-        let meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
+        let mut meshes = world.resource_scope(|world, mut library: Mut<PropLibrary>| {
             library.import_prepared(
                 &mut world.resource_mut::<Assets<Mesh>>(),
                 self.models,
                 self.meshes,
             )
         });
+        meshes.extend(
+            self.detail
+                .iter()
+                .filter_map(detail::Candidate::shared_batch),
+        );
         let entities: HashMap<_, _> = rig_entities(&self.world)
             .map(|source| {
                 (

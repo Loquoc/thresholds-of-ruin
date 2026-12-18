@@ -1886,6 +1886,53 @@ fn refusals_status_lines_and_the_end_screen_use_plain_words() {
 }
 
 #[test]
+fn livery_is_visible_on_guards_and_captured_shields_without_overwriting_the_guard() {
+    use tor_protocol::livery::{Livery, GUARD, SHIELD};
+    let guard = Livery::ROYAL.asset(GUARD).unwrap();
+    let shield = Livery::CRIMSON.asset(SHIELD).unwrap();
+    let mut snapshot = snapshot();
+    let o = &mut Arc::make_mut(&mut snapshot.state).observation;
+    o.visible_actors[1].asset = Some(guard.clone());
+    o.visible_actors[1].worn.push(WornView {
+        class: ItemClass::Armor,
+        slot: "shield".into(),
+        occurrence: 0,
+        appearance: "shield".into(),
+        asset: Some(shield.clone()),
+    });
+    let item = &mut o.ground_items[0].item;
+    item.asset = Some(shield.clone());
+    item.name = "shield".into();
+    item.class = ItemClass::Armor;
+    item.identity = "item.armor.fixture".parse().unwrap();
+    let mut app = App::new();
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    let state = app.state.as_ref().unwrap();
+    let unapproved = tor_client_ascii::describe(state, &app.palette, 2, 0);
+    assert!(!unapproved.contains("lion") && !unapproved.contains("fleur-de-lis"));
+    app.palette.apply(&PaletteUpdate {
+        revision: 1,
+        body: PaletteBody::Full {
+            assets: [guard, shield].into(),
+        },
+    });
+    let wearer = tor_client_ascii::describe(state, &app.palette, 2, 0);
+    assert!(wearer.starts_with("F - a ruin scout"), "{wearer}");
+    assert!(
+        wearer.contains("royal blue with a fleur-de-lis"),
+        "{wearer}"
+    );
+    assert!(
+        wearer.contains("holding a shield (crimson with a lion)"),
+        "{wearer}"
+    );
+    assert_eq!(
+        tor_client_ascii::describe(state, &app.palette, -1, 0),
+        "L - a shield (crimson with a lion)."
+    );
+}
+
+#[test]
 fn map_look_and_inventory_share_assets_without_renaming_disclosed_things() {
     let mut snapshot = snapshot();
     let o = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;

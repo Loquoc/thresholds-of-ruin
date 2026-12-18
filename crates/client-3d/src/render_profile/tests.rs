@@ -2,6 +2,16 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 
 #[test]
+fn normal_tablet_presentation_prefers_the_latest_ready_frame() {
+    use bevy::window::PresentMode;
+    assert_eq!(present_mode(true, false), PresentMode::Mailbox);
+    assert_eq!(present_mode(false, false), PresentMode::Fifo);
+    for android in [false, true] {
+        assert_eq!(present_mode(android, true), PresentMode::AutoNoVsync);
+    }
+}
+
+#[test]
 fn npc_lod_scale_is_independent_of_surface_scale() {
     let profile = RenderProfile::parse(true, "low,scale=0.4,lod_scale=0.75").unwrap();
     assert_eq!(profile.scale, 0.4);

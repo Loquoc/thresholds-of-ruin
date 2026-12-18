@@ -46,7 +46,7 @@ pub use aim::{
 };
 pub use appearance::{
     actor_model, creature_model, effect_object_model, item_model, item_surface, object_model,
-    wearing, CreatureModel, ItemModel, ItemSurface, Wearing,
+    wearing, CreatureModel, ItemModel, ItemSurface, WearFinishes, Wearing,
 };
 pub use commands::{
     offset, request_from, AbilityTarget, Cmd, Input, ProjectileStep, MAX_PLACE_NAME,

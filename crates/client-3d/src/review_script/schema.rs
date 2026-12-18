@@ -10,6 +10,8 @@ use tor_client_3d_model::CreatureModel;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Script {
+    #[serde(default)]
+    pub lighting: ReviewLight,
     pub version: u32,
     pub hz: u32,
     pub viewport: [u32; 2],
@@ -33,6 +35,15 @@ pub(super) struct Script {
     #[serde(default)]
     pub captures: Vec<Capture>,
 }
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReviewLight {
+    #[default]
+    Daylight,
+    Torch,
+    Shade,
+}
+
 fn default_floor() -> [f32; 3] {
     [0.2, 0.21, 0.23]
 }
@@ -64,6 +75,8 @@ impl EffectCapture {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GroundProp {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub livery: Option<String>,
     #[serde(default)]
     pub asset: Option<String>,
     #[serde(default)]
@@ -94,6 +107,7 @@ pub(super) fn item_model(name: &str) -> Result<tor_client_3d_model::ItemModel, S
         Fruit,
         Torch,
         Staff,
+        Shield,
         LeatherArmor,
         StuddedLeather,
         RingMail,
@@ -128,6 +142,8 @@ pub(super) struct Actor {
     pub held_item: Option<String>,
     #[serde(default)]
     pub held_asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_livery: Option<String>,
     pub id: String,
     pub model: String,
     pub seed: u64,
@@ -137,6 +153,8 @@ pub(super) struct Actor {
     pub carriage: WalkingCarriage,
     pub outfit: String,
     pub equipment: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub livery: Option<String>,
     pub position: [f32; 3],
     pub yaw: f32,
 }
@@ -165,8 +183,12 @@ pub(super) struct Event {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Operation {
+    Hit {},
+    Dodge {},
     Action {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spell_target: Option<[f32; 3]>,
     },
     Death {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,6 +262,45 @@ pub(super) fn model(name: &str) -> Result<CreatureModel, String> {
         .find(|m| format!("{m:?}") == name)
         .ok_or_else(|| format!("unknown model {name}"))
 }
+fn finish(name: &str) -> Result<tor_protocol::livery::Livery, String> {
+    tor_protocol::livery::Livery::PRESETS
+        .into_iter()
+        .find(|(id, _)| *id == name)
+        .map(|(_, finish)| finish)
+        .ok_or_else(|| format!("unknown livery {name}"))
+}
+
+pub(super) fn item_finish(
+    kind: tor_client_3d_model::ItemModel,
+    asset: Option<&str>,
+    name: Option<&str>,
+) -> Result<tor_client_3d_model::ItemSurface, String> {
+    use tor_client_3d_model::{ItemModel, ItemSurface};
+    let surface = tor_client_3d_model::item_surface(kind, asset.unwrap_or_default());
+    let Some(name) = name else {
+        return Ok(surface);
+    };
+    if surface.finish().is_some() {
+        return Err("item already has a livery".into());
+    }
+    let dye = finish(name)?;
+    match kind {
+        ItemModel::Shield => Ok(ItemSurface::Shield(dye)),
+        ItemModel::Placeholder
+        | ItemModel::Fruit
+        | ItemModel::Bandage
+        | ItemModel::Ration
+        | ItemModel::Coins
+        | ItemModel::Tablet
+        | ItemModel::Potion
+        | ItemModel::Scroll
+        | ItemModel::Gem
+        | ItemModel::Stairs
+        | ItemModel::Corpse => Err("item has no livery surfaces".into()),
+        _ => Ok(surface.with_finish(dye)),
+    }
+}
+
 pub(super) fn equipment(items: &[String]) -> Result<Equipment, String> {
     let mut result = Equipment::default();
     let mut seen = HashSet::new();
@@ -247,7 +308,15 @@ pub(super) fn equipment(items: &[String]) -> Result<Equipment, String> {
         if !seen.insert(item) {
             return Err(format!("duplicate equipment {item}"));
         }
-        result.select(item)?;
+        if let Some(name) = item.strip_prefix("shield:") {
+            if result.shield.replace(finish(name)?).is_some() {
+                return Err("duplicate shield".into());
+            }
+        } else if let Some((name, dye)) = item.rsplit_once(':') {
+            result.select_finished(name, Some(finish(dye)?))?;
+        } else {
+            result.select(item)?;
+        }
     }
     Ok(result)
 }
@@ -286,7 +355,11 @@ impl Actor {
         let wardrobe = Wardrobe::parse(&self.outfit)
             .ok_or_else(|| format!("unknown outfit {}", self.outfit))?;
         let gear = equipment(&self.equipment)?;
-        base.composed(wardrobe, gear)
+        if self.livery.is_some() && !base.supports_livery() {
+            return Err("livery requires a clothed model".into());
+        }
+        base.liveried(self.livery.as_deref().map(finish).transpose()?)
+            .composed(wardrobe, gear)
             .map_err(|error| format!("{}: {error}", self.id))
     }
 }
@@ -328,6 +401,9 @@ impl Script {
         Ok(result)
     }
     fn validate(&self, timeline: Timeline) -> Result<(), String> {
+        if (timeline == Timeline::Live || self.dungeon) && self.lighting != ReviewLight::Daylight {
+            return Err("lighting overrides require a studio capture".into());
+        }
         if timeline == Timeline::Live && !self.effects.is_empty() {
             return Err("effect track is capture-only".into());
         }
@@ -387,7 +463,11 @@ impl Script {
             if (self.ground_labels || self.pile_picker) && item.disclosed_name.is_none() {
                 return Err("ground labels require explicit disclosed names".into());
             }
-            item_model(&item.model)?;
+            item_finish(
+                item_model(&item.model)?,
+                item.asset.as_deref(),
+                item.livery.as_deref(),
+            )?;
             if !vector(item.position) || !item.yaw.is_finite() || item.yaw.abs() > 360.0 {
                 return Err("invalid ground item placement".into());
             }
@@ -428,12 +508,17 @@ impl Script {
                 .held_asset
                 .as_deref()
                 .is_some_and(|asset| !review_asset(asset))
-                || (actor.held_asset.is_some() && actor.held_item.is_none())
+                || ((actor.held_asset.is_some() || actor.held_livery.is_some())
+                    && actor.held_item.is_none())
             {
                 return Err("invalid held appearance asset".into());
             }
             if let Some(kind) = &actor.held_item {
-                item_model(kind)?;
+                item_finish(
+                    item_model(kind)?,
+                    actor.held_asset.as_deref(),
+                    actor.held_livery.as_deref(),
+                )?;
                 if timeline == Timeline::Live {
                     return Err("held item review is capture-only".into());
                 }
@@ -515,10 +600,25 @@ impl Script {
                 .find(|a| a.id == event.actor)
                 .ok_or("unknown event actor")?;
             match &event.operation {
-                Operation::Action { name } => {
-                    action(name)?;
+                Operation::Action { name, spell_target } => {
+                    let motion = action(name)?;
+                    if let Some(point) = spell_target {
+                        if timeline != Timeline::Capture
+                            || !vector(*point)
+                            || !matches!(motion, Some(Move::Cast(_) | Move::Hex))
+                        {
+                            return Err(
+                                "spell_target requires a bounded Cast or Hex capture".into()
+                            );
+                        }
+                    }
                     if event.tick == 0 {
                         return Err("actions start at tick 1 or later".into());
+                    }
+                }
+                Operation::Hit {} | Operation::Dodge {} => {
+                    if event.tick == 0 {
+                        return Err("reactions start at tick 1 or later".into());
                     }
                 }
                 Operation::Death { .. } => {

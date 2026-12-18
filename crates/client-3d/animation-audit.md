@@ -114,17 +114,36 @@ at gameplay scale. At tick 17 the wrist previously dropped to the thigh.
 The hand now stays forward, though the commoner still has a closed fist.
 These changes affect biped poses. Ice and Aquator keep their own animations.
 
+### Filch
+
+In the [Nymph and Leprechaun scene](review-scripts/fey-filch.json), the
+shoulder and elbow now move together from contact to the waist. The right
+hand used to dip and push forward a second time. Across ticks 22–37 at
+50 Hz, the largest single-frame displacement of that hand fell from 0.094
+to 0.051 world units for the Nymph and from 0.074 to 0.040 for the
+Leprechaun. The contact position at tick 22 and the paths of both feet
+matched the original Windows captures. No item appears in the hand.
+
+### Cast and Hex
+
+The [spell release scene](review-scripts/spell-release.json) compares a
+Mage's right hand with the midpoint between a Leprechaun's hands. The
+fallback origin used to miss those points by 0.317 and 0.080 world units
+respectively. In the 50 Hz Windows captures both errors fell below 0.000001.
+At launch the client samples the posed hierarchy once. A missing rig or
+hand keeps the old estimate. Server-supplied paths remain authoritative.
+The origin is the start of the flight. The first visible frame can show
+the bolt farther along if the frame spans the release time.
+
 ### Remaining checks
 
 - **Strike** needs a second pass at small projected sizes. Check the hand
   and equipment trajectory in world space during the turn. Keep Strike's
   existing cloak clearance and the planted rear foot. Check free-hand
   expression during Touch separately from the reach.
-- **Cast and Hex** still need a comparison of the hand and effect origin on
-  different rigs. Keep Hex's symmetrical sustained gesture distinct.
-- **Gesture, Filch, SpectralTouch, Focus, Drain, Guard, Step, Mend,
+- **Gesture, SpectralTouch, Focus, Drain, Guard, Step, Mend,
   Breath, Gaze and Bite** need role-specific checks rather than a blanket
-  speed change. Verify Filch's empty-hand withdrawal, the ghost's open-palm
+  speed change. Verify the ghost's open-palm
   reach, the guard silhouette, the kneeling support in Mend and the direction
   of gaze and breath against an actual target. An accent alone will not make
   identical silhouettes distinguishable from the normal game camera.
@@ -144,9 +163,13 @@ These changes affect biped poses. Ice and Aquator keep their own animations.
   Test moving takeoff and 16/33/50 ms frame intervals. The forced lineup
   jump does not produce the same lift for non-bipeds. Judge displacement
   of feet and hips rather than the action timer.
-- **Hurt and dodge** add root motion after support. A dodge can move the
-  whole actor sideways 0.28 units with a 0.25-radian roll. Recoil through
-  the upper body first and use an explicit side step and replant for dodge.
+- **Hurt and dodge** now share the [standing support](src/creatures/animation/stance.rs)
+  with ordinary idle poses. Compare the Hero and Sentinel in
+  [standing reactions](review-scripts/standing-reactions.json). Both ankles
+  hold through recoil. One foot lifts, steps out and replants during a
+  dodge while the other stays put. At 50 Hz the supporting foot previously
+  shifted over 0.21 world units on each actor. It now moves less than 0.001.
+  Attacks and travel retain their own leg motion.
 - **Death and revival** have readable distinct endings in
   [death variants](review-scripts/death-variants.json). The largest sampled
   60 Hz changes inside Collapse, Stagger and Dramatic were 6.7°, 9.4° and
@@ -157,6 +180,12 @@ These changes affect biped poses. Ice and Aquator keep their own animations.
   Keep the shared settled corpse and the existing signature releases.
 
 ## 3. Separate idle gestures, antics and secondary motion
+
+- **Standing balance**. Heroes, Sentinels, Scouts, casters, commoners,
+  Orcs, Nymphs and Vampires shift their weight over soft knees. The hips
+  counter the rib cage, the elbows follow the breath and the head steadies.
+  The first 240 ms ease from straight legs into the supported stance.
+  The independent foot contacts leave the existing gestures free to play.
 
 - **Leprechaun wrist**. At 1.317 seconds in forced antic 3, the right hand
   turned 158.9° in one 60 Hz frame and 156.5° at 120 Hz. The other 19
@@ -283,7 +312,7 @@ approaches. The shared 7% strike ramp lasts only 43.4 ms on a basic Strike.
 | Dragon and Griffin | The raised skull and sustained open jaw distinguish breath. Griffin wings open for the call. Check both at gameplay scale with the effect visible. |
 | Jabberwock and Xeroc | The rake and ambush now extend over 100 ms. Keep the late jaw warning. The forced Xeroc Strike (49.4° at a front hoof) is a separate action. |
 | Aquator and Ice | The tips and fan shapes are more informative than the torso. Corrosion uses Touch, with both tendril roots following the body's approach before delayed tip recoil. The 78.9° hind shin step was a forced Aquator Shove. |
-| Serpents and Rattlesnake | The bite opens and closes clearly. The side capture crops the snout at extension. Widen the camera and measure jaw, tongue and segment paths separately. |
+| Serpents and Rattlesnake | The raised view shows the bends tighten and release. The profile includes the snout at extension. Watch the fangs fold against the palate as the eye line moves forward. |
 | Equines and Centaur | Prioritize hoof drift through braking, rearing and turning. Keep the Centaur's independent spear aligned to the grip. |
 | Flytrap, Wisp and marker | The Flytrap now closes from the displayed gape independently of stalk recoil. Check the Wisp's independent motes and the marker's lack of anatomical gestures separately. |
 
@@ -323,6 +352,19 @@ tips after contact and uses the same approach when a fall interrupts it.
 Sampling the local rotations at 25 Hz with offsets every 5 ms, the peak
 Jabberwock forearm step fell from 74.7° to 44.8° and the peak Aquator
 tendril root step from 57.5° to 37.1°.
+
+The [rattlesnake bite](review-scripts/rattlesnake-bite.json) now separates
+the 100 ms neck extension from the final jaw snap. The snake and rattler
+straighten opposing bends to reach forward while keeping the links the
+same length. The cheek stripe frames the eye, and the rattler repeats
+its dorsal pattern on the crown for the elevated camera.
+
+In 760 × 600 Windows low-profile captures at 60 Hz, the largest horizontal
+snout step in the same widened profile fell from 86 to 43 pixels. In the
+raised view, between ticks 27 and 34, the head advanced 80 pixels in both
+versions while horizontal rattle drift fell from 63 to 16 pixels. These
+are projected silhouette measurements from the scripted seed 42 bite.
+The separate pose tests sample both species at 25, 30 and 60 Hz.
 
 ## 5. Put related effects on one clock
 

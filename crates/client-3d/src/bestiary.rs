@@ -747,7 +747,7 @@ fn direct(
     mut library: ResMut<PropLibrary>,
     mut meshes: ResMut<Assets<Mesh>>,
     diagnostics: Res<Diagnostics>,
-    mut actors: Query<(&Pacer, &mut Anim, &mut Transform, &mut Visibility)>,
+    mut actors: Query<(Entity, &Pacer, &mut Anim, &mut Transform, &mut Visibility)>,
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -798,7 +798,7 @@ fn direct(
     if diagnostics.idles {
         // Everyone at rest, one row at a time, with a shot every so often.
         let showing = ((now / IDLE) as usize).min(GROUPS - 1);
-        for (pacer, mut anim, _, mut visibility) in &mut actors {
+        for (_, pacer, mut anim, _, mut visibility) in &mut actors {
             anim.target_yaw = Some(0.0);
             *visibility = shown(pacer.row == showing);
         }
@@ -822,7 +822,7 @@ fn direct(
         } else {
             schedule()
         };
-        for (pacer, mut anim, mut transform, mut visibility) in &mut actors {
+        for (entity, pacer, mut anim, mut transform, mut visibility) in &mut actors {
             // Only the performing row is shown, so no other row stands
             // between it and the camera.
             *visibility = shown(pacer.row == group);
@@ -844,8 +844,7 @@ fn direct(
                         &mut commands,
                         &mut library,
                         &mut meshes,
-                        pacer,
-                        transform.translation,
+                        (entity, transform.translation, pacer.height),
                         &mut anim,
                         cue,
                     );
@@ -867,7 +866,7 @@ fn direct(
         // Portraits: each creature close up, at rest and then in its signature move.
         let start = CYCLE * GROUPS as f32;
         let current = ((now - start) / PORTRAIT).max(0.0) as usize;
-        for (pacer, mut anim, mut transform, mut visibility) in &mut actors {
+        for (entity, pacer, mut anim, mut transform, mut visibility) in &mut actors {
             transform.translation = pacer.home;
             anim.target_yaw = Some(0.0);
             if diagnostics.photos {
@@ -908,8 +907,7 @@ fn direct(
                     &mut commands,
                     &mut library,
                     &mut meshes,
-                    pacer,
-                    transform.translation,
+                    (entity, transform.translation, pacer.height),
                     &mut anim,
                     Cue::Do(m),
                 );
@@ -954,24 +952,15 @@ fn perform(
     commands: &mut Commands,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
-    pacer: &Pacer,
-    origin: Vec3,
+    source: (Entity, Vec3, f32),
     anim: &mut Anim,
     cue: Cue,
 ) {
     match cue {
         Cue::Do(m) => {
             anim.act(m);
-            let target = (origin + Vec3::Z * 1.4, 1.6);
-            creatures::stage(
-                commands,
-                library,
-                meshes,
-                m,
-                (origin, pacer.height),
-                Some(target),
-                true,
-            );
+            let target = (source.1 + Vec3::Z * 1.4, 1.6);
+            creatures::stage(commands, library, meshes, m, source, Some(target), true);
         }
         Cue::Hit => anim.hit(0.0),
         Cue::Miss => anim.miss(0.0),

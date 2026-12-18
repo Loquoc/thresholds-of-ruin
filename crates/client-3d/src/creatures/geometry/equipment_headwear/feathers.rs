@@ -99,7 +99,18 @@ pub(super) fn feather_section(
     ]
 }
 
+#[cfg(test)]
 pub(super) fn plume_feather(b: &mut Builder, lane: f32, layer: f32, style: FeatherStyle) {
+    plume_feather_dyed(b, lane, layer, style, default());
+}
+
+pub(super) fn plume_feather_dyed(
+    b: &mut Builder,
+    lane: f32,
+    layer: f32,
+    style: FeatherStyle,
+    dye: crate::props::Finish,
+) {
     let mut path = plume_path(lane, layer, style);
     // Cluster roots around the mount rather than gathering every vane into
     // one fan apex. Cream feathers sit as shorter overlapping shoulder tufts.
@@ -108,9 +119,10 @@ pub(super) fn plume_feather(b: &mut Builder, lane: f32, layer: f32, style: Feath
         point.x += (layer - 1.0) * 0.009 * (1.0 - t);
         point.z += (lane * 9.0 + layer).sin() * 0.012 * (1.0 - t);
     }
-    emit_feather_vane(b, &path, lane, layer, style);
+    emit_feather_vane_dyed(b, &path, lane, layer, style, dye);
 }
 
+#[cfg(test)]
 pub(super) fn emit_feather_vane(
     b: &mut Builder,
     path: &FeatherPath,
@@ -118,10 +130,21 @@ pub(super) fn emit_feather_vane(
     layer: f32,
     style: FeatherStyle,
 ) {
+    emit_feather_vane_dyed(b, path, lane, layer, style, default());
+}
+
+pub(super) fn emit_feather_vane_dyed(
+    b: &mut Builder,
+    path: &FeatherPath,
+    lane: f32,
+    layer: f32,
+    style: FeatherStyle,
+    dye: crate::props::Finish,
+) {
     let pigment = (if style == FeatherStyle::CurledCream {
-        CREAM
+        dye.secondary(CREAM)
     } else {
-        RED
+        dye.primary(RED)
     }) * (0.90 + 0.10 * (lane * 7.0 + layer).cos());
     // Adjacent panels and the ridge own the same section coordinates. Resolve
     // each station once, retaining only the current pair and the ridge points.
@@ -183,15 +206,21 @@ pub(super) fn cream_covert_path(lane: f32) -> FeatherPath {
         .expect("fixed feather station inventory")
 }
 
+#[cfg(test)]
 pub(super) fn cream_coverts(b: &mut Builder) {
+    cream_coverts_dyed(b, default());
+}
+
+pub(super) fn cream_coverts_dyed(b: &mut Builder, dye: crate::props::Finish) {
     for i in 0..9 {
         let lane = i as f32 / 4.0 - 1.0;
-        emit_feather_vane(
+        emit_feather_vane_dyed(
             b,
             &cream_covert_path(lane),
             lane,
             0.25,
             FeatherStyle::CurledCream,
+            dye,
         );
     }
 }

@@ -4,6 +4,9 @@
 use super::super::outfit::{Earrings, Neck};
 use super::*;
 
+#[path = "sentinel_helm.rs"]
+mod sentinel_helm;
+
 #[derive(Clone, Copy, Debug)]
 struct Finish {
     headwear: Headwear,
@@ -17,6 +20,16 @@ struct Finish {
 #[derive(Clone, Copy)]
 pub(super) struct Recipe {
     finish: Finish,
+}
+
+// A separate helmet keeps its issued metal and crest, independent of
+// any outfit underneath. An unmarked one retains the workshop defaults.
+fn helm_dye(look: &Look) -> tor_protocol::livery::Livery {
+    if look.equipment.head.is_some() {
+        look.equipment.finishes.head.unwrap_or_default()
+    } else {
+        look.livery.unwrap_or_default()
+    }
 }
 
 impl Recipe {
@@ -33,7 +46,8 @@ impl Recipe {
                 neck_band: outfit.trimmings.neck,
                 earrings: outfit.trimmings.earrings,
                 cuirass: outfit.outer == Some(Outer::Cuirass),
-                hood_binding: equipped_hood.map(|kind| kind.recipe().trim),
+                hood_binding: equipped_hood
+                    .map(|kind| kind.recipe_dyed(look.equipment.finishes.back).trim),
                 seat_hood_locks: equipped_hood.is_some(),
             },
         }
@@ -41,7 +55,17 @@ impl Recipe {
 
     pub(super) fn key(&self, look: &Look) -> String {
         let body = look.body_key.as_deref().unwrap_or(&look.key);
-        format!("{body}:{:?}", self.finish)
+        let mut key = format!("{body}:{:?}", self.finish);
+        if let Some(finish) = look.equipment.finishes.head {
+            key.push_str(&format!(":gear:{finish:?}"));
+        } else if matches!(self.finish.headwear, Headwear::Helm) {
+            let dye = helm_dye(look);
+            let finish = (dye.primary, dye.metal, dye.trim);
+            if finish != (None, None, None) {
+                key.push_str(&format!(":helm:{finish:?}"));
+            }
+        }
+        key
     }
 
     pub(super) fn emit(&self, p: &mut Parts, l: &Look, body: HumanoidBody) {
@@ -256,64 +280,73 @@ impl Recipe {
                 let has_scalp_hair = grows_scalp_hair(l);
                 match headwear {
                     Headwear::Equipment(kind) => {
-                        equipment_headwear::emit(p, kind);
+                        equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
                         // Covered scalp stays hidden; the selected hairstyle
                         // emerges below the equipment's actual rear opening.
                         equipment_hair(p, l, kind);
                     }
                     Headwear::Helm => {
+                        let dye = helm_dye(l);
+                        let face = dye.metal.map_or(STEEL, insignia::metal);
+                        let trim = dye.trim.map_or(HELM_RIM, insignia::rgb);
                         let mut helm_shell = p.metal.empty_like();
-                        native_helm_shell(&mut helm_shell);
-                        // Retain shell-only support; visor, face and plume are not fit surfaces.
-                        // The visor: a dark slit, a raised ridge down the face, breathing holes.
-                        p.matte.cuboid(
-                            Vec3::new(0.0, 0.17, 0.128),
-                            Vec3::new(0.095, 0.011, 0.02),
-                            Quat::IDENTITY,
-                            DARK,
-                        );
-                        p.metal.cuboid(
-                            Vec3::new(0.0, 0.12, 0.138),
-                            Vec3::new(0.01, 0.06, 0.012),
-                            Quat::IDENTITY,
-                            STEEL * 1.1,
-                        );
-                        for side in [-1.0f32, 1.0] {
-                            for k in 0..3 {
-                                p.matte.blob(
-                                    Vec3::new(side * 0.05, 0.085 + k as f32 * 0.02, 0.124),
-                                    Vec3::splat(0.006),
-                                    0,
-                                    0.0,
-                                    DARK,
+                        native_helm_shell(&mut helm_shell, face);
+                        if let (true, Some(primary), Some(_)) = (fem, dye.primary, dye.metal) {
+                            sentinel_helm::dress(p, dye, insignia::rgb(primary));
+                        } else {
+                            // Retain shell-only support; visor, face and plume are not fit surfaces.
+                            // The visor: a dark slit, a raised ridge down the face, breathing holes.
+                            p.matte.cuboid(
+                                Vec3::new(0.0, 0.17, 0.128),
+                                Vec3::new(0.095, 0.011, 0.02),
+                                Quat::IDENTITY,
+                                DARK,
+                            );
+                            insignia::plate(p, dye.metal).cuboid(
+                                Vec3::new(0.0, 0.12, 0.138),
+                                Vec3::new(0.01, 0.06, 0.012),
+                                Quat::IDENTITY,
+                                face * 1.1,
+                            );
+                            for side in [-1.0f32, 1.0] {
+                                for k in 0..3 {
+                                    p.matte.blob(
+                                        Vec3::new(side * 0.05, 0.085 + k as f32 * 0.02, 0.124),
+                                        Vec3::splat(0.006),
+                                        0,
+                                        0.0,
+                                        DARK,
+                                    );
+                                }
+                            }
+                            // A plume of the house colour sweeping back from the crest.
+                            for k in 0..6 {
+                                let spread = (k as f32 - 2.5) * 0.012;
+                                let base = Vec3::new(spread, 0.33, 0.03);
+                                tube(
+                                    &mut p.matte,
+                                    &[
+                                        base,
+                                        base + Vec3::new(0.0, 0.09, -0.04),
+                                        base + Vec3::new(spread, 0.1, -0.16),
+                                        base + Vec3::new(spread * 2.0, 0.02, -0.26),
+                                    ],
+                                    &[
+                                        (0.016, 0.022),
+                                        (0.018, 0.026),
+                                        (0.013, 0.018),
+                                        (0.002, 0.002),
+                                    ],
+                                    dye.primary.map_or(l.cloth, insignia::rgb)
+                                        * (0.9 + 0.04 * k as f32),
                                 );
                             }
                         }
-                        native_helm_rim(&mut p.metal, &helm_shell);
-                        p.metal.absorb(helm_shell);
+                        let surface = insignia::plate(p, dye.metal);
+                        native_helm_rim(surface, &helm_shell, trim);
+                        surface.absorb(helm_shell);
                         if fem && has_scalp_hair {
                             braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
-                        }
-                        // A plume of the house colour sweeping back from the crest.
-                        for k in 0..6 {
-                            let spread = (k as f32 - 2.5) * 0.012;
-                            let base = Vec3::new(spread, 0.33, 0.03);
-                            tube(
-                                &mut p.matte,
-                                &[
-                                    base,
-                                    base + Vec3::new(0.0, 0.09, -0.04),
-                                    base + Vec3::new(spread, 0.1, -0.16),
-                                    base + Vec3::new(spread * 2.0, 0.02, -0.26),
-                                ],
-                                &[
-                                    (0.016, 0.022),
-                                    (0.018, 0.026),
-                                    (0.013, 0.018),
-                                    (0.002, 0.002),
-                                ],
-                                l.cloth * (0.9 + 0.04 * k as f32),
-                            );
                         }
                     }
                     Headwear::HoodDown(hood) => {
@@ -678,7 +711,7 @@ fn hobgoblin_mohawk(b: &mut Builder) {
 
 const NATIVE_HELM_OPENING: f32 = 0.04;
 
-fn native_helm_shell(b: &mut Builder) {
+fn native_helm_shell(b: &mut Builder, face: Vec3) {
     tube(
         b,
         &[
@@ -688,12 +721,14 @@ fn native_helm_shell(b: &mut Builder) {
             Vec3::Y * 0.31,
         ],
         &[(0.128, 0.132), (0.136, 0.14), (0.13, 0.134), (0.11, 0.112)],
-        STEEL,
+        face,
     );
-    b.blob(Vec3::Y * 0.3, Vec3::new(0.11, 0.05, 0.112), 0, 0.0, STEEL);
+    b.blob(Vec3::Y * 0.3, Vec3::new(0.11, 0.05, 0.112), 0, 0.0, face);
 }
 
-fn native_helm_rim(b: &mut Builder, shell: &Builder) {
+const HELM_RIM: Vec3 = Vec3::new(0.8, 0.62, 0.3);
+
+fn native_helm_rim(b: &mut Builder, shell: &Builder, color: Vec3) {
     let profile = radial_parts::RoundedBandProfile {
         height: NATIVE_HELM_OPENING + 0.014,
         half_height: 0.014,
@@ -702,7 +737,6 @@ fn native_helm_rim(b: &mut Builder, shell: &Builder) {
         sides: 40,
         sections: 8,
     };
-    let color = Vec3::new(0.8, 0.62, 0.3);
     let Some(rim) = profile.resolve(
         |y, angle, gap| {
             let origin = Vec3::Y * y;
@@ -1329,9 +1363,9 @@ mod native_helm_rim_tests {
     #[test]
     fn native_helm_rim_upper_edge_clears_actual_shell() {
         let mut shell = Parts::default().metal;
-        native_helm_shell(&mut shell);
+        native_helm_shell(&mut shell, STEEL);
         let mut rim = shell.empty_like();
-        native_helm_rim(&mut rim, &shell);
+        native_helm_rim(&mut rim, &shell, HELM_RIM);
         let tris: Vec<_> = rim.surface_triangles().collect();
         let top = tris
             .iter()
@@ -1377,7 +1411,7 @@ mod native_helm_rim_controls {
     fn native_helm_shell_recipe_is_unchanged() {
         let mut actual = Parts::default().metal;
         let mut expected = actual.empty_like();
-        native_helm_shell(&mut actual);
+        native_helm_shell(&mut actual, STEEL);
         tube(
             &mut expected,
             &[
@@ -1395,9 +1429,9 @@ mod native_helm_rim_controls {
     #[test]
     fn native_helm_rim_is_supported_with_bounded_relief() {
         let mut shell = Parts::default().metal;
-        native_helm_shell(&mut shell);
+        native_helm_shell(&mut shell, STEEL);
         let mut rim = shell.empty_like();
-        native_helm_rim(&mut rim, &shell);
+        native_helm_rim(&mut rim, &shell, HELM_RIM);
         let triangles: Vec<_> = rim.surface_triangles().collect();
         assert_eq!(
             triangles.len(),

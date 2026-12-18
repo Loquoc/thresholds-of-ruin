@@ -479,7 +479,8 @@ fn figures_sentence(state: &dyn ScenicView, palette: &Palette) -> Vec<String> {
             .and_then(|c| injury_word(c.injury));
         let name = figure_name(&actor, palette);
         let name = injury.map_or_else(|| name.clone(), |i| format!("{i} {name}"));
-        entries.push((whereabouts(actor.base_position), name, 1));
+        let mark = palette.livery(actor.asset).map(|mark| mark.description());
+        entries.push((whereabouts(actor.base_position), (name, mark), 1));
     }
     let groups = gathered(entries);
     if let Some((_, first, _)) = groups.first() {
@@ -487,7 +488,19 @@ fn figures_sentence(state: &dyn ScenicView, palette: &Palette) -> Vec<String> {
         let verb = if first[0].1 == 1 { "is" } else { "are" };
         let clauses: Vec<String> = groups
             .iter()
-            .map(|(place, names, _)| format!("{} {place}", counted_list(names)))
+            .map(|(place, names, _)| {
+                let phrases = names
+                    .iter()
+                    .map(|((name, mark), count)| {
+                        let mut phrase = prose::counted(*count, name);
+                        if let Some(mark) = mark {
+                            phrase.push_str(&format!(" ({mark})"));
+                        }
+                        phrase
+                    })
+                    .collect::<Vec<_>>();
+                format!("{} {place}", prose::and_list(&phrases))
+            })
             .collect();
         sentences.insert(0, format!("There {verb} {}.", gapped(&clauses)));
     }
@@ -507,7 +520,7 @@ fn gapped(clauses: &[String]) -> String {
 }
 
 /// "A copper token lies at your feet; two stone tablets lie to the east."
-fn things_sentences(state: &dyn ScenicView, place: &Place) -> Vec<String> {
+fn things_sentences(state: &dyn ScenicView, palette: &Palette, place: &Place) -> Vec<String> {
     let o = &state.current().observation;
     let mut seen = BTreeSet::new();
     let mut items: Vec<&GroundItemView> = o
@@ -534,9 +547,20 @@ fn things_sentences(state: &dyn ScenicView, place: &Place) -> Vec<String> {
             } else {
                 whereabouts(item.position)
             };
+            let asset = item
+                .presentation
+                .as_ref()
+                .map_or(&item.item.asset, |p| &p.asset);
+            let mark = palette
+                .livery(asset.as_deref())
+                .map(|mark| mark.description());
             (
                 place,
-                (safe(&display_ground_name(item)), ground_charges(o, item)),
+                (
+                    safe(&display_ground_name(item)),
+                    ground_charges(o, item),
+                    mark,
+                ),
                 item.item.quantity,
             )
         })
@@ -548,13 +572,16 @@ fn things_sentences(state: &dyn ScenicView, place: &Place) -> Vec<String> {
             // Things named before in another place are "another" or "more".
             let phrases: Vec<String> = names
                 .iter()
-                .map(|((name, charges), n)| {
+                .map(|((name, charges, mark), n)| {
                     let noun = prose::ItemNoun(name);
-                    let phrase = if told.insert((name.clone(), *charges)) {
+                    let mut phrase = if told.insert((name.clone(), *charges, mark.clone())) {
                         noun.counted(*n)
                     } else {
                         noun.more(*n)
                     };
+                    if let Some(mark) = mark {
+                        phrase.push_str(&format!(" ({mark})"));
+                    }
                     with_last_known_charges(phrase, *charges)
                 })
                 .collect();
@@ -813,7 +840,7 @@ fn exit_sentence(state: &dyn ScenicView) -> Option<String> {
 fn contents(state: &dyn ScenicView, palette: &Palette, place: &Place) -> Option<String> {
     let mut sentences = figures_sentence(state, palette);
     sentences.extend(
-        things_sentences(state, place)
+        things_sentences(state, palette, place)
             .into_iter()
             .map(|s| prose::sentence(&s)),
     );

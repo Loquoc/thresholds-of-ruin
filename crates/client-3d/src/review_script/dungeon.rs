@@ -699,6 +699,7 @@ mod tests {
         let mut script =
             Script::parse(include_bytes!("../../review-scripts/rogue-armor.json")).unwrap();
         script.ground_items = vec![GroundProp {
+            livery: None,
             asset: None,
             model: "Coins".into(),
             position: [1.0, -0.5, 2.0],

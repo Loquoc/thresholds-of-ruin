@@ -23,6 +23,8 @@ mod item_forms;
 #[path = "physical_device_authoring_tests.rs"]
 mod physical_device_tests;
 pub use item_forms::ItemForm;
+#[path = "scenario_liveries.rs"]
+pub mod liveries;
 #[path = "scenario_population.rs"]
 mod population;
 #[path = "scenario_presentation.rs"]
@@ -178,6 +180,8 @@ pub struct Manifest {
     pub stair_pairs: BTreeMap<String, StairPair>,
     #[serde(default)]
     pub factions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liveries: Option<liveries::Liveries>,
     #[serde(default)]
     pub ai_profiles: BTreeMap<String, AiProfile>,
     pub format: u32,
@@ -3055,12 +3059,14 @@ impl Package {
                 .flat_map(|archetype| compiler::item_assets(archetype, &self.manifest))
                 .map(str::to_owned),
         );
+        liveries::forecast(&self.manifest, &mut assets);
         assets
     }
 
     /// A palette is needed even when only portable or character assets exist.
     pub fn has_assets(&self) -> bool {
         !self.manifest.assets.is_empty()
+            || self.manifest.liveries.is_some()
             || self.manifest.characters.iter().any(|c| c.asset.is_some())
             || self
                 .manifest
@@ -3421,6 +3427,7 @@ impl Package {
         // Full palettes and disjoint added/removed deltas cannot exceed this
         // all-theme union. Reserve room for the ordinary reply envelope rather
         // than allowing a valid package to disconnect clients on attachment.
+        liveries::compile(&self.manifest)?;
         let all_assets = self.palette(self.manifest.assets.keys());
         check_palette_budget(&all_assets, tor_protocol::MAX_RESPONSE_BYTES)?;
         let identities: BTreeSet<_> = self

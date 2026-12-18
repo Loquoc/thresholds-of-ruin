@@ -126,6 +126,7 @@ REVIEWED_OWNERS = {
     'test_fall_credit_retention': ('FallCreditRetention',),
     'test_feedback': ('ActualCommand', 'Execution', 'Outcomes', 'Planning'),
     'test_finite_claim_report': ('FiniteClaimReports',),
+    'test_faction_livery_process': ('FactionLiveryProcesses',),
     'test_floor_activation_process': ('FloorActivationProcess', 'OmissionCombatSearchCallerTests', 'OmissionSearchCallerTests', 'OmissionTransportCallerTests', 'OmittedRoomTopologyProcess', 'RogueStarterProcess'),
     'test_geometry_process': ('GeometryProcesses',),
     'test_graphical_waiver': ('GraphicalWaiverContract',),

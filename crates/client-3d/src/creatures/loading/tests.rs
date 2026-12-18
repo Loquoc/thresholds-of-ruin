@@ -70,6 +70,12 @@ fn stand_in_budget_survives_reuse_after_gpu_extraction() {
 
 #[test]
 fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
+    for mode in [Detail::Batched, Detail::CompactBatched] {
+        check_repeat_payload(mode);
+    }
+}
+
+fn check_repeat_payload(mode: Detail) {
     let mut world = world();
     let mut generator = generator(&world);
     let look = Look::of(CreatureModel::Hobgoblin, 22);
@@ -82,7 +88,7 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
             })
             .sum::<usize>()
     };
-    let first = generator.prepare_with_detail(&look, Detail::Batched);
+    let first = generator.prepare_with_detail(&look, mode);
     let bytes = payload(&first);
     let parts = first.detail.len();
     assert!(parts > 0);
@@ -90,11 +96,29 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
     let rig = first.install(&mut world, root, &mut generator.sources);
     world.entity_mut(root).insert(rig);
 
-    let second = generator.prepare_with_detail(&look, Detail::Batched);
+    let second = generator.prepare_with_detail(&look, mode);
     assert_eq!(second.detail.len(), parts);
+    assert!(
+        !second
+            .models
+            .iter()
+            .any(|(key, _)| key.starts_with("rigid-batch/")),
+        "repeated batches should bypass mesh construction and import"
+    );
     let repeated = payload(&second);
     eprintln!("rigid repeat payload: {repeated} of {bytes} bytes");
     assert!(repeated < bytes);
+    assert!(second
+        .detail
+        .iter()
+        .any(|part| part.shared_batch().is_some()));
+    assert!(
+        second
+            .detail
+            .iter()
+            .all(|part| part.shared_source().is_some()),
+        "rebuilt detail levels for a repeated rig in {mode:?}"
+    );
     // The last previous owner can leave while the job is in flight.
     world.despawn(root);
     let root = world.spawn_empty().id();
@@ -106,7 +130,7 @@ fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
     world.entity_mut(root).insert(rig);
     world.despawn(root);
     // No worker entry keeps an unused detail pair alive.
-    let again = generator.prepare_with_detail(&look, Detail::Batched);
+    let again = generator.prepare_with_detail(&look, mode);
     assert_eq!(payload(&again), bytes);
     assert_eq!(again.detail.len(), parts);
 }
@@ -146,7 +170,7 @@ fn only_compact_live_players_prepare_distance_variants() {
     use crate::render_profile::RenderProfile;
     for settings in [
         "full",
-        "low,rigid_batches=on",
+        "low,rigid_batches=on,lod_scale=1",
         "low,lod=off",
         "full,rigid_batches=off",
     ] {
@@ -157,8 +181,10 @@ fn only_compact_live_players_prepare_distance_variants() {
             Detail::for_npc(&profile)
         );
     }
-    let profile = RenderProfile::parse(true, "low,rigid_batches=off").unwrap();
-    assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
+    for settings in ["low,rigid_batches=off", "low,rigid_batches=on"] {
+        let profile = RenderProfile::parse(true, settings).unwrap();
+        assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
+    }
 }
 
 #[test]
@@ -166,7 +192,7 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     use crate::render_profile::RenderProfile;
     let mode = |settings| Detail::for_npc(&RenderProfile::parse(false, settings).unwrap());
     assert_eq!(mode("full,rigid_batches=off"), Detail::Reduced);
-    assert_eq!(mode("low,rigid_batches=on"), Detail::Batched);
+    assert_eq!(mode("low,rigid_batches=on"), Detail::CompactBatched);
     assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
@@ -176,7 +202,7 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
         Detail::Compact
     );
     let automatic = if cfg!(target_os = "windows") {
-        Detail::Batched
+        Detail::CompactBatched
     } else {
         Detail::Compact
     };
@@ -184,6 +210,47 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     assert_eq!(mode("low,rigid_batches=on,rigid_batches=auto"), automatic);
     assert_eq!(mode("low,lod=off"), Detail::Full);
     assert!(RenderProfile::parse(true, "rigid_batches=sometimes").is_err());
+}
+
+#[test]
+fn installed_shield_belongs_to_the_live_left_hand_and_hides_on_death() {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_protocol::livery::Livery;
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Sentinel, 42).equipped(Equipment {
+        shield: Some(Livery::ROYAL),
+        ..default()
+    });
+    // Different allocation order in the render world must not redirect
+    // the shield reference to some unrelated occupant of the same index.
+    for _ in 0..256 {
+        world.spawn_empty();
+    }
+    for mode in [Detail::Full, Detail::CompactBatched] {
+        let prepared = generator.prepare_with_detail(&look, mode);
+        let root = world.spawn_empty().id();
+        let rig = prepared.install(&mut world, root, &mut generator.sources);
+        let shield = rig.shield.unwrap();
+        assert_eq!(
+            world.get::<ChildOf>(shield).map(ChildOf::parent),
+            rig.joint(J::HandL)
+        );
+        assert!(world
+            .get::<Children>(shield)
+            .unwrap()
+            .iter()
+            .all(|e| world.get::<Mesh3d>(e).is_some()));
+        world.entity_mut(root).insert((rig, Anim::corpse(42)));
+        world.run_system_once(snuff).unwrap();
+        assert_eq!(world.get::<Visibility>(shield), Some(&Visibility::Hidden));
+        world.entity_mut(root).insert(Anim::new(42, Vec3::ZERO));
+        world.run_system_once(snuff).unwrap();
+        assert_eq!(
+            world.get::<Visibility>(shield),
+            Some(&Visibility::Inherited)
+        );
+    }
 }
 
 #[test]
@@ -248,6 +315,7 @@ fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
         })
     };
     assert_eq!(counts(Detail::Batched), counts(Detail::Reduced));
+    assert_eq!(counts(Detail::CompactBatched), counts(Detail::Compact));
 }
 
 #[test]
@@ -400,12 +468,18 @@ fn distant_small_body_parts_reduce_only_at_far_zoom() {
 
 #[test]
 fn dense_rigid_limbs_keep_their_palette_and_pick_bounds_at_every_distance() {
+    for mode in [Detail::Batched, Detail::CompactBatched] {
+        check_rigid_palette(mode);
+    }
+}
+
+fn check_rigid_palette(mode: Detail) {
     use bevy::camera::visibility::DynamicSkinnedMeshBounds;
     use bevy::mesh::VertexAttributeValues;
     let mut world = world();
     let mut generator = generator(&world);
     let look = Look::of(CreatureModel::Hobgoblin, 22);
-    let prepared = generator.prepare_with_detail(&look, Detail::Batched);
+    let prepared = generator.prepare_with_detail(&look, mode);
     let root = world.spawn_empty().id();
     let mut rig = prepared.install(&mut world, root, &mut generator.sources);
     let batches: Vec<_> = world

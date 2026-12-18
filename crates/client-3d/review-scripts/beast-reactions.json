@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1120, 420],
+  "actors": [
+    {"id": "Quagga", "model": "Quagga", "seed": 18, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [-3.9, 0, 0], "yaw": 0.18},
+    {"id": "Griffin", "model": "Griffin", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [-1.3, 0, 0], "yaw": 0.18},
+    {"id": "Aquator", "model": "Aquator", "seed": 18, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [1.3, 0, 0], "yaw": 0.18},
+    {"id": "Jabberwock", "model": "Jabberwock", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [3.9, 0, 0], "yaw": 0.18}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 3.2, 8.0], "target": [0, 0.9, 0.12], "fov_degrees": 31}
+  ],
+  "events": [
+    {"tick": 50, "actor": "Quagga", "operation": {"type": "hit"}},
+    {"tick": 50, "actor": "Griffin", "operation": {"type": "hit"}},
+    {"tick": 50, "actor": "Aquator", "operation": {"type": "hit"}},
+    {"tick": 50, "actor": "Jabberwock", "operation": {"type": "hit"}},
+    {"tick": 80, "actor": "Quagga", "operation": {"type": "dodge"}},
+    {"tick": 80, "actor": "Griffin", "operation": {"type": "dodge"}},
+    {"tick": 80, "actor": "Aquator", "operation": {"type": "dodge"}},
+    {"tick": 80, "actor": "Jabberwock", "operation": {"type": "dodge"}}
+  ],
+  "captures": [
+    {"tick": 50, "name": "ready", "camera": "front"},
+    {"tick": 52, "name": "recoil", "camera": "front"},
+    {"tick": 54, "name": "hit", "camera": "front"},
+    {"tick": 57, "name": "brace", "camera": "front"},
+    {"tick": 62, "name": "catch", "camera": "front"},
+    {"tick": 70, "name": "settle", "camera": "front"},
+    {"tick": 80, "name": "guard", "camera": "front"},
+    {"tick": 84, "name": "load", "camera": "front"},
+    {"tick": 85, "name": "duck", "camera": "front"},
+    {"tick": 90, "name": "dodge", "camera": "front"},
+    {"tick": 97, "name": "return", "camera": "front"},
+    {"tick": 104, "name": "rest", "camera": "front"}
+  ]
+}

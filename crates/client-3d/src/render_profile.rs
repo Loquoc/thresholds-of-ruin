@@ -105,6 +105,18 @@ pub(crate) struct RenderProfile {
     pub pin_threads: bool,
 }
 
+/// Keep the most recent complete frame for each tablet refresh. Queuing
+/// older frames behind a missed refresh adds another interval on Fire OS.
+/// Uncapped measurements still explicitly request the fastest mode.
+pub(crate) fn present_mode(android: bool, uncapped: bool) -> bevy::window::PresentMode {
+    use bevy::window::PresentMode;
+    match (android, uncapped) {
+        (_, true) => PresentMode::AutoNoVsync,
+        (true, false) => PresentMode::Mailbox,
+        (false, false) => PresentMode::Fifo,
+    }
+}
+
 impl RenderProfile {
     /// Full lighting and effects with precomputed surface noise.
     pub(crate) const fn full() -> Self {

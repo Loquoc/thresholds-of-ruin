@@ -168,7 +168,13 @@ impl Panel {
         Vec3::new(x, y, z) - PIVOT
     }
 
-    fn pigment(&self, recipe: &OuterwearRecipe, row: usize, col: usize) -> Vec3 {
+    fn pigment(
+        &self,
+        recipe: &OuterwearRecipe,
+        dye: tor_protocol::livery::Livery,
+        row: usize,
+        col: usize,
+    ) -> Vec3 {
         let d = col.abs_diff(COLUMNS / 2);
         let cloth = recipe.cloth;
         match self.style {
@@ -177,11 +183,13 @@ impl Panel {
             Style::LeatherCloak if d.is_multiple_of(8) => cloth * 0.66,
             Style::LeatherCloak if row % 5 == 4 => cloth * 1.3,
             Style::CoarseMantelet => cloth * (0.87 + 0.13 * ((row + col) % 3) as f32),
-            Style::SlipperyCloak if d == COLUMNS / 2 || row == ROWS => Vec3::new(1., 0.83, 0.38),
+            Style::SlipperyCloak if d == COLUMNS / 2 || row == ROWS => {
+                crate::props::Finish(dye).trim(Vec3::new(1., 0.83, 0.38))
+            }
             Style::PieceOfCloth | Style::TatteredCape | Style::FadedPall => {
                 let base = match self.style {
-                    Style::PieceOfCloth => Vec3::new(0.73, 0.53, 0.26),
-                    Style::TatteredCape => Vec3::new(0.55, 0.39, 0.23),
+                    Style::PieceOfCloth if dye.primary.is_none() => Vec3::new(0.73, 0.53, 0.26),
+                    Style::TatteredCape if dye.primary.is_none() => Vec3::new(0.55, 0.39, 0.23),
                     _ => cloth,
                 };
                 let t = row as f32 / ROWS as f32;
@@ -199,17 +207,29 @@ impl Panel {
         meshes: &mut Assets<Mesh>,
         parent: Entity,
         ghost: bool,
+        finish: Option<tor_protocol::livery::Livery>,
     ) -> Skin {
-        let palette = self.style.recipe();
+        let palette = self.style.recipe_dyed(finish);
+        let dye = finish.unwrap_or_default();
         let points: Vec<_> = (0..GRID)
             .map(|i| self.point(i / (COLUMNS + 1), i % (COLUMNS + 1)))
             .collect();
         let mut normals = vec![Vec3::ZERO; GRID];
         surface_normals(&points, &mut normals);
         let (mesh, material) = if self.style == Style::OrnamentalCope && !ghost {
-            let mut mesh = lined_mesh(0, &points, &normals, Vec3::ONE, |_, _| Vec3::ONE);
-            // A white fabric base makes the albedo map the only colour source.
-            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+            // Modulate the shared brocade texture without allocating a material
+            // per house. White leaves unassigned threads unchanged.
+            let tint = crate::props::Finish(dye);
+            let mut mesh = lined_mesh(0, &points, &normals, tint.secondary(Vec3::ONE), |r, c| {
+                if r >= ROWS - 3 || c.abs_diff(COLUMNS / 2) >= COLUMNS / 2 - 2 {
+                    tint.trim(Vec3::ONE)
+                } else {
+                    tint.primary(Vec3::ONE)
+                }
+            });
+            if dye.primary.is_none() && dye.secondary.is_none() && dye.trim.is_none() {
+                mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+            }
             let uv = (0..GRID)
                 .map(|i| {
                     [
@@ -223,7 +243,7 @@ impl Panel {
             (mesh, crate::surface::brocade::MATERIAL)
         } else {
             let mesh = lined_mesh(0, &points, &normals, palette.lining, |r, c| {
-                self.pigment(&palette, r, c)
+                self.pigment(&palette, dye, r, c)
             });
             (mesh, cloth_material(library, meshes, ghost, palette.satin))
         };
@@ -380,6 +400,24 @@ mod tests {
             anchor: Vec3::new(0.092, 0.513, -0.174),
             hem: (0.185 * cut.fullness).min(0.135 + 0.305 * cut.length),
             depth: [-0.2; ROWS + 1],
+        }
+    }
+
+    #[test]
+    fn livery_keeps_the_drape_pattern_on_issued_back_panels() {
+        use tor_protocol::livery::Livery;
+        for style in [
+            Style::HoodedCloak,
+            Style::TatteredCape,
+            Style::PieceOfCloth,
+            Style::OperaCloak,
+            Style::LeatherCloak,
+            Style::SlipperyCloak,
+        ] {
+            let panel = sample_panel(style);
+            let color =
+                |dye| panel.pigment(&style.recipe_dyed(Some(dye)), dye, ROWS / 2, COLUMNS / 2);
+            assert_ne!(color(Livery::ROYAL), color(Livery::CRIMSON), "{style:?}");
         }
     }
 

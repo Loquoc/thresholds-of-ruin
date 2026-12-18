@@ -111,7 +111,7 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         }
         (count, unique)
     };
-    for grid in [FAR_GRID, MID_GRID, COMPACT_FAR_GRID] {
+    for grid in [FAR_GRID, MID_GRID, COMPACT_BODY_GRID, COMPACT_FAR_GRID] {
         let cell = grid.cell;
         let mut before = 0;
         let mut after = 0;
@@ -200,19 +200,92 @@ fn intermediate_grid_accepts_half_size_meshes_without_relaxing_far_limits() {
     assert!(simplify(&sheet_with_spacing(0.0165), FAR_GRID).is_none());
 }
 
+#[test]
+fn small_details_restore_earlier_than_broad_surfaces() {
+    let mut level = Level::Full;
+    for (pixels, expected) in [
+        (90., Level::NearMid),
+        (77., Level::Mid),
+        (83., Level::Mid),
+        (90., Level::NearMid),
+        (83., Level::NearMid),
+        (35., Level::Far),
+        (90., Level::NearMid),
+        (160., Level::Full),
+    ] {
+        level = level.select(pixels);
+        assert!(level == expected, "zoom at {pixels} px/unit");
+    }
+}
+
+#[test]
+fn compact_limbs_get_a_guarded_middle_level_before_falling_back_to_full() {
+    // Short, dense pieces can fit the fine grid even though they are below
+    // the large body threshold. A wider piece needs the 16 mm compact grid.
+    for (size, spacing, grid) in [(33, 0.006, MID_GRID), (65, 0.0085, COMPACT_BODY_GRID)] {
+        let source = patch(size, spacing);
+        let levels = clustered_levels(&source, true).expect("far level");
+        let mid = levels.mid.expect("intermediate level");
+        let expected = clustered_mesh(
+            &source,
+            Grid {
+                min_triangles: COMPACT_FAR_GRID.min_triangles,
+                guard_islands: true,
+                ..grid
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            mid.get_index_buffer_bytes(),
+            expected.get_index_buffer_bytes()
+        );
+        assert!(mid.indices().unwrap().len() > levels.far.indices().unwrap().len());
+        assert!(mid.indices().unwrap().len() * 2 <= source.indices().unwrap().len());
+        assert!(clustered_levels(&source, false).is_none_or(|levels| levels.mid.is_none()));
+    }
+}
+
+#[test]
+fn ungrouped_limbs_take_the_original_batch_reduction_and_remember_rejections() {
+    let mut meshes = Assets::<Mesh>::default();
+    let dense = meshes.add(sheet());
+    let sparse = meshes.add(sheet_with_spacing(0.03));
+    for compact in [false, true] {
+        let mut job = Clustering::new(compact);
+        let mesh = meshes.get(&dense).unwrap();
+        let buffers = |pair: &Clustered| {
+            [&pair.far, pair.mid.as_ref().unwrap()]
+                .map(|m| m.get_index_buffer_bytes().unwrap().as_ptr())
+        };
+        let original = buffers(job.for_batch(dense.id(), mesh).unwrap());
+        assert_eq!(buffers(job.for_batch(dense.id(), mesh).unwrap()), original);
+        let rejected = meshes.get(&sparse).unwrap();
+        assert!(job.for_batch(sparse.id(), rejected).is_none());
+        assert!(matches!(job.parts.get(&sparse.id()), Some(None)));
+        assert!(job.standalone(sparse.id(), rejected).is_none());
+        let standalone = job.standalone(dense.id(), mesh).unwrap();
+        assert_eq!(buffers(&standalone), original);
+        assert!(job.parts.is_empty());
+    }
+}
+
 fn sheet() -> Mesh {
     sheet_with_spacing(0.006)
 }
 
 fn sheet_with_spacing(spacing: f32) -> Mesh {
+    patch(65, spacing)
+}
+
+fn patch(size: u32, spacing: f32) -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
-    for i in 0..65u32 {
-        for j in 0..65u32 {
+    for i in 0..size {
+        for j in 0..size {
             positions.push([i as f32 * spacing, j as f32 * spacing, 0.0]);
             if i > 0 && j > 0 {
-                let k = i * 65 + j;
-                indices.extend([k - 66, k - 1, k, k - 66, k, k - 65]);
+                let k = i * size + j;
+                indices.extend([k - size - 1, k - 1, k, k - size - 1, k, k - size]);
             }
         }
     }
@@ -345,6 +418,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
                     far: reduced,
                     mid: None,
                 })),
+                batch: None,
             }],
             &mut Sources::default(),
             &[(id, id)].into(),
@@ -402,6 +476,7 @@ fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
                     far,
                     mid: Some(mid),
                 })),
+                batch: None,
             }],
             &mut Sources::default(),
             &[(id, id)].into(),

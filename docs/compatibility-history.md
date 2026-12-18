@@ -4,6 +4,11 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 105
+persists the reasons characters could perceive when queued actions failed.
+Protocol 96 is unchanged. Finish existing format-104 games with the
+[format-104 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b6412da92997d47d27339dd530814d7fea3d49e2/README.md#play-from-source).
+
 Save format 104
 retains perceptible follow-up strike reasons, sanitized manual transfer
 refusals, and item facts from a character’s last view of remembered floor items.
