@@ -147,8 +147,6 @@ work_counters! {
     region_contribution_item_rebuilds => region_contribution_item_rebuild(),
     region_contribution_bucket_visits => region_contribution_bucket_visit(),
     region_contribution_cold_refreshes => region_contribution_cold_refresh(),
-    /// Planning settlements answered from the previous one under a complete witness.
-    region_settle_reuses => region_settle_reuse(),
     scheduler_scans => scheduler_scan(),
     scheduler_reuses => scheduler_reuse(),
     /// Linked-region sets computed for a world allocation, before the prepare policy.

@@ -263,7 +263,6 @@ impl Samples {
             region_contribution_item_rebuilds,
             region_contribution_bucket_visits,
             region_contribution_cold_refreshes,
-            region_settle_reuses,
             scheduler_scans,
             scheduler_reuses,
             linked_region_builds,

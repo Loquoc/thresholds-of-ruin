@@ -247,7 +247,6 @@ fn torch_managed_loaded_geometry_change_yields_once_before_time_continues() {
     assert_eq!(game.tick(), 100);
     let boundary = game.light_region_boundary().unwrap();
     assert!(game.light_missing_regions(boundary).is_empty());
-    assert!(boundary.optical.is_some());
     game.complete_region_transition(&crate::TransitionReport::default())
         .unwrap();
     assert!(!game.region_transition_pending());
@@ -600,8 +599,92 @@ fn torch_lethal_grip_removal_drops_remaining_inventory_once_and_preserves_torch(
         .values()
         .any(|item| item.location == crate::ItemLocation::Carried(OWNER)));
 }
+/// A dark five-region corridor (each region 12 cells long) with region 4
+/// frozen, and an observer at `x` in region 3 carrying a lit torch of
+/// `radius`. Residency holds: in the dark the observer sees only what its
+/// torch lights.
+fn corridor_torch_observer(x: i32, radius: u8) -> (Game, ActorId) {
+    let mut game = Game::region_corridor(42, 5, crate::test_creatures::content());
+    for region in 1..=5 {
+        game.set_region_light(RegionId(region), false).unwrap();
+    }
+    let actor = game
+        .spawn_actor(corridor(x), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        actor,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    let torch = game
+        .place_item_stack(30, corridor(x), Some(actor), 1, spec(1000, radius))
+        .unwrap();
+    let slot = game
+        .anatomy(actor)
+        .unwrap()
+        .slots
+        .iter()
+        .position(|slot| slot.as_str() == "held_light")
+        .unwrap();
+    game.equip_authored(actor, torch, EquipmentSlotId(slot as u16))
+        .unwrap();
+    game.set_item_light(torch, true).unwrap();
+    game.add_reference_point(crate::ReferencePoint {
+        target: crate::ReferenceTarget::Actor(actor),
+        active_radius: Some(0),
+        load_radius: Some(0),
+        observes: true,
+    })
+    .unwrap();
+    game.freeze_region_for_body_return_test(RegionId(4))
+        .unwrap();
+    assert!(game.residency_holds(&crate::RegionTransition::default()));
+    (game, actor)
+}
+fn corridor(x: i32) -> Location {
+    Location {
+        region: RegionId(3),
+        position: Position { x, y: 1, z: 0 },
+    }
+}
 #[test]
-fn torch_managed_observer_motion_with_stationary_ground_emitter_yields_same_tick() {
+fn torch_managed_motion_needing_no_new_region_continues_without_a_boundary() {
+    let (mut game, actor) = corridor_torch_observer(2, 4);
+    let tick = game.tick();
+    let emitters = game.emitter_signature();
+    let step = game.teleport_for_host(actor, corridor(3)).unwrap();
+    assert_ne!(
+        game.emitter_signature(),
+        emitters,
+        "the carried light moved"
+    );
+    assert!(matches!(step, crate::CandidateStep::Settled(())));
+    assert!(!game.region_transition_pending());
+    assert_eq!(game.tick(), tick);
+    assert!(game.residency_holds(&crate::RegionTransition::default()));
+}
+#[test]
+fn torch_managed_motion_lighting_a_frozen_region_in_view_yields_same_tick() {
+    let (mut game, actor) = corridor_torch_observer(1, 8);
+    let tick = game.tick();
+    let step = game.teleport_for_host(actor, corridor(6)).unwrap();
+    assert!(
+        game.actor_pins_resident(actor, &game.current_regions()),
+        "the observer's own reach and view stay resident"
+    );
+    assert!(
+        !game.residency_holds(&crate::RegionTransition::default()),
+        "it now sees its light on frozen region 4"
+    );
+    assert!(matches!(step, crate::CandidateStep::AwaitingRegions(())));
+    assert_eq!(game.tick(), tick);
+    assert!(game
+        .light_missing_regions(game.light_region_boundary().unwrap())
+        .is_empty());
+}
+#[test]
+fn torch_managed_observer_motion_with_stationary_ground_emitter_needing_no_region_settles() {
     let (mut game, item, _) = equipped(1000, 4);
     game.set_item_light(item, true).unwrap();
     game.act(
@@ -615,14 +698,9 @@ fn torch_managed_observer_motion_with_stationary_ground_emitter_yields_same_tick
     let tick = game.tick();
     let emitters = game.emitter_signature();
     let step = game.teleport_for_host(ActorId(2), at(4)).unwrap();
-    assert!(matches!(step, crate::CandidateStep::AwaitingRegions(())));
+    // Its one region is active, so nothing it now sees can need another.
+    assert!(matches!(step, crate::CandidateStep::Settled(())));
     assert_eq!(game.emitter_signature(), emitters);
-    assert_eq!(game.tick(), tick);
-    assert!(game
-        .light_missing_regions(game.light_region_boundary().unwrap())
-        .is_empty());
-    game.complete_region_transition(&crate::TransitionReport::default())
-        .unwrap();
     assert!(!game.region_transition_pending());
     assert_eq!(game.tick(), tick);
 }
@@ -902,4 +980,26 @@ fn fuel_passes_visit_only_fuel_candidates_independent_of_ordinary_items() {
             "no fuel-bearing rows: {ordinary_count}"
         );
     }
+}
+#[test]
+fn torch_managed_motion_whose_own_pins_need_a_frozen_region_yields_same_tick() {
+    let (mut game, _) = corridor_torch_observer(2, 4);
+    let walker = game
+        .spawn_actor(corridor(4), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        walker,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    assert!(game.residency_holds(&crate::RegionTransition::default()));
+    let tick = game.tick();
+    let step = game.teleport_for_host(walker, corridor(10)).unwrap();
+    assert!(
+        !game.actor_pins_resident(walker, &game.current_regions()),
+        "its reach now needs frozen region 4 active"
+    );
+    assert!(matches!(step, crate::CandidateStep::AwaitingRegions(())));
+    assert_eq!(game.tick(), tick);
 }

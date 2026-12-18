@@ -433,6 +433,27 @@ journal contained exactly one admission and one start for that move.
 Under normal storage conditions all three original seed-4108 moves
 reached their expected next decision on the fixed server.
 
+### A growing command released regions between scheduled releases
+
+Found while timing releases for the asynchronous release design. In a
+256-hall streaming corridor at the default radii, with a release period so
+long that no release came due, the walk still froze and detached the halls
+behind the character on the commands that loaded halls ahead. Residency
+planning kept every resident region, but the server applied that plan by
+settling the horizon again without them. Rules stayed correct and replay
+stayed deterministic, but the lazy release schedule only held for commands
+that needed no region, and release work ran on the hot crossing commands.
+
+The transition now settles with the same kept regions as the plan, so a
+growing command only adds regions. Settlements inside a command, a wizard
+operation's preload and a host handoff, follow the same schedule: they only
+grow unless the period is 0, where every settlement releases as before. A
+wizard preload test relied on that release, which froze a due actor and so
+advanced time before a teleport; under period 0 it still does.
+`growing_between_scheduled_releases_keeps_every_resident_region` walks the
+corridor out and back under a schedule that never comes due. It failed at
+step 0-37 before the fix, when region 1 froze as region 5 loaded.
+
 ## Investigated reports
 
 ### A purchase's resolution seemed to precede its changed observation

@@ -2292,6 +2292,11 @@ against about 610K for a settle. Recomputing the supplemental closure was
 0.17B, comparing buckets 0.10B and reference points 0.04B. These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+The settle reuse measured here was later removed: with event-driven residency
+a command settles only when it may need a region or a release is due, so
+there is rarely a previous settlement to reuse. The linked-region cache and
+incremental walks remain.
+
 ### Contact endpoint reuse, relocation index and borrowed perception
 
 Three follow-ups to the

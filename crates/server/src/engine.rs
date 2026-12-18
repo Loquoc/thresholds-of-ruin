@@ -697,6 +697,58 @@ mod observation_reuse_tests {
         assert_eq!(replayed.game, engine.game);
     }
 
+    /// A command that grows residency between scheduled releases keeps every
+    /// resident region, as one that needs nothing does: walking a long
+    /// corridor out and back at the default radii only ever adds regions.
+    /// Under a schedule that never comes due, nothing is released at all.
+    #[test]
+    fn growing_between_scheduled_releases_keeps_every_resident_region() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenarios/tests/streaming-corridor");
+        let mut scenario =
+            crate::scenario_package::streaming_corridor(&root, directory.path(), 16, 5).unwrap();
+        scenario.streaming = Some(crate::Streaming {
+            release_every: u64::MAX,
+            ..crate::Streaming::default()
+        });
+        let mut engine = Engine::memory(scenario).unwrap();
+        let actor = ActorId(1);
+        let mut grew = 0;
+        for (leg, direction) in [Direction::East, Direction::West].into_iter().enumerate() {
+            for step in 0..70 {
+                while let Some(ai) = engine.next_actor().filter(|id| engine.is_ai(*id)) {
+                    engine.advance_ai_profiled(ai).unwrap();
+                }
+                let before = engine.game.current_regions();
+                engine
+                    .command(
+                        "player",
+                        "test",
+                        actor,
+                        &format!("step-{leg}-{step}"),
+                        &engine.branch().clone(),
+                        Command::Act {
+                            expected_boundary: engine.causal_boundary(actor).unwrap(),
+                            action: Action::Move { direction },
+                        },
+                    )
+                    .unwrap();
+                let after = engine.game.current_regions();
+                assert!(
+                    before.loaded.is_subset(&after.loaded)
+                        && before.active.is_subset(&after.active),
+                    "step {leg}-{step} released a region with no release due: \
+                     {before:?} -> {after:?}"
+                );
+                grew += usize::from(after.loaded != before.loaded);
+            }
+        }
+        assert!(grew > 1, "the walk loaded regions ahead");
+        let replayed = Engine::replay(engine.archive.clone(), None, None).unwrap();
+        assert_eq!(replayed.game, engine.game);
+    }
+
     #[test]
     fn wizard_mutation_rewind_notes_and_seeded_fixtures_never_retain_stale_views() {
         let actor = ActorId(1);
@@ -2676,7 +2728,8 @@ impl Candidate {
         if targets.is_empty() {
             return Ok(());
         }
-        self.transition_with(regions, targets, None, crate::regions::Residency::Grow)
+        let residency = within_command(&regions, self.game.tick());
+        self.transition_with(regions, targets, None, residency)
     }
 
     fn transition_with(
@@ -2699,13 +2752,8 @@ impl Candidate {
         if !self.game.region_transition_pending() {
             return Ok(());
         }
-        self.transition_with_observations(
-            regions,
-            BTreeSet::new(),
-            profile,
-            false,
-            crate::regions::Residency::Grow,
-        )?;
+        let residency = within_command(&regions, self.game.tick());
+        self.transition_with_observations(regions, BTreeSet::new(), profile, false, residency)?;
         if self.game.region_transition_pending() {
             return Err(invalid_archive());
         }
@@ -6428,6 +6476,20 @@ impl Engine {
             regions.mark_saved(copied);
         }
     }
+}
+
+/// How a settlement inside a command, before its clock has moved, may
+/// change residency: it only grows, unless the schedule releases after
+/// every command (a period of 0).
+fn within_command(
+    regions: &Option<&mut crate::regions::Regions>,
+    tick: u64,
+) -> crate::regions::Residency {
+    regions
+        .as_ref()
+        .map_or(crate::regions::Residency::Grow, |regions| {
+            regions.residency_for(tick, tick)
+        })
 }
 
 /// The region store for a scenario that streams.

@@ -152,14 +152,21 @@ use tor_world::{Location, RegionId};
 pub struct LightRegionBoundary {
     pub tick: u64,
     pub required: BTreeSet<RegionId>,
-    pub optical: Option<LightOpticalWitness>,
 }
-/// Exact transient optical dependencies, not saved state or an authority token.
+/// The optical state light was last settled against: geometry, burning
+/// lights and reference points, with the actor ledger at that moment. Every
+/// pin it implies was resident then, so a later change needs regions only
+/// through what changed. Transient host state, never saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LightOpticalWitness {
+pub(crate) struct LightSettled {
+    facts: LightFacts,
+    actors: crate::mutation::MutationCursor<crate::ActorId, crate::actor_store::ActorMutation>,
+}
+/// What every actor's view reads besides the actor itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LightFacts {
     world: tor_world::PerceptionSnapshot,
     emitters: EmitterSignature,
-    actors: Vec<(crate::ActorId, crate::observation::ActorSceneWitness)>,
     references: Vec<LightReferenceWitness>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,19 +179,10 @@ struct LightReferenceWitness {
 pub(crate) struct EmitterSignature(pub Vec<(crate::ItemId, Location, u8, u8)>);
 
 impl crate::Game {
-    pub(crate) fn light_optical_witness(&self) -> Option<LightOpticalWitness> {
-        let emitters = self.emitter_signature();
-        if emitters.0.is_empty() {
-            return None;
-        }
-        Some(LightOpticalWitness {
+    fn light_facts(&self) -> LightFacts {
+        LightFacts {
             world: self.world.perception_snapshot(),
-            emitters,
-            actors: self
-                .actors
-                .keys()
-                .map(|id| (*id, self.actor_scene_witness(*id).expect("loaded actor")))
-                .collect(),
+            emitters: self.emitter_signature(),
             references: self
                 .reference_points()
                 .map(|(id, point)| LightReferenceWitness {
@@ -193,7 +191,59 @@ impl crate::Game {
                     eye: self.observer_eye(point.target, &|_| true),
                 })
                 .collect(),
-        })
+        }
+    }
+    /// Light as it stands now, for a host that has just settled residency.
+    pub(crate) fn light_settled_now(&self) -> LightSettled {
+        LightSettled {
+            facts: self.light_facts(),
+            actors: self.actors.mutation_cursor(),
+        }
+    }
+    /// Whether every region light now needs is resident, given that all it
+    /// needed at `settled` was. Without a burning light there is nothing to
+    /// check. A light first lit or the last put out changes every actor's
+    /// view, and changed geometry changes every scene, so both answer
+    /// `false`. Otherwise only what changed is read: the regions changed
+    /// lights shine into, the pins of actors that moved or changed a pin,
+    /// and, when a light, a reference point or a followed actor changed,
+    /// what observers see.
+    fn light_resident_since(&self, settled: &LightSettled, now: &LightFacts) -> bool {
+        let (was_dark, is_dark) = (
+            settled.facts.emitters.0.is_empty(),
+            now.emitters.0.is_empty(),
+        );
+        if was_dark && is_dark {
+            return true;
+        }
+        if was_dark != is_dark || settled.facts.world != now.world {
+            return false;
+        }
+        let Some(changes) = self.actors.changes_since(&settled.actors) else {
+            return false;
+        };
+        let current = self.current_regions();
+        let lights_moved = settled.facts.emitters != now.emitters;
+        if lights_moved && !self.lights_resident(&current) {
+            return false;
+        }
+        let (point_actors, _) = self.reference_targets();
+        let mut points_moved = lights_moved || settled.facts.references != now.references;
+        for (id, change) in &changes {
+            let Some(actor) = self.actors.get(id) else {
+                // Removal frees pins.
+                continue;
+            };
+            if change.kept_pins(actor) {
+                continue;
+            }
+            points_moved |=
+                point_actors.contains(id) || self.combat.input_boundaries.contains_key(id);
+            if !self.actor_pins_resident(*id, &current) {
+                return false;
+            }
+        }
+        !points_moved || self.points_resident(&current)
     }
     pub(crate) fn emitter_signature(&self) -> EmitterSignature {
         // Only a fuelled item can emit, so walk the fuel index, not every item.
@@ -274,19 +324,36 @@ impl crate::Game {
             .copied()
             .collect()
     }
+    /// Ask the host to settle residency now if light needs a region that
+    /// isn't resident, so no observation or time passes first. A change
+    /// whose regions are all resident is taken as settled instead, so the
+    /// next refresh reads only what changes after it.
     pub(crate) fn refresh_light_boundary(&mut self) {
         if !self.host_region_continuation {
             return;
         }
-        let optical = self.light_optical_witness();
-        let changed = self.light_settled_witness != optical;
-        let boundary = LightRegionBoundary {
+        let now = self.light_facts();
+        let resident = match &self.light_settled {
+            Some(settled) => self.light_resident_since(settled, &now),
+            // Nothing was settled: as dark, which a dark game still is.
+            None if now.emitters.0.is_empty() => {
+                self.light_region_boundary = None;
+                return;
+            }
+            None => false,
+        };
+        if resident {
+            self.light_settled = Some(LightSettled {
+                facts: now,
+                actors: self.actors.mutation_cursor(),
+            });
+            self.light_region_boundary = None;
+            return;
+        }
+        self.light_region_boundary = Some(LightRegionBoundary {
             tick: self.tick,
             required: self.light_required_regions(),
-            optical,
-        };
-        self.light_region_boundary =
-            (changed || !self.light_missing_regions(&boundary).is_empty()).then_some(boundary);
+        });
     }
     fn fuel_burns(&self, id: crate::ItemId, item: &crate::Item) -> bool {
         crate::diagnostics::portable_fuel_candidate();

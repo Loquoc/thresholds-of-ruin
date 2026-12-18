@@ -644,9 +644,7 @@ pub(crate) struct Lifecycle {
     #[serde(skip)]
     pub(crate) region_contributions: Derived<crate::region_contributions::ContributionCache>,
     #[serde(skip)]
-    pub(crate) linked_regions: Derived<crate::settle_memo::LinkedRegionCache>,
-    #[serde(skip)]
-    pub(crate) settled: Derived<crate::settle_memo::SettleMemo>,
+    pub(crate) linked_regions: Derived<crate::linked_regions::LinkedRegionCache>,
     #[serde(skip)]
     pub(crate) scheduled: Derived<crate::scheduler_memo::SchedulerMemo>,
     /// Construction-only gate; never persisted into a published game.
@@ -707,7 +705,6 @@ impl Default for Lifecycle {
             preparation_passes: Default::default(),
             region_contributions: Default::default(),
             linked_regions: Default::default(),
-            settled: Default::default(),
             scheduled: Default::default(),
             initial_awareness_deferred: false,
             discovery_started: false,
@@ -784,17 +781,15 @@ pub(crate) struct PinCache {
     pub(crate) hold_regions: BTreeMap<RegionId, Vec<ActorId>>,
     /// What the indexed requirement passes have added so far.
     walk: IndexedWalk,
-    /// The ordinary sets and the supplemental load-only closure added to them.
-    pub(crate) supplemental: Option<(RegionTransition, BTreeSet<RegionId>)>,
 }
 
 impl PinCache {
-    /// Settle with a contribution index already refreshed for this state.
-    pub(crate) fn with_contributions(
-        contributions: crate::region_contributions::RegionContributions,
-    ) -> Self {
+    /// A cache that settles without the contribution index, as an
+    /// independent oracle for indexed settlement.
+    #[cfg(test)]
+    pub(crate) fn cold() -> Self {
         Self {
-            contributions: Some(contributions),
+            force_cold: true,
             ..Self::default()
         }
     }
@@ -1502,11 +1497,9 @@ impl Game {
         let ordinary = self.settle_pins(proposed, cache, can_prepare, true);
         let mut t = self.settle_dependencies(ordinary, cache, can_prepare);
         let supplemental = self.supplemental_loaded(&t);
-        let ordinary = t.clone();
-        t.loaded.extend(supplemental.iter().copied());
+        t.loaded.extend(supplemental);
         t.active.extend(keep.active.iter().copied());
         t.loaded.extend(keep.loaded.iter().copied());
-        cache.supplemental = Some((ordinary, supplemental));
         self.settle_dependencies(t, cache, can_prepare)
     }
 
@@ -1660,7 +1653,7 @@ impl Game {
         proposed: &RegionTransition,
         records: &dyn RecordStore,
     ) -> (RegionTransition, PinWork) {
-        self.settle_planned(proposed, &|region| records.can_prepare(region))
+        self.settle_counted_with(proposed, &|region| records.can_prepare(region))
     }
 
     fn settle_counted_with(
@@ -1736,7 +1729,7 @@ impl Game {
         proposed: &RegionTransition,
         records: &mut dyn RecordStore,
     ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
-        self.transition_regions_counted_inner(proposed, records, true)
+        self.transition_regions_counted_inner(proposed, &RegionTransition::default(), records, true)
     }
 
     /// Apply an ordinary frontier without advancing time. As with
@@ -1747,17 +1740,38 @@ impl Game {
         proposed: &RegionTransition,
         records: &mut dyn RecordStore,
     ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
-        self.transition_regions_counted_inner(proposed, records, false)
+        self.transition_regions_counted_inner(
+            proposed,
+            &RegionTransition::default(),
+            records,
+            false,
+        )
+    }
+
+    /// [`Game::transition_regions_counted_deferred`], also keeping `keep`
+    /// resident as [`Game::settle_growing_from_source`] plans it: how a
+    /// transaction grows residency between scheduled releases. Settling
+    /// `proposed` alone would release what `keep` holds.
+    pub fn transition_regions_keeping_deferred(
+        &mut self,
+        proposed: &RegionTransition,
+        keep: &RegionTransition,
+        records: &mut dyn RecordStore,
+    ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
+        self.transition_regions_counted_inner(proposed, keep, records, false)
     }
 
     fn transition_regions_counted_inner(
         &mut self,
         proposed: &RegionTransition,
+        keep: &RegionTransition,
         records: &mut dyn RecordStore,
         advance: bool,
     ) -> Result<(RegionTransition, TransitionReport, PinWork), TransitionError> {
         let mut cache = PinCache::default();
-        let mut t = self.settle(proposed, &mut cache, &|region| records.can_prepare(region));
+        let mut t = self.settle_keeping(proposed, keep, &mut cache, &|region| {
+            records.can_prepare(region)
+        });
         let work = PinWork {
             actors: cache.live.len(),
             reaches: cache.reach.len(),
