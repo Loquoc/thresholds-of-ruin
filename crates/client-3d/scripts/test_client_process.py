@@ -1856,6 +1856,9 @@ class Native3DProcesses(ProcessTestCase):
             if i == 2:
                 items.append("riding-gloves:solar")
             actor.update(model="Human", outfit="native", livery="solar", body={"woman": True}, equipment=items)
+        scene["cameras"].append({"id": "back", "position": [-25, 1.5, -5.3],
+                                 "target": [-25, 0.54, 0], "fov_degrees": 32})
+        scene["captures"].append({"name": "back", "camera": "back", "tick": 36})
         source = self.directory / "sleeves.json"
         source.write_text(json.dumps(scene), encoding="utf-8")
         output = self.directory / "sleeves"
@@ -1867,6 +1870,17 @@ class Native3DProcesses(ProcessTestCase):
         self.assertEqual(len(report["captures"][0]["actors"]), 4)
         builds = [line for line in window.stderr_path.read_text(encoding="utf-8").splitlines()
                   if "3d_model_build key=" in line]
+        # The front belt point must never emerge through the backs of the
+        # green and blue cloaks. Skip the fourth cloak, which is itself gold.
+        from render_pixels import decode_png
+        width, height, channels, rows = decode_png((output / "back.png").read_bytes())
+        self.assertEqual((width, height), (1600, 600))
+        for center in (320, 640, 960):
+            patch = [rows[y][x * channels:x * channels + 3]
+                     for y in range(367, 408) for x in range(center - 25, center + 25)]
+            with self.subTest(cloak=center):
+                self.assertGreater(sum(max(g, b) > r + 6 for r, g, b in patch), 1200)
+                self.assertLess(sum(r > g + 8 and r > b + 30 for r, g, b in patch), 12)
         # Both plate finishes are distinct. Only the forearms carry glove cuffs.
         for part, expected in (("arml", 2), ("armr", 2), ("forel", 3), ("forer", 3)):
             with self.subTest(part=part):

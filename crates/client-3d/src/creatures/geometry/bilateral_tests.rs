@@ -279,3 +279,42 @@ fn matching_grips_and_boots_share_across_houses_but_keep_their_own_finish() {
         check_limbs(original.clone(), swapped.clone(), joints, false);
     }
 }
+
+#[test]
+fn dressed_hero_has_no_spikes_behind_the_waist() {
+    use tor_protocol::livery::Livery;
+    for armor in [false, true] {
+        let mut gear = Equipment::default();
+        gear.select_finished("hooded-cloak", Some(Livery::ROYAL))
+            .unwrap();
+        if armor {
+            gear.select_finished("plate-mail", Some(Livery::CRIMSON))
+                .unwrap();
+        }
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .liveried(Some(Livery::SOLAR))
+        .equipped(gear);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let torso = rig.joint(J::Torso).unwrap();
+        let parts = joint_meshes(&world, &rig, &meshes, torso);
+        assert!(!parts.is_empty());
+        for part in parts {
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(vertices)) =
+                part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("expected torso positions")
+            };
+            for vertex in vertices {
+                let at = part.transform.transform_point3(Vec3::from_array(*vertex));
+                assert!(at.z.abs() < 0.48, "torso outlier {at:?}, plate={armor}");
+            }
+        }
+    }
+}

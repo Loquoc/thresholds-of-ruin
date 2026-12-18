@@ -124,6 +124,26 @@ pub(super) fn pouch(
     }
 }
 
+// A pointed belt can dip below the torso. Fit against the union so
+// the front tip stays on the hips even where the waist has ended.
+fn pointed_belt_point(
+    body: HumanoidBody,
+    waist: &crate::sdf::Sculpt,
+    pelvis: &crate::sdf::Sculpt,
+    height: f32,
+    angle: f32,
+    clearance: f32,
+) -> Vec3 {
+    surface_field_ray_hit(
+        &|at| waist.distance(at - body.torso).min(pelvis.distance(at)),
+        Vec3::Y * height,
+        Vec3::new(angle.sin(), 0.0, angle.cos()),
+        clearance,
+        0.7 * body.build,
+    )
+    .expect("pointed belt requires waist or pelvic support")
+}
+
 /// The fitted leather band stays present when a garment supplies its own buckle.
 pub(super) fn belt(
     p: &mut Parts,
@@ -150,11 +170,13 @@ pub(super) fn belt_with_finish(
     if let Some(trim) = uniform.trim.filter(|_| body.woman && hip.is_none()) {
         // The front dips into the split tabard. Fit each row to its actual
         // height and reuse its edges for the next panel and binding.
+        let pelvis = pelvis_shape(body);
         let row = |step: usize| {
             let angle = TAU * (step % 40) as f32 / 40.;
             let dip = (1. - angle.sin().abs() * 1.35).max(0.) * angle.cos().max(0.);
             let bottom = BELT_BOTTOM_Y + 0.009 - 0.047 * dip;
-            [0., 0.012, 0.045, 0.057].map(|dy| point(body, support, bottom + dy, angle, 0.008))
+            [0., 0.012, 0.045, 0.057]
+                .map(|dy| pointed_belt_point(body, support, &pelvis, bottom + dy, angle, 0.008))
         };
         let mut a = row(0);
         for step in 1..=40 {
@@ -352,14 +374,7 @@ pub(super) fn pointed_band(
                     let a = k as f32 * TAU / 64.0;
                     let y =
                         height_dip.x - height_dip.y * a.cos().max(0.0).powi(2) + edge * half_width;
-                    surface_field_ray_hit(
-                        &|at| support.distance(at - body.torso).min(pelvis.distance(at)),
-                        Vec3::Y * y,
-                        Vec3::new(a.sin(), 0.0, a.cos()),
-                        0.010,
-                        0.7 * body.build,
-                    )
-                    .expect("pointed belt requires waist or pelvic support")
+                    pointed_belt_point(body, support, &pelvis, y, a, 0.010)
                 })
                 .collect()
         })
