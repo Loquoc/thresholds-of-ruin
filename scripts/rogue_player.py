@@ -1202,7 +1202,9 @@ class Adventurer:
         travel = self.travel_times.return_ticks(through_floor=self.depth if direction is Direction.UP else None)
         if not returning:
             # Outbound floors still generate food ahead; cap the reserve so we do not enter deep combat injured.
-            travel = min(travel, 35_000)
+            food_ticks = nutrition.ticks_until_empty + packed.known_reserve * nutrition.ticks_per_unit
+            if packed.known_reserve > 0 and food_ticks > 35_000:
+                travel = min(travel, 35_000)
         return ticks < packed.spare_ticks_after_travel(nutrition, travel)
 
     def recovery_action(self, turn: Turn) -> tuple[Action, str] | None:
