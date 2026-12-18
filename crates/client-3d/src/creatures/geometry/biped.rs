@@ -173,8 +173,9 @@ impl Figure {
             if let Some(armor) = &self.equipped_plate {
                 support.union(armor.clone(), 0.0);
             }
-            super::fitting::FittedBaldric::resolve(
-                &support,
+            super::fitting::FittedBaldric::resolve_layers(
+                support,
+                self.shirt_shape.is_none() && self.trim_neck,
                 body,
                 recipe,
                 if self.native_plate.is_some() {
