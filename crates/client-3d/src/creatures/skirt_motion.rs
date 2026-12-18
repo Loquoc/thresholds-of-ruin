@@ -34,11 +34,39 @@ struct BeltBounds {
     max_weight: f32,
 }
 
+/// A paint boundary or normal crease can split one cloth point into several
+/// render vertices. Only the rest position drives this panel's deformation,
+/// so solve it once and preserve every corner of the original mesh on output.
+fn motion_points(points: &[[f32; 3]]) -> (Vec<Vec3>, Option<Box<[u32]>>) {
+    let mut slots = bevy::platform::collections::HashMap::with_capacity(points.len() / 2);
+    let mut rest = Vec::with_capacity(points.len() / 2);
+    let mut corners = Vec::with_capacity(points.len());
+    for &point in points {
+        let index = *slots.entry(point.map(f32::to_bits)).or_insert_with(|| {
+            let index = rest.len() as u32;
+            rest.push(Vec3::from_array(point));
+            index
+        });
+        corners.push(index);
+    }
+    // Keep the four-byte lookup only when the saved twelve-byte positions
+    // cover its storage cost.
+    if rest.len() == points.len() {
+        (rest, None)
+    } else if rest.len() * 3 <= points.len() * 2 {
+        rest.shrink_to_fit();
+        (rest, Some(corners.into_boxed_slice()))
+    } else {
+        (points.iter().copied().map(Vec3::from_array).collect(), None)
+    }
+}
+
 pub(super) struct Panel {
     entity: Entity,
     mesh: Handle<Mesh>,
     scale: Vec3,
     rest: Vec<Vec3>,
+    corners: Option<Box<[u32]>>,
     rest_radius: f32,
     published_radius: f32,
     normals: Vec<[f32; 3]>,
@@ -62,9 +90,10 @@ impl Panel {
         else {
             panic!("garment normals");
         };
+        let (rest, corners) = motion_points(points);
         let mut thighs: [Option<LegBounds>; 2] = [None; 2];
-        for &point in points {
-            let rest = Vec3::from_array(point) * scale;
+        for &point in &rest {
+            let rest = point * scale;
             if rest.y >= 0.0 {
                 continue;
             }
@@ -84,7 +113,8 @@ impl Panel {
             entity,
             mesh,
             scale,
-            rest: points.iter().map(|p| Vec3::from_array(*p)).collect(),
+            rest,
+            corners,
             rest_radius: radius(points, scale),
             published_radius: 0.0,
             normals: normals.clone(),
@@ -96,6 +126,42 @@ impl Panel {
             front_swing: None,
         }
     }
+    fn rest_vertices(&self) -> impl ExactSizeIterator<Item = Vec3> + '_ {
+        let count = self
+            .corners
+            .as_ref()
+            .map_or(self.rest.len(), |indices| indices.len());
+        (0..count).map(|i| {
+            self.rest[self
+                .corners
+                .as_ref()
+                .map_or(i, |indices| indices[i] as usize)]
+        })
+    }
+
+    fn within_tolerance(&self, mesh: &Mesh, points: &[[f32; 3]], tolerance: f32) -> bool {
+        let Some(corners) = &self.corners else {
+            return within_tolerance(mesh, self.scale, points, tolerance);
+        };
+        let Some(VertexAttributeValues::Float32x3(current)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            return false;
+        };
+        current.len() == corners.len()
+            && current.iter().zip(corners.iter()).all(|(&old, &i)| {
+                let delta = Vec3::from_array(old) - Vec3::from_array(points[i as usize]);
+                (delta * self.scale).length_squared() <= tolerance * tolerance
+            })
+    }
+
+    fn render_points(&self, points: Vec<[f32; 3]>) -> Vec<[f32; 3]> {
+        match &self.corners {
+            Some(corners) => corners.iter().map(|&i| points[i as usize]).collect(),
+            None => points,
+        }
+    }
+
     pub fn with_belt_anchor(mut self, follow_belt: bool) -> Self {
         self.belt = follow_belt.then(|| {
             let mut radius_sq = 0.0_f32;
@@ -461,7 +527,7 @@ pub(super) fn place(
         if !publish
             && !meshes
                 .get(&panel.mesh)
-                .is_some_and(|mesh| within_tolerance(mesh, panel.scale, &points, tolerance))
+                .is_some_and(|mesh| panel.within_tolerance(mesh, &points, tolerance))
         {
             publish = true;
         }
@@ -485,7 +551,10 @@ pub(super) fn place(
             }
             mesh.insert_attribute(
                 Mesh::ATTRIBUTE_POSITION,
-                panel.rest.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
+                panel
+                    .rest_vertices()
+                    .map(|p| p.to_array())
+                    .collect::<Vec<_>>(),
             );
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, panel.normals.clone());
         } else {
@@ -506,7 +575,7 @@ pub(super) fn place(
             } else {
                 radius(&points, panel.scale)
             };
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, panel.render_points(points));
             mesh.compute_area_weighted_normals();
         }
         panel.last = Some(key);
@@ -518,6 +587,51 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn painted_crease_fits_each_rest_point_once_and_preserves_split_vertices() {
+        let mut meshes = Assets::<Mesh>::default();
+        let a = [0.0, 0.03, 0.12];
+        let b = [0.09, -0.22, 0.12];
+        let c = [-0.09, -0.22, 0.12];
+        let d = [0.15, -0.11, 0.01];
+        let colors = [[1., 0., 0., 1.]; 3]
+            .into_iter()
+            .chain([[0., 0., 1., 1.]; 3])
+            .collect::<Vec<[f32; 4]>>();
+        let original = vec![a, c, b, a, b, d];
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, original.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors.clone())
+            .with_inserted_indices(bevy::mesh::Indices::U16(vec![0, 1, 2, 3, 4, 5]));
+        mesh.compute_area_weighted_normals();
+        let handle = meshes.add(mesh);
+        let mut panel = Panel::new(Entity::PLACEHOLDER, handle.clone(), Vec3::ONE, &meshes)
+            .with_belt_anchor(true)
+            .with_front_swing(Drape::Skirt(0.4), 0.06);
+        let still = Affine3A::IDENTITY;
+        let fit = place(
+            std::slice::from_mut(&mut panel),
+            [Vec3::ZERO; 2],
+            [Affine3A::from_rotation_x(-0.4), still],
+            Affine3A::from_rotation_z(0.08),
+            None,
+            |_| Some(still),
+            &mut meshes,
+            0.0,
+        );
+        assert!(matches!(fit, Fit::Published));
+        let shown = positions(&meshes, &handle);
+        assert_ne!(shown, original);
+        assert_eq!(shown[0], shown[3]);
+        assert_eq!(shown[2], shown[4]);
+        let mesh = meshes.get(&handle).unwrap();
+        assert!(matches!(mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+            Some(VertexAttributeValues::Float32x4(values)) if *values == colors));
+        assert!(matches!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+            Some(VertexAttributeValues::Float32x3(values)) if values[0] != values[3]));
+        assert_eq!(panel.rest.len(), 4, "fit once per distinct rest position");
+    }
 
     #[test]
     fn static_knee_swing_can_reuse_a_panel_but_a_moving_knee_needs_a_fit() {
@@ -923,6 +1037,20 @@ mod tests {
         };
         let (mut paced, actor, camera) = setup(true);
         let (mut reference, other, _) = setup(false);
+        // Evaluate every original vertex independently in the full-rate
+        // reference, including both sides of painted and hard-normal seams.
+        for panel in &mut reference
+            .world_mut()
+            .get_mut::<Rig>(other)
+            .unwrap()
+            .hip_garments
+        {
+            let dense = panel.rest_vertices().collect();
+            panel.rest = dense;
+            if let (Some(corners), Some(weights)) = (panel.corners.take(), &mut panel.front_swing) {
+                *weights = corners.iter().map(|&i| weights[i as usize]).collect();
+            }
+        }
         let points = |app: &App, actor| {
             let world = app.world();
             let meshes = world.resource::<Assets<Mesh>>();
@@ -979,7 +1107,7 @@ mod tests {
                 let garments = &paced.world().get::<Rig>(actor).unwrap().hip_garments;
                 let scales = garments
                     .iter()
-                    .flat_map(|p| std::iter::repeat_n(p.scale, p.rest.len()));
+                    .flat_map(|p| std::iter::repeat_n(p.scale, p.rest_vertices().len()));
                 let limit = if nearby { 0.0015 } else { 0.003 };
                 for ((a, b), scale) in shown.iter().zip(&full).zip(scales) {
                     assert!(
@@ -1053,10 +1181,10 @@ mod tests {
                 .contains(RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD));
             let (_, template) = meshes.iter().find(|(id, mesh)| {
                 *id != panel.mesh.id()
-                    && mesh.count_vertices() == panel.rest.len()
+                    && mesh.count_vertices() == panel.rest_vertices().len()
                     && matches!(mesh.attribute(Mesh::ATTRIBUTE_POSITION),
-                        Some(VertexAttributeValues::Float32x3(points)) if points.iter().zip(&panel.rest)
-                            .all(|(p, rest)| Vec3::from_array(*p) == *rest))
+                        Some(VertexAttributeValues::Float32x3(points)) if points.iter().zip(panel.rest_vertices())
+                            .all(|(p, rest)| Vec3::from_array(*p) == rest))
             }).expect("retained garment template");
             assert_eq!(template.asset_usage, RenderAssetUsages::MAIN_WORLD);
         }
@@ -1086,8 +1214,8 @@ mod tests {
                 let points = positions(&meshes, &panel.mesh);
                 points
                     .iter()
-                    .zip(&panel.rest)
-                    .any(|(p, r)| Vec3::from_array(*p).distance_squared(*r) >= 1e-14)
+                    .zip(panel.rest_vertices())
+                    .any(|(p, r)| Vec3::from_array(*p).distance_squared(r) >= 1e-14)
                     .then_some(mesh)
             }),
         );
