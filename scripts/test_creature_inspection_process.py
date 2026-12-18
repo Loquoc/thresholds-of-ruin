@@ -1032,7 +1032,15 @@ class CreatureInspectionProcesses(ProcessTestCase):
                 while True:
                     waited = self.act(player, {"type": "wait"})
                     self.assertIsNone(waited["error"])
-                    previous, tick = tick, int(waited["state"]["observation"]["tick"])
+                    # A resolved Wait may publish before intervening NPC work
+                    # finishes. Compare the wizard report to the next player
+                    # decision picture, when the server is waiting for input.
+                    view = waited["state"]["observation"]
+                    if not view["ready"]:
+                        settled = self.frame(player, lambda frame: (
+                            (frame.get("state") or {}).get("observation") or {}).get("ready") is True)
+                        view = settled["state"]["observation"]
+                    previous, tick = tick, int(view["tick"])
                     if previous // release_every != tick // release_every:
                         break
                     running = inspect()
