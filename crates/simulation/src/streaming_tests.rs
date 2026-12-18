@@ -1473,3 +1473,133 @@ fn indexed_requirement_passes_add_only_new_sources_and_start_over_when_sets_shri
         "a shrinking pass starts over"
     );
 }
+
+/// Regions 1 to 3 in a row, 12, 2 and 12 cells wide, with a neutral
+/// observer at x = 8 in region 1: its reach stays in region 1, but its
+/// sight (8 cells) crosses narrow region 2 into region 3. Returns the built template and the same game
+/// with every region unbuilt.
+fn sight_across_a_narrow_region() -> (Game, Game, ActorId) {
+    use tor_world::{Extent, Passage, World};
+    let widths = [12, 2, 12];
+    let mut world = World::new(vec![], vec![]).unwrap();
+    for (id, width) in (1..).zip(widths) {
+        world
+            .add_region(tor_world::Region {
+                id: RegionId(id),
+                name: format!("Hall {id}"),
+                bounds: Extent::new(width, 3, 1).unwrap(),
+            })
+            .unwrap();
+    }
+    let at = |region, x| Location {
+        region: RegionId(region),
+        position: Position { x, y: 0, z: 0 },
+    };
+    for (id, width) in (1..).zip(widths).take(2) {
+        for (from, direction, to) in [
+            (at(id, width - 1), Direction::East, at(id + 1, 0)),
+            (at(id + 1, 0), Direction::West, at(id, width - 1)),
+        ] {
+            world
+                .connect_area(
+                    Passage {
+                        from,
+                        direction,
+                        to,
+                    },
+                    0,
+                    3,
+                    1,
+                )
+                .unwrap();
+        }
+    }
+    let mut template = Game::new(world, 42, crate::test_creatures::content());
+    let observer = template
+        .spawn_actor(
+            Location {
+                region: RegionId(1),
+                position: Position { x: 8, y: 1, z: 0 },
+            },
+            NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut template,
+        observer,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    let mut game = Game::new(
+        World::new(vec![], vec![]).unwrap(),
+        42,
+        crate::test_creatures::content(),
+    );
+    for id in 1..=3 {
+        let region = template.world.region(RegionId(id)).unwrap().clone();
+        let mut identities = RegionIdentities::default();
+        if id == 1 {
+            identities.actors.insert(observer);
+        }
+        game.add_unbuilt_region(region, false, identities).unwrap();
+    }
+    (template, game, observer)
+}
+
+/// Issue #245. A transaction grows residency keeping every resident
+/// region, so an active region may be resident only because it's kept.
+/// After the transition attaches what the plan asked for, what an observer
+/// there sees through the newly loaded geometry must be loaded as well,
+/// as it would be had the observer's region been proposed: otherwise
+/// residency is marked settled one step short of every pin holding, and
+/// the next unrelated transaction's shortcut skips the regions it needs.
+#[test]
+fn a_kept_observer_seeing_through_newly_loaded_geometry_settles_what_it_now_sees() {
+    let (template, mut game, observer) = sight_across_a_narrow_region();
+    let mut source = TemplateSource {
+        template,
+        records: MemoryRecords::default(),
+        lose: None,
+    };
+    // The independent expectation: proposing the observer's region settles
+    // it active, linked region 2 loaded and, seen through region 2, region 3
+    // loaded.
+    let mut proposed = game.clone();
+    proposed
+        .transition_regions(&sets(&[1], &[1]), &mut source)
+        .unwrap();
+    let expected = sets(&[1], &[1, 2, 3]);
+    assert_eq!(proposed.current_regions(), expected);
+    assert!(proposed.residency_holds(&RegionTransition::default()));
+
+    // Region 1 resident and active before its neighbours load, as when a
+    // previous plan activated it; nothing proposes it now.
+    game.transition_regions(&sets(&[], &[1]), &mut source)
+        .unwrap();
+    game.thaw_region_for_test(RegionId(1)).unwrap();
+    assert_eq!(game.current_regions(), sets(&[1], &[1]));
+    let keep = game.current_regions();
+    game.transition_regions_keeping_deferred(&RegionTransition::default(), &keep, &mut source)
+        .unwrap();
+    assert_eq!(
+        game.current_regions(),
+        expected,
+        "what the kept observer sees through region 2 is loaded"
+    );
+    assert!(game.residency_holds(&RegionTransition::default()));
+    game.mark_residency_settled();
+    assert!(!game.residency_may_grow(), "nothing changed since");
+
+    // Control: an unrelated step that keeps every pin resident still takes
+    // the shortcut, and the shortcut agrees with the full plan.
+    game.teleport(
+        observer,
+        Location {
+            region: RegionId(1),
+            position: Position { x: 7, y: 1, z: 0 },
+        },
+    )
+    .unwrap();
+    assert!(!game.residency_may_grow());
+    assert!(game.residency_holds(&RegionTransition::default()));
+}
