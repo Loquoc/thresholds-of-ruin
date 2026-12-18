@@ -479,7 +479,7 @@ An AI turn admits and resolves its decision in one commit, so it leaves the
 count as it was. Identity order is admission order only within one region,
 so checkpoint validation compares a preparation's origin and latest
 intention only when one region issued both. Unavailable actors' queued work
-resolves in identity order. Save format 106 records the per-region
+resolves in identity order. Save format 107 records the per-region
 counters.
 
 **Owner indexes, done.** The guise, contextual-recovery, hallucination-clock

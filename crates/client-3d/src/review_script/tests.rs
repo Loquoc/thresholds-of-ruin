@@ -10,6 +10,98 @@ fn parse(value: Value) -> Result<Script, String> {
     Script::parse(&serde_json::to_vec(&value).unwrap())
 }
 #[test]
+fn livery_review_rejects_unknown_finishes_and_mixed_lighting_modes() {
+    let source = include_bytes!("../../review-scripts/faction-liveries.json");
+    let mut script: Value = serde_json::from_slice(source).unwrap();
+    for light in ["daylight", "torch", "shade"] {
+        script["lighting"] = json!(light);
+        assert_eq!(parse(script.clone()).unwrap().actors.len(), 10);
+    }
+    let mut bad = script.clone();
+    bad["dungeon"] = json!(true);
+    assert!(parse(bad).is_err());
+    for (field, value) in [
+        ("livery", json!("unknown")),
+        ("equipment", json!(["shield:unknown"])),
+        ("equipment", json!(["shield:solar", "shield:royal"])),
+    ] {
+        let mut bad = script.clone();
+        bad["actors"][0][field] = value;
+        assert!(parse(bad).is_err());
+    }
+}
+#[test]
+fn faction_wardrobe_resolves_body_and_captured_finishes_separately() {
+    use tor_protocol::livery::Livery;
+    let script =
+        Script::parse(include_bytes!("../../review-scripts/faction-wardrobe.json")).unwrap();
+    let wearer = script.actors.iter().find(|a| a.id == "issued-0").unwrap();
+    let look = wearer.look().unwrap();
+    let gear = look.equipment();
+    assert_eq!(gear.finishes.head, Some(Livery::CRIMSON));
+    assert_eq!(gear.finishes.body, Some(Livery::CRIMSON));
+    assert_eq!(gear.finishes.feet, Some(Livery::CRIMSON));
+    assert_eq!(gear.finishes.hands, Some(Livery::CRIMSON));
+    let sword = item_finish(
+        item_model("LongSword").unwrap(),
+        None,
+        wearer.held_livery.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(sword.finish(), Some(Livery::ROYAL));
+    let mut other = wearer.clone();
+    other.equipment[0] = "plate-mail:royal".into();
+    assert_ne!(look.key, other.look().unwrap().key);
+    other.equipment[0] = "plate-mail:unknown".into();
+    assert!(other.look().is_err());
+    for model in ["Yeti", "Guardian", "Unicorn", "Snake", "Flytrap", "Wisp"] {
+        let mut v = fixture();
+        v["actors"][0]["outfit"] = json!("native");
+        v["actors"][0]["model"] = json!(model);
+        v["actors"][0]["livery"] = json!("royal");
+        assert!(parse(v).is_err(), "{model}");
+    }
+}
+
+#[test]
+fn reactions_require_a_prior_pose_and_keep_the_action_running() {
+    for name in ["hit", "dodge"] {
+        let mut v = fixture();
+        v["captures"][0]["tick"] = json!(3);
+        v["events"] = json!([{"actor":"woman","tick":0,"operation":{"type":name}}]);
+        assert!(parse(v.clone()).is_err());
+        v["events"][0]["tick"] = json!(2);
+        let script = parse(v).unwrap();
+        let mut spec = script.actors[0].clone();
+        let mut anim = spec.animation(Vec3::ZERO, 0.);
+        anim.act(creatures::Move::Strike);
+        assert!(!apply_operation(
+            &mut spec,
+            &mut Vec3::default(),
+            &mut anim,
+            &mut Transform::default(),
+            &script.events[0].operation
+        ));
+        assert!(matches!(anim.action, Some((creatures::Move::Strike, _))));
+        assert_eq!(anim.dodge_pending(), name == "dodge");
+    }
+}
+
+#[test]
+fn spell_target_is_limited_to_explicit_cast_and_hex_captures() {
+    let mut v = fixture();
+    v["captures"][0]["tick"] = json!(30);
+    v["events"] = json!([{"actor":"woman","tick":1,"operation":{"type":"action","name":"falter","spell_target":[0,1,3]}}]);
+    assert!(parse(v.clone()).is_ok());
+    assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap()).is_err());
+    v["events"][0]["operation"]["name"] = json!("jump");
+    assert!(parse(v.clone()).is_err());
+    v["events"][0]["operation"]["name"] = json!("spark_lance_cold");
+    v["events"][0]["operation"]["spell_target"] = json!([0, 1, 1001]);
+    assert!(parse(v).is_err());
+}
+
+#[test]
 fn script_resolves_exact_compositions_and_rejects_fallbacks() {
     let script = parse(fixture()).unwrap();
     assert!(script.actors[0].look().unwrap().woman());
@@ -157,6 +249,7 @@ fn director_timeout_records_failure_without_advancing_or_claiming_captures() {
     std::fs::create_dir(&output).unwrap();
     let mut app = App::new();
     app.add_message::<AppExit>();
+    app.init_resource::<Assets<Mesh>>();
     app.insert_resource(Readiness::default());
     app.insert_resource(Run {
         offscreen: false,
@@ -279,7 +372,10 @@ fn action_events_restart_and_cancel_without_changing_composition_or_motion() {
             &mut velocity,
             &mut anim,
             &mut transform,
-            &Operation::Action { name: name.into() }
+            &Operation::Action {
+                name: name.into(),
+                spell_target: None
+            }
         ));
         if name == "jump" {
             assert!(matches!(anim.action, Some((creatures::Move::Jump, 0.0))));

@@ -76,7 +76,7 @@ impl SerpentHead {
     }
 
     pub fn fangs(&self) -> Vec3 {
-        Vec3::new(0.0, -0.016, 0.055 + 1.3f32.cos() * 0.11) * self.scale
+        Vec3::new(0.0, -0.010, 0.055 + 1.3f32.cos() * 0.11) * self.scale
     }
 
     pub fn ground(&self, roll: f32) -> f32 {
@@ -89,7 +89,7 @@ impl SerpentHead {
         };
         envelope(0.0, 0.028, 0.095, 0.083)
             .max(envelope(0.0, 0.005, 0.074, 0.043))
-            .max(envelope(0.0, -0.038, 0.074, 0.023))
+            .max(envelope(0.0, -0.028, 0.076, 0.031))
             .max(envelope(0.06, 0.052, 0.03, 0.025))
             .max(envelope(0.055, 0.002, 0.05, 0.052))
             + 0.008

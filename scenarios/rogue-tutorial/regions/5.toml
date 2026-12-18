@@ -1,0 +1,9 @@
+id = 5
+name = "The Quiet Vault"
+size = [11, 7, 2]
+chamber = true
+anchors = { stair = [1, 2, 0] }
+walls = [[4, 0, 0], [4, 0, 1], [4, 1, 0], [4, 1, 1], [4, 3, 0], [4, 3, 1], [4, 4, 0], [4, 4, 1], [4, 6, 0], [4, 6, 1]]
+doors = [{ "id" = 6, "at" = [4, 2, 0], "height" = 2, "open" = false, "concealment" = { "dc" = 14 } }, { "id" = 7, "at" = [4, 5, 0], "height" = 2, "open" = false }]
+items = [{ "id" = 4, "at" = [8, 2, 0], "archetype" = "rogue.amulet_of_yendor" }]
+places = [{ "at" = [8, 2, 0], "name" = "Reliquary" }]

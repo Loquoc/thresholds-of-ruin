@@ -54,6 +54,8 @@ pub(super) struct Plan {
     fur: Option<Vec3>,
     outer_sleeve: Option<OuterwearAppearance>,
     glove: Option<equipment_gloves::GloveAppearance>,
+    glove_finish: Option<tor_protocol::livery::Livery>,
+    back_finish: Option<tor_protocol::livery::Livery>,
 }
 
 impl Plan {
@@ -68,6 +70,8 @@ impl Plan {
                 fur: None,
                 outer_sleeve: None,
                 glove: None,
+                glove_finish: None,
+                back_finish: None,
             };
         }
         let metal = outfit.arms == Arms::Plate;
@@ -77,7 +81,11 @@ impl Plan {
             _ => None,
         };
         let surface = if metal {
-            Surface::Metal(outfit.sleeve(look.skin))
+            Surface::Metal(
+                armor_parts::limb_finish(look)
+                    .metal
+                    .map_or(STEEL, insignia::metal),
+            )
         } else if furry {
             Surface::NoOrganicBase
         } else if outfit.arms.bare()
@@ -139,6 +147,8 @@ impl Plan {
             fur: furry.then_some(look.cloth),
             outer_sleeve: look.equipment.outerwear(),
             glove: look.equipment.hands,
+            glove_finish: look.equipment.finishes.hands,
+            back_finish: look.equipment.finishes.back,
         }
     }
 
@@ -160,6 +170,28 @@ impl Plan {
             && self.bracelet.is_none()
             && self.fur.is_none()
             && self.outer_sleeve.is_none()
+    }
+
+    /// Reuse the resolved forearm across clothing changes. A cloak can
+    /// change where a glove seats under a bell, even without a sleeve.
+    /// Preserve that decision before dropping the non-rendering back slot.
+    pub(super) fn source(mut self, body: HumanoidBody, part: &str) -> JointSource {
+        let under_bell = self.glove_under_cloth_bell();
+        if !self
+            .outer_sleeve
+            .is_some_and(OuterwearAppearance::has_sleeves)
+        {
+            self.outer_sleeve = None;
+            self.back_finish = None;
+        }
+        let shape = [body.build, body.arm_length, body.profile.muscle].map(f32::to_bits);
+        let wrist = self.glove.map(|_| body.hand.to_array().map(f32::to_bits));
+        let key = format!("creature/forearm/{shape:x?}/{wrist:x?}/{under_bell}/{self:?}/{part}");
+        if self.glove.is_none() && !matches!(self.surface, Surface::Bare(_)) {
+            JointSource::Frequent(key)
+        } else {
+            JointSource::Ordinary(key)
+        }
     }
 
     /// Material batching remains downstream of these selected relationships:
@@ -195,14 +227,14 @@ impl Plan {
                     Vec3::new(0.07, 0.065, 0.07),
                     2,
                     0.0,
-                    STEEL * 1.05,
+                    color * 1.05,
                 );
                 p.metal.blob(
                     Vec3::new(side * 0.055, 0.0, -0.01),
                     Vec3::new(0.012, 0.05, 0.045),
                     2,
                     0.0,
-                    STEEL,
+                    color,
                 );
                 p.metal
                     .blob(Vec3::ZERO, Vec3::splat(0.058 * b), 2, 0.0, color);
@@ -224,7 +256,7 @@ impl Plan {
         // A cloth bell is the outer layer, not a shape the glove must copy.
         // Excluded jewelry/fur/wrappers keep their existing fit dependencies.
         if let Some(glove) = self.glove.filter(|_| glove_under_cloth_bell) {
-            equipment_gloves::emit_cuff(p, glove, body.hand, b, length);
+            equipment_gloves::emit_cuff(p, (glove, self.glove_finish), body.hand, b, length);
         }
         match self.cuff {
             Some(Cuff::AuthoredBell {
@@ -271,10 +303,17 @@ impl Plan {
             .emit(p);
         }
         if let Some(outerwear) = self.outer_sleeve {
-            equipment_outerwear::emit_robe_sleeve(p, outerwear, 0.26 * length, b, false);
+            equipment_outerwear::emit_robe_sleeve_dyed(
+                p,
+                outerwear,
+                0.26 * length,
+                b,
+                false,
+                self.back_finish,
+            );
         }
         if let Some(glove) = self.glove.filter(|_| !glove_under_cloth_bell) {
-            equipment_gloves::emit_cuff(p, glove, body.hand, b, length);
+            equipment_gloves::emit_cuff(p, (glove, self.glove_finish), body.hand, b, length);
         }
     }
 }

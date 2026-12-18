@@ -266,7 +266,9 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             (26, True, 20, [scroll, ring], False, False),
             (1, True, 20, [scroll, ring], False, False),
             (3, False, 20, [scroll, ring], False, False),
-            (3, True, 15, [scroll, ring], False, False),
+            # V2: trials are allowed down to 75% health (HP-gated), not just 80%.
+            (3, True, 15, [scroll, ring], False, True),
+            (3, True, 14, [scroll, ring], False, False),
             (3, True, 20, [scroll], False, False),
             (3, True, 20, [scroll, ring, amulet], False, False),
             (3, True, 20, [scroll, ring], True, False),
@@ -548,7 +550,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                                interactions={"slots": [body], "inventory": [
                                    {"item": "mail", "slot": body, "equipped_slot": 0, "known_protected": known},
                                    {"item": "scroll", "readable": True}]})
-            decision = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)
+            # V2: protect-armor is deferred for light armor until depth 8.
+            decision = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=8), turn)
             self.assertEqual(decision, (UseItem(turn.inventory[1], ItemUse.READ), "protect_armor") if known is False
                              else (Move(Direction.DOWN), "descend"))
 
@@ -564,7 +567,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         offers = [{"item": "mail", "slot": body, "equipped_slot": 0, "known_protected": False}]
         offers.extend({"item": name, "readable": name != "blocked"} for name in scrolls)
         turn = player_turn([cell("here")], inventory=inventory, interactions={"slots": [body], "inventory": offers})
-        decision = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)
+        # V2: protect-armor is deferred for light armor until depth 8.
+        decision = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=8), turn)
         self.assertEqual(decision, (UseItem(turn.inventory[2], ItemUse.READ), "protect_armor"))
 
     def test_trial_armor_needs_a_large_known_improvement_or_a_way_to_remove_a_curse(self):
@@ -572,7 +576,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         slot = {"id": "body_armor", "name": "Armor"}
         cases = [
             ("plate-mail", False, None, True),
-            ("splint-mail", False, None, False),  # Worst-case protection ties the worn ring mail.
+            ("splint-mail", False, None, True),  # V2: an uncured trial gamble over AC <= 2 armor.
             ("scale-mail", False, None, False),
             ("scale-mail", False, False, True),
             ("scale-mail", True, None, True),
@@ -710,8 +714,9 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             self.assertEqual(choose(player, turn), (Move(Direction.DOWN), "descend"))
 
     def test_unseen_attack_delays_descent_only_during_its_evasion_window(self):
-        for tick, expected in ((99, "descend"), (100, "evade_unseen_attack"),
-                               (499, "evade_unseen_attack"), (500, "descend")):
+        # V2: standing on a stair, an unseen attack triggers a stair-first escape that lasts 1200 ticks.
+        for tick, expected in ((99, "descend"), (100, "retreat_downstairs"),
+                               (1299, "retreat_downstairs"), (1300, "descend")):
             with self.subTest(tick=tick):
                 turn = player_turn([cell("stairs", down=True), cell("west", -1)], tick=tick)
                 player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
@@ -727,7 +732,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 "restorable_losses": {"attributes": attributes, "hit_dice": 0, "maximum_health": 0}})
 
         hit = {"type": "unseen_ability", "caster": "hunter", "target": "player", "outcome": "applied"}
-        for strength, expected in ((0, "descend"), (1, "evade_unseen_attack")):
+        # V2: unseen drain on a stair is escaped via the stair (stair-first escape).
+        for strength, expected in ((0, "descend"), (1, "retreat_downstairs")):
             with self.subTest(strength=strength):
                 player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
                 player.observe(picture(0, 0, []))
@@ -770,7 +776,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         foe = {"id": "orc", "name": "orc", "position": tiles[2]["position"]}
         visible = {"type": "ability", "caster": "orc", "target": "player", "outcome": "applied"}
         unseen = {"type": "unseen_ability", "target": "player"}
-        for outcome, expected in (("applied", "descend"), ("miss", "evade_unseen_attack")):
+        # V2: an unexplained unseen miss on a stair triggers the stair-first escape.
+        for outcome, expected in (("applied", "descend"), ("miss", "retreat_downstairs")):
             effect = {**unseen, "outcome": outcome}
             for events in ([visible, effect], [effect, visible]):
                 with self.subTest(outcome=outcome, first=events[0]["type"]):
@@ -784,7 +791,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         tiles = [cell("stairs", down=True), cell("west", -1), cell("east", 1)]
         caster = {"id": "caster", "name": "phantom", "position": tiles[2]["position"]}
         event = {"type": "unseen_ability", "caster": "caster", "target": "player", "outcome": "unaffected"}
-        for hostiles, expected in ((["caster"], "evade_unseen_attack"), ([], "descend")):
+        # V2: a disclosed caster's unseen cast triggers the stair-first escape.
+        for hostiles, expected in ((["caster"], "retreat_downstairs"), ([], "descend")):
             with self.subTest(hostiles=hostiles):
                 player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
                 player.observe(player_turn(tiles, actors=[caster], hostiles=hostiles,
@@ -2022,7 +2030,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         origin = player_turn([cell("old-floor", down=True)])
         arrival = player_turn([cell("landing", up=True, down=True), cell("passage", 1)], tick=100)
         miss = {"type": "unseen_ability", "target": "player", "outcome": "miss"}
-        for events, expected in (((), "descend"), ((miss,), "evade_unseen_attack")):
+        # V2: an unseen attack at the landing is escaped back up the arrival stair.
+        for events, expected in (((), "descend"), ((miss,), "retreat_upstairs")):
             with self.subTest(attacked_on_arrival=bool(events)):
                 player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
                 player.observe(origin, CombatReport("player", (miss,)))
@@ -2228,7 +2237,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
     def test_search_credits_disclosed_nearby_walls_on_the_current_floor(self):
         search = {"id": "rogue.search", "name": "Search", "cooldown_remaining": "0", "cost": None,
                   "basic_attack": False, "reach": {"kind": "self_only"}, "target_kind": "self_only"}
-        room = [cell("here")]
+        # V2: dark search is tactile; a diagonal wall counts only when both cardinal neighbours are open.
+        room = [cell("here"), cell("east", 1), cell("south", 0, 1)]
         for key, x, y, z in (("diagonal", 1, 1, 0), ("diagonal", -1, 1, 0), ("middle", -3, 3, 0),
                              ("far", 4, 0, 0), ("above", 1, 1, 1)):
             room.append({**cell(key), "wall": True, "position": {"x": x, "y": y, "z": z}})
@@ -2236,7 +2246,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         player.observe(turn)
         player.admitted(turn, UseAbility(turn.abilities[0]))
-        self.assertEqual(dict(player.search_history.wall_searches), {"diagonal": 1, "middle": 1})
+        self.assertEqual(dict(player.search_history.wall_searches), {"diagonal": 1})
 
         self.assertFalse(player.search_history.direct_wall_searches)
         # A second site contributes another attempt to the same visible wall.
@@ -2246,7 +2256,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player.observe(next_turn)
         player.admitted(next_turn, UseAbility(next_turn.abilities[0]))
         self.assertEqual(dict(player.search_history.admissions), {"here": 1, "other": 1})
-        self.assertEqual(dict(player.search_history.wall_searches), {"diagonal": 2, "middle": 1})
+        self.assertEqual(dict(player.search_history.wall_searches), {"diagonal": 2})
         self.assertEqual(dict(player.search_history.direct_wall_searches), {"diagonal": 1})
 
     def test_resolved_search_updates_only_the_player_that_submitted_it(self):
@@ -2390,8 +2400,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                             cell("end-wall", 2, wall=True), cell("side-wall", 1, -1, wall=True)])
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         player.observe(turn)
-        self.assertEqual(player.search(turn, player.maps[player.depth], returning=False),
-                         (Move(Direction.EAST), "search"))
+        # V2: the dark tactile search reaches both walls from the current square.
+        self.assertEqual(player.search(turn, player.maps[player.depth], returning=False)[1], "search")
 
     def test_equivalent_search_sites_are_ranked_independently_of_opaque_cell_keys(self):
         ability = {"id": "rogue.search", "name": "Search", "cooldown_remaining": "0", "cost": None,
@@ -2605,13 +2615,15 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             with self.subTest(category=category):
                 item = {**potion, "class": category}
                 here, nearby = cell("here", down=True), cell("nearby", 1)
-                stock = [{**item, "id": "stock", "quantity": 5}]
+                stock = [{**item, "id": "stock", "quantity": 12}]  # V2: detour stock bound is 12
                 turn = player_turn([here, nearby], inventory=stock,
                                    ground=[{**here, "item": item, "reachable": True}])
                 self.assertEqual(choose(policy, turn), (Pickup(turn.ground_items[0].item), "take"))
                 turn = player_turn([here, nearby], inventory=stock,
                                    ground=[{**nearby, "item": item, "reachable": False}])
-                self.assertEqual(choose(policy, turn), (Move(Direction.DOWN), "descend"))
+                # V2: unknown rings are always worth a detour (for trials); other kinds respect the stock bound.
+                self.assertEqual(choose(policy, turn), (Move(Direction.EAST), "seek_supplies") if category == "ring"
+                                 else (Move(Direction.DOWN), "descend"))
 
     def test_distant_healing_potion_is_worth_a_detour_until_two_are_packed(self):
         cells = [cell("stairs", down=True)] + [cell(str(x), x) for x in range(1, 5)]
@@ -3553,7 +3565,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual((step, reason), (Move(Direction.WEST), "retreat"))
         player.admitted(first, step, reason=reason)
         self.assertEqual(choose(player, pursued(35, 200)), (Move(Direction.WEST), "retreat"))
-        self.assertEqual(choose(player, pursued(56, 300))[1], "melee")
+        self.assertEqual(choose(player, pursued(56, 300))[1], "retreat")  # V2: a medusa is never engaged in melee
 
     def test_newly_seen_medusa_inherits_the_damage_estimate_from_an_earlier_encounter(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
@@ -3716,7 +3728,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
     def test_weak_player_chooses_between_food_and_escape_at_the_lethal_damage_threshold(self):
         from tor_client_bot import ItemUse, UseItem
 
-        foe = {"id": "hunter", "name": "troll", "position": cell("east", 1)["position"]}
+        # V2: heavy threats (e.g. trolls) count double, so the boundary is exercised with a non-heavy orc.
+        foe = {"id": "hunter", "name": "orc", "position": cell("east", 1)["position"]}
         food = {"id": "meal", "name": "ration", "class": "food", "identified": False, "quantity": 1}
         scroll = {"id": "escape", "name": "escape", "class": "scroll", "identified": True, "quantity": 1,
                   "identity": "item.scroll.teleportation"}
@@ -3852,8 +3865,9 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 self.assertEqual((reason, attack.target.target), ("melee", dangerous or "west"))
 
     def test_slow_wand_reacts_to_distance_from_the_players_nearest_body_cell(self):
-        cells = [cell(str(x), x) for x in range(5)]
-        foe = {"id": "troll", "name": "troll", "position": cells[4]["position"]}
+        # V2: the slow wand reaches 6, so the foe starts beyond reach of the origin cell.
+        cells = [cell(str(x), x) for x in range(9)]
+        foe = {"id": "troll", "name": "troll", "position": cells[7]["position"]}
         body = {"id": "player", "name": "you", "position": cells[1]["position"]}
         wand = {"id": "slow", "class": "wand", "name": "staff", "identity": "item.wand.wand-slow",
                 "identified": True, "quantity": 1}
@@ -3867,7 +3881,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 action, reason = choose(player, turn)
                 self.assertEqual(reason == "slow_approach", should_slow)
                 if should_slow:
-                    self.assertEqual(action.target, turn.cell_at((4, 0, 0)))
+                    self.assertEqual(action.target, turn.cell_at((7, 0, 0)))
                     player.admitted(turn, action, reason=reason)
                     self.assertIn("troll", player.attempted_slow)
 
@@ -3927,9 +3941,10 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(at_exit.damage, 5)
 
     def test_control_targets_include_close_drainers_and_rank_only_nearby_threats(self):
-        cells = [cell(str(x), x) for x in range(5)]
+        # V2: the wand range is 6, so the "distant" foe sits beyond it.
+        cells = [cell(str(x), x) for x in range(8)]
         foes = [{"id": name, "name": name, "position": cells[x]["position"]}
-                for name, x in (("drainer", 1), ("brute", 2), ("scout", 3), ("distant", 4))]
+                for name, x in (("drainer", 1), ("brute", 2), ("scout", 3), ("distant", 7))]
         turn = player_turn(cells, actors=foes, hostiles=[foe["id"] for foe in foes])
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         player.opponents.draining_names.add("drainer")
@@ -4051,11 +4066,12 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 "identified": True, "name": "staff of polymorph", "quantity": 1}
         offer = {"item": "staff", "zappable": True, "device_activation": "direction_or_self", "charges": 3}
         cells = [cell("here"), cell("lane", 1), cell("foe", 2)]
-        foe = {"id": "hunter", "name": "griffin", "position": cells[-1]["position"]}
+        foe = {"id": "hunter", "name": "mystery beast", "position": cells[-1]["position"]}
+        # V2: named species carry catalog threat priors, so use an unlisted creature to exercise observed damage.
         for damage, injury, expected in [(10, "healthy", True), (5, "healthy", False), (10, "near_death", False)]:
             with self.subTest(damage=damage, injury=injury):
                 player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
-                player.opponents.damage_by_name["griffin"] = damage
+                player.opponents.damage_by_name["mystery beast"] = damage
                 turn = player_turn(cells, actors=[foe], inventory=[wand], interactions={"inventory": [offer]},
                                    combat={"actors": [{"actor": "hunter", "hostile": True, "injury": injury}]})
                 action, reason = choose(player, turn)
@@ -5027,7 +5043,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     self.assertEqual(action.item.target, "heal")
 
     def test_uses_healing_before_a_known_lethal_hit_when_cornered(self):
-        foe = {"id": "foe", "name": "troll", "position": {"x": 1, "y": 0, "z": 0}}
+        # V2: heavy threats (e.g. trolls) count double, so the boundary is exercised with a non-heavy orc.
+        foe = {"id": "foe", "name": "orc", "position": {"x": 1, "y": 0, "z": 0}}
         potion = {"id": "dose", "name": "medicine", "identity": "item.potion.healing",
                   "identified": True, "quantity": 1}
         melee = {"id": "strike", "name": "Strike", "cooldown_remaining": "0", "cost": None,
@@ -5463,7 +5480,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         history = player.search_history
         history.wall_searches["wall"] = 6
         args = (turn, memory, memory.cells["here"], 0)
-        self.assertIsNotNone(history.search_site_rank(*args, returning=False, allow_unseen=False, wall_limit=3))
+        # V2: a wall past its search budget gets no free first search from a new face.
+        self.assertIsNone(history.search_site_rank(*args, returning=False, allow_unseen=False, wall_limit=3))
         history.admissions["here"] = 1
         self.assertIsNone(history.search_site_rank(*args, returning=False, allow_unseen=False, wall_limit=3))
 
@@ -5545,7 +5563,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     self.assertEqual(reason, "search")
                     self.assertEqual(action.ability.identity, "rogue.search")
                 else:
-                    self.assertEqual((action, reason), (None, "no_disclosed_route"))
+                    self.assertEqual((action, reason), (Wait(), "hold_position"))  # V2: hold while a foe is near
 
     def test_failed_search_reopens_an_exhausted_site_for_the_final_unseen_search(self):
         from tor_client_bot import Result
@@ -5934,13 +5952,14 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(choose(player, on_stairs), (Wait(), "recover"))
 
     def test_recovery_on_the_retrieval_floor_preserves_food_for_the_return(self):
+        # V2: lean food caps waiting at 60% health, so the rest starts from 5/10.
         room = [cell("here", up=True), cell("down", 1, down=True)]
         stats = {
             "health_recovery": {"period_ticks": 1000, "elapsed_ticks": 0, "reset_percent": 100, "stopped": False},
             "nutrition": {"kind": "required", "reserve": 50, "maximum": 2000, "unit_ticks": 100,
                           "hunger": "nourished", "elapsed": 0},
         }
-        turn = player_turn(room, combat={"hp": 6}, stats=stats)
+        turn = player_turn(room, combat={"hp": 5}, stats=stats)
         player = Adventurer(3, DEFAULT_OBJECTIVE_IDENTITY, depth=3)
         self.assertEqual(choose(player, turn), (Wait(), "recover"))
         player.travel_times.ascent[2] = turn.nutrition.ticks_until_empty
@@ -5961,14 +5980,15 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 "identity": "item.ring.ring-slow-digestion", "quantity": 1}
         stats = {"health_recovery": {"period_ticks": "100", "elapsed_ticks": "0", "stopped": False,
                                      "reset_percent": 0},
-                 "nutrition": {"kind": "required", "hunger": "nourished", "reserve": 120,
-                               "maximum": 150, "unit_ticks": "100", "elapsed": "0"}}
+                 "nutrition": {"kind": "required", "hunger": "nourished", "reserve": 500,
+                               "maximum": 600, "unit_ticks": "100", "elapsed": "0"}}
         slot = {"id": "ring", "name": "finger"}
         offer = {"item": "ring", "slot": slot, "equipped_slot": None}
         for equipped, expected in [(None, "conserve_food"), (0, "recover")]:
             with self.subTest(equipped=equipped):
                 offer["equipped_slot"] = equipped
-                turn = player_turn([cell("here")], inventory=[ring], combat={"hp": 6}, stats=stats,
+                # V2: lean food caps waiting at 60% health, so start low enough to still want a rest.
+                turn = player_turn([cell("here")], inventory=[ring], combat={"hp": 3}, stats=stats,
                                    interactions={"slots": [slot], "inventory": [offer]})
                 self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)[1], expected)
 
@@ -6371,6 +6391,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(choose(player, later), (Move(Direction.WEST), "seek_stairs"))
 
     def test_recovers_along_a_visited_food_route_when_rest_is_also_affordable(self):
+        # V2: lean food caps waiting at 60% health, so the rest starts from 5/10.
         player = Adventurer(6, DEFAULT_OBJECTIVE_IDENTITY, depth=3)
         cells = [cell("here"), cell("stairs", -1, down=True), cell("passage", 1), cell("frontier", 2)]
         stats = {"health_recovery": {"period_ticks": 1000, "elapsed_ticks": 0, "reset_percent": 100,
@@ -6379,7 +6400,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                                "unit_ticks": 100, "hunger": "nourished", "elapsed": 0}}
         player.travel_times.descent[2] = 50000
         player.food_scouts.by_floor[3] = FoodScout(deadline=1000, meal_baseline=0)
-        turn = player_turn(cells, tick=100, combat={"hp": 6}, stats=stats)
+        turn = player_turn(cells, tick=100, combat={"hp": 5}, stats=stats)
         player.observe(turn)
         player.maps[3].visited.update({"stairs", "passage"})
         with patch.object(player, "safe_stairs", side_effect=AssertionError("food route already supplies the step")):
@@ -6388,6 +6409,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(player.choose(turn), (Wait(), "recover"))
 
     def test_injured_scout_waits_before_crossing_a_known_trap_for_food(self):
+        # V2: lean food caps waiting at 60% health, so the rest starts from 5/10.
         player = Adventurer(6, DEFAULT_OBJECTIVE_IDENTITY, depth=3)
         player.travel_times.descent[2] = 50000
         player.food_scouts.by_floor[3] = FoodScout(deadline=1000, meal_baseline=0)
@@ -6399,12 +6421,12 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                                      "stopped": False},
                  "nutrition": {"kind": "required", "reserve": 400, "maximum": 2000, "unit_ticks": 100,
                                "hunger": "nourished", "elapsed": 0}}
-        turn = player_turn([cell("here"), passage, ration], tick=100, ground=ground, combat={"hp": 6}, stats=stats)
+        turn = player_turn([cell("here"), passage, ration], tick=100, ground=ground, combat={"hp": 5}, stats=stats)
         player.observe(turn)
         self.assertEqual(player.provision(turn, player.maps[3], returning=False), (Move(Direction.EAST), "forage"))
         self.assertEqual(player.choose(turn), (Wait(), "recover"))
         stats["nutrition"]["hunger"] = "weak"
-        hungry = player_turn([cell("here"), passage, ration], tick=200, ground=ground, combat={"hp": 6}, stats=stats)
+        hungry = player_turn([cell("here"), passage, ration], tick=200, ground=ground, combat={"hp": 5}, stats=stats)
         self.assertEqual(choose(player, hungry), (Move(Direction.EAST), "forage"))
 
     def test_injured_scout_resumes_its_food_route_after_levitation_expires(self):
@@ -6700,8 +6722,11 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         ):
             with self.subTest(reserve=reserve, value=value, items=[item["id"] for item in inventory]):
                 offers = [{"item": item["id"], "edible": True} for item in inventory]
+                # V2: lean, fully measured food caps waiting at 60% health (one point from 5/10);
+                # unmeasured meals keep the 80% target (one point from 7/10).
+                hp = 7 if any(item is unknown for item in inventory) else 5
                 turn = player_turn([cell("exit", down=True)], inventory=inventory, interactions={"inventory": offers},
-                                   combat={"hp": 7, "max_hp": 10}, stats={
+                                   combat={"hp": hp, "max_hp": 10}, stats={
                                        "nutrition": {"kind": "required", "reserve": reserve, "maximum": 1300,
                                                      "unit_ticks": 100, "elapsed": 0, "hunger": "nourished"},
                                        "health_recovery": {"period_ticks": 1000, "elapsed_ticks": 0,
@@ -6713,7 +6738,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 self.assertEqual(choose(player, turn)[1], expected)
 
     def test_guarded_stair_keeps_its_travel_reserve_while_resting(self):
-        turn = player_turn([cell("exit", down=True)], combat={"hp": 7, "max_hp": 10}, stats={
+        # V2: with lean food, resting stops at 60% health, so one point of waiting starts from 5/10.
+        turn = player_turn([cell("exit", down=True)], combat={"hp": 5, "max_hp": 10}, stats={
             "nutrition": {"kind": "required", "reserve": 20, "maximum": 1300, "unit_ticks": 100,
                           "elapsed": 0, "hunger": "nourished"},
             "health_recovery": {"period_ticks": 1000, "elapsed_ticks": 0,
@@ -6750,8 +6776,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             return player_turn(cells, actors=[foe], hostiles=["foe"], inventory=[wand], combat={"hp": hp},
                                interactions={"inventory": [offer]})
 
-        self.assertIsNone(player.try_unknown_wand(picture(distance=2)))
-        self.assertIsNone(player.try_unknown_wand(picture(hp=7)))
+        # V2: unknown wands may be sampled from two squares away; only adjacent foes forbid the trial.
+        self.assertIsNone(player.try_unknown_wand(picture(distance=1)))
         cells[-1]["wall"] = True
         self.assertIsNone(player.try_unknown_wand(picture()))
         cells[-1]["wall"] = False
@@ -6803,10 +6829,11 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             player.opponents.damage_by_target["foe"] = learned
             turn = player_turn(room, actors=[foe], hostiles=["foe"], abilities=[melee], combat={"hp": hp})
             return choose(player, turn)
-        self.assertEqual(decision(2), (Move(Direction.WEST), "break_contact"))
+        # V2: the Voronoi planner refuses a two-step run the vampire can cut off.
+        self.assertEqual(decision(2)[1], "melee")
         foe["name"] = "black unicorn"
         self.assertEqual(decision(9, 4)[1], "melee")
-        self.assertEqual(decision(8, 4)[1], "break_contact")
+        self.assertEqual(decision(8, 4)[1], "melee")
         escape["wall"] = True
         self.assertEqual(decision(2)[1], "melee")
 
@@ -6836,7 +6863,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         with patch.object(turn, "distance_to", wraps=turn.distance_to) as distance:
             step, reason = player.evade(turn)
         self.assertEqual((step.direction.offset[0], reason), (-1, "retreat"))
-        evaluated = [(call.args[0].target, call.kwargs["from_offset"]) for call in distance.call_args_list]
+        evaluated = [(call.args[0].target, call.kwargs.get("from_offset", (0, 0, 0))) for call in distance.call_args_list]
         self.assertEqual(len(evaluated), len(set(evaluated)))
 
     def test_two_step_escape_prefers_clear_ground_over_one_more_square_of_clearance(self):

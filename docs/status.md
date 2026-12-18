@@ -24,17 +24,18 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **106**, scenario format **38**,
+**Current formats:** protocol **96**, save format **107**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 106
+Unsupported identities are rejected rather than migrated. Save format 107
 issues queued-intention identities from the region of the actor that queued
 them, as actor and item identities are, and records each region's counter.
-Protocol 96 is unchanged. Finish existing format-105 games with the
-[format-105 build](https://github.com/Loquoc/thresholds-of-ruin/blob/09200cf2be5e5098b2c58a7658bb8c3d2848367d/README.md#play-from-source).
+Save format 106 retains scenario livery recipes and assignments. Protocol 96
+carries the visible finishes through ordinary asset names. Finish existing
+format-106 games with the [format-106 build](https://github.com/Loquoc/thresholds-of-ruin/blob/2e2f6004150dcb0c4f2ee97de4aaff825ad5cd3d/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **27**, ContentPackage **35** and
+Independent compiled inputs are RulesInput **27**, ContentPackage **36** and
 RegionInput **10**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v6`**. Other guides link here instead of duplicating version lists.

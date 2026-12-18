@@ -1,0 +1,6 @@
+id = 6
+name = "Surface"
+size = [5, 5, 2]
+chamber = true
+anchors = { "gate" = [2, 2, 0] }
+places = [{ "at" = [2, 2, 0], "name" = "Daylight" }]

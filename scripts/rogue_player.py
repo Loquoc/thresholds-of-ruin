@@ -19,6 +19,7 @@ from tor_client_bot import (
     Device,
     DeviceActivation,
     Direction,
+    Drop,
     Creature,
     Escape,
     FloorMap,
@@ -51,7 +52,7 @@ from rogue_loot import (
     remembered_item_destinations, route_to_loot, usable_melee_weapon,
 )
 from rogue_training import purchase_training
-from rogue_trials import PotionTrials, ScrollTrials, WandTrials, stack_was_reduced
+from rogue_trials import PotionTrials, ScrollTrials, WandTrials, stack_was_reduced, trial_appearance
 from rogue_retreat import (
     assess_adjacent_retreat_stairs, stair_retreat_step,
     choose_retreat_step, converging_pursuers, evade_unseen_attacker,
@@ -96,6 +97,7 @@ class MemoryReason(StrEnum):
     STUDY_SCROLL_AT_EXIT = "study_scroll_at_exit"
     RETREAT_UPSTAIRS = "retreat_upstairs"
     RETREAT_DOWNSTAIRS = "retreat_downstairs"
+    WARD_SCARE_MONSTER = "ward_scare_monster"
 
 
 CONTROL_DEVICES = (
@@ -199,8 +201,9 @@ class Adventurer:
     mapping_charts: dict[int, tuple[int, MappingChart]] = field(default_factory=dict)
     mapping_checked: set[str] = field(default_factory=set)
     pending_melee_upgrade: bool = False
-    arrived_via_descent: tuple[int, str] | None = None
+    recent_descent: tuple[int, str, int] | None = None
     stair_bounces: Counter[tuple[int, str]] = field(default_factory=Counter)
+    scare_wards: dict[int, set[str]] = field(default_factory=dict)
 
     @property
     def pending_stair(self) -> PendingStair | None:
@@ -250,6 +253,8 @@ class Adventurer:
         report = turn.recent_combat if combat is None else combat
         self.observe_food_guards(turn, report)
         self.arrow_recovery.observe(turn, report)
+        self.wand_trials.observe(turn, report.outgoing)
+        self.opponents.observe_player(turn)
         self.observe_combat(turn, report)
         self.observe_stair(turn)
         if self.pending_stair:
@@ -369,8 +374,9 @@ class Adventurer:
                     self.hostile_cells_until[cell.key] = deadline
         if not turn.hostiles:
             self.scroll_trials.tried_in_encounter = False
-            self.last_retreat_origin = None
-            self.recent_retreat_cells.clear()
+            if self.last_unseen_attack is None or turn.tick >= self.last_unseen_attack[1] + 400:
+                self.last_retreat_origin = None
+                self.recent_retreat_cells.clear()
             if self.current_retreat_drainers:
                 for target in self.current_retreat_drainers:
                     self.avoided_drainers[target] += 1
@@ -396,10 +402,10 @@ class Adventurer:
         if attempt.direction is Direction.DOWN:
             self.travel_times.record_descent(self.depth, self.maps[self.depth], attempt, turn.tick)
             self.depth += 1
-            self.arrived_via_descent = self.depth, landing
+            self.recent_descent = (self.depth, landing, turn.tick)
         else:
             self.depth -= 1
-            self.arrived_via_descent = None
+            self.recent_descent = None
             health = turn.health
             self.recovering_from_pursuit = bool(
                 health
@@ -443,8 +449,10 @@ class Adventurer:
         match action:
             case Pickup() if action.item.category == "food":
                 self.food_scouts.before_food_pickup(self.depth, turn)
+            case Drop() if reason == MemoryReason.WARD_SCARE_MONSTER and turn.cell:
+                self.scare_wards.setdefault(self.depth, set()).add(turn.cell.key)
             case Zap():
-                self.remember_zap(turn, action, reason)
+                self.remember_zap(turn, action, receipt, reason)
             case Move():
                 self.remember_move(turn, action, receipt, reason)
             case UseItem():
@@ -474,12 +482,12 @@ class Adventurer:
         if action.direction.offset[2] == 0:
             dest = turn.cell_at(action.direction.offset)
             self.last_step_destination = dest.key if dest else None
-            self.arrived_via_descent = None
         else:
             self.last_step_destination = None
-            if (reason == MemoryReason.RETREAT_UPSTAIRS
-                    and self.arrived_via_descent == (self.depth, turn.cell.key)):
-                self.stair_bounces[self.arrived_via_descent] += 1
+            if reason == MemoryReason.RETREAT_UPSTAIRS and self.recent_descent is not None:
+                d_depth, d_key, d_tick = self.recent_descent
+                if d_depth == self.depth and d_key == turn.cell.key and turn.tick - d_tick <= 2500:
+                    self.stair_bounces[(self.depth, turn.cell.key)] += 1
         self.last_exploration_origin = turn.cell.key if reason == MemoryReason.EXPLORE else None
         self.corridor_stand = None
         if reason == MemoryReason.TAKE_CORRIDOR and (entrance := turn.cell_at(action.direction.offset)):
@@ -488,7 +496,9 @@ class Adventurer:
         if reason in {MemoryReason.RETREAT_TO_STAIRS, MemoryReason.RETREAT_UPSTAIRS} and turn.hostiles:
             for foe in turn.hostiles:
                 self.current_retreat_drainers.add(foe.target)
-        is_retreat = reason in {MemoryReason.RETREAT_TO_STAIRS, MemoryReason.RETREAT, MemoryReason.BREAK_CONTACT}
+        is_retreat = reason in {
+            MemoryReason.RETREAT_TO_STAIRS, MemoryReason.RETREAT, MemoryReason.BREAK_CONTACT, "evade_unseen_attack",
+        }
         self.last_retreat_origin = turn.cell.key if is_retreat else None
         if is_retreat and action.direction not in (Direction.UP, Direction.DOWN):
             self.recent_retreat_cells.append(turn.cell.key)
@@ -507,8 +517,13 @@ class Adventurer:
                 pursuers = tuple(foe.target for foe in turn.hostiles)
             self.crossings.pending = PendingStair(turn.stair_attempt(action, receipt), pursuers)
 
-    def remember_zap(self, turn: Turn, action: Zap, reason: str | None) -> None:
-        self.wand_trials.admitted(action.device, experiment=reason == MemoryReason.TEST_UNKNOWN_DEVICE)
+    def remember_zap(self, turn: Turn, action: Zap, receipt: Result | None, reason: str | None) -> None:
+        self.wand_trials.admitted(
+            action.device,
+            experiment=reason == MemoryReason.TEST_UNKNOWN_DEVICE,
+            receipt=receipt,
+            tick=turn.tick,
+        )
         if reason == MemoryReason.LIGHT_ROOM:
             self.attempted_room_light.add(self.depth)
         elif isinstance(action.target, Cell):
@@ -552,20 +567,64 @@ class Adventurer:
                     return Move(Direction.NORTH), "escape_bear_trap"
         return Wait(), "wait_for_restraint"
 
-    def survival_consumable(self, turn: Turn, exposure: MeleeExposure) -> tuple[UseItem, str] | None:
-        """Heal first, then consider teleportation/control under lethal pressure or food under urgent hunger."""
+    def on_scare_ward(self, turn: Turn) -> bool:
+        """Whether the player is standing on a dropped scare-monster ward."""
+        return turn.cell is not None and turn.cell.key in self.scare_wards.get(self.depth, ())
+
+    def drop_scare_monster(self, turn: Turn) -> tuple[Drop, str] | None:
+        """Drop one scare-monster scroll underfoot as an unconditional fear ward (reading a cursed copy reverses it)."""
+        if turn.cell is None or turn.has_condition("rogue.levitation") or self.on_scare_ward(turn):
+            return None
+        scroll = next(
+            (item for item in turn.inventory if item.identity == "item.scroll.scare-monster"),
+            None,
+        )
+        if scroll is None:
+            return None
+        return Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER
+
+    def under_unseen_attack(self, turn: Turn) -> bool:
+        if turn.hostiles or self.last_unseen_attack is None:
+            return False
+        _, attack_tick = self.last_unseen_attack
+        return attack_tick <= turn.tick < attack_tick + 250
+
+    def survival_consumable(self, turn: Turn, exposure: MeleeExposure) -> tuple[Action, str] | None:
+        """Heal first, then ward/teleport/hold under lethal pressure or eat under urgent hunger."""
         health = turn.health
         if potion := exposure.healing_potion(turn):
             return UseItem(potion, ItemUse.DRINK), "heal"
 
         if exposure.threatens(health, rounds=1):
-            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
-                return teleport, "escape_pursuit"
-            if any(turn.distance_to(foe) <= 2 for foe in turn.hostiles):
-                if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
-                    return hold, "hold_threat"
-            if scare := offered_item_use(turn, "item.scroll.scare-monster", ItemUse.READ):
-                return scare, "scare_threat"
+            if ward := self.drop_scare_monster(turn):
+                return ward
+            protected_by_ward = self.on_scare_ward(turn) and not any(
+                foe.name.casefold() == "dragon" for foe in turn.hostiles
+            )
+            if not protected_by_ward:
+                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                    return teleport, "escape_pursuit"
+                if any(turn.distance_to(foe) <= 2 for foe in turn.hostiles):
+                    if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
+                        return hold, "hold_threat"
+        elif self.under_unseen_attack(turn) and health is not None and (
+            below_half_health(health) or health.current <= 20
+        ):
+            if potion := choose_healing_potion(turn, two_hit_threat=health.current <= 24):
+                return UseItem(potion, ItemUse.DRINK), "heal"
+            if self.restrained(turn) or health.current <= 16:
+                if ward := self.drop_scare_monster(turn):
+                    return ward
+                if not self.on_scare_ward(turn):
+                    if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                        return teleport, "escape_pursuit"
+                    if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
+                        return hold, "hold_threat"
+                    if self.restrained(turn) and health.current <= 20:
+                        if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
+                            return trial
+                        if trial := self.sample_unknown_potion(turn):
+                            return trial
         elif turn.hostiles and turn.hunger in URGENT_HUNGER:
             if meal := choose_meal(turn, self.meals.gains):
                 return UseItem(meal, ItemUse.EAT), "eat"
@@ -617,9 +676,28 @@ class Adventurer:
         surrounded = len(adjacent) >= 2
         injured = below_half_health(health)
         two_hit_threat = exposure.threatens(health, rounds=2)
-        if adjacent and (two_hit_threat or injured or surrounded):
-            if zap := self.aim_combat_wand(turn, adjacent, {"item.wand.wand-teleport-away"}):
-                return zap, "displace_threat"
+        on_ward = self.on_scare_ward(turn)
+        if not on_ward:
+            if adjacent and (two_hit_threat or injured or surrounded):
+                if zap := self.aim_combat_wand(turn, adjacent, {"item.wand.wand-teleport-away"}):
+                    return zap, "displace_threat"
+            elif not adjacent:
+                ranged_displace = [
+                    foe for foe in turn.hostiles
+                    if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and (
+                        injured
+                        or (health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
+                        or (turn.distance_to(foe) <= 3 and (
+                            self.opponents.is_heavy_threat(foe) or self.opponents.is_drainer(foe)
+                        ))
+                    )
+                ]
+                if ranged_displace and (zap := self.aim_combat_wand(turn, ranged_displace, {"item.wand.wand-teleport-away"})):
+                    return zap, "displace_threat"
+
+        if any(self.opponents.is_rust_threat(turn, foe) for foe in turn.hostiles):
+            if protect := offered_item_use(turn, "item.scroll.protect-armor", ItemUse.READ):
+                return protect, "protect_armor"
 
         if adjacent and health and (decision := self.counter_threat(turn, health.current, in_melee=True)):
             return decision
@@ -635,6 +713,10 @@ class Adventurer:
                 if zap := self.aim_combat_wand(turn, turn.hostiles, ELEMENTAL_WANDS,
                                                reflected_ray_range=ELEMENTAL_RAY_RANGE):
                     return zap, "elemental_ray"
+                if zap := self.aim_combat_wand(turn, turn.hostiles, {"item.wand.wand-magic-missile"}):
+                    return zap, "magic_missile"
+                if trial := self.try_unknown_wand(turn):
+                    return trial, MemoryReason.TEST_UNKNOWN_DEVICE
                 if self.has_arrows(turn) and (self.last_shot_tick is None or turn.tick > self.last_shot_tick):
                     slot = primary_weapon_slot(turn)
                     if slot and slot.occupant and slot.occupant.identity == "item.weapon.shortbow":
@@ -643,19 +725,28 @@ class Adventurer:
                         if shot is not None and shot.launcher is not None:
                             return shot, "launch_projectile"
 
-        if decision := self.respond_to_pursuit(turn, in_contact=bool(adjacent), injured=injured,
-                                              two_hit_threat=two_hit_threat):
+        if not on_ward and (decision := self.respond_to_pursuit(turn, in_contact=bool(adjacent), injured=injured,
+                                                                two_hit_threat=two_hit_threat)):
             return decision
 
-        if adjacent and (surrounded or two_hit_threat):
+        if adjacent and not on_ward and (surrounded or two_hit_threat):
+            if (injured or two_hit_threat) and (ward := self.drop_scare_monster(turn)):
+                return ward
             if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
                 return hold, "hold_threat"
-            if (injured or two_hit_threat) and (scare := offered_item_use(turn, "item.scroll.scare-monster", ItemUse.READ)):
-                return scare, "scare_threat"
 
         fight_blocker = self.should_fight_blocking_threat(turn)
-        needs_distance = (injured or self.recovering_from_pursuit or surrounded or two_hit_threat
-                          or (not fight_blocker and any(self.opponents.nearby_drainer(turn, foe) for foe in turn.hostiles)))
+        needs_distance = (
+            not on_ward
+            and (
+                injured or self.recovering_from_pursuit or surrounded or two_hit_threat
+                or (not fight_blocker and any(
+                    self.opponents.nearby_drainer(turn, foe)
+                    or (self.opponents.is_rust_threat(turn, foe) and turn.distance_to(foe) <= 2)
+                    for foe in turn.hostiles
+                ))
+            )
+        )
         if needs_distance and not self.restrained(turn):
             if decision := self.evade(turn):
                 offset = decision[0].direction.offset
@@ -667,7 +758,14 @@ class Adventurer:
         if decision := self.ranged_combat(turn, adjacent, make_space=make_space):
             return decision
 
-        if exposure.threatens(health, rounds=1):
+        desperate = (
+            exposure.threatens(health, rounds=1)
+            and health is not None
+            and (injured or health.current <= 25)
+        )
+        if desperate and not on_ward:
+            if zap := self.drain_life_wand(turn, emergency=True):
+                return zap, "drain_life"
             if zap := self.try_desperate_wand(turn, exposure.foes):
                 return zap, MemoryReason.TEST_UNKNOWN_DEVICE
             if not self.scroll_trials.tried_in_encounter:
@@ -685,10 +783,15 @@ class Adventurer:
 
         return None
 
-    def drain_life_wand(self, turn: Turn) -> Zap | None:
-        """Zap a known wand of drain life only when healthy enough to afford half-HP cost."""
+    def drain_life_wand(self, turn: Turn, *, emergency: bool = False) -> Zap | None:
+        """Zap a known wand of drain life when healthy enough, or as a last-resort burst when cornered."""
         health = turn.health
-        if health is None or health.current * 5 < health.maximum * 3 or health.current < 20:
+        if health is None:
+            return None
+        if emergency:
+            if health.current < 12:
+                return None
+        elif health.current * 5 < health.maximum * 3 or health.current < 20:
             return None
         for device in turn.devices:
             if (device.item.identity == "item.wand.wand-drain-life"
@@ -713,11 +816,13 @@ class Adventurer:
         if turn.hostiles and not in_contact and health and (decision := self.counter_threat(turn, health.current)):
             return decision
 
-        heavy_foe = any(
-            foe.name.casefold() in {"griffin", "dragon", "jabberwock", "medusa", "vampire", "troll", "black unicorn"}
-            for foe, _ in pursuers
+        heavy_foe = any(self.opponents.is_heavy_threat(foe) for foe, _ in pursuers)
+        fast_pursuer = any(self.opponents.species_speed(foe) >= 2 for foe, _ in pursuers)
+        wants_haste = (
+            (not injured and (approaching_group or two_hit_threat or heavy_foe))
+            or (injured and (two_hit_threat or fast_pursuer))
         )
-        if ((approaching_group or two_hit_threat or heavy_foe) and health and not injured
+        if (wants_haste and health
                 and not turn.has_condition("rogue.hasted")
                 and not turn.has_condition("rogue.haste_exhaustion")):
             if haste := offered_item_use(turn, "item.potion.haste", ItemUse.DRINK):
@@ -751,6 +856,8 @@ class Adventurer:
             return None
         if zap := self.aim_combat_wand(turn, turn.hostiles, ELEMENTAL_WANDS, reflected_ray_range=ELEMENTAL_RAY_RANGE):
             return zap, "elemental_ray"
+        if not adjacent and (zap := self.aim_combat_wand(turn, turn.hostiles, {"item.wand.wand-magic-missile"})):
+            return zap, "magic_missile"
         if trial := self.try_unknown_wand(turn):
             return trial, MemoryReason.TEST_UNKNOWN_DEVICE
 
@@ -795,7 +902,7 @@ class Adventurer:
         if turn.hostiles or self.last_unseen_attack is None:
             return None
         origin, attack_tick = self.last_unseen_attack
-        if not attack_tick <= turn.tick < attack_tick + 400:
+        if not attack_tick <= turn.tick < attack_tick + 1200:
             return None
 
         if action := reveal_unseen_attacker(turn):
@@ -803,8 +910,26 @@ class Adventurer:
 
         if self.restrained(turn):
             return None
-        if step := evade_unseen_attacker(turn, origin, self.maps.get(self.depth)):
-            return step, "evade_unseen_attack"
+        # Route directly to safe stairs to break pursuit from an invisible Phantom instead of waiting in place.
+        if self.can_use_stairs(turn) and self.depth in self.maps:
+            returning = self.carrying_objective(turn)
+            exits: set[str] = set()
+            if self.depth > 1 or returning:
+                exits.update(self.safe_stairs(turn, Direction.UP))
+            if not returning and self.depth < self.retrieval_depth:
+                exits.update(self.safe_stairs(turn, Direction.DOWN))
+            if turn.cell and turn.cell.key in exits:
+                if turn.cell.stairs_up and (self.depth > 1 or returning) and self.stair_is_safe(turn.cell.key, Direction.UP, turn.tick):
+                    return Move(Direction.UP), MemoryReason.RETREAT_UPSTAIRS
+                if turn.cell.stairs_down and not returning and self.depth < self.retrieval_depth:
+                    return Move(Direction.DOWN), MemoryReason.RETREAT_DOWNSTAIRS
+            if exits:
+                avoid = self.fall_sites | ({origin} - exits)
+                if step := stair_retreat_step(turn, self.maps[self.depth], exits, self.last_retreat_origin, avoid=avoid):
+                    return step, MemoryReason.RETREAT_TO_STAIRS
+        if turn.tick < attack_tick + 400:
+            if step := evade_unseen_attacker(turn, origin, self.maps.get(self.depth), recent=set(self.recent_retreat_cells)):
+                return step, "evade_unseen_attack"
         return None
 
     def aim_combat_wand(self, turn: Turn, foes: Iterable[Creature], identities: set[str],
@@ -822,7 +947,7 @@ class Adventurer:
 
     def try_unknown_wand(self, turn: Turn) -> Zap | None:
         health = turn.health
-        if not health or recovery_deficit(health) > 0 or self.carrying_objective(turn):
+        if not health or below_half_health(health) or self.carrying_objective(turn):
             return None
         # All eligible trial wands use the same directional aim and reflection range.
         device = next((wand for wand in turn.devices if self.wand_trials.can_experiment(wand)), None)
@@ -831,9 +956,9 @@ class Adventurer:
         targets = []
         for foe in turn.hostiles:
             distance = turn.distance_to(foe)
-            if distance < 3:
+            if distance < 2:
                 return None
-            if distance <= 4:
+            if distance <= ELEMENTAL_RAY_RANGE:
                 targets.append(foe)
         for foe in targets:
             if zap := turn.aim_device(device, foe, reflected_ray_range=ELEMENTAL_RAY_RANGE):
@@ -855,43 +980,47 @@ class Adventurer:
         return None
 
     def counter_threat(self, turn: Turn, health: int, *, in_melee: bool = False) -> tuple[Zap, str] | None:
-        drainers = [foe for foe in turn.hostiles if self.opponents.is_drainer(foe)
-                    and foe.target not in self.attempted_cancellation and turn.distance_to(foe) <= 3]
+        drainers = [foe for foe in turn.hostiles
+                    if (self.opponents.is_drainer(foe) or self.opponents.is_rust_threat(turn, foe))
+                    and foe.target not in self.attempted_cancellation and turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE]
         if drainers and (zap := self.aim_combat_wand(turn, drainers, {"item.wand.wand-cancellation"})):
             return zap, MemoryReason.CANCEL_DRAINER
 
-        devices = self.control_devices(turn, in_melee=in_melee)
+        can_survive_one_round = not self.opponents.melee_exposure(turn).threatens(turn.health, rounds=1)
+        devices = self.control_devices(turn, in_melee=in_melee, can_survive_one_round=can_survive_one_round)
         if not devices:
             return None
         for foe, damage in self.control_targets(turn, health):
             for device, reason in devices:
                 if reason == MemoryReason.SLOW_APPROACH and foe.target in self.attempted_slow:
                     continue
-                if (reason == MemoryReason.POLYMORPH_THREAT
-                        and not self.polymorph.permits_cast(turn, foe, device, lethal=damage >= health)):
-                    continue
+                if reason == MemoryReason.POLYMORPH_THREAT:
+                    lethal = damage >= health or (2 * damage >= health and self.opponents.is_heavy_threat(foe))
+                    if not self.polymorph.permits_cast(turn, foe, device, lethal=lethal):
+                        continue
                 if zap := turn.aim_device(device, foe, clear_horizontal_ray=True):
                     return zap, reason
         return None
 
-    def control_devices(self, turn: Turn, *, in_melee: bool) -> list[tuple[Device, str]]:
+    def control_devices(self, turn: Turn, *, in_melee: bool, can_survive_one_round: bool = True) -> list[tuple[Device, str]]:
         """List usable control wands in policy order, preserving inventory order within each kind."""
         devices = []
         for identity, reason in CONTROL_DEVICES:
             if in_melee and reason != MemoryReason.POLYMORPH_THREAT:
-                continue
+                if not (reason == MemoryReason.SLOW_APPROACH and can_survive_one_round):
+                    continue
             for device in turn.devices:
                 if device.item.identity == identity and self.wand_trials.can_spend_charge(device):
                     devices.append((device, reason))
         return devices
 
     def control_targets(self, turn: Turn, health: int) -> list[tuple[Creature, int]]:
-        """Rank nearby drainers and potential two-hit threats by observed damage."""
+        """Rank nearby drainers, heavy threats, and potential two-hit threats within wand range."""
         targets = []
         for foe in turn.hostiles:
-            if turn.distance_to(foe) <= 3:
+            if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE:
                 damage = self.opponents.damage_estimate(foe)
-                if 2 * damage >= health or self.opponents.is_drainer(foe):
+                if 2 * damage >= health or self.opponents.is_drainer(foe) or self.opponents.is_heavy_threat(foe):
                     targets.append((foe, damage))
         return sorted(targets, key=lambda target: target[1], reverse=True)
 
@@ -939,8 +1068,14 @@ class Adventurer:
         if self.depth <= 1:
             return None
         fight_blocker = self.should_fight_blocking_threat(turn)
+        health = turn.health
         dangerous = not fight_blocker and any(
-            (foe.name.casefold() in {"griffin", "dragon", "jabberwock", "wraith"} and turn.distance_to(foe) <= 3)
+            (turn.distance_to(foe) <= 3 and (
+                foe.name.casefold() in {"griffin", "dragon", "jabberwock", "wraith", "vampire"}
+                or self.opponents.is_rust_threat(turn, foe)
+                or (self.opponents.is_heavy_threat(foe)
+                    and health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
+            ))
             or self.opponents.nearby_drainer(turn, foe)
             for foe in turn.hostiles
         )
@@ -948,7 +1083,6 @@ class Adventurer:
             return None
         exits = self.safe_stairs(turn, Direction.UP)
         if turn.cell and turn.cell.key in exits:
-            health = turn.health
             if (self.stair_bounces[(self.depth, turn.cell.key)] >= 2
                     and not self.recovering_from_pursuit
                     and health is not None and health.current * 4 >= health.maximum * 3
@@ -991,7 +1125,8 @@ class Adventurer:
             and any(
                 (dest_dist := turn.distance_to(foe, from_offset=destination)) < turn.distance_to(foe)
                 and dest_dist <= 2
-                and (injured or 2 * self.opponents.damage_estimate(foe) >= turn.health.current)
+                and (injured or self.opponents.is_heavy_threat(foe)
+                     or 2 * self.opponents.damage_estimate(foe) >= turn.health.current)
                 for foe in turn.hostiles
             )
         )
@@ -1032,21 +1167,44 @@ class Adventurer:
         return step
 
     def evade(self, turn: Turn) -> tuple[Move, str] | None:
-        step = choose_retreat_step(turn, self.opponents.damage_estimate, memory=self.maps.get(self.depth))
+        memory = self.maps.get(self.depth)
+        exits: set[str] = set()
+        if memory is not None and self.can_use_stairs(turn):
+            if self.depth > 1 or self.carrying_objective(turn):
+                exits.update(self.safe_stairs(turn, Direction.UP))
+            if not self.carrying_objective(turn) and self.depth < self.retrieval_depth:
+                exits.update(self.safe_stairs(turn, Direction.DOWN))
+        step = choose_retreat_step(
+            turn,
+            self.opponents.damage_estimate,
+            memory=memory,
+            exits=exits,
+            recent=set(self.recent_retreat_cells),
+            speed_of=self.opponents.species_speed,
+        )
         if step is None:
             return None
         reason = MemoryReason.RETREAT if step.improves_immediately else MemoryReason.BREAK_CONTACT
         return Move(step.direction), reason
 
-    def can_afford_wait(self, turn: Turn, memory: FloorMap, direction: Direction, ticks: int) -> bool:
+    def can_afford_wait(self, turn: Turn, memory: FloorMap, direction: Direction, ticks: int,
+                        *, returning: bool = False) -> bool:
         """Leave enough food for the wait and the estimated travel through remembered stairs."""
         nutrition = turn.nutrition
         if nutrition is None:
             return True
-        if not memory.stairs(direction):
-            return ticks < nutrition.ticks_until_empty
-        travel = self.travel_times.return_ticks(through_floor=self.depth if direction is Direction.UP else None)
         packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+        if not memory.stairs(direction):
+            if returning:
+                return ticks < nutrition.ticks_until_empty
+            # Never burn down to 0 food standing still before finding the stairs.
+            return ticks < packed.spare_ticks_after_travel(nutrition, 35_000)
+        travel = self.travel_times.return_ticks(through_floor=self.depth if direction is Direction.UP else None)
+        if not returning:
+            # Outbound floors still generate food ahead; cap the reserve so we do not enter deep combat injured.
+            food_ticks = nutrition.ticks_until_empty + packed.known_reserve * nutrition.ticks_per_unit
+            if packed.known_reserve > 0 and food_ticks > 35_000:
+                travel = min(travel, 35_000)
         return ticks < packed.spare_ticks_after_travel(nutrition, travel)
 
     def recovery_action(self, turn: Turn) -> tuple[Action, str] | None:
@@ -1055,19 +1213,47 @@ class Adventurer:
         health, clock = turn.health, turn.recovery
         if health is None or clock is None or clock.stopped:
             return None
+        returning = self.carrying_objective(turn)
         missing = recovery_deficit(health)
         if missing == 0:
             return None
 
+        # Never stand still pressing Wait() while a pursuer or invisible attacker is actively chasing us.
+        if (turn.tick < self.retreat_pursuit_until
+                or (self.last_unseen_attack is not None
+                    and self.last_unseen_attack[1] <= turn.tick < self.last_unseen_attack[1] + 1200)):
+            return None
+
         memory = self.maps[self.depth]
-        returning = self.carrying_objective(turn)
         direction = self.objective_stair_direction(returning=returning)
         # On the retrieval floor, rest still needs to leave food for the return trip.
         budget_direction = direction or Direction.UP
 
+        # Stationary waiting burns food without advancing the map; tighten Wait() HP targets when food is lean
+        # or before hitting the fast HD-11 regeneration rate (period < 500).
+        wait_missing = missing
+        if not returning:
+            target = health.maximum
+            if clock.period_ticks >= 500:
+                target = min(target, (4 * health.maximum + 4) // 5)  # 80% HP while slow regen; walk off the rest.
+            if turn.nutrition is not None:
+                packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+                total_food_ticks = (
+                    turn.nutrition.ticks_until_empty
+                    + packed.known_reserve * turn.nutrition.ticks_per_unit
+                )
+                if not packed.has_unmeasured_meals:
+                    if total_food_ticks < 60_000:
+                        target = min(target, (3 * health.maximum + 4) // 5)  # 60% HP when lean.
+                    elif total_food_ticks < 100_000:
+                        target = min(target, (3 * health.maximum + 3) // 4)  # 75% HP with moderate food.
+            wait_missing = max(0, target - health.current)
+
         def rest_if_affordable(points: int) -> tuple[Wait, str] | None:
+            if points <= 0:
+                return None
             ticks = clock.ticks_to_regain(points)
-            if ticks is not None and self.can_afford_wait(turn, memory, budget_direction, ticks):
+            if ticks is not None and self.can_afford_wait(turn, memory, budget_direction, ticks, returning=returning):
                 return Wait(), "recover"
             return None
 
@@ -1078,7 +1264,7 @@ class Adventurer:
             return rest_if_affordable(missing)
 
         danger = self.danger_until.keys() | self.hostile_cells_until.keys()
-        if turn.cell.key in danger and rest_if_affordable(1) is not None:
+        if turn.cell.key in danger and wait_missing > 0 and rest_if_affordable(1) is not None:
             if action := route_to_recovery_shelter(turn, memory, danger):
                 return action, "reposition_to_recover"
         # Recover along the food route while scouting away from the stairs.
@@ -1094,13 +1280,13 @@ class Adventurer:
         if isinstance(action, Move) and (cell := turn.cell_at(action.direction.offset)):
             if cell.key not in danger and cell.trap is None:
                 return action, reason
-            if turn.cell.key not in danger:
+            if turn.cell.key not in danger and wait_missing > 0:
                 # Stay in shelter while a single point of recovery is still affordable.
                 return rest_if_affordable(1)
-        if rest := rest_if_affordable(missing):
+        if wait_missing > 0 and (rest := rest_if_affordable(wait_missing)):
             return rest
         if below_half_health(health) and (
-            returning or turn.nutrition is None or turn.nutrition.reserve >= 400
+            returning or turn.nutrition is None or turn.nutrition.reserve >= 250
             or any(edible_items(turn))
         ):
             return rest_if_affordable(1)
@@ -1110,7 +1296,7 @@ class Adventurer:
         if turn.restorable_losses and turn.restorable_losses.strength:
             if restore := offered_item_use(turn, "item.potion.restore-strength", ItemUse.DRINK):
                 return restore, "restore_strength"
-        if upgrade := choose_armor(turn) or choose_ring(turn):
+        if upgrade := choose_armor(turn, depth=self.depth) or choose_ring(turn):
             return upgrade
         if action := self.recovery_action(turn):
             if self.defer_potion_sampling and action[1] == "recover" and not self.carrying_objective(turn):
@@ -1121,7 +1307,7 @@ class Adventurer:
         if self.confusion_read is None:
             if scroll := offered_item_use(turn, "item.scroll.monster-confusion", ItemUse.READ):
                 return scroll, "arm_confusion"
-        if improvement := improve_worn_gear(turn):
+        if improvement := improve_worn_gear(turn, depth=self.depth):
             return improvement
         slot = primary_weapon_slot(turn)
         if slot is not None and turn.hunger not in URGENT_HUNGER:
@@ -1140,7 +1326,12 @@ class Adventurer:
                 return weapon
 
         health = turn.health
-        if health is None or recovery_deficit(health) or self.carrying_objective(turn):
+        if health is None or self.carrying_objective(turn):
+            return None
+        healthy_for_trials = recovery_deficit(health) == 0 or (
+            not below_half_health(health) and health.current * 4 >= health.maximum * 3
+        )
+        if not healthy_for_trials:
             return None
         if not self.defer_potion_sampling and (trial := self.sample_unknown_potion(turn)):
             return trial
@@ -1252,7 +1443,7 @@ class Adventurer:
             # A temporary warning on the only exit can expire while we wait on this side.
             if returning and turn.cell.stairs_up and not turn.hostiles and turn.cell.key not in self.danger_until:
                 wait_ticks = self.unsafe_stairs.get((turn.cell.key, Direction.UP), 0) - turn.tick
-                if wait_ticks > 0 and self.can_afford_wait(turn, memory, direction, wait_ticks):
+                if wait_ticks > 0 and self.can_afford_wait(turn, memory, direction, wait_ticks, returning=returning):
                     return Wait(), "wait_for_safe_ascent"
             return None
         if turn.cell.key in stairs:
@@ -1263,6 +1454,13 @@ class Adventurer:
             if step := route_around_danger(turn, memory, stairs, avoid_hazards, avoid_traps=True):
                 return step, MemoryReason.SEEK_STAIRS
         if step := route_around_danger(turn, memory, stairs, avoid_hazards):
+            # After fleeing a hostile that just dropped out of sight, do not step straight back into its tile.
+            if (not returning and not turn.hostiles and isinstance(step, Move)
+                    and turn.tick < self.retreat_pursuit_until
+                    and (dest := turn.cell_at(step.direction.offset)) is not None
+                    and dest.key in self.hostile_cells_until
+                    and dest.key not in stairs):
+                return None
             return step, MemoryReason.SEEK_STAIRS
         if returning and (step := self._remembered_return_route(turn, avoid_hazards)):
             return step, MemoryReason.SEEK_STAIRS
@@ -1285,7 +1483,7 @@ class Adventurer:
         if turn.cell.key in sites:
             return search, "search"
         avoid = self.danger_until.keys() | self.fall_sites
-        if strict_safe or (below_half_health(turn.health) and turn.cell.key not in self.danger_until):
+        if strict_safe or below_half_health(turn.health) or turn.tick < self.retreat_pursuit_until:
             strict_avoid = avoid | self.hostile_cells_until.keys()
             safe_sites = sites - strict_avoid
             if not safe_sites:
@@ -1416,27 +1614,69 @@ class Adventurer:
             return ActivityChoice.CANCEL, MemoryReason.CANCEL_STALLED_STAIR
         return None, "readiness_timeout"
 
+    def _non_ward_ground_items(self, ground_items: tuple[GroundItem, ...]) -> tuple[GroundItem, ...]:
+        """Exclude dropped scare-monster wards so picking them up does not crumble them."""
+        wards = self.scare_wards.get(self.depth)
+        if not wards:
+            return ground_items
+        return tuple(
+            ground for ground in ground_items
+            if not (
+                ground.item.identity == "item.scroll.scare-monster"
+                and ground.cell is not None
+                and ground.cell.key in wards
+            )
+        )
+
     def choose_pickup(self, turn: Turn, ground_items: tuple[GroundItem, ...], *, returning: bool) -> Item | None:
-        return preferred_pickup(turn, ground_items, objective=self.objective, returning=returning)
+        return preferred_pickup(turn, self._non_ward_ground_items(ground_items), objective=self.objective, returning=returning)
 
     def loot_goals(self, turn: Turn, ground_items: tuple[GroundItem, ...], returning: bool) -> LootGoals:
-        return loot_goals(turn, ground_items, returning=returning, objective=self.objective,
+        return loot_goals(turn, self._non_ward_ground_items(ground_items), returning=returning, objective=self.objective,
                           guarded=self.supplies_guarded_until.keys(), blocked_arrows=self.arrow_recovery.guards.keys())
 
-    def light_dark_room(self, turn: Turn) -> Zap | None:
+    def light_dark_room(self, turn: Turn) -> tuple[Zap, MemoryReason] | None:
         if turn.cell is None or turn.cell.lit is not False or turn.hostiles:
             return None
-        if self.depth in self.attempted_room_light or turn.has_condition("rogue.blindness"):
+        if turn.has_condition("rogue.blindness"):
             return None
-        for device in turn.devices:
-            if (device.item.identity == "item.wand.wand-light" and device.activation is DeviceActivation.SELF_TARGET
-                    and self.wand_trials.can_spend_charge(device)):
-                return Zap(device, None)
+        if self.depth not in self.attempted_room_light:
+            for device in turn.devices:
+                if (device.item.identity == "item.wand.wand-light" and device.activation is DeviceActivation.SELF_TARGET
+                        and self.wand_trials.can_spend_charge(device)):
+                    return Zap(device, None), MemoryReason.LIGHT_ROOM
+        # Unknown SELF_TARGET wands are only wand-light or wand-drain-life; sample once safely when healthy.
+        health = turn.health
+        if (health is not None and health.current >= 20 and health.current * 5 >= health.maximum * 4
+                and not self.carrying_objective(turn)):
+            for device in turn.devices:
+                if (device.item.identity is None and device.item.category == "wand"
+                        and device.activation is DeviceActivation.SELF_TARGET
+                        and self.wand_trials.can_spend_charge(device)
+                        and trial_appearance(device.item) not in self.wand_trials.sampled):
+                    return Zap(device, None), MemoryReason.TEST_UNKNOWN_DEVICE
         return None
 
     def can_lose_half_health(self, turn: Turn, foe: Creature) -> bool:
         health = turn.health
         return health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current
+
+    def _toward_useful_unexplored(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset()) -> Action | None:
+        """Follow frontier first; on multi-room floors skip already-lit interior room squares."""
+        if step := memory.toward(turn, memory.frontier, avoid=avoid):
+            return step
+        if len(memory.visited) < 15:
+            return memory.toward_unexplored(turn, avoid=avoid)
+        unvisited = {
+            key for key, cell in memory.cells.items()
+            if not cell.wall and key not in memory.visited
+            and (
+                not cell.lit
+                or len(memory.adjacent(key)) < 4
+                or any(neighbor.wall for neighbor in memory.adjacent(key))
+            )
+        }
+        return memory.toward(turn, unvisited, avoid=avoid) if unvisited else None
 
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
         avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.fall_sites
@@ -1445,13 +1685,13 @@ class Adventurer:
                        and cell.door.target == self.opened_exploration_door and cell.key not in memory.visited}
             if step := memory.toward_avoiding_traps(turn, doorway, avoid=avoid, max_steps=1):
                 return step
-        step = memory.toward_unexplored(turn, avoid=avoid)
+        step = self._toward_useful_unexplored(turn, memory, avoid=avoid)
         if step is None and avoid:
             # Avoid known fall holes before crossing recent combat danger.
             if self.fall_sites:
-                step = memory.toward_unexplored(turn, avoid=self.fall_sites)
+                step = self._toward_useful_unexplored(turn, memory, avoid=self.fall_sites)
             if step is None:
-                step = memory.toward_unexplored(turn)
+                step = self._toward_useful_unexplored(turn, memory)
         elif isinstance(step, Move) and self.last_exploration_origin is not None:
             destination = turn.cell_at(step.direction.offset)
             if destination and destination.key == self.last_exploration_origin:
@@ -1480,13 +1720,13 @@ class Adventurer:
             if (cell.trap or closes_distance(direction)
                     or any(turn.in_contact(foe, from_offset=direction.offset) for foe in turn.hostiles)):
                 avoid.add(cell.key)
-        detour = memory.toward_unexplored(turn, avoid=avoid)
+        detour = self._toward_useful_unexplored(turn, memory, avoid=avoid)
         return detour if isinstance(detour, Move) else step
 
     def explore(self, turn: Turn, memory: FloorMap, *, returning: bool) -> tuple[Action | None, str]:
         """Find a route when remembered stairs and supplies offer no next step."""
         if light := self.light_dark_room(turn):
-            return light, MemoryReason.LIGHT_ROOM
+            return light
         exit_direction = Direction.UP if returning else Direction.DOWN
         wall = junction_wall(turn)
         if (wall and self.search_history.direct_wall_searches[wall.key] < ORDINARY_WALL_SEARCHES
@@ -1511,33 +1751,36 @@ class Adventurer:
         if missing_exit and not any(turn.in_contact(foe) for foe in turn.hostiles):
             if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=6):
                 return decision
-            # A neighboring search can credit this wall without ever testing its face directly.
+            # Retry corridor dead ends before scanning overlooked wall faces.
             if turn.cell and (ability := self.ready_search(turn)):
-                sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key)
-                if decision := self.search_at_sites(turn, memory, sites, ability):
-                    return decision
                 if not turn.hostiles:
                     ends = self.search_history.retry_dead_end_sites(memory)
                     if decision := self.search_at_sites(turn, memory, ends, ability):
                         return decision
+                sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key)
+                if decision := self.search_at_sites(turn, memory, sites, ability):
+                    return decision
             # Escalate search passes while food remains rather than quitting healthy on a stubborn secret door.
-            if turn.nutrition is not None and turn.nutrition.reserve > 0:
+            if turn.nutrition is not None and turn.nutrition.reserve > -600:
                 if not turn.hostiles and (teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ)):
                     return teleport, "find_exit_route"
                 for limit in (9, 12, 16):
-                    if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=limit):
-                        return decision
                     if turn.cell and (ability := self.ready_search(turn)):
                         if returning and (stairs := memory.stairs(Direction.UP)):
                             if decision := self.search_stair_connection(turn, memory, stairs, limit=limit):
                                 return decision
-                        sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key, limit=limit)
-                        if decision := self.search_at_sites(turn, memory, sites, ability):
-                            return decision
                         if not turn.hostiles:
                             ends = self.search_history.retry_dead_end_sites(memory, max_searches=limit)
                             if decision := self.search_at_sites(turn, memory, ends, ability):
                                 return decision
+                    if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=limit):
+                        return decision
+                    if turn.cell and (ability := self.ready_search(turn)):
+                        sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key, limit=limit)
+                        if decision := self.search_at_sites(turn, memory, sites, ability):
+                            return decision
+        if turn.tick < self.retreat_pursuit_until or self.hostile_cells_until:
+            return Wait(), "hold_position"
         return None, "no_disclosed_route"
 
     def should_cancel_paused(self, turn: Turn) -> bool:
@@ -1560,10 +1803,10 @@ class Adventurer:
         if not urgent:
             return False
         if (
-            offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ) is not None
+            self.drop_scare_monster(turn) is not None
+            or offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ) is not None
             or (any(turn.distance_to(foe) <= 2 for foe in turn.hostiles)
                 and offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ) is not None)
-            or offered_item_use(turn, "item.scroll.scare-monster", ItemUse.READ) is not None
             or self.aim_combat_wand(turn, exposure.foes, {"item.wand.wand-teleport-away"}) is not None
             or (exposure.foes and health is not None
                 and self.counter_threat(turn, health.current, in_melee=True) is not None)

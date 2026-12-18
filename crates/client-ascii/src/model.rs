@@ -4808,7 +4808,11 @@ pub fn inventory_entries(app: &App, o: &Observation) -> Vec<InventoryEntry> {
                 letter: app.letters.get(&item.id).copied().unwrap_or('?'),
                 glyph: appearance.glyph,
                 color: appearance.color,
-                name: display_item_name(item, None).into_owned(),
+                name: marked_name(
+                    display_item_name(item, None).into_owned(),
+                    &app.palette,
+                    item.asset.as_deref(),
+                ),
                 quantity: item.quantity,
                 equipped,
                 stats,
@@ -4833,6 +4837,17 @@ fn stair_presentation<'a>(
         .and_then(|cell| cell.cell.appearance.object_presentation.as_ref())
 }
 
+fn marked_name(
+    mut name: String,
+    palette: &tor_client_common::Palette,
+    asset: Option<&str>,
+) -> String {
+    if let Some(mark) = palette.livery(asset) {
+        name.push_str(&format!(" ({})", mark.description()));
+    }
+    name
+}
+
 /// What the look command says about a column.
 pub fn describe(
     state: &ClientState,
@@ -4842,7 +4857,7 @@ pub fn describe(
 ) -> String {
     let o = &state.state().observation;
     if (x, y) == (o.position.x, o.position.y) {
-        return o
+        let mut text: String = o
             .visible_cells
             .iter()
             .filter(|cell| cell.position == o.position)
@@ -4856,6 +4871,14 @@ pub fn describe(
                     )
                 },
             );
+        if let Some(mark) = o
+            .self_appearance
+            .as_ref()
+            .and_then(|own| palette.livery(own.asset.as_deref()))
+        {
+            text.push_str(&format!(" Your livery is {}.", mark.description()));
+        }
+        return text;
     }
     if let Some(actor) = crate::map::CreatureColumns::new(o).actor(x, y) {
         let phrase = if actor.name.trim().is_empty() {
@@ -4885,7 +4908,10 @@ pub fn describe(
                 tor_client_common::narration::injury(combat.injury)
             ));
         }
-        let attire = tor_client_common::narration::Attire::of(&actor.worn);
+        if let Some(mark) = palette.livery(actor.asset.as_deref()) {
+            text.push_str(&format!(", dressed in {}", mark.description()));
+        }
+        let attire = tor_client_common::narration::Attire::with_palette(&actor.worn, palette);
         let held: Vec<String> = attire
             .holds
             .iter()
@@ -4932,9 +4958,11 @@ pub fn describe(
                         && (-2..=0).contains(&(i.position.z - o.position.z))
                 })
                 .map(|i| {
-                    tor_client_common::items::ground_item_label(o, i, |name| {
+                    let asset = i.presentation.as_ref().map_or(&i.item.asset, |p| &p.asset);
+                    let name = tor_client_common::items::ground_item_label(o, i, |name| {
                         item_phrase(name, i.item.quantity)
-                    })
+                    });
+                    marked_name(name, palette, asset.as_deref())
                 });
             let remembered = state
                 .map_memory()
@@ -4944,10 +4972,12 @@ pub fn describe(
                 })
                 .find_map(|c| c.items().first())
                 .map(|i| {
-                    tor_client_common::items::with_last_known_charges(
+                    let asset = i.presentation.as_ref().map_or(&i.asset, |p| &p.asset);
+                    let name = tor_client_common::items::with_last_known_charges(
                         item_phrase(&tor_client_common::items::map_item_name(i), i.quantity),
                         i.last_known_charges,
-                    )
+                    );
+                    marked_name(name, palette, asset.as_deref())
                 });
             live.or(remembered).unwrap_or_else(|| "an object".into())
         }
@@ -5019,9 +5049,9 @@ pub fn describe(
     out
 }
 
-fn base_status_lines(app: &App, state: &ClientState) -> [String; 2] {
+fn base_status_lines(app: &App, state: &ClientState, include_goal: bool) -> [String; 2] {
     let running = app.running.is_some().then_some("Running");
-    tor_client_common::status::lines(state, running.as_slice())
+    tor_client_common::status::lines_with_goal(state, running.as_slice(), include_goal)
 }
 
 /// Active personal conditions are already filtered for this observer by the server.
@@ -5042,7 +5072,7 @@ fn active_condition_names(state: &ClientState) -> impl Iterator<Item = &str> {
 /// Compact disclosed attributes and location, then health, resource balances,
 /// reserved amounts, identified gold, time and conditions.
 pub fn status_lines(app: &App, state: &ClientState) -> [String; 2] {
-    let [first, mut second] = base_status_lines(app, state);
+    let [first, mut second] = base_status_lines(app, state, true);
     for condition in active_condition_names(state) {
         second.push_str("  ");
         second.push_str(condition);
@@ -5050,10 +5080,18 @@ pub fn status_lines(app: &App, state: &ClientState) -> [String; 2] {
     [first, second]
 }
 
+/// The server's current objective, rendered with this client's control names.
+pub fn objective_line(state: &ClientState) -> Option<String> {
+    let goal = state.state().observation.combat.as_ref()?.goal.as_ref()?;
+    let text =
+        tor_client_common::narration::goal_text(&goal.segments, &crate::messages::control_key);
+    (!text.is_empty()).then(|| format!("Goal: {text}"))
+}
+
 /// Readable, bounded status rows. Whole fields wrap before optional details are
 /// omitted; `+` marks omissions, never an abbreviated numeric value.
 pub fn status_lines_at_width(app: &App, state: &ClientState, columns: usize) -> [String; 3] {
-    let [first, second] = base_status_lines(app, state);
+    let [first, second] = base_status_lines(app, state, false);
     let mut fields = Vec::new();
     for field in second.split("  ") {
         if field.starts_with("Sequence") {

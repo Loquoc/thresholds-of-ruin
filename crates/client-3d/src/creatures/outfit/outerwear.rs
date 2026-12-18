@@ -1,7 +1,7 @@
 //! Portable outerwear patterns. These describe garments, never body identity.
 //! An open drape does not suppress the shirt or armour beneath it. Wraps and
 //! aprons have their own surface construction instead of masquerading as capes.
-use super::{Cloak, FittedRobe, Vec3};
+use super::{insignia, Cloak, FittedRobe, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OuterwearAppearance {
@@ -93,6 +93,11 @@ pub(crate) struct OuterwearRecipe {
 }
 
 impl OuterwearAppearance {
+    /// Only these cuts add geometry to the upper and lower arms.
+    pub(crate) fn has_sleeves(self) -> bool {
+        matches!(self, Self::Robe | Self::MummyWrapping)
+    }
+
     pub const ALL: [Self; 12] = [
         Self::MummyWrapping,
         Self::FadedPall,
@@ -131,6 +136,29 @@ impl OuterwearAppearance {
             .expect("complete outerwear catalog")
             .0
     }
+    /// Use one finish for the moving cloth, hood, fitted sleeves and hardware.
+    pub fn recipe_dyed(self, finish: Option<tor_protocol::livery::Livery>) -> OuterwearRecipe {
+        let mut recipe = self.recipe();
+        let Some(dye) = finish else { return recipe };
+        if let Some(color) = dye.primary.map(insignia::rgb) {
+            recipe.cloth = match self {
+                Self::FadedPall | Self::TatteredCape | Self::CoarseMantelet => {
+                    recipe.cloth.lerp(color, 0.57)
+                }
+                Self::MummyWrapping => recipe.cloth.lerp(color, 0.32),
+                Self::LeatherCloak => color * 0.74,
+                Self::OperaCloak => color * 0.52,
+                _ => color,
+            };
+        }
+        if self == Self::LeatherCloak {
+            recipe.cloth = dye.leather.map_or(recipe.cloth, insignia::rgb);
+        }
+        recipe.lining = dye.secondary.map_or(recipe.lining, insignia::rgb);
+        recipe.trim = dye.trim.map_or(recipe.trim, insignia::rgb);
+        recipe
+    }
+
     pub fn recipe(self) -> OuterwearRecipe {
         use DrapeHem::*;
         use OuterwearFastening::*;

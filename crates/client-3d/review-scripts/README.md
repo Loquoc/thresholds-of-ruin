@@ -58,9 +58,70 @@ sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
 
-[Rattlesnake bite](rattlesnake-bite.json) is a close-up of the windup,
-contact, and recovery. The forked tongue should stay behind the jaw
-during the bite rather than protruding ahead of the fangs.
+[Faction liveries](faction-liveries.json) compares the ten founding
+presets on one native Sentinel recipe. The actor's optional `livery` names
+the uniform. Each `shield:crimson` or other shield carries its own preset.
+[Crimson guard](crimson-guard.json) shows the female Sentinel from the
+front, rear and gameplay cameras. Inspect the fitted visor, split skirt
+and pointed tabard through a hit, dodge and shield removal. Set
+`body.woman` to `true` on the ten lineup actors to compare all finishes.
+
+[Faction wardrobe](faction-wardrobe.json) compares native clothing,
+wardrobe presets and independently marked equipment. Set an actor's
+`livery` to a preset such as `"royal"` to dye the outfit. A separate piece
+takes its own optional suffix, for example `"plate-mail:crimson"`,
+`"t-shirt:verdant"`, `"plumed-helmet:solar"` or `"robe:imperial"`.
+An unmarked piece keeps its authored appearance. Use `held_livery` alongside
+`held_item` and `livery` on a ground item for the same comparison. Avoid
+supplying two finishes for one prop through both its asset and its preset.
+
+Check the mage's bindings, the centaur's harness and the ghost's pale
+fabric. The issued line mixes captured equipment with each wearer's own
+colors. The first character wears Crimson plate and carries a Royal sword.
+
+Studio captures accept `"lighting": "daylight"` (the default), `"torch"`
+or `"shade"`. These switch between the usual key light, four warm point
+lights along the lineup and diffuse ambient illumination.
+The Royal guard changes from a matching shield to a captured one, braces
+against a hit and removes it without changing uniform.
+
+[Standing reactions](standing-reactions.json) follows a Hero and a Sentinel
+at rest, through a hit at tick 100 and through opposite dodges at tick 140.
+Watch the hands settle behind the shoulders during breathing, the knees
+soften under the recoil and one foot stay planted through the sidestep.
+The raised camera shows the same reactions from above.
+
+[Beast reactions](beast-reactions.json) shows a Quagga, Griffin, Aquator
+and Jabberwock taking a hit and ducking sideways. Compare the barrel with
+the planted feet. The Jabberwock keeps its front claws free to grasp.
+The capture manifest reports Body, Neck and the four Hoof joints where
+present, including paws and claws.
+
+[Spell release](spell-release.json) shows a Mage casting fire at tick 25
+and a Leprechaun releasing Hex at tick 28. Compare each launch against the
+posed right hand or the midpoint of the two hands. The gameplay camera
+shows how the two gestures read as the bolts depart.
+
+[Fey theft](fey-filch.json) shows the Nymph and Leprechaun distracting
+with the left hand and stealing with the right. Watch the empty hand travel
+from full reach at tick 22 to the belt at tick 33 in both views. The elbow
+should fold back smoothly without another forward jab or a step.
+
+[Phantom walk](phantom-walk.json) pairs a Phantom with a Wraith. Follow
+the space between the Phantom's arms and waist as the hands sweep back.
+The Wraith keeps its arms close under the cloak. Check the blue cuff in
+profile at tick 25 when the hair covers the front binding.
+
+[Zombie walk](zombie-walk.json) pairs two native Zombies. Compare the reach
+at tick 25 with the step at tick 50 from both cameras. The left hand should
+rise as the right foot drags, with a loose wrist and a trailing right arm.
+Look for the ragged linen edge below the belt even when hair hides the shirt.
+
+[Rattlesnake bite](rattlesnake-bite.json) shows the windup, contact and
+recovery. Compare the raised views at ticks 27 and 34. The spine should
+straighten as the head moves forward and the rattle should stay near its
+starting point. In profile, look for the fangs folding as the jaws close
+and the tongue staying behind the bite.
 
 [Griffin roar](griffin-roar.json) shows the head lift ahead of the call.
 The wings should begin folded, fan out as the beak opens, and fold again
@@ -118,11 +179,18 @@ on the actor.
 - `action`: `name` can be `jump`, `strike`, `thrust`, `heavy`, `focus`, `gesture`,
   `cancel`, or an exact ability ID with an authored animation recipe. For
   example, `{"type":"action","name":"rogue.corrode"}` plays the Aquator's
-  corrosion motion. This replays the pose, not a server action, hit, or
-  target-dependent effect. Unknown names are rejected. A named action
+  corrosion motion. By default only the motion plays. An offline capture
+  can give Cast or Hex a `spell_target` point in world coordinates, such as
+  `[0, 1, 3]`, to preview the client's fallback flight without a hit flash.
+  Set the actor's yaw separately. The manifest includes `spell_origins`
+  for launched fallback bolts still in flight, sorted by world X.
+  Live playback rejects this field. Unknown names are rejected. A named action
   starts/restarts at phase zero at its timestamp; the following interval advances
   it. Action starts require tick 1 or later; tick zero holds the generated
   rest pose, with the actor facing its authored `yaw`.
+- `hit` and `dodge` start a reaction at tick 1 or later. Both accept just
+  the type, such as `{"type":"dodge"}`. They preserve the current action
+  and velocity in both capture and live playback.
 - `death`: optionally set `motion` to `collapse`, `stagger`, or `dramatic`.
   It stops the actor and starts the selected animation at that tick (tick 1
   or later). Omission keeps the original deterministic `collapse` for existing

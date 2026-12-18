@@ -308,6 +308,18 @@ impl PauldronFinish {
 }
 
 pub(super) fn biped_pauldron(p: &mut Parts, side: f32, body: HumanoidBody, finish: PauldronFinish) {
+    fitted_pauldron(p, side, body, finish, false);
+}
+
+/// Forge the same hollow cap over the arm. A raised crest and faceted
+/// outer edge give a heraldic pauldron its shape without padding the arm.
+pub(super) fn fitted_pauldron(
+    p: &mut Parts,
+    side: f32,
+    body: HumanoidBody,
+    finish: PauldronFinish,
+    crested: bool,
+) {
     let layer = if finish.leather {
         &mut p.satin
     } else {
@@ -381,8 +393,17 @@ pub(super) fn biped_pauldron(p: &mut Parts, side: f32, body: HumanoidBody, finis
                     let outward = Vec3::new(angle.cos(), 0.0, angle.sin());
                     // A turned lower edge catches a single readable gold line.
                     let rim = if row + 1 == inner.len() { 0.003 } else { 0.0 };
-                    ring[k]
-                        + outward * (0.008 + rim) * build
+                    let mut cap = ring[k];
+                    if crested && crown {
+                        // Lift the inner ridge and taper it into the sliding lame.
+                        let ridge = (-side * outward.x).max(0.0);
+                        let flare = (side * outward.x).max(0.0);
+                        let lift = [0.033, 0.031, 0.021, 0.008, 0., 0.][row];
+                        cap.y += (lift * (0.6 + ridge) - 0.012 * flare * (row as f32 / 5.)) * build;
+                        cap +=
+                            outward * flare * [0., 0.001, 0.003, 0.009, 0.013, 0.015][row] * build;
+                    }
+                    cap + outward * (0.008 + rim) * build
                         + if row == 0 && crown {
                             Vec3::Y * 0.008 * build
                         } else {
@@ -404,7 +425,11 @@ pub(super) fn biped_pauldron(p: &mut Parts, side: f32, body: HumanoidBody, finis
                         outer[row][next],
                     ],
                     inside,
-                    if row + 2 == inner.len() {
+                    if row + 2 == inner.len()
+                        || (crested
+                            && crown
+                            && (row == 0 || (row <= 2 && (k == 9 || k == 10 || k == 0 || k == 19))))
+                    {
                         finish.rim
                     } else {
                         finish.face * tint
@@ -445,7 +470,8 @@ pub(super) fn biped_pauldron(p: &mut Parts, side: f32, body: HumanoidBody, finis
         }
         if crown {
             let inner_center = Vec3::Y * profile[0].0 * body.arm_length;
-            let outer_center = inner_center + Vec3::Y * 0.008 * build;
+            let outer_center =
+                inner_center + Vec3::Y * (if crested { 0.052 } else { 0.008 }) * build;
             for k in 0..SIDES {
                 let next = (k + 1) % SIDES;
                 layer.tri_out(

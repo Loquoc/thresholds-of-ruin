@@ -75,6 +75,10 @@ impl Points {
                 (radial * radial + p.y * p.y).map(f32::sqrt) - radii.y
             }
             Shape::Beyond(normal, offset) => offset - self.dot(normal),
+            Shape::Notch { base, side } => {
+                let wall = (self.x.abs() - base.x) * side.x - (self.y - base.y) * side.y;
+                wall.max(base.y - self.y).max(base.z - self.z)
+            }
         }
     }
 
@@ -178,6 +182,26 @@ mod tests {
         let taper = Shape::Capsule(Vec3::ZERO, end, 0.1, 0.2);
         let (lo, hi) = taper.bounds(Vec3::ZERO, end.length()).unwrap();
         assert!((lo..=hi).contains(&taper.distance(end)));
+    }
+
+    #[test]
+    fn notch_packet_matches_both_slopes_floor_and_back() {
+        let mut form = Sculpt::default();
+        let shape = Shape::Notch {
+            base: Vec3::new(0.02, 0.06, 0.01),
+            side: Vec2::new(0.8, 0.6),
+        };
+        form.add(shape, 0.);
+        let points = [
+            Vec3::new(-0.18, 0.14, 0.18),
+            Vec3::new(0.15, 0.13, 0.09),
+            Vec3::new(0., 0.01, 0.2),
+            Vec3::new(0., 0.2, -0.1),
+        ];
+        assert_eq!(
+            form.distances(points, &[0]),
+            points.map(|p| shape.distance(p))
+        );
     }
 
     #[test]

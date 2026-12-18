@@ -101,6 +101,11 @@ impl Key {
                                 out.extend(r.to_array().map(f32::to_bits));
                                 out.push(z.to_bits());
                             }
+                            Shape::Notch { base, side } => {
+                                out.push(4);
+                                out.extend(base.to_array().map(f32::to_bits));
+                                out.extend(side.to_array().map(f32::to_bits));
+                            }
                             Shape::Beyond(n, d) => {
                                 out.push(3);
                                 out.extend(n.to_array().map(f32::to_bits));
@@ -310,6 +315,13 @@ mod tests {
         ));
         let key = Key::new(&sculpt, min, max, sampling);
         assert!(key != Key::new(&sculpt, min, max + Vec3::X * 0.00001, sampling));
+        let notch = |base, side| {
+            let mut cut = form();
+            cut.carve(Shape::Notch { base, side }, 0.003);
+            Key::new(&cut, min, max, sampling)
+        };
+        assert!(notch(Vec3::ZERO, Vec2::X) != notch(Vec3::X, Vec2::X));
+        assert!(notch(Vec3::ZERO, Vec2::X) != notch(Vec3::ZERO, Vec2::Y));
         assert!(
             key != Key::new(
                 &sculpt,

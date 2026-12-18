@@ -2536,6 +2536,60 @@ fn fake_ground_stairs_are_an_object_not_a_way_and_known_stairs_stay_factual() {
 }
 
 #[test]
+fn livery_stays_with_the_shield_on_a_guard_on_the_ground_and_in_inventory() {
+    use tor_protocol::livery::{Livery, GUARD, SHIELD};
+    let mut s = state();
+    let guard = Livery::ROYAL.asset(GUARD).unwrap();
+    let shield = Livery::CRIMSON.asset(SHIELD).unwrap();
+    goblin(&mut s);
+    let sentry = &mut s.observation.visible_actors[0];
+    sentry.asset = Some(guard.clone());
+    sentry.worn.push(WornView {
+        slot: "shield".into(),
+        occurrence: 0,
+        class: ItemClass::Armor,
+        appearance: "shield".into(),
+        asset: Some(shield.clone()),
+    });
+    let plain = said("x goblin", &s);
+    assert!(!plain.contains("lion") && !plain.contains("fleur-de-lis"));
+    let mut held = Palette::default();
+    held.apply(&palette(
+        1,
+        PaletteBody::Full {
+            assets: [guard, shield.clone()].into(),
+        },
+    ));
+    let read = |line, s: &StateView| match meaning_with(line, s, &held) {
+        Interpretation::Say(text) => text,
+        other => panic!("{line}: expected an answer, got {other:?}"),
+    };
+    let text = read("x goblin", &s);
+    assert!(
+        text.contains("Its livery is royal blue with a fleur-de-lis."),
+        "{text}"
+    );
+    assert!(
+        text.contains("It holds a shield (crimson with a lion)."),
+        "{text}"
+    );
+    s.observation.visible_actors[0].worn.clear();
+    let item = &mut s.observation.ground_items[0].item;
+    item.class = ItemClass::Armor;
+    item.name = "shield".into();
+    item.description = "Painted wood.".into();
+    item.asset = Some(shield);
+    let look = describe_with(&s, &held);
+    assert!(look.contains("royal blue with a fleur-de-lis"), "{look}");
+    assert!(look.contains("crimson with a lion"), "{look}");
+    assert!(read("x crimson shield", &s).contains("crimson with a lion"));
+    assert!(!read("x goblin", &s).contains("lion"));
+    let picked_up = s.observation.ground_items.remove(0).item;
+    s.observation.inventory.push(picked_up);
+    assert!(read("inventory", &s).contains("a shield (crimson with a lion)"));
+}
+
+#[test]
 fn examining_a_figure_names_only_its_disclosed_visible_equipment() {
     let mut s = state();
     let piece = |slot: &str, class, appearance: &str| WornView {

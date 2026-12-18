@@ -4,6 +4,11 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 106
+retains scenario livery recipes and assignments. Protocol 96 carries the visible
+finishes through ordinary asset names. Finish existing format-105 games with the
+[format-105 build](https://github.com/Loquoc/thresholds-of-ruin/blob/422d6253/README.md#play-from-source).
+
 Save format 105
 persists the reasons characters could perceive when queued actions failed.
 Protocol 96 is unchanged. Finish existing format-104 games with the

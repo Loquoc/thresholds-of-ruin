@@ -1,6 +1,7 @@
 //! Selection of cosmetic recipes, separate from mesh construction.
 use std::sync::OnceLock;
 use tor_client_common::{AssetTable, Palette};
+use tor_protocol::livery::Livery;
 use tor_protocol::{
     ActorView, ItemClass, ItemView, ObjectPresentation, ObjectPresentationKind, WornView,
 };
@@ -73,6 +74,7 @@ pub enum ItemModel {
     Fruit,
     Torch,
     Staff,
+    Shield,
     LeatherArmor,
     StuddedLeather,
     RingMail,
@@ -108,10 +110,85 @@ pub enum ItemSurface {
     Wand(u8),
     Staff(u8),
     Ring(u8),
+    Shield(Livery),
+    Uniform(Livery),
+    Wearable(crate::WearableLook),
+    Gear(Livery),
+    FinishedWearable(crate::WearableLook, Livery),
+    FinishedWand(u8, Livery),
+    FinishedStaff(u8, Livery),
+    FinishedRing(u8, Livery),
+}
+
+impl ItemSurface {
+    pub fn finish(self) -> Option<Livery> {
+        match self {
+            Self::Shield(f)
+            | Self::Uniform(f)
+            | Self::Gear(f)
+            | Self::FinishedWearable(_, f)
+            | Self::FinishedWand(_, f)
+            | Self::FinishedStaff(_, f)
+            | Self::FinishedRing(_, f) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub fn base(self) -> Self {
+        match self {
+            Self::Shield(_) | Self::Uniform(_) | Self::Gear(_) => Self::Neutral,
+            Self::FinishedWearable(look, _) => Self::Wearable(look),
+            Self::FinishedWand(i, _) => Self::Wand(i),
+            Self::FinishedStaff(i, _) => Self::Staff(i),
+            Self::FinishedRing(i, _) => Self::Ring(i),
+            other => other,
+        }
+    }
+
+    pub fn wearable(self) -> Option<crate::WearableLook> {
+        match self.base() {
+            Self::Wearable(look) => Some(look),
+            _ => None,
+        }
+    }
+
+    /// Add the public trim without losing a device's or garment's shape.
+    pub fn with_finish(self, finish: Livery) -> Self {
+        match self {
+            Self::Shield(_) => Self::Shield(finish),
+            Self::Uniform(_) => Self::Uniform(finish),
+            Self::Neutral | Self::Gear(_) => Self::Gear(finish),
+            Self::Wearable(look) | Self::FinishedWearable(look, _) => {
+                Self::FinishedWearable(look, finish)
+            }
+            Self::Wand(i) | Self::FinishedWand(i, _) => Self::FinishedWand(i, finish),
+            Self::Staff(i) | Self::FinishedStaff(i, _) => Self::FinishedStaff(i, finish),
+            Self::Ring(i) | Self::FinishedRing(i, _) => Self::FinishedRing(i, finish),
+            Self::Scroll(_) | Self::Potion(_) => self,
+        }
+    }
 }
 
 /// Resolve a hierarchical public appearance asset within its model family.
 pub fn item_surface(kind: ItemModel, asset: &str) -> ItemSurface {
+    if let Some((base, finish)) = Livery::split_asset(asset) {
+        if items().get(base) != Some(&kind) {
+            return ItemSurface::Neutral;
+        }
+        if kind == ItemModel::Shield {
+            return ItemSurface::Shield(finish);
+        }
+        return base_surface(kind, base).with_finish(finish);
+    }
+    base_surface(kind, asset)
+}
+
+fn base_surface(kind: ItemModel, asset: &str) -> ItemSurface {
+    if kind == ItemModel::RingMail {
+        if let Some(look) = crate::wearables::from_asset(asset) {
+            return ItemSurface::Wearable(look);
+        }
+    }
     let mut key = asset;
     loop {
         let surface = match (kind, key) {
@@ -287,6 +364,7 @@ fn items() -> &'static AssetTable<ItemModel> {
             ("item.wand.staff", ItemModel::Staff),
             ("item.weapon.greatsword", ItemModel::Greatsword),
             ("item.weapon.dagger", ItemModel::Dagger),
+            (tor_protocol::livery::SHIELD, ItemModel::Shield),
             ("item.armor", ItemModel::RingMail),
             ("item.armor.leather", ItemModel::LeatherArmor),
             ("item.armor.leather.studded", ItemModel::StuddedLeather),
@@ -342,7 +420,7 @@ pub(crate) fn palette_creatures(palette: &Palette, chapel_ethereal: bool) -> Vec
             continue;
         };
         let model = if chapel_ethereal
-            && asset == "creature.undead.ghost"
+            && Livery::split_asset(asset).map_or(asset, |(base, _)| base) == "creature.undead.ghost"
             && base == CreatureModel::Ghost
         {
             CreatureModel::SolidGhost
@@ -401,11 +479,23 @@ fn item_shape(palette: &Palette, class: ItemClass, asset: Option<&str>) -> ItemM
     }
 }
 
+/// Each occupied slot keeps its own public paint after transfer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct WearFinishes {
+    pub shirt: Option<Livery>,
+    pub head: Option<Livery>,
+    pub hands: Option<Livery>,
+    pub feet: Option<Livery>,
+    pub back: Option<Livery>,
+    pub body: Option<Livery>,
+}
+
 /// Visible equipment as the renderer places it on a body, from the disclosed
 /// worn list. Slots the renderer cannot place are ignored, never moved to
 /// another part of the body; an empty list leaves the body's own costume.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Wearing {
+    pub finishes: WearFinishes,
     pub shirt_look: Option<crate::WearableLook>,
     pub hands_look: Option<crate::WearableLook>,
     pub back_look: Option<crate::WearableLook>,
@@ -418,6 +508,8 @@ pub struct Wearing {
     pub feet: Option<ItemModel>,
     pub back: Option<ItemModel>,
     pub shield: Option<ItemModel>,
+    pub shield_livery: Option<tor_protocol::livery::Livery>,
+    pub guard_livery: Option<tor_protocol::livery::Livery>,
     /// Main and off hand, by weapon socket occurrence.
     pub weapons: [Option<ItemModel>; 2],
     pub weapon_surfaces: [ItemSurface; 2],
@@ -440,43 +532,55 @@ pub fn wearing(palette: &Palette, worn: &[WornView]) -> Wearing {
                 ItemClass::Weapon => ItemModel::ShortSword,
                 _ => ItemModel::RingMail,
             });
-        if piece.slot == "shirt" && piece.occurrence == 0 {
-            result.shirt_look = crate::wearables::resolve(palette, piece.asset.as_deref(), "shirt");
-            continue;
-        }
-        let slot = match (piece.slot.as_str(), piece.occurrence) {
-            ("head_armor", 0) => &mut result.head,
-            ("body_armor", 0) => &mut result.body,
-            ("hands_armor", 0) => &mut result.hands,
-            ("feet_armor", 0) => &mut result.feet,
-            ("cloak", 0) => &mut result.back,
-            ("shield", 0) => &mut result.shield,
-            ("weapon", n @ (0 | 1)) => &mut result.weapons[usize::from(n)],
-            _ => continue,
-        };
-        *slot = Some(model);
-        match (piece.slot.as_str(), piece.occurrence) {
-            ("hands_armor", 0) => {
-                result.hands_look =
-                    crate::wearables::resolve(palette, piece.asset.as_deref(), "hands_armor")
+        let asset = piece.asset.as_deref();
+        let look = || crate::wearables::resolve(palette, asset, &piece.slot);
+        let finish = || {
+            let key = asset.filter(|key| key.starts_with("item.armor."))?;
+            if crate::wearables::from_asset(key).is_some_and(|style| style.slot() != piece.slot) {
+                return None;
             }
-            ("cloak", 0) => {
-                result.back_look =
-                    crate::wearables::resolve(palette, piece.asset.as_deref(), "cloak")
+            palette.livery(Some(key))
+        };
+        match (piece.slot.as_str(), piece.occurrence) {
+            ("shirt", 0) => {
+                result.shirt_look = look();
+                result.finishes.shirt = result.shirt_look.and_then(|_| finish());
             }
             ("head_armor", 0) => {
-                result.head_look =
-                    crate::wearables::resolve(palette, piece.asset.as_deref(), "head_armor")
+                result.head = Some(model);
+                result.head_look = look();
+                result.finishes.head = finish();
+            }
+            ("body_armor", 0) => {
+                result.body = Some(model);
+                result.finishes.body = finish();
+            }
+            ("hands_armor", 0) => {
+                result.hands = Some(model);
+                result.hands_look = look();
+                result.finishes.hands = finish();
             }
             ("feet_armor", 0) => {
-                result.feet_look =
-                    crate::wearables::resolve(palette, piece.asset.as_deref(), "feet_armor")
+                result.feet = Some(model);
+                result.feet_look = look();
+                result.finishes.feet = finish();
+            }
+            ("cloak", 0) => {
+                result.back = Some(model);
+                result.back_look = look();
+                result.finishes.back = finish();
+            }
+            ("shield", 0) => {
+                result.shield = Some(model);
+                if model == ItemModel::Shield {
+                    result.shield_livery = finish();
+                }
+            }
+            ("weapon", n @ (0 | 1)) => {
+                result.weapons[usize::from(n)] = Some(model);
+                result.weapon_surfaces[usize::from(n)] = surface_for_asset(palette, model, asset);
             }
             _ => {}
-        }
-        if piece.slot == "weapon" && piece.occurrence < 2 {
-            result.weapon_surfaces[usize::from(piece.occurrence)] =
-                surface_for_asset(palette, model, piece.asset.as_deref());
         }
     }
     result
@@ -677,6 +781,107 @@ mod tests {
             appearance: "seen".into(),
             asset: Some(asset.into()),
         }
+    }
+
+    #[test]
+    fn livery_follows_each_wearable_and_both_weapons_independently() {
+        let mut worn = vec![
+            piece("body_armor", 0, ItemClass::Armor, "item.armor.plate"),
+            piece(
+                "shirt",
+                0,
+                ItemClass::Armor,
+                "item.armor.shirt.hawaiian-shirt",
+            ),
+            piece("head_armor", 0, ItemClass::Armor, "item.armor.head.fedora"),
+            piece(
+                "hands_armor",
+                0,
+                ItemClass::Armor,
+                "item.armor.hands.riding-gloves",
+            ),
+            piece(
+                "feet_armor",
+                0,
+                ItemClass::Armor,
+                "item.armor.feet.jackboots",
+            ),
+            piece("cloak", 0, ItemClass::Armor, "item.armor.cloak.robe"),
+            piece("weapon", 0, ItemClass::Weapon, "item.weapon.mace"),
+            piece("weapon", 1, ItemClass::Wand, "item.wand.staff.oak"),
+        ];
+        let mut palette = Palette::default();
+        for (piece, (_, finish)) in worn.iter_mut().zip(Livery::PRESETS) {
+            piece.asset = Some(finish.asset(piece.asset.as_deref().unwrap()).unwrap());
+        }
+        assert_eq!(wearing(&palette, &worn).finishes, WearFinishes::default());
+        palette.apply(&PaletteUpdate {
+            revision: 1,
+            body: PaletteBody::Full {
+                assets: worn.iter().filter_map(|p| p.asset.clone()).collect(),
+            },
+        });
+        let result = wearing(&palette, &worn);
+        let f = result.finishes;
+        for (i, finish) in [f.body, f.shirt, f.head, f.hands, f.feet, f.back]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(finish, Some(Livery::PRESETS[i].1));
+            let ground = surface_for_asset(
+                &palette,
+                item_shape(&palette, worn[i].class, worn[i].asset.as_deref()),
+                worn[i].asset.as_deref(),
+            );
+            assert_eq!(ground.finish(), finish);
+            if i != 0 {
+                assert_eq!(ground.wearable().unwrap().slot(), worn[i].slot);
+            }
+        }
+        assert_eq!(result.shirt_look, Some(crate::WearableLook::HawaiianShirt));
+        assert_eq!(result.back_look, Some(crate::WearableLook::Robe));
+        for (i, surface) in result.weapon_surfaces.into_iter().enumerate() {
+            assert_eq!(surface.finish(), Some(Livery::PRESETS[i + 6].1));
+            assert_eq!(
+                surface,
+                surface_for_asset(
+                    &palette,
+                    result.weapons[i].unwrap(),
+                    worn[i + 6].asset.as_deref()
+                )
+            );
+        }
+        assert_eq!(result.weapon_surfaces[1].base(), ItemSurface::Staff(8));
+        assert_eq!(
+            item_surface(ItemModel::Mace, worn[0].asset.as_deref().unwrap()),
+            ItemSurface::Neutral
+        );
+        assert!(wearing(&palette, &[]).is_empty());
+    }
+
+    #[test]
+    fn livery_on_captured_shield_survives_removal_and_requires_palette_approval() {
+        use tor_protocol::livery::SHIELD;
+        let id = Livery::CRIMSON.asset(SHIELD).unwrap();
+        let piece = piece("shield", 0, ItemClass::Armor, &id);
+        let mut palette = Palette::default();
+        assert!(wearing(&palette, std::slice::from_ref(&piece))
+            .shield_livery
+            .is_none());
+        palette.apply(&tor_protocol::PaletteUpdate {
+            revision: 1,
+            body: tor_protocol::PaletteBody::Full {
+                assets: [id.clone()].into(),
+            },
+        });
+        let worn = wearing(&palette, &[piece]);
+        assert_eq!(worn.shield, Some(ItemModel::Shield));
+        assert_eq!(worn.shield_livery, Some(Livery::CRIMSON));
+        assert_eq!(
+            surface_for_asset(&palette, ItemModel::Shield, Some(&id)),
+            ItemSurface::Shield(Livery::CRIMSON)
+        );
+        assert!(wearing(&palette, &[]).is_empty());
     }
 
     #[test]

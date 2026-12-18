@@ -36,15 +36,20 @@ priorities for adult female variants.
   follow the native rivets and stitches when equipment hides those details.
   In Windows and Kindle walking captures, the yoke stayed distinct from
   the leather. The patch is clear from the front, but the Zombie's hair
-  and forward lean still hide much of it from above. Preserve the hunch
-  and try a torn contrasting hem if more separation is needed.
+  and forward lean still hide much of it from above. A torn linen edge
+  now follows the moving shirt tatters below the belt. It stays visible
+  from above on both variants without adding a second garment layer.
 - **Phantom and Leprechaun** now have contrasting facings on the existing
   surfaces. The Phantom's blue binding follows the wrap to the waist. The
   Leprechaun's gold trim follows the green coat opening around the plum
   waistcoat. Both read in elevated walking captures on Windows and Kindle.
   Peaceful Menagerie seed 6 includes both female variants. At distance 12
   on the tablet, the coat still shows gold but the Phantom's pale hair
-  obscures much of the wrap in profile.
+  obscures much of the wrap in profile. Both Phantom variants now carry
+  the same blue on their existing cuffs. During travel the arms sweep
+  away from the waist, exposing the cuffs even from the side. Compare
+  that outline with the Wraith's close sleeves in the
+  [walking scene](review-scripts/phantom-walk.json).
 - **Orc and Troll** now use a dark harness with a red belt and a tan
   harness with a charcoal belt respectively. The Troll's rust apron reaches
   the lower belt and has a worn, asymmetric hem. A fine line of kilt can

@@ -50,6 +50,7 @@ pub(crate) struct BodyAppearance {
     pub model: CreatureModel,
     pub seed: Option<tor_protocol::AppearanceSeed>,
     pub gender: Option<AppearanceGender>,
+    pub livery: Option<tor_protocol::livery::Livery>,
 }
 
 impl BodyAppearance {
@@ -62,12 +63,20 @@ impl BodyAppearance {
             model,
             seed,
             gender,
+            livery: None,
         }
+    }
+    pub(crate) fn with_livery(mut self, finish: Option<tor_protocol::livery::Livery>) -> Self {
+        self.livery = finish;
+        self
     }
 
     pub(crate) fn resolve(self) -> (u64, Look) {
         let seed = individual(self.seed);
-        (seed, Look::observed(self.model, seed, self.gender))
+        (
+            seed,
+            Look::observed(self.model, seed, self.gender).liveried(self.livery),
+        )
     }
 }
 
@@ -104,6 +113,7 @@ pub struct Look {
     /// Preset identity is separate from independent equipped visual pieces.
     wardrobe: Wardrobe,
     equipment: Equipment,
+    livery: Option<tor_protocol::livery::Livery>,
 }
 
 /// How one individual differs from others of its kind: for people, sex,
@@ -445,6 +455,21 @@ impl Look {
         self.equipment
     }
 
+    pub(crate) fn supports_livery(&self) -> bool {
+        matches!(self.plan, Plan::Biped | Plan::Centaur)
+            && !matches!(self.style, Style::Guardian | Style::Yeti)
+    }
+
+    pub(crate) fn liveried(mut self, finish: Option<tor_protocol::livery::Livery>) -> Self {
+        // Only authored clothing and fittings participate. A beast's coat,
+        // scales or plumage are not an outfit.
+        if self.supports_livery() && finish != self.livery {
+            self.livery = finish;
+            self.refresh_clothing_key();
+        }
+        self
+    }
+
     fn refresh_clothing_key(&mut self) {
         let body = self.body_key.take().unwrap_or_else(|| self.key.clone());
         self.key = body.clone();
@@ -455,7 +480,11 @@ impl Look {
             self.key
                 .push_str(&format!(":equipment:{:?}", self.equipment));
         }
-        if self.wardrobe != Wardrobe::Native || !self.equipment.is_empty() {
+        if let Some(finish) = self.livery {
+            self.key.push_str(&format!(":livery:{finish:?}"));
+        }
+        if self.wardrobe != Wardrobe::Native || !self.equipment.is_empty() || self.livery.is_some()
+        {
             self.body_key = Some(body);
         }
     }
@@ -676,6 +705,7 @@ impl Look {
             body_key: None,
             wardrobe: Wardrobe::Native,
             equipment: Equipment::default(),
+            livery: None,
         };
         let teal = Vec3::new(0.045, 0.6, 0.55);
         if model == CreatureModel::Placeholder {
@@ -1241,6 +1271,7 @@ pub struct Rig {
     cloth_head_contacts: Vec<visual_contact::Part>,
     /// The biped has no crown covering that would obstruct a scalp scratch.
     scalp_exposed: bool,
+    shield: Option<Entity>,
     stride: f32,
     hunch: f32,
     style: Style,
@@ -1342,6 +1373,7 @@ impl Rig {
         entity: impl Fn(Entity) -> Entity,
         mut mesh: impl FnMut(&Handle<Mesh>) -> Handle<Mesh>,
     ) {
+        self.shield = self.shield.map(&entity);
         for joint in self.joints.iter_mut().flatten() {
             *joint = entity(*joint);
         }
@@ -1436,6 +1468,7 @@ impl Rig {
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: self.scalp_exposed,
+            shield: self.shield.map(&entity),
             stride: self.stride,
             hunch: self.hunch,
             style: self.style,
@@ -1784,6 +1817,9 @@ pub struct Anim {
     /// Seconds until a hit lands (negative while waiting), then its age.
     hurt: Option<f32>,
     dodge: Option<f32>,
+    // Keep the last active recoil when a second cue is scheduled mid-pose.
+    previous_hurt: Option<f32>,
+    previous_dodge: Option<f32>,
     /// Death progress, 0 to 1. A corpse holds 1.
     pub dead: Option<f32>,
     death_motion: DeathMotion,
@@ -1812,6 +1848,19 @@ pub struct Anim {
 }
 
 impl Anim {
+    /// Move the wearer's clocks and reactions to a replacement rig. The
+    /// previous joint samples and garment fit belong to the outgoing rig.
+    pub(crate) fn take_for_refit(&mut self) -> Self {
+        let mut carried = std::mem::replace(self, Self::new(0, self.last));
+        carried.idle_cloak_wait = None;
+        carried.idle_hip_wait = None;
+        carried.cloak_skips = 0;
+        carried.transition = Default::default();
+        carried.contacts = WalkContacts::default();
+        carried.strike_entry = None;
+        carried
+    }
+
     pub(crate) fn snap(&mut self, at: Vec3) {
         self.idle_cloak_wait = None;
         self.idle_hip_wait = None;
@@ -1841,6 +1890,8 @@ impl Anim {
             action: None,
             hurt: None,
             dodge: None,
+            previous_hurt: None,
+            previous_dodge: None,
             dead: None,
             death_motion: DeathMotion::default(),
             death_entry: None,
@@ -1953,10 +2004,16 @@ impl Anim {
     }
 
     pub fn hit(&mut self, delay: f32) {
+        if self.hurt.is_some_and(|t| t >= 0.) {
+            self.previous_hurt = self.hurt;
+        }
         self.hurt = Some(-delay);
     }
 
     pub fn miss(&mut self, delay: f32) {
+        if self.dodge.is_some_and(|t| t >= 0.) {
+            self.previous_dodge = self.dodge;
+        }
         self.dodge = Some(-delay);
     }
 
@@ -2008,7 +2065,11 @@ pub(crate) use effects::is_authoritative_missile;
 pub use effects::{
     effects, public_effect, stage, stage_authoritative, Bolt, Fade, MISSILE_CELLS_PER_SECOND,
 };
+pub(crate) use geometry::shield::shield_mesh;
 pub use geometry::spawn;
+pub(crate) use geometry::{
+    equipment_footwear::FootwearAppearance, equipment_gloves::GloveAppearance, insignia,
+};
 pub(crate) mod detail;
 pub(crate) mod loading;
 pub(crate) use hair_budget::HairSolving;

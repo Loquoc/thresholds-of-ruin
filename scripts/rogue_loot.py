@@ -12,7 +12,25 @@ from rogue_gear import can_wield_shortbow, melee_score, primary_weapon_slot, rem
 from rogue_retreat import route_around_danger
 
 
-DETOUR_STOCK = {"potion": 4, "scroll": 4, "wand": 2}
+DETOUR_STOCK = {"potion": 12, "scroll": 12, "wand": 6}
+HIGH_VALUE_SUPPLIES = frozenset({
+    "item.potion.raise-level",
+    "item.potion.gain-strength",
+    "item.potion.healing",
+    "item.potion.extra-healing",
+    "item.potion.haste",
+    "item.scroll.enchant-armor",
+    "item.scroll.enchant-weapon",
+    "item.scroll.remove-curse",
+    "item.scroll.scare-monster",
+    "item.scroll.teleportation",
+    "item.scroll.magic-mapping",
+    "item.scroll.identify-armor",
+    "item.scroll.identify-weapon",
+    "item.scroll.identify-potion",
+    "item.scroll.identify-scroll",
+    "item.scroll.identify-wand",
+})
 LOOT_CLASSES = {"amulet", "armor", "coin", "food", "potion", "ring", "scroll", "tool", "wand", "weapon"}
 HEALING_RESERVE_PER_KIND = 2
 NEARBY_ARROW_STEPS = 6
@@ -86,6 +104,8 @@ class CarriedLoot:
     def needs_supply(self, item: Item) -> bool:
         if self.wants_first_melee_weapon(item):
             return True
+        if item.identity in HIGH_VALUE_SUPPLIES:
+            return True
         if (item.identity in {"item.weapon.long-sword", "item.weapon.two-handed-sword"}
                 and self.by_identity[item.identity] == 0 and not item.known_cursed):
             slot = primary_weapon_slot(self._turn)
@@ -97,7 +117,7 @@ class CarriedLoot:
         if item.category == "armor":
             return item.identity not in self.usable_gear and self._wants_spare_armor
         if item.category == "ring":
-            return not item.known_cursed and item.identity in self._wanted_rings
+            return not item.known_cursed and (item.identity is None or item.identity in self._wanted_rings)
         return self.by_category[item.category] < DETOUR_STOCK.get(item.category, 0)
 
     def healing_reserve_gain(self, item: Item) -> int:

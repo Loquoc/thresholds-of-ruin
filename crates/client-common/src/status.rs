@@ -110,6 +110,15 @@ pub fn hunger_warning(observation: &Observation) -> Option<HungerWarning> {
 /// Two rows of status fields separated by two spaces. Client activities,
 /// such as a run, follow travel and precede the wizard marker.
 pub fn lines(state: &ClientState, activities: &[&str]) -> [String; 2] {
+    lines_with_goal(state, activities, true)
+}
+
+/// Render status fields; omit the goal when the frontend gives it a separate row.
+pub fn lines_with_goal(
+    state: &ClientState,
+    activities: &[&str],
+    include_goal: bool,
+) -> [String; 2] {
     let o = &state.state().observation;
     let me = o
         .visible_actors
@@ -141,7 +150,12 @@ pub fn lines(state: &ClientState, activities: &[&str]) -> [String; 2] {
         first.push(place.to_owned());
     }
     let mut first = first.join("  ");
-    if let Some(goal) = o.combat.as_ref().and_then(|c| c.goal.as_ref()) {
+    if let Some(goal) = o
+        .combat
+        .as_ref()
+        .and_then(|c| c.goal.as_ref())
+        .filter(|_| include_goal)
+    {
         if !first.is_empty() {
             first.push_str("   ");
         }

@@ -742,7 +742,7 @@ pub(in crate::creatures) fn fitted_lames(
 }
 
 /// Draw overlapping lames as shallow metal bands with darker lower edges.
-pub(super) fn plate_lames(b: &mut Builder, bands: &[Lame]) {
+pub(super) fn plate_lames(b: &mut Builder, bands: &[Lame], color: Vec3) {
     for (k, &lame) in bands.iter().enumerate() {
         let shade = 1.0 - 0.04 * k as f32;
         b.tube(
@@ -752,7 +752,7 @@ pub(super) fn plate_lames(b: &mut Builder, bands: &[Lame]) {
                 Vec2::new(lame.radius_bottom, lame.radius_bottom * 0.96),
             ],
             16,
-            &|_, _, along| STEEL * shade * if along > 0.85 { 0.82 } else { 1.0 },
+            &|_, _, along| color * shade * if along > 0.85 { 0.82 } else { 1.0 },
         );
     }
 }
@@ -913,6 +913,7 @@ pub(in crate::creatures) struct NecklineCut {
     pub keyhole: bool,
     /// Rounded scoop instead of straight V edges.
     pub rounded: bool,
+    sternum_fit: bool,
 }
 
 impl NecklineCut {
@@ -940,6 +941,7 @@ impl NecklineCut {
             wrap,
             keyhole,
             rounded,
+            sternum_fit: neckline == Neckline::CUIRASS,
         };
         if let Some(bust) = body.bust {
             // At the height of the fullest point the edge stays well inside
@@ -1105,6 +1107,14 @@ impl NecklineCut {
     pub fn opening(&self, body: HumanoidBody, top: f32, margin: f32) -> crate::sdf::Shape {
         let b = body.build;
         let sh = body.shoulders * b;
+        if self.sternum_fit {
+            // Carry the same V through the entire front plate. A round
+            // cutter leaves a bridge over a recessed sternum.
+            return crate::sdf::Shape::Notch {
+                base: Vec3::new(self.point + margin, self.bottom, 0.035 * b),
+                side: Vec2::new(self.collar - self.bottom, self.wide - self.point).normalize(),
+            };
+        }
         let above = top + 0.06;
         let low = body.bust.map_or(
             super::anatomy::chest_wall(b, sh, 0.0, self.bottom) + 0.02,

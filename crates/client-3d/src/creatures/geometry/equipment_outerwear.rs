@@ -226,18 +226,19 @@ pub(super) fn emit_torso(
     support: &crate::sdf::Sculpt,
 ) {
     let bib = FittedApronBib::fit(appearance, body, support);
-    emit_torso_fitted(p, appearance, body, support, bib.as_ref());
+    emit_torso_fitted_dyed(p, appearance, body, support, bib.as_ref(), None);
 }
 
-pub(super) fn emit_torso_fitted(
+pub(super) fn emit_torso_fitted_dyed(
     p: &mut Parts,
     appearance: OuterwearAppearance,
     body: HumanoidBody,
     support: &crate::sdf::Sculpt,
     bib: Option<&FittedApronBib>,
+    finish: Option<tor_protocol::livery::Livery>,
 ) {
     let layout = WrappingLayout::for_body(body);
-    let r = appearance.recipe();
+    let r = appearance.recipe_dyed(finish);
     match r.cut {
         OuterwearCut::Robe => emit_robe_torso(p, body, support, r.cloth, r.trim),
         OuterwearCut::Wraps { bands, width } => {
@@ -285,7 +286,7 @@ pub(super) fn emit_torso_fitted(
                 r.cloth * 0.9,
             );
         }
-        OuterwearCut::Drape(_) => return emit_cloak_harness(p, body, support, false),
+        OuterwearCut::Drape(_) => return emit_cloak_harness_dyed(p, body, support, false, finish),
     }
     // The open wrap has its own bound lapels. Crossing the opening
     // with the gathered front would cover both the V and its facing.
@@ -315,14 +316,26 @@ pub(super) fn emit_torso_fitted(
     }
 }
 
+#[cfg(test)]
 pub(super) fn emit_cloak_harness(
     p: &mut Parts,
     body: HumanoidBody,
     support: &crate::sdf::Sculpt,
     has_harness: bool,
 ) {
+    emit_cloak_harness_dyed(p, body, support, has_harness, None);
+}
+
+pub(super) fn emit_cloak_harness_dyed(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    has_harness: bool,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
     let core = super::super::anatomy::TorsoCoreProfile::biped(body);
-    let gold = Vec3::new(0.86, 0.61, 0.24);
+    let dye = crate::props::Finish(finish.unwrap_or_default());
+    let gold = dye.trim(Vec3::new(0.86, 0.61, 0.24));
     for side in [-1.0, 1.0] {
         let anchor = crate::creatures::cloak::high_back::clasp(body, side);
         cloak_medallion(&mut p.metal, anchor, gold);
@@ -338,7 +351,7 @@ pub(super) fn emit_cloak_harness(
         .path(core, side);
         let strap =
             fitting::FittedShoulderStrap::fit(support, &path, fitting::RIBBON_THICKNESS + 0.002);
-        strap.emit(&mut p.satin, LEATHER);
+        strap.emit(&mut p.satin, dye.leather(LEATHER));
         if let Some(seat) = strap.front.at_height(0.425) {
             fitting::buckle_frame(
                 &mut p.metal,
@@ -474,6 +487,7 @@ pub(super) fn robe_waist_seam(body: HumanoidBody, support: &crate::sdf::Sculpt) 
 /// The joint is the origin and the segment runs down -Y. All Parts builders
 /// must retain the same transforms used for the underlying segment. Existing
 /// surfaces are sampled completely before emission to avoid self-inflation.
+#[cfg(test)]
 pub(super) fn emit_robe_sleeve(
     p: &mut Parts,
     appearance: OuterwearAppearance,
@@ -481,8 +495,19 @@ pub(super) fn emit_robe_sleeve(
     build: f32,
     upper: bool,
 ) {
+    emit_robe_sleeve_dyed(p, appearance, length, build, upper, None);
+}
+
+pub(super) fn emit_robe_sleeve_dyed(
+    p: &mut Parts,
+    appearance: OuterwearAppearance,
+    length: f32,
+    build: f32,
+    upper: bool,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
     if appearance == OuterwearAppearance::MummyWrapping && length > 0.0 {
-        emit_arm_wraps(p, length, build, upper);
+        emit_arm_wraps(p, length, build, upper, finish);
         return;
     }
     if appearance != OuterwearAppearance::Robe || length <= 0.0 {
@@ -490,7 +515,7 @@ pub(super) fn emit_robe_sleeve(
     }
     const ROWS: usize = 32;
     const SIDES: usize = 64;
-    let r = appearance.recipe();
+    let r = appearance.recipe_dyed(finish);
     // Cover the positive-y shoulder dome, not just the arm below its joint.
     // Forearm cloth overlaps above the elbow so bending cannot open a seam.
     let top = if upper { 0.10 * build } else { 0.035 * build };
@@ -592,8 +617,14 @@ pub(super) fn emit_robe_sleeve(
 
 /// Separate overlapping windings over the retained arm mesh. Compute every
 /// contact before emitting anything so the wraps never fit to themselves.
-fn emit_arm_wraps(p: &mut Parts, length: f32, build: f32, upper: bool) {
-    let recipe = OuterwearAppearance::MummyWrapping.recipe();
+fn emit_arm_wraps(
+    p: &mut Parts,
+    length: f32,
+    build: f32,
+    upper: bool,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
+    let recipe = OuterwearAppearance::MummyWrapping.recipe_dyed(finish);
     let bands = if upper { 5 } else { 7 };
     const SIDES: usize = 48;
     let first = if upper { 0.07 } else { 0.01 };
@@ -673,6 +704,7 @@ fn apron_depth_envelope(depths: &[f32], step: f32) -> Vec<f32> {
 /// and neutral robe outer surfaces in the same unscaled hip-joint frame. Fit
 /// each height to the local envelope rather than extending belt depth downward.
 /// Attach using the normal skirt drape binding, synchronized with skirt layers.
+#[cfg(test)]
 pub(super) fn emit_lower(
     p: &mut Parts,
     appearance: OuterwearAppearance,
@@ -681,9 +713,21 @@ pub(super) fn emit_lower(
     support: &[Vec3],
     torso_support: &crate::sdf::Sculpt,
 ) {
-    emit_lower_with_layout(
+    emit_lower_dyed(p, appearance, body, clearance, support, torso_support, None);
+}
+
+pub(super) fn emit_lower_dyed(
+    p: &mut Parts,
+    appearance: OuterwearAppearance,
+    body: HumanoidBody,
+    clearance: Vec2,
+    support: &[Vec3],
+    torso_support: &crate::sdf::Sculpt,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
+    emit_lower_recipe(
         p,
-        appearance,
+        appearance.recipe_dyed(finish),
         body,
         clearance,
         support,
@@ -691,6 +735,7 @@ pub(super) fn emit_lower(
         WrappingLayout::for_body(body),
     );
 }
+#[cfg(test)]
 fn emit_lower_with_layout(
     p: &mut Parts,
     appearance: OuterwearAppearance,
@@ -700,8 +745,26 @@ fn emit_lower_with_layout(
     torso_support: &crate::sdf::Sculpt,
     layout: WrappingLayout,
 ) {
+    emit_lower_recipe(
+        p,
+        appearance.recipe(),
+        body,
+        clearance,
+        support,
+        torso_support,
+        layout,
+    );
+}
+fn emit_lower_recipe(
+    p: &mut Parts,
+    r: outfit::outerwear::OuterwearRecipe,
+    body: HumanoidBody,
+    clearance: Vec2,
+    support: &[Vec3],
+    torso_support: &crate::sdf::Sculpt,
+    layout: WrappingLayout,
+) {
     let winding = layout.winding(1);
-    let r = appearance.recipe();
     let (width, length, pocket) = match r.cut {
         OuterwearCut::Apron { length, pocket, .. } => (clearance.x * 1.40, length, pocket),
         OuterwearCut::Wraps { .. } => (0.055 * body.build, 0.39, false),

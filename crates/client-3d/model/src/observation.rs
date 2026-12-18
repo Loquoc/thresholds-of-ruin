@@ -248,11 +248,44 @@ fn observed_creature(
     chapel_ethereal: bool,
 ) -> CreatureModel {
     let model = creature_model(palette, asset);
-    if chapel_ethereal && asset == Some(CHAPEL_GHOST) && model == CreatureModel::Ghost {
+    if chapel_ethereal
+        && model == CreatureModel::Ghost
+        && asset.is_some_and(|key| {
+            tor_protocol::livery::Livery::split_asset(key).map_or(key, |(base, _)| base)
+                == CHAPEL_GHOST
+        })
+    {
         CreatureModel::SolidGhost
     } else {
         model
     }
+}
+
+#[cfg(test)]
+#[test]
+fn livery_keeps_chapel_ghost_optics_and_requires_palette_approval() {
+    let mut palette = Palette::default();
+    let asset = tor_protocol::livery::Livery::ROYAL
+        .asset(CHAPEL_GHOST)
+        .unwrap();
+    assert_eq!(
+        observed_creature(&palette, Some(&asset), true),
+        CreatureModel::Placeholder
+    );
+    palette.apply(&tor_protocol::PaletteUpdate {
+        revision: 1,
+        body: tor_protocol::PaletteBody::Full {
+            assets: [asset.clone()].into(),
+        },
+    });
+    assert_eq!(
+        observed_creature(&palette, Some(&asset), true),
+        CreatureModel::SolidGhost
+    );
+    assert_eq!(
+        observed_creature(&palette, Some(&asset), false),
+        CreatureModel::Ghost
+    );
 }
 
 /// Project a validated client state without querying the server or mutating it.
@@ -275,8 +308,11 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
             appearance_seed: a.appearance_seed,
             gender: a.gender,
             model: observed_creature(palette, a.asset.as_deref(), chapel_ethereal),
-            wearing: wearing(palette, &a.worn),
-            attire: tor_client_common::narration::Attire::of(&a.worn),
+            wearing: Wearing {
+                guard_livery: palette.livery(a.asset.as_deref()),
+                ..wearing(palette, &a.worn)
+            },
+            attire: tor_client_common::narration::Attire::with_palette(&a.worn, palette),
             id: a.id,
             name: a.name.clone(),
             description: a.description.clone(),
@@ -316,14 +352,18 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                 wearing: o
                     .self_appearance
                     .as_ref()
-                    .map_or_else(Wearing::default, |appearance| {
-                        wearing(palette, &appearance.worn)
+                    .map_or_else(Wearing::default, |appearance| Wearing {
+                        guard_livery: palette.livery(appearance.asset.as_deref()),
+                        ..wearing(palette, &appearance.worn)
                     }),
                 attire: o
                     .self_appearance
                     .as_ref()
                     .map_or_else(Default::default, |appearance| {
-                        tor_client_common::narration::Attire::of(&appearance.worn)
+                        tor_client_common::narration::Attire::with_palette(
+                            &appearance.worn,
+                            palette,
+                        )
                     }),
                 id: o.self_target,
                 name: String::new(),
@@ -385,18 +425,27 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
             .map(|g| {
                 let corpse = g.item.corpse.as_ref().filter(|_| g.presentation.is_none());
                 GroundItem {
-                    surface: g.presentation.as_ref().map_or_else(
-                        || {
-                            surface_for_asset(
-                                palette,
-                                item_model(palette, &g.item),
-                                g.item.asset.as_deref(),
+                    surface: corpse
+                        .and_then(|a| palette.livery(a.asset.as_deref()))
+                        .map(ItemSurface::Uniform)
+                        .unwrap_or_else(|| {
+                            g.presentation.as_ref().map_or_else(
+                                || {
+                                    surface_for_asset(
+                                        palette,
+                                        item_model(palette, &g.item),
+                                        g.item.asset.as_deref(),
+                                    )
+                                },
+                                |p| {
+                                    surface_for_asset(
+                                        palette,
+                                        object_model(palette, p),
+                                        p.asset.as_deref(),
+                                    )
+                                },
                             )
-                        },
-                        |p| {
-                            surface_for_asset(palette, object_model(palette, p), p.asset.as_deref())
-                        },
-                    ),
+                        }),
                     corpse_gender: corpse.and_then(|appearance| appearance.gender),
                     corpse_seed: corpse.map(|appearance| appearance.seed),
                     model: g.presentation.as_ref().map_or_else(

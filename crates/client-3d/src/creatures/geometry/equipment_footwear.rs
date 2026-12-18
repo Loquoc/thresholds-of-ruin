@@ -65,6 +65,35 @@ impl FootwearAppearance {
         recipe::resolve(self).color
     }
 
+    pub(in crate::creatures) fn colors(
+        self,
+        finish: Option<tor_protocol::livery::Livery>,
+    ) -> (Vec3, Vec3) {
+        self.colors_or(finish.unwrap_or_default(), (self.color(), self.trim()))
+    }
+
+    pub(crate) fn colors_or(
+        self,
+        dye: tor_protocol::livery::Livery,
+        (base, trim): (Vec3, Vec3),
+    ) -> (Vec3, Vec3) {
+        let upper = match self {
+            Self::JungleBoots | Self::SnowBoots => dye.primary.or(dye.leather),
+            _ => dye.leather.or(dye.primary),
+        };
+        // Preserve pale fleece and the contrasting gusset on canvas boots.
+        let edge = match self {
+            Self::SnowBoots => None,
+            Self::JungleBoots => dye.secondary,
+            Self::Jackboots | Self::RidingBoots => dye.primary.or(dye.trim),
+            _ => dye.trim.or(dye.secondary),
+        };
+        (
+            upper.map_or(base, insignia::rgb),
+            edge.map_or(trim, insignia::rgb),
+        )
+    }
+
     pub fn trim(self) -> Vec3 {
         recipe::resolve(self).trim
     }

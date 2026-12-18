@@ -115,6 +115,8 @@ pub(crate) enum BackItem {
 /// preset's piece; it does not erase it or mutate the wearer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Equipment {
+    pub finishes: tor_client_3d_model::WearFinishes,
+    pub shield: Option<tor_protocol::livery::Livery>,
     pub shirt: Option<ShirtAppearance>,
     pub hands: Option<GloveAppearance>,
     pub head: Option<HeadItem>,
@@ -138,11 +140,14 @@ pub(crate) struct Composition {
 
 impl Composition {
     pub fn resolve(look: &Look) -> Self {
-        let preset = look.outfit.unwrap_or_else(|| Outfit::native(look));
+        let preset = livery::preset(look.outfit.unwrap_or_else(|| Outfit::native(look)), look);
         let mut outfit = look
             .equipment
             .shirt
             .map_or(preset, |shirt| shirt.compose(preset, look.v.woman));
+        if let (Some(_), Some(dye)) = (look.equipment.shirt, look.equipment.finishes.shirt) {
+            livery::shirt(&mut outfit, dye);
+        }
         if let Some(HipDecoration::TunicTatters { shade }) = outfit.details.hip {
             // Cut the damage into the tunic's own drape, after resolving its
             // dye but before adding armour over it. With no cloth to cut, there
@@ -175,6 +180,13 @@ impl Composition {
             } else {
                 outfit.skirt = Some(tassets(item, color, outfit.skirt, look.v.woman));
             }
+            if let Some(dye) = look.equipment.finishes.body {
+                let panel = armor_panel
+                    .as_mut()
+                    .or(outfit.skirt.as_mut())
+                    .expect("fitted armor panel");
+                livery::panel(panel, item, dye);
+            }
         }
         Self {
             footwear_below_knee: slots::footwear_fits_below_knee(look.equipment, &outfit),
@@ -195,6 +207,10 @@ impl Equipment {
     /// the body's own costume rather than being stripped.
     pub fn disclosed(wearing: &tor_client_3d_model::Wearing) -> Self {
         Self {
+            finishes: wearing.finishes,
+            shield: wearing
+                .shield
+                .map(|_| wearing.shield_livery.unwrap_or_default()),
             shirt: wearing
                 .shirt_look
                 .and_then(|look| ShirtAppearance::parse(look.name())),
@@ -236,6 +252,11 @@ impl Equipment {
             Self {
                 head: self.head,
                 hands: self.hands,
+                finishes: tor_client_3d_model::WearFinishes {
+                    head: self.finishes.head,
+                    hands: self.finishes.hands,
+                    ..default()
+                },
                 ..Self::default()
             }
         } else {
@@ -268,14 +289,68 @@ impl Equipment {
         }
     }
 
+    /// All head items reserve the same hood and veil slots. Ear coverage,
+    /// style and finish only affect the separately cached head.
+    pub(in crate::creatures) fn project_head_slot_for_body(&mut self) {
+        self.head = self.head.map(|_| HeadItem::SteelHelm);
+        self.finishes.head = None;
+    }
+
+    pub(crate) fn retain_worn_finishes(&mut self) {
+        if self.shirt.is_none() {
+            self.finishes.shirt = None;
+        }
+        if self.body.is_none() {
+            self.finishes.body = None;
+        }
+        if self.head.is_none() {
+            self.finishes.head = None;
+        }
+        if self.hands.is_none() {
+            self.finishes.hands = None;
+        }
+        if self.feet.is_none() {
+            self.finishes.feet = None;
+        }
+        if self.back.is_none() {
+            self.finishes.back = None;
+        }
+    }
+
     pub fn select(&mut self, name: &str) -> Result<(), String> {
+        self.select_finished(name, None)
+    }
+
+    pub(crate) fn select_finished(
+        &mut self,
+        name: &str,
+        finish: Option<tor_protocol::livery::Livery>,
+    ) -> Result<(), String> {
         match GearPiece::parse(name) {
-            Some(GearPiece::Shirt(item)) => self.shirt = Some(item),
-            Some(GearPiece::Body(item)) => self.body = Some(item),
-            Some(GearPiece::Head(item)) => self.head = Some(item),
-            Some(GearPiece::Hands(item)) => self.hands = Some(item),
-            Some(GearPiece::Feet(item)) => self.feet = Some(item),
-            Some(GearPiece::Back(item)) => self.back = Some(item),
+            Some(GearPiece::Shirt(item)) => {
+                self.shirt = Some(item);
+                self.finishes.shirt = finish;
+            }
+            Some(GearPiece::Body(item)) => {
+                self.body = Some(item);
+                self.finishes.body = finish;
+            }
+            Some(GearPiece::Head(item)) => {
+                self.head = Some(item);
+                self.finishes.head = finish;
+            }
+            Some(GearPiece::Hands(item)) => {
+                self.hands = Some(item);
+                self.finishes.hands = finish;
+            }
+            Some(GearPiece::Feet(item)) => {
+                self.feet = Some(item);
+                self.finishes.feet = finish;
+            }
+            Some(GearPiece::Back(item)) => {
+                self.back = Some(item);
+                self.finishes.back = finish;
+            }
             None => {
                 return Err(format!(
                     "unknown equipment {name}; expected helm, boots, cloak, a study hat/footwear name, or body armour ({})",
@@ -292,7 +367,9 @@ impl Equipment {
     }
 
     fn compose_with_clearance(self, mut base: Outfit, clearance: HoodClearance) -> Outfit {
-        let back_recipe = self.outerwear().map(OuterwearAppearance::recipe);
+        let back_recipe = self
+            .outerwear()
+            .map(|kind| kind.recipe_dyed(self.finishes.back));
         let head_claim = self
             .head
             .map(GearPiece::Head)
@@ -321,7 +398,13 @@ impl Equipment {
                 base.arms = Arms::Plate;
                 base.legs = Legs::Plate;
             } else if let Some(color) = item.bracer() {
-                base.cuffs = Some(color);
+                let dye = self.finishes.body.unwrap_or_default();
+                base.cuffs = Some(match item {
+                    BodyItem::Leather | BodyItem::StuddedLeather | BodyItem::RingMail => {
+                        dye.leather.map_or(color, insignia::rgb)
+                    }
+                    _ => dye.metal.map_or(color, insignia::metal),
+                });
             }
         }
         if let Some(item) = self.head {
@@ -332,7 +415,12 @@ impl Equipment {
         }
         if let Some(item) = self.feet {
             base.feet = Feet::Boots(Boots {
-                color: Pigment::Fixed(LEATHER * 0.75),
+                color: Pigment::Fixed(
+                    self.finishes
+                        .feet
+                        .and_then(|f| f.leather)
+                        .map_or(LEATHER * 0.75, insignia::rgb),
+                ),
                 tall: false,
                 heel: false,
                 buckles: true,
@@ -340,7 +428,7 @@ impl Equipment {
             });
             if let FootItem::Appearance(kind) = item {
                 base.feet = Feet::Boots(Boots {
-                    color: Pigment::Fixed(kind.color()),
+                    color: Pigment::Fixed(kind.colors(self.finishes.feet).0),
                     tall: false,
                     heel: kind.heeled(),
                     buckles: false,
@@ -349,13 +437,16 @@ impl Equipment {
             }
         }
         if let Some(kind) = self.hands {
-            base.hands = Pigment::Fixed(kind.color());
+            base.hands = Pigment::Fixed(kind.dyed_color(self.finishes.hands));
         }
         match self.back {
             Some(BackItem::TravelCloak) => {
+                let dye = self.finishes.back.unwrap_or_default();
                 base.cloak = Some(Cloak::new(
-                    Vec3::new(0.18, 0.29, 0.23),
-                    Vec3::new(0.48, 0.40, 0.25),
+                    dye.primary
+                        .map_or(Vec3::new(0.18, 0.29, 0.23), insignia::rgb),
+                    dye.secondary
+                        .map_or(Vec3::new(0.48, 0.40, 0.25), insignia::rgb),
                 ));
             }
             Some(BackItem::Appearance(_)) => {

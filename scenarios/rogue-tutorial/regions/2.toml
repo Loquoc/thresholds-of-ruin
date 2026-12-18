@@ -1,0 +1,10 @@
+id = 2
+name = "Trial Cellar"
+size = [22, 5, 2]
+chamber = true
+anchors = { "stair" = [1, 2, 0], "fight" = [3, 2, 0], "guard_door" = [4, 2, 0], "range_entry" = [1, 1, 0], "firing_line" = [2, 0, 0], "fight_gate" = [11, 2, 0], "bench" = [14, 2, 0], "gear_rack" = [14, 1, 0], "ring_tray" = [14, 0, 0], "lamp_stair" = [16, 2, 0], "trap_stair" = [17, 3, 0], "expedition" = [19, 2, 0] }
+walls = [[4, 0, 0], [4, 0, 1], [4, 1, 0], [4, 1, 1], [4, 3, 0], [4, 3, 1], [4, 4, 0], [4, 4, 1], [11, 0, 0], [11, 0, 1], [11, 1, 0], [11, 1, 1], [11, 3, 0], [11, 3, 1], [11, 4, 0], [11, 4, 1]]
+doors = [{ "id" = 4, "at" = [11, 2, 0], "height" = 2, "open" = false }, { "id" = 5, "at" = [4, 2, 0], "height" = 2, "open" = false }]
+items = [{ "id" = 2, "at" = [14, 2, 0], "archetype" = "rogue.healing" }, { "id" = 3, "at" = [14, 2, 0], "archetype" = "rogue.identify_potion" }, { "id" = 8, "at" = [2, 0, 0], "archetype" = "rogue.remove_curse" }, { "id" = 14, "at" = [14, 0, 0], "archetype" = "rogue.ring_sustain_strength" }]
+places = [{ "at" = [2, 0, 0], "name" = "Firing line" }, { "at" = [2, 3, 0], "name" = "Practice mark" }, { "at" = [14, 2, 0], "name" = "Supply bench" }, { "at" = [14, 1, 0], "name" = "Equipment rack" }, { "at" = [14, 0, 0], "name" = "Ring tray" }, { "at" = [19, 2, 0], "name" = "Descent to the Quiet Vault" }]
+actors = [{ "id" = 2, "at" = [8, 2, 0], "archetype" = "rogue.emu", "controller" = "ai", "ai" = "rogue_hostile" }]

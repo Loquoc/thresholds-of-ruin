@@ -1020,8 +1020,20 @@ pub(super) struct FittedBaldric {
 }
 
 impl FittedBaldric {
+    /// Standalone garment fixtures may omit the underlying anatomy.
+    #[cfg(test)]
     pub fn resolve(
         garment: &crate::sdf::Sculpt,
+        body: HumanoidBody,
+        baldric: Baldric,
+        overlay: f32,
+    ) -> Self {
+        Self::resolve_layers(garment.clone(), false, body, baldric, overlay)
+    }
+
+    pub fn resolve_layers(
+        mut layers: crate::sdf::Sculpt,
+        includes_skin: bool,
         body: HumanoidBody,
         baldric: Baldric,
         overlay: f32,
@@ -1029,6 +1041,21 @@ impl FittedBaldric {
         let b = body.build;
         let core = super::super::anatomy::TorsoCoreProfile::biped(body);
         let side = if baldric.reverse { -1.0 } else { 1.0 };
+        // Cross the sternum below the fitted V. A straight diagonal over
+        // the two lips of the opening leaves a strap floating in the gap.
+        fn has_sternum_cut(layer: &crate::sdf::Sculpt) -> bool {
+            use crate::sdf::{Shape, Step};
+            layer.steps.iter().any(|step| match step {
+                Step::Carve(Shape::Notch { .. }, _) => true,
+                Step::Union(inner, _) => has_sternum_cut(inner),
+                _ => false,
+            })
+        }
+        let chest = if body.bust.is_some() && has_sternum_cut(&layers) {
+            Vec2::new(-side * 0.095 * b, 0.290)
+        } else {
+            Vec2::new(-side * 0.065 * b, 0.325)
+        };
         let path = [
             (
                 Vec2::new(-side * core.shoulder.x * 0.8, core.shoulder.y - 0.01),
@@ -1041,7 +1068,7 @@ impl FittedBaldric {
                 ),
                 0.025 * b,
             ),
-            (Vec2::new(-side * 0.065 * b, 0.325), 0.025 * b),
+            (chest, 0.025 * b),
             (Vec2::new(side * 0.065 * b, 0.195), 0.025 * b),
             (
                 Vec2::new(
@@ -1055,11 +1082,18 @@ impl FittedBaldric {
         // Large normal offsets on a tightly curved waist can cross each other
         // and fold the strip; resolving the grown surface first keeps it a sheet.
         let skin = torso_shape(body, None, true);
-        let mut support = torso_layer_support(&skin, garment);
-        // Keep the inside face close to the torso. The optional overlay
-        // still reserves space for the retained tabard and its raised marks.
-        support.inflate(RIBBON_THICKNESS + BALDRIC_FIT_EASE + overlay);
-        let garment = &support;
+        let mut support = torso_layer_support(&skin, &layers);
+        let clearance = RIBBON_THICKNESS + BALDRIC_FIT_EASE + overlay;
+        support.inflate(clearance);
+        // The native foundation starts with this same skin and only adds
+        // volume. Skip the redundant union for the thousands of ray samples.
+        // An equipment shirt can replace the foundation, so it needs both.
+        let garment = if includes_skin {
+            layers.inflate(clearance);
+            &layers
+        } else {
+            &support
+        };
         let fitted_front = FittedStrap::fit(
             garment,
             &path,
@@ -1083,6 +1117,8 @@ impl FittedBaldric {
             back.last().unwrap(),
             Vec3::X * side,
         );
+        // Keep the full composition for retained obstacle patches.
+        let garment = &support;
         // Keep one bounded footprint per authored path segment. The row indices
         // use the same sampling rule as ribbon_path_rows, so clamp adjustments are
         // retained without rebuilding a second approximation of the fitted path.

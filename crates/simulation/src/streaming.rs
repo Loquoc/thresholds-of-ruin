@@ -1789,7 +1789,7 @@ impl Game {
             return Ok((t, TransitionReport::default(), work));
         }
         loop {
-            match self.try_region_transition(&t, proposed, records, advance) {
+            match self.try_region_transition(&t, proposed, keep, records, advance) {
                 Ok(report) => return Ok((t, report, work)),
                 Err(TransitionFailure::Requirements(need)) => {
                     t.active.extend(need.active);
@@ -1814,7 +1814,7 @@ impl Game {
         t: &RegionTransition,
         records: &mut dyn RecordStore,
     ) -> Result<TransitionReport, TransitionError> {
-        self.try_region_transition(t, t, records, true)
+        self.try_region_transition(t, t, &RegionTransition::default(), records, true)
             .map_err(|failure| match failure {
                 TransitionFailure::Error(error) => error,
                 TransitionFailure::Requirements(need) => {
@@ -1833,10 +1833,16 @@ impl Game {
             })
     }
 
+    /// Apply `t` and check every pin against the game it leaves. The check
+    /// settles what the plan settled: `ordinary_frontier` together with
+    /// `keep`. A kept active region's observers see through the geometry
+    /// this attaches, so leaving it out would mark residency settled
+    /// before every pin holds.
     fn try_region_transition(
         &mut self,
         t: &RegionTransition,
         ordinary_frontier: &RegionTransition,
+        keep: &RegionTransition,
         records: &mut dyn RecordStore,
         advance: bool,
     ) -> Result<TransitionReport, TransitionFailure> {
@@ -1879,9 +1885,12 @@ impl Game {
             // another detached region. Discover that dependency before asking
             // full body validation to require its geometry. Retries retain the
             // original ordinary frontier, never the supplemental loaded set.
-            let need = next.settle(ordinary_frontier, &mut PinCache::default(), &|region| {
-                records.can_prepare(region)
-            });
+            let need = next.settle_keeping(
+                ordinary_frontier,
+                keep,
+                &mut PinCache::default(),
+                &|region| records.can_prepare(region),
+            );
             if !need.active.is_subset(&t.active) || !need.loaded.is_subset(&t.loaded) {
                 return Err(TransitionFailure::Requirements(need));
             }
@@ -1911,9 +1920,12 @@ impl Game {
                 report.detached.push(region);
             }
         }
-        let need = next.settle(ordinary_frontier, &mut PinCache::default(), &|region| {
-            records.can_prepare(region)
-        });
+        let need = next.settle_keeping(
+            ordinary_frontier,
+            keep,
+            &mut PinCache::default(),
+            &|region| records.can_prepare(region),
+        );
         if !need.active.is_subset(&t.active) || !need.loaded.is_subset(&t.loaded) {
             return Err(TransitionFailure::Requirements(need));
         }

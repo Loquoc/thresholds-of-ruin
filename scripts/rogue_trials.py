@@ -1,5 +1,6 @@
 """Track experiments with items whose effects the player has yet to identify."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from rogue_activity import receipt_history_expired
@@ -116,11 +117,22 @@ class ScrollTrials:
 
 
 @dataclass
+class PendingZap:
+    target: str
+    submitted_at: int
+    receipt: Result | None
+    was_light: bool = False
+    was_unknown: bool = False
+    saw_effect: bool = False
+
+
+@dataclass
 class WandTrials:
-    """Track unknown charges per device and experiments per appearance."""
+    """Track proven-empty unknown-charge devices and experiments per appearance."""
 
     tried_without_charge_count: set[str] = field(default_factory=set)
     sampled: set[str] = field(default_factory=set)
+    pending: PendingZap | None = None
 
     def can_spend_charge(self, device: Device) -> bool:
         if device.charges is None:
@@ -133,8 +145,46 @@ class WandTrials:
                 and device.activation is DeviceActivation.DIRECTION
                 and self.can_spend_charge(device) and trial_appearance(item) not in self.sampled)
 
-    def admitted(self, device: Device, *, experiment: bool) -> None:
-        if device.charges is None:
-            self.tried_without_charge_count.add(device.item.target)
+    def admitted(self, device: Device, *, experiment: bool, receipt: Result | None = None,
+                 tick: int = 0) -> None:
         if experiment:
             self.sampled.add(trial_appearance(device.item))
+        if device.charges is None:
+            if receipt is None or receipt.activity is None:
+                self.tried_without_charge_count.add(device.item.target)
+            else:
+                self.pending = PendingZap(
+                    target=device.item.target,
+                    submitted_at=tick,
+                    receipt=receipt,
+                    was_light=device.item.identity == "item.wand.wand-light",
+                    was_unknown=device.item.identity is None,
+                )
+
+    def observe(self, turn: Turn, outgoing: Iterable = ()) -> None:
+        pending = self.pending
+        if pending is None:
+            return
+        if any(
+            getattr(event, "ability", None) is not None and str(event.ability).startswith("rogue.wand_")
+            for event in outgoing
+        ):
+            pending.saw_effect = True
+        if pending.was_light and turn.cell is not None and turn.cell.lit:
+            pending.saw_effect = True
+        if pending.was_unknown and any(
+            item.target == pending.target and item.identity is not None
+            for item in turn.inventory
+        ):
+            pending.saw_effect = True
+        phase = turn.outcome_of(pending.receipt) if pending.receipt is not None else None
+        if phase in (ActivityPhase.FAILED, ActivityPhase.CANCELLED):
+            self.pending = None
+            return
+        if phase is ActivityPhase.RESOLVED or (
+            pending.receipt is not None and receipt_history_expired(turn, phase, pending.submitted_at)
+        ):
+            if not pending.saw_effect:
+                # A resolved zap that emitted no wand effect proves zero remaining charges.
+                self.tried_without_charge_count.add(pending.target)
+            self.pending = None

@@ -56,40 +56,7 @@ pub(super) fn rosette(
     );
 }
 
-fn stroke(p: &mut Parts, support: &Sculpt, path: &[Vec2], radius: f32, metal: Vec3) {
-    embroidery_parts::StitchProfile {
-        radius,
-        max_step: 0.008,
-    }
-    .emit(
-        &mut p.metal,
-        path,
-        &|uv| torso_surface_hit_offset(support, uv.x, uv.y, true, radius + 0.001),
-        metal,
-    );
-}
-
-/// Lion relief and paired cape clasps, fitted onto the final chest layer.
-pub(super) fn torso(p: &mut Parts, body: HumanoidBody, support: &Sculpt, metal: Vec3, gem: Vec3) {
-    let scale = body.build;
-    if torso_surface_hit(support, 0.0, 0.08, true).is_none() {
-        return;
-    }
-    // Continuous crossing belts share the existing fitted radial-band profile.
-    // Front-only ribbons leave unsupported visible ends on the cuirass.
-    for (tilt, clearance) in [(-0.035, 0.008), (0.035, 0.013)] {
-        radial_parts::RadialBandProfile {
-            heights: Vec2::new(0.062, 0.087),
-            support_to_output_y: 0.0,
-            tilt,
-            clearance,
-            thickness: 0.003,
-            rows: 4,
-            sides: 48,
-        }
-        .emit(&mut p.matte, support, LEATHER * 0.65);
-    }
-    let center = Vec2::new(0.0, 0.31);
+fn lion_relief(p: &mut Parts, support: &Sculpt, center: Vec2, scale: f32, metal: Vec3) {
     let crest_scale = scale * 1.35;
     // Curled mane: each lock is independently fitted, not a floating flat badge.
     for k in 0..16 {
@@ -142,6 +109,86 @@ pub(super) fn torso(p: &mut Parts, body: HumanoidBody, support: &Sculpt, metal: 
                 metal * shade,
             );
         }
+    }
+}
+
+fn stroke(p: &mut Parts, support: &Sculpt, path: &[Vec2], radius: f32, metal: Vec3) {
+    embroidery_parts::StitchProfile {
+        radius,
+        max_step: 0.008,
+    }
+    .emit(
+        &mut p.metal,
+        path,
+        &|uv| torso_surface_hit_offset(support, uv.x, uv.y, true, radius + 0.001),
+        metal,
+    );
+}
+
+/// House seal or traditional lion relief and paired cape clasps, fitted onto the final chest layer.
+pub(super) fn torso(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &Sculpt,
+    metal: Vec3,
+    gem: Vec3,
+    dye: tor_protocol::livery::Livery,
+) {
+    let scale = body.build;
+    if torso_surface_hit(support, 0.0, 0.08, true).is_none() {
+        return;
+    }
+    // Continuous crossing belts share the existing fitted radial-band profile.
+    // Front-only ribbons leave unsupported visible ends on the cuirass.
+    for (tilt, clearance) in [(-0.035, 0.008), (0.035, 0.013)] {
+        radial_parts::RadialBandProfile {
+            heights: Vec2::new(0.062, 0.087),
+            support_to_output_y: 0.0,
+            tilt,
+            clearance,
+            thickness: 0.003,
+            rows: 4,
+            sides: 48,
+        }
+        .emit(
+            &mut p.matte,
+            support,
+            crate::props::Finish(dye).leather(LEATHER * 0.65),
+        );
+    }
+    let center = Vec2::new(0.0, 0.31);
+    if let Some(mark) = dye.emblem {
+        let field = dye.primary.map_or(gem, insignia::rgb);
+        let w = scale * 0.125;
+        // Set the house seal between the two clasps. The default lion
+        // relief is omitted so its mane cannot show through the appliqué.
+        let patch = [
+            (0.17, w * 0.10),
+            (0.23, w * 0.94),
+            (0.406, w),
+            (0.44, w * 0.65),
+        ];
+        fitted_panel(&mut p.matte, support, &patch, true, 0.009, metal);
+        let cloth = patch.map(|(y, x)| (0.31 + (y - 0.31) * 0.9, x * 0.9));
+        fitted_panel(
+            &mut p.matte,
+            support,
+            &cloth,
+            true,
+            TABARD_SURFACE_OFFSET,
+            field,
+        );
+        insignia::embroidered(
+            &mut p.matte,
+            support,
+            center,
+            0.081 * scale,
+            insignia::Mount::Tabard { front: true },
+            insignia::ink(dye, field),
+            mark,
+        );
+    } else {
+        lion_relief(p, support, center, scale, metal);
     }
     for side in [-1.0, 1.0] {
         let uv = Vec2::new(side * body.shoulders * scale * 0.14, 0.445);

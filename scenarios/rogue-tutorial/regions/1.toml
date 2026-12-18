@@ -1,0 +1,11 @@
+id = 1
+name = "Practice Hall"
+size = [21, 5, 2]
+chamber = true
+anchors = { "start" = [1, 2, 0], "first_door" = [3, 2, 0], "door" = [4, 2, 0], "ration" = [6, 2, 0], "pack_gate" = [9, 2, 0], "search" = [13, 2, 0], "secret" = [14, 2, 0], "stair" = [19, 2, 0] }
+walls = [[4, 0, 0], [4, 0, 1], [4, 1, 0], [4, 1, 1], [4, 3, 0], [4, 3, 1], [4, 4, 0], [4, 4, 1], [9, 0, 0], [9, 0, 1], [9, 1, 0], [9, 1, 1], [9, 3, 0], [9, 3, 1], [9, 4, 0], [9, 4, 1], [14, 0, 0], [14, 0, 1], [14, 1, 0], [14, 1, 1], [14, 3, 0], [14, 3, 1], [14, 4, 0], [14, 4, 1]]
+doors = [{ "id" = 1, "at" = [4, 2, 0], "height" = 2, "open" = false }, { "id" = 2, "at" = [9, 2, 0], "height" = 2, "open" = false }, { "id" = 3, "at" = [14, 2, 0], "height" = 2, "open" = false, "concealment" = { "dc" = 10 } }]
+items = [{ "id" = 1, "at" = [6, 2, 0], "archetype" = "rogue.ration" }]
+places = [{ "at" = [1, 2, 0], "name" = "Surface landing" }, { "at" = [6, 2, 0], "name" = "Provision shelf" }]
+# Darkness prevents a passive visual check; the adjoining lit floor supports tactile Search.
+lighting = [{ "at" = [14, 2, 0], "lit" = false }, { "at" = [14, 2, 1], "lit" = false }]

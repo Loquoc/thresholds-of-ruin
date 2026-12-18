@@ -9,6 +9,7 @@
 use super::*;
 mod embroidery;
 mod equipment;
+mod livery;
 mod slots;
 use slots::HoodMount;
 mod native;
@@ -280,6 +281,12 @@ impl Neckline {
         width: 0.16,
         wrap: false,
     };
+    /// A pointed plate opening seated at the sternum, above the tabard.
+    pub const CUIRASS: Self = Self::Plunge {
+        depth: 0.96,
+        width: 0.17,
+        wrap: false,
+    };
     /// A deep wrap, crossed over and tied at the waist.
     pub const WRAP: Self = Self::Plunge {
         depth: 0.82,
@@ -474,6 +481,8 @@ pub(crate) enum Pattern {
     },
     /// A big cat's rosettes in this colour.
     Leopard(Vec3),
+    /// A frayed diagonal patch sewn into the lower cloth.
+    Pieced(Vec3),
     /// Small scattered dots in this colour.
     Dots(Vec3),
     /// Fine vertical ribs catching the light: lamé or pleated silk.
@@ -524,6 +533,20 @@ impl Pattern {
                     spot
                 } else if d < 0.18 {
                     base * 0.8
+                } else {
+                    base
+                }
+            }
+            Pattern::Pieced(linen) => {
+                // Offset the panel so one long point stays pale even in
+                // profile. Leave a dark seam next to the salvaged fabric.
+                let edge = at.y + 0.15 + 0.39 * at.x + 0.012 * (at.x * 84.).sin();
+                if edge < -0.055 {
+                    linen * 0.72
+                } else if edge < 0.0 {
+                    linen
+                } else if edge < 0.021 {
+                    base * 0.48
                 } else {
                     base
                 }

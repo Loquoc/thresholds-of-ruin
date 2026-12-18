@@ -3,12 +3,14 @@
 use super::*;
 mod feathers;
 mod shell;
+use feathers::FeatherStyle;
 #[cfg(test)]
 use feathers::{
     cream_covert_path, emit_feather_vane, feather_fraction, feather_section, plume_path,
     FEATHER_STATIONS,
 };
-use feathers::{cream_coverts, plume_feather, FeatherStyle};
+#[cfg(test)]
+use feathers::{cream_coverts, plume_feather};
 use shell::{rim, ring_point, CrownRecipe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -277,7 +279,7 @@ fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
     }
 }
 
-fn leather_hat(p: &mut Parts) {
+fn leather_hat(p: &mut Parts, dye: crate::props::Finish) {
     // The open mouth starts horizontally in the band. A capped, tilted
     // tube both cut through the scalp and left a visible gap above the rim.
     p.matte.tube_open_start(
@@ -298,9 +300,15 @@ fn leather_hat(p: &mut Parts) {
             Vec2::splat(0.004),
         ],
         10,
-        &|_, _, _| LEATHER,
+        &|_, _, _| dye.leather(LEATHER),
     );
-    rim(&mut p.matte, BROW, 0.152, 0.012, LEATHER * 1.25);
+    rim(
+        &mut p.matte,
+        BROW,
+        0.152,
+        0.012,
+        dye.leather(LEATHER) * 1.25,
+    );
     for side in [-1.0, 1.0] {
         p.matte.extrude(
             &[
@@ -312,7 +320,7 @@ fn leather_hat(p: &mut Parts) {
             Vec3::Z,
             Vec3::Y,
             0.009,
-            LEATHER,
+            dye.leather(LEATHER),
         );
         for i in 0..4 {
             let root = Vec3::new(
@@ -326,7 +334,7 @@ fn leather_hat(p: &mut Parts) {
                 Vec3::new(side * 0.3, 1.0, 0.0),
                 0.026,
                 0.007,
-                BRASS,
+                dye.trim(BRASS),
             );
         }
     }
@@ -343,8 +351,8 @@ fn fedora_top(a: f32) -> Vec3 {
     )
 }
 
-fn fedora(p: &mut Parts) {
-    let brown = Vec3::new(0.36, 0.24, 0.15);
+fn fedora(p: &mut Parts, dye: crate::props::Finish) {
+    let brown = dye.primary(Vec3::new(0.36, 0.24, 0.15));
     annular_brim(
         &mut p.matte,
         BROW,
@@ -375,7 +383,13 @@ fn fedora(p: &mut Parts) {
             brown * 0.78,
         );
     }
-    rim(&mut p.matte, BROW + 0.022, 0.143, 0.014, DARK * 2.0);
+    rim(
+        &mut p.matte,
+        BROW + 0.022,
+        0.143,
+        0.014,
+        dye.secondary(DARK * 2.0),
+    );
 }
 
 /// Sample the emitted cone rather than guessing its forward plane. Its bent
@@ -387,10 +401,10 @@ fn cone_inlay(p: &Parts, at: Vec2) -> Vec3 {
         + Vec3::Z * 0.005
 }
 
-fn conical_hat(p: &mut Parts) {
-    let blue = Vec3::new(0.09, 0.20, 0.43);
-    headwear_parts::open_witch_hat(p, blue, BRASS * 0.7);
-    let gold = Vec3::new(0.98, 0.78, 0.26);
+fn conical_hat(p: &mut Parts, dye: crate::props::Finish) {
+    let blue = dye.primary(Vec3::new(0.09, 0.20, 0.43));
+    headwear_parts::open_witch_hat(p, blue, dye.trim(BRASS) * 0.7);
+    let gold = dye.trim(Vec3::new(0.98, 0.78, 0.26));
     for (x, y, size) in [
         (-0.045, 0.34, 0.03),
         (0.0, 0.495, 0.021),
@@ -442,16 +456,16 @@ fn conical_hat(p: &mut Parts) {
     }
 }
 
-fn pot(p: &mut Parts) {
+fn pot(p: &mut Parts, dye: crate::props::Finish) {
     CrownRecipe {
         profile: &[(BROW, 0.157), (0.32, 0.148), (0.378, 0.142), (0.388, 0.012)],
         facets: 16,
-        color: IRON * 0.8,
+        color: dye.metal(IRON) * 0.8,
         faceted: false,
         dented: true,
     }
     .emit(&mut p.metal);
-    rim(&mut p.metal, BROW, 0.16, 0.009, IRON * 1.35);
+    rim(&mut p.metal, BROW, 0.16, 0.009, dye.metal(IRON) * 1.35);
     for side in [-1.0, 1.0] {
         tube(
             &mut p.metal,
@@ -462,7 +476,7 @@ fn pot(p: &mut Parts) {
                 Vec3::new(side * 0.151, 0.27, 0.035),
             ],
             &[(0.009, 0.009); 4],
-            IRON,
+            dye.metal(IRON),
         );
     }
     for i in 0..7 {
@@ -472,12 +486,12 @@ fn pot(p: &mut Parts) {
             Vec3::new(0.014, 0.02, 0.008),
             1,
             0.0,
-            Vec3::new(0.43, 0.22, 0.10),
+            dye.leather(Vec3::new(0.43, 0.22, 0.10)),
         );
     }
 }
 
-fn crystal(p: &mut Parts) {
+fn crystal(p: &mut Parts, dye: crate::props::Finish) {
     let ice = Vec3::new(0.77, 0.88, 0.98);
     let profile = [(BROW, 0.15), (0.315, 0.145), (0.37, 0.09), (0.405, 0.012)];
     // Broad differently angled glass facets carry the material. Continuous
@@ -555,39 +569,41 @@ fn crystal(p: &mut Parts) {
             )
         });
     }
-    rim(&mut p.glass, BROW, 0.15, 0.0025, ice);
+    rim(&mut p.glass, BROW, 0.15, 0.0025, dye.trim(ice));
 }
 
-fn plume(p: &mut Parts) {
-    dome(p, IRON, false);
-    guards(p, IRON, BRASS);
+fn plume(p: &mut Parts, dye: crate::props::Finish) {
+    dome(p, dye.metal(IRON), false);
+    guards(p, dye.metal(IRON), dye.trim(BRASS));
     // Three overlapping broad layers make a supported red-and-white plume,
     // arching over the crown and sweeping down behind it, not upright quills.
     for layer in 0..3 {
         for feather in 0..9 {
-            plume_feather(
+            feathers::plume_feather_dyed(
                 &mut p.matte,
                 feather as f32 / 4.0 - 1.0,
                 layer as f32,
                 FeatherStyle::TrailingRed,
+                dye,
             );
         }
     }
     for feather in 0..7 {
-        plume_feather(
+        feathers::plume_feather_dyed(
             &mut p.matte,
             feather as f32 / 3.0 - 1.0,
             0.7,
             FeatherStyle::CurledCream,
+            dye,
         );
     }
-    cream_coverts(&mut p.matte);
+    feathers::cream_coverts_dyed(&mut p.matte, dye);
     p.metal.blob(
         Vec3::new(0.0, 0.36, 0.015),
         Vec3::new(0.026, 0.025, 0.026),
         2,
         0.0,
-        BRASS,
+        dye.trim(BRASS),
     );
 }
 
@@ -636,10 +652,10 @@ fn etched_motifs() -> Vec<Vec<Vec2>> {
     paths
 }
 
-fn etched(p: &mut Parts) {
-    let green = Vec3::new(0.12, 0.35, 0.28);
+fn etched(p: &mut Parts, dye: crate::props::Finish) {
+    let green = dye.metal(Vec3::new(0.12, 0.35, 0.28));
     dome(p, green, true);
-    guards(p, green, BRASS);
+    guards(p, green, dye.trim(BRASS));
     // Resolve every support against the undecorated emitted triangles first.
     // Querying after adding inlay would stack later strokes on earlier strokes.
     let fitted: Vec<Vec<(Vec3, Vec3)>> = etched_motifs()
@@ -677,7 +693,7 @@ fn etched(p: &mut Parts) {
             &mut p.metal,
             &highlight,
             &vec![(0.0009, 0.0009); highlight.len()],
-            BRASS * 0.83,
+            dye.trim(BRASS) * 0.83,
         );
     }
     tube(
@@ -689,7 +705,7 @@ fn etched(p: &mut Parts) {
             Vec3::new(0.0, 0.405, -0.012),
         ],
         &[(0.006, 0.006); 4],
-        BRASS,
+        dye.trim(BRASS),
     );
 }
 
@@ -711,7 +727,7 @@ fn crest_bundle(station: usize, lane: i32) -> ([Vec3; 3], [(f32, f32); 3]) {
 
 // A brush is a dense mass below its fine fringe, not separated long rods.
 // This closed backing prevents background/shadow holes between tapered fibers.
-fn crest_brush_body(b: &mut Builder) {
+fn crest_brush_body(b: &mut Builder, dye: crate::props::Finish) {
     let point = |station: usize, outer: bool, side: f32| {
         let (path, _) = crest_bundle(station, 0);
         let mut p = if outer {
@@ -733,7 +749,7 @@ fn crest_brush_body(b: &mut Builder) {
             b.quad_out(
                 q,
                 Vec3::new(0.0, 0.40, -0.02),
-                RED * (0.87 + (station % 5) as f32 * 0.018),
+                dye.primary(RED) * (0.87 + (station % 5) as f32 * 0.018),
             );
         }
         for outer in [false, true] {
@@ -746,7 +762,7 @@ fn crest_brush_body(b: &mut Builder) {
             b.quad_out(
                 q,
                 (point(station, !outer, -1.0) + point(station, !outer, 1.0)) * 0.5,
-                RED * 0.90,
+                dye.primary(RED) * 0.90,
             );
         }
     }
@@ -759,15 +775,15 @@ fn crest_brush_body(b: &mut Builder) {
                 point(station, false, 1.0),
             ],
             point(if station == 0 { 1 } else { 43 }, false, 0.0),
-            RED * 0.90,
+            dye.primary(RED) * 0.90,
         );
     }
 }
 
-fn crested(p: &mut Parts) {
-    dome(p, IRON, false);
-    guards(p, IRON, BRASS);
-    crest_brush_body(&mut p.matte);
+fn crested(p: &mut Parts, dye: crate::props::Finish) {
+    dome(p, dye.metal(IRON), false);
+    guards(p, dye.metal(IRON), dye.trim(BRASS));
+    crest_brush_body(&mut p.matte, dye);
     // Individual fibers texture the supported body and taper into its fringe.
     for i in 0..45 {
         for lane in -1..=1 {
@@ -776,7 +792,7 @@ fn crested(p: &mut Parts) {
                 &mut p.matte,
                 &path,
                 &radii,
-                RED * (0.88 + (i % 5) as f32 * 0.025),
+                dye.primary(RED) * (0.88 + (i % 5) as f32 * 0.025),
             );
         }
     }
@@ -790,13 +806,13 @@ fn crested(p: &mut Parts) {
         &mut p.metal,
         &path,
         &vec![(0.025, 0.012); path.len()],
-        BRASS,
+        dye.trim(BRASS),
     );
 }
 
-fn visor(p: &mut Parts) {
-    dome(p, IRON, true);
-    guards(p, IRON, BRASS);
+fn visor(p: &mut Parts, dye: crate::props::Finish) {
+    dome(p, dye.metal(IRON), true);
+    guards(p, dye.metal(IRON), dye.trim(BRASS));
     // The shared human/centaur face has eyes at y=0.16, not at the
     // eyebrow ridge (y~0.196). Keep the brass lips outside the eye opening.
     for (bottom, top) in [(0.085, 0.14), (0.18, 0.255)] {
@@ -813,7 +829,7 @@ fn visor(p: &mut Parts) {
                     point(a, top),
                 ],
                 Vec3::new(0.0, 0.17, 0.0),
-                IRON * 1.15,
+                dye.metal(IRON) * 1.15,
             );
         }
     }
@@ -828,7 +844,7 @@ fn visor(p: &mut Parts) {
             &mut p.metal,
             &path,
             &vec![(0.004, 0.004); path.len()],
-            BRASS,
+            dye.trim(BRASS),
         );
     }
     for x in [-0.05, -0.025, 0.0, 0.025, 0.05] {
@@ -844,22 +860,22 @@ fn visor(p: &mut Parts) {
     }
 }
 
-fn emit_authored(p: &mut Parts, kind: HeadwearKind) {
+fn emit_authored(p: &mut Parts, kind: HeadwearKind, dye: crate::props::Finish) {
     match kind {
-        HeadwearKind::LeatherHat => leather_hat(p),
+        HeadwearKind::LeatherHat => leather_hat(p, dye),
         HeadwearKind::IronSkullCap => {
-            dome(p, IRON, false);
-            rivets(p, IRON * 1.5);
+            dome(p, dye.metal(IRON), false);
+            rivets(p, dye.metal(IRON) * 1.5);
         }
         HeadwearKind::HardHat => {
-            dome(p, IRON * 0.85, false);
+            dome(p, dye.metal(IRON) * 0.85, false);
             annular_brim(
                 &mut p.metal,
                 BROW,
                 Vec2::new(0.140, 0.1456),
                 Vec2::new(0.18, 0.20),
                 0.018,
-                IRON,
+                dye.metal(IRON),
             );
             tube(
                 &mut p.metal,
@@ -870,7 +886,7 @@ fn emit_authored(p: &mut Parts, kind: HeadwearKind) {
                     Vec3::new(0.0, 0.34, 0.115),
                 ],
                 &[(0.018, 0.012); 4],
-                IRON * 1.4,
+                dye.metal(IRON) * 1.4,
             );
             p.metal.torus(
                 Vec3::new(0.0, 0.30, 0.149),
@@ -879,7 +895,7 @@ fn emit_authored(p: &mut Parts, kind: HeadwearKind) {
                 0.009,
                 20,
                 6,
-                BRASS,
+                dye.trim(BRASS),
             );
             p.satin.blob(
                 Vec3::new(0.0, 0.30, 0.15),
@@ -888,16 +904,16 @@ fn emit_authored(p: &mut Parts, kind: HeadwearKind) {
                 0.0,
                 Vec3::new(1.0, 0.83, 0.40),
             );
-            rivets(p, BRASS);
+            rivets(p, dye.trim(BRASS));
         }
-        HeadwearKind::Fedora => fedora(p),
-        HeadwearKind::ConicalHat => conical_hat(p),
-        HeadwearKind::DentedPot => pot(p),
-        HeadwearKind::CrystalHelmet => crystal(p),
-        HeadwearKind::Plumed => plume(p),
-        HeadwearKind::Etched => etched(p),
-        HeadwearKind::Crested => crested(p),
-        HeadwearKind::Visored => visor(p),
+        HeadwearKind::Fedora => fedora(p, dye),
+        HeadwearKind::ConicalHat => conical_hat(p, dye),
+        HeadwearKind::DentedPot => pot(p, dye),
+        HeadwearKind::CrystalHelmet => crystal(p, dye),
+        HeadwearKind::Plumed => plume(p, dye),
+        HeadwearKind::Etched => etched(p, dye),
+        HeadwearKind::Crested => crested(p, dye),
+        HeadwearKind::Visored => visor(p, dye),
     }
 }
 
@@ -920,12 +936,22 @@ fn seated_point(at: Vec3) -> Vec3 {
     Vec3::new(at.x * lateral, y, -0.012 + (at.z + 0.012) * depth)
 }
 
+#[cfg(test)]
 pub(super) fn emit(p: &mut Parts, kind: HeadwearKind) {
+    emit_dyed(p, kind, None);
+}
+
+pub(super) fn emit_dyed(
+    p: &mut Parts,
+    kind: HeadwearKind,
+    finish: Option<tor_protocol::livery::Livery>,
+) {
     let mut authored = Parts::default();
     for (source, target) in [
         (&mut authored.matte, &p.matte),
         (&mut authored.metal, &p.metal),
         (&mut authored.satin, &p.satin),
+        (&mut authored.glass, &p.glass),
         (&mut authored.ghost, &p.ghost),
         (&mut authored.sheer, &p.sheer),
         (&mut authored.glow, &p.glow),
@@ -934,11 +960,16 @@ pub(super) fn emit(p: &mut Parts, kind: HeadwearKind) {
         source.sides_mul = target.sides_mul;
         source.smooth = target.smooth;
     }
-    emit_authored(&mut authored, kind);
+    emit_authored(
+        &mut authored,
+        kind,
+        crate::props::Finish(finish.unwrap_or_default()),
+    );
     for (target, source) in [
         (&mut p.matte, authored.matte),
         (&mut p.metal, authored.metal),
         (&mut p.satin, authored.satin),
+        (&mut p.glass, authored.glass),
         (&mut p.ghost, authored.ghost),
         (&mut p.sheer, authored.sheer),
         (&mut p.glow, authored.glow),
@@ -1461,7 +1492,7 @@ mod tests {
         }
         let mut actual = Parts::default();
         let mut expected = Parts::default();
-        plume(&mut actual);
+        plume(&mut actual, default());
         allocated_plume(&mut expected);
         assert_builder_exact(&actual.matte, &expected.matte);
         assert_builder_exact(&actual.satin, &expected.satin);
@@ -1482,9 +1513,9 @@ mod tests {
         };
         for round in 0..10 {
             let (old, new) = if round % 2 == 0 {
-                (measure(allocated_plume), measure(plume))
+                (measure(allocated_plume), measure(|p| plume(p, default())))
             } else {
-                let new = measure(plume);
+                let new = measure(|p| plume(p, default()));
                 (measure(allocated_plume), new)
             };
             println!("plume round={round} original_ns={old} resolved_ns={new}");
@@ -1505,7 +1536,7 @@ mod tests {
     fn shared_feather_sections_preserve_complete_plume_recipe() {
         let mut actual = Parts::default();
         let mut expected = Parts::default();
-        plume(&mut actual);
+        plume(&mut actual, default());
         original_plume(&mut expected);
         assert_builder_exact(&actual.matte, &expected.matte);
         assert_builder_exact(&actual.satin, &expected.satin);
@@ -1538,9 +1569,9 @@ mod tests {
         };
         for round in 0..10 {
             let (old, new) = if round % 2 == 0 {
-                (measure(original_plume), measure(plume))
+                (measure(original_plume), measure(|p| plume(p, default())))
             } else {
-                let new = measure(plume);
+                let new = measure(|p| plume(p, default()));
                 (measure(original_plume), new)
             };
             println!("plume round={round} original_ns={old} resolved_ns={new}");
@@ -1788,7 +1819,7 @@ mod tests {
         assert_eq!(HeadwearKind::ALL.len(), HeadwearKind::NAMES.len());
         for kind in HeadwearKind::ALL {
             let mut p = Parts::default();
-            emit_authored(&mut p, kind);
+            emit_authored(&mut p, kind, default());
             let (lo, hi) = bounds(&p);
             assert!(lo.is_finite() && hi.is_finite(), "{kind:?}");
             assert!(
@@ -1806,7 +1837,7 @@ mod tests {
     fn study_silhouettes_retain_their_defining_features() {
         let get = |kind| {
             let mut p = Parts::default();
-            emit_authored(&mut p, kind);
+            emit_authored(&mut p, kind, default());
             bounds(&p)
         };
         let cap = get(HeadwearKind::IronSkullCap);
@@ -1982,7 +2013,7 @@ mod tests {
     #[test]
     fn fedora_has_raised_shoulders_and_a_long_center_crease() {
         let mut p = Parts::default();
-        fedora(&mut p);
+        fedora(&mut p, default());
         for z in [-0.06, 0.04] {
             let center = p
                 .matte
@@ -2017,7 +2048,7 @@ mod tests {
                     );
                     let face = face_support(&look);
                     let mut hat = Parts::default();
-                    fedora(&mut hat);
+                    fedora(&mut hat, default());
                     // Face and hat share the same head-local transform in both
                     // rigs, so compare their emitted surfaces in that frame.
                     for x in [-0.06, 0.0, 0.06] {
@@ -2049,7 +2080,7 @@ mod tests {
     #[test]
     fn fedora_has_a_low_tapered_crown_and_paired_front_pinches() {
         let mut p = Parts::default();
-        fedora(&mut p);
+        fedora(&mut p, default());
         let (lo, hi) = p.matte.bounds();
         assert!(
             hi.y - BROW < 0.12,
@@ -2069,7 +2100,7 @@ mod tests {
     #[test]
     fn wizard_stars_and_crescent_are_above_the_actual_cone() {
         let mut p = Parts::default();
-        conical_hat(&mut p);
+        conical_hat(&mut p, default());
         for (x, y) in [(-0.045, 0.34), (0.0, 0.495), (0.05, 0.30), (0.022, 0.405)] {
             let origin = Vec3::new(x, y, -0.4);
             let cloth = p.matte.outer_surface(origin, Vec3::Z).unwrap();
@@ -2110,7 +2141,7 @@ mod tests {
         dome(&mut base, IRON, true);
         guards(&mut base, IRON, BRASS);
         let mut decorated = Parts::default();
-        etched(&mut decorated);
+        etched(&mut decorated, default());
         // Independent fixed witnesses at the outer ends of four authored curls.
         // The previous two crown arcs had no engraved cheek/back pattern.
         for side in [-1.0, 1.0] {
@@ -2317,7 +2348,7 @@ mod tests {
     #[test]
     fn crest_side_profile_has_no_between_bundle_voids() {
         let mut p = Parts::default();
-        crested(&mut p);
+        crested(&mut p, default());
         // Independent profile witnesses halfway between authored stations.
         // Direct hits on fiber centerlines cannot detect the previous gaps.
         for station in 2..42 {
@@ -2349,7 +2380,7 @@ mod tests {
     #[test]
     fn crest_is_dense_tapered_bundles_seated_in_the_comb() {
         let mut p = Parts::default();
-        crested(&mut p);
+        crested(&mut p, default());
         for station in [0, 11, 22, 33, 44] {
             for lane in -1..=1 {
                 let (path, radii) = crest_bundle(station, lane);
@@ -2456,7 +2487,7 @@ mod tests {
     #[test]
     fn plume_is_a_broad_connected_sweep_rather_than_sparse_shafts() {
         let mut p = Parts::default();
-        plume(&mut p);
+        plume(&mut p, default());
         let (lo, hi) = p.matte.bounds();
         assert!(hi.x - lo.x > 0.22);
         assert!(
@@ -2495,7 +2526,7 @@ mod tests {
     #[test]
     fn glass_panels_are_not_hidden_by_continuous_opaque_cage_ribs() {
         let mut p = Parts::default();
-        crystal(&mut p);
+        crystal(&mut p, default());
         for column in 0..10 {
             let a = column as f32 * TAU / 10.0;
             let direction = Vec3::new(a.sin(), 0.0, a.cos());
@@ -2511,12 +2542,12 @@ mod tests {
     #[test]
     fn crystal_uses_translucent_facets_and_solid_facet_edges() {
         let mut p = Parts::default();
-        emit_authored(&mut p, HeadwearKind::CrystalHelmet);
+        emit_authored(&mut p, HeadwearKind::CrystalHelmet, default());
         assert!(!p.ghost.is_empty());
         assert!(!p.glass.is_empty());
         assert!(p.metal.is_empty());
         let mut iron = Parts::default();
-        emit_authored(&mut iron, HeadwearKind::IronSkullCap);
+        emit_authored(&mut iron, HeadwearKind::IronSkullCap, default());
         assert!(iron.ghost.is_empty());
         assert!(!iron.metal.is_empty());
     }
