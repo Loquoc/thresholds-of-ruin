@@ -382,3 +382,56 @@ fn a_light_lit_where_it_lies_may_grow_residency() {
     );
     assert!(game.residency_may_grow());
 }
+
+/// Once monster detection runs, its owner's floor scope is a load-only pin.
+/// The owner moving within active regions needs no region: its footprint is
+/// read alone, and the scope is resident.
+#[test]
+fn an_actor_with_a_resident_footprint_moving_within_its_region_needs_no_region() {
+    use crate::detection_lifecycle::tests::{dose, finish, fixture, potion, start};
+    use crate::perception::contract_fixtures::OWNER;
+    use crate::spatial_scope::registry::{Budget, Scope};
+    let mut game = fixture();
+    let item = potion(&mut game, crate::ItemDiscovery::SelfEffect, dose());
+    game.register_spatial_scope(
+        Scope {
+            id: "fixture.chart.scope".into(),
+            members: vec![RegionId(1), RegionId(2)],
+            primary: vec![],
+            rooms: vec![],
+            mapping: crate::spatial_scope::mapping::MappingCertification::Uncertified,
+        },
+        &Budget {
+            scopes: 1,
+            members: 2,
+            rooms: 0,
+            passages: 0,
+            runs: 0,
+            expanded_refs: 0,
+            label_bytes: 64,
+        },
+    )
+    .unwrap();
+    let due = start(&mut game, item);
+    finish(&mut game, due);
+    assert!(game.monster_detection_active(OWNER), "positive capability");
+    let only = RegionTransition {
+        active: [RegionId(1)].into(),
+        loaded: [RegionId(1)].into(),
+    };
+    game.transition_regions_counted_deferred(
+        &only,
+        &mut crate::streaming::MemoryRecords::default(),
+    )
+    .unwrap();
+    let current = game.current_regions();
+    assert!(
+        current.loaded.contains(&RegionId(2)),
+        "the scope stays loaded"
+    );
+    assert!(!current.active.contains(&RegionId(2)), "but only loaded");
+    game.mark_residency_settled();
+    game.actors.get_mut(&OWNER).unwrap().location.position.x += 1;
+    assert!(game.residency_holds(&RegionTransition::default()));
+    assert!(!game.residency_may_grow());
+}

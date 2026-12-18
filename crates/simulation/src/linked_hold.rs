@@ -1069,6 +1069,55 @@ mod tests {
         let saved = serde_json::from_value(saved).unwrap();
         assert!(Game::restore_checkpoint(saved, &shared, game.content().clone()).is_err());
     }
+    /// Two actors in contact in active region 1, the second holding nothing
+    /// and held by the first, with region 3 loaded but frozen and residency
+    /// settled.
+    fn held_pair() -> Game {
+        let mut game = fixture(2);
+        game.teleport(ActorId(1), at(1, 800)).unwrap();
+        game.teleport(ActorId(2), at(1, 801)).unwrap();
+        game.apply_linked_hold(ActorId(1), ActorId(2), policy())
+            .unwrap()
+            .unwrap();
+        let frontier = RegionTransition {
+            active: BTreeSet::from([RegionId(1)]),
+            loaded: BTreeSet::from([RegionId(1), RegionId(3)]),
+        };
+        game.transition_regions_counted_deferred(&frontier, &mut MemoryRecords::default())
+            .unwrap();
+        assert!(!game.current_regions().active.contains(&RegionId(3)));
+        assert!(game.residency_holds(&RegionTransition::default()));
+        game.mark_residency_settled();
+        game
+    }
+
+    /// A held actor that moves within active regions needs no region: its
+    /// hold reads only its own and its peers' regions, not a full settle.
+    #[test]
+    fn a_held_actor_moving_within_its_region_needs_no_region() {
+        let mut game = held_pair();
+        // A store write keeps the link; a teleport would release it.
+        game.actors.get_mut(&ActorId(2)).unwrap().location = at(1, 802);
+        assert!(game.actors[&ActorId(2)].holds.has_links());
+        assert!(game.residency_holds(&RegionTransition::default()));
+        assert!(!game.residency_may_grow());
+    }
+
+    /// A held actor carried into a frozen region needs it active, because its
+    /// active holder's hold joins their residency. Its own pins ask nothing
+    /// of the frozen region it stands in.
+    #[test]
+    fn a_held_actor_moved_into_a_frozen_region_needs_it_active() {
+        let mut game = held_pair();
+        game.actors.get_mut(&ActorId(2)).unwrap().location = at(3, 800);
+        assert!(game.actors[&ActorId(2)].holds.has_links());
+        assert!(
+            !game.residency_holds(&RegionTransition::default()),
+            "the active holder's peer must be active"
+        );
+        assert!(game.residency_may_grow());
+    }
+
     #[test]
     fn planning_rereads_hold_owners_and_their_peers() {
         let mut game = fixture(5);

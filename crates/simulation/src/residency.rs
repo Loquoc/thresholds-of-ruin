@@ -23,8 +23,10 @@ impl Game {
     /// answers `true` before the first mark; when the geometry, faction
     /// hostility, frozen regions, reference points or floor activation
     /// changed; when a region boundary or transition is pending; when a
-    /// reference point's target entered another region; and when an actor or
-    /// item that changed holds or has a relocation footprint. A light that
+    /// reference point's target entered another region; and when an item
+    /// that changed holds. An actor that changed and holds, or has a
+    /// relocation footprint, needs only its peers' and its footprint's
+    /// regions resident. A light that
     /// changed, or whose carrier did, needs only the regions it shines into
     /// and what observers see. The clock alone needs nothing: no region pin
     /// reads it.
@@ -61,6 +63,16 @@ impl Game {
                 moved_actors.insert(*id);
                 continue;
             };
+            // Holds and relocation footprints aren't among the pin inputs the
+            // ledger compares, so they're read whenever such an actor changed,
+            // each from its own state and its peers' regions alone.
+            if actor.holds.has_links() && !self.holds_resident(*id, &current) {
+                return true;
+            }
+            if self.actors.has_relocation_footprint(id) && !self.relocation_resident(*id, &current)
+            {
+                return true;
+            }
             if change.kept_pins(actor) {
                 // Neither where it stands nor anything else it pins changed.
                 continue;
@@ -70,9 +82,6 @@ impl Game {
                     && before.orientation == actor.orientation
                     && before.body == actor.body
             });
-            if self.actors.has_relocation_footprint(id) || actor.holds.has_links() {
-                return true;
-            }
             // A light it carries may now shine somewhere else.
             lights_moved |= self.items.carries_fuel(*id);
             if point_actors.contains(id)
@@ -138,6 +147,37 @@ impl Game {
                 .loaded
                 .iter()
                 .all(|r| current.loaded.contains(r) || current.active.contains(r))
+    }
+
+    /// Whether `id`'s holds hold for `current`. A hold joins its two sides'
+    /// residency: each side's region is loaded, or active, when the other's
+    /// is. Only the changed side's links can have changed; its peers' other
+    /// links still hold.
+    pub(crate) fn holds_resident(&self, id: ActorId, current: &crate::RegionTransition) -> bool {
+        let Some(actor) = self.actors.get(&id) else {
+            return true;
+        };
+        let loaded = |region| current.loaded.contains(&region) || current.active.contains(&region);
+        let active = |region| current.active.contains(&region);
+        let here = actor.location.region;
+        actor
+            .holds
+            .peers()
+            .filter_map(|peer| self.actor_region(peer))
+            .all(|peer| loaded(peer) == loaded(here) && active(peer) == active(here))
+    }
+
+    /// Whether what `id`'s relocation footprint loads is resident in
+    /// `current`. A footprint counts only for an actor in an active region.
+    pub(crate) fn relocation_resident(
+        &self,
+        id: ActorId,
+        current: &crate::RegionTransition,
+    ) -> bool {
+        let mut need = BTreeSet::new();
+        self.relocation_loaded_from(std::iter::once(id), &current.active, &mut need);
+        need.iter()
+            .all(|region| current.loaded.contains(region) || current.active.contains(region))
     }
 
     /// Whether every region the burning lights shine into is resident in

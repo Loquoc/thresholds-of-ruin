@@ -486,7 +486,13 @@ preload and a host handoff, only grow too, unless the period is 0. With
 settling this rare, the planning memo that reused the previous command's
 settlement no longer paid for its witness and was removed. Changed
 geometry, frozen regions, reference points, floor activation, a pending
-boundary, holds and relocation footprints still settle in full. A light that
+boundary and a changed item hold still settle in full. An actor that holds,
+or has a relocation footprint, is read whenever it changed, even in place,
+since neither is a pin input the ledger compares: a hold needs each side's
+region loaded, or active, when the other's is, and a footprint needs what it
+loads resident. A new hold joins actors in contact, whose reach already pins
+each other's regions, and a preparation that needs a region raises its own
+boundary, so these checks mostly clear moves. A light that
 changed, or whose carrier did, needs only the regions it shines into to be
 resident and the observers' requirements to hold. Debug builds check that a
 transaction cleared by the question would settle to the resident regions.
