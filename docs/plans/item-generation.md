@@ -25,6 +25,11 @@ branching on Rogue IDs.
 
 ## Ownership and boundaries
 
+Use the [item ontology](item-ontology.md) to distinguish display class,
+canonical identity, garment or object form, material, supported actions,
+equipment fit and observer-visible appearance. Review the wardrobe examples
+and future scenario cases before freezing the definition or save layout.
+
 | Owner | Stores | Lifetime and consumers |
 | --- | --- | --- |
 | Generation definition (recipe) | Recipe key, reference to a definition, fixed or sampled initial condition, initial charge distribution and any explicit initial resource overrides | Scenario compiler, pending population plans and privileged creation. Retain enough to generate future items after restore. |
@@ -64,6 +69,11 @@ cutover when an intermediate commit would publish a broken format. At each
 checkpoint run the affected contracts described below and record results.
 
 ### 1. Establish the baseline and failing witness
+
+Include the [ontology deliverables](item-ontology.md#what-the-refactor-must-deliver)
+in the contract inventory. Record the owner, disclosure and transfer rules
+of every field. Carry the supported fixtures into steps 2–4 and the future
+scenario walkthrough into the step 5 compatibility review.
 
 1. Pin the implementation base, package hashes and representative seeds.
    Inventory every constructor, serialized copy and equality use of
@@ -192,6 +202,11 @@ Keep runtime shape and public wire shape separate in that review.
 unload, reactivation and replay. Unsupported formats fail explicitly.
 
 ## Coverage by item class
+
+This matrix covers today's public classes. The [wardrobe and scenario
+crosswalk](item-ontology.md) covers additional item families and combinations
+of capabilities. New public groups require a separate disclosure and client
+review.
 
 Use at least one ordinary positive example for each class and reject invalid
 capability combinations. Test cross-class capabilities wherever allowed.
