@@ -492,6 +492,27 @@ discovery, emitter and recovery scans are gone. The preparation pass and the
 footprint exclusion still scan on every commit, so every commit is still a
 barrier.
 
+**Preparation pass, done.** The actor store keeps an index of actors with
+recorded work, a world-wide key, and the pass visits only its members: a
+visit to any other actor changed nothing. A pass at the same tick as a
+*settled* one doesn't read the index either. A settled pass noted every
+owner with work, changed nothing and didn't stop early, and nothing changed
+after it. The next pass then visits the owners that changed since, with work,
+and the noted owners its skip proof doesn't cover. Each noted owner keeps
+its target and its record's stamp, so a skip reads neither actor and
+consults only the derived footprint index, never the stamp table. Whether
+the current record is settled is a key of its own, `PreparationSettlement`.
+A pass that measures from a record reads it. A commit writes it when it
+leaves the record unsettled or changes whether it is settled. A commit that
+settles its own work therefore orders no later pass.
+
+The same 64-step run: commits that scan fell from 12,764 to 3,794. The only
+site left is the awareness pass's footprint exclusion, in 3,559 commits.
+The owner index changed in 11,098 commits and the settlement in 3,589, but
+only passes without a settled record read them. Lookahead is still 1.0,
+because every commit, scanning or not, still reads all 20 regions. The next
+step finds those readers.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.

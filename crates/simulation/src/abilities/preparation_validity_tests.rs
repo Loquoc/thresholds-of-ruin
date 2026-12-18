@@ -875,3 +875,142 @@ fn a_pending_region_transition_is_visited_and_stops_the_pass() {
     game.preparation_region_boundary = None;
     assert_eq!(pass(&mut game), (1, 0), "a stopped pass leaves no skips");
 }
+
+/// `game`'s next ordered pass, and what it read.
+fn recorded_pass(game: &mut Game) -> crate::read_set::ReadSet {
+    let recording = crate::read_set::Recording::start();
+    game.resolve_preparations().unwrap();
+    recording.finish()
+}
+
+#[test]
+fn a_settled_pass_reads_only_what_later_changes_reach() {
+    let (game, _) = super::strike_tests::sequence_game_on_world_configured(
+        &[0, 10, 20],
+        |_| {},
+        |_, _| {},
+        Some(16),
+        |_| {},
+    );
+    let mut game = waiting(game);
+    assert_eq!(game.preparations_settled(), Some(true));
+    let owner_region = game.actors[&OWNER].location.region;
+    let distant = Location {
+        region: RegionId(9),
+        position: Position { x: 6, y: 1, z: 0 },
+    };
+    assert_ne!(owner_region, distant.region);
+    game.spawn_actor(distant, std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    assert_eq!(
+        game.preparations_settled(),
+        Some(false),
+        "a change after the pass leaves it unsettled until the next"
+    );
+    let mut canonical = game.clone();
+    canonical.lifecycle.preparation_passes = Default::default();
+    let reads = recorded_pass(&mut game);
+    // No actor table, owner index or stamp table: the settlement, the
+    // emitters a footprint depends on, and the changed actor where it stands.
+    assert!(!reads.scanned(), "{:?}", reads.scans);
+    assert_eq!(
+        reads.world,
+        std::collections::BTreeSet::from([
+            crate::WorldState::FuelledItems,
+            crate::WorldState::PreparationSettlement,
+        ])
+    );
+    assert_eq!(
+        reads.regions,
+        std::collections::BTreeSet::from([distant.region]),
+        "the skipped owner's region is not read"
+    );
+    canonical.resolve_preparations().unwrap();
+    assert_eq!(game, canonical);
+    assert_eq!(game.preparations_settled(), Some(true));
+}
+
+#[test]
+fn a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner() {
+    let mut first = game();
+    first.lifecycle.preparation_passes = Default::default();
+    let reads = recorded_pass(&mut first);
+    assert!(!reads.scanned(), "{:?}", reads.scans);
+    // The visit reads the emitters too; with no record at this tick there
+    // is no settlement to rely on.
+    assert_eq!(
+        reads.world,
+        std::collections::BTreeSet::from([
+            crate::WorldState::FuelledItems,
+            crate::WorldState::PreparationOwners,
+        ])
+    );
+    assert!(reads
+        .regions
+        .contains(&first.actors[&OWNER].location.region));
+
+    // A stopped pass is unsettled: the next one reads the index again.
+    let mut game = waiting(game());
+    let preparation = game.preparation(OWNER).unwrap();
+    game.preparation_region_boundary = Some(crate::theft::PreparationRegionBoundary {
+        actor: OWNER,
+        origin: preparation.origin,
+        intention: preparation.intention,
+        started: preparation.started,
+        members: Default::default(),
+    });
+    game.resolve_preparations().unwrap();
+    game.preparation_region_boundary = None;
+    assert_eq!(game.preparations_settled(), Some(false));
+    let reads = recorded_pass(&mut game);
+    assert_eq!(
+        reads.world,
+        std::collections::BTreeSet::from([
+            crate::WorldState::FuelledItems,
+            crate::WorldState::PreparationOwners,
+            crate::WorldState::PreparationSettlement,
+        ])
+    );
+    assert!(reads.regions.contains(&game.actors[&OWNER].location.region));
+}
+
+#[test]
+fn only_transitions_that_unsettle_a_current_record_write_its_settlement() {
+    use crate::WorldState::PreparationSettlement;
+    let written = |after: &Game, before: &Game| {
+        after
+            .write_set_since(before)
+            .world
+            .contains(&PreparationSettlement)
+    };
+    let mut settled = game();
+    settled.resolve_preparations().unwrap();
+    assert_eq!(settled.preparations_settled(), Some(true));
+
+    // An edit after the pass unsettles it.
+    let mut edited = settled.clone();
+    edited.actors.get_mut(&TARGET).unwrap().ready_at += 1;
+    assert_eq!(edited.preparations_settled(), Some(false));
+    assert!(written(&edited, &settled));
+    // A further edit while it is unsettled is written too.
+    let mut further = edited.clone();
+    further.actors.get_mut(&TARGET).unwrap().ready_at += 1;
+    assert!(written(&further, &edited));
+    // The next pass settles it again, which is a change.
+    let mut resettled = further.clone();
+    resettled.resolve_preparations().unwrap();
+    assert_eq!(resettled.preparations_settled(), Some(true));
+    assert!(written(&resettled, &further));
+    // A pass between settled games changes no settlement.
+    let mut again = resettled.clone();
+    again.resolve_preparations().unwrap();
+    assert!(!written(&again, &resettled));
+
+    // A record from another tick is not one a later pass measures from.
+    let mut later = settled.clone();
+    later.tick += 1;
+    assert_eq!(later.preparations_settled(), None);
+    let base = later.clone();
+    later.actors.get_mut(&TARGET).unwrap().ready_at += 1;
+    assert!(!written(&later, &base));
+}

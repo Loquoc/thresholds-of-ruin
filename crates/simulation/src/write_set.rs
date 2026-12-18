@@ -57,6 +57,12 @@ pub enum WorldState {
     HallucinationClockOwners,
     /// Which items carry fuel.
     FuelledItems,
+    /// Which actors have recorded preparation work.
+    PreparationOwners,
+    /// Whether the latest preparation pass at this tick left every owner
+    /// with work settled, with nothing changed since. A later pass at the
+    /// same tick then visits only what its own changes reach.
+    PreparationSettlement,
     /// Region streaming: frozen and detached regions.
     Lifecycle,
     /// Scenario policy, floor activation and retrieval objectives.
@@ -80,6 +86,8 @@ impl WorldState {
                 | Self::GuiseOwners
                 | Self::HallucinationClockOwners
                 | Self::FuelledItems
+                | Self::PreparationOwners
+                | Self::PreparationSettlement
         )
     }
 }
@@ -349,6 +357,17 @@ impl Game {
         record.world(
             WorldState::Script,
             *script != base.script || *hook_mask != base.hook_mask,
+        );
+        // A later pass at this tick skips owners only while every one was
+        // left settled; a transition that unsettles them, or changes the
+        // game while they are unsettled, orders the passes that relied on it.
+        // Without a record at this tick, a later pass relies on none.
+        let settled = self.preparations_settled();
+        record.world(
+            WorldState::PreparationSettlement,
+            settled.is_some_and(|now| {
+                Some(now) != base.preparations_settled() || (!now && !record.writes.is_empty())
+            }),
         );
         record.writes
     }

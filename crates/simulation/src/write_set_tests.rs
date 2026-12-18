@@ -204,6 +204,7 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
     assert!(!game.actors.has_contextual_recovery());
     assert_eq!(game.actors.hallucination_clock_owners().count(), 0);
     assert_eq!(game.items.fuel_candidates().count(), 0);
+    assert_eq!(game.actors.preparation_owners().count(), 0);
     let reads = recording.finish();
     assert!(!reads.scanned() && reads.regions.is_empty(), "{reads:?}");
     assert_eq!(
@@ -213,6 +214,7 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
             WorldState::ContextualRecoveryOwners,
             WorldState::HallucinationClockOwners,
             WorldState::FuelledItems,
+            WorldState::PreparationOwners,
         ])
     );
 
@@ -266,6 +268,8 @@ fn only_world_state_with_recorded_readers_is_keyed() {
         WorldState::GuiseOwners,
         WorldState::HallucinationClockOwners,
         WorldState::FuelledItems,
+        WorldState::PreparationOwners,
+        WorldState::PreparationSettlement,
     ] {
         assert!(state.reads_recorded(), "{state:?}");
     }

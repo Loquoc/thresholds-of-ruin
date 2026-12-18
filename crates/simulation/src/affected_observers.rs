@@ -257,6 +257,24 @@ impl FootprintView<'_> {
     /// without a current entry, for a hallucinating observer, whose
     /// projection follows its clock, and across planes, whose perception
     /// reaches actors outside footprints.
+    /// Whether `observer`'s recorded footprint, noted when its record bore
+    /// `stamp`, proves that nothing in `regions` can reach its perception.
+    /// Reads no actor: the caller establishes that the record still bears
+    /// `stamp`. Only an observer that was not hallucinating has an entry.
+    pub(crate) fn unaffected(
+        &self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        regions: &BTreeSet<RegionId>,
+    ) -> bool {
+        self.current
+            && self.index.entries.get(&observer).is_some_and(|entry| {
+                entry.stamp == stamp
+                    && entry.selected == (self.game.combat.selected == Some(observer))
+                    && entry.regions.is_disjoint(regions)
+            })
+    }
+
     /// The canonical per-observer check behind [`FootprintView::excluded`].
     #[cfg(any(test, debug_assertions))]
     pub(crate) fn excludes(&self, observer: ActorId, regions: &BTreeSet<RegionId>) -> bool {

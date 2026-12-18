@@ -2,49 +2,67 @@
 use crate::abilities::{PlannedEffect, ResolvedEffect};
 use crate::attributes::Attribute;
 use crate::combat::{CombatEvent, SequenceEnd};
+use crate::preparation_validity::Candidate;
 use crate::{Game, GameError, ScheduleError, Work};
 
 impl Game {
     /// Caller owns the outer transaction. Actor IDs and authored ordinals break ties.
+    ///
+    /// Visits owners with work in actor order. An actor without work has
+    /// nothing to visit, and an owner the skip proof covers would change
+    /// nothing; see [`crate::preparation_validity`].
     pub(crate) fn resolve_preparations(&mut self) -> Result<(), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("preparations");
-        let ids: Vec<_> = self.actors.keys().copied().collect();
-        crate::diagnostics::preparation_candidates(ids.len());
         let mut skips = self.begin_preparation_pass();
-        self.visit_preparations(ids, &mut skips)?;
-        self.finish_preparation_pass(skips);
-        Ok(())
-    }
-
-    fn visit_preparations(
-        &mut self,
-        ids: Vec<crate::ActorId>,
-        skips: &mut crate::preparation_validity::PreparationSkips,
-    ) -> Result<(), GameError> {
-        for id in ids {
+        if self.region_transition_pending() {
+            // The first visit stops the pass, whoever it visits.
+            let first = self
+                .actors
+                .keys()
+                .copied()
+                .find(|id| !self.actor_frozen(*id));
+            if let (Some(id), false) = (first, self.run_outcome().terminal) {
+                self.visit_preparation(id)?;
+            }
+            skips.note_changed();
+            self.finish_preparation_pass(skips);
+            return Ok(());
+        }
+        let mut candidates = self.preparation_candidates(&skips, None);
+        crate::diagnostics::preparation_candidates(candidates.len());
+        let mut next = 0;
+        while let Some(&Candidate { owner, skip }) = candidates.get(next) {
+            next += 1;
             if self.run_outcome().terminal {
+                skips.note_stopped();
                 break;
             }
-            if self.actor_frozen(id) {
+            if self.actor_frozen(owner) {
+                skips.note_frozen(owner);
                 continue;
             }
-            // A pending transition stops the pass at its next visit, so that
-            // visit is never skipped.
-            if !self.region_transition_pending() && self.preparation_visit_unneeded(skips, id) {
+            if skip {
                 crate::diagnostics::preparation_owner_unaffected();
+                // The replay reads what a visit would; the skip reads nothing.
                 #[cfg(debug_assertions)]
-                self.assert_preparation_visit_unneeded(id);
-                skips.note_unchanged(id);
+                crate::read_set::unrecorded(|| self.assert_preparation_visit_unneeded(owner));
+                skips.note_skipped(owner);
                 continue;
             }
-            match self.visit_preparation(id)? {
-                PreparationVisit::Unchanged => skips.note_unchanged(id),
-                PreparationVisit::Changed => skips.note_changed(),
-            }
-            if self.region_transition_pending() {
-                break;
+            match self.visit_preparation(owner)? {
+                PreparationVisit::Unchanged => self.note_preparation_unchanged(&mut skips, owner),
+                PreparationVisit::Changed => {
+                    skips.note_changed();
+                    if self.region_transition_pending() {
+                        break;
+                    }
+                    // The change may reach later owners, or give them work.
+                    candidates = self.preparation_candidates(&skips, Some(owner));
+                    next = 0;
+                }
             }
         }
+        self.finish_preparation_pass(skips);
         Ok(())
     }
 
