@@ -24,7 +24,7 @@ impl Game {
             if let (Some(id), false) = (first, self.run_outcome().terminal) {
                 self.visit_preparation(id)?;
             }
-            skips.note_changed();
+            skips.note_stopped();
             self.finish_preparation_pass(skips);
             return Ok(());
         }
@@ -52,8 +52,9 @@ impl Game {
             match self.visit_preparation(owner)? {
                 PreparationVisit::Unchanged => self.note_preparation_unchanged(&mut skips, owner),
                 PreparationVisit::Changed => {
-                    skips.note_changed();
+                    skips.note_changed(owner);
                     if self.region_transition_pending() {
+                        skips.note_stopped();
                         break;
                     }
                     // The change may reach later owners, or give them work.

@@ -133,6 +133,16 @@ An observer's footprint is the set of regions covered by all of these:
 
 The footprint is computed alongside the scene and cached with the same witness.
 
+Each entry also keeps its **seen regions**, the same set without hearing, and its
+**heard cells**. Only attack-sound alerts read hearing, and they test single
+cells. Hearing needs no light, so in the dark it reaches cells the observer cannot
+see. The hearing regions also include every region the scene builder read across
+a link, not only those holding heard cells. Checks that never read hearing use the
+seen regions: the preparation pass skip and awareness contact reconciliation. An
+attack listener is proven unreached when its seen regions miss the attacker's
+body and its heard cells miss the attack's source and impact cells. Commit
+observers still use the whole footprint.
+
 An index entry is valid only while all of these hold:
 - the observer's `ActorStore` mutation stamp is unchanged;
 - the world perception snapshot is unchanged;

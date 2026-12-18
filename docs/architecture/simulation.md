@@ -767,15 +767,20 @@ deadline, so a new time input meets both. A test replaces either party's
 awareness, empty or populated, and requires every canonical answer to stay the
 same; it fails if the check starts reading awareness.
 
-A tick can run several preparation passes, and most owners are waiting on work
-that nothing has touched since the previous pass. At the end of a pass the game
-records the tick, the World allocation, a mutation-cursor change base and the
-owners whose visits changed nothing after the pass's last change. The next pass
-at the same tick and World skips such an owner when its target and both
-footprints are outside everything changed since that base, neither party has
-contextual health recovery, the owner is not displaced and the target is not
-frozen. The record holds cursors only, never the actor table, and is dropped at
-the next pass start, so it never makes a later write copy actors. Debug builds
+Passes run at every boundary, and most owners are waiting on work that nothing
+has touched since the previous pass. At the end of a pass the game records the
+tick, the World allocation, a mutation-cursor change base and the owners whose
+visits changed nothing, each with the tick its proof lasts until: when its work
+comes due or either party's creature projection may change. An owner noted
+before a later visit in the same pass changed something keeps its note when that
+pass's changes leave its proof intact; otherwise the next pass visits it. The
+next pass in the same World, at that tick or later, skips a noted owner before
+its bound when neither party changed, no change lies in a region the owner's
+footprint sees or senses by local awareness (hearing, which the check never
+reads, is left out), neither party has contextual health recovery, the owner is
+not displaced and the target is not frozen. The record holds cursors only, never
+the actor table, and is dropped at the next pass start, so it never makes a
+later write copy actors. Debug builds
 replay every skipped visit on a copy and assert that it changes nothing. In the
 `active-mobs` benchmark this skips 69% of owner visits and cuts the preparation
 pass's instructions by 16%.

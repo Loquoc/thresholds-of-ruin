@@ -195,6 +195,7 @@ fn scheduler_queries_are_not_reads_of_the_transaction() {
     let (game, actors) = corridor(&[(1, 2), (3, 4)]);
     let reads = record(|| {
         let _ = game.next_actor();
+        let _ = game.next_decision_ready_at();
         let _ = game.next_creature_event_tick();
         let _ = game.next_attack_tick();
         // Recording resumes after each query.
@@ -202,6 +203,23 @@ fn scheduler_queries_are_not_reads_of_the_transaction() {
     });
     assert_eq!(reads.regions, regions(&[3]));
     assert!(!reads.scanned(), "{reads:?}");
+}
+
+#[test]
+fn settling_at_a_ready_actor_reads_no_other_region() {
+    // The scheduler's next actor stands in region 1. Settling finds it ready
+    // at the current tick without reading its record into the transaction.
+    let (mut game, actors) = corridor(&[(1, 2), (3, 4)]);
+    let next = game.next_actor().expect("a scheduled actor");
+    assert_eq!(game.actors[&next].location.region, RegionId(1));
+    let ready_at = game.actors[&next].ready_at;
+    game.tick = ready_at;
+    let reads = record(|| {
+        game.advance_to_next_decision().unwrap();
+        let _ = game.actors.get(&actors[1]);
+    });
+    assert_eq!(game.tick, ready_at, "the ready actor decides now");
+    assert!(!reads.regions.contains(&RegionId(1)), "{reads:?}");
 }
 
 #[test]

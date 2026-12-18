@@ -662,6 +662,71 @@ fn later_passes_at_one_tick_skip_an_unchanged_owner() {
     );
 }
 
+/// Time alone doesn't make an unchanged owner's visit needed until its work
+/// comes due: the proof carries its bound from one tick to the next.
+#[test]
+fn a_later_tick_keeps_the_skip_until_the_work_is_due() {
+    let warmed = waiting(game());
+    let work = warmed.preparation(OWNER).unwrap();
+    assert!(work.active);
+    let due = work.started + work.remaining;
+    assert!(
+        due > warmed.tick + 1,
+        "the fixture leaves ticks before the due one"
+    );
+    for tick in [warmed.tick + 1, due - 1] {
+        let mut game = warmed.clone();
+        game.tick = tick;
+        assert_eq!(pass(&mut game), (0, 1), "tick {tick} is before {due}");
+    }
+    let mut game = warmed.clone();
+    game.tick = due;
+    assert_eq!(pass(&mut game).1, 0, "the due work is visited");
+}
+
+/// A creature projection that may change before the work comes due bounds
+/// the proof at the change: from then the eligible check may read another
+/// creature.
+#[test]
+fn a_projection_change_before_due_bounds_the_skip() {
+    let mut game = super::strike_tests::sequence_game_custom(
+        &[0, 10, 20],
+        |ability| {
+            ability.timing = crate::rules::Timing {
+                source: crate::rules::TimingSource::Fixed {
+                    prepare: 1_000,
+                    recover: 20,
+                },
+                scaled_by: None,
+            }
+        },
+        |_, _| {},
+    )
+    .0;
+    injure(&mut game, OWNER);
+    let crate::actor_creatures::ProjectionSpan::Within { end, .. } =
+        game.creature_projection_span(OWNER)
+    else {
+        panic!("an injured owner needs active time");
+    };
+    let work = game.preparation(OWNER).unwrap();
+    assert!(
+        end < work.started + work.remaining,
+        "the change comes first"
+    );
+    let warmed = waiting(game);
+    let mut before = warmed.clone();
+    before.tick = end - 1;
+    assert_eq!(
+        pass(&mut before),
+        (0, 1),
+        "the creature is unchanged before {end}"
+    );
+    let mut at = warmed.clone();
+    at.tick = end;
+    assert_eq!(pass(&mut at).1, 0, "the projection may change at {end}");
+}
+
 #[test]
 fn each_read_change_alone_makes_the_next_pass_visit() {
     let warmed = waiting(game());
@@ -676,7 +741,13 @@ fn each_read_change_alone_makes_the_next_pass_visit() {
             "target publication",
             Box::new(|game| drop(game.actors.get_mut(&TARGET))),
         ),
-        ("tick", Box::new(|game| game.tick += 1)),
+        (
+            "tick reaching the work's due tick",
+            Box::new(|game| {
+                let work = game.preparation(OWNER).unwrap();
+                game.tick = work.started + work.remaining;
+            }),
+        ),
         (
             "World allocation",
             Box::new(move |game| game.world.set_wall(wall, true).unwrap()),
@@ -754,6 +825,56 @@ fn changes_outside_the_owner_footprint_keep_the_skip() {
         "the reuse witness alone would recheck"
     );
     assert_eq!(pass(&mut game), (0, 1));
+}
+
+#[test]
+fn changes_the_owner_only_hears_keep_the_skip() {
+    // The parties stand at the east end of corridor region 1, behind a
+    // full-height wall across its link: hearing reaches region 2 through
+    // the link, sight does not.
+    let at = |region, x, y| Location {
+        region: RegionId(region),
+        position: Position { x, y, z: 0 },
+    };
+    let (game, _) = super::strike_tests::sequence_game_on_world_configured(
+        &[0, 10, 20],
+        |_| {},
+        |_, _| {},
+        Some(3),
+        |game| {
+            for y in 0..3 {
+                game.world.set_wall(at(1, 11, y), true).unwrap();
+            }
+            game.actors.get_mut(&OWNER).unwrap().location = at(1, 9, 1);
+            game.actors.get_mut(&TARGET).unwrap().location = at(1, 10, 1);
+        },
+    );
+    let mut game = waiting(game);
+    let scene = game.scene_snapshot_shared(OWNER).unwrap();
+    let heard = scene.footprint_regions(&game).unwrap();
+    let seen = scene.seen_regions(&game);
+    assert!(heard.contains(&RegionId(2)), "the owner hears region 2");
+    assert!(
+        !seen.contains(&RegionId(2)),
+        "the owner cannot see region 2"
+    );
+    let region = std::collections::BTreeSet::from([RegionId(2)]);
+    let stamp = game.actors.mutation_stamp(&OWNER).unwrap();
+    {
+        let view = game.footprint_view();
+        assert!(view.unseen(OWNER, stamp, &region));
+        assert!(
+            !view.unaffected(OWNER, stamp, &region),
+            "the hearing footprint alone would visit"
+        );
+    }
+    game.spawn_actor(at(2, 2, 1), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    assert_eq!(pass(&mut game), (0, 1));
+    // A body the owner can see still makes the next pass visit.
+    game.spawn_actor(at(1, 6, 1), std::num::NonZeroU64::new(100).unwrap())
+        .unwrap();
+    assert_eq!(pass(&mut game).1, 0, "a seen arrival is visited");
 }
 
 /// The fixture with the target attacking the owner in return.
@@ -1006,11 +1127,28 @@ fn only_transitions_that_unsettle_a_current_record_write_its_settlement() {
     again.resolve_preparations().unwrap();
     assert!(!written(&again, &resettled));
 
-    // A record from another tick is not one a later pass measures from.
+    // Time alone doesn't unsettle a record: a later pass still measures
+    // from it, so an edit at a later tick is written.
     let mut later = settled.clone();
     later.tick += 1;
-    assert_eq!(later.preparations_settled(), None);
+    assert_eq!(later.preparations_settled(), Some(true));
     let base = later.clone();
     later.actors.get_mut(&TARGET).unwrap().ready_at += 1;
-    assert!(!written(&later, &base));
+    assert!(written(&later, &base));
+    // A record from a later tick, as a rewind leaves, is not measured from.
+    let mut rewound = later_record(&settled);
+    let base = rewound.clone();
+    assert_eq!(rewound.preparations_settled(), None);
+    rewound.actors.get_mut(&TARGET).unwrap().ready_at += 1;
+    assert!(!written(&rewound, &base));
+}
+
+/// `settled` with its pass record from the tick after its own.
+fn later_record(settled: &Game) -> Game {
+    let mut ahead = settled.clone();
+    ahead.tick += 1;
+    ahead.resolve_preparations().unwrap();
+    let mut rewound = settled.clone();
+    rewound.lifecycle.preparation_passes = ahead.lifecycle.preparation_passes.clone();
+    rewound
 }

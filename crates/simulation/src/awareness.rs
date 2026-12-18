@@ -252,6 +252,16 @@ impl AwarenessWitness {
             .map(|index| &self.eligible[index])
     }
 }
+/// Which awareness pass chooses candidates: they read different senses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass<'a> {
+    /// Contact reconciliation, which reads only the eye scene.
+    Reconciliation,
+    /// An attack's listeners, who may see the attacker's body or hear one of
+    /// these cells.
+    AttackListeners { sounds: &'a [Location] },
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AwarenessContexts(tor_world::Shared<Option<AwarenessWitness>>);
 
@@ -411,7 +421,9 @@ impl Game {
         // Every eligible observer, and the footprint stamp that proves it
         // unaffected, if one does.
         let candidates: Vec<(ActorId, Option<Option<MutationStamp>>)> = match &scope {
-            Some((old, changes)) => self.awareness_candidates(old, changes, &changes.regions, true),
+            Some((old, changes)) => {
+                self.awareness_candidates(old, changes, &changes.regions, Pass::Reconciliation)
+            }
             None => self.combat.ai.keys().map(|id| (*id, None)).collect(),
         };
         let mut eligible = Vec::with_capacity(candidates.len());
@@ -505,22 +517,31 @@ impl Game {
         }))
     }
 
-    /// Each AI actor an attack's sound or sight may reach, ascending, and
-    /// whether its footprint proves that `reached` is outside it.
-    fn attack_listeners(&self, reached: &BTreeSet<tor_world::RegionId>) -> Vec<(ActorId, bool)> {
+    /// Each AI actor an attack may reach, ascending, and whether its
+    /// footprint proves that it can see no body in `bodies` and hear none of
+    /// `sounds`.
+    fn attack_listeners(
+        &self,
+        bodies: &BTreeSet<tor_world::RegionId>,
+        sounds: &[Location],
+    ) -> Vec<(ActorId, bool)> {
         let previous = self.lifecycle.awareness_contexts.0.clone();
         if let Some(old) = self.awareness_record(&previous) {
             if let Some(changes) = self.changes_since_base(&old.base, []) {
                 return self
-                    .awareness_candidates(old, &changes, reached, false)
+                    .awareness_candidates(old, &changes, bodies, Pass::AttackListeners { sounds })
                     .into_iter()
                     .map(|(id, proof)| (id, proof.is_some()))
                     .collect();
             }
         }
+        // Without a record, the batched region exclusion: a footprint that
+        // misses every region the attack reaches misses its sounds too.
+        let mut reached = bodies.clone();
+        reached.extend(sounds.iter().map(|at| at.region));
         let unreached = self
             .footprint_view()
-            .excluded(self.combat.ai.keys().copied(), reached);
+            .excluded(self.combat.ai.keys().copied(), &reached);
         self.combat
             .ai
             .keys()
@@ -544,15 +565,26 @@ impl Game {
     /// and the frozen bit is checked live, so an unchanged observer stays
     /// eligible as it was; every other AI actor was ineligible then and still
     /// is. An actor `changes` names is read: it must still be eligible, and
-    /// with `personal` keep its engagement. No other actor is read.
+    /// for a reconciliation keep its engagement. No other actor is read.
+    ///
+    /// A reconciliation reads each observer's contacts from its eye scene,
+    /// never what it hears, so only the regions its footprint sees count. An
+    /// attack listener is reached by seeing a body in `regions` or by hearing
+    /// one of the attack's sound cells, which its footprint tests cell by
+    /// cell: hearing reaches into regions it covers only in part.
     fn awareness_candidates(
         &self,
         old: &AwarenessWitness,
         changes: &crate::affected_observers::ChangeScope,
         regions: &BTreeSet<tor_world::RegionId>,
-        personal: bool,
+        pass: Pass<'_>,
     ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let view = self.footprint_view();
+        let personal = pass == Pass::Reconciliation;
+        let unaffected = |observer, stamp| match pass {
+            Pass::Reconciliation => view.unseen(observer, stamp, regions),
+            Pass::AttackListeners { sounds } => view.unreached(observer, stamp, regions, sounds),
+        };
         let mut candidates: std::collections::BTreeMap<_, _> = changes
             .observers
             .iter()
@@ -577,7 +609,7 @@ impl Game {
                 continue;
             }
             let stamp = self.actors.mutation_stamp(observer);
-            if stamp.is_some_and(|stamp| view.unaffected(*observer, stamp, regions))
+            if stamp.is_some_and(|stamp| unaffected(*observer, stamp))
                 && self.awareness_eligible(*observer)
                 && then.is_none_or(|then| !personal || self.personal_contact(*observer) == *then)
             {
@@ -589,8 +621,8 @@ impl Game {
             if candidates.contains_key(&observer) || !self.combat.ai.contains_key(&observer) {
                 continue;
             }
-            let unaffected = stamp.is_some_and(|stamp| view.unaffected(observer, stamp, regions));
-            candidates.insert(observer, unaffected.then_some(*stamp));
+            let proven = stamp.is_some_and(|stamp| unaffected(observer, stamp));
+            candidates.insert(observer, proven.then_some(*stamp));
         }
         candidates.into_iter().collect()
     }
@@ -946,13 +978,13 @@ impl Game {
         let impact_at = impact
             .then(|| self.actors.get(&target).map(|actor| actor.location))
             .flatten();
-        // A listener hears only within its hearing scene and references only
-        // actors whose bodies it sees, both inside its footprint.
-        let mut reached = BTreeSet::new();
-        self.extend_body_regions(source, &mut reached);
-        reached.extend(impact_at.map(|at| at.region));
+        // A listener hears only cells of its hearing scene and references
+        // only actors whose bodies it sees, both inside its footprint.
+        let mut bodies = BTreeSet::new();
+        self.extend_body_regions(source, &mut bodies);
+        let sounds: Vec<Location> = std::iter::once(source_at).chain(impact_at).collect();
         let mut cues = Vec::new();
-        for (listener, unreached) in self.attack_listeners(&reached) {
+        for (listener, unreached) in self.attack_listeners(&bodies, &sounds) {
             if listener == source || self.actor_frozen(listener) {
                 continue;
             }
@@ -963,16 +995,18 @@ impl Game {
             }
             if unreached {
                 #[cfg(debug_assertions)]
-                crate::diagnostics::uncounted(|| {
-                    let alert = self.attack_sound_alert(listener, source_at, impact_at);
-                    let view = self.observe_actor_references(listener);
-                    assert!(
-                        matches!(alert, Ok(None))
-                            && view.is_ok_and(|view| {
-                                view.visible_actors.iter().all(|actor| actor.id != source)
-                            }),
-                        "an attack listener outside the footprint would hear or see the attack"
-                    );
+                crate::read_set::unrecorded(|| {
+                    crate::diagnostics::uncounted(|| {
+                        let alert = self.attack_sound_alert(listener, source_at, impact_at);
+                        let view = self.observe_actor_references(listener);
+                        assert!(
+                            matches!(alert, Ok(None))
+                                && view.is_ok_and(|view| {
+                                    view.visible_actors.iter().all(|actor| actor.id != source)
+                                }),
+                            "an attack listener outside the footprint would hear or see the attack"
+                        );
+                    })
                 });
                 crate::diagnostics::attack_listeners_unaffected();
                 continue;

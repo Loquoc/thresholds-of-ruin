@@ -1682,6 +1682,14 @@ impl Game {
         self.next_scheduled_actor()
     }
 
+    /// When [`Game::next_actor`] is ready to decide. Like the identity, this
+    /// is a question about when work happens next, which the scheduler
+    /// answers in commit order, so it belongs to no transaction's read set.
+    pub(crate) fn next_decision_ready_at(&self) -> Option<u64> {
+        let id = self.next_actor()?;
+        Some(crate::read_set::schedule(|| self.actors[&id].ready_at))
+    }
+
     /// Read-only scheduler identity, including while an arena is paused.
     /// This grants no permission to execute work.
     pub fn next_scheduled_actor(&self) -> Option<ActorId> {

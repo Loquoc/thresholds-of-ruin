@@ -56,25 +56,34 @@
 //!
 //! # Skipping unchanged owners
 //!
-//! Reuse still builds a witness for every owner at every pass, and several
-//! passes run within one tick. A pass skips an owner outright when the
-//! previous pass at this tick ended with the owner's check having changed
-//! nothing since the last change in that pass, and nothing the check reads
-//! has changed since that pass ended:
+//! Reuse still builds a witness for every owner at every pass, and passes
+//! run at every boundary. A pass skips an owner outright when the previous
+//! pass in this World ended with the owner's check having changed nothing
+//! since the last change in that pass, and nothing the check reads has
+//! changed since that pass ended:
 //!
 //! - owner and target records, and the carried weapon: neither actor is
 //!   published by the actor ledger, nor carries a changed item;
-//! - clocks and frozen bits: the tick is unchanged and the target not frozen
-//!   (a frozen target is never available, so it was not frozen then either);
+//! - clocks and frozen bits: the tick is before the owner's recorded bound
+//!   and the target not frozen (a frozen target is never available, so it
+//!   was not frozen then either). The bound is the earlier of when active
+//!   work comes due and when either party's creature projection may change
+//!   ([`Game::creature_projection_span`]); a span that proves only its own
+//!   clock bounds the proof to that tick. Work whose bound has passed is
+//!   visited, in its own region, like changed work;
 //! - the owner's eye scene, contact endpoints and diagonal occupancy: no
-//!   changed body or ground item lies in the owner's recorded observer
-//!   footprint, and World perception and emitters are unchanged;
+//!   changed body or ground item lies in a region the owner's recorded
+//!   observer footprint can see or sense by local awareness, and World
+//!   perception and emitters are unchanged. What the owner hears is left
+//!   out: the check never reads it, and hearing reaches through walls and
+//!   portals into regions the owner cannot see;
 //! - selection, faction hostility and rules content: unchanged;
 //! - World allocation: the same World as when that pass ended.
 //!
 //! The work must also be eligible for witnessed reuse and its owner not
-//! displaced; unchanged work at an unchanged tick stays not due. Contextual health recovery on either party reads sensed
-//! hostility outside the owner's footprint, so that work is always visited.
+//! displaced; unchanged work before its bound stays not due. Contextual
+//! health recovery on either party reads sensed hostility outside the
+//! owner's footprint, so that work is always visited.
 //! Under these conditions a visit would find the work available and change
 //! nothing, so the pass moves on. Debug builds replay every skipped visit on
 //! a clone and require that it changes nothing.
@@ -87,15 +96,25 @@
 //!
 //! A pass visits only actors with recorded work, in actor order, from the
 //! actor store's preparation-owner index: a visit to any other actor changes
-//! nothing. When the previous pass at this tick is *settled*, it noted every
-//! owner with work (none of its visits changed anything and it did not stop
-//! early) and nothing changed since. A later pass then needs no index: every
-//! owner with work now was noted by that pass, was passed over frozen, or
-//! changed since, so it visits the changed owners with work and the noted
-//! owners the skip proof does not cover. Each noted owner keeps its target
-//! and the stamp its record bore, so the proof reads neither actor; only the
-//! footprint index, which is derived. After a visit that changes something,
-//! the rest of the pass is chosen again from the same record.
+//! nothing. When the previous pass, at this tick or an earlier one, is
+//! *settled*, it accounted for every owner with work (it did not stop early)
+//! and nothing changed since. A later pass then needs no index: every owner
+//! with work now was noted by that pass, was passed over frozen, was carried
+//! by it, or changed since. It visits the changed owners with work, the
+//! carried and frozen ones, and the noted owners the skip proof does not
+//! cover. Each noted owner keeps its target, the stamp its record bore and
+//! the tick its proof lasts until, so the proof reads neither actor; only
+//! the footprint index, which is derived. Time alone therefore costs a pass
+//! only the owners whose bound it reached: a due preparation is region work,
+//! visited where it is. After a visit that changes something, the rest of
+//! the pass is chosen again from the same record.
+//!
+//! A pass whose own visits changed something still settles. When it ends,
+//! its owners noted before a change keep their notes if the pass's changes
+//! leave their skip proofs intact. The changed owners still with work, and
+//! every owner with work those changes reached, are *carried*: the next
+//! pass visits them. Only a pass that stops early, or whose changes the
+//! ledgers cannot measure, leaves no settled record.
 //!
 //! The settlement is world state with recorded readers,
 //! [`crate::WorldState::PreparationSettlement`]: a pass that measures from a
@@ -110,6 +129,7 @@ use crate::combat::Preparation;
 use crate::mutation::MutationStamp;
 use crate::observation::{ActorSceneWitness, SceneWitness};
 use crate::{ActorId, Game, ItemId};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
 use tor_world::{CacheCell, SharedIdentity, World};
 
@@ -217,6 +237,9 @@ struct PreparationPass {
     unchanged: Vec<(ActorId, Option<Waiting>)>,
     /// Owners the pass passed over because they were frozen, ascending.
     frozen: Vec<ActorId>,
+    /// Owners the next pass visits whatever changes: work its own changes
+    /// reached, or gave, without a later visit. Ascending.
+    carried: Vec<ActorId>,
 }
 
 impl PreparationPass {
@@ -229,12 +252,14 @@ impl PreparationPass {
 }
 
 /// Work that stays waiting while its owner, its target and the owner's
-/// footprint are unchanged: [`Game::waiting_preparation_target`] when the
-/// owner's record bore `stamp`.
+/// footprint are unchanged, until the tick `until`:
+/// [`Game::waiting_preparation_target`] when the owner's record bore
+/// `stamp`. See [`Game::preparation_waits_until`].
 #[derive(Clone, Copy, Debug)]
 struct Waiting {
     target: ActorId,
     stamp: MutationStamp,
+    until: u64,
 }
 
 /// The latest preparation pass of this game. A derived witness: shared by
@@ -242,12 +267,20 @@ struct Waiting {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PreparationPasses(Option<Arc<PreparationPass>>);
 
-/// Skip proofs for one ordered pass, against the previous pass at this tick.
+/// Skip proofs for one ordered pass, against the previous pass in this World.
 pub(crate) struct PreparationSkips {
     previous: Option<Arc<PreparationPass>>,
+    /// Where this pass began: the changes its own visits made are measured
+    /// from here.
+    start: ChangeBase,
     complete: bool,
     /// Owners whose visit changed nothing since this pass's last change.
     unchanged: Vec<(ActorId, Option<Waiting>)>,
+    /// Owners whose visit changed nothing, noted before a later visit in
+    /// this pass changed something.
+    superseded: Vec<(ActorId, Option<Waiting>)>,
+    /// Owners whose visit changed something.
+    changed: Vec<ActorId>,
     frozen: Vec<ActorId>,
 }
 
@@ -268,11 +301,12 @@ impl PreparationSkips {
         self.frozen.push(owner);
     }
 
-    /// A visit may have changed anything: earlier owners may no longer be
-    /// unchanged, and the pass no longer settles every owner.
-    pub(crate) fn note_changed(&mut self) {
-        self.unchanged.clear();
-        self.complete = false;
+    /// A visit changed something, which may reach owners noted earlier in
+    /// the pass. Their notes are checked against this pass's changes when
+    /// it finishes.
+    pub(crate) fn note_changed(&mut self, owner: ActorId) {
+        self.superseded.append(&mut self.unchanged);
+        self.changed.push(owner);
     }
 
     /// The pass stopped before its last owner.
@@ -469,22 +503,25 @@ impl Game {
     }
 
     /// Begin an ordered pass, measured against the previous pass when it
-    /// ended at this tick in this World. Its skips rely on that pass having
-    /// left its owners settled, so they read that settlement.
+    /// ended in this World, at this tick or before. Its skips rely on that
+    /// pass having left its owners settled, so they read that settlement.
     pub(crate) fn begin_preparation_pass(&mut self) -> PreparationSkips {
         let previous = self
             .lifecycle
             .preparation_passes
             .0
             .take()
-            .filter(|pass| pass.tick == self.tick && pass.world.matches(&self.world));
+            .filter(|pass| pass.tick <= self.tick && pass.world.matches(&self.world));
         if previous.is_some() {
             crate::read_set::world(crate::WorldState::PreparationSettlement);
         }
         PreparationSkips {
             previous,
+            start: self.change_base(),
             complete: true,
             unchanged: Vec::new(),
+            superseded: Vec::new(),
+            changed: Vec::new(),
             frozen: Vec::new(),
         }
     }
@@ -496,13 +533,67 @@ impl Game {
             Some(Waiting {
                 target,
                 stamp: self.actors.mutation_stamp(&owner)?,
+                until: self.preparation_waits_until(owner, target)?,
             })
         });
         skips.unchanged.push((owner, waiting));
     }
 
-    /// Keep this completed pass for the next one.
-    pub(crate) fn finish_preparation_pass(&mut self, skips: PreparationSkips) {
+    /// Keep this completed pass for the next one. An owner noted before a
+    /// later visit changed something keeps its note when the pass's own
+    /// changes leave its skip proof intact; the next pass visits it, and
+    /// every owner those changes reached with work, otherwise.
+    pub(crate) fn finish_preparation_pass(&mut self, mut skips: PreparationSkips) {
+        let mut carried = Vec::new();
+        if skips.complete && !skips.changed.is_empty() {
+            match self.changes_since_base(&skips.start, []) {
+                Some(changes) => {
+                    let view = self.footprint_view();
+                    let mut kept = Vec::new();
+                    for (owner, waiting) in std::mem::take(&mut skips.superseded) {
+                        match waiting {
+                            Some(waiting)
+                                if self.waiting_unaffected(owner, waiting, &changes, &view) =>
+                            {
+                                kept.push((owner, Some(waiting)));
+                            }
+                            _ => carried.push(owner),
+                        }
+                    }
+                    drop(view);
+                    let noted: BTreeSet<ActorId> = kept
+                        .iter()
+                        .chain(&skips.unchanged)
+                        .map(|(owner, _)| *owner)
+                        .collect();
+                    carried.extend(
+                        skips
+                            .changed
+                            .iter()
+                            .copied()
+                            .filter(|owner| self.preparation(*owner).is_some()),
+                    );
+                    carried.extend(changes.observers.iter().copied().filter(|owner| {
+                        !noted.contains(owner)
+                            && skips.frozen.binary_search(owner).is_err()
+                            && self.preparation(*owner).is_some()
+                    }));
+                    kept.append(&mut skips.unchanged);
+                    kept.sort_by_key(|(owner, _)| *owner);
+                    kept.dedup_by_key(|(owner, _)| *owner);
+                    skips.unchanged = kept;
+                    carried.sort();
+                    carried.dedup();
+                    carried.retain(|owner| {
+                        skips
+                            .unchanged
+                            .binary_search_by_key(owner, |(id, _)| *id)
+                            .is_err()
+                    });
+                }
+                None => skips.complete = false,
+            }
+        }
         let pass = PreparationPass {
             tick: self.tick,
             world: self.world.weak_identity(),
@@ -510,12 +601,13 @@ impl Game {
             complete: skips.complete,
             unchanged: skips.unchanged,
             frozen: skips.frozen,
+            carried,
         };
         *self.lifecycle.preparation_passes = PreparationPasses(Some(Arc::new(pass)));
     }
 
-    /// Whether the latest pass ran at this tick in this World, the record a
-    /// later pass at this tick measures from, and if so whether it settled
+    /// Whether the latest pass ran in this World, no later than this tick:
+    /// the record a later pass measures from, and if so whether it settled
     /// every preparation owner with nothing changed since. A settled record
     /// lets that later pass visit only owners its own transition's changes
     /// reach. A transition that leaves an unsettled record, or changes its
@@ -526,7 +618,7 @@ impl Game {
             .preparation_passes
             .0
             .as_ref()
-            .filter(|pass| pass.tick == self.tick && pass.world.matches(&self.world))?;
+            .filter(|pass| pass.tick <= self.tick && pass.world.matches(&self.world))?;
         Some(crate::read_set::unrecorded(|| {
             pass.complete
                 && self
@@ -554,13 +646,7 @@ impl Game {
             let Some(Some(waiting)) = pass.waiting(owner) else {
                 return false;
             };
-            // Unchanged owner and target records keep the work's plan,
-            // eligibility and contextual recovery as they were recorded.
-            !changes.observers.contains(&owner)
-                && !changes.observers.contains(&waiting.target)
-                && !self.physics.displaced.contains(&owner)
-                && !self.actor_frozen(waiting.target)
-                && view.unaffected(owner, waiting.stamp, &changes.regions)
+            self.waiting_unaffected(owner, waiting, changes, view)
         };
         let candidates: Vec<Candidate> = match (previous, &changes) {
             (Some(pass), Some(changes)) if pass.complete => {
@@ -579,9 +665,9 @@ impl Game {
                         owners.insert(owner, skippable(owner, &view));
                     }
                 }
-                for &owner in &pass.frozen {
+                for &owner in pass.frozen.iter().chain(&pass.carried) {
                     if later(&owner) {
-                        owners.entry(owner).or_insert(false);
+                        owners.insert(owner, false);
                     }
                 }
                 owners
@@ -616,9 +702,51 @@ impl Game {
         candidates
     }
 
+    /// Whether `owner`'s noted work is still waiting after `changes`: the
+    /// skip proof of the module documentation.
+    fn waiting_unaffected(
+        &self,
+        owner: ActorId,
+        waiting: Waiting,
+        changes: &crate::affected_observers::ChangeScope,
+        view: &crate::affected_observers::FootprintView<'_>,
+    ) -> bool {
+        // Unchanged owner and target records keep the work's plan,
+        // eligibility and contextual recovery as they were recorded.
+        self.tick < waiting.until
+            && !changes.observers.contains(&owner)
+            && !changes.observers.contains(&waiting.target)
+            && !self.physics.displaced.contains(&owner)
+            && !self.actor_frozen(waiting.target)
+            && view.unseen(owner, waiting.stamp, &changes.regions)
+    }
+
+    /// The first tick at which `owner`'s waiting work, aimed at `target`,
+    /// may need a visit with its inputs otherwise unchanged. Before it, the
+    /// work is not yet due, and the eligible check's only reads of time,
+    /// each party's creature projection, stay as they are now: see
+    /// [`Game::creature_projection_span`]. A span that proves only the
+    /// current clock gives the next tick.
+    fn preparation_waits_until(&self, owner: ActorId, target: ActorId) -> Option<u64> {
+        let preparation = self.preparation(owner)?;
+        let mut until = if preparation.active {
+            preparation.started.checked_add(preparation.remaining)?
+        } else {
+            u64::MAX
+        };
+        for party in [owner, target] {
+            until = until.min(match self.creature_projection_span(party) {
+                ProjectionSpan::Always => u64::MAX,
+                ProjectionSpan::Within { end, .. } => end,
+                ProjectionSpan::AtClock => self.actor_clock(party).checked_add(1)?,
+            });
+        }
+        Some(until)
+    }
+
     /// The target of `owner`'s work, when that work stays waiting for as
-    /// long as the inputs of its eligible check are unchanged. Its due time
-    /// is part of the owner's record, so it stays not due at this tick.
+    /// long as the inputs of its eligible check are unchanged, before the
+    /// tick [`Game::preparation_waits_until`] gives.
     fn waiting_preparation_target(&self, owner: ActorId) -> Option<ActorId> {
         // One lookup of the owner serves its record, scope and recovery.
         let actor = self.actors.get(&owner)?;

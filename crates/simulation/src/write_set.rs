@@ -59,9 +59,10 @@ pub enum WorldState {
     FuelledItems,
     /// Which actors have recorded preparation work.
     PreparationOwners,
-    /// Whether the latest preparation pass at this tick left every owner
-    /// with work settled, with nothing changed since. A later pass at the
-    /// same tick then visits only what its own changes reach.
+    /// Whether the latest preparation pass, at this tick or before, left
+    /// every owner with work accounted for, with nothing changed since. A
+    /// later pass then visits only what its own changes and the clock
+    /// reach.
     PreparationSettlement,
     /// Whether the latest awareness reconciliation at this tick is unchanged
     /// since. A later one at the same tick then visits only what its own
@@ -363,10 +364,10 @@ impl Game {
             WorldState::Script,
             *script != base.script || *hook_mask != base.hook_mask,
         );
-        // A later pass at this tick skips owners only while every one was
-        // left settled; a transition that unsettles them, or changes the
-        // game while they are unsettled, orders the passes that relied on it.
-        // Without a record at this tick, a later pass relies on none.
+        // A later pass skips owners only while every one was left settled; a
+        // transition that unsettles them, or changes the game while they are
+        // unsettled, orders the passes that relied on it. Without a record
+        // no later than this tick, a later pass relies on none.
         let settled = self.preparations_settled();
         record.world(
             WorldState::PreparationSettlement,

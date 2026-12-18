@@ -649,6 +649,55 @@ fn corridor(x: i32) -> Location {
     }
 }
 #[test]
+fn a_dark_light_refresh_reads_no_reference_point_target() {
+    let (mut game, _) = corridor_torch_observer(2, 4);
+    let torch = game.emitter_signature().0[0].0;
+    // A second reference point follows an actor in region 2, which nothing
+    // else the refresh reads stands in.
+    let other = game
+        .spawn_actor(
+            Location {
+                region: RegionId(2),
+                position: Position { x: 5, y: 1, z: 0 },
+            },
+            std::num::NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    game.add_reference_point(crate::ReferencePoint {
+        target: crate::ReferenceTarget::Actor(other),
+        active_radius: Some(0),
+        load_radius: Some(0),
+        observes: true,
+    })
+    .unwrap();
+    game.host_region_continuation = true;
+    let refresh = |game: &mut Game| {
+        let recording = crate::read_set::Recording::start();
+        game.refresh_light_boundary();
+        recording.finish()
+    };
+    game.light_settled = Some(game.light_settled_now());
+    let lit = refresh(&mut game);
+    assert!(
+        lit.regions.contains(&RegionId(2)),
+        "a lit refresh compares where reference targets see from: {lit:?}"
+    );
+    assert!(game.light_region_boundary().is_none());
+    game.set_item_light(torch, false).unwrap();
+    game.light_settled = Some(game.light_settled_now());
+    let dark = refresh(&mut game);
+    assert!(
+        !dark.regions.contains(&RegionId(2)),
+        "a dark state is never compared by its references: {dark:?}"
+    );
+    assert!(game.light_region_boundary().is_none());
+    // Lighting it again is still a change residency must settle.
+    game.set_item_light(torch, true).unwrap();
+    game.refresh_light_boundary();
+    assert!(game.light_region_boundary().is_some());
+}
+
+#[test]
 fn torch_managed_motion_needing_no_new_region_continues_without_a_boundary() {
     let (mut game, actor) = corridor_torch_observer(2, 4);
     let tick = game.tick();

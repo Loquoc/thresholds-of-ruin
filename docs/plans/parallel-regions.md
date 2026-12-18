@@ -557,6 +557,51 @@ commits wait for a region the commit before them wrote, 819 are barriers
 and 701 wait for the latest barrier. Scans no longer serialize the run.
 Where its writes land does.
 
+**Why region reads chained every commit.** The workload runs its AI in actor
+order, and its actors are numbered region by region, so each cycle runs
+regions 1 to 20 in turn. Every commit read the regions on either side of its
+own, and usually region 1, so every commit depended on the one before it:
+12,763 of 12,763 consecutive pairs. Removing every barrier from the estimate
+still gave 1.0. If each commit read only its own region and region 1, four
+workers would reach 2.46. The neighbour reads came from four proofs that were
+coarser than the checks they stand for:
+
+- **Hearing in the footprint.** An observer's footprint includes the regions
+  its hearing scene reaches, and the scene builder's read set takes in whole
+  linked regions. But only attack-sound alerts read hearing, and they test
+  single cells. The preparation skip and awareness reconciliation now test
+  the regions the observer sees or senses by local awareness. An attack
+  listener is unreached when its seen regions miss the attacker's body and
+  its recorded heard cells miss the attack's source and impact cells.
+- **Preparations across ticks.** A preparation pass measured from a record
+  only at the same tick, and a visit that changed something discarded the
+  record. A noted owner's proof now lasts until its work is due or either
+  party's creature projection may change. A pass whose own visits changed
+  something still leaves a record, carrying the owners its changes reached.
+- **The scheduler.** Settling read the next actor's readiness into the
+  transaction. The next actor, which is in the next region, is scheduler
+  state, answered in commit order like the next actor's identity.
+- **Light references.** Every residency check read each reference point's
+  target, the player in region 1, even with no light burning, when the
+  references are never compared.
+
+The same 64-step run after each step. The preparation change alone left
+lookahead at 1.0, since the hearing footprint still reached the neighbours:
+
+| Measure | Preparations across ticks | Seen footprints | Scheduler, light | Heard cells |
+| --- | ---: | ---: | ---: | ---: |
+| Commits reading only regions they write | 235 | 397 | 9,209 | 10,590 |
+| Consecutive commits that depend | 12,763 | 7,194 | 6,848 | 5,448 |
+| Lookahead, 2 / 4 / 8 workers | 1.0 / 1.0 / 1.0 | 1.47 / 1.80 / 2.17 | 1.50 / 1.85 / 2.25 | 1.63 / 2.16 / 2.82 |
+| The same, clock advances not barriers | 1.0 / 1.0 / 1.0 | 1.49 / 1.89 / 2.39 | 1.53 / 1.94 / 2.48 | 1.67 / 2.27 / 3.10 |
+
+Gameplay was identical in every run: the same moves, strikes and saved
+bytes. Five actors share each region, so consecutive turns in one region
+still depend; that alone bounds four workers near 2.6. The remaining
+neighbour reads are attack listeners whose hearing reaches the attack, which
+is a real dependency, and due preparations at clock advances. The estimate
+does not yet charge the commit thread's serial cost (step 5).
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
