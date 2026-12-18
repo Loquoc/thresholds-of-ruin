@@ -289,6 +289,13 @@ impl Equipment {
         }
     }
 
+    /// All head items reserve the same hood and veil slots. Ear coverage,
+    /// style and finish only affect the separately cached head.
+    pub(in crate::creatures) fn project_head_slot_for_body(&mut self) {
+        self.head = self.head.map(|_| HeadItem::SteelHelm);
+        self.finishes.head = None;
+    }
+
     pub(crate) fn retain_worn_finishes(&mut self) {
         if self.shirt.is_none() {
             self.finishes.shirt = None;

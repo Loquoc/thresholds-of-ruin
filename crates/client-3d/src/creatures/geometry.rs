@@ -1326,6 +1326,17 @@ impl ModelKeys<'_> {
             None
         };
         selected.finishes = gear.finishes;
+        if matches!(
+            part,
+            "torso" | "hips" | "arml" | "armr" | "fore" | "forel" | "forer" | "peplum"
+        ) || part
+            .strip_prefix("template/")
+            .unwrap_or(part)
+            .strip_prefix("skirt")
+            .is_some_and(|index| index.bytes().all(|c| c.is_ascii_digit()))
+        {
+            selected.project_head_slot_for_body();
+        }
         selected.retain_worn_finishes();
         let dye = self.look.livery.and_then(|finish| {
             if self.look.style == Style::Sentinel && self.look.outfit.is_none() {

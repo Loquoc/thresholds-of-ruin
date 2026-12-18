@@ -139,6 +139,40 @@ fn check_upper_arms(first: Look, second: Look, shared: bool) {
 }
 
 #[test]
+fn helmet_changes_share_body_meshes_without_losing_the_raised_hood() {
+    use tor_protocol::livery::Livery;
+    let wearer = |head: Option<(&str, Livery)>| {
+        let mut gear = Equipment::default();
+        gear.select_finished("hooded-cloak", Some(Livery::ROYAL))
+            .unwrap();
+        gear.select_finished("plate-mail", Some(Livery::CRIMSON))
+            .unwrap();
+        if let Some((item, dye)) = head {
+            gear.select_finished(item, Some(dye)).unwrap();
+        }
+        Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .liveried(Some(Livery::SOLAR))
+        .equipped(gear)
+    };
+    let helm = wearer(Some(("crested-helmet", Livery::ROYAL)));
+    let body = [J::Torso, J::Hips];
+    check_limbs(
+        helm.clone(),
+        wearer(Some(("fedora", Livery::VERDANT))),
+        body,
+        true,
+    );
+    check_limbs(helm, wearer(None), body, false);
+}
+
+#[test]
 fn trouser_thigh_reuse_preserves_cut_pigment_and_accessories() {
     let zombie = |hair, build, woman| {
         Look::with_choice(
