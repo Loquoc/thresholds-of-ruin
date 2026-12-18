@@ -1264,7 +1264,11 @@ impl Game {
                 identified,
             ),
             presentation: None,
-            corpse: identified.then(|| item.corpse.clone()).flatten(),
+            corpse: item
+                .corpse
+                .as_ref()
+                .filter(|_| identified)
+                .map(crate::CorpseState::appearance),
             class: item.spec.class,
             description: item_description(name),
             id: item_id,
@@ -1467,7 +1471,11 @@ impl Game {
                             item.spec.class.unknown_identity()
                         },
                         knowledge,
-                        corpse: identified.then(|| item.corpse.clone()).flatten(),
+                        corpse: item
+                            .corpse
+                            .as_ref()
+                            .filter(|_| identified)
+                            .map(crate::CorpseState::appearance),
                         class: item.spec.class,
                         description: item_description(name),
                         id: item_id,

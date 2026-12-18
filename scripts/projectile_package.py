@@ -15,7 +15,7 @@ from rogue_roster_package import PRODUCTION, encounter
 def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed_dagger=False,
                        offhand_mace=False, off_axis_target=False, occupied_landing=False,
                        miss_kestrel=False, ground_arrows=0, elevated_kestrel=False, unexamined_carried_arrows=False,
-                       flyby_lit=None, recovery_piles=False, distinct_arrow_recipes=False):
+                       flyby_lit=None, recovery_piles=False, distinct_arrow_recipes=False, rolled_ground=False):
     flyby = flyby_lit is not None
     species_id = "kestrel" if miss_kestrel or elevated_kestrel or flyby else "emu"
     height = 3 if flyby else 6 if short_ranges or elevated_kestrel else 2
@@ -53,7 +53,8 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
         ]
     if ground_arrows:
         region.setdefault("items", []).append(
-            {"id": 51, "at": [1, 2, 0], "archetype": "rogue.arrow", "quantity": ground_arrows}
+            {"id": 51, "at": [1, 2, 0], "archetype": "rogue.generated_arrow" if rolled_ground else "rogue.arrow",
+             "quantity": ground_arrows}
         )
     manifest["id"] = "projectile-client-acceptance"
     character = manifest["characters"][0]
@@ -100,7 +101,7 @@ def projectile_package(test, *, short_ranges=False, primary_dagger=False, cursed
     species_path.write_text(toml_source(species), encoding="utf-8", newline="\n")
     items_path = package / "catalog/items.toml"
     items = tomllib.loads(items_path.read_text(encoding="utf-8"))
-    if distinct_arrow_recipes:
+    if distinct_arrow_recipes or rolled_ground:
         # Force a mundane result without relying on the random sequence of the encounter.
         policy = items["item_recipes"]["rogue.generated_arrow"]["equipment_generation"]
         policy.update(curse_percent=0, enchant_percent=0)

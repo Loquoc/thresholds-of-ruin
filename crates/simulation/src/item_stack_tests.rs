@@ -102,6 +102,100 @@ fn round_trip(game: &Game) -> Game {
 }
 
 #[test]
+fn repeated_arrow_records_share_one_restored_definition_without_losing_state() {
+    let (mut game, owner, ..) = fixture();
+    let at = game.actors[&owner].location;
+    let recipes = [arrows(false), arrows(true)];
+    let mut current = Vec::new();
+    let mut previous = Vec::new();
+    let mut ids = Vec::new();
+    for i in 0..64 {
+        let recipe = &recipes[i % 2];
+        let id = game
+            .place_item_stack(102 + i as u64, at, None, 3, recipe.clone())
+            .unwrap();
+        ids.push(id);
+        let record = serde_json::to_value(&game.items[&id]).unwrap();
+        assert!(record.get("initialization").is_none());
+        assert!(record["spec"].get("equipment_generation").is_none());
+        current.push(record.clone());
+        // Reconstruct the two pre-split fields for an equal-state size
+        // comparison only. This is not a save reader or a timing benchmark.
+        let mut old = record;
+        let origin = old.as_object_mut().unwrap().remove("origin").unwrap();
+        old["spec"]["archetype"] = origin["recipe"].clone();
+        old["spec"]["equipment_generation"] =
+            serde_json::to_value(recipe.initialization.equipment_generation).unwrap();
+        previous.push(old);
+    }
+    let previous_size = serde_json::to_vec(&previous).unwrap().len();
+    let current_size = serde_json::to_vec(&current).unwrap().len();
+    assert!(current_size < previous_size);
+    assert_ne!(previous[0]["spec"], previous[1]["spec"]);
+    assert_eq!(current[0]["spec"], current[1]["spec"]);
+    let restored = round_trip(&game);
+    assert_eq!(restored, game);
+    let first = &restored.items[&ids[0]].spec;
+    assert!(ids
+        .iter()
+        .all(|id| first.shares_storage(&restored.items[id].spec)));
+    eprintln!(
+        "64 arrow records, compact JSON bytes: previous={previous_size} current={current_size}"
+    );
+}
+
+#[test]
+fn class_alone_does_not_grant_capabilities_or_merge_different_materials() {
+    let (mut game, owner, ..) = fixture();
+    let at = game.actors[&owner].location;
+    let mut ids = Vec::new();
+    for (i, class) in [
+        ItemClass::Misc,
+        ItemClass::Weapon,
+        ItemClass::Armor,
+        ItemClass::Potion,
+        ItemClass::Food,
+        ItemClass::Corpse,
+        ItemClass::Tool,
+        ItemClass::Amulet,
+        ItemClass::Ring,
+        ItemClass::Scroll,
+        ItemClass::Spellbook,
+        ItemClass::Wand,
+        ItemClass::Coin,
+        ItemClass::Gem,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut spec = ItemSpec::ordinary("item.test.sample".parse().unwrap(), "sample".into());
+        spec.class = class;
+        spec.properties.insert("material".into(), "cloth".into());
+        let id = game
+            .place_item_stack(110 + i as u64, at, None, 1, spec.clone())
+            .unwrap();
+        assert_eq!(*game.items[&id].spec, spec);
+        assert_eq!(game.items[&id].origin, crate::ItemOrigin::Direct);
+        assert!(game.items[&id].charges.is_none() && game.items[&id].corpse.is_none());
+        ids.push(id);
+    }
+    let mut gem = (*game.items[ids.last().unwrap()].spec).clone();
+    gem.stackable = true;
+    let first = game
+        .place_item_stack(150, at, Some(owner), 2, gem.clone())
+        .unwrap();
+    gem.properties.insert("material".into(), "glass".into());
+    let other = game.place_item_stack(151, at, None, 1, gem).unwrap();
+    assert_ne!(
+        game.prepare_transfer(owner, other, None, true)
+            .unwrap()
+            .result(),
+        first
+    );
+    assert_eq!(round_trip(&game), game);
+}
+
+#[test]
 fn arrow_generation_pins_owner_draws_retry_and_restore() {
     let (mut game, owner, ..) = fixture();
     let at = game.actors[&owner].location;
@@ -199,7 +293,8 @@ fn stack_keys_reject_each_distinct_per_unit_field_and_nonstackable_items() {
             6 => changed.condition.damage_enchantment = 1,
             7 => changed.charges = Some(1),
             8 => {
-                changed.corpse = Some(crate::CorpseAppearance {
+                changed.corpse = Some(crate::CorpseState {
+                    death_tick: 0,
                     actor: ActorId(9),
                     asset: None,
                     gender: None,

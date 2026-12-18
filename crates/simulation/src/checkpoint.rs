@@ -1869,6 +1869,9 @@ impl Game {
             && item.corpse.as_ref().is_none_or(|corpse| {
                 item.spec.class == crate::ItemClass::Corpse
                     && !item.spec.stackable
+                    && corpse.death_tick <= self.tick
+                    && !item.spec.properties.contains_key("actor")
+                    && !item.spec.properties.contains_key("death_tick")
                     && corpse.actor.0 != 0
                     && self.actor_issued(corpse.actor)
             })

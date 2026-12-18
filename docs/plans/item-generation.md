@@ -1,12 +1,10 @@
 # Item generation, definitions and instances
 
-**Dedicated refactoring milestone · in progress.** See the
-[proposed model and upgrade sequence](item-refactor-review.md) and
-[roadmap](README.md#roadmap). Compatibility changes are authorized.
-The maintainer approved choices A, B and C. Work began with the arrow regression and deterministic generation tests.
-[Current items](../reference/items.md), [observer knowledge](../reference/item-knowledge.md)
-and [current compatibility](../status.md#current-compatibility) remain authoritative
-until the corresponding changes ship.
+**Implementation complete on the feature branch.** The maintainer approved
+[choices A, B and C](item-refactor-review.md). See the [local qualification](#local-qualification)
+and [roadmap](README.md#roadmap). The [item reference](../reference/items.md),
+[observer knowledge](../reference/item-knowledge.md) and
+[current compatibility](../status.md#current-compatibility) describe the implemented contracts.
 
 ## Outcome
 
@@ -56,12 +54,11 @@ deduplication. Use value equality even if interning is unavailable.
 - **Item ID** remains the target for commands, reservations and remembered
   facts. A reference to a unique quest item must survive movement and restore.
 - **Origin** is diagnostic unless an explicit rule makes a fact consequential.
-  Proposed wizard output retains the originating recipe for a single origin,
+  Wizard output retains the originating recipe for a single origin,
   reports mixed origins after unlike recipes merge, and distinguishes direct
   creation. Copy that bounded tag on split. Keep exact creation receipts where
   already recorded. Exclude diagnostic origin from stack equality and ordinary
-  observations. Confirm this inspection change before replacing the current
-  single-recipe output. Per-unit lineage is outside scope.
+  observations. Per-unit lineage is outside scope.
 
 ## Implementation sequence
 
@@ -246,3 +243,42 @@ the repository's automatic CI plan and both platform aggregates for merge.
 Close the [roadmap](README.md#roadmap) entry and update the server report only
 after the reproduction, class matrix, format evidence and owning guides agree.
 Desktop deployment and any new gameplay milestone remain separately scoped.
+
+## Local qualification
+
+The implementation started from `d41c5dc1`. The first coordinated cutover
+was `ce070d32`. The follow-up covers corpse state, trap origin, class and
+restore tests, and real-client checks. The original desktop report is
+[recorded separately](../development/server-bugs.md#starting-and-found-arrows-stay-separate).
+No private save or credential is needed to reproduce it.
+
+| Contract | Evidence and result |
+| --- | --- |
+| Weapon and ammunition | [Stack tests](../../crates/simulation/src/item_stack_tests.rs) reproduce 26 plus 11 plus 14, block unequal knowledge, then retain the carried ID and 51 identified units. The actor and region streams preserve fixed, enchanted and cursed results, a rejected placement, retry, restore and the next word. [Weapon selection](../../crates/simulation/src/abilities/weapon_selection_tests.rs) exercises equipping one unit, payment and recovery. [Trap tests](../../crates/simulation/src/traps_hazards_tests.rs) check ordinary ammunition and repeated contacts. [Process pickup](../../scripts/test_discovery_process.py) preserves the missed shot's identity, origin and condition. |
+| Armor, rings and tools | [Corrosion](../../crates/simulation/src/abilities/corrosion_tests.rs) and [instance knowledge](../../crates/simulation/src/equipment_knowledge.rs) cover protection and signed potency. [Real magic item sessions](../../scripts/test_magic_items_process.py) cover ring choices, curses, depleted torch fuel, identification and remembered charges across source-free reopen. |
+| Wand, staff, scroll and potion | A device recipe with an upper bound of two retains capacity seven. The paid wand fixture reopens with its frozen plan and finishes with two charges out of three. [Staff sessions](../../scripts/test_rogue_staves_process.py) exercise both melee and exhaustion. [Control scroll tests](../../crates/simulation/src/control_scroll_tests.rs) check ground effects. [Potion contracts](../../scripts/utility_potions_service_contracts.py) check effects and disclosure. |
+| Food, coins and supplies | [Nutrition](../../crates/simulation/tests/it/nutrition.rs) distinguishes edible operands in pooled plans. [Supply lifecycle](../../crates/simulation/tests/it/supply_lifecycle.rs) checks reservations and malformed records. [Theft](../../crates/simulation/src/theft_merge_tests.rs) checks owned quantities, full definition differences and recipient selection. |
+| Amulet and corpse | [Unique retrieval](../../crates/server/src/unique_retrieval_tests.rs) checks alternate creation paths, rewind, movement and restart. [Death and pickup](../../scripts/test_adventure_process.py) checks the carried body's private death tick, source actor, disclosed appearance and source-free restore. Missing or future death ticks fail the [simulation checks](../../crates/simulation/src/lifecycle_growth_tests.rs). |
+| Gem, spellbook and miscellaneous | The all-class round trip uses ordinary cloth with no implicit capabilities, direct placement and same-name gems differing only in material. A class grants no spell, protection or device action on its own. |
+| Delayed creation and history | [Carried stock](../../crates/simulation/src/spawn_carried_loot_tests.rs) crosses an encoded checkpoint before entering another region and compares the complete game on return. [Floor activation](../../scripts/test_floor_activation_process.py) deletes the source and checks one entry receipt. [Wizard Text](../../scripts/test_wizard_process.py) rewinds a merged stack to its original recipe, repeats the take and reopens without the source. [ASCII](../../scripts/test_projectile_process.py) retains a selected stack across pickup and shows nine arrows before and after reopening. A new client chooses its quiver afresh. |
+
+The repeated-item test serializes 64 three-arrow stacks, alternating ordinary
+and generated recipes. Compact JSON for those records measured 64,257 bytes.
+Reconstructing the two old recipe fields on the same realized records instead
+of the new origin measured 67,969 bytes, a reduction of 3,712 bytes (5.5%).
+The two former structural values become one definition. After decoding the
+checkpoint all 64 stacks share one definition allocation and retain their
+individual states. Inline encoding still repeats the definition on disk.
+This measures item records and retained definition sharing only. It does not estimate
+compressed archive size, peak memory or elapsed restore time.
+
+The [real writer test](../../crates/server/src/save_scenario_tests.rs) generated and then
+verified the scenario fixture for save format 107 and ruleset `interactions-v74`.
+All 54 live package certificates were regenerated and checked for checkout
+consistency. The public protocol stayed unchanged. See the [compiler boundary](../architecture/scenario-compilation.md#item-creation)
+for the source and runtime split. Historical saves require their matching build.
+
+Qualification used focused Windows debug checks. No release speed claim is
+made. Publishing, automatic CI on the proposed head, merge and desktop
+deployment are separate gates. The [future gameplay cases](item-ontology.md)
+remain design work.

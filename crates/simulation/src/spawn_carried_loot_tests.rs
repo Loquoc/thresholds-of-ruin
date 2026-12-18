@@ -362,6 +362,8 @@ fn carried_stock_survives_checkpoint_and_revisit_with_exact_ownership() {
     let first = game.activations_since(0).unwrap();
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
+    let bytes = serde_json::to_vec(&(snapshot, shared)).unwrap();
+    let (snapshot, shared) = serde_json::from_slice(&bytes).unwrap();
     let mut restored = Game::restore_checkpoint(snapshot, &shared, game.content.clone()).unwrap();
     assert_eq!(restored, game);
     let mut original = game.clone();
@@ -379,6 +381,10 @@ fn carried_stock_survives_checkpoint_and_revisit_with_exact_ownership() {
     // same identities as it does without the checkpoint.
     assert_eq!(restored.next_runtime_item_id(1), runtime(1, 2));
     assert_eq!(restored.item_ids, original.item_ids);
+    assert_eq!(
+        restored, original,
+        "future births, draw streams and receipts must match"
+    );
     assert!(restored.activation_state_valid());
 }
 

@@ -32,6 +32,35 @@ def _native_ambiguous_command_letter(case, window, native):
 class DiscoveryProcesses(ProcessTestCase):
     graphical = True
 
+    @non_graphical
+    def test_missed_trap_arrow_retains_ordinary_origin_through_pickup(self):
+        from status_condition_package import checkpoint
+        data = fixture(dc=100)
+        region = data["regions"][0]
+        region["items"] = []
+        region["traps"] = [{"id": 1, "at": [2, 2, 0], "dc": 100, "kind": {
+            "kind": "arrow", "attack_bonus": -100, "ammunition": "rogue.arrow"}}]
+        package = write_package(self, data, "arrow-origin")
+        self.server("--checkpoint-interval", 1, scenario=package)
+        owner, _ = self.client()
+        stepped = self.act(owner, {"type": "move", "direction": "east"})
+        self.assertIsNone(stepped["error"])
+        arrow, = [row["item"] for row in observation(stepped)["ground_items"]]
+        self.assertEqual((arrow["quantity"], arrow["name"]), ("1", "arrow"))
+        self.assertNotIn("origin", arrow)
+        before = checkpoint(self, owner)
+        item_id, = before["items"]
+        shot = before["items"][item_id]
+        self.assertEqual(shot["origin"], {"recipe": "rogue.arrow"})
+        taken = self.act(owner, {"type": "take", "item": arrow["id"], "quantity": None})
+        self.assertIsNone(taken["error"])
+        after = checkpoint(self, owner)
+        self.assertEqual(list(after["items"]), [item_id])
+        carried = after["items"][item_id]
+        self.assertEqual(carried["location"], {"Carried": 1})
+        for key in ("origin", "spec", "quantity", "condition"):
+            self.assertEqual(carried[key], shot[key])
+
     def snapshot(self, client):
         frame = self.request(client, {"type": "snapshot"})
         self.assertIsNone(frame["error"])

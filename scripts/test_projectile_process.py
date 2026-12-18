@@ -1035,7 +1035,8 @@ class ProjectileProcesses(ProcessTestCase):
         self.assertEqual(self.arrow_positions(frame), [])
 
     def test_ascii_pickup_merges_into_the_quivered_stack(self):
-        self.setup_encounter(primary_dagger=True, ground_arrows=3, unexamined_carried_arrows=True)
+        self.setup_encounter(primary_dagger=True, ground_arrows=3, unexamined_carried_arrows=True,
+                             rolled_ground=True)
         owner, initial = self.client()
         # Equal disclosed instance facts permit consolidation without using the
         # game to reveal a difference between known and unexamined ammunition.
@@ -1092,6 +1093,7 @@ class ProjectileProcesses(ProcessTestCase):
         self.assertIsNone(aim["quiver_notice"], "the prior quiver must still match without reselecting")
 
         self.key(window, "escape")
+        self.assert_arrow_inventory(window)
         self.flush_save()
         window.stop()
         self.probe.stop()
@@ -1099,9 +1101,24 @@ class ProjectileProcesses(ProcessTestCase):
         self.game.stop()
         shutil.rmtree(self.package)
         self.server(scenario=unrelated_fallback(self), seed=None)
-        _, restored = self.client()
+        window, restored = self.window()
         self.assertDisclosedStateEqual(restored["state"], done["state"])
         self.assertEqual(item(restored, "arrow")["id"], original["id"])
+        self.assert_arrow_inventory(window)
+        # A new client has no quiver history. Its one eligible choice must
+        # still be the retained stack and must not disclose a hidden bonus.
+        aim = self.key(window, "fire")
+        if not aim["projectile_prompt"]:
+            aim = self.ascii_frame(window, lambda f: not f["busy"] and f["projectile_prompt"])
+        self.assertEqual(aim["quiver_notice"], "You quiver the arrow.")
+        self.key(window, "escape")
+
+    def assert_arrow_inventory(self, window):
+        rows = self.key(window, "inventory")["inventory_rows"]
+        arrow, = [row for row in rows if "arrow" in row]
+        self.assertIn("9 x arrow", arrow)
+        self.assertNotIn("+0", arrow)
+        self.key(window, "escape")
 
     def test_ascii_reopens_last_accepted_square_after_target_moves_but_not_after_wait(self):
         self.setup_encounter(short_ranges=True, off_axis_target=True, primary_dagger=True)

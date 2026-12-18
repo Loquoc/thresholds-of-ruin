@@ -1,5 +1,6 @@
 """Wizard acceptance through the actual server, text client and native ASCII window."""
 import os
+import shutil
 import subprocess
 import unittest
 
@@ -22,6 +23,68 @@ class WizardProcesses(ProcessTestCase):
         frame = self.ascii_frame(client, lambda f: f["state"] is not None and not f["busy"])
         self.assertTrue(frame["window_open"])
         return client, frame
+
+    @non_graphical
+    def test_rewind_and_resume_across_a_mixed_recipe_pickup(self):
+        from process_harness import package_path
+        package = self.directory / "arrow-rewind"
+        shutil.copytree(package_path("items"), package)
+        manifest = package / "scenario.toml"
+        source = manifest.read_text(encoding="utf-8").replace("[archetypes.arrow]", "[items.arrow]")
+        manifest.write_text(source + '\n[item_recipes.loot]\ndefinition = "arrow"\n', encoding="utf-8")
+        region = package / "regions/1.toml"
+        source = region.read_text(encoding="utf-8").replace(
+            'archetype = "arrow", quantity = 5', 'archetype = "loot", quantity = 5')
+        region.write_text(source, encoding="utf-8")
+        subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                       check=True, capture_output=True)
+        server = self.server(wizard=True, scenario=package)
+        wizard, _ = self.text()
+        observer, initial = self.client(observe=True)
+
+        def arrows(frame):
+            return {row["item"]["quantity"]: row["item"]["id"]
+                    for row in frame["state"]["observation"]["ground_items"]
+                    if row["item"]["name"] == "arrow"}
+
+        def snapshot():
+            return self.request(observer, {"type": "snapshot"})
+
+        def take(quantity):
+            target = arrows(snapshot())[quantity]
+            self.assertIn("You pick up", wizard.command(f"take #{target}"))
+            return snapshot()
+
+        self.assertEqual(set(arrows(initial)), {"10", "5", "2"})
+        before = take("10")
+        boundary = before["history"][-1]["id"]
+        first, = before["state"]["observation"]["inventory"]
+        self.assertEqual(first["quantity"], "10")
+        # 10 is the authored physical ID, independent of the observer's handle.
+        self.assertIn("recipe=arrow", wizard.command("wizard item inspect 10"))
+        merged = take("5")
+        stack, = merged["state"]["observation"]["inventory"]
+        self.assertEqual((stack["id"], stack["quantity"]), (first["id"], "15"))
+        self.assertIn("15 x arrow", wizard.command("inventory"))
+        self.assertIn("origin=mixed", wizard.command("wizard item inspect 10"))
+        self.assertNotIn("origin=mixed", str(merged["state"]))
+        self.assertNotIn("Server error", wizard.command(f"wizard rewind {boundary}"))
+        restored = snapshot()
+        self.assertNotEqual(restored["branch"], before["branch"])
+        self.assertDisclosedStateEqual(restored["state"], before["state"])
+        self.assertIn("recipe=arrow", wizard.command("wizard item inspect 10"))
+        self.assertDisclosedStateEqual(take("5")["state"], merged["state"])
+        self.assertIn("origin=mixed", wizard.command("wizard item inspect 10"))
+        self.flush_save()
+        observer.stop()
+        wizard.stop()
+        server.stop()
+        shutil.rmtree(package)
+        self.server(wizard=True, scenario="items", seed=None)
+        player, _ = self.text(TOKEN)
+        self.assertIn("15 x arrow", player.command("inventory"))
+        _, resumed = self.client(observe=True)
+        self.assertDisclosedStateEqual(resumed["state"], merged["state"])
 
     def test_scripted_wizard_scenario_rewind_multiple_frontends_and_disabled_resume(self):
         server = self.server(wizard=True)

@@ -22,6 +22,12 @@ carried stack ID. A split keeps its origin and merging different origins
 produces a mixed origin. Wizard inspection can report this distinction.
 Ordinary observation continues to respect identification.
 
+The death of a creature captures its source actor, death tick and body
+appearance on the corpse instance. The appearance follows existing visibility
+rules. Its private death clock stays out of inventory and ground reports.
+Recoverable trap arrows keep the ordinary ammunition recipe key, so a trap
+cannot introduce a random enchantment.
+
 ## Ordinary play
 
 After setting the server token as described in the [README](../../README.md), run

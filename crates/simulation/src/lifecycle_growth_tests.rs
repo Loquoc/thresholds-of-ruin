@@ -62,8 +62,18 @@ fn corpse_captures_appearance_before_the_actor_can_change() {
     assert_eq!(corpse.spec.identity, captured_identity);
     let value = serde_json::to_value(corpse).unwrap();
     assert_eq!(value["corpse"], serde_json::json!({
-            "actor": 2, "asset": "creature.humanoid.sentinel.red"
+            "actor": 2, "death_tick": game.tick(), "asset": "creature.humanoid.sentinel.red"
         }), "a corpse needs its captured source identity and appearance, independent of its name or the current actor record");
+    assert!(value["spec"]["properties"].as_object().unwrap().is_empty());
+    let mut malformed = value.clone();
+    malformed["corpse"]
+        .as_object_mut()
+        .unwrap()
+        .remove("death_tick");
+    assert!(serde_json::from_value::<crate::Item>(malformed).is_err());
+    let mut future = corpse.clone();
+    future.corpse.as_mut().unwrap().death_tick = game.tick() + 1;
+    assert!(!game.item_state_valid(corpse_id, &future));
     game.apply_transfer(corpse_id, corpse_id, 1, ItemLocation::Carried(ActorId(1)))
         .unwrap();
     let inventory = game.observe(ActorId(1)).unwrap().inventory;

@@ -1799,10 +1799,6 @@ impl Game {
             format!("{} corpse", combat.identity.name),
         );
         spec.class = crate::ItemClass::Corpse;
-        spec.properties
-            .insert("actor".into(), outcome.id.0.to_string());
-        spec.properties
-            .insert("death_tick".into(), self.tick.to_string());
         if let Some(preparation) = actor.cancel_preparation() {
             if preparation.plan.ability_id().is_some() {
                 outcome.events.push(CombatEvent::SequenceEnded {
@@ -1822,7 +1818,8 @@ impl Game {
             fuel: None,
             condition: crate::armor::ItemCondition::default(),
             charges: None,
-            corpse: Some(crate::CorpseAppearance {
+            corpse: Some(crate::CorpseState {
+                death_tick: self.tick,
                 actor: outcome.id,
                 asset: actor.current_body_asset(),
                 gender: actor.current_body_gender(),
