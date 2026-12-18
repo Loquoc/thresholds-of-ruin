@@ -456,6 +456,22 @@ step 0-37 before the fix, when region 1 froze as region 5 loaded.
 
 ## Investigated reports
 
+### Starting and found arrows stay separate
+
+**Open.** On desktop ASCII build `81efdad74443`, Rogue seed 42, the player
+carried 26 starting arrows. The 11 and 14 found arrows combined. After
+identification at entry 5814, dropping and taking the 25 at entries 5820
+and 5822 kept them separate from the 26. The report is at tick 212210.
+Both stacks were uncursed with zero hit and damage bonuses. The saved
+equipment facts match. The two specifications differ in archetype and
+equipment generation policy, both included in the current physical stack key.
+
+The [item refactoring milestone](../plans/item-generation.md) proposes that
+ordinary pickup retain the carried ID and yield 51 when condition, knowledge
+and transfer eligibility agree. Reproduce through ordinary play with a
+controlled fixture and verify mismatched knowledge still blocks the merge
+before closing this report.
+
 ### A purchase's resolution seemed to precede its changed observation
 
 In two loaded full process runs on the structured identity branch, a vampire
