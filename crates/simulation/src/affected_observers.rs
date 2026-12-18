@@ -163,6 +163,7 @@ impl Excluded {
         self.0.binary_search(&observer).is_ok()
     }
 
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = ActorId> + '_ {
         self.0.iter().copied()
     }

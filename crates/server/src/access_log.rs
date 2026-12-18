@@ -110,8 +110,21 @@ fn barrier(access: &CommitAccess) -> bool {
 /// wrote other world-wide state, waits for every earlier commit, and every
 /// later commit waits for it.
 pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
+    lookahead(log, workers).0
+}
+
+/// [`lookahead_rate`], and what held each commit that waited for an earlier
+/// commit rather than for a worker: `barrier` for a barrier, `fence` for the
+/// latest barrier, `region` for a region it read, or the keyed world-wide
+/// state it read. Ties name the first of those.
+pub fn lookahead_waits(log: &[CommitAccess], workers: usize) -> BTreeMap<String, usize> {
+    lookahead(log, workers).1
+}
+
+fn lookahead(log: &[CommitAccess], workers: usize) -> (f64, BTreeMap<String, usize>) {
+    let mut waits = BTreeMap::<String, usize>::new();
     if log.is_empty() {
-        return 0.0;
+        return (0.0, waits);
     }
     let mut free: BinaryHeap<std::cmp::Reverse<u64>> =
         (0..workers.max(1)).map(|_| std::cmp::Reverse(0)).collect();
@@ -119,18 +132,33 @@ pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
     let mut keyed: BTreeMap<WorldState, u64> = BTreeMap::new();
     let (mut fence, mut latest) = (0u64, 0u64);
     for access in log {
-        let ready = if barrier(access) {
-            latest
+        let (ready, cause) = if barrier(access) {
+            (latest, "barrier".to_owned())
         } else {
             let reads = access.reads.as_ref().expect("recorded");
             let regions = reads
                 .regions
                 .iter()
-                .filter_map(|region| written.get(region));
-            let world = reads.world.iter().filter_map(|state| keyed.get(state));
-            regions.chain(world).copied().fold(fence, u64::max)
+                .filter_map(|region| written.get(region))
+                .map(|end| (*end, "region".to_owned()));
+            let world = reads
+                .world
+                .iter()
+                .filter_map(|state| keyed.get(state).map(|end| (*end, format!("{state:?}"))));
+            regions
+                .chain(world)
+                .fold((fence, "fence".to_owned()), |held, next| {
+                    if next.0 > held.0 {
+                        next
+                    } else {
+                        held
+                    }
+                })
         };
         let std::cmp::Reverse(worker) = free.pop().expect("worker");
+        if ready > worker {
+            *waits.entry(cause).or_default() += 1;
+        }
         let end = ready.max(worker) + 1;
         free.push(std::cmp::Reverse(end));
         latest = latest.max(end);
@@ -151,7 +179,7 @@ pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
             *last = (*last).max(end);
         }
     }
-    log.len() as f64 / latest as f64
+    (log.len() as f64 / latest as f64, waits)
 }
 
 /// A compact report of `log` for the measurement output.
@@ -208,6 +236,7 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
             "4": lookahead_rate(log, 4),
             "8": lookahead_rate(log, 8),
         },
+        "lookahead_waits_4_workers": lookahead_waits(log, 4),
     })
 }
 

@@ -523,10 +523,39 @@ A sampled trace of where the simulation phase first reads each region
 | portable light reference witnesses | 5% |
 | polymorph physics | 3% |
 
-The awareness pass is next. It takes the preparation pass's shape: a
-settled record of the observers it reconciled, and a later pass at the
-same tick visits only observers that changed, whose footprint the changes
-touch, or that the record does not cover.
+**Awareness pass, done.** It now takes the preparation pass's shape. Its
+record at a tick keeps each reconciled observer's engagement and the stamp
+its footprint was noted at, the AI actors it passed over as frozen, and the
+AI directory. A later pass at the same tick considers only these observers:
+
+- AI actors that changed since, or whose AI entry changed;
+- observers that were frozen then;
+- observers the record holds no footprint for;
+- observers whose recorded footprint the changes touch.
+
+Eligibility and engagement follow an observer's record and the clock, so an
+unchanged observer stays as it was; only the frozen bit is checked live.
+An attack's listeners use the same proof with the regions the attack
+reaches. `AwarenessSettlement` is the record's key, written by the same
+rule as the preparation settlement. The pre-check that asked whether any
+actor of an enemy faction existed anywhere is gone. Only perceivable
+subjects become hostile contacts, and the projection finds those.
+
+The same 64-step run, with the access log now naming what each waiting
+commit waited for:
+
+| Measure | Preparation pass done | Awareness pass done |
+| --- | ---: | ---: |
+| Commits that scan (barriers) | 3,794 | 820 |
+| Commits reading all 20 regions | 12,764 | 1,283 |
+| Commits reading 4 or 5 regions | 0 | 9,243 |
+
+The remaining barriers are clock advances (488), each scanning physics,
+creature time and the clock, plus a few hundred scans in scroll control,
+creature time and items. Lookahead is still 1.0. With four workers, 11,243
+commits wait for a region the commit before them wrote, 819 are barriers
+and 701 wait for the latest barrier. Scans no longer serialize the run.
+Where its writes land does.
 
 ### Settled boundaries and audiences
 

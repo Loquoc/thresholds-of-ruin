@@ -63,6 +63,10 @@ pub enum WorldState {
     /// with work settled, with nothing changed since. A later pass at the
     /// same tick then visits only what its own changes reach.
     PreparationSettlement,
+    /// Whether the latest awareness reconciliation at this tick is unchanged
+    /// since. A later one at the same tick then visits only what its own
+    /// changes reach.
+    AwarenessSettlement,
     /// Region streaming: frozen and detached regions.
     Lifecycle,
     /// Scenario policy, floor activation and retrieval objectives.
@@ -88,6 +92,7 @@ impl WorldState {
                 | Self::FuelledItems
                 | Self::PreparationOwners
                 | Self::PreparationSettlement
+                | Self::AwarenessSettlement
         )
     }
 }
@@ -367,6 +372,13 @@ impl Game {
             WorldState::PreparationSettlement,
             settled.is_some_and(|now| {
                 Some(now) != base.preparations_settled() || (!now && !record.writes.is_empty())
+            }),
+        );
+        let settled = self.awareness_settled();
+        record.world(
+            WorldState::AwarenessSettlement,
+            settled.is_some_and(|now| {
+                Some(now) != base.awareness_settled() || (!now && !record.writes.is_empty())
             }),
         );
         record.writes

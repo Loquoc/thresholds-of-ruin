@@ -39,6 +39,11 @@ fn independent_commits_run_together_up_to_the_worker_count() {
 fn a_commit_waits_for_the_last_writer_of_what_it_read() {
     let chain: Vec<_> = (0..4).map(|_| local(1)).collect();
     assert_eq!(lookahead_rate(&chain, 4), 1.0);
+    assert_eq!(
+        lookahead_waits(&chain, 4),
+        BTreeMap::from([("region".to_owned(), 3)]),
+        "each later commit waits for the region its predecessor wrote"
+    );
 
     // Region 2's second commit can run ahead of region 1's chain.
     let log = vec![local(1), local(1), local(2), local(2)];
@@ -59,6 +64,10 @@ fn barriers_wait_for_everything_and_everything_waits_for_them() {
     ] {
         let log = vec![local(1), local(2), barrier, local(1), local(2)];
         assert_eq!(lookahead_rate(&log, 4), 5.0 / 3.0);
+        assert_eq!(
+            lookahead_waits(&log, 4),
+            BTreeMap::from([("barrier".to_owned(), 1), ("fence".to_owned(), 2)])
+        );
     }
     // Commit-ordered world-wide writes alone are not barriers.
     let log = vec![local(1), local(2), local(3), local(4)];
@@ -81,6 +90,11 @@ fn keyed_world_state_orders_only_its_readers() {
     // runs beside them.
     let log = vec![admits.clone(), reads_count.clone(), local(4)];
     assert_eq!(lookahead_rate(&log, 4), 1.5);
+    assert_eq!(
+        lookahead_waits(&log, 4),
+        BTreeMap::from([("IntentionCount".to_owned(), 1)]),
+        "the wait names the keyed state"
+    );
     let log = vec![admits, local(3), local(4)];
     assert_eq!(lookahead_rate(&log, 4), 3.0);
 }

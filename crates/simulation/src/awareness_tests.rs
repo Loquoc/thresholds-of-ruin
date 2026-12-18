@@ -948,3 +948,82 @@ fn an_observer_thawed_without_a_payload_change_is_reconciled() {
         .expect("the subject is still a contact");
     assert_eq!(contact.source_at, game.actors[&SUBJECT].location);
 }
+
+/// A seven-region corridor of mutually hostile creatures: an observer in the
+/// first region and one in the seventh, and a bystander beside the first.
+fn settled_corridor() -> (Game, ActorId, ActorId, ActorId) {
+    let mut game = Game::region_corridor(42, 7, crate::test_creatures::content());
+    game.combat
+        .hostility
+        .insert("neutral".into(), ["neutral".into()].into());
+    let near = corridor_actor(&mut game, 1, 5, true);
+    let distant = corridor_actor(&mut game, 7, 6, true);
+    let bystander = corridor_actor(&mut game, 1, 3, false);
+    game.lifecycle.awareness_contexts = Default::default();
+    game.reconcile_awareness().unwrap();
+    assert_eq!(game.awareness_settled(), Some(true));
+    (game, near, distant, bystander)
+}
+
+#[test]
+fn a_settled_reconciliation_reads_only_the_observers_its_changes_reach() {
+    let (mut game, near, distant, bystander) = settled_corridor();
+    game.actors.get_mut(&bystander).unwrap().location.position.x -= 1;
+    assert_eq!(game.awareness_settled(), Some(false));
+    let mut canonical = game.clone();
+    canonical.lifecycle.awareness_contexts = Default::default();
+    let recording = crate::read_set::Recording::start();
+    game.reconcile_awareness().unwrap();
+    let reads = recording.finish();
+    canonical.reconcile_awareness().unwrap();
+    assert_eq!(game, canonical);
+    assert!(!reads.scanned(), "{:?}", reads.scans);
+    assert!(reads
+        .world
+        .contains(&crate::WorldState::AwarenessSettlement));
+    assert!(reads.regions.contains(&game.actors[&near].location.region));
+    assert!(
+        !reads
+            .regions
+            .contains(&game.actors[&distant].location.region),
+        "the distant observer's footprint misses the move: {reads:?}"
+    );
+    assert_eq!(game.awareness_settled(), Some(true));
+}
+
+#[test]
+fn only_transitions_that_unsettle_a_current_reconciliation_write_its_settlement() {
+    use crate::WorldState::AwarenessSettlement;
+    let written = |after: &Game, before: &Game| {
+        after
+            .write_set_since(before)
+            .world
+            .contains(&AwarenessSettlement)
+    };
+    let (settled, _, _, bystander) = settled_corridor();
+    let mut edited = settled.clone();
+    edited
+        .actors
+        .get_mut(&bystander)
+        .unwrap()
+        .location
+        .position
+        .x -= 1;
+    assert!(written(&edited, &settled), "the edit unsettles the record");
+    let mut further = edited.clone();
+    further.actors.get_mut(&bystander).unwrap().ready_at += 1;
+    assert!(written(&further, &edited), "an edit while unsettled");
+    let mut resettled = further.clone();
+    resettled.reconcile_awareness().unwrap();
+    assert_eq!(resettled.awareness_settled(), Some(true));
+    assert!(written(&resettled, &further), "settling it again");
+    let mut again = resettled.clone();
+    again.reconcile_awareness().unwrap();
+    assert!(!written(&again, &resettled), "nothing to reconcile");
+    let mut later = settled.clone();
+    later.tick += 1;
+    assert_eq!(later.awareness_settled(), None);
+    let base = later.clone();
+    later.actors.get_mut(&bystander).unwrap().ready_at += 1;
+    assert!(!written(&later, &base), "no record at this tick");
+}
