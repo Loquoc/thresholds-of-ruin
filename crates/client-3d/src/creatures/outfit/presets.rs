@@ -573,6 +573,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: night,
                     length: 0.82,
                     fullness: 0.85,
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE),
                     panel: Some((gold, 0.2)),
                     pattern: Pattern::Ribbed,
                     ..Skirt::PLAIN

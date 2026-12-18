@@ -279,6 +279,7 @@ pub(super) struct LegRelief {
     upper_span: f32,
     upper_gain: f32,
     lower_gain: f32,
+    follow_at_rest: bool,
 }
 
 impl LegRelief {
@@ -287,13 +288,29 @@ impl LegRelief {
         upper_span: 0.135,
         upper_gain: 1.06,
         lower_gain: 0.92,
+        follow_at_rest: false,
     };
     pub const FITTED: Self = Self {
         seam: 0.012,
         upper_span: 0.115,
         upper_gain: 1.22,
         lower_gain: 1.10,
+        follow_at_rest: false,
     };
+
+    // Narrow, closed skirts meet the knees even in a relaxed stance.
+    pub const CLOSE: Self = Self {
+        follow_at_rest: true,
+        ..Self::FITTED
+    };
+
+    pub fn pose_weight(self, travel: f32) -> f32 {
+        if self.follow_at_rest {
+            1.0
+        } else {
+            travel
+        }
+    }
 
     /// A cutaway can leave its lower fronts open to the shin rather than
     /// pushing the whole hem outward with each long step.
@@ -634,6 +651,24 @@ mod tests {
         };
         points.clone()
     }
+    #[test]
+    fn close_skirts_follow_bent_knees_even_at_rest() {
+        let profile = LegRelief::CLOSE;
+        let weight = profile.pose_weight(0.0);
+        let legs = ReliefLegs {
+            knee_y: -0.35,
+            ankle_y: -0.68,
+            knee: [Vec3::Z * 0.129 * weight, Vec3::Z * 0.089 * weight],
+            ankle: [Vec3::Z * 0.04 * weight; 2],
+        };
+        let knee = Vec3::new(0.08, -0.35, 0.13);
+        assert!(profile.clearance(knee, legs).z > knee.z + 0.08);
+        let waist = Vec3::new(0.08, 0.0, 0.13);
+        assert_eq!(profile.clearance(waist, legs), waist);
+        assert_eq!(LegRelief::SHROUD.pose_weight(0.0), 0.0);
+        assert_eq!(LegRelief::FITTED.pose_weight(0.5), 0.5);
+    }
+
     #[test]
     fn wraith_shroud_shares_pressure_without_lifting_or_moving_the_waist() {
         let neutral = ReliefLegs {

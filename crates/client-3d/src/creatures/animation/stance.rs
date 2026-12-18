@@ -10,6 +10,8 @@ fn turn(angle: f32) -> Quat {
     Quat::from_rotation_y(angle)
 }
 
+pub(super) const ENTRY_SECONDS: f32 = 0.24;
+
 pub(super) fn relaxed(style: Style) -> bool {
     matches!(
         style,
@@ -224,7 +226,11 @@ impl Reaction {
         }
         // The generated pose starts upright with straight knees. Bring the
         // bend in continuously, even for a jump cued on the first tick.
-        let entry = if relaxed { ease(a.time / 0.24) } else { 1. };
+        let entry = if relaxed {
+            ease(a.time / ENTRY_SECONDS)
+        } else {
+            1.
+        };
         let load = entry * entry;
         if relaxed {
             settle(p, a, weight * load);

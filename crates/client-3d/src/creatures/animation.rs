@@ -498,7 +498,10 @@ pub fn animate(
                 && rig.robe.is_none()
                 && rig.aprons.is_empty()
                 && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
-            let due = hip_ordinal % 3 == slot;
+            // The first weight transfer bends both knees quickly. Check
+            // each pose until the stance settles, then stagger idle cloth.
+            let entering = stance::relaxed(rig.style) && anim.time < stance::ENTRY_SECONDS;
+            let due = entering || hip_ordinal % 3 == slot;
             hip_ordinal += 1;
             fit_idle_layer(
                 &mut anim.idle_hip_wait,
@@ -919,13 +922,13 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
-        let relief = (anim.dead.is_none()
-            && cloth_travel > 0.0
-            && rig
-                .hip_garments
-                .iter()
-                .any(|panel| panel.leg_relief.is_some()))
-        .then(|| {
+        let pressure = rig
+            .hip_garments
+            .iter()
+            .filter_map(|panel| panel.leg_relief)
+            .map(|profile| profile.pose_weight(cloth_travel))
+            .fold(0.0_f32, f32::max);
+        let relief = (anim.dead.is_none() && pressure > 0.0).then(|| {
             let leg_points = |i: usize| {
                 let (_, shin, foot) = BIPED_LEGS[i];
                 let sk = rig.rest[shin as usize];
@@ -942,8 +945,8 @@ fn present_pose(
             super::skirt_motion::ReliefLegs {
                 knee_y,
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
-                knee: [left.0, right.0].map(|d| d * cloth_travel),
-                ankle: [left.1, right.1].map(|d| d * cloth_travel),
+                knee: [left.0, right.0].map(|d| d * pressure),
+                ankle: [left.1, right.1].map(|d| d * pressure),
             }
         });
         let relief = if anim.dead.is_some() {
