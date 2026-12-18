@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (105, 38, "interactions-v73", 27, 10, 35, "tor-arena-run-v6")
+        (106, 38, "interactions-v73", 27, 10, 36, "tor-arena-run-v6")
     );
 }
 
@@ -1637,6 +1637,7 @@ fn stored_package_metadata_requires_current_owned_fields() {
             "selected",
         ],
     );
+    assert_saved_nested_fields::<crate::Scenario>(original, "/package/manifest", &["liveries"]);
     assert_saved_nested_fields::<crate::Scenario>(
         original,
         "/package/certificate",
@@ -1812,12 +1813,17 @@ fn scenario_species_gender_preserves_legacy_absence_and_new_authored_choices() {
         "../fixtures/saved-scenarios-v102-interactions-v73.json"
     ))
     .unwrap();
-    let legacy = &historical["first-dungeon"];
+    // Supply only the required format-106 livery slot. The archived
+    // species still omit gender choices, which must remain absent.
+    let mut legacy = historical["first-dungeon"].clone();
+    let manifest = &mut legacy["package"]["manifest"];
+    assert!(manifest.get("liveries").is_none());
+    manifest["liveries"] = Value::Null;
     let Owned(old) =
-        strict::<Owned<crate::Scenario>>(&serde_json::to_vec(legacy).unwrap()).unwrap();
+        strict::<Owned<crate::Scenario>>(&serde_json::to_vec(&legacy).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(Borrowed(&old)).unwrap(),
-        *legacy,
+        legacy,
         "older scenario bytes must not acquire explicit gender options"
     );
 
