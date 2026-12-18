@@ -1,0 +1,474 @@
+format = 38
+id = "rogue-tutorial"
+version = "0.1"
+ruleset = "rules.toml"
+modules = ["catalog/creatures.toml", "catalog/bodies.toml", "catalog/actors.toml", "catalog/items.toml"]
+# Rogue-only scenario: one adventurer whose build grows automatically along the
+# authored schedule below. Scenario capabilities disable owner choices, respec
+# and corpses; the rules omit Bind Wounds. See docs/plans/rogue-tuning.md.
+default_character = 1
+themes = ["dungeon"]
+factions = { delvers = ["dungeon_foes"], dungeon_foes = ["delvers"] }
+ai_profiles = { rogue_hostile = { flee_percent = 0 } }
+
+[[characters]]
+asset = "creature.humanoid.human"
+id = 1
+anchor = "1/start"
+turn_ticks = 100
+unselected = "omit"
+body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 80 }
+known_identities = ["item.weapon.mace", "item.armor.ring-mail", "item.weapon.shortbow", "item.weapon.arrow", "item.food.ration", "item.amulet.amulet-of-yendor", "item.scroll.identify-potion", "item.scroll.remove-curse", "item.scroll.identify-wand", "item.potion.blindness", "item.potion.see-invisible", "item.ring.ring-sustain-strength"]
+loadout = [
+  { archetype = "rogue.mace", quantity = 1, equipped_slot = 0 },
+  { archetype = "rogue.ring_mail", quantity = 1, equipped_slot = 2 },
+  { archetype = "rogue.shortbow", quantity = 1 },
+  # Rogue starts with 25-39 arrows; roll the stack once for this adventurer.
+  { archetype = "rogue.arrow", quantity = { kind = "uniform", minimum = 25, maximum = 39 } },
+]
+[characters.creature]
+body_package = "rogue.body.human"
+species = "rogue.human"
+name = "Apprentice"
+corpse_identity = "item.corpse.persona.rogue"
+faction = "delvers"
+binding = "intellect"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "required" }
+future_growth = { kind = "authored" }
+hit_dice = [{ source = "racial", purchases = [] }, { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] }]
+# Rogue's level-up adds Health and accuracy, never a choice: each new Warrior HD
+# applies the next row. Ranks reach the cap of five; later rows only add Health.
+# The order is provisional tuning against the reference model.
+growth_schedule = [
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "light_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "light_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "light_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "light_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "light_weaponry" } }] },
+  { source = "warrior", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "warrior", purchases = [] },
+  { source = "warrior", purchases = [] },
+  { source = "warrior", purchases = [] },
+]
+
+[capabilities]
+npc_stair_traversal = false
+owner_advancement = false
+corpses = false
+# Rogue 5.4.4 monsters never flee on low Health; forced flight still applies.
+low_health_flight = false
+
+# Relocate the one ordinary identity on every eligible actual player entry.
+[levels.names]
+upper = "Practice Hall"
+lower = "Trial Cellar"
+dark = "Lamp Practice"
+traps = "The Crooked Passage"
+vault = "The Quiet Vault"
+surface = "Surface"
+
+[levels.regions]
+1 = "upper"
+2 = "lower"
+3 = "dark"
+4 = "traps"
+5 = "vault"
+6 = "surface"
+
+[stair_pairs.exit]
+upper = "6/gate"
+lower = "1/start"
+
+[stair_pairs.practice]
+upper = "1/stair"
+lower = "2/stair"
+
+[stair_pairs.lamp]
+upper = "2/lamp_stair"
+lower = "3/stair"
+
+[stair_pairs.traps]
+upper = "2/trap_stair"
+lower = "4/stair"
+
+[stair_pairs.vault]
+upper = "2/expedition"
+lower = "5/stair"
+
+[spatial_scopes.upper]
+members = [1]
+rooms = { "1" = [{ "region" = 1, "min" = [0, 0, 0], "max" = [3, 4, 1] }, { "region" = 1, "min" = [4, 2, 0], "max" = [4, 2, 1] }], "2" = [{ "region" = 1, "min" = [5, 0, 0], "max" = [8, 4, 1] }, { "region" = 1, "min" = [9, 2, 0], "max" = [9, 2, 1] }], "3" = [{ "region" = 1, "min" = [10, 0, 0], "max" = [13, 4, 1] }, { "region" = 1, "min" = [14, 2, 0], "max" = [14, 2, 1] }], "4" = [{ "region" = 1, "min" = [15, 0, 0], "max" = [20, 4, 1] }] }
+passages = []
+doorways = [{ "region" = 1, "z" = 0, "y" = 2, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 1, "z" = 1, "y" = 2, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 1, "z" = 0, "y" = 2, "first_x" = 9, "last_x" = 9, "room" = 2 }, { "region" = 1, "z" = 1, "y" = 2, "first_x" = 9, "last_x" = 9, "room" = 2 }, { "region" = 1, "z" = 0, "y" = 2, "first_x" = 14, "last_x" = 14, "room" = 3 }, { "region" = 1, "z" = 1, "y" = 2, "first_x" = 14, "last_x" = 14, "room" = 3 }]
+
+[spatial_scopes.lower]
+members = [2]
+rooms = { "1" = [{ "region" = 2, "min" = [0, 0, 0], "max" = [3, 4, 1] }, { "region" = 2, "min" = [4, 2, 0], "max" = [4, 2, 1] }], "2" = [{ "region" = 2, "min" = [5, 0, 0], "max" = [10, 4, 1] }, { "region" = 2, "min" = [11, 2, 0], "max" = [11, 2, 1] }], "3" = [{ "region" = 2, "min" = [12, 0, 0], "max" = [21, 4, 1] }] }
+passages = []
+doorways = [{ "region" = 2, "z" = 0, "y" = 2, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 2, "z" = 1, "y" = 2, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 2, "z" = 0, "y" = 2, "first_x" = 11, "last_x" = 11, "room" = 2 }, { "region" = 2, "z" = 1, "y" = 2, "first_x" = 11, "last_x" = 11, "room" = 2 }]
+
+[spatial_scopes.dark]
+members = [3]
+rooms = { "1" = [{ "region" = 3, "min" = [0, 0, 0], "max" = [7, 4, 1] }] }
+passages = []
+doorways = []
+
+[spatial_scopes.traps]
+members = [4]
+rooms = { "1" = [{ "region" = 4, "min" = [0, 0, 0], "max" = [2, 4, 1] }, { "region" = 4, "min" = [3, 2, 0], "max" = [3, 2, 1] }, { "region" = 4, "min" = [3, 3, 0], "max" = [3, 3, 1] }, { "region" = 4, "min" = [4, 0, 0], "max" = [7, 4, 1] }] }
+passages = []
+doorways = []
+
+[spatial_scopes.vault]
+members = [5]
+rooms = { "1" = [{ "region" = 5, "min" = [0, 0, 0], "max" = [3, 6, 1] }, { "region" = 5, "min" = [4, 2, 0], "max" = [4, 2, 1] }, { "region" = 5, "min" = [4, 5, 0], "max" = [4, 5, 1] }], "2" = [{ "region" = 5, "min" = [5, 0, 0], "max" = [10, 6, 1] }] }
+passages = []
+doorways = [{ "region" = 5, "z" = 0, "y" = 2, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 5, "z" = 1, "y" = 2, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 5, "z" = 0, "y" = 5, "first_x" = 4, "last_x" = 4, "room" = 1 }, { "region" = 5, "z" = 1, "y" = 5, "first_x" = 4, "last_x" = 4, "room" = 1 }]
+
+[spatial_scopes.surface]
+members = [6]
+rooms = { "1" = [{ "region" = 6, "min" = [0, 0, 0], "max" = [4, 4, 1] }] }
+passages = []
+doorways = []
+
+[assets]
+dungeon = [
+  "creature.bird.emu",
+  "creature.serpent.snake",
+  "creature.serpent.rattlesnake",
+  "creature.goblin.hobgoblin",
+  "creature.undead.zombie",
+  "creature.equine.quagga",
+  "creature.centaur",
+  "creature.ape.yeti",
+  "creature.troll",
+  "creature.equine.unicorn.black",
+  "creature.elemental.ice",
+  "creature.undead.vampire",
+  "creature.undead.wraith",
+  "creature.bat",
+  "creature.bird.kestrel",
+  "creature.plant.venus.flytrap",
+  "creature.griffin",
+  "creature.jabberwock",
+  "creature.fey.leprechaun",
+  "creature.fey.nymph",
+  "creature.humanoid.orc",
+  "creature.medusa",
+  "creature.undead.phantom",
+  "creature.xeroc",
+  "creature.aquator",
+  "creature.dragon",
+  "item.weapon.mace",
+  "item.weapon",
+  "item.food.fruit",
+  "item.tool.torch",
+  "item.wand.staff",
+  "item.weapon.arrow",
+  "item.weapon.bow.short",
+  "item.weapon.dagger",
+  "item.weapon.dart",
+  "item.weapon.greatsword",
+  "item.weapon.shuriken",
+  "item.weapon.spear",
+  "item.weapon.sword.long",
+  "item.armor",
+  "item.armor.mail",
+  "item.armor.leather",
+  "item.armor.leather.studded",
+  "item.armor.mail.ring",
+  "item.armor.mail.scale",
+  "item.armor.mail.chain",
+  "item.armor.plate",
+  "item.armor.plate.splint",
+  "item.armor.plate.banded",
+  "item.bandage",
+  "item.food",
+  "item.food.ration",
+  "item.amulet",
+  "item.potion",
+  "item.potion.amber",
+  "item.potion.azure",
+  "item.potion.cerulean",
+  "item.potion.chartreuse",
+  "item.potion.copper",
+  "item.potion.crimson",
+  "item.potion.indigo",
+  "item.potion.ochre",
+  "item.potion.pearl",
+  "item.potion.saffron",
+  "item.potion.silver",
+  "item.potion.smoky",
+  "item.potion.teal",
+  "item.potion.violet",
+  "item.ring.agate",
+  "item.ring.amethyst",
+  "item.ring.bronze",
+  "item.ring.coral",
+  "item.ring.diamond",
+  "item.ring.emerald",
+  "item.ring.garnet",
+  "item.ring.ivory",
+  "item.ring.jade",
+  "item.ring.opal",
+  "item.ring.quartz",
+  "item.ring.ruby",
+  "item.ring.sapphire",
+  "item.ring.topaz",
+  "item.scroll.an-dor",
+  "item.scroll.elam-tor",
+  "item.scroll.heth-ara",
+  "item.scroll.iv-mem",
+  "item.scroll.kel-ran",
+  "item.scroll.kha-mer",
+  "item.scroll.lor-nev",
+  "item.scroll.mir-vel",
+  "item.scroll.nar-shen",
+  "item.scroll.nem-al",
+  "item.scroll.or-veth",
+  "item.scroll.os-thal",
+  "item.scroll.sah-ren",
+  "item.scroll.tal-ion",
+  "item.scroll.tir-os",
+  "item.scroll.ur-sek",
+  "item.scroll.vel-mor",
+  "item.scroll.vel-tor",
+  "item.wand.aluminum",
+  "item.wand.bronze",
+  "item.wand.copper",
+  "item.wand.electrum",
+  "item.wand.gold",
+  "item.wand.iron",
+  "item.wand.lead",
+  "item.wand.magnesium",
+  "item.wand.nickel",
+  "item.wand.platinum",
+  "item.wand.silver",
+  "item.wand.staff.ash",
+  "item.wand.staff.birch",
+  "item.wand.staff.cedar",
+  "item.wand.staff.cherry",
+  "item.wand.staff.elm",
+  "item.wand.staff.hazel",
+  "item.wand.staff.mahogany",
+  "item.wand.staff.maple",
+  "item.wand.staff.oak",
+  "item.wand.staff.pine",
+  "item.wand.staff.teak",
+  "item.wand.staff.walnut",
+  "item.wand.staff.willow",
+  "item.wand.staff.yew",
+  "item.wand.steel",
+  "item.wand.tin",
+  "item.wand.zinc",
+  "item.scroll",
+  "item.wand",
+  "item.ring",
+  "item.coin",
+]
+
+[scripting]
+scripts = ["scripts/lessons.luau"]
+
+[scripting.variables]
+step = { "scope" = "scenario", "type" = "int", "default" = 0 }
+packed = { "scope" = "scenario", "type" = "bool", "default" = false }
+intro_fight_open = { "scope" = "scenario", "type" = "bool", "default" = false }
+won_fight = { "scope" = "scenario", "type" = "bool", "default" = false }
+retreat_hint = { "scope" = "scenario", "type" = "bool", "default" = false }
+
+[[scripting.hooks]]
+on = "run_started"
+handler = "lessons.begin"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.first_door"
+anchor = "1/first_door"
+
+[[scripting.hooks]]
+on = "door_changed"
+handler = "lessons.opened_door"
+anchor = "1/door"
+
+[[scripting.hooks]]
+on = "door_changed"
+handler = "lessons.pack_gate"
+anchor = "1/pack_gate"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.search"
+anchor = "1/search"
+
+[[scripting.hooks]]
+on = "door_changed"
+handler = "lessons.revealed"
+anchor = "1/secret"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.upper_stair"
+anchor = "1/stair"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.retreat_landing"
+anchor = "1/stair"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.lower_stair"
+anchor = "2/stair"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.range_entry"
+anchor = "2/range_entry"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.firing_line"
+anchor = "2/firing_line"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.fight"
+anchor = "2/fight"
+
+[[scripting.hooks]]
+on = "door_changed"
+handler = "lessons.guard_opened"
+anchor = "2/guard_door"
+
+[[scripting.hooks]]
+on = "door_changed"
+handler = "lessons.fight_gate"
+anchor = "2/fight_gate"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.bench"
+anchor = "2/bench"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.gear_rack"
+anchor = "2/gear_rack"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.ring_tray"
+anchor = "2/ring_tray"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.offer_lamp_drill"
+anchor = "2/lamp_stair"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.lamp_drill"
+anchor = "3/stair"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.offer_trap_drill"
+anchor = "2/trap_stair"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.trap_drill"
+anchor = "4/approach"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.remedies"
+anchor = "3/remedies"
+once = true
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.expedition"
+anchor = "2/expedition"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.exit_stair"
+anchor = "1/start"
+
+[[scripting.hooks]]
+on = "moved"
+handler = "lessons.exit"
+anchor = "6/gate"
+
+[[scripting.hooks]]
+on = "item_taken"
+handler = "lessons.packed"
+identity = "item.food.ration"
+
+[[scripting.hooks]]
+on = "item_taken"
+handler = "lessons.identify"
+identity = "item.scroll.identify-potion"
+once = true
+
+[[scripting.hooks]]
+on = "item_taken"
+handler = "lessons.torch"
+identity = "item.tool.torch"
+once = true
+
+[[scripting.hooks]]
+on = "item_taken"
+handler = "lessons.room_device"
+identity = "item.wand.wand-light"
+once = true
+
+[[scripting.hooks]]
+on = "item_taken"
+handler = "lessons.device_charges"
+identity = "item.scroll.identify-wand"
+once = true
+
+[[scripting.hooks]]
+on = "item_taken"
+handler = "lessons.taken"
+identity = "item.amulet.amulet-of-yendor"
+
+[[scripting.hooks]]
+on = "item_dropped"
+handler = "lessons.dropped"
+identity = "item.amulet.amulet-of-yendor"
+
+[[scripting.hooks]]
+on = "died"
+handler = "lessons.foe_fell"
+actor = 2
+actors = "creature"
+
+[[scripting.hooks]]
+on = "died"
+handler = "lessons.died"
+actor = "selected"

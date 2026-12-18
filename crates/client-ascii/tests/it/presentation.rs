@@ -3694,3 +3694,40 @@ fn paused_action_uses_known_categories_and_generic_fallbacks() {
         assert_eq!(app.intention_hint(), None);
     }
 }
+
+#[test]
+fn objective_keeps_the_existing_map_messages_and_status_pixels() {
+    use tor_client_ascii::render::{Canvas, WIDTH};
+
+    let mut snapshot = creature_snapshot();
+    let before = snapshot.clone();
+    let mut app = App::default();
+    app.set_state(ClientState::from_snapshot(before.clone()).unwrap());
+    let mut plain = Canvas::default();
+    plain.draw(&app);
+
+    Arc::make_mut(&mut snapshot.state)
+        .observation
+        .combat
+        .as_mut()
+        .unwrap()
+        .goal = Some(GoalView {
+        segments: vec![
+            UserMessageSegment::Text("Search: ".into()),
+            UserMessageSegment::Control(ControlHint::Search),
+        ],
+        cell: None,
+    });
+    app.set_state(ClientState::from_snapshot(snapshot).unwrap());
+    assert_eq!(
+        tor_client_ascii::objective_line(app.state.as_ref().unwrap()).as_deref(),
+        Some("Goal: Search: 's'")
+    );
+    let mut objective = Canvas::default();
+    objective.draw(&app);
+    assert!(objective.pixels[..756 * WIDTH] == plain.pixels[..756 * WIDTH]);
+    assert!(objective.pixels != plain.pixels);
+    app.set_state(ClientState::from_snapshot(before).unwrap());
+    objective.draw(&app);
+    assert!(objective.pixels == plain.pixels);
+}

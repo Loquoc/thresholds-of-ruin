@@ -419,7 +419,7 @@ impl Canvas {
         }
     }
 
-    /// Three status rows, as in NetHack, and a one-line key hint.
+    /// Three status rows, an optional objective, and the key hint.
     fn draw_status(&mut self, app: &App) {
         if let Some(state) = &app.state {
             // Preserve readable 16-pixel glyphs. Lower-priority whole fields
@@ -470,7 +470,13 @@ impl Canvas {
         } else {
             app.intention_hint().unwrap_or_else(|| HINT.into())
         };
-        self.text(24, 760, &hint, MUTED, 1, 146);
+        let objective = app.state.as_ref().and_then(crate::objective_line);
+        if let Some(goal) = objective {
+            self.text(24, 756, &goal, ACCENT, 1, 146);
+            self.text(24, 767, &hint, MUTED, 1, 146);
+        } else {
+            self.text(24, 760, &hint, MUTED, 1, 146);
+        }
         self.text(
             24,
             778,
