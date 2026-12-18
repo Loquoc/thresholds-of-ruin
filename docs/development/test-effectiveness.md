@@ -3352,14 +3352,3 @@ thaw. It also checks that the pause catches the subject mid-recovery and
 still afraid. This is a stale test, not a production defect. One method
 failed in two CI lanes (debug and release Linux Python). The lanes are
 repeats, not separate failures.
-
-A Rogue campaign on main then found a fourth production defect, also from the
-growth transition ([issue #245](https://github.com/Loquoc/thresholds-of-ruin/issues/245)).
-The earlier fix had the plan and the transition keep resident regions, but
-the pin check after attaching still settled only the proposed horizon. An
-observer in a kept region could see through the geometry just attached, and
-the check never re-read its view. The debug residency assertion caught it in
-the campaign, one command after the transition. No test had a kept-only
-observer next to a region the same transition loaded. The new regression
-failed at the intended assertion before the fix. One root cause, one method,
-found in published code.

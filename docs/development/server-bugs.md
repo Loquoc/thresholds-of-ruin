@@ -454,34 +454,6 @@ advanced time before a teleport; under period 0 it still does.
 corridor out and back under a schedule that never comes due. It failed at
 step 0-37 before the fix, when region 1 froze as region 5 loaded.
 
-### A growing transition checked kept regions' pins before their geometry loaded
-
-[Issue #245](https://github.com/Loquoc/thresholds-of-ruin/issues/245). A
-Rogue o-matic campaign on seed 71009 stopped at floor 5, tick 136,367, on
-its 1,342nd submission, an ordinary southeast move. The debug server's
-residency check panicked: the shortcut found no changed pin, but settling
-would load regions 28, 30, 34 and 36. Only the player had changed since the
-last settlement, moving within region 41. The missing regions were the view
-of three monsters in region 32, which was active only because the
-transaction kept every resident region.
-
-A growing transition plans with the kept regions, then attaches what the
-plan asks for and checks every pin again in the game it leaves. That check
-settled only the proposed horizon. An observer in a kept region sees through
-the geometry the transition attaches, so its view can grow past what the
-plan computed. The check never asked, and residency was marked settled one
-step short of every pin holding. The next command that changed no pin then
-took the shortcut. Release builds would have left those regions unloaded
-until something else made residency grow.
-
-The check now settles the same kept regions as the plan. With that fix the
-same campaign ran to its 1,450-action budget without the assertion.
-`a_kept_observer_seeing_through_newly_loaded_geometry_settles_what_it_now_sees`
-loads the region next to a kept observer whose sight crosses it. It failed
-before the fix, which loaded only regions 1 and 2. Proposing the observer's
-region loads region 3 as well. A control step that changes no pin still
-takes the shortcut, and the shortcut agrees with the full plan.
-
 ## Investigated reports
 
 ### A purchase's resolution seemed to precede its changed observation
