@@ -328,6 +328,8 @@ Three follow-ups then removed most of the per-command settle
   [streaming performance](../architecture/streaming.md#performance) for the
   witness). On the 16-step bench, 27 of 3,156 planning settles ran and
   planning fell from 1.92B to 0.92B instructions.
+  Once residency became event-driven, most commands stopped settling at all
+  and this reuse was removed.
 - **Linked regions per world.** Each region's required and optional links are
   built once per world identity and filtered by the preparation policy at use.
 - **Incremental walks.** Later requirement passes of one settle visit only the

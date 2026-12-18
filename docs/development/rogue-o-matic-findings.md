@@ -3154,3 +3154,49 @@ parity target remains open and points to deep-floor melee lethality (earlier
 armor/weapon upgrades and proactive disengagement before lethal multi-strike
 contact) and lower search food cost on stubborn mid-dungeon secret doors.
 
+
+## V2 solver changes (development seeds 71001–71020)
+
+This revision changes the Python bot and bindings only; `tor-server`,
+`tor-protocol` and `scenarios/rogue` are untouched. Seeds 81001–81020 were not
+run, so **fresh qualification is still pending** and nothing here is a
+qualified result.
+
+Changes:
+
+- Bindings: `Drop(item, quantity)`, relative 2D `FloorMap.coordinates`,
+  `wall_faces_unmapped`, public `passages`, and tick-weighted Dijkstra routing
+  (10 cardinal, 14 diagonal).
+- Search: `SearchCoverage` now matches the simulation (`search_adjacent_guises`):
+  dark searches reach cardinal-adjacent walls, plus diagonals only when both
+  cardinal neighbours are open; lit walls are credited to distance 3. This cut
+  seed 71001 floor 4 from 653 searches to 39. Sites no longer get a free first
+  search of an over-budget wall, and perimeter walls with no direct search are
+  swept first.
+- Retreat: a Voronoi escape planner (enemy arrival times versus ours), cardinal
+  steps preferred when a pursuer is within three cells, and unseen attackers
+  are escaped via safe stairs first.
+- Combat: species threat priors, Aquator rust threat handling (protect-armor,
+  cancellation, avoidance), ranged teleport-away, no melee magic-missile zaps,
+  and unknown-item gambles only when injured or at 25 HP or less.
+- Gear and wands: curse-curing armor reads, armor trial gambles when naked or in
+  poor armor, wand charge trials, and identification that favours worn gear.
+
+Development-seed results (best revision per seed; some seeds have not been run
+on the final code): victories remain 3 / 20 (`71001`, `71007`, `71015`). Most
+non-winners now die about five floors deeper than the earlier baseline
+(for example 71005 F9 to F17, 71008 F4 to F10, 71018 F9 to F17), though some
+regressed (71009 F10 to F4, 71011 F23 to F17-F20). Seeds 71006 and 71020 were
+not rerun.
+
+Findings:
+
+- Every victory reached level 11 or higher (89–99 max HP, 150-tick recovery
+  period). Every floor 17–23 death had 44–77 max HP and slower recovery,
+  usually with food to spare. Growth is XP-only, so survival to depth is the
+  lever.
+- Deliberate XP farming (full-floor farming, and a hit-dice pacing curve)
+  caused starvation or walked into Phantoms and was removed.
+- Aquators strip worn armor and left several bots naked by floor 15.
+- Open issues: Rattlesnake bursts on floor 4, deaths to two three-strike foes
+  on deep floors, and level-drain handling.

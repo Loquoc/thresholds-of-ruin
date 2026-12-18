@@ -200,11 +200,6 @@ impl RegionContributions {
             edges.geometry.insert(actor, ActorGeometry::default());
         }
     }
-    /// Whether both indexes are one unchanged copy.
-    #[cfg(test)]
-    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
-        self.rows.shares_storage(&other.rows) && self.buckets.shares_storage(&other.buckets)
-    }
     pub(crate) fn coverage(
         &self,
         active: &BTreeSet<RegionId>,
@@ -309,63 +304,6 @@ impl RegionContributions {
                 .is_none_or(|row| row.resident(game, *owner, current))
         })
     }
-
-    /// Whether settling `settled` reads the same edges from this index as from
-    /// `earlier`, which settled it. Only replaced buckets are compared; a
-    /// replaced actor's geometry is recomputed only where an active source
-    /// reads it. Equal edge counts also keep [`Self::coverage`] equal.
-    pub(crate) fn reads_as(
-        &self,
-        earlier: &Self,
-        game: &Game,
-        settled: &crate::RegionTransition,
-    ) -> bool {
-        if self.buckets.shares_storage(&earlier.buckets) {
-            return true;
-        }
-        if self.buckets.len() != earlier.buckets.len() {
-            return false;
-        }
-        self.buckets
-            .iter()
-            .zip(earlier.buckets.iter())
-            .all(|((source, now), (was_source, was))| {
-                source == was_source
-                    && (now.shares_storage(was)
-                        || same_edges(
-                            now,
-                            was,
-                            game,
-                            settled.active.contains(source),
-                            settled.loaded.contains(source) || settled.active.contains(source),
-                        ))
-            })
-    }
-}
-
-/// Whether a requirement walk reads the same from both buckets: the keys of
-/// each edge map and, where the source is active, every actor's geometry.
-/// Where the source is settled, its actor count is the settlement's reported
-/// work ([`RegionContributions::coverage`]), so that must match too. Edge
-/// multiplicities are bookkeeping the walk never reads, and an actor id
-/// matters only for geometry the walk has yet to compute.
-fn same_edges(now: &Edges, was: &Edges, game: &Game, read_geometry: bool, counted: bool) -> bool {
-    (!counted || now.actors == was.actors)
-        && now.loaded.keys().eq(was.loaded.keys())
-        && now.active.keys().eq(was.active.keys())
-        && now.active_loaded.keys().eq(was.active_loaded.keys())
-        && (!read_geometry
-            || now.geometry.len() == was.geometry.len()
-                && now
-                    .geometry
-                    .iter()
-                    .zip(was.geometry.values())
-                    .all(|((actor, now), was)| {
-                        now.shares_storage(was)
-                            || was.get().is_some_and(|was| {
-                                now.get_or_init(|| game.streaming_actor_regions(*actor)) == was
-                            })
-                    }))
 }
 
 /// Sources an index walk has already added, while the settled sets grow.
@@ -841,77 +779,5 @@ mod tests {
             !active.active.contains(&RegionId(3)),
             "fall/view edges are load-only"
         );
-    }
-
-    fn geometry(view: &[u64]) -> ActorGeometry {
-        let view: Vec<_> = view.iter().copied().map(RegionId).collect();
-        let reach = BTreeSet::from([view[0]]);
-        Shared::new(Derived::new(OnceLock::from((reach, view))))
-    }
-    fn counts(regions: &[u64], count: usize) -> BTreeMap<RegionId, usize> {
-        regions
-            .iter()
-            .map(|&region| (RegionId(region), count))
-            .collect()
-    }
-    #[test]
-    fn requirement_reads_compare_edge_keys_and_geometry_only_where_read() {
-        let (game, owner, _) = fixture();
-        let bucket = |count| Edges {
-            contributors: count,
-            actors: count,
-            geometry: BTreeMap::from([(owner, geometry(&[1, 2]))]),
-            loaded: counts(&[1], count),
-            active: counts(&[2], count),
-            active_loaded: counts(&[3], count),
-        };
-        let was = bucket(1);
-        let same = |now: &Edges, read| same_edges(now, &was, &game, read, true);
-        assert!(
-            same(&bucket(1), true),
-            "a rebuilt equal bucket reads the same"
-        );
-        let mut multiplied = bucket(2);
-        multiplied.actors = 1;
-        assert!(
-            same(&multiplied, true),
-            "contributor and edge multiplicities are not read"
-        );
-        assert!(
-            !same(&bucket(2), true),
-            "a settled source's actor count is its reported work"
-        );
-        assert!(
-            same_edges(&bucket(2), &was, &game, true, false),
-            "an unsettled source's actor count is not reported"
-        );
-        let mut loaded = bucket(1);
-        loaded.loaded = counts(&[1, 4], 1);
-        let mut active = bucket(1);
-        active.active = counts(&[2, 4], 1);
-        let mut active_loaded = bucket(1);
-        active_loaded.active_loaded = counts(&[3, 4], 1);
-        for changed in [&loaded, &active, &active_loaded] {
-            assert!(!same(changed, false), "every edge map's regions are read");
-        }
-        let mut view = bucket(1);
-        view.geometry = BTreeMap::from([(owner, geometry(&[1, 2, 3]))]);
-        let mut owners = bucket(1);
-        owners
-            .geometry
-            .insert(ActorId(owner.0 + 100), geometry(&[1, 2]));
-        let mut unread = bucket(1);
-        unread.geometry = BTreeMap::from([(owner, Shared::new(Derived::new(OnceLock::new())))]);
-        for changed in [&view, &owners] {
-            assert!(!same(changed, true), "an active source reads geometry");
-            assert!(same(changed, false), "a loaded-only source does not");
-        }
-        let mut never = bucket(1);
-        never.geometry = BTreeMap::from([(owner, Shared::new(Derived::new(OnceLock::new())))]);
-        assert!(
-            !same_edges(&bucket(1), &never, &game, true, true),
-            "geometry the earlier walk never computed is not known to match"
-        );
-        assert!(same(&unread, false));
     }
 }

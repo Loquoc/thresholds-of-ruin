@@ -915,12 +915,32 @@ class CreatureInspectionProcesses(ProcessTestCase):
                 server.stop()
 
     def test_resource_recovery_and_fear_pause_while_frozen_or_detached(self):
+        import copy
+        from arena_matrix import toml_source
         from ruleset_sources import load_rules
+        # The server's default Streaming::release_every (RELEASE_EVERY in
+        # crates/server/src/regions.rs): a region nothing pins any more is
+        # frozen or detached only by a command that crosses a multiple of it.
+        release_every = 1000
         for destination in (3, 4):
             with self.subTest(destination=destination):
                 package = creature_package(self, "timer-streaming-" + str(destination), abilities=("fixture_focus_fear",))
+                rules = load_rules(package / "rules.toml", self.bin / ("tor-scenario" + self.suffix))
+                # Lengthen the timers past the first scheduled release, so the
+                # subject is mid-recovery and still afraid when its region
+                # pauses: Stamina recovers once while the region waits for the
+                # release, Focus and Mana not at all.
+                periods = {"stamina": 600, "focus": 1500, "mana": 2000}
+                for definition in rules["resources"]:
+                    definition["recovery_period"] = periods[definition["resource"]]
+                fear = next(row for row in rules["abilities"] if row["id"] == "fixture_focus_fear")
+                effect = fear["strikes"]["strikes"][0]["on_success"][0]
+                self.assertEqual((effect["condition"], effect["duration"]), ("fear", 300))
+                effect["duration"] = 1500
+                (package / "rules.toml").write_text(toml_source(rules), encoding="utf-8", newline="\n")
                 recovery_periods = {definition["resource"]: definition["recovery_period"]
                                     for definition in load_rules(package / "rules.toml", self.bin / ("tor-scenario" + self.suffix))["resources"]}
+                self.assertEqual(recovery_periods, periods)
                 self.save = self.directory / ("timer-" + str(destination) + ".db")
                 manifest = package / "scenario.toml"
                 source = manifest.read_text(encoding="utf-8")
@@ -981,21 +1001,69 @@ class CreatureInspectionProcesses(ProcessTestCase):
                 self.assertEqual(set(pools), {"stamina", "focus", "mana"})
                 self.assertTrue(all(pool["maximum"] - pool["balance"] == 2 for pool in pools.values()))
                 self.assertTrue(all(pool["reserved"] == 0 for pool in pools.values()))
+                fear_remaining = int(before["conditions"][0]["remaining_ticks"])
+
+                def expected(elapsed):
+                    """The subject after `elapsed` active ticks since `before`."""
+                    state = {field: copy.deepcopy(before[field]) for field in ("conditions", "hp", "injury", "stats")}
+                    for pool in state["stats"]["resources"]:
+                        period = recovery_periods[pool["resource"]["id"]]
+                        pool["balance"] = min(pool["maximum"], pool["balance"] + elapsed // period)
+                        pool["available"] = pool["balance"]
+                    remaining = fear_remaining - elapsed
+                    state["conditions"] = [] if remaining <= 0 else [
+                        {"condition": {"id": "fear", "name": "Fear"}, "phase": "active", "source": "1",
+                         "remaining_ticks": str(remaining)}]
+                    # The statistics repeat the condition with its presentation.
+                    [shown] = state["stats"]["conditions"]
+                    self.assertEqual(shown["condition"]["id"], "fear")
+                    state["stats"]["conditions"] = [] if remaining <= 0 else [
+                        {**shown, "remaining_ticks": str(remaining)}]
+                    return state
+
+                def observed(report):
+                    return {field: report[field] for field in ("conditions", "hp", "injury", "stats")}
+
+                before_tick = int(before["tick"])
                 operation(f"teleport 1 {destination} 16 1 0")
+                # Leaving does not pause the subject: its region keeps running
+                # until a command crosses the next scheduled release.
+                tick = before_tick
+                while True:
+                    waited = self.act(player, {"type": "wait"})
+                    self.assertIsNone(waited["error"])
+                    previous, tick = tick, int(waited["state"]["observation"]["tick"])
+                    if previous // release_every != tick // release_every:
+                        break
+                    running = inspect()
+                    self.assertEqual(int(running["tick"]), tick)
+                    self.assertEqual(observed(running), expected(tick - before_tick))
+                # The first command whose clock reaches the multiple, perhaps
+                # another actor's turn within this wait, releases the region and
+                # pauses it at its own clock. Read that point from the subject's
+                # remaining fear, then hold every other field to it.
+                crossing = tick // release_every * release_every
+
+                def pause_point(report):
+                    elapsed = fear_remaining - int(report["conditions"][0]["remaining_ticks"])
+                    self.assertLessEqual(crossing, before_tick + elapsed)
+                    self.assertLessEqual(before_tick + elapsed, tick)
+                    self.assertEqual(observed(report), expected(elapsed))
+                    return elapsed
+
+                paused_elapsed = pause_point(inspect()) if destination == 3 else None
                 for restart in (False, True):
                     for _ in range(20):
                         waited = self.act(player, {"type": "wait"})
                         self.assertIsNone(waited["error"])
-                    self.assertGreaterEqual(int(waited["state"]["observation"]["tick"]) - int(before["tick"]), 2000)
-                    if destination == 3:
-                        frozen = inspect()
-                        for field in ("conditions", "hp", "injury", "stats"):
-                            self.assertEqual(frozen[field], before[field], field)
-                    else:
-                        self.assertIsNone(self.request(wizard, {"type": "observe"})["error"])
-                        unavailable = self.command(wizard, {"type": "wizard", "command": "creature inspect 2"})
-                        self.assertIn("InvalidAction", unavailable["error"])
-                        self.assertIn("unavailable", unavailable["error"])
+                        if destination == 3:
+                            self.assertEqual(pause_point(inspect()), paused_elapsed)
+                        else:
+                            self.assertIsNone(self.request(wizard, {"type": "observe"})["error"])
+                            unavailable = self.command(wizard, {"type": "wizard", "command": "creature inspect 2"})
+                            self.assertIn("InvalidAction", unavailable["error"])
+                            self.assertIn("unavailable", unavailable["error"])
+                    self.assertGreaterEqual(int(waited["state"]["observation"]["tick"]) - tick, 2000)
                     if not restart:
                         self.assertIsNone(self.request(wizard, {"type": "save"})["error"])
                         player.stop()
@@ -1006,23 +1074,27 @@ class CreatureInspectionProcesses(ProcessTestCase):
                         player, _ = self.client()
                 operation("teleport 1 1 1 1 0")
                 thawed = inspect()
-                for field in ("conditions", "hp", "injury", "stats"):
-                    self.assertEqual(thawed[field], before[field], field)
+                if paused_elapsed is None:
+                    paused_elapsed = pause_point(thawed)
+                self.assertEqual(observed(thawed), expected(paused_elapsed))
+                # The pause is not vacuous: the subject changed while its region
+                # waited for the release, then stopped mid-recovery and afraid.
+                paused = expected(paused_elapsed)
+                self.assertNotEqual(paused, expected(0))
+                self.assertEqual(len(paused["conditions"]), 1)
+                self.assertTrue(all(pool["balance"] < pool["maximum"] for pool in paused["stats"]["resources"]))
                 thaw_tick = int(thawed["tick"])
-                for _ in range(20):
+                final = expected(10 ** 9)
+                for _ in range(80):
                     self.assertIsNone(self.act(player, {"type": "wait"})["error"])
                     active = inspect()
                     elapsed = int(active["tick"]) - thaw_tick
+                    self.assertEqual(observed(active), expected(paused_elapsed + elapsed),
+                                     f"after {elapsed} active ticks since the thaw")
                     for pool in active["stats"]["resources"]:
-                        original = pools[pool["resource"]["id"]]
-                        period = recovery_periods[pool["resource"]["id"]]
-                        self.assertEqual(pool["balance"], min(original["maximum"], original["balance"] + elapsed // period),
-                                         f'{pool["resource"]["id"]} recovery after {elapsed} active ticks')
                         self.assertEqual((pool["reserved"], pool["available"]), (0, pool["balance"]))
-                    remaining = int(before["conditions"][0]["remaining_ticks"]) - elapsed
-                    self.assertEqual(active["conditions"], [] if remaining <= 0 else
-                                     [{"condition": {"id": "fear", "name": "Fear"}, "phase": "active", "source": "1", "remaining_ticks": str(remaining)}])
-                self.assertGreaterEqual(elapsed, 2000)
+                    if observed(active) == final:
+                        break
                 self.assertEqual(active["conditions"], [])
                 self.assertTrue(all(pool["balance"] == pool["maximum"] for pool in active["stats"]["resources"]))
                 player.stop()

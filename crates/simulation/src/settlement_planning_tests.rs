@@ -1,5 +1,6 @@
 use super::*;
-use crate::streaming::{RecordId, RecordStore, RegionRecord};
+use crate::streaming::{PinCache, RecordId, RecordStore, RegionRecord, RegionTransition};
+use crate::ActorId;
 use crate::{ReferencePoint, ReferenceTarget};
 use std::num::NonZeroU64;
 use tor_world::{Direction, Location, Passage, Position};
@@ -72,50 +73,36 @@ fn connect_far_portal(game: &mut Game) {
     connect_portal(game, 2, 6);
 }
 
-fn reuses() -> usize {
-    crate::diagnostics::work_counts().region_settle_reuses
-}
-
-/// Plan `proposed`, check it against an independent fresh settlement, and
-/// report whether the planner reused its previous answer.
-fn plan(game: &Game, proposed: &RegionTransition, source: &Source) -> (RegionTransition, bool) {
-    let before = reuses();
-    let planned = game.settle_counted_from_source(proposed, source);
-    let reused = reuses() > before;
-    let fresh = game.settle_counted_in(proposed, &mut PinCache::default(), &|region| {
+/// Plan `proposed` from `source` and check it against an independent cold
+/// settlement, which reads no contribution index, under the same policy.
+fn plan(game: &Game, proposed: &RegionTransition, source: &Source) -> RegionTransition {
+    let (planned, _) = game.settle_counted_from_source(proposed, source);
+    let (cold, _) = game.settle_counted_in(proposed, &mut PinCache::cold(), &|region| {
         source.can_prepare(region)
     });
-    assert_eq!(planned, fresh, "a planned settlement equals a fresh one");
-    if source.0 {
-        assert_eq!(planned.0, game.settle_region_transition_cold(proposed));
-    }
-    (planned.0, reused)
+    assert_eq!(planned, cold, "a planned settlement equals a cold one");
+    planned
 }
 
 #[test]
-fn planning_reuses_a_settlement_after_a_step_that_moves_no_pin() {
+fn planning_after_a_step_that_moves_no_pin_settles_as_before() {
     let (mut game, actor) = corridor(6);
     let proposed = sets(&[2], &[2]);
     let source = Source(true);
-    let (first, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "nothing to reuse yet");
+    let first = plan(&game, &proposed, &source);
     assert!(first.active.contains(&RegionId(2)));
-    let (again, reused) = plan(&game, &proposed, &source);
-    assert!(reused, "first-red: an unchanged game reuses its settlement");
+    let again = plan(&game, &proposed, &source);
     assert_eq!(again, first);
     game.actors.get_mut(&actor).unwrap().location = at(2, 6);
-    let (stepped, reused) = plan(&game, &proposed, &source);
-    assert!(reused, "an ordinary step inside the region moves no pin");
+    let stepped = plan(&game, &proposed, &source);
     assert_eq!(stepped, first);
     // An ordinary actor without creature stats keeps the same contract.
     let ordinary = game
         .spawn_actor(at(2, 4), NonZeroU64::new(100).unwrap())
         .unwrap();
-    let (joined, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "a new actor adds a contribution row");
+    let joined = plan(&game, &proposed, &source);
     game.actors.get_mut(&ordinary).unwrap().location = at(2, 3);
-    let (moved, reused) = plan(&game, &proposed, &source);
-    assert!(reused);
+    let moved = plan(&game, &proposed, &source);
     assert_eq!(moved, joined);
 }
 
@@ -126,7 +113,7 @@ fn planning_resettles_when_a_loaded_bucket_loses_an_actor() {
     let (mut game, _) = corridor(6);
     let proposed = sets(&[2], &[2]);
     let source = Source(true);
-    let (first, _) = plan(&game, &proposed, &source);
+    let first = plan(&game, &proposed, &source);
     let region = *first
         .loaded
         .difference(&first.active)
@@ -138,12 +125,9 @@ fn planning_resettles_when_a_loaded_bucket_loses_an_actor() {
     let leave = game
         .spawn_actor(at(region.0, 6), NonZeroU64::new(100).unwrap())
         .unwrap();
-    let (joined, _) = plan(&game, &proposed, &source);
-    let (_, reused) = plan(&game, &proposed, &source);
-    assert!(reused, "an unchanged game reuses its settlement");
+    let joined = plan(&game, &proposed, &source);
     assert!(game.actors.remove(&leave).is_some());
-    // `plan` requires the same sets and work as a fresh settlement.
-    let (left, _) = plan(&game, &proposed, &source);
+    let left = plan(&game, &proposed, &source);
     assert_eq!(left, joined, "the remaining actor pins the same regions");
     assert!(game.actors.get(&stay).is_some());
 }
@@ -153,12 +137,11 @@ fn planning_resettles_when_an_actor_crosses_into_another_region() {
     let (mut game, actor) = corridor(6);
     let proposed = sets(&[2], &[2]);
     let source = Source(true);
-    let (first, _) = plan(&game, &proposed, &source);
+    let first = plan(&game, &proposed, &source);
     assert!(!first.loaded.contains(&RegionId(6)));
     // Region 3 is a required link of region 2, so the moved actor is still read.
     game.actors.get_mut(&actor).unwrap().location = at(3, 5);
-    let (crossed, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "a moved contribution row changes its buckets");
+    let crossed = plan(&game, &proposed, &source);
     assert_ne!(crossed, first, "the actor's new view pins other regions");
 }
 
@@ -166,10 +149,9 @@ fn planning_resettles_when_an_actor_crosses_into_another_region() {
 fn planning_rereads_proposed_sets_and_the_prepare_policy() {
     let (mut game, _) = corridor(6);
     let narrow = sets(&[2], &[2]);
-    let (first, _) = plan(&game, &narrow, &Source(true));
+    let first = plan(&game, &narrow, &Source(true));
     let wide = sets(&[3], &[3]);
-    let (widened, reused) = plan(&game, &wide, &Source(true));
-    assert!(!reused, "different proposed sets settle afresh");
+    let widened = plan(&game, &wide, &Source(true));
     assert_ne!(widened, first);
     // Region 6 becomes an unresolved stair destination of region 2: optional.
     let stairs = Location {
@@ -185,13 +167,11 @@ fn planning_rereads_proposed_sets_and_the_prepare_policy() {
         },
     )
     .unwrap();
-    let (prepared, _) = plan(&game, &narrow, &Source(true));
+    let prepared = plan(&game, &narrow, &Source(true));
     assert!(prepared.loaded.contains(&RegionId(6)));
-    let (declined, reused) = plan(&game, &narrow, &Source(false));
-    assert!(!reused, "first-red: another policy answer settles afresh");
+    let declined = plan(&game, &narrow, &Source(false));
     assert!(!declined.loaded.contains(&RegionId(6)));
-    let (again, reused) = plan(&game, &narrow, &Source(true));
-    assert!(!reused);
+    let again = plan(&game, &narrow, &Source(true));
     assert_eq!(again, prepared);
 }
 
@@ -200,11 +180,10 @@ fn planning_resettles_after_a_world_change() {
     let (mut game, _) = corridor(6);
     let proposed = sets(&[2], &[2]);
     let source = Source(true);
-    let (first, _) = plan(&game, &proposed, &source);
+    let first = plan(&game, &proposed, &source);
     assert!(!first.loaded.contains(&RegionId(6)));
     connect_far_portal(&mut game);
-    let (linked, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "a world change is a global fact");
+    let linked = plan(&game, &proposed, &source);
     assert!(linked.loaded.contains(&RegionId(6)));
 }
 
@@ -214,11 +193,10 @@ fn planning_resettles_after_a_world_change_that_no_actor_sees() {
     // Region 5 is far from the only actor, so no contribution reads the edit.
     let proposed = sets(&[5], &[5]);
     let source = Source(true);
-    let (first, _) = plan(&game, &proposed, &source);
+    let first = plan(&game, &proposed, &source);
     assert!(!first.loaded.contains(&RegionId(1)));
     connect_portal(&mut game, 5, 1);
-    let (linked, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "first-red: a new link is read from the world");
+    let linked = plan(&game, &proposed, &source);
     assert!(linked.loaded.contains(&RegionId(1)));
 }
 
@@ -227,7 +205,7 @@ fn planning_rechecks_reference_points_outside_the_mutation_ledger() {
     let (mut game, _) = corridor(6);
     let proposed = sets(&[2], &[2]);
     let source = Source(true);
-    let (first, _) = plan(&game, &proposed, &source);
+    let first = plan(&game, &proposed, &source);
     assert!(!first.active.contains(&RegionId(6)));
     let point = game
         .add_reference_point(ReferencePoint {
@@ -237,12 +215,10 @@ fn planning_rechecks_reference_points_outside_the_mutation_ledger() {
             observes: false,
         })
         .unwrap();
-    let (pinned, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "first-red: a new reference point pins its region");
+    let pinned = plan(&game, &proposed, &source);
     assert!(pinned.active.contains(&RegionId(6)));
     assert!(game.remove_reference_point(point));
-    let (released, reused) = plan(&game, &proposed, &source);
-    assert!(!reused);
+    let released = plan(&game, &proposed, &source);
     assert_eq!(released, first);
 }
 
@@ -277,15 +253,12 @@ fn planning_rechecks_supplemental_pins_that_expire_with_time_alone() {
     assert!(game.monster_detection_active(OWNER), "positive capability");
     let proposed = sets(&[1], &[1]);
     let source = Source(true);
-    let (sensing, _) = plan(&game, &proposed, &source);
+    let sensing = plan(&game, &proposed, &source);
     assert!(sensing.loaded.contains(&RegionId(2)), "the scope is pinned");
-    let (_, reused) = plan(&game, &proposed, &source);
-    assert!(reused, "positive control: unchanged time reuses");
     // Expiry reads the clock; no actor or global changes.
     game.tick += 1_000_000;
     assert!(!game.monster_detection_active(OWNER));
-    let (expired, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "first-red: an expired capability no longer pins");
+    let expired = plan(&game, &proposed, &source);
     assert!(!expired.loaded.contains(&RegionId(2)));
 }
 
@@ -312,7 +285,7 @@ fn planning_rechecks_the_floor_activation_closure() {
     .unwrap();
     let proposed = sets(&[2], &[2]);
     let source = Source(true);
-    let (first, _) = plan(&game, &proposed, &source);
+    let first = plan(&game, &proposed, &source);
     assert!(!first.loaded.contains(&RegionId(6)));
     game.register_activation_scope(PreparedScope {
         rooms: vec![],
@@ -324,8 +297,7 @@ fn planning_rechecks_the_floor_activation_closure() {
         protected: BTreeSet::new(),
     })
     .unwrap();
-    let (activated, reused) = plan(&game, &proposed, &source);
-    assert!(!reused, "first-red: a new activation scope settles afresh");
+    let activated = plan(&game, &proposed, &source);
     assert!(activated.loaded.contains(&RegionId(6)));
 }
 
@@ -351,42 +323,5 @@ fn linked_regions_are_computed_once_per_world_and_filtered_per_use() {
             .loaded
             .contains(&RegionId(6)),
         "the unchanged copy keeps its own world's links"
-    );
-}
-
-#[test]
-fn a_reused_settlement_is_anchored_at_the_state_it_was_proven_for() {
-    let (mut game, actor) = corridor(6);
-    let proposed = sets(&[2], &[2]);
-    let source = Source(true);
-    plan(&game, &proposed, &source);
-    game.actors.get_mut(&actor).unwrap().location = at(2, 6);
-    let (_, reused) = plan(&game, &proposed, &source);
-    assert!(reused, "an ordinary step inside the region moves no pin");
-    let (anchor, _) = game
-        .lifecycle
-        .settled
-        .0
-        .lock()
-        .clone()
-        .expect("a settlement");
-    let frame = game
-        .mutation_frame_since(&anchor.identity)
-        .expect("the anchor is an ancestor of the current state");
-    assert!(
-        frame.actors.is_empty(),
-        "first-red: a reuse moves the anchor, so the next check reads only later changes"
-    );
-    assert!(
-        anchor.index.shares_storage(&game.region_contributions()),
-        "first-red: the next check compares edges with the index it last proved"
-    );
-    // The moved anchor still certifies a later reuse and a later resettle.
-    game.actors.get_mut(&actor).unwrap().location = at(2, 5);
-    assert!(plan(&game, &proposed, &source).1);
-    game.actors.get_mut(&actor).unwrap().location = at(3, 5);
-    assert!(
-        !plan(&game, &proposed, &source).1,
-        "crossing into region 3 resettles"
     );
 }

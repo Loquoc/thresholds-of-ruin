@@ -878,7 +878,7 @@ impl Game {
         );
     }
 
-    fn relocation_loaded_from(
+    pub(crate) fn relocation_loaded_from(
         &self,
         owners: impl Iterator<Item = ActorId>,
         active: &BTreeSet<RegionId>,

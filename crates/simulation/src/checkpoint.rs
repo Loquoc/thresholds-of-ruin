@@ -1521,7 +1521,7 @@ impl Game {
             residency_mark: Default::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
-            light_settled_witness: None,
+            light_settled: None,
             trap_resolution: None,
             body_return_finalization: Default::default(),
             host_region_continuation: false,

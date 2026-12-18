@@ -85,17 +85,18 @@ def identification_target(turn: Turn, candidates: Iterable[Item]) -> Item | None
                  and not any(item.identity == "item.weapon.shortbow" and item.known_cursed is False
                              for item in turn.inventory))
 
-    def rank(item: Item) -> tuple[int, bool, bool, float]:
+    def rank(item: Item) -> tuple[int, bool, bool, bool, float]:
         units = 1
         if item.identity is None and item.category in {"potion", "scroll", "food"}:
             units = item.quantity
         untested_bow = item.identity == "item.weapon.shortbow" and item.known_cursed is None
+        unidentified_ring = item.identity is None and item.category == "ring"
         gear_potential = (
             float(BASE_PROTECTION.get(item.identity or "", 0))
             if item.category == "armor"
             else BASE_MELEE_DAMAGE.get(item.identity or "", 0.0)
         )
-        return units, check_bow and untested_bow, item.target in worn, gear_potential
+        return units, check_bow and untested_bow, unidentified_ring, item.target in worn, gear_potential
 
     eligible = (item for item in candidates if needs_identification(item, turn))
     return max(eligible, key=rank, default=None)
@@ -122,6 +123,14 @@ def choose_growth_or_identification(turn: Turn) -> tuple[UseItem, str] | None:
     return None
 
 
+def _readable_armor_cures(turn: Turn) -> Iterator[Item]:
+    """Both remove-curse and enchant-armor lift curses from worn body armor."""
+    yield from _readable_remove_curse_scrolls(turn)
+    for item in turn.inventory:
+        if item.identity == "item.scroll.enchant-armor" and ItemUse.READ in item.uses:
+            yield item
+
+
 def _armor_protection(item: Item, *, account_for_curse: bool = False) -> int | None:
     if item.physical_reduction is not None:
         return item.physical_reduction
@@ -131,12 +140,12 @@ def _armor_protection(item: Item, *, account_for_curse: bool = False) -> int | N
     return base
 
 
-def choose_armor(turn: Turn) -> tuple[Action, str] | None:
+def choose_armor(turn: Turn, *, depth: int = 1) -> tuple[Action, str] | None:
     candidates = [choice for choice in turn.equip_choices()
                   if choice.slot.kind == "body_armor" and not choice.item.known_cursed]
     if not candidates:
         return None
-    cures = list(_readable_remove_curse_scrolls(turn))
+    cures = list(_readable_armor_cures(turn))
     cure_count = sum(scroll.quantity for scroll in cures)
     can_identify_armor = any("armor" in identification_categories(item) for item in turn.inventory)
     best = None
@@ -152,10 +161,29 @@ def choose_armor(turn: Turn) -> tuple[Action, str] | None:
         current = _armor_protection(worn) if worn else 0
         # Unlocking the worn armor consumes a scroll before the replacement can be tried.
         cures_needed = 2 if slot.removal_blocked else 1
-        rating = _armor_protection(item, account_for_curse=cure_count < cures_needed)
-        if rating is None or current is None or rating <= current:
+        has_cure = cure_count >= cures_needed
+        rating = _armor_protection(item, account_for_curse=not has_cure)
+        base = BASE_PROTECTION.get(item.identity or "")
+        if rating is None or current is None:
             continue
-        rank = rating - current, item.physical_reduction is not None
+        # Trial unmeasured high-tier armor when upside outweighs curse risk:
+        # scale+ when naked (worst-case -3 ties 0 AC), splint/banded (or F6+ chain) over AC <= 2,
+        # and plate-mail over AC 3 (worst-case -3 still ties 3 AC).
+        worth_gamble = (
+            not has_cure
+            and not slot.removal_blocked
+            and item.physical_reduction is None
+            and base is not None
+            and (
+                (current <= 0 and base >= 3)
+                or (current <= 2 and (base >= 5 or (depth >= 6 and base >= 4)))
+                or (current == 3 and base >= 6)
+            )
+        )
+        if rating <= current and not worth_gamble:
+            continue
+        expected_gain = (base - current) if (worth_gamble and base is not None) else (rating - current)
+        rank = expected_gain, item.physical_reduction is not None
         if best_rank is None or rank > best_rank:
             best_rank = rank
             best = choice, estimated
@@ -328,13 +356,21 @@ def primary_weapon_slot(turn: Turn) -> EquipmentSlot | None:
     return next((slot for slot in turn.equipment if slot.kind == "weapon"), None)
 
 
-def improve_worn_gear(turn: Turn) -> tuple[Action, str] | None:
+def improve_worn_gear(turn: Turn, *, depth: int = 8) -> tuple[Action, str] | None:
     armor = next((s.occupant for s in turn.equipment if s.kind == "body_armor" and s.occupant), None)
     if armor:
-        if armor.known_protected is False and armor.identity != "item.armor.leather-armor":
+        worn_base = BASE_PROTECTION.get(armor.identity or "", 0)
+        if (armor.known_protected is False and armor.identity != "item.armor.leather-armor"
+                and (worn_base >= 4 or depth >= 8)):
             if protect := offered_item_use(turn, "item.scroll.protect-armor", ItemUse.READ):
                 return protect, "protect_armor"
-        if enchant := offered_item_use(turn, "item.scroll.enchant-armor", ItemUse.READ):
+        better_carried = worn_base <= 2 and any(
+            choice.slot.kind == "body_armor"
+            and not choice.item.known_cursed
+            and BASE_PROTECTION.get(choice.item.identity or "", 0) >= 4
+            for choice in turn.equip_choices()
+        )
+        if not better_carried and (enchant := offered_item_use(turn, "item.scroll.enchant-armor", ItemUse.READ)):
             return enchant, "enchant_armor"
     slot = primary_weapon_slot(turn)
     if slot is None or slot.occupant is None or melee_score(slot.occupant) < 0:

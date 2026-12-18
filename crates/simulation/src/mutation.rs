@@ -83,6 +83,14 @@ impl<K, D> Clone for MutationCursor<K, D> {
     }
 }
 
+/// Cursors are equal when they mark the same point of the same ledger.
+impl<K, D> PartialEq for MutationCursor<K, D> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.node, &other.node)
+    }
+}
+impl<K, D> Eq for MutationCursor<K, D> {}
+
 pub(crate) struct MutationLedger<K: ChunkKey + Copy, D: MutationChange> {
     stamps: ChunkedMap<K, MutationStamp>,
     node: Arc<Node<K, D>>,

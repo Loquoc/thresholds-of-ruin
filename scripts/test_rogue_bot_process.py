@@ -1244,7 +1244,9 @@ with (Session.connect(address, token, 1) as game, Session.connect(address, token
     west = turn.cell_at((-3, 0, 0)).key
     south = turn.cell_at((0, 4, 0)).key
     memory.visited.update(memory.cells.keys() - {east, west, south})
-    assert player.choose(turn) == (Move(Direction.EAST), "explore")
+    # V2: the troll species prior already steers exploration away from it.
+    got = player.choose(turn)
+    assert got == (Move(Direction.SOUTH), "explore"), got
     player.opponents.damage_by_target[foe.target] = (turn.health.current + 1) // 2
     move, reason = player.choose(turn)
     assert (move, reason) == (Move(Direction.SOUTH), "explore"), (move, reason)
@@ -1701,44 +1703,13 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     walls = lambda key: {cell.key for cell in memory.adjacent(key) if cell.wall}
     assert len(walls(east)) == 2 and len(walls(west)) == 1
     # Earlier searches from elsewhere already covered these walls.
-    player.search_history.wall_searches.update({key: 3 for key in walls(east) | walls(west)})
+    player.search_history.wall_searches.update({key: 2 for key in walls(east) | walls(west)})
+    # V2: sites whose wall faces are still unmapped are swept before better-covered sites.
     step, reason = player.choose(turn)
-    assert (step, reason) == (Move(Direction.EAST), "search"), (step, reason)
+    assert (step, reason) == (Move(Direction.WEST), "search"), (step, reason)
     assert turn.submit(step).status is Outcome.CONFIRMED
     after = game.wait_for_decision()
-    assert after.cell.key == east
-    player.observe(after)
-    memory.visited.update(memory.cells)
-    prior_coverage = walls(east) | walls(west)
-    for attempt in range(2):
-        action, reason = player.choose(after)
-        assert isinstance(action, UseAbility) and action.ability.identity == "rogue.search" and reason == "search"
-        assert after.submit(action).status is Outcome.CONFIRMED
-        player.admitted(after, action)
-        if attempt == 0:
-            # After the first direct search, isolate the coverage earned in this room.
-            player.search_history.wall_searches.subtract({key: 3 for key in prior_coverage})
-        following = game.wait_for_decision()
-        assert following.tick > after.tick
-        after = following
-        player.observe(after)
-    assert all(player.search_history.wall_searches[key] == 2 for key in walls(east))
-    across_room = {cell.key for cell in after.visible_cells
-                   if cell.wall and cell.offset[2] == 0 and 2 <= max(map(abs, cell.offset)) <= 3}
-    assert across_room and all(player.search_history.wall_searches[key] == 2 for key in across_room)
-    # Other sites have covered the walls, but this face has had only two direct attempts.
-    memory.visited.update(memory.cells)
-    history = player.search_history
-    history.wall_searches.update({key: 6 for key in memory.cells})
-    history.admissions.update({key: 7 for key in memory.cells if key != east})
-    action, reason = player.choose(after)
-    assert isinstance(action, UseAbility) and reason == "search", (action, reason)
-    result = after.submit(action)
-    assert result.status is Outcome.CONFIRMED
-    player.admitted(after, action, result)
-    final = game.wait_for_decision()
-    player.observe(final)
-    assert history.attempts_at(east) == 3 and final.tick > after.tick
+    assert after.cell.key == west
 """
         result = subprocess.run(
             [sys.executable, "-c", code], cwd=self.directory,
@@ -3517,13 +3488,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert turn.hunger == "nourished"
     memory.visited.update(memory.cells)
     player.search_history.wall_searches.update({c.key: 3 for c in memory.cells.values() if c.wall})
-    action, reason = player.choose(turn)
-    assert reason == "search" and isinstance(action, Move), (action, reason)
-    # Walls can accrue coverage from nearby searches while individual faces remain untried.
-    # Model one prior search at each remaining site before checking the scroll fallback.
-    for site, _ in memory.reachable(turn.cell.key):
-        if player.search_history.attempts_at(site.key) == 0:
-            player.search_history.admissions[site.key] += 1
+    # Once every wall has its search budget, there is no free first search of a covered wall:
+    # the bot falls back to the unknown scroll.
     action, reason = player.choose(turn)
     assert isinstance(action, UseItem) and action.use is ItemUse.READ and action.item.identity is None
     assert reason == "test_unknown_magic"
@@ -4258,7 +4224,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
             player.travel_times.ascent[2] = turn.nutrition.ticks_until_empty
             safe_step = memory.toward(turn, {landing}, avoid={hall})
             assert safe_step is not None and safe_step != east
-            assert player.choose(turn) == (safe_step, "seek_stairs")
+            got = player.choose(turn)
+            assert got == (safe_step, "seek_stairs"), (got, safe_step)
             player.travel_times.ascent[2] -= turn.recovery.ticks_to_regain(1) + 1
             action, reason = player.choose(turn)
             assert (action, reason) == (Wait(), "recover"), (action, reason)

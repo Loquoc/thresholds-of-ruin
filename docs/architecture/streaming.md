@@ -349,8 +349,11 @@ performance fixture) don't, so their measurements stay comparable.
 - **Growth and release.** A command's transition only adds regions, and
   settles nothing unless `Game::residency_may_grow` says a write may have
   changed a pin: a moved observer or pinned actor, changed geometry or
-  reference points, a pending region boundary, or a changed hold, light or
-  relocation footprint. Most commands settle nothing. Regions nothing pins
+  reference points, a pending region boundary, a changed item hold, a hold
+  or relocation footprint that now needs a region that isn't resident, or a
+  light that now shines into, or shows an observer, a region that isn't
+  resident. Within a command, a light stops time for the host only
+  in that last case. Most commands settle nothing. Regions nothing pins
   any more are frozen or detached only when a command's clock crosses a
   multiple of the scenario's `streaming.release_every` (1000 ticks by
   default), which settles every pin from the reference points. A period of 0
@@ -471,19 +474,11 @@ regions, never the whole world:
 - the pins computed for a state are reused while settling grows the sets,
   and a transition that changes nothing isn't applied, copied or checked
   again;
-- a command's planning settle returns the previous command's settled sets
-  when nothing it reads has changed. The witness is the mutation frame since
-  that settle (an unchanged world, whose links and overlaps are not reread,
-  and no changed actor that held, was held or now holds), the proposed sets,
-  every recorded preparation answer, the floor-activation closure's identity,
-  and index buckets that read the same: the same regions in each edge map and,
-  where an active region reads it, the same actor geometry. A settled
-  region's bucket must also keep its actor count, because the settle reports
-  that count as work. Edge multiplicities the walk never reads may differ. Reference points and the supplemental relocation,
-  trap, light and retrieval closure read clocks and other bodies, so they are
-  recomputed and compared each time. Other global changes reach the settle
-  only through those or through the index, which rebuilds on any of them.
-  Debug builds compare every reuse with a fresh settle;
+- most commands settle nothing at all: residency settles only when
+  `Game::residency_may_grow` says a write may need a region, or on a
+  scheduled release. Each such settle starts afresh; with settling this rare,
+  the earlier memo that answered unchanged settles from the previous command
+  was removed;
 - within one settle, the requirement walk visits each source region's bucket
   once per role (loaded, then active), and later passes add only the sources
   the sets gained. A pass whose sets shrink starts over;

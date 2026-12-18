@@ -108,6 +108,7 @@ mod hallucination_clock;
 mod hazard_checks;
 mod lifecycle;
 pub mod linked_hold;
+mod linked_regions;
 mod mapping_chart;
 pub use mapping_chart::{MappingPlayerPosition, MappingPresentation};
 mod mapping_history;
@@ -121,7 +122,6 @@ mod scheduler_memo;
 pub mod scope_projection;
 mod scroll_narration;
 mod search_clock;
-mod settle_memo;
 pub mod spatial_scope;
 mod transaction;
 mod traps;
@@ -240,9 +240,7 @@ pub mod survival_diagnostics;
 pub mod theft;
 pub use periodic_relocation::PeriodicRelocation;
 pub use places::{NameOrigin, PlaceName};
-pub use portable_light::{
-    HeldLightSpec, LightOpticalWitness, LightRegionBoundary, PortableLightView,
-};
+pub use portable_light::{HeldLightSpec, LightRegionBoundary, PortableLightView};
 mod streaming;
 pub use streaming::{
     MemoryRecords, PinWork, RecordId, RecordStore, ReferencePoint, ReferencePointId,
@@ -826,7 +824,7 @@ pub struct Game {
     residency_mark: Derived<transaction::TransactionStart>,
     trap_region_boundary: Option<traps::TrapRegionBoundary>,
     light_region_boundary: Option<portable_light::LightRegionBoundary>,
-    light_settled_witness: Option<portable_light::LightOpticalWitness>,
+    light_settled: Option<portable_light::LightSettled>,
     trap_resolution: Option<traps::TrapResolution>,
     body_return_finalization: polymorph::BodyReturnFinalization,
     host_region_continuation: bool,
@@ -885,7 +883,7 @@ impl Clone for Game {
             residency_mark: self.residency_mark.clone(),
             trap_region_boundary: self.trap_region_boundary.clone(),
             light_region_boundary: self.light_region_boundary.clone(),
-            light_settled_witness: self.light_settled_witness.clone(),
+            light_settled: self.light_settled.clone(),
             trap_resolution: self.trap_resolution.clone(),
             body_return_finalization: self.body_return_finalization.clone(),
             host_region_continuation: self.host_region_continuation,
@@ -1133,7 +1131,7 @@ impl Game {
             residency_mark: Default::default(),
             trap_region_boundary: None,
             light_region_boundary: None,
-            light_settled_witness: None,
+            light_settled: None,
             trap_resolution: None,
             body_return_finalization: Default::default(),
             host_region_continuation: false,

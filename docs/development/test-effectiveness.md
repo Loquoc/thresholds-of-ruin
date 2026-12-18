@@ -3296,3 +3296,59 @@ residency before asking the question, which left the index cached, so it
 measured no index work. Asking first fixed it. Breaking each narrowing guard
 in turn fails a residency test; that is mutation sensitivity, not a detected
 defect.
+
+Hosted CI on the pull request then found what the local Rust suites had not:
+
+- A production defect in carried-hunger reconciliation: a game with no floor
+  population never reconciled starting hunger, so a carried amulet's digestion
+  effect was missing (`test_carried_amulet_stops_base_digestion_and_keeps_ring_cost`).
+  The maintainer's fix reconciles it at the initial floor either way, with a
+  regression test.
+- Two stale process tests: the frozen-time status test expected out-of-sight
+  regions to be released at once rather than on the release schedule, and the
+  dark-maze traversal needed its route re-anchored. Neither assertion was
+  weakened.
+- A harness gap: two new test owners were missing from the CI test registry,
+  which failed two planner tests.
+
+That is one production root cause with one failing method, two stale tests and
+one harness cause with two methods, each seen once per platform and profile
+that ran it.
+
+Review for the region-local light pass then found a second production defect
+in the residency question. An actor's view includes the cells its nonvisual
+sense reaches, which Awareness sets, but the pin inputs the actor ledger
+compares left that range out. An actor whose Awareness rose in place was
+skipped, so an observer that now sensed a frozen region left it frozen. No
+existing test exercised it. The new regression failed at the intended
+assertion before the range joined the pin inputs.
+
+The light pass itself had one production defect before it was published. A
+host that entered continuation without a settled light baseline left a light
+boundary pending in a dark game, where the old witness had read no baseline as
+no light. Existing checkpoint capture assertions caught it in 26 distinct test
+methods across event history, magic items, status conditions and strikes. No
+baseline now reads as dark again. That is one root cause; the 26 failing
+methods are distinct but share it.
+
+Timing releases afterwards found a third production defect, from the
+original residency change. A command that grew residency between scheduled
+releases applied its plan by settling the horizon without the kept regions,
+so it also froze and detached regions no longer needed. No test walked far
+enough at the default radii to grow while a region behind was out of reach;
+the existing schedule test only walks east at radius 0. The new regression
+failed at the intended assertion before the fix. One root cause, one method.
+
+Hosted CI then found one stale process test from the same fix.
+`test_resource_recovery_and_fear_pause_while_frozen_or_detached` teleported
+the player away and expected the subject's region to pause at once. That
+held only because the teleport grew residency and so released through the
+defect. Under the schedule, the region runs until the next release
+crossing, about 830 ticks later in this fixture, and the 300-tick fear had
+expired by then. The test now lengthens its timers past that crossing. It
+checks that the subject keeps running until the release, then holds the
+paused state exactly through waits and a restart, and resumes it on the
+thaw. It also checks that the pause catches the subject mid-recovery and
+still afraid. This is a stale test, not a production defect. One method
+failed in two CI lanes (debug and release Linux Python). The lanes are
+repeats, not separate failures.

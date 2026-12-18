@@ -202,8 +202,10 @@ than resurrecting flame/fuel.
 Illumination uses the emitter's frame-aware unobstructed eye scene, combined with
 ambient illumination; it does not mutate ambient World light. Door/source/observer
 motion, capabilities, portals and extinction invalidate the optical witness;
-unchanged positive fuel alone need not rebuild an unchanged map. Host optical
-handoff settles required regions before subsequent observation/time progression.
+unchanged positive fuel alone need not rebuild an unchanged map. When light
+needs a region that isn't resident, host optical handoff settles it before
+subsequent observation/time progression. A change whose regions are all
+resident continues without a handoff.
 Radius does not permit shining through walls or revealing concealed identities.
 Exact fuel/lit state survives checkpoint reopening.
 

@@ -205,7 +205,7 @@ impl Game {
             residency_mark: _,
             trap_region_boundary,
             light_region_boundary,
-            light_settled_witness,
+            light_settled,
             trap_resolution,
             body_return_finalization,
             host_region_continuation,
@@ -307,7 +307,7 @@ impl Game {
                 || *preparation_region_boundary != base.preparation_region_boundary
                 || *trap_region_boundary != base.trap_region_boundary
                 || *light_region_boundary != base.light_region_boundary
-                || *light_settled_witness != base.light_settled_witness
+                || *light_settled != base.light_settled
                 || *trap_resolution != base.trap_resolution
                 || *body_return_finalization != base.body_return_finalization
                 || *host_region_continuation != base.host_region_continuation

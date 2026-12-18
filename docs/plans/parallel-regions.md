@@ -470,26 +470,44 @@ each transition, not since the commit: a command can still write after its
 transition and before it commits. No region pin reads the clock, so time
 passing alone needs nothing. The actor
 ledger records, at each write, whether a field other than placement that pins
-regions changed: being alive, the fall an actor rides, its preparation's
-target, launch cells, step destination and paid items, and condition
-reservations. An actor whose placement and pinned fields are as committed is
+regions changed: being alive, how far its nonvisual sense reaches, the fall
+an actor rides, its preparation's target, launch cells, step destination and
+paid items, and condition reservations. An actor whose placement and pinned fields are as committed is
 skipped unread. One that moved or changed a pin has only its own row built.
 The index of who reads whom is consulted only when something now stands
 outside the active regions, since a pin on it can ask no more than active. A
 reference-point target that enters another region moves its horizon, so it
 settles; one that moves within its region has the points' requirements
 checked. Kept regions join a settlement as supplemental regions do: their
-pins hold, but they never become floor-expansion roots. Changed
+pins hold, but they never become floor-expansion roots. The transition that
+applies a growing plan keeps them the same way; settling the horizon alone
+would release them. Settlements inside a command, a wizard operation's
+preload and a host handoff, only grow too, unless the period is 0. With
+settling this rare, the planning memo that reused the previous command's
+settlement no longer paid for its witness and was removed. Changed
 geometry, frozen regions, reference points, floor activation, a pending
-boundary, holds, relocation footprints and lights still settle in full. Debug
-builds check that a transaction cleared by the question would settle to the
-resident regions.
+boundary and a changed item hold still settle in full. An actor that holds,
+or has a relocation footprint, is read whenever it changed, even in place,
+since neither is a pin input the ledger compares: a hold needs each side's
+region loaded, or active, when the other's is, and a footprint needs what it
+loads resident. A new hold joins actors in contact, whose reach already pins
+each other's regions, and a preparation that needs a region raises its own
+boundary, so these checks mostly clear moves. A light that
+changed, or whose carrier did, needs only the regions it shines into to be
+resident and the observers' requirements to hold. Debug builds check that a
+transaction cleared by the question would settle to the resident regions.
 
-Still settling in full: lights. While any emitter burns, the light boundary
-compares a witness over every actor's scene, so any actor's move sets it and
-the next transition settles. Narrowing that to the emitters' own reach is the
-region-local emitter pass, which is still open. Holds and relocation footprints
-also settle whenever an owner changes.
+Lights are region-local too. Inside a command, the light boundary stops time
+for the host to settle only when light needs a region that isn't resident. It
+remembers the geometry, burning lights and reference points it last settled
+against, with the actor ledger at that moment. On each refresh it reads only
+what changed since: the regions changed lights shine into, the pins of actors
+that moved or changed a pin, and, when a light, a reference point or a followed
+actor changed, what observers see. A change that needs nothing new becomes the
+settled state, so the next refresh starts from it. Changed geometry, and the
+first light lit or the last put out, which changes every actor's view, still
+stop time. Holds and relocation footprints still settle whenever an owner
+changes.
 
 **Audiences.** Perception crosses region borders. An observer near a border
 sees, hears and is lit from the next region. A change in region A can change
@@ -561,7 +579,7 @@ it live?
   `preparation_facts.rs`, plus their tests and specifications. About 19
   witness types in 11 files record what such a proof read. The mutation frame
   in `mutation_frame.rs` is already a shared form of this, but only the
-  settlement memo and the region contribution index use it.
+  region contribution index uses it.
 - **World-wide copy-on-write collections.** `Shared<BTreeMap<…>>` and
   `Shared<BTreeSet<…>>` indexes copy the whole collection on the first write
   after each candidate capture. Partitioning by region fixes both a
