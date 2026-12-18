@@ -586,3 +586,14 @@ unchanged, as do the Ruff configuration and actionlint pin. The Ubuntu job,
 ten-minute budget, permissions, triggers, caches, retention, and application
 gates are unchanged. Only the reviewed lint requirements hash is updated;
 required hosted checks still apply to the final head.
+
+## December 18: ASCII tutorial test owners
+
+PR #243 registers the tutorial's existing Python test owners. TutorialContent
+compares local authored files. RogueTutorialProcesses uses the existing server
+and headless client over loopback, with temporary saves, to exercise scripted
+lessons through ordinary game actions. No new external destination, dependency,
+workflow, trigger, runner, permission, cache, artifact, or time budget is
+introduced. Existing test discovery already runs this module in full CI.
+Only the reviewed planner registry hash changes; the final PR still needs
+its automatic qualification.

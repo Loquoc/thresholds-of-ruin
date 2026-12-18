@@ -841,7 +841,7 @@ class = "wand"
 stackable = false
 appearance_pool = "rogue.wands"
 forms = [{ name = "wand of light", appearance_pool = "rogue.wands", equipment = { slot = "weapon", attack = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, damage = { primary = { category = "impact" }, components = [{ category = "impact", amount = { type = "fixed", value = 1 } }] } }, modifiers = [] } }, { name = "staff of light", appearance_pool = "rogue.staves", equipment = { slot = "weapon", attack = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, damage = { primary = { category = "impact", sides = 3 }, components = [{ category = "impact", amount = { type = "rolled", count = 2, sides = 3, bonus = 0 } }] } }, modifiers = [] } }]
-device = { ability = "rogue.wand_light", initial_charges = { minimum = 10, maximum = 19 }, discovery = "on_use" }
+device = { ability = "rogue.wand_light", initial_charges = { minimum = 14, maximum = 14 }, discovery = "on_use" }
 
 # Original Drain Life, now included in supplemental live stock.
 [items."rogue.wand_drain_life"]

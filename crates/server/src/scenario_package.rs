@@ -6341,6 +6341,9 @@ mod region_lifecycle_tests {
                 game.content().clone(),
             )
             .unwrap_or_else(|error| panic!("{}: {report:?}: {error}", path.display()));
+            // The archive restore path rebinds this package-derived index,
+            // which is intentionally not stored in the Game checkpoint.
+            restored.bind_authored_teleport_levels(package.authored_teleport_levels().unwrap());
             assert_eq!(restored, game, "{}", path.display());
             let all: BTreeSet<_> = selected.into_iter().collect();
             let everything = RegionTransition {

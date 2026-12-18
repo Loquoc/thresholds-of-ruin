@@ -55,7 +55,9 @@ Standing at the final stairs is not victory. An early trip outside is
 reversible. In procedural Rogue, the Amulet can relocate when re-entering
 a deep floor after dropping it.
 
-The catalog and rules match stock Rogue except for a lower starting food
+The catalog matches stock Rogue except that the practice light devices start
+with a fixed charge count, which players still have to learn. The rules
+match stock Rogue except for a lower starting food
 reserve, so the player can see ordinary hunger on the way to the first ration
 rather than wait for it. The hunger thresholds and food effects are unchanged.
 The apprentice has

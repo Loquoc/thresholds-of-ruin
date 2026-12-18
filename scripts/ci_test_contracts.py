@@ -214,6 +214,7 @@ REVIEWED_OWNERS = {
     'test_rogue_roster_content': ('RogueRosterContent',),
     'test_rogue_roster_package': ('RogueRosterPackageTests',),
     'test_rogue_roster_process': ('RogueRosterProcesses',),
+    'test_rogue_tutorial_process': ('RogueTutorialProcesses', 'TutorialContent'),
     'test_rogue_roster_study': ('RogueRosterStudyTests',),
     'test_rogue_route_archive_cache': ('ArchiveVerificationTests', 'RouteMeasurementTests'),
     'test_rogue_route_budget_process': ('RogueRouteBudgetProcesses',),

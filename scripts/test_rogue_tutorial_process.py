@@ -17,7 +17,7 @@ def goal(frame):
 
 
 class TutorialContent(unittest.TestCase):
-    def test_stock_rules_except_starting_food_reserve(self):
+    def test_stock_content_except_training_food_reserve_and_device_charges(self):
         scenarios = Path(__file__).resolve().parents[1] / "scenarios"
         rules = (scenarios / "rogue" / "rules.toml").read_bytes()
         old = b"initial = 1300, maximum = 2000"
@@ -27,8 +27,12 @@ class TutorialContent(unittest.TestCase):
         for name in ("catalog/actors.toml", "catalog/bodies.toml",
                      "catalog/creatures.toml", "catalog/items.toml"):
             with self.subTest(name=name):
-                self.assertEqual((scenarios / "rogue" / name).read_bytes(),
-                                 (scenarios / "rogue-tutorial" / name).read_bytes())
+                stock = (scenarios / "rogue" / name).read_bytes()
+                if name == "catalog/items.toml":
+                    charges = b'ability = "rogue.wand_light", initial_charges = { minimum = 10, maximum = 19 }'
+                    self.assertEqual(stock.count(charges), 1)
+                    stock = stock.replace(charges, charges.replace(b"10, maximum = 19", b"14, maximum = 14"))
+                self.assertEqual(stock, (scenarios / "rogue-tutorial" / name).read_bytes())
 
 
     def test_character_differences_are_only_for_teaching(self):
