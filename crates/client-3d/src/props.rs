@@ -31,10 +31,13 @@ mod item_surfaces;
 #[path = "props_rogue_supplies.rs"]
 mod rogue_supplies;
 use tor_client_3d_model::ItemSurface;
+mod finish;
 #[path = "props_rogue_weapons.rs"]
 mod rogue_weapons;
+pub(crate) use finish::Finish;
 mod shield;
 mod tube_path;
+mod wearables;
 
 // The shared palette.
 const WOOD: Vec3 = Vec3::new(0.45, 0.29, 0.16);
@@ -1105,12 +1108,7 @@ impl PropLibrary {
             return self.item(kind, meshes);
         }
         self.get(format!("item:{kind:?}:{surface:?}"), meshes, move || {
-            if let (Kind::Shield, ItemSurface::Shield(mark)) = (kind, surface) {
-                return shield::on_ground(Some(mark));
-            }
-            let mut parts = surface_base(kind);
-            item_surfaces::apply(&mut parts, kind, surface);
-            parts
+            surface_parts(kind, surface)
         })
     }
 
@@ -1120,21 +1118,13 @@ impl PropLibrary {
         surface: ItemSurface,
         meshes: &mut Assets<Mesh>,
     ) -> Model {
-        if kind == Kind::Shield {
-            return self.item_surface(kind, surface, meshes);
-        }
+        // Public surface recipes use the same local frame in either placement.
+        // Only neutral supplies use the special ground silhouettes above.
         if surface == ItemSurface::Neutral {
-            return self.ground_item(kind, meshes);
+            self.ground_item(kind, meshes)
+        } else {
+            self.item_surface(kind, surface, meshes)
         }
-        self.get(
-            format!("ground-item:{kind:?}:{surface:?}"),
-            meshes,
-            move || {
-                let mut parts = surface_base(kind);
-                item_surfaces::apply(&mut parts, kind, surface);
-                parts
-            },
-        )
     }
 
     pub(super) fn ascent_height(&self, surface: crate::cave::CaveSurface) -> f32 {
@@ -1347,6 +1337,10 @@ fn accent_for(name: &str) -> Accent {
 }
 
 fn build_item(kind: Kind, name: &str) -> Parts {
+    build_finished(kind, name, Finish::default())
+}
+
+fn build_finished(kind: Kind, name: &str, dye: Finish) -> Parts {
     let mut p = Parts::default();
     match kind {
         Kind::Stairs => return architecture::stairs_down(crate::cave::CaveSurface::Stone),
@@ -1364,14 +1358,14 @@ fn build_item(kind: Kind, name: &str) -> Parts {
         | Kind::Spear
         | Kind::Dart
         | Kind::Shuriken => {
-            assert!(rogue_weapons::append(kind, &mut p));
+            assert!(rogue_weapons::append(kind, &mut p, dye));
         }
         Kind::Staff | Kind::Fruit | Kind::Torch => {
             return rogue_supplies::ground(kind).expect("supported supply")
         }
         Kind::Shield => return shield::on_ground(None),
-        Kind::Mace => mace(&mut p),
-        Kind::Greatsword | Kind::ShortSword => sword(&mut p, sword_scale(kind).unwrap()),
+        Kind::Mace => mace(&mut p, dye),
+        Kind::Greatsword | Kind::ShortSword => sword(&mut p, sword_scale(kind).unwrap(), dye),
         Kind::LeatherArmor
         | Kind::StuddedLeather
         | Kind::RingMail
@@ -1379,7 +1373,7 @@ fn build_item(kind: Kind, name: &str) -> Parts {
         | Kind::ChainMail
         | Kind::SplintMail
         | Kind::BandedMail
-        | Kind::PlateMail => body_armor(&mut p, kind),
+        | Kind::PlateMail => armor::append(&mut p, kind, dye),
         Kind::Bandage => bandage(&mut p),
         Kind::Ration => ration(&mut p),
         Kind::Corpse => corpse(&mut p, name),
@@ -1390,31 +1384,48 @@ fn build_item(kind: Kind, name: &str) -> Parts {
         Kind::Ring => ring(&mut p),
         Kind::Amulet => amulet(&mut p),
         Kind::Scroll => scroll(&mut p),
-        Kind::Spellbook => spellbook(&mut p),
+        Kind::Spellbook => spellbook(&mut p, dye),
         Kind::Wand => wand(&mut p),
         Kind::Gem => gem(&mut p, name),
-        Kind::Pick => pick(&mut p),
-        Kind::Pouch => pouch(&mut p),
+        Kind::Pick => pick(&mut p, dye),
+        Kind::Pouch => pouch(&mut p, dye),
     }
     p
 }
 
 /// A flanged mace lying on the floor, its head propping up the haft.
-fn mace(p: &mut Parts) {
+fn mace(p: &mut Parts, dye: Finish) {
     let a = Vec3::new(-0.34, 0.028, 0.0);
     let b = Vec3::new(0.26, 0.072, 0.0);
     let at = |t: f32| a.lerp(b, t);
     let axis = (b - a).normalize();
     p.wood.prism(at(0.05), at(0.72), 0.024, 0.027, 6, WOOD, 0.0);
-    p.satin
-        .prism(at(0.04), at(0.27), 0.031, 0.031, 6, LEATHER, 0.5);
+    p.satin.prism(
+        at(0.04),
+        at(0.27),
+        0.031,
+        0.031,
+        6,
+        dye.leather(LEATHER),
+        0.5,
+    );
     for t in [0.08, 0.15, 0.22] {
-        p.wood
-            .prism(at(t), at(t + 0.025), 0.034, 0.034, 6, WOOD_DARK, 0.5);
+        p.wood.prism(
+            at(t),
+            at(t + 0.025),
+            0.034,
+            0.034,
+            6,
+            dye.primary(WOOD_DARK),
+            0.5,
+        );
     }
-    p.metal.prism(at(0.0), at(0.05), 0.036, 0.03, 6, IRON, 0.0);
-    p.metal.prism(at(0.7), at(0.93), 0.05, 0.046, 6, IRON, 0.0);
-    p.metal.prism(at(0.93), at(1.0), 0.032, 0.0, 6, IRON, 0.0);
+    p.metal
+        .prism(at(0.0), at(0.05), 0.036, 0.03, 6, dye.trim(IRON), 0.0);
+    p.metal
+        .prism(at(0.7), at(0.93), 0.05, 0.046, 6, dye.metal(IRON), 0.0);
+    p.metal
+        .prism(at(0.93), at(1.0), 0.032, 0.0, 6, dye.metal(IRON), 0.0);
     let (e1, e2) = basis(axis);
     for k in 0..6 {
         let angle = (k as f32 + 0.5) * TAU / 6.0;
@@ -1436,7 +1447,7 @@ fn mace(p: &mut Parts) {
 }
 
 /// A sword lying flat: fullered blade, bronze crossguard, wrapped grip.
-fn sword(p: &mut Parts, scale: f32) {
+fn sword(p: &mut Parts, scale: f32, dye: Finish) {
     p.set_transform(Affine3A::from_scale(Vec3::splat(scale)));
     let y = 0.024;
     p.steel.extrude(
@@ -1463,21 +1474,21 @@ fn sword(p: &mut Parts, scale: f32) {
         Vec3::new(-0.215, 0.032, 0.0),
         Vec3::new(0.02, 0.026, 0.12),
         Quat::IDENTITY,
-        BRONZE,
+        dye.metal(BRONZE),
     );
     p.metal.blob(
         Vec3::new(-0.215, 0.032, 0.13),
         Vec3::splat(0.026),
         0,
         0.0,
-        BRONZE,
+        dye.trim(BRONZE),
     );
     p.metal.blob(
         Vec3::new(-0.215, 0.032, -0.13),
         Vec3::splat(0.026),
         0,
         0.0,
-        BRONZE,
+        dye.trim(BRONZE),
     );
     p.matte.prism(
         SWORD_HANDLE_START,
@@ -1485,7 +1496,7 @@ fn sword(p: &mut Parts, scale: f32) {
         0.022,
         0.022,
         6,
-        LEATHER,
+        dye.leather(LEATHER),
         0.0,
     );
     for x in [-0.27, -0.32, -0.37] {
@@ -1495,7 +1506,7 @@ fn sword(p: &mut Parts, scale: f32) {
             0.026,
             0.026,
             6,
-            WOOD_DARK,
+            dye.primary(WOOD_DARK),
             0.5,
         );
     }
@@ -1504,15 +1515,8 @@ fn sword(p: &mut Parts, scale: f32) {
         Vec3::splat(0.034),
         7,
         0.15,
-        BRONZE,
+        dye.trim(BRONZE),
     );
-}
-
-/// A ring-mail shirt laid flat, its rows of rings catching the light.
-/// Body armour laid flat, its style read from the surface: the same vest
-/// outline as worn armour, in leather, iron or steel with its own detailing.
-fn body_armor(p: &mut Parts, kind: Kind) {
-    armor::append(p, kind);
 }
 
 /// A pressure plate sunk in the floor. Unknown traps show only a warning
@@ -1799,15 +1803,48 @@ fn coins(p: &mut Parts, name: &str) {
     );
 }
 
-/// Illustrative piles do not encode an exact coin count. Exact quantities
-/// belong to the disclosed on-demand label, not the number of decorative tokens.
-fn surface_base(kind: Kind) -> Parts {
-    rogue_supplies::ground(kind).unwrap_or_else(|| match kind {
+/// Apply the public appearance (such as ash or birch) to the correctly
+/// finished prop, keeping the material identifying the item independent.
+fn surface_parts(kind: Kind, surface: ItemSurface) -> Parts {
+    if kind == Kind::Shield {
+        return shield::on_ground(surface.finish());
+    }
+    let dye = Finish(surface.finish().unwrap_or_default());
+    if let (Kind::RingMail, Some(look)) = (kind, surface.wearable()) {
+        // The palette's generic armor fallback also carries named apparel.
+        return wearables::folded(look, dye);
+    }
+    let mut parts = rogue_supplies::finished(kind, dye).unwrap_or_else(|| match kind {
         Kind::Ring | Kind::Scroll | Kind::Coins => ground_item_parts(kind),
-        _ => build_item(kind, "neutral"),
-    })
+        _ => build_finished(kind, "neutral", dye),
+    });
+    item_surfaces::apply(&mut parts, kind, surface.base());
+    if kind == Kind::Ring {
+        // Keep gemstone or ivory bands identifiable. Apply the enamel inlay
+        // after the appearance pass, on the band's existing material.
+        if let Some(color) = dye.0.primary.or(dye.0.trim) {
+            let band = if parts.satin.positions.is_empty() {
+                &mut parts.metal
+            } else {
+                &mut parts.satin
+            };
+            let normal = Vec3::new(0.0, 0.94, 0.34).normalize();
+            band.torus(
+                Vec3::Y * 0.066 + normal * 0.026,
+                normal,
+                0.087,
+                0.005,
+                12,
+                4,
+                crate::creatures::insignia::rgb(color),
+            );
+        }
+    }
+    parts
 }
 
+/// Illustrative piles do not encode an exact coin count. Exact quantities
+/// belong to the disclosed on-demand label, not the number of decorative tokens.
 fn ground_item_parts(kind: Kind) -> Parts {
     let mut p = Parts::default();
     match kind {
@@ -2122,13 +2159,13 @@ fn scroll(p: &mut Parts) {
     );
 }
 
-fn spellbook(p: &mut Parts) {
+fn spellbook(p: &mut Parts, dye: Finish) {
     p.accent = Some(Accent::Violet);
     p.satin.cuboid(
         Vec3::new(0.0, 0.045, 0.0),
         Vec3::new(0.12, 0.045, 0.16),
         Quat::from_rotation_y(0.15),
-        Vec3::new(0.36, 0.13, 0.2),
+        dye.primary(Vec3::new(0.36, 0.13, 0.2)),
     );
     p.matte.cuboid(
         Vec3::new(0.012, 0.045, 0.0),
@@ -2149,7 +2186,7 @@ fn spellbook(p: &mut Parts) {
         Vec3::new(0.125, 0.045, 0.02),
         Vec3::new(0.01, 0.02, 0.03),
         Quat::from_rotation_y(0.15),
-        BRONZE,
+        dye.trim(BRONZE),
     );
 }
 
@@ -2179,7 +2216,7 @@ fn gem(p: &mut Parts, name: &str) {
     );
 }
 
-fn pick(p: &mut Parts) {
+fn pick(p: &mut Parts, dye: Finish) {
     p.matte.prism(
         Vec3::new(-0.3, 0.025, 0.0),
         Vec3::new(0.2, 0.03, 0.0),
@@ -2193,7 +2230,7 @@ fn pick(p: &mut Parts) {
         Vec3::new(0.2, 0.04, 0.0),
         Vec3::new(0.035, 0.035, 0.035),
         Quat::IDENTITY,
-        IRON,
+        dye.trim(IRON),
     );
     p.metal.prism(
         Vec3::new(0.2, 0.04, 0.03),
@@ -2215,13 +2252,13 @@ fn pick(p: &mut Parts) {
     );
 }
 
-fn pouch(p: &mut Parts) {
+fn pouch(p: &mut Parts, dye: Finish) {
     p.matte.blob(
         Vec3::new(0.0, 0.07, 0.0),
         Vec3::new(0.1, 0.075, 0.09),
         13,
         0.12,
-        LEATHER,
+        dye.leather(LEATHER),
     );
     p.matte.prism(
         Vec3::new(0.0, 0.13, 0.0),
@@ -2229,7 +2266,7 @@ fn pouch(p: &mut Parts) {
         0.04,
         0.05,
         7,
-        LEATHER * 0.85,
+        dye.leather(LEATHER) * 0.85,
         0.0,
     );
     p.matte.torus(
@@ -2239,7 +2276,7 @@ fn pouch(p: &mut Parts) {
         0.008,
         10,
         3,
-        TWINE,
+        dye.primary(TWINE),
     );
 }
 
@@ -2360,6 +2397,11 @@ impl Builder {
         assert_eq!(self.res, other.res, "blob resolution");
         assert_eq!(self.sides_mul, other.sides_mul, "radial resolution");
         assert_eq!(self.smooth, other.smooth, "smooth normals");
+    }
+
+    #[cfg(test)]
+    pub(crate) fn same_pigments(&self, other: &Self) -> bool {
+        self.colors == other.colors
     }
 
     /// Retained triangles in this builder's current recipe frame. Consumers

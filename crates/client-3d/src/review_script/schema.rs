@@ -75,6 +75,8 @@ impl EffectCapture {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GroundProp {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub livery: Option<String>,
     #[serde(default)]
     pub asset: Option<String>,
     #[serde(default)]
@@ -140,6 +142,8 @@ pub(super) struct Actor {
     pub held_item: Option<String>,
     #[serde(default)]
     pub held_asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_livery: Option<String>,
     pub id: String,
     pub model: String,
     pub seed: u64,
@@ -266,6 +270,37 @@ fn finish(name: &str) -> Result<tor_protocol::livery::Livery, String> {
         .ok_or_else(|| format!("unknown livery {name}"))
 }
 
+pub(super) fn item_finish(
+    kind: tor_client_3d_model::ItemModel,
+    asset: Option<&str>,
+    name: Option<&str>,
+) -> Result<tor_client_3d_model::ItemSurface, String> {
+    use tor_client_3d_model::{ItemModel, ItemSurface};
+    let surface = tor_client_3d_model::item_surface(kind, asset.unwrap_or_default());
+    let Some(name) = name else {
+        return Ok(surface);
+    };
+    if surface.finish().is_some() {
+        return Err("item already has a livery".into());
+    }
+    let dye = finish(name)?;
+    match kind {
+        ItemModel::Shield => Ok(ItemSurface::Shield(dye)),
+        ItemModel::Placeholder
+        | ItemModel::Fruit
+        | ItemModel::Bandage
+        | ItemModel::Ration
+        | ItemModel::Coins
+        | ItemModel::Tablet
+        | ItemModel::Potion
+        | ItemModel::Scroll
+        | ItemModel::Gem
+        | ItemModel::Stairs
+        | ItemModel::Corpse => Err("item has no livery surfaces".into()),
+        _ => Ok(surface.with_finish(dye)),
+    }
+}
+
 pub(super) fn equipment(items: &[String]) -> Result<Equipment, String> {
     let mut result = Equipment::default();
     let mut seen = HashSet::new();
@@ -277,6 +312,8 @@ pub(super) fn equipment(items: &[String]) -> Result<Equipment, String> {
             if result.shield.replace(finish(name)?).is_some() {
                 return Err("duplicate shield".into());
             }
+        } else if let Some((name, dye)) = item.rsplit_once(':') {
+            result.select_finished(name, Some(finish(dye)?))?;
         } else {
             result.select(item)?;
         }
@@ -318,8 +355,8 @@ impl Actor {
         let wardrobe = Wardrobe::parse(&self.outfit)
             .ok_or_else(|| format!("unknown outfit {}", self.outfit))?;
         let gear = equipment(&self.equipment)?;
-        if self.livery.is_some() && (self.model != "Sentinel" || wardrobe != Wardrobe::Native) {
-            return Err("livery requires a native Sentinel".into());
+        if self.livery.is_some() && !base.supports_livery() {
+            return Err("livery requires a clothed model".into());
         }
         base.liveried(self.livery.as_deref().map(finish).transpose()?)
             .composed(wardrobe, gear)
@@ -426,7 +463,11 @@ impl Script {
             if (self.ground_labels || self.pile_picker) && item.disclosed_name.is_none() {
                 return Err("ground labels require explicit disclosed names".into());
             }
-            item_model(&item.model)?;
+            item_finish(
+                item_model(&item.model)?,
+                item.asset.as_deref(),
+                item.livery.as_deref(),
+            )?;
             if !vector(item.position) || !item.yaw.is_finite() || item.yaw.abs() > 360.0 {
                 return Err("invalid ground item placement".into());
             }
@@ -467,12 +508,17 @@ impl Script {
                 .held_asset
                 .as_deref()
                 .is_some_and(|asset| !review_asset(asset))
-                || (actor.held_asset.is_some() && actor.held_item.is_none())
+                || ((actor.held_asset.is_some() || actor.held_livery.is_some())
+                    && actor.held_item.is_none())
             {
                 return Err("invalid held appearance asset".into());
             }
             if let Some(kind) = &actor.held_item {
-                item_model(kind)?;
+                item_finish(
+                    item_model(kind)?,
+                    actor.held_asset.as_deref(),
+                    actor.held_livery.as_deref(),
+                )?;
                 if timeline == Timeline::Live {
                     return Err("held item review is capture-only".into());
                 }

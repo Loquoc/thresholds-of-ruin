@@ -55,11 +55,11 @@ pub(super) fn for_part(dye: Livery, part: &str) -> Option<Livery> {
 }
 
 /// The procedural mesh builder accepts sRGB and linearizes once on upload.
-pub(super) fn rgb(Rgb([r, g, b]): Rgb) -> Vec3 {
+pub(crate) fn rgb(Rgb([r, g, b]): Rgb) -> Vec3 {
     Vec3::new(r as f32, g as f32, b as f32) / 255.
 }
 
-pub(super) fn metal(finish: Metal) -> Vec3 {
+pub(crate) fn metal(finish: Metal) -> Vec3 {
     rgb(Rgb::hex(match finish {
         Metal::DarkSteel => 0x515765,
         Metal::PolishedSteel => 0xb9c4d2,
@@ -85,7 +85,7 @@ pub(super) fn plate(p: &mut Parts, finish: Option<Metal>) -> &mut Builder {
 
 /// Pick thread from the livery, falling back to a light or dark silhouette
 /// when the supplied colors would lose the mark against its field.
-pub(super) fn ink(livery: Livery, field: Vec3) -> Vec3 {
+pub(crate) fn ink(livery: Livery, field: Vec3) -> Vec3 {
     let tincture = match livery.emblem {
         Some(Emblem::Lion | Emblem::Crown | Emblem::Antlers) => livery.trim.or(livery.secondary),
         _ => livery.secondary.or(livery.trim),
@@ -120,24 +120,35 @@ pub(super) fn ink(livery: Livery, field: Vec3) -> Vec3 {
     }
 }
 
-/// Fit a badge to a curved tabard. Sharing a small height grid across all
+/// A sewn mark must clear both cloth and binding. A painted device lies
+/// directly on the shell, with only a small allowance for chord error.
+pub(super) enum Mount {
+    Tabard { front: bool },
+    Inlay,
+}
+
+/// Fit a badge to a curved surface. Sharing a small height grid across all
 /// strokes bounds expensive surface queries even on detailed silhouettes.
 pub(super) fn embroidered(
     b: &mut Builder,
     form: &crate::sdf::Sculpt,
     center: Vec2,
     radius: f32,
-    front: bool,
+    mount: Mount,
     color: Vec3,
     mark: Emblem,
 ) {
     const STEPS: usize = 8;
+    let (front, offset) = match mount {
+        Mount::Tabard { front } => (front, EMBLEM_SURFACE_OFFSET),
+        Mount::Inlay => (true, 0.005),
+    };
     let sign = if front { 1. } else { -1. };
     let sample = |u: Vec2| center + u * Vec2::new(sign, 1.) * radius;
     let depth: [[f32; STEPS + 1]; STEPS + 1] = std::array::from_fn(|y| {
         std::array::from_fn(|x| {
             let at = sample(Vec2::new(x as f32, y as f32) * (2. / STEPS as f32) - Vec2::ONE);
-            torso_surface(form, at.x, at.y, front).z + sign * EMBLEM_SURFACE_OFFSET
+            torso_surface(form, at.x, at.y, front).z + sign * offset
         })
     });
     let project = |uv: Vec2| {
@@ -179,7 +190,7 @@ type Point = [i8; 2];
 type Face = [Point; 3];
 
 /// Emit counterclockwise faces on the front of a unit badge.
-pub(in crate::creatures) fn triangles(mark: Emblem, mut emit: impl FnMut([Vec2; 3])) {
+pub(crate) fn triangles(mark: Emblem, mut emit: impl FnMut([Vec2; 3])) {
     let mut stamp = |faces: &[Face], rotation: Vec2| {
         for face in faces {
             emit(face.map(|[x, y]| rotation.rotate(Vec2::new(x as f32, y as f32) * 0.01)));
@@ -433,6 +444,58 @@ mod tests {
     }
 
     #[test]
+    fn every_fitted_hat_takes_its_own_finish_and_keeps_its_shape() {
+        for kind in equipment_headwear::HeadwearKind::ALL {
+            let build = |finish| {
+                let mut parts = Parts::default();
+                equipment_headwear::emit_dyed(&mut parts, kind, finish);
+                parts
+            };
+            let plain = build(None);
+            let dyed = build(Some(Livery::ROYAL));
+            let mut changed = false;
+            for (a, b) in plain.all_builders().into_iter().zip(dyed.all_builders()) {
+                assert!(a.surface_triangles().eq(b.surface_triangles()), "{kind:?}");
+                changed |= !a.same_pigments(b);
+            }
+            assert!(changed, "{kind:?} has no dyed surface");
+        }
+    }
+
+    #[test]
+    fn court_seal_replaces_the_lion_only_when_a_mark_is_supplied() {
+        let plain = guard();
+        let body = HumanoidBody::resolve(&plain);
+        let figure = Figure::resolve(body, &plain);
+        let plate = figure.native_plate.as_ref().unwrap();
+        let build = |emblem| {
+            let mut p = Parts::default();
+            wedding_groom::torso(
+                &mut p,
+                body,
+                plate,
+                Vec3::ONE,
+                Vec3::X,
+                Livery {
+                    emblem,
+                    ..Livery::CRIMSON
+                },
+            );
+            p
+        };
+        let original = build(None);
+        let crown = build(Some(Emblem::Crown));
+        let lion = build(Some(Emblem::Lion));
+        assert!(
+            original.metal.surface_triangles().count() > crown.metal.surface_triangles().count()
+        );
+        assert!(!crown
+            .matte
+            .surface_triangles()
+            .eq(lion.matte.surface_triangles()));
+    }
+
+    #[test]
     fn embroidered_marks_face_out_and_retain_grayscale_contrast() {
         let plain = guard();
         let figure = Figure::resolve(HumanoidBody::resolve(&plain), &plain);
@@ -452,7 +515,7 @@ mod tests {
                     plate,
                     Vec2::new(0., 0.277),
                     0.115,
-                    front,
+                    Mount::Tabard { front },
                     thread,
                     dye.emblem.unwrap(),
                 );

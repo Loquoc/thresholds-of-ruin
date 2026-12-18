@@ -103,7 +103,7 @@ pub(in crate::creatures) use fitting::*;
 mod torso;
 pub(in crate::creatures) use torso::*;
 mod biped;
-pub(in crate::creatures) mod insignia;
+pub(crate) mod insignia;
 pub(crate) mod shield;
 use biped::*;
 mod bird;
@@ -1317,10 +1317,17 @@ impl ModelKeys<'_> {
         } else {
             None
         };
-        let dye = self
-            .look
-            .livery
-            .and_then(|finish| insignia::for_part(finish, part));
+        selected.finishes = gear.finishes;
+        selected.retain_worn_finishes();
+        let dye = self.look.livery.and_then(|finish| {
+            if self.look.style == Style::Sentinel && self.look.outfit.is_none() {
+                insignia::for_part(finish, part)
+            } else {
+                // Different styles put their fields and bindings on different
+                // parts (including sleeves, leggings and spectral ribbons).
+                Some(finish)
+            }
+        });
         if selected == gear && dye == self.look.livery {
             return &self.full;
         }

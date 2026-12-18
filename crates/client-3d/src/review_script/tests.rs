@@ -31,6 +31,39 @@ fn livery_review_rejects_unknown_finishes_and_mixed_lighting_modes() {
     }
 }
 #[test]
+fn faction_wardrobe_resolves_body_and_captured_finishes_separately() {
+    use tor_protocol::livery::Livery;
+    let script =
+        Script::parse(include_bytes!("../../review-scripts/faction-wardrobe.json")).unwrap();
+    let wearer = script.actors.iter().find(|a| a.id == "issued-0").unwrap();
+    let look = wearer.look().unwrap();
+    let gear = look.equipment();
+    assert_eq!(gear.finishes.head, Some(Livery::CRIMSON));
+    assert_eq!(gear.finishes.body, Some(Livery::CRIMSON));
+    assert_eq!(gear.finishes.feet, Some(Livery::CRIMSON));
+    assert_eq!(gear.finishes.hands, Some(Livery::CRIMSON));
+    let sword = item_finish(
+        item_model("LongSword").unwrap(),
+        None,
+        wearer.held_livery.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(sword.finish(), Some(Livery::ROYAL));
+    let mut other = wearer.clone();
+    other.equipment[0] = "plate-mail:royal".into();
+    assert_ne!(look.key, other.look().unwrap().key);
+    other.equipment[0] = "plate-mail:unknown".into();
+    assert!(other.look().is_err());
+    for model in ["Yeti", "Guardian", "Unicorn", "Snake", "Flytrap", "Wisp"] {
+        let mut v = fixture();
+        v["actors"][0]["outfit"] = json!("native");
+        v["actors"][0]["model"] = json!(model);
+        v["actors"][0]["livery"] = json!("royal");
+        assert!(parse(v).is_err(), "{model}");
+    }
+}
+
+#[test]
 fn reactions_require_a_prior_pose_and_keep_the_action_running() {
     for name in ["hit", "dodge"] {
         let mut v = fixture();
@@ -216,6 +249,7 @@ fn director_timeout_records_failure_without_advancing_or_claiming_captures() {
     std::fs::create_dir(&output).unwrap();
     let mut app = App::new();
     app.add_message::<AppExit>();
+    app.init_resource::<Assets<Mesh>>();
     app.insert_resource(Readiness::default());
     app.insert_resource(Run {
         offscreen: false,

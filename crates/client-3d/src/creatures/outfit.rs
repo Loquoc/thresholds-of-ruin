@@ -9,6 +9,7 @@
 use super::*;
 mod embroidery;
 mod equipment;
+mod livery;
 mod slots;
 use slots::HoodMount;
 mod native;

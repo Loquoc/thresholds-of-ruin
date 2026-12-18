@@ -22,6 +22,16 @@ pub(super) struct Recipe {
     finish: Finish,
 }
 
+// A separate helmet keeps its issued metal and crest, independent of
+// any outfit underneath. An unmarked one retains the workshop defaults.
+fn helm_dye(look: &Look) -> tor_protocol::livery::Livery {
+    if look.equipment.head.is_some() {
+        look.equipment.finishes.head.unwrap_or_default()
+    } else {
+        look.livery.unwrap_or_default()
+    }
+}
+
 impl Recipe {
     pub(super) fn resolve(look: &Look) -> Self {
         let outfit = Outfit::worn(look);
@@ -36,7 +46,8 @@ impl Recipe {
                 neck_band: outfit.trimmings.neck,
                 earrings: outfit.trimmings.earrings,
                 cuirass: outfit.outer == Some(Outer::Cuirass),
-                hood_binding: equipped_hood.map(|kind| kind.recipe().trim),
+                hood_binding: equipped_hood
+                    .map(|kind| kind.recipe_dyed(look.equipment.finishes.back).trim),
                 seat_hood_locks: equipped_hood.is_some(),
             },
         }
@@ -45,8 +56,10 @@ impl Recipe {
     pub(super) fn key(&self, look: &Look) -> String {
         let body = look.body_key.as_deref().unwrap_or(&look.key);
         let mut key = format!("{body}:{:?}", self.finish);
-        if matches!(self.finish.headwear, Headwear::Helm) {
-            let dye = insignia::uniform(look);
+        if let Some(finish) = look.equipment.finishes.head {
+            key.push_str(&format!(":gear:{finish:?}"));
+        } else if matches!(self.finish.headwear, Headwear::Helm) {
+            let dye = helm_dye(look);
             let finish = (dye.primary, dye.metal, dye.trim);
             if finish != (None, None, None) {
                 key.push_str(&format!(":helm:{finish:?}"));
@@ -267,13 +280,13 @@ impl Recipe {
                 let has_scalp_hair = grows_scalp_hair(l);
                 match headwear {
                     Headwear::Equipment(kind) => {
-                        equipment_headwear::emit(p, kind);
+                        equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
                         // Covered scalp stays hidden; the selected hairstyle
                         // emerges below the equipment's actual rear opening.
                         equipment_hair(p, l, kind);
                     }
                     Headwear::Helm => {
-                        let dye = insignia::uniform(l);
+                        let dye = helm_dye(l);
                         let face = dye.metal.map_or(STEEL, insignia::metal);
                         let trim = dye.trim.map_or(HELM_RIM, insignia::rgb);
                         let mut helm_shell = p.metal.empty_like();

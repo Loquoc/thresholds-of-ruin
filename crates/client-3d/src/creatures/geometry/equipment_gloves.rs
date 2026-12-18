@@ -2,6 +2,22 @@
 //! cosmetic: these shapes do not encode protection or magical identification.
 use super::*;
 mod recipe;
+use tor_protocol::livery::Livery;
+
+#[derive(Clone, Copy)]
+pub(in crate::creatures) struct Finish(GloveAppearance, Option<Livery>);
+
+impl From<GloveAppearance> for Finish {
+    fn from(appearance: GloveAppearance) -> Self {
+        Self(appearance, None)
+    }
+}
+
+impl From<(GloveAppearance, Option<Livery>)> for Finish {
+    fn from((appearance, dye): (GloveAppearance, Option<Livery>)) -> Self {
+        Self(appearance, dye)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum GloveAppearance {
@@ -28,6 +44,16 @@ impl GloveAppearance {
         Self::NAMES[self as usize]
     }
 
+    pub(in crate::creatures) fn dyed_color(self, finish: Option<Livery>) -> Vec3 {
+        let dye = finish.unwrap_or_default();
+        let pigment = match self {
+            Self::Old | Self::Riding => dye.leather.or(dye.primary),
+            Self::Padded => dye.primary.or(dye.leather),
+            Self::Fencing => dye.secondary.or(dye.primary),
+        };
+        pigment.map_or(self.color(), insignia::rgb)
+    }
+
     pub(crate) const fn color(self) -> Vec3 {
         recipe::resolve(self).color
     }
@@ -46,14 +72,17 @@ fn seam(b: &mut Builder, points: &[Vec3], width: f32, color: Vec3) {
 /// `build` is the resolved anatomical hand scale, not a sex-specific recipe.
 pub(in crate::creatures) fn emit_hand(
     p: &mut Parts,
-    appearance: GloveAppearance,
+    finish: impl Into<Finish>,
     at: Vec3,
     side: f32,
     build: f32,
     open: bool,
     clawed: bool,
 ) {
-    let color = appearance.color();
+    let Finish(appearance, dye) = finish.into();
+    let color = appearance.dyed_color(dye);
+    let thread = dye.and_then(|f| f.trim).map_or(THREAD, insignia::rgb);
+    let piping = dye.and_then(|f| f.primary).map_or(GOLD, insignia::rgb);
     if open {
         open_hand(p, at, side, build, color, clawed);
     } else {
@@ -99,7 +128,7 @@ pub(in crate::creatures) fn emit_hand(
                 .collect();
             seam(&mut p.matte, &repair, 0.0015 * build, color * 0.63);
             for stitch in stitches {
-                seam(&mut p.matte, &stitch, 0.0012 * build, THREAD);
+                seam(&mut p.matte, &stitch, 0.0012 * build, thread);
             }
         }
         GloveAppearance::Padded => {
@@ -162,7 +191,7 @@ pub(in crate::creatures) fn emit_hand(
                             + direction * (0.0005 * build)
                     })
                     .collect();
-                seam(&mut p.matte, &path, 0.0014 * build, THREAD * 0.8);
+                seam(&mut p.matte, &path, 0.0014 * build, thread * 0.8);
             }
         }
         GloveAppearance::Fencing => {
@@ -188,7 +217,7 @@ pub(in crate::creatures) fn emit_hand(
                             + direction * (0.0005 * build)
                     })
                     .collect();
-                seam(&mut p.satin, &path, 0.001 * build, GOLD * 0.65);
+                seam(&mut p.satin, &path, 0.001 * build, piping * 0.65);
             }
         }
     }
@@ -235,29 +264,31 @@ fn opening_policy(appearance: GloveAppearance, build: f32) -> LayeredOpening {
 /// plan may place an outer cloth bell later, without making it glove support.
 pub(in crate::creatures) fn emit_cuff(
     p: &mut Parts,
-    appearance: GloveAppearance,
+    finish: impl Into<Finish>,
     wrist: Vec3,
     build: f32,
     length: f32,
 ) {
+    let finish = finish.into();
     emit_cuff_with_opening(
         p,
-        appearance,
+        finish,
         wrist,
         build,
         length,
-        Some(opening_policy(appearance, build)),
+        Some(opening_policy(finish.0, build)),
     );
 }
 
 fn emit_cuff_with_opening(
     p: &mut Parts,
-    appearance: GloveAppearance,
+    finish: impl Into<Finish>,
     wrist: Vec3,
     build: f32,
     length: f32,
     opening: Option<LayeredOpening>,
 ) {
+    let Finish(appearance, dye) = finish.into();
     let authored = cuff_profile(appearance);
     // Fit against the actual emitted forearm and every clothing material before
     // adding ourselves. Intermediate stations follow sleeve folds and flares.
@@ -314,7 +345,10 @@ fn emit_cuff_with_opening(
         let r = fitted_radius / (PI / 24.0).cos() - if inner { 0.003 * build } else { 0.0 };
         wrist + Vec3::new(angle.cos() * r, (y + wear) * length, angle.sin() * r)
     };
-    let color = appearance.color();
+    let color = appearance.dyed_color(dye);
+    let dye = dye.unwrap_or_default();
+    let gold = dye.trim.map_or(GOLD, insignia::rgb);
+    let piping = dye.primary.map_or(THREAD * 0.65, insignia::rgb);
     for row in 0..8 {
         for col in 0..24 {
             let a = col as f32 * TAU / 24.0;
@@ -370,9 +404,9 @@ fn emit_cuff_with_opening(
             &path,
             0.002 * build,
             if appearance == GloveAppearance::Fencing {
-                GOLD
+                gold
             } else {
-                THREAD * 0.65
+                piping
             },
         );
     }
@@ -399,7 +433,7 @@ fn emit_cuff_with_opening(
                             + direction * (0.0015 * build)
                     })
                     .collect();
-                seam(&mut p.satin, &path, 0.0013 * build, GOLD);
+                seam(&mut p.satin, &path, 0.0013 * build, gold);
             }
         }
     } else {
@@ -411,7 +445,8 @@ fn emit_cuff_with_opening(
             &mut p.matte,
             &path,
             0.006 * build,
-            Vec3::new(0.21, 0.12, 0.055),
+            dye.leather
+                .map_or(Vec3::new(0.21, 0.12, 0.055), insignia::rgb),
         );
         let center = point(4, 0.0, false) + Vec3::X * (0.006 * build);
         let corners = [
@@ -422,7 +457,7 @@ fn emit_cuff_with_opening(
             Vec3::new(0.0, -0.008, -0.010),
         ]
         .map(|v| center + v * build);
-        seam(&mut p.gold, &corners, 0.0018 * build, GOLD);
+        seam(&mut p.gold, &corners, 0.0018 * build, gold);
         for path in padded_stitches {
             // Fine fabric stitches, not thick decorative cords.
             seam(&mut p.matte, &path, 0.00075 * build, color * 1.15);

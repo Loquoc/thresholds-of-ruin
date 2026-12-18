@@ -446,10 +446,8 @@ fn setup(
                     let kind = item_model(&spec.model).expect("validated ground model");
                     (
                         kind,
-                        tor_client_3d_model::item_surface(
-                            kind,
-                            spec.asset.as_deref().unwrap_or(""),
-                        ),
+                        item_finish(kind, spec.asset.as_deref(), spec.livery.as_deref())
+                            .expect("validated item"),
                     )
                 })
                 .collect();
@@ -467,10 +465,12 @@ fn setup(
                     &mut library,
                     &mut meshes,
                     item_model(&spec.model).expect("validated ground model"),
-                    tor_client_3d_model::item_surface(
+                    item_finish(
                         item_model(&spec.model).expect("validated ground model"),
-                        spec.asset.as_deref().unwrap_or(""),
-                    ),
+                        spec.asset.as_deref(),
+                        spec.livery.as_deref(),
+                    )
+                    .expect("validated item"),
                     Vec3::from_array(spec.position),
                     spec.yaw.to_radians(),
                 );
@@ -557,8 +557,12 @@ fn spawn_capture_rig(
     );
     if let Some(kind) = &spec.held_item {
         let kind = item_model(kind).expect("validated held model");
-        let surface =
-            tor_client_3d_model::item_surface(kind, spec.held_asset.as_deref().unwrap_or(""));
+        let surface = item_finish(
+            kind,
+            spec.held_asset.as_deref(),
+            spec.held_livery.as_deref(),
+        )
+        .expect("validated item");
         crate::scene::spawn_held_item(
             commands,
             library,

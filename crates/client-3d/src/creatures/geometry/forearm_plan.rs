@@ -54,6 +54,8 @@ pub(super) struct Plan {
     fur: Option<Vec3>,
     outer_sleeve: Option<OuterwearAppearance>,
     glove: Option<equipment_gloves::GloveAppearance>,
+    glove_finish: Option<tor_protocol::livery::Livery>,
+    back_finish: Option<tor_protocol::livery::Livery>,
 }
 
 impl Plan {
@@ -68,6 +70,8 @@ impl Plan {
                 fur: None,
                 outer_sleeve: None,
                 glove: None,
+                glove_finish: None,
+                back_finish: None,
             };
         }
         let metal = outfit.arms == Arms::Plate;
@@ -77,7 +81,11 @@ impl Plan {
             _ => None,
         };
         let surface = if metal {
-            Surface::Metal(insignia::uniform(look).metal.map_or(STEEL, insignia::metal))
+            Surface::Metal(
+                armor_parts::limb_finish(look)
+                    .metal
+                    .map_or(STEEL, insignia::metal),
+            )
         } else if furry {
             Surface::NoOrganicBase
         } else if outfit.arms.bare()
@@ -139,6 +147,8 @@ impl Plan {
             fur: furry.then_some(look.cloth),
             outer_sleeve: look.equipment.outerwear(),
             glove: look.equipment.hands,
+            glove_finish: look.equipment.finishes.hands,
+            back_finish: look.equipment.finishes.back,
         }
     }
 
@@ -224,7 +234,7 @@ impl Plan {
         // A cloth bell is the outer layer, not a shape the glove must copy.
         // Excluded jewelry/fur/wrappers keep their existing fit dependencies.
         if let Some(glove) = self.glove.filter(|_| glove_under_cloth_bell) {
-            equipment_gloves::emit_cuff(p, glove, body.hand, b, length);
+            equipment_gloves::emit_cuff(p, (glove, self.glove_finish), body.hand, b, length);
         }
         match self.cuff {
             Some(Cuff::AuthoredBell {
@@ -271,10 +281,17 @@ impl Plan {
             .emit(p);
         }
         if let Some(outerwear) = self.outer_sleeve {
-            equipment_outerwear::emit_robe_sleeve(p, outerwear, 0.26 * length, b, false);
+            equipment_outerwear::emit_robe_sleeve_dyed(
+                p,
+                outerwear,
+                0.26 * length,
+                b,
+                false,
+                self.back_finish,
+            );
         }
         if let Some(glove) = self.glove.filter(|_| !glove_under_cloth_bell) {
-            equipment_gloves::emit_cuff(p, glove, body.hand, b, length);
+            equipment_gloves::emit_cuff(p, (glove, self.glove_finish), body.hand, b, length);
         }
     }
 }

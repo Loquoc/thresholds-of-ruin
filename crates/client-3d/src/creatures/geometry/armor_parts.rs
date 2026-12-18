@@ -1,6 +1,7 @@
 //! Independent torso armor fitted over the selected garment layers.
 use super::super::outfit::BodyItem as Item;
 use super::*;
+use tor_protocol::livery::Livery;
 
 pub(super) const TOP: f32 = 0.485;
 pub(super) const BOTTOM: f32 = 0.055;
@@ -77,7 +78,12 @@ const STITCH: Vec3 = Vec3::new(0.88, 0.8, 0.62);
 
 /// Broad bindings remain visible when the distant mesh averages its
 /// vertex colors. Follow the wearer's fold rather than a fixed garment row.
+#[cfg(test)]
 fn facing(item: Item, bust: &Bust, at: Vec3, edge: f32, base: Vec3) -> Vec3 {
+    facing_dyed(item, bust, at, edge, base, Livery::default())
+}
+
+fn facing_dyed(item: Item, bust: &Bust, at: Vec3, edge: f32, base: Vec3, dye: Livery) -> Vec3 {
     let (binding, recess) = match item {
         Item::Leather => (STITCH * 0.86, BACKING * 0.64),
         Item::StuddedLeather => (GILT, BACKING * 0.56),
@@ -86,6 +92,10 @@ fn facing(item: Item, bust: &Bust, at: Vec3, edge: f32, base: Vec3) -> Vec3 {
         Item::SplintMail | Item::BandedMail => (STEEL * 1.26, IRON * 0.54),
         Item::PlateMail | Item::SteelBreastplate => (GILT, IRON * 0.55),
     };
+    let binding = dye.trim.map_or(binding, insignia::rgb);
+    let recess = dye
+        .primary
+        .map_or(recess, |field| insignia::rgb(field) * 0.58);
     if edge < 0.021 {
         return binding;
     }
@@ -204,7 +214,34 @@ fn rotation(site: &Site) -> Quat {
     ))
 }
 
+pub(super) fn limb_finish(look: &Look) -> Livery {
+    if look.equipment.body.is_some_and(Item::articulated_limbs) {
+        look.equipment.finishes.body.unwrap_or_default()
+    } else {
+        look.livery.unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
 pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody, item: Item) {
+    emit_dyed(p, plate, body, item, None);
+}
+
+pub(super) fn emit_dyed(
+    p: &mut Parts,
+    plate: &crate::sdf::Sculpt,
+    body: HumanoidBody,
+    item: Item,
+    finish: Option<Livery>,
+) {
+    let dye = finish.unwrap_or_default();
+    let leather = dye.leather.map_or(LEATHER, insignia::rgb);
+    let boiled = dye.leather.map_or(BOILED, insignia::rgb);
+    let backing = dye.leather.map_or(BACKING, |c| insignia::rgb(c) * 0.68);
+    let stitch = dye.secondary.map_or(STITCH, insignia::rgb);
+    let gilt = dye.trim.map_or(GILT, insignia::rgb);
+    let steel = dye.metal.map_or(STEEL, insignia::metal);
+    let iron = dye.metal.map_or(IRON, |m| insignia::metal(m) * 0.78);
     let b = body.build.max(1.0);
     let cutter = opening_for(item, body);
     let opening = cutter.map(|shape| {
@@ -222,7 +259,7 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
         if edge {
             leather * 0.62
         } else if (seam || hem) && (at.y * 70.0 + at.x * 70.0).rem_euclid(1.0) < 0.5 {
-            STITCH
+            stitch
         } else if seam {
             leather * 0.78
         } else {
@@ -240,29 +277,42 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
     plate.mesh(builder, min, max, 0.008, &|at, normal| {
         let hem = at.y < BOTTOM + 0.008 || at.y > TOP - 0.008;
         let base = match item {
-            Item::Leather | Item::StuddedLeather => stitched(at, BOILED, hem),
-            Item::RingMail | Item::SplintMail => stitched(at, BACKING, hem),
-            Item::ChainMail if hem => BACKING,
+            Item::Leather | Item::StuddedLeather => stitched(at, boiled, hem),
+            Item::RingMail | Item::SplintMail => stitched(at, backing, hem),
+            Item::ChainMail if hem => backing,
             Item::ChainMail => {
                 // Staggered rows of links at the sculpt's vertex spacing.
                 let around = at.x.atan2(at.z) * 0.18;
                 let row = (at.y / 0.017).floor();
                 let column = (around / 0.017 + row * 0.5).floor();
                 let lit = (row + column).rem_euclid(2.0) < 1.0;
-                IRON * if lit { 1.45 } else { 0.85 }
+                iron * if lit { 1.45 } else { 0.85 }
             }
-            _ if hem => GILT,
-            Item::SteelBreastplate | Item::PlateMail => STEEL * (0.92 + 0.08 * normal.z.abs()),
-            Item::ScaleMail | Item::BandedMail => IRON * 0.9,
+            _ if hem => gilt,
+            Item::SteelBreastplate | Item::PlateMail => {
+                // Inlaid field tapers towards the waist. Keep the curved
+                // breast and the binding of the opening in polished metal.
+                let width = 0.095 + (at.y - BOTTOM) * 0.17;
+                if let Some(field) = dye.primary.filter(|_| at.x.abs() < width && at.y < 0.27) {
+                    if at.x.abs() > width - 0.014 || at.y > 0.256 {
+                        gilt
+                    } else {
+                        insignia::rgb(field) * (0.89 + 0.11 * normal.z.abs())
+                    }
+                } else {
+                    steel * (0.92 + 0.08 * normal.z.abs())
+                }
+            }
+            Item::ScaleMail | Item::BandedMail => iron * 0.9,
         };
         if let (Some(bust), Some(cut)) = (&body.bust, cutter) {
-            facing(item, bust, at, cut.distance(at).abs(), base)
+            facing_dyed(item, bust, at, cut.distance(at).abs(), base, dye)
         } else {
             base
         }
     });
     match item {
-        Item::Leather => side_straps(p, plate, opening),
+        Item::Leather => side_straps(p, plate, opening, backing, gilt),
         Item::StuddedLeather => {
             for (_, site) in lattice(plate, opening, low, high, 0.04 * b, 0.042 * b) {
                 p.metal.prism(
@@ -271,11 +321,11 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                     0.0065,
                     0.0045,
                     8,
-                    GILT,
+                    gilt,
                     0.0,
                 );
             }
-            side_straps(p, plate, opening);
+            side_straps(p, plate, opening, backing, gilt);
         }
         Item::RingMail => {
             for (_, site) in lattice(plate, opening, low, high, 0.046 * b, 0.048 * b) {
@@ -286,14 +336,14 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                     0.0038,
                     10,
                     4,
-                    IRON * 1.25,
+                    iron * 1.25,
                 );
                 // Each ring is sewn on by a leather tab across its top.
                 p.satin.cuboid(
                     site.at + site.normal * 0.006 + Vec3::Y * 0.012,
                     Vec3::new(0.0045, 0.006, 0.0035),
                     rotation(&site),
-                    BACKING * 1.2,
+                    backing * 1.2,
                 );
             }
         }
@@ -301,7 +351,7 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
             // Upper rows lie over the rows below, each tip pointing down and
             // lifting slightly off the backing.
             for (row, site) in lattice(plate, opening, low, high + 0.012, 0.036 * b, 0.046 * b) {
-                emit_scale(&mut p.metal, &site, row);
+                emit_scale_dyed(&mut p.metal, &site, row, steel);
             }
         }
         Item::SplintMail => {
@@ -324,7 +374,7 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                         run,
                         &vec![Vec2::new(0.015, 0.003); run.len()],
                         4,
-                        &|_, _, _| STEEL,
+                        &|_, _, _| steel,
                         Some(site.around),
                     );
                     for end in [run[0], run[run.len() - 1]] {
@@ -334,13 +384,13 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                             0.004,
                             0.003,
                             6,
-                            STEEL * 1.1,
+                            steel * 1.1,
                             0.0,
                         );
                     }
                 }
             }
-            fitted_band(&mut p.satin, plate, 0.11, 0.135, 0.012, LEATHER);
+            fitted_band(&mut p.satin, plate, 0.11, 0.135, 0.012, leather);
         }
         Item::BandedMail => {
             // Overlapping horizontal bands below the neckline, brass-riveted.
@@ -354,7 +404,7 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                     y,
                     y + 0.034,
                     0.006 + 0.0015 * k as f32,
-                    STEEL * (1.0 - 0.025 * (k % 2) as f32),
+                    steel * (1.0 - 0.025 * (k % 2) as f32),
                 );
                 for site in ring_sites(plate, None, y + 0.017, 0.11 * b, k % 2 == 1) {
                     p.metal.prism(
@@ -363,7 +413,7 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                         0.0045,
                         0.0035,
                         6,
-                        GILT,
+                        gilt,
                         0.0,
                     );
                 }
@@ -378,10 +428,23 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
                 BOTTOM + 0.004,
                 BOTTOM + 0.016,
                 0.004,
-                LEATHER,
+                leather,
             );
         }
-        Item::SteelBreastplate | Item::PlateMail => {}
+        Item::SteelBreastplate | Item::PlateMail => {
+            if let Some(mark) = dye.emblem {
+                let field = dye.primary.map_or(steel, insignia::rgb);
+                insignia::embroidered(
+                    &mut p.matte,
+                    plate,
+                    Vec2::new(0., 0.179),
+                    0.065,
+                    insignia::Mount::Inlay,
+                    insignia::ink(dye, field),
+                    mark,
+                );
+            }
+        }
     }
     if matches!(
         item,
@@ -393,16 +456,21 @@ pub(super) fn emit(p: &mut Parts, plate: &crate::sdf::Sculpt, body: HumanoidBody
             BOTTOM + 0.006,
             BOTTOM + 0.013,
             0.003,
-            GILT,
+            gilt,
         );
         // A circumferential band would bridge the open neckline with triangles.
         if opening.is_none() {
-            fitted_band(&mut p.metal, plate, TOP - 0.013, TOP - 0.006, 0.003, GILT);
+            fitted_band(&mut p.metal, plate, TOP - 0.013, TOP - 0.006, 0.003, gilt);
         }
     }
 }
 
+#[cfg(test)]
 fn emit_scale(builder: &mut Builder, site: &Site, row: usize) {
+    emit_scale_dyed(builder, site, row, STEEL);
+}
+
+fn emit_scale_dyed(builder: &mut Builder, site: &Site, row: usize, steel: Vec3) {
     // The outline uses negative Y for its hanging tip. Its positive-Y
     // frame must therefore point up and into the support, not down and out.
     let up = (Vec3::Y * 0.94 - site.normal * 0.34).normalize();
@@ -418,7 +486,7 @@ fn emit_scale(builder: &mut Builder, site: &Site, row: usize) {
         site.around,
         up,
         0.003,
-        STEEL * (0.86 + 0.08 * ((row % 3) as f32)),
+        steel * (0.86 + 0.08 * ((row % 3) as f32)),
     );
 }
 
@@ -456,7 +524,13 @@ pub(super) fn opening_floor(opening: Option<&crate::sdf::Sculpt>) -> Option<f32>
 }
 
 /// Two buckled straps closing each flexible side, as on the leather sheets.
-fn side_straps(p: &mut Parts, plate: &crate::sdf::Sculpt, opening: Option<&crate::sdf::Sculpt>) {
+fn side_straps(
+    p: &mut Parts,
+    plate: &crate::sdf::Sculpt,
+    opening: Option<&crate::sdf::Sculpt>,
+    backing: Vec3,
+    gilt: Vec3,
+) {
     for y in [0.2, 0.28] {
         for side in [-1.0f32, 1.0] {
             let outward = Vec3::new(side, 0.0, 0.25).normalize();
@@ -471,13 +545,13 @@ fn side_straps(p: &mut Parts, plate: &crate::sdf::Sculpt, opening: Option<&crate
                 at + normal * 0.004,
                 Vec3::new(0.034, 0.008, 0.003),
                 rotation(&site),
-                BACKING,
+                backing,
             );
             p.metal.cuboid(
                 at + normal * 0.008 + around * side * 0.012,
                 Vec3::new(0.007, 0.010, 0.002),
                 rotation(&site),
-                GILT,
+                gilt,
             );
         }
     }
@@ -498,6 +572,38 @@ mod tests {
                 ..default()
             }),
         ))
+    }
+
+    #[test]
+    fn livery_armor_uses_captured_rims_and_preserves_the_female_opening() {
+        let body = woman(1);
+        let bust = body.bust.unwrap();
+        for (_, item) in Item::NAMES {
+            let base = Vec3::new(0.5, 0.5, 0.5);
+            let rim = facing_dyed(item, &bust, Vec3::Z * 0.15, 0.001, base, Livery::CRIMSON);
+            assert_eq!(rim, insignia::rgb(Livery::CRIMSON.trim.unwrap()));
+            let look = Look::of(CreatureModel::Human, 42)
+                .liveried(Some(Livery::ROYAL))
+                .equipped(Equipment {
+                    body: Some(item),
+                    finishes: tor_client_3d_model::WearFinishes {
+                        body: Some(Livery::CRIMSON),
+                        ..default()
+                    },
+                    ..default()
+                });
+            if item.articulated_limbs() {
+                assert_eq!(limb_finish(&look), Livery::CRIMSON);
+            }
+        }
+        let plate = shell_for(Item::PlateMail, body, None, true, 0.0);
+        let mut p = Parts::default();
+        emit_dyed(&mut p, &plate, body, Item::PlateMail, Some(Livery::CRIMSON));
+        let cut = opening_for(Item::PlateMail, body).unwrap();
+        assert!(p.matte.surface_triangles().next().is_some());
+        for point in p.matte.surface_triangles().flatten() {
+            assert!(cut.distance(point) > 0., "crest spills into V");
+        }
     }
 
     #[test]

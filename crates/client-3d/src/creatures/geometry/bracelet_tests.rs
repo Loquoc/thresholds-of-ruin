@@ -334,7 +334,7 @@ fn bracelet_production_caller_retains_forearm_layer_boundary() {
         .find("fur_parts::Coat::hanging_limb(")
         .expect("later fur");
     let outerwear = emit
-        .find("equipment_outerwear::emit_robe_sleeve(")
+        .find("equipment_outerwear::emit_robe_sleeve_dyed(")
         .expect("later outerwear");
     // The earlier cloth-bell glove branch explicitly excludes bracelets.
     // This witness concerns the later branch used by bracelet-bearing plans;

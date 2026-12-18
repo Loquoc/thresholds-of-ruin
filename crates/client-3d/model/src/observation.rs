@@ -248,11 +248,44 @@ fn observed_creature(
     chapel_ethereal: bool,
 ) -> CreatureModel {
     let model = creature_model(palette, asset);
-    if chapel_ethereal && asset == Some(CHAPEL_GHOST) && model == CreatureModel::Ghost {
+    if chapel_ethereal
+        && model == CreatureModel::Ghost
+        && asset.is_some_and(|key| {
+            tor_protocol::livery::Livery::split_asset(key).map_or(key, |(base, _)| base)
+                == CHAPEL_GHOST
+        })
+    {
         CreatureModel::SolidGhost
     } else {
         model
     }
+}
+
+#[cfg(test)]
+#[test]
+fn livery_keeps_chapel_ghost_optics_and_requires_palette_approval() {
+    let mut palette = Palette::default();
+    let asset = tor_protocol::livery::Livery::ROYAL
+        .asset(CHAPEL_GHOST)
+        .unwrap();
+    assert_eq!(
+        observed_creature(&palette, Some(&asset), true),
+        CreatureModel::Placeholder
+    );
+    palette.apply(&tor_protocol::PaletteUpdate {
+        revision: 1,
+        body: tor_protocol::PaletteBody::Full {
+            assets: [asset.clone()].into(),
+        },
+    });
+    assert_eq!(
+        observed_creature(&palette, Some(&asset), true),
+        CreatureModel::SolidGhost
+    );
+    assert_eq!(
+        observed_creature(&palette, Some(&asset), false),
+        CreatureModel::Ghost
+    );
 }
 
 /// Project a validated client state without querying the server or mutating it.

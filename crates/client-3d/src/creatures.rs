@@ -455,8 +455,15 @@ impl Look {
         self.equipment
     }
 
+    pub(crate) fn supports_livery(&self) -> bool {
+        matches!(self.plan, Plan::Biped | Plan::Centaur)
+            && !matches!(self.style, Style::Guardian | Style::Yeti)
+    }
+
     pub(crate) fn liveried(mut self, finish: Option<tor_protocol::livery::Livery>) -> Self {
-        if self.style == Style::Sentinel && finish != self.livery {
+        // Only authored clothing and fittings participate. A beast's coat,
+        // scales or plumage are not an outfit.
+        if self.supports_livery() && finish != self.livery {
             self.livery = finish;
             self.refresh_clothing_key();
         }
@@ -2058,6 +2065,7 @@ pub(crate) use effects::is_authoritative_missile;
 pub use effects::{
     effects, public_effect, stage, stage_authoritative, Bolt, Fade, MISSILE_CELLS_PER_SECOND,
 };
+pub(crate) use geometry::insignia;
 pub(crate) use geometry::shield::shield_mesh;
 pub use geometry::spawn;
 pub(crate) mod detail;

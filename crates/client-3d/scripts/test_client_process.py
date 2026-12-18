@@ -2187,6 +2187,65 @@ class Native3DProcesses(ProcessTestCase):
         self.assertGreater(area(430, 525, 255, 328, gold), 75)
 
     @model_generation.local
+    def test_faction_wardrobe_shows_independent_outfit_and_gear_colors(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        output = self.directory / "wardrobe"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", CLIENT / "review-scripts/faction-wardrobe.json", "--capture", output, "--offscreen",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        captures = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["captures"]
+        self.assertEqual(len(captures), 6)
+        for frame in captures:
+            self.assertEqual(len(frame["actors"]), 24)
+            self.assertTrue(all(a["joints"].get("Head") for a in frame["actors"]))
+
+        # The first three columns belong to different houses. In the second
+        # line-up their issued equipment deliberately overrides the wearer.
+        for name in ("company", "issued"):
+            width, _, stride, rows = decode_png((output / (name + ".png")).read_bytes())
+            for column, channel in enumerate((0, 2, 1)):
+                with self.subTest(group=name, column=column):
+                    center = int(width / 2 + (column - 1.5) * 307)
+                    pixels = 0
+                    for row in rows[125:465]:
+                        for x in range(center - 100, center + 100):
+                            rgb = row[x * stride:x * stride + 3]
+                            if rgb[channel] > max(rgb[(channel + 1) % 3], rgb[(channel + 2) % 3]) + 25:
+                                pixels += 1
+                    self.assertGreater(pixels, 600)
+
+        # The moving back panels are separate from hoods and harnesses.
+        scene = json.loads((CLIENT / "review-scripts/faction-wardrobe.json").read_text(encoding="utf-8"))
+        scene["actors"] = scene["actors"][:4]
+        scene["cameras"] = scene["cameras"][:1]
+        scene["captures"] = scene["captures"][:1]
+        for actor, piece in zip(scene["actors"], (
+            "hooded-cloak:crimson", "opera-cloak:royal", "piece-of-cloth:verdant", "ornamental-cope:royal"
+        )):
+            actor.update(model="Human", outfit="native", livery="solar", equipment=[piece], yaw=180)
+        script = self.directory / "backs.json"
+        script.write_text(json.dumps(scene), encoding="utf-8")
+        backs = self.directory / "backs"
+        window = self.launch("tor-client-3d", [
+            "--scene-script", script, "--capture", backs, "--offscreen",
+        ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low"}, capture_stderr=True)
+        self.assertEqual(window.child.wait(timeout=240), 0)
+        width, _, stride, rows = decode_png((backs / "company.png").read_bytes())
+        for column, channel in enumerate((0, 2, 1, 2)):
+            with self.subTest(cloak=column):
+                center = int(width / 2 + (column - 1.5) * 307)
+                pixels = 0
+                for row in rows[278:360]:
+                    for x in range(center - 34, center + 34):
+                        rgb = row[x * stride:x * stride + 3]
+                        if rgb[channel] > max(rgb[(channel + 1) % 3], rgb[(channel + 2) % 3]) + 20:
+                            pixels += 1
+                self.assertGreater(pixels, 900)
+
+    @model_generation.local
     def test_livery_marks_read_at_distance_and_captured_paint_stays_on_the_shield(self):
         from render_pixels import decode_png
 

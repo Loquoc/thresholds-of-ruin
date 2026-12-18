@@ -66,6 +66,19 @@ front, rear and gameplay cameras. Inspect the fitted visor, split skirt
 and pointed tabard through a hit, dodge and shield removal. Set
 `body.woman` to `true` on the ten lineup actors to compare all finishes.
 
+[Faction wardrobe](faction-wardrobe.json) compares native clothing,
+wardrobe presets and independently marked equipment. Set an actor's
+`livery` to a preset such as `"royal"` to dye the outfit. A separate piece
+takes its own optional suffix, for example `"plate-mail:crimson"`,
+`"t-shirt:verdant"`, `"plumed-helmet:solar"` or `"robe:imperial"`.
+An unmarked piece keeps its authored appearance. Use `held_livery` alongside
+`held_item` and `livery` on a ground item for the same comparison. Avoid
+supplying two finishes for one prop through both its asset and its preset.
+
+Check the mage's bindings, the centaur's harness and the ghost's pale
+fabric. The issued line mixes captured equipment with each wearer's own
+colors. The first character wears Crimson plate and carries a Royal sword.
+
 Studio captures accept `"lighting": "daylight"` (the default), `"torch"`
 or `"shade"`. These switch between the usual key light, four warm point
 lights along the lineup and diffuse ambient illumination.
