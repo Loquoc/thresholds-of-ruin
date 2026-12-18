@@ -12,6 +12,7 @@ fn local(region: u64) -> CommitAccess {
             regions: regions(&[region]),
             ..ReadSet::default()
         }),
+        host_reads: None,
         writes: WriteSet {
             regions: regions(&[region]),
             world: BTreeSet::from([WorldState::Events, WorldState::Tick]),
@@ -116,4 +117,46 @@ fn only_a_begun_transaction_logs_its_reads() {
         .iter()
         .all(|access| access.writes.regions == regions(&[1])));
     assert!(take().is_empty());
+}
+
+#[test]
+fn host_reads_after_the_execution_are_reported_apart_and_never_block() {
+    let _ = take();
+    let mut base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let mut spawn = |region, x| {
+        let location = tor_world::Location {
+            region: RegionId(region),
+            position: tor_world::Position { x, y: 1, z: 0 },
+        };
+        base.spawn_actor(location, std::num::NonZeroU64::new(100).unwrap())
+            .unwrap()
+    };
+    let actor = spawn(1, 1);
+    spawn(2, 2);
+    let region = RegionId(1);
+    let result = base.clone();
+
+    begin();
+    // The simulation reads one actor; the host then walks every actor.
+    assert_eq!(result.known_actor_region(actor), Some(region));
+    host_phase();
+    assert!(result.loaded_actor_ids().count() > 1);
+    commit(true, &base, &result);
+    // An unsplit commit keeps every read as a simulation read.
+    begin();
+    assert!(result.loaded_actor_ids().count() > 1);
+    commit(true, &base, &result);
+
+    let log = take();
+    let reads = log[0].reads.as_ref().unwrap();
+    assert_eq!(reads.regions, BTreeSet::from([region]));
+    assert!(!reads.scanned() && !barrier(&log[0]));
+    assert!(log[0].host_reads.as_ref().unwrap().scanned());
+    assert!(log[1].host_reads.is_none() && barrier(&log[1]));
+
+    let report = summary(&log);
+    assert_eq!(report["host_phase_commits"], 1);
+    assert_eq!(report["barriers"], 1);
+    assert_eq!(report["host_scans_by_site"].as_object().unwrap().len(), 1);
+    assert_eq!(report["scans_by_site"].as_object().unwrap().len(), 1);
 }

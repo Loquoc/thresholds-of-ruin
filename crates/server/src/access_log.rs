@@ -2,6 +2,13 @@
 //! only: the `read-sets` feature. Recording starts when a command or AI turn
 //! captures its candidate and ends when that candidate is published. See the
 //! parallel-regions plan, `docs/plans/parallel-regions.md`.
+//!
+//! An AI turn's reads are split in two. The simulation's execution of the
+//! intention, with every pass it runs, is the work a worker would run ahead.
+//! What the host does afterwards (region transitions, intention changes,
+//! observations) runs on the commit thread in commit order, so it adds serial
+//! cost but never invalidates work run ahead. Commands are not split: all of
+//! their reads count as simulation reads.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -11,22 +18,27 @@ use tor_simulation::{Game, WorldState, WriteSet};
 use tor_world::RegionId;
 
 /// What one commit read and wrote. `reads` is `None` when the commit was not
-/// a recorded command or AI turn, such as a region transition.
+/// a recorded command or AI turn, such as a region transition. `host_reads`
+/// is what the host read after the simulation's execution, when the commit
+/// marked that point with [`host_phase`].
 #[derive(Clone, Debug)]
 pub struct CommitAccess {
     pub reads: Option<ReadSet>,
+    pub host_reads: Option<ReadSet>,
     pub writes: WriteSet,
 }
 
 // The engine commits on one thread, so the log is per thread too.
 thread_local! {
     static ACTIVE: RefCell<Option<Recording>> = const { RefCell::new(None) };
+    static SIMULATION: RefCell<Option<ReadSet>> = const { RefCell::new(None) };
     static LOG: RefCell<Vec<CommitAccess>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Start recording a transaction on this thread, abandoning any earlier one
 /// that never committed.
 pub(crate) fn begin() {
+    SIMULATION.with(|simulation| simulation.borrow_mut().take());
     ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
         drop(active.take());
@@ -34,15 +46,43 @@ pub(crate) fn begin() {
     });
 }
 
+/// The simulation's execution has ended: what is read from here until the
+/// commit is the host's. Does nothing when no transaction is recording.
+pub(crate) fn host_phase() {
+    ACTIVE.with(|active| {
+        let mut active = active.borrow_mut();
+        if let Some(recording) = active.take() {
+            SIMULATION.with(|simulation| *simulation.borrow_mut() = Some(recording.finish()));
+            *active = Some(Recording::start());
+        }
+    });
+}
+
 /// Log the commit of `result` over `base`. A recording that `recorded` doesn't
 /// claim belongs to an abandoned transaction and is discarded.
 pub(crate) fn commit(recorded: bool, base: &Game, result: &Game) {
-    let recording = ACTIVE.with(|active| active.borrow_mut().take());
-    let reads = recording
-        .filter(|_| recorded)
-        .map(|recording| recording.finish().resolve(&[base, result]));
+    let recording = ACTIVE
+        .with(|active| active.borrow_mut().take())
+        .map(Recording::finish);
+    let simulation = SIMULATION.with(|simulation| simulation.borrow_mut().take());
+    let (reads, host_reads) = match simulation {
+        Some(simulation) => (Some(simulation), recording),
+        None => (recording, None),
+    };
+    let resolve = |reads: Option<ReadSet>| {
+        reads
+            .filter(|_| recorded)
+            .map(|reads| reads.resolve(&[base, result]))
+    };
+    let (reads, host_reads) = (resolve(reads), resolve(host_reads));
     let writes = result.write_set_since(base);
-    LOG.with(|log| log.borrow_mut().push(CommitAccess { reads, writes }));
+    LOG.with(|log| {
+        log.borrow_mut().push(CommitAccess {
+            reads,
+            host_reads,
+            writes,
+        })
+    });
 }
 
 /// Every commit logged on this thread so far, oldest first, leaving the log
@@ -114,6 +154,14 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
             *scans.entry(site.as_str()).or_default() += 1;
         }
     }
+    let mut host_scans = BTreeMap::<&str, usize>::new();
+    let mut host_read_regions = BTreeMap::<usize, usize>::new();
+    for reads in log.iter().filter_map(|a| a.host_reads.as_ref()) {
+        *host_read_regions.entry(reads.regions.len()).or_default() += 1;
+        for site in reads.scans.keys() {
+            *host_scans.entry(site.as_str()).or_default() += 1;
+        }
+    }
     let mut write_regions = BTreeMap::<usize, usize>::new();
     let mut world = BTreeMap::<String, usize>::new();
     for access in log {
@@ -138,10 +186,13 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         "regions_written": regions.len(),
         "read_regions": read_regions,
         "scans_by_site": scans,
+        "host_phase_commits": log.iter().filter(|a| a.host_reads.is_some()).count(),
+        "host_read_regions": host_read_regions,
+        "host_scans_by_site": host_scans,
         "write_regions": write_regions,
         "world_writes": world,
         "lookahead_commits_per_step": {
-            "assumes": "unit cost per commit; event history, intention queue and clock are commit-ordered",
+            "assumes": "unit cost per commit; event history, intention queue and clock are commit-ordered; host reads after an AI turn's execution run on the commit thread",
             "2": lookahead_rate(log, 2),
             "4": lookahead_rate(log, 4),
             "8": lookahead_rate(log, 8),

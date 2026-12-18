@@ -412,6 +412,63 @@ Next in phase 3:
    affected-observer exclusion, preparation validity and region-contribution
    checks where the measured gain holds.
 
+### Phase 3 close-out measurement, December 18, 2026
+
+After the drained queues, touched-actor passes, event-driven residency and
+region-local light, `active_mob_bench --steps 64` with `read-sets` recorded
+12,764 commits. The access log now splits an AI turn's reads at the end of
+the simulation's execution. What the host reads afterwards (transitions,
+intention changes, observations) runs on the commit thread in commit order.
+It adds serial cost but never invalidates work run ahead, so the estimate
+doesn't count it as a conflict. Player commands are not split.
+
+| Measure | Commits | Share |
+| --- | ---: | ---: |
+| AI turns, split at the execution | 12,700 | 99.5% |
+| Commits whose simulation reads scan every region | 12,764 | 100% |
+| Writing one region | 12,521 | 98.1% |
+| Writing all 20 regions (clock advances) | 235 | 1.8% |
+| Intention queue written | 12,700 | 99.5% |
+
+Every commit is still a barrier, so running ahead gains nothing yet (1.0
+commits per step with 2, 4 or 8 workers). The writes are as region-shaped as
+before. The reads are not: five call sites inside the simulation's
+execution scan on every commit.
+
+| Site | What it reads |
+| --- | --- |
+| `has_discovery_cues` | whether any actor anywhere has a guise |
+| emitter signature | every fuelled item, to detect a changed light |
+| recovery contexts | whether any actor anywhere recovers by context |
+| preparation pass | every loaded actor, to skip the unchanged ones |
+| footprint exclusion | every candidate observer's stamp, and the candidates are every AI actor |
+
+The first three ask whether a world-wide owner index is empty or unchanged.
+Reading an index conflicts only with a commit that writes it, so each index
+becomes a read and write key of its own, not a scan. The last two need the
+inverted query: start from the regions and actors a commit wrote, and visit
+only the preparations and observers that can see them. The footprint index
+already answers which observers touch a set of regions.
+
+The host's commit-thread passes scan too: preparations, emitters, loaded
+actors, footprints and map disclosure candidates. They cost serial time on
+the commit thread, which phase 4's estimate must charge, but they don't
+block lookahead.
+
+The close-out order:
+
+1. **Intention queue.** Key intention identities by the region that issues
+   them, as actor and item identities are, and chunk the queue by actor, so
+   a commit writes the entries of its own actors only.
+2. **Owner indexes as keys.** Guise, contextual-recovery and fuel owners
+   become read and write keys.
+3. **Inverted preparation and observer passes.** Visit what the commit's
+   writes can reach, not every candidate.
+4. **Clock advances.** Resolve due preparations as region work.
+5. **Re-measure and decide.** Phase 4 goes ahead only if the estimate,
+   charging the commit thread's serial cost, still clears two commits per
+   step with four workers.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.

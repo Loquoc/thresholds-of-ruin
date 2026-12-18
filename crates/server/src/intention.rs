@@ -1444,6 +1444,8 @@ impl Engine {
         } else {
             candidate.game.execute_next_intention_for_host()
         };
+        #[cfg(feature = "read-sets")]
+        crate::access_log::host_phase();
         let Some(execution) = execution else {
             return Ok(None);
         };
