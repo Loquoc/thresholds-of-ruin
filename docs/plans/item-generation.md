@@ -1,8 +1,9 @@
 # Item generation, definitions and instances
 
-**Dedicated refactoring milestone · planned.** [Roadmap](README.md#roadmap)
-entry only. Implementation and compatibility changes each require explicit
-maintainer approval. The names below describe proposed responsibilities.
+**Dedicated refactoring milestone · design review.** See the
+[proposed model and upgrade sequence](item-refactor-review.md) and
+[roadmap](README.md#roadmap). Compatibility changes are authorized.
+Review the proposed design with the maintainer before implementation.
 [Current items](../reference/items.md), [observer knowledge](../reference/item-knowledge.md)
 and [current compatibility](../status.md#current-compatibility) remain authoritative
 until the corresponding changes ship.
@@ -171,8 +172,8 @@ prevents merging. No observer learns a hidden effect through a label or receipt.
 
 ### 5. Convert content and persistence together
 
-Before changing a serialized contract, present the exact schema, inspection
-behavior, version changes and affected fixtures for maintainer approval.
+Apply the reviewed design to the implementation base. Record the exact
+schema, inspection behavior, version changes and affected fixtures together.
 Keep runtime shape and public wire shape separate in that review.
 
 1. Replace duplicated Rogue arrow, mace and ring-mail definitions with three
