@@ -2166,6 +2166,12 @@ class Native3DProcesses(ProcessTestCase):
         def crimson(r, g, b):
             return r > 60 and r > g * 1.7 and r > b * 1.5
 
+        # Check the lower sternum inside the binding. The former shallow
+        # opening ended above this band, leaving only gold and plate.
+        def skin(r, g, b):
+            return r > g + 15 and g > b + 10 and g - b < 45 and b > 53 and r - g < 55
+
+        self.assertGreater(area(463, 485, 388, 400, skin), 70)
         # The chest lion belongs to the bodice, independently of the shield.
         self.assertGreater(area(437, 510, 423, 477, gold), 260)
         self.assertGreater(area(430, 530, 492, 590, crimson), 2600)

@@ -334,6 +334,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     Style::Hero | Style::Vampire | Style::Nymph | Style::Caster | Style::Medusa => {
                         Neckline::COURT
                     }
+                    Style::Sentinel => Neckline::CUIRASS,
                     // The ghosts' shrouds cross over, knotted at the waist.
                     Style::Phantom | Style::Wraith => Neckline::WRAP,
                     Style::Leprechaun | Style::Troll => Neckline::SPLIT,

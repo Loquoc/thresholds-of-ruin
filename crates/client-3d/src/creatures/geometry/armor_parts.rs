@@ -8,8 +8,8 @@ pub(super) const BOTTOM: f32 = 0.055;
 /// The cutter used for the shell also controls its facing and hardware.
 fn opening_for(item: Item, body: HumanoidBody) -> Option<crate::sdf::Shape> {
     body.bust?;
-    // Flexible pieces follow a deep V. The rigid tiers widen at the
-    // collar and stop progressively higher to seat the articulated rows.
+    // The solid breastplate shares the guard's sternum cut. Retain room
+    // for the articulated rows on the other tiers.
     let (depth, width) = match item {
         Item::Leather => (0.82, 0.16),
         Item::StuddedLeather => (0.76, 0.17),
@@ -18,7 +18,10 @@ fn opening_for(item: Item, body: HumanoidBody) -> Option<crate::sdf::Shape> {
         Item::ScaleMail => (0.70, 0.18),
         Item::SplintMail => (0.66, 0.15),
         Item::BandedMail => (0.61, 0.18),
-        Item::SteelBreastplate | Item::PlateMail => (0.75, 0.19),
+        Item::SteelBreastplate | Item::PlateMail => {
+            return NecklineCut::resolve(Neckline::CUIRASS, body)
+                .map(|cut| cut.opening(body, TOP, 0.014));
+        }
     };
     NecklineCut::resolve(
         Neckline::Plunge {

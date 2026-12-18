@@ -1772,6 +1772,35 @@ fn fitted_panel_optimization_preserves_exact_emitted_geometry() {
     }
 }
 #[test]
+fn sentinel_neckline_opens_below_the_plate_crown_and_keeps_both_sides_fitted() {
+    for build in 0..3 {
+        for volume in [0, 2, 4] {
+            let look = Look::preview_adjusted(CreatureModel::Sentinel, 42, |v| {
+                v.woman = true;
+                v.build = build;
+                v.bust = volume;
+            });
+            let body = HumanoidBody::resolve(&look);
+            let bust = body.bust.unwrap();
+            let cut = NecklineCut::resolve(Outfit::worn(&look).bodice.cut, body).unwrap();
+            assert!(cut.bottom < bust.fold + 0.015);
+            let opening = cut.opening(body, 0.525, 0.008);
+            let support = torso_garment(body, TorsoMaterial::Plate, true);
+            let center = torso_surface_hit(&support, 0., bust.fold + 0.065, true).unwrap();
+            assert!(
+                opening.distance(center) < -0.005,
+                "{build} {volume} closed at {center:?}"
+            );
+            for side in [-1., 1.] {
+                let apex = bust.apex(side);
+                let plate = torso_surface_hit(&support, apex.x, apex.y, true).unwrap();
+                assert!(opening.distance(plate) > 0.005, "{build} {volume} {side}");
+            }
+        }
+    }
+}
+
+#[test]
 fn native_knight_neckline_binding_stays_on_front_support() {
     for model in [CreatureModel::Human, CreatureModel::Sentinel] {
         for build in 0..3 {

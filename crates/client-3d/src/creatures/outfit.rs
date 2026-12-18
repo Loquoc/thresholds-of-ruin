@@ -280,6 +280,12 @@ impl Neckline {
         width: 0.16,
         wrap: false,
     };
+    /// A pointed plate opening seated at the sternum, above the tabard.
+    pub const CUIRASS: Self = Self::Plunge {
+        depth: 0.96,
+        width: 0.17,
+        wrap: false,
+    };
     /// A deep wrap, crossed over and tied at the waist.
     pub const WRAP: Self = Self::Plunge {
         depth: 0.82,

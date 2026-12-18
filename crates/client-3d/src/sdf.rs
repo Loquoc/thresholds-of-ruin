@@ -29,6 +29,10 @@ pub enum Shape {
     /// Everything beyond a plane: points whose distance along the unit
     /// normal exceeds the offset. Carving one trims a shape flat.
     Beyond(Vec3, f32),
+    /// An upright, symmetric notch open toward +Z. The base stores
+    /// half-width, floor height and back plane. The normalized side
+    /// coefficients encode the slope without a square root per sample.
+    Notch { base: Vec3, side: Vec2 },
 }
 
 impl Shape {
@@ -87,7 +91,7 @@ impl Shape {
                     1.0 + (rb - ra).abs() / length
                 }
             }
-            Shape::Beyond(..) => 1.0,
+            Shape::Beyond(..) | Shape::Notch { .. } => 1.0,
             Shape::Ellipsoid(origin, r) => {
                 return Self::ellipsoid_bounds(center - origin, r, radius)
             }
@@ -1149,6 +1153,10 @@ mod tests {
             Shape::Ellipsoid(Vec3::ZERO, Vec3::new(0.3, 0.3, 0.004)),
             Shape::Capsule(Vec3::ZERO, Vec3::Y * -0.3, 0.06, 0.01),
             Shape::Capsule(Vec3::ZERO, Vec3::X * 0.05, 0.04, 0.002),
+            Shape::Notch {
+                base: Vec3::new(0.01, 0.1, 0.03),
+                side: Vec2::new(0.8, 0.6),
+            },
         ];
         let mut seed = 0x2545_f491u32;
         let mut next = move || {

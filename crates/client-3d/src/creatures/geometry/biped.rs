@@ -1491,11 +1491,16 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             let [left, right] = cut.surface_rim(body, &support, 0.525, 0.008);
             // One continuous strip closes the bottom join; two separately
             // capped arms leave a slit where their tangent directions differ.
+            let binding = if outfit.bodice.cut == Neckline::CUIRASS {
+                0.013
+            } else {
+                0.019
+            };
             let path: Vec<_> = left
                 .into_iter()
                 .rev()
-                .map(|at| (at - Vec2::X * 0.006, 0.019))
-                .chain(right.into_iter().map(|at| (at + Vec2::X * 0.006, 0.019)))
+                .map(|at| (at - Vec2::X * 0.006, binding))
+                .chain(right.into_iter().map(|at| (at + Vec2::X * 0.006, binding)))
                 .collect();
             if path.len() >= 2 {
                 fitted_ribbon(surface, &support, &path, true, 0.003, trim);
@@ -1508,6 +1513,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             // Below a low-cut front the tabard rises only to a point
             // beneath the plunge.
             let top = match neckline.filter(|_| front) {
+                Some(cut) if outfit.bodice.cut == Neckline::CUIRASS => cut.bottom - 0.015,
                 Some(cut) => cut.bottom - 0.03,
                 None => 0.512,
             };
