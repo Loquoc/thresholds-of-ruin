@@ -1843,6 +1843,57 @@ class Native3DProcesses(ProcessTestCase):
                 self.assertEqual(sum(f'/{part}"' in line for line in builds), expected)
 
     @model_generation.local
+    def test_accessory_dyes_and_helmet_body_reuse(self):
+        from render_pixels import decode_png
+
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        scene = json.loads((CLIENT / "review-scripts/faction-wardrobe.json").read_text(encoding="utf-8"))
+        scene["actors"] = scene["actors"][:4]
+        scene["cameras"] = scene["cameras"][:1]
+        scene["captures"] = scene["captures"][:1]
+
+        def capture(name):
+            source = self.directory / (name + ".json")
+            source.write_text(json.dumps(scene), encoding="utf-8")
+            output = self.directory / name
+            window = self.launch("tor-client-3d", [
+                "--scene-script", source, "--capture", output, "--offscreen",
+            ], executable=executable, extra_env={"TOR_RENDER_PROFILE": "low", "TOR_3D_PROFILE_BUILD": "1"},
+                capture_stderr=True)
+            self.assertEqual(window.child.wait(timeout=180), 0)
+            return output, window.stderr_path.read_text(encoding="utf-8")
+
+        for i, actor in enumerate(scene["actors"]):
+            items = ["plate-mail:crimson", "hooded-cloak:royal"]
+            if i:
+                items.append(("", "crested-helmet:royal", "crested-helmet:crimson", "fedora:verdant")[i])
+            actor.update(model="Human", outfit="native", livery="solar",
+                         body={"woman": True, "hair": 1}, equipment=items)
+        _, log = capture("helmets")
+        builds = [line for line in log.splitlines() if "3d_model_build key=" in line]
+        for part, expected in (("head", 4), ("torso", 2), ("hips", 2), ("template/skirt", 2),
+                               ("template/skirt1", 2), ("peplum", 2)):
+            with self.subTest(part=part):
+                self.assertEqual(sum(f'/{part}"' in line for line in builds), expected)
+
+        styles = (("Human", "pharaoh", "crimson"), ("Human", "genie", "royal"),
+                  ("Nymph", "native", "crimson"), ("Leprechaun", "native", "royal"))
+        for actor, (model, outfit, dye) in zip(scene["actors"], styles):
+            actor.update(model=model, outfit=outfit, livery=dye,
+                         body={"woman": model != "Leprechaun", "hair": 1}, equipment=[])
+        output, _ = capture("accessories")
+        _, _, stride, rows = decode_png((output / "company.png").read_bytes())
+        # The close-cut Pharaoh skirt should cover both knees at idle.
+        knees = [row[x * stride:x * stride + 3] for row in rows[386:472] for x in range(312, 370)]
+        self.assertLess(sum(r > 140 and g > 100 and r > b + 30 for r, g, b in knees), 30)
+        # The Nymph's leafy crown and hip panels should follow the crimson bodice.
+        for top, bottom in ((245, 257), (377, 406)):
+            with self.subTest(top=top):
+                pixels = [row[x * stride:x * stride + 3] for row in rows[top:bottom] for x in range(930, 990)]
+                self.assertLess(sum(g > r + 15 and g > b + 15 for r, g, b in pixels), 10)
+                self.assertGreater(sum(r > g + 35 and r > b + 25 for r, g, b in pixels), 20)
+
+    @model_generation.local
     def test_sentinel_sleeves_retain_house_colors_under_leather(self):
         from render_pixels import decode_png
 

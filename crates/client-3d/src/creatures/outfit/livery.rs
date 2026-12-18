@@ -113,6 +113,12 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *color = cloth.unwrap_or(*color);
             *trim = binding.unwrap_or(*trim);
         }
+        Headwear::Circlet { color, gem, .. } => {
+            *color = trim.unwrap_or(*color);
+            tint(gem, field);
+        }
+        Headwear::LeafCrown(leaves) => *leaves = field.unwrap_or(*leaves),
+        Headwear::Wreath(leaves) => *leaves = trim.unwrap_or(*leaves),
         Headwear::Crown { metal, gem } => {
             *metal = trim.unwrap_or(*metal);
             *gem = field.unwrap_or(*gem);
@@ -130,6 +136,7 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         }
         _ => {}
     }
+    dye_trimmings(&mut outfit.trimmings, field, lining, trim, leather);
     if let Some(regalia) = &mut outfit.regalia {
         regalia.metal = trim.unwrap_or(regalia.metal);
         regalia.gem = field.unwrap_or(regalia.gem);
@@ -194,7 +201,17 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *fabric = cloth.unwrap_or(*fabric);
             *apron = leather.unwrap_or(*apron);
         }
-        Some(HipDecoration::Leaves { trim: edge, .. }) => *edge = binding.unwrap_or(*edge),
+        Some(HipDecoration::BucklePouch { metal, pouch }) => {
+            *metal = trim.unwrap_or(*metal);
+            *pouch = leather.unwrap_or(*pouch);
+        }
+        Some(HipDecoration::Leaves {
+            cloth: leaves,
+            trim: edge,
+        }) => {
+            *leaves = field.map_or(*leaves, |color| color * 0.78);
+            *edge = binding.unwrap_or(*edge);
+        }
         _ => {}
     }
     match &mut outfit.torso_ornament {
@@ -230,11 +247,77 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *metal = trim.unwrap_or(*metal);
             *gem = field.unwrap_or(*gem);
         }
-        Some(TorsoOrnament::LeafBodice { pin, .. }) => *pin = trim.unwrap_or(*pin),
+        Some(TorsoOrnament::StockAndButtons { belt, buttons, .. }) => {
+            *belt = leather.unwrap_or(*belt);
+            *buttons = trim.unwrap_or(*buttons);
+        }
+        Some(TorsoOrnament::LacedFront { cord }) => *cord = binding.unwrap_or(*cord),
+        Some(TorsoOrnament::StitchedFront { thread }) => *thread = binding.unwrap_or(*thread),
+        Some(TorsoOrnament::LeafBodice { leaves, pin }) => {
+            *leaves = field.unwrap_or(*leaves);
+            *pin = trim.unwrap_or(*pin);
+        }
         Some(TorsoOrnament::NeckBandAndDisc { metal }) => *metal = trim.unwrap_or(*metal),
-        _ => {}
+        None => {}
     }
     outfit
+}
+
+// Keep the setting and inset distinct. Where a dark band sits against
+// the skin, reserve the bright trim for the stone itself.
+fn dye_trimmings(
+    pieces: &mut Trimmings,
+    field: Option<Vec3>,
+    lining: Option<Vec3>,
+    trim: Option<Vec3>,
+    leather: Option<Vec3>,
+) {
+    tint(&mut pieces.armlets, trim);
+    tint(&mut pieces.bracelets, trim);
+    tint(&mut pieces.calf_bindings, leather);
+    if let Some(earrings) = &mut pieces.earrings {
+        match earrings {
+            Earrings::GemDrops { metal, gem } => {
+                *metal = trim.unwrap_or(*metal);
+                *gem = field.unwrap_or(*gem);
+            }
+            Earrings::Drops { metal } | Earrings::Hoops { metal } => {
+                *metal = trim.unwrap_or(*metal)
+            }
+        }
+    }
+    match &mut pieces.neck {
+        Some(
+            Neck::Collar {
+                metal,
+                beads: stone,
+            }
+            | Neck::Pendant { metal, gem: stone },
+        ) => {
+            *metal = trim.unwrap_or(*metal);
+            *stone = field.unwrap_or(*stone);
+        }
+        Some(Neck::Jewel { band, gem }) => {
+            *band = field.unwrap_or(*band);
+            *gem = trim.unwrap_or(*gem);
+        }
+        Some(Neck::Teeth { cord }) => *cord = leather.unwrap_or(*cord),
+        Some(Neck::Choker(band) | Neck::Stand(band)) => *band = lining.unwrap_or(*band),
+        None => {}
+    }
+    match &mut pieces.waist {
+        Some(Waist::Jeweled { metal, gem }) => {
+            *metal = trim.unwrap_or(*metal);
+            *gem = field.unwrap_or(*gem);
+        }
+        Some(Waist::Coins(metal) | Waist::Crossed(metal)) => *metal = trim.unwrap_or(*metal),
+        Some(Waist::Sash(sash)) => *sash = lining.unwrap_or(*sash),
+        Some(Waist::Pointed { color, edge }) => {
+            *color = lining.unwrap_or(*color);
+            *edge = trim.unwrap_or(*edge);
+        }
+        None => {}
+    }
 }
 
 fn tint(target: &mut Option<Vec3>, dye: Option<Vec3>) {
@@ -309,6 +392,57 @@ mod tests {
                 assert_eq!(Outfit::worn(&dyed.liveried(None)), native);
             }
         }
+    }
+
+    #[test]
+    fn accessory_metals_and_stones_use_separate_channels() {
+        let dye = Livery::ROYAL;
+        let field = rgb(dye.primary.unwrap());
+        let rim = rgb(dye.trim.unwrap());
+        for wardrobe in [Wardrobe::Pharaoh, Wardrobe::Genie] {
+            let look = wearer(CreatureModel::Human, true).dressed(wardrobe);
+            let base = Outfit::worn(&look);
+            let outfit = Outfit::worn(&look.clone().liveried(Some(dye)));
+            assert!(
+                matches!(outfit.head, Headwear::Circlet { color, gem: Some(stone), .. }
+                if color == rim && stone == field)
+            );
+            let trim_only = Outfit::worn(&look.liveried(Some(Livery {
+                trim: dye.trim,
+                ..default()
+            })));
+            let Headwear::Circlet { gem, broad, .. } = base.head else {
+                unreachable!()
+            };
+            assert_eq!(
+                trim_only.head,
+                Headwear::Circlet {
+                    color: rim,
+                    gem,
+                    broad
+                }
+            );
+            if wardrobe == Wardrobe::Pharaoh {
+                assert!(
+                    matches!(outfit.trimmings.neck, Some(Neck::Collar {metal, beads})
+                    if metal == rim && beads == field)
+                );
+            } else {
+                assert_eq!(outfit.trimmings.waist, Some(Waist::Coins(rim)));
+            }
+        }
+        let fey = Outfit::worn(&wearer(CreatureModel::Nymph, true).liveried(Some(dye)));
+        assert_eq!(fey.head, Headwear::LeafCrown(field));
+        let small = Outfit::worn(&wearer(CreatureModel::Leprechaun, false).liveried(Some(dye)));
+        let hide = rgb(dye.leather.unwrap());
+        assert!(
+            matches!(small.details.hip, Some(HipDecoration::BucklePouch {metal,pouch})
+            if metal == rim && pouch == hide)
+        );
+        assert!(
+            matches!(small.torso_ornament, Some(TorsoOrnament::StockAndButtons {buttons,belt,..})
+            if buttons == rim && belt == hide)
+        );
     }
 
     #[test]
