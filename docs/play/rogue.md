@@ -67,9 +67,12 @@ The up and down staircases occupy different present rooms on each floor.
 Creatures follow explicit species defaults before engaging a foe, using only
 their own senses and known surroundings. Most explore and prefer less-visited
 cells; the ice monster, stationary flytrap and guised xeroc wait. Their separate door, care,
-equipment, useful-loot and Gold-interest permissions are in the [mechanics guide](rogue-mechanics.md#species-idle-policy). Passive
-acquisition requires ordinary hostile provocation, except Xeroc’s readied actual-touch
-guise ambush. Mean acquisition is direct for an eligible visible opponent;
+equipment, useful-loot and Gold-interest permissions are in the [mechanics guide](rogue-mechanics.md#species-idle-policy). Ordinary
+bats, centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms,
+wraiths and yetis start asleep in their lairs. Once awake they can engage a
+hostile they detect without waiting for the first blow. Quiet, idle residents
+can return to their room and sleep again. Other passive creatures normally
+need provocation, with separate rules for wanderers and the xeroc’s touch ambush. Mean acquisition is direct for an eligible visible opponent;
 continual Stealth still gates awareness. See [AI decision order](../reference/ai.md).
 Idle policy does not change remembered pursuit or combat. Rogue's NPC stair
 restriction remains in force.

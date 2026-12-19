@@ -97,6 +97,23 @@ fn stationary_fresh_acquisition_keeps_actor_id_tie_for_two_melee_foes() {
 }
 
 #[test]
+fn awake_lair_acquisition_precedes_idle_rest_even_after_the_minimum_interval() {
+    let owner = ActorId(2);
+    for stationary in [false, true] {
+        let (mut game, near) =
+            stationary_acquisition_fixture(stationary, crate::behavior::Disposition::Passive);
+        let mut rest = crate::natural_rest::LairRest::new(game.actors[&owner].location, 1, 42);
+        for remaining in [1200, 0] {
+            rest.phase = crate::natural_rest::NaturalRest::Awake { remaining };
+            game.actors.get_mut(&owner).unwrap().natural_rest = Some(rest);
+            let decision = game.choose_ai(owner).unwrap();
+            assert_eq!(decision.behavior.engagement.unwrap().target, near);
+            assert_eq!(decision.action, basic(near));
+        }
+    }
+}
+
+#[test]
 fn stationary_acquisition_preserves_passive_gate_and_mobile_route_order() {
     let (passive, near) =
         stationary_acquisition_fixture(true, crate::behavior::Disposition::Passive);

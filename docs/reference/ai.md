@@ -90,9 +90,11 @@ pursuit routes cannot distinguish a nearby foe from a distant one. Moving actors
 and retained-work fallback threats keep the original ordering. This does not
 replace an existing engagement or bypass disposition, provocation or awareness. The [known-space routing algorithm](../architecture/perception.md#known-space-pathfinding-and-its-limits)
 owns edge costs, deterministic search and path reconstruction. Mean actors with positive memory can
-acquire eligible opponents directly, with **no separate wake lottery**. Passive
-actors need ordinary provocation, except readied touch ambush. Continual Stealth
-still gates awareness. Engagement refresh needs a matching current reference;
+acquire eligible opponents directly, with **no separate wake lottery**. An awake passive lair resident
+with positive memory can also acquire a visible hostile, including after the
+minimum awake interval expires. Noise alone supplies no target. Other passive
+actors normally need provocation, with separate rules for wanderers and readied
+touch ambush. Continual Stealth still gates awareness. Engagement refresh needs a matching current reference;
 reaching last-seen position without seeing the target clears the engagement.
 
 A fresh, actually started readied-touch attack can establish bounded engagement

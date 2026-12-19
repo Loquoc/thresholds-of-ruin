@@ -9,6 +9,19 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Awake lair residents ignore detected hostiles
+
+The December 18 ASCII save from the wardrobe build contained two awake
+centaurs in regions 67 and 79. Each detected the adjacent player and had no
+engagement even after the minimum awake interval expired. The passive
+disposition still required provocation during fresh AI target selection.
+
+Reproduce with the single-room seed 1 cases in
+`FloorActivationProcess.test_awake_lair_foes_engage_without_provocation`.
+Wait once without attacking. Each of the nine enrolled species should acquire
+the detected player. The fix checks the resident’s awake phase during ordinary
+target selection, preserving the perception, hostility and memory checks.
+
 ### Natural bite narration repeats the same contact
 
 [Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). In the

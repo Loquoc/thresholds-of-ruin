@@ -104,7 +104,11 @@ impl Game {
             // acquires a visible hostile only when there is none.
             let acquires = wandering_target.is_some()
                 || match policy.disposition {
-                    crate::behavior::Disposition::Passive => false,
+                    // An awake lair resident can engage until it actually
+                    // sleeps again, even after its minimum awake time expires.
+                    crate::behavior::Disposition::Passive => actor
+                        .natural_rest
+                        .is_some_and(|rest| !rest.phase.sleeping()),
                     crate::behavior::Disposition::Mean => true,
                     crate::behavior::Disposition::Greedy => {
                         self.exposed_to_visible_hostile(id, view.location, view)

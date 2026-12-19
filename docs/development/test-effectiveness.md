@@ -57,6 +57,17 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Wake-up and combat engagement
+
+**Gameplay defect.** A successful wake contest and a saved detection record
+did not prove that a passive resident could acquire a target. The seed 1
+single-room process test reproduced an empty engagement after a quiet player
+wait for all nine species. Check the committed target as well as the awake
+phase and detected subject. An adjacent decision test separately checks melee
+selection for mobile and stationary residents before and after the minimum
+awake interval expires. Acquiring a target does not guarantee a hit or a
+successful theft.
+
 ## Item creation and stacking
 
 The same pickup defect was visible through two independent boundaries.

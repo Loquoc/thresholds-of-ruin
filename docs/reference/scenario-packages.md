@@ -493,7 +493,9 @@ yetis. Orc behavior and the xeroc's hidden ambush are unchanged.
 A naturally sleeping creature wakes on expiry, a successful perception check
 against a hostile, a successful check when hearing combat, or a direct attack
 even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
-awake interval of 1,200–2,400 ticks. After that interval, an idle creature may
+awake interval of 1,200–2,400 ticks. While awake, even a passive resident can
+engage a perceived hostile on its ordinary turn without being attacked first.
+After that interval, an idle creature may
 return to its original room and sleep again. Saves retain its lair, state, and
 remaining time.
 
@@ -1431,7 +1433,7 @@ Unknown names and invalid values are rejected.
 
 | Field | Meaning |
 | --- | --- |
-| `disposition` | `passive` requires ordinary hostile provocation; `mean` directly acquires an eligible visible foe; `greedy` collects known Gold it can safely reach and otherwise acquires as `mean` does; continual-Stealth awareness can gate eligibility |
+| `disposition` | `passive` normally requires hostile provocation, with direct acquisition for awake lair residents; `mean` directly acquires an eligible visible foe; `greedy` collects known Gold it can safely reach and otherwise acquires as `mean` does; continual-Stealth awareness can gate eligibility |
 | `idle` | `explore` permits autonomous exploration and useful-item detours; `wait` forbids all idle movement |
 | `memory_ticks` | Actor-active engagement memory, from 0 through 1000000 inclusive |
 | `doors` | Permit opening reachable known doors; anatomy or creature kind never infers this permission |
