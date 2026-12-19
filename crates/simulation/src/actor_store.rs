@@ -380,6 +380,12 @@ impl ActorStore {
     pub(crate) fn changed_actors(&self, base: &Self) -> Vec<ActorId> {
         self.entries.changed_keys(&base.entries)
     }
+    /// Actors present here but not in `base`, and present in `base` but not
+    /// here, in identity order. Compares only unshared chunks and records no
+    /// read: against its own base, a transaction's answer is what it wrote.
+    pub(crate) fn membership_changes(&self, base: &Self) -> (Vec<ActorId>, Vec<ActorId>) {
+        self.entries.membership_changes(&base.entries)
+    }
     /// The world-wide perception and visibility revisions.
     pub(crate) fn revisions(&self) -> (u64, u64) {
         (self.perception_revision, self.visibility_epoch)

@@ -444,6 +444,31 @@ impl Game {
         Some(changes.into_keys().collect())
     }
 
+    /// Actors this game has that `before` lacks (`.0`) and that `before`
+    /// has and this game lacks (`.1`), each in identity order. It compares
+    /// only the actor chunks the two games no longer share, so when `before`
+    /// is a transaction's base it costs what the transaction wrote, not one
+    /// lookup per actor, and records no read.
+    pub fn actor_membership_since(&self, before: &Game) -> (Vec<ActorId>, Vec<ActorId>) {
+        let changes = self.actors.membership_changes(&before.actors);
+        #[cfg(debug_assertions)]
+        crate::read_set::unrecorded(|| {
+            let missing = |now: &Game, then: &Game| -> Vec<ActorId> {
+                now.actors
+                    .keys()
+                    .copied()
+                    .filter(|id| then.actors.entries_get(id).is_none())
+                    .collect()
+            };
+            assert_eq!(
+                changes,
+                (missing(self, before), missing(before, self)),
+                "actor membership changes are canonical"
+            );
+        });
+        changes
+    }
+
     /// This publication as a base for [`Game::changes_since_base`].
     pub(crate) fn change_base(&self) -> ChangeBase {
         ChangeBase {

@@ -2442,12 +2442,8 @@ impl Candidate {
         before: &Game,
         mut profile: Option<&mut CommandProfile>,
     ) -> Result<(), Failure> {
-        let added: Vec<_> = self
-            .game
-            .loaded_actor_ids()
-            .map(|id| ActorId(id.0))
-            .filter(|id| !before.has_actor(SimActor(id.0)))
-            .collect();
+        let (added, _) = self.game.actor_membership_since(before);
+        let added: Vec<_> = added.into_iter().map(|id| ActorId(id.0)).collect();
         self.observations
             .retain(|actor, _| self.game.has_actor(SimActor(actor.0)));
         if !added.is_empty() {
@@ -5536,10 +5532,13 @@ impl Engine {
         // Only observers whose footprint meets this transition's changes can
         // acquire receipts or change scene, validation or navigation inputs;
         // see `Game::affected_observers`. Changed geometry refreshes everyone.
+        // Observers are the authoritative game's actors, so those the
+        // candidate still has are all but the ones it removed.
+        let (_, removed) = candidate.game.actor_membership_since(&self.game);
         let present: Vec<_> = observers
             .iter()
             .map(|observer| SimActor(observer.0))
-            .filter(|observer| candidate.game.has_actor(*observer))
+            .filter(|observer| removed.binary_search(observer).is_err())
             .collect();
         let affected = if navigation_changed {
             present.clone()

@@ -704,6 +704,83 @@ single-thread time. It is the proposed next milestone, with region work for
 clock advances after it, and a new measurement before any speculation
 runtime.
 
+### Serial commit, first cuts, December 19, 2026
+
+Throwaway timers on the engine thread attributed the 64-step run's serial time
+(12,700 AI turns, a build without recording):
+
+| Serial part of an AI turn | ms |
+| --- | ---: |
+| Resolving the action for observers: scenes, event receipts, projection checks, navigation, new actors | 641 |
+| Publishing: intention changes, explored and observation knowledge, rollback boundary, journal admission, publication | 475 |
+| Region residency after the action | 179 |
+| Capture, admission and other steps | 83 |
+| The bench's own checks between engine calls | 314 |
+
+The last row isn't engine work. The bench now calls
+`access_log::engine_entered` before each engine call, so the time since the
+previous commit no longer includes its checks. That accounts for most of the
+"about 970 ms in no named phase" reported above. The rest was observer
+resolution, which the engine profile only partly names.
+
+Observer resolution handles about 19 of the roughly 101 loaded actors per
+turn. Its per-observer work (a scene from before, the commit's event facts,
+two projection checks) is about 8,000 instructions. The count follows from
+lit sight: an observer sees 16 cells, two regions either way, so a change in
+one region reaches about four regions' worth of actors. Excluding observers
+by seen regions instead of their whole footprint, which adds hearing, would
+not help this bench, since sight already covers hearing everywhere it's lit.
+It may help on dark Rogue floors; that isn't measured or implemented.
+
+The one change with a measured gain: the engine found the actors a
+transaction added and removed by looking up every loaded actor in the other
+game, twice per AI turn. `Game::actor_membership_since` now compares only the
+actor chunks the candidate no longer shares with its base. It records no read,
+since against its own base the answer is what the transaction wrote. Debug
+builds compare it with the full scan.
+
+Four interleaved runs each of the previous and new binaries, on one machine
+(timings vary about 10% from run to run, so ratios to each run's own
+simulation time are compared):
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Engine time outside the simulation, without recording (median) | 1,446 ms | 1,318 ms |
+| Same, as a share of simulation time | 0.404 | 0.374 |
+| Serial time / execution time, recorded | 0.59 | 0.40 |
+| Speedup charging serial cost, recorded, 2 / 4 / 8 workers | 1.35 / 1.35 / 1.35 | 1.39 / 1.41 / 1.41 |
+
+Gameplay, work counts, saved bytes and replay are identical. Most of the drop
+in recorded serial time is the bench's checks leaving the measure; with
+recording, each skipped lookup also skipped a recorded read, so the change
+saves more there (about 200 ms) than without it (about 130 ms).
+
+The speedup barely moves because dependencies, not serial time, now bound it
+(the "dependencies alone" row above). Three more findings limit what further
+serial cuts can buy:
+
+- **The host phase reads every region.** In every recorded AI turn, the host's
+  reads cover all 20 regions. They come from the observer list over every
+  loaded actor, the footprint stamp table, and the list of every actor's
+  preparation. Host work can't move to the workers until those reads are
+  narrow.
+- **The journal is serialized at its position.** Journal entries refer to
+  recent entries by their offset from the record's own position, so encoding
+  (about 130 ms) needs the commit order. Moving it off the commit thread
+  means encoding references after the order is fixed.
+- **Checks that were considered and not changed:** re-validating each
+  observer's projection on the game before the action (about 0.7% of a turn;
+  dropping it would rest on an invariant no check enforces), and journal
+  entry identifiers (the profiler counts their hashing as 1.7% of
+  instructions, but with the CPU's hashing instructions it's about 15 ms).
+
+So the serial commit can't be halved with local cuts like this one. Halving
+it needs either the host phase moved into the workers, which first needs its
+reads narrowed to the regions it touches, or journal references encoded after
+the commit order is fixed. Both are larger changes. Meanwhile dependencies
+bound the speedup at least as much, so splitting clock advances into region
+units, the other half of the decision above, is the next step either way.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.

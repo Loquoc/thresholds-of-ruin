@@ -15,6 +15,8 @@
 //! run. Everything else on the engine thread is serial: the host's work after
 //! the execution, publication, and whatever ran between the previous commit
 //! and this capture, such as scheduling, saving and abandoned candidates.
+//! A driver that does its own work between calls into the engine marks each
+//! call with [`engine_entered`], so that work isn't counted.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -80,6 +82,15 @@ pub(crate) fn host_phase() {
             *active = Some(Recording::start());
         }
     });
+}
+
+/// The driver hands control back to the engine. The time since the previous
+/// commit was the driver's own, such as a bench's checks of what it got
+/// back, so the next commit's serial time counts only from here.
+pub fn engine_entered() {
+    if COMMITTED.get().is_some() {
+        COMMITTED.set(Some(Instant::now()));
+    }
 }
 
 /// Log the commit of `result` over `base`. A recording that `recorded` doesn't

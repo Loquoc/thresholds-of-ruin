@@ -127,3 +127,30 @@ fn copy_on_write_entries_counts_the_directory_and_the_written_chunk() {
     assert_eq!(changed.copy_on_write_entries(&actor(0, 1), false), 0);
     assert_eq!(changed.copy_on_write_entries(&actor(3, 1), false), 1);
 }
+
+#[test]
+fn membership_changes_name_added_and_removed_keys_but_not_edits() {
+    let (base, _) = sample();
+    assert_eq!(base.membership_changes(&base.clone()), (vec![], vec![]));
+    let mut now = base.clone();
+    // An edit, an insertion beside it, an insertion in a new chunk, and
+    // removals that keep and that empty their chunks.
+    *now.get_mut(&actor(1, 1025)).unwrap() += "!";
+    now.insert(actor(1, 1027), "near".into());
+    now.insert(actor(5, 7), "new".into());
+    now.remove(&actor(0, 31));
+    now.remove(&actor(3, 1));
+    let (added, removed) = now.membership_changes(&base);
+    assert_eq!(added, vec![actor(1, 1027), actor(5, 7)]);
+    assert_eq!(removed, vec![actor(0, 31), actor(3, 1)]);
+    // The canonical answer: compare every key of both maps.
+    let canonical = |now: &ChunkedMap<ActorId, String>, then: &ChunkedMap<ActorId, String>| {
+        now.keys()
+            .filter(|key| !then.contains_key(key))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(added, canonical(&now, &base));
+    assert_eq!(removed, canonical(&base, &now));
+    assert_eq!(base.membership_changes(&now), (removed, added));
+}

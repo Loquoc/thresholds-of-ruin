@@ -308,3 +308,29 @@ fn each_commit_is_timed_as_execution_and_serial_work() {
     let report = summary(&log);
     assert!(report["timing_ms"]["serial"].as_f64().unwrap() >= 20.0);
 }
+
+#[test]
+fn time_the_driver_spends_between_calls_is_not_serial() {
+    let _ = take();
+    let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let result = base.clone();
+    let driver = Duration::from_millis(200);
+    // Before any commit there is nothing to exclude, and nothing is timed.
+    engine_entered();
+    begin();
+    commit(true, &base, &result);
+    // The driver checks what it got back, then calls the engine again.
+    std::thread::sleep(driver);
+    engine_entered();
+    begin();
+    commit(true, &base, &result);
+    // Without the mark the same pause is serial.
+    std::thread::sleep(driver);
+    begin();
+    commit(true, &base, &result);
+    let log = take();
+    assert_eq!(log.len(), 3);
+    assert!(log[0].timing.serial < driver, "{:?}", log[0].timing);
+    assert!(log[1].timing.serial < driver, "{:?}", log[1].timing);
+    assert!(log[2].timing.serial >= driver, "{:?}", log[2].timing);
+}
