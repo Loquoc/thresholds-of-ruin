@@ -856,13 +856,21 @@ impl Game {
     /// Bring AI actors' scare contacts to their fixed point. After a commit,
     /// only [candidates](Game::control_contact_candidates) are visited; a
     /// settled game's other actors already agree with the scares beside them.
+    /// With no ground scare anywhere, a candidate's contacts can only clear,
+    /// so its contact cells are not inspected.
     pub(crate) fn reconcile_control_contacts(&mut self) -> Result<(), GameError> {
         let _diagnostic_span = crate::diagnostics::spans::span("control_contacts");
         let Some(recipients) = self.control_contact_candidates() else {
             return self.sweep_control_contacts();
         };
-        for recipient in recipients {
-            self.reconcile_control_recipient(recipient)?;
+        if self.items.has_ground_scares() {
+            for recipient in recipients {
+                self.reconcile_control_recipient(recipient)?;
+            }
+        } else {
+            for recipient in recipients {
+                self.clear_control_contacts(recipient)?;
+            }
         }
         #[cfg(debug_assertions)]
         crate::read_set::unrecorded(|| {
@@ -963,14 +971,14 @@ impl Game {
     /// transaction that changed what every contact reads.
     fn sweep_control_contacts(&mut self) -> Result<(), GameError> {
         // Loaded ground items are the only possible sources of these contacts.
-        // A carried scare scroll is not a ground effect. This exact predicate
-        // avoids a new index/invalidation contract and is stable on the absent
-        // path, which only clears obsolete actor-owned contact receipts.
+        // A carried scare scroll is not a ground effect. The index answers
+        // for every region; a scare in an unloaded region supplies none.
         let loaded = self.read_loaded();
-        let has_ground_scare = self
-            .items
-            .loaded_iter(loaded)
-            .any(|(_, item)| crate::item_store::is_ground_scare(item));
+        let has_ground_scare = self.items.has_ground_scares()
+            && self
+                .items
+                .loaded_iter(loaded)
+                .any(|(_, item)| crate::item_store::is_ground_scare(item));
         if !has_ground_scare {
             return self.clear_absent_control_contacts();
         }
@@ -1008,17 +1016,22 @@ impl Game {
         Ok(contacts)
     }
 
-    fn reconcile_control_recipient(&mut self, recipient: ActorId) -> Result<(), GameError> {
+    /// Whether scare contacts apply to `recipient`: a living AI actor outside
+    /// frozen regions, unless it waits in ambush under a guise.
+    fn takes_scare_contacts(&self, recipient: ActorId) -> bool {
         if !self.actors.contains_key(&recipient)
             || !self.alive(recipient)
             || self.actor_frozen(recipient)
             || !self.combat.ai.contains_key(&recipient)
         {
-            return Ok(());
+            return false;
         }
-        if self.actors[&recipient].perception().readied_touch_ambush
-            && self.actors[&recipient].guise.appearance().is_some()
-        {
+        let actor = &self.actors[&recipient];
+        !(actor.perception().readied_touch_ambush && actor.guise.appearance().is_some())
+    }
+
+    fn reconcile_control_recipient(&mut self, recipient: ActorId) -> Result<(), GameError> {
+        if !self.takes_scare_contacts(recipient) {
             return Ok(());
         }
         let mut contacts = BTreeMap::new();
@@ -1088,36 +1101,34 @@ impl Game {
     /// With no ground scare loaded, only clear obsolete approach receipts. The
     /// recipients and their order match the full pass: AI actors, by id.
     fn clear_absent_control_contacts(&mut self) -> Result<(), GameError> {
-        let recipients: Vec<_> = self
-            .combat
-            .ai
-            .keys()
-            .copied()
-            .filter(|id| self.actors.contains_key(id))
-            .collect();
+        let recipients: Vec<_> = self.combat.ai.keys().copied().collect();
         for recipient in recipients {
-            if !self.alive(recipient) || self.actor_frozen(recipient) {
-                continue;
-            }
-            let actor = &self.actors[&recipient];
-            if actor.perception().readied_touch_ambush && actor.guise.appearance().is_some() {
-                continue;
-            }
-            // Retain body validation even on this fast path: absence of a
-            // feature must not mask the existing InvalidLocation error.
-            if !self.body_resolves(actor.location, actor.orientation, &actor.body) {
-                return Err(GameError::InvalidLocation);
-            }
-            if !actor.control.scare_contacts.is_empty() {
-                self.actors
-                    .get_mut(&recipient)
-                    .ok_or(GameError::UnknownActor)?
-                    .control
-                    .scare_contacts
-                    .clear();
-            }
-            // Earned flee/hold/confusion ownership is independent of these
-            // approach receipts and must survive removal of the scroll.
+            self.clear_control_contacts(recipient)?;
+        }
+        Ok(())
+    }
+
+    /// What [`Game::reconcile_control_recipient`] does when no ground scare
+    /// is in contact: clear the recipient's approach receipts. Earned flee,
+    /// hold and confusion ownership is independent of these receipts and
+    /// survives removal of the scroll.
+    fn clear_control_contacts(&mut self, recipient: ActorId) -> Result<(), GameError> {
+        if !self.takes_scare_contacts(recipient) {
+            return Ok(());
+        }
+        let actor = &self.actors[&recipient];
+        // Absence of a feature must not mask the full pass's InvalidLocation
+        // error for a body that does not resolve.
+        if !self.body_resolves(actor.location, actor.orientation, &actor.body) {
+            return Err(GameError::InvalidLocation);
+        }
+        if !actor.control.scare_contacts.is_empty() {
+            self.actors
+                .get_mut(&recipient)
+                .ok_or(GameError::UnknownActor)?
+                .control
+                .scare_contacts
+                .clear();
         }
         Ok(())
     }
