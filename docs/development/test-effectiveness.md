@@ -3373,3 +3373,14 @@ the campaign, one command after the transition. No test had a kept-only
 observer next to a region the same transition loaded. The new regression
 failed at the intended assertion before the fix. One root cause, one method,
 found in published code.
+
+## Weighted route cost and a step allowance are independent
+
+A published Python client route could discard a more expensive path reaching
+the same cell in fewer steps. An ordinary observed map with one destination
+has a cheapest eleven-step route and a feasible ten-step route; the latter
+was reported unreachable before the fix. Keep all three assertions (uncapped,
+ten-step and impossible nine-step) to distinguish the two constraints.
+One production defect and one newly failing regression method. A separate local
+seeded exact-step oracle checks constrained minimum costs. Matched campaign
+replays are a compatibility control, not evidence of a higher win rate.
