@@ -35,6 +35,8 @@ class RememberedItem:
 
 CARDINAL = (Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH)
 ROUTE_DIRECTIONS = (*CARDINAL, Direction.NORTH_EAST, Direction.SOUTH_EAST, Direction.SOUTH_WEST, Direction.NORTH_WEST)
+_CARDINAL_OFFSETS = tuple((direction, *HORIZONTAL[direction]) for direction in CARDINAL)
+_DIAGONAL_OFFSETS = tuple((direction, *HORIZONTAL[direction]) for direction in ROUTE_DIRECTIONS[len(CARDINAL):])
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,21 +82,24 @@ class FloorMap:
             )
             links = self._links.setdefault(cell.key, {})
             neighbors = self._neighbors.setdefault(cell.key, {})
-            for direction in ROUTE_DIRECTIONS:
-                dx, dy = HORIZONTAL[direction]
+            for direction, dx, dy in _CARDINAL_OFFSETS:
                 neighbor = plane.get((x + dx, y + dy))
-                if neighbor is None:
-                    continue
-                if direction in CARDINAL:
+                if neighbor is not None and neighbors.get(direction) != neighbor.key:
                     neighbors[direction] = neighbor.key
                     # Remember the edge even if a wall currently conceals a door.
                     links[direction] = _Link(neighbor.key)
+            for direction, dx, dy in _DIAGONAL_OFFSETS:
+                neighbor = plane.get((x + dx, y + dy))
+                if neighbor is None:
                     continue
                 horizontal = plane.get((x + dx, y))
                 vertical = plane.get((x, y + dy))
+                link = links.get(direction)
+                if link is not None and link.matches_partial_diagonal(neighbor.key, horizontal, vertical):
+                    continue
                 if horizontal is not None and vertical is not None:
                     links[direction] = _Link(neighbor.key, (horizontal.key, vertical.key))
-                elif direction in links and not links[direction].matches_partial_diagonal(neighbor.key, horizontal, vertical):
+                elif link is not None:
                     del links[direction]
 
     def _observe_coordinates(self, plane: dict[tuple[int, int], Cell]) -> None:
@@ -299,6 +304,10 @@ class FloorMap:
             return None
         blocked = {here.key, *excluded, *occupied}
         best_cost: dict[str, int] = {here.key: 0}
+        # For capped searches, a cheaper path with more steps cannot dominate
+        # a more expensive shorter one. Heap order guarantees that settled
+        # paths cost no more than the current candidate.
+        settled_steps: dict[str, int] = {}
         heap: list[tuple[int, int, int, str, Move | OpenDoor]] = []
         order = 0
         # The first action and its destination must come from the same view of the actor.
@@ -315,8 +324,13 @@ class FloorMap:
                     order += 1
         while heap:
             cost, distance, _, key, first = heapq.heappop(heap)
-            if cost > best_cost.get(key, 10**9):
-                continue
+            if max_steps is None:
+                if cost > best_cost.get(key, 10**9):
+                    continue
+            else:
+                if distance >= settled_steps.get(key, max_steps + 1):
+                    continue
+                settled_steps[key] = distance
             if key in goals:
                 return first, key
             if max_steps is not None and distance >= max_steps:
@@ -325,8 +339,13 @@ class FloorMap:
                 if neighbor in blocked:
                     continue
                 next_cost = cost + step_cost
-                if next_cost < best_cost.get(neighbor, 10**9):
+                next_distance = distance + 1
+                if max_steps is None:
+                    if next_cost >= best_cost.get(neighbor, 10**9):
+                        continue
                     best_cost[neighbor] = next_cost
-                    heapq.heappush(heap, (next_cost, distance + 1, order, neighbor, first))
-                    order += 1
+                elif next_distance >= settled_steps.get(neighbor, max_steps + 1):
+                    continue
+                heapq.heappush(heap, (next_cost, next_distance, order, neighbor, first))
+                order += 1
         return None

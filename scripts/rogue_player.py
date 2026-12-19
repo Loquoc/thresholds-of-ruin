@@ -1663,10 +1663,10 @@ class Adventurer:
 
     def _toward_useful_unexplored(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset()) -> Action | None:
         """Follow frontier first; on multi-room floors skip already-lit interior room squares."""
-        if step := memory.toward(turn, memory.frontier, avoid=avoid):
-            return step
         if len(memory.visited) < 15:
             return memory.toward_unexplored(turn, avoid=avoid)
+        if step := memory.toward(turn, memory.frontier, avoid=avoid):
+            return step
         unvisited = {
             key for key, cell in memory.cells.items()
             if not cell.wall and key not in memory.visited
