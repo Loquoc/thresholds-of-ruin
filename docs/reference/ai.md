@@ -96,7 +96,10 @@ minimum awake interval expires. Noise alone supplies no target. Other passive
 actors normally need provocation, with separate rules for wanderers and readied
 touch ambush. Continual Stealth still gates awareness. Engagement refresh needs a matching current reference;
 reaching the last sighting without redisclosure starts a local search.
-A new eligible visible threat can interrupt that search.
+A new visible threat can interrupt that search only if the pursuer's
+disposition and current circumstances allow it to acquire that foe. A passive
+creature pursuing its provoker keeps the original lead when it sees another
+creature it would otherwise ignore.
 
 A fresh, actually started readied-touch attack can establish bounded engagement
 with its currently disclosed faction-hostile toucher. This applies to both the
@@ -384,8 +387,9 @@ retains the original source-only finding and its subsequent confirmation.
   a usable stair at the sighting and reachable doors allowed by its profile.
   A sweep considers up to 96 remembered position/frame pairs within six steps.
   It favors little-visited destinations and paths, then cells beyond current
-  sight, narrow exits and short approaches. Only the next step tests actual
-  admission. Search never reads the missing target’s position or extends memory.
+  sight, narrow exits and short approaches. It reuses the decision's route
+  map and stops at the first shortest unchecked path beyond sight when every
+  cell on that path is unvisited. Only the next step tests actual admission. Search never reads the missing target’s position or extends memory.
 - Idle explorers favor an unvisited disclosed landing when standing on a usable
   stair. Visits include the departure cell, discouraging immediate reversal.
   Scenario stair permission, body clearance and movement conditions still apply.

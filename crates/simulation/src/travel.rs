@@ -324,7 +324,9 @@ impl<'a> RouteSearch<'a> {
     }
 
     /// The same remembered transitions used by routing, without reading terrain.
-    pub(crate) fn remembered_steps(&self) -> Vec<(Direction, Location, u8)> {
+    pub(crate) fn remembered_steps(
+        &self,
+    ) -> impl Iterator<Item = (Direction, Location, u8)> + use<'_, 'a> {
         self.remembered_steps_from(self.start.0, self.start.1)
     }
 
@@ -332,15 +334,13 @@ impl<'a> RouteSearch<'a> {
         &self,
         at: Location,
         frame: u8,
-    ) -> Vec<(Direction, Location, u8)> {
-        self.steps
-            .iter()
-            .filter_map(|&(direction, duration)| {
-                duration?;
-                self.step((at, frame), direction)
-                    .map(|(at, orientation)| (direction, at, orientation))
-            })
-            .collect()
+    ) -> impl Iterator<Item = (Direction, Location, u8)> + use<'_, 'a> {
+        let row = self.row(at);
+        self.steps.iter().filter_map(move |&(direction, duration)| {
+            duration?;
+            self.step_from(&row, (at, frame), direction)
+                .map(|(at, orientation)| (direction, at, orientation))
+        })
     }
 
     fn expand(&mut self, cost: u128, node: Node, allows: &impl Fn(Node, Direction, Node) -> bool) {
@@ -368,14 +368,8 @@ impl<'a> RouteSearch<'a> {
             }
         }
     }
-    fn step(&self, node: Node, direction: Direction) -> Option<Node> {
-        if self.stationary {
-            return None;
-        }
-        self.step_from(&self.row(node.0), node, direction)
-    }
 
-    /// [`Self::step`] given `node`'s own row, as [`Self::row`] reads it.
+    /// Use the same origin row for every direction out of this node.
     fn step_from(&self, row: &Row, node: Node, direction: Direction) -> Option<Node> {
         if self.stationary {
             return None;

@@ -134,6 +134,38 @@ fn stationary_acquisition_preserves_passive_gate_and_mobile_route_order() {
 }
 
 #[test]
+fn pursuit_only_switches_from_a_lost_sighting_to_an_acquirable_foe() {
+    use crate::behavior::{Disposition, Engagement};
+    let owner = ActorId(2);
+    for disposition in [Disposition::Passive, Disposition::Mean] {
+        let (mut game, near) = stationary_acquisition_fixture(false, disposition);
+        game.set_region_light(tor_world::RegionId(2), false)
+            .unwrap();
+        game.teleport(ActorId(1), at(2, 4, 2)).unwrap();
+        let lead = Engagement {
+            target: ActorId(1),
+            reference: crate::perception::ActorReferenceKind::Creature,
+            location: game.actors[&owner].location,
+            last_seen: 0,
+        };
+        // The owner has checked its provoker's last position. A different
+        // hostile is visible nearby, but has not provoked a passive owner.
+        game.actors.get_mut(&owner).unwrap().behavior.engagement = Some(lead);
+        game.combat.ai.get_mut(&owner).unwrap().state = State::Attack;
+        game.refresh_navigation();
+        let choice = game.choose_ai(owner).unwrap();
+        if disposition == Disposition::Passive {
+            assert_eq!(choice.behavior.engagement, Some(lead));
+            assert_eq!(choice.ai.state, State::Search);
+            assert!(matches!(choice.action, Action::Move(_)));
+        } else {
+            assert_eq!(choice.behavior.engagement.unwrap().target, near);
+            assert_eq!(choice.action, basic(near));
+        }
+    }
+}
+
+#[test]
 fn stationary_acquisition_does_not_replace_an_existing_engagement() {
     let (mut game, near) = stationary_acquisition_fixture(true, crate::behavior::Disposition::Mean);
     assert_stationary_acquisition_geometry(&game, near);

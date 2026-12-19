@@ -166,7 +166,10 @@ the resolved catalogs, which have deterministic key ordering.
 Includes must name distinct package-local TOML files, cannot traverse parent
 paths or use symlinks, and cannot refer to the root manifest or region files.
 A source closure allows at most 64 module files, 8 MiB per file and 32 MiB total
-including the manifest. Resolved rules and manifest metadata must also fit the
+including the manifest. Item recipe expansion has a separate 32 MiB allowance
+shared by the manifest and every module. Each recipe counts one serialized
+copy of its referenced definition, even when several recipes share it.
+Resolved rules and manifest metadata must also fit the
 compiled snapshot metadata budget (960 KiB); raw source limits do not override
 that checked save-frame budget. Every module is part of the raw integrity closure, so a
 comment edit requires recertification. Resolved manifests contain their merged

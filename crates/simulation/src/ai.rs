@@ -475,11 +475,12 @@ impl Game {
             &mut ai,
             &mut behavior,
             &snapshot,
-            &mut route,
+            search.as_mut(),
             sensed_target,
         ) {
             return Some(choice.decision(ai, behavior));
         }
+        let mut route = |destination| search.as_mut()?.route(destination).ok();
         // An anonymous cue licenses investigation only, never a target attack.
         if ai.state != State::Flee && behavior.engagement.is_none() {
             if let Some(at) = alert.filter(|at| *at != view.location) {
@@ -500,25 +501,9 @@ impl Game {
         {
             return Some(AiDecision::action(action, ai, behavior));
         }
-        if ai.state == State::Search
-            && ai.profile.doors
-            && self.condition_allows_voluntary_input(id)
-        {
-            if let Some(door) = view
-                .visible_cells
-                .iter()
-                .filter(|c| c.door_reachable)
-                .filter_map(|c| c.door)
-                .find(|d| !d.open)
-            {
-                return Some(AiDecision::action(
-                    Action::SetDoor {
-                        door: door.id,
-                        open: true,
-                    },
-                    ai,
-                    behavior,
-                ));
+        if ai.state == State::Search && self.condition_allows_voluntary_input(id) {
+            if let Some(action) = ai.search_door(view) {
+                return Some(AiDecision::action(action, ai, behavior));
             }
         }
         // A lair goal is idle work, not a fallback from an unreachable threat.

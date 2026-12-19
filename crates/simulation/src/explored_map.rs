@@ -2093,11 +2093,12 @@ impl ExploredMap {
         // A remembered room can re-enter the viewport before its connecting
         // corridor. Follow only saved links around nearby bends. Keep live
         // seeds, output clipping and all work limits independent of this margin.
+        const BEND_MARGIN: i32 = 16;
         let mut traversal = halo;
-        traversal.min.x = domain.min.x.saturating_sub(16);
-        traversal.min.y = domain.min.y.saturating_sub(16);
-        traversal.max.x = domain.max.x.saturating_add(16);
-        traversal.max.y = domain.max.y.saturating_add(16);
+        traversal.min.x = domain.min.x.saturating_sub(BEND_MARGIN);
+        traversal.min.y = domain.min.y.saturating_sub(BEND_MARGIN);
+        traversal.max.x = domain.max.x.saturating_add(BEND_MARGIN);
+        traversal.max.y = domain.max.y.saturating_add(BEND_MARGIN);
         let mut projection = Projection {
             map: self,
             window,

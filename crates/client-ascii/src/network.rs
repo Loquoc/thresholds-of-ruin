@@ -302,7 +302,7 @@ async fn run(
                         publish(tx, Event::Ready)?;
                         continue;
                     }
-                    if !transaction(
+                    if !transact_with_result(
                         &mut connection,
                         &mut shown_palette,
                         plan.observation_request(),
@@ -457,7 +457,8 @@ async fn run(
                     let acquiring = matches!(request.as_ref(), Request::AcquireControl)
                         && !connection.state.has_control();
                     let reply =
-                        transaction(&mut connection, &mut shown_palette, *request, tx).await?;
+                        transact_with_result(&mut connection, &mut shown_palette, *request, tx)
+                            .await?;
                     if let Some(policy) = reply.pickup {
                         pickup = policy;
                     }
@@ -819,25 +820,25 @@ async fn transact(
     request: Request,
     tx: &SyncSender<Event>,
 ) -> Result<(), Error> {
-    transaction(connection, shown_palette, request, tx)
+    transact_with_result(connection, shown_palette, request, tx)
         .await
         .map(|_| ())
 }
 
 #[derive(Default)]
-struct Transaction {
+struct TransactionResult {
     observed: bool,
     pickup: Option<AutoPickupPolicy>,
 }
 
-async fn transaction(
+async fn transact_with_result(
     connection: &mut Connection,
     shown_palette: &mut (Option<u64>, bool),
     request: Request,
     tx: &SyncSender<Event>,
-) -> Result<Transaction, Error> {
+) -> Result<TransactionResult, Error> {
     let gameplay = tor_client_ascii::new_play_command(&request).is_some();
-    let pickup = match &request {
+    let mut pickup = match &request {
         Request::SetAutoPickup { policy, .. } => Some(policy.clone()),
         _ => None,
     };
@@ -885,7 +886,7 @@ async fn transaction(
     }
     let mut refresh_preview = weapon_preview || projectile_choices;
     let mut pending = tor_client_common::PendingRequest::new(id.clone());
-    let mut reply = Transaction::default();
+    let mut reply = TransactionResult::default();
     timeout(Duration::from_secs(10), async {
         loop {
             let message = next(connection, shown_palette, tx).await?;
@@ -914,7 +915,7 @@ async fn transaction(
             }
             if let (Some(policy), Some(result)) = (&pickup, completion) {
                 if present_auto_pickup_result(result, policy, tx)? {
-                    reply.pickup = Some(policy.clone());
+                    reply.pickup = pickup.take();
                 }
             }
             if stale_preview {

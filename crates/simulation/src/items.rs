@@ -1211,16 +1211,6 @@ impl Game {
         if item.free_quantity(None).is_none_or(|free| quantity > free) {
             return Err(GameError::ItemUnavailable);
         }
-        let origin = match merge {
-            Some(id) => item.origin.combine(
-                &self
-                    .items
-                    .get(&id)
-                    .ok_or(GameError::ItemUnavailable)?
-                    .origin,
-            ),
-            None => item.origin.clone(),
-        };
         let destination_quantity = merge
             .map(|id| {
                 let destination = self.items.get(&id).ok_or(GameError::ItemUnavailable)?;
@@ -1237,6 +1227,7 @@ impl Game {
                 {
                     return Err(GameError::ItemUnavailable);
                 }
+                transferred.origin = item.origin.combine(&destination.origin);
                 destination
                     .quantity
                     .checked_add(quantity)
@@ -1271,24 +1262,11 @@ impl Game {
         if fresh && (result != self.next_item_at(location)? || self.items.contains_key(&result)) {
             return Err(GameError::ItemUnavailable);
         }
-        let (motion, orientation) = match (
-            self.items
-                .get(&source)
-                .ok_or(GameError::ItemUnavailable)?
-                .location,
-            location,
-        ) {
-            (ItemLocation::Carried(owner), ItemLocation::Ground(_)) => (
-                self.actors
-                    .get(&owner)
-                    .ok_or(GameError::UnknownActor)?
-                    .motion
-                    .without_fall(),
-                self.actors
-                    .get(&owner)
-                    .ok_or(GameError::UnknownActor)?
-                    .orientation,
-            ),
+        let (motion, orientation) = match (item.location, location) {
+            (ItemLocation::Carried(owner), ItemLocation::Ground(_)) => {
+                let actor = self.actors.get(&owner).ok_or(GameError::UnknownActor)?;
+                (actor.motion.without_fall(), actor.orientation)
+            }
             _ => (crate::MotionState::default(), 0),
         };
         if item.charges.is_some() {
@@ -1319,40 +1297,10 @@ impl Game {
                 .ok_or(GameError::ItemUnavailable)?;
             return Ok(());
         }
-        let charges = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .charges;
-        let fuel = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .fuel
-            .map(|mut fuel| {
-                if matches!(location, ItemLocation::Carried(_)) {
-                    fuel.lit = false;
-                }
-                fuel
-            });
-        let relocation_elapsed = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .relocation_elapsed;
-        let spec = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .spec
-            .clone();
-        let remainder = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .quantity
-            .checked_sub(quantity)
-            .ok_or(GameError::InvalidQuantity)?;
+        // The validated snapshot already owns the definition and origin.
+        // Reuse it after editing the source instead of looking up each field.
+        let remainder = transferred.quantity - quantity;
+        let origin = transferred.origin;
         if remainder == 0 {
             self.items.remove(&source);
         } else {
@@ -1380,16 +1328,21 @@ impl Game {
                 Item {
                     origin,
                     condition,
-                    charges,
+                    charges: transferred.charges,
                     ward: None,
                     projectile_claims: result_claims,
-                    relocation_elapsed,
-                    fuel,
+                    relocation_elapsed: transferred.relocation_elapsed,
+                    fuel: transferred.fuel.map(|mut fuel| {
+                        if recipient.is_some() {
+                            fuel.lit = false;
+                        }
+                        fuel
+                    }),
                     corpse: None,
                     holds: vec![],
                     motion,
                     orientation,
-                    spec,
+                    spec: transferred.spec,
                     quantity: destination_quantity.unwrap_or(quantity),
                     location,
                 },

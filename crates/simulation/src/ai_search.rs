@@ -1,11 +1,31 @@
 //! Local search after a pursuer has checked the last sighting.
 //! No target handle is needed: the same map and visits give the same search.
-use super::Ai;
+use super::{Ai, AiChoice};
+use crate::travel::RouteSearch;
 use crate::{Action, ActorId, Game, Observation};
 use std::collections::{BTreeSet, VecDeque};
 use tor_world::{Direction, Location};
 
+const MAX_SEARCH_STEPS: usize = 6;
+const MAX_SEARCH_STATES: usize = 96;
+
 impl Ai {
+    pub(super) fn search_door(&self, view: &Observation) -> Option<Action> {
+        if !self.profile.doors {
+            return None;
+        }
+        let door = view
+            .visible_cells
+            .iter()
+            .filter(|c| c.door_reachable)
+            .filter_map(|c| c.door)
+            .find(|d| !d.open)?;
+        Some(Action::SetDoor {
+            door: door.id,
+            open: true,
+        })
+    }
+
     pub(super) fn note_visit(&mut self, at: Location) {
         let count = self.visits.get(&at).copied().unwrap_or(0).saturating_add(1);
         crate::diagnostics::ai_visit_entries_copied(self.visits.copy_on_write_entries(&at));
@@ -43,12 +63,28 @@ impl Game {
             })
     }
 
-    pub(super) fn search_for_lost_target(
+    pub(super) fn lost_target_choice(
+        &self,
+        id: ActorId,
+        ai: &mut Ai,
+        view: &Observation,
+        lead: Location,
+        map: Option<&RouteSearch<'_>>,
+    ) -> AiChoice {
+        ai.note_visit(view.location);
+        AiChoice::Request(
+            self.search_for_lost_target(id, ai, view, lead, map)
+                .unwrap_or(Action::Wait),
+        )
+    }
+
+    fn search_for_lost_target(
         &self,
         id: ActorId,
         ai: &Ai,
         view: &Observation,
         lead: Location,
+        map: Option<&RouteSearch<'_>>,
     ) -> Option<Action> {
         if !self.condition_allows_voluntary_input(id) || self.actors[&id].locomotion().stationary {
             return None;
@@ -56,23 +92,12 @@ impl Game {
         if let Some(action) = self.investigate_stairs(id, ai, view, view.location == lead) {
             return Some(action);
         }
-        if ai.profile.doors {
-            if let Some(door) = view
-                .visible_cells
-                .iter()
-                .filter(|c| c.door_reachable)
-                .filter_map(|c| c.door)
-                .find(|d| !d.open)
-            {
-                return Some(Action::SetDoor {
-                    door: door.id,
-                    open: true,
-                });
-            }
+        if let Some(action) = ai.search_door(view) {
+            return Some(action);
         }
         // Search in body frames, including rotated passages. Only the proposed
         // first move needs physical admission. Never probe distant occupancy.
-        let map = self.route_search(id).ok()?;
+        let map = map?;
         let occupied = crate::ai_approach::disclosed_bodies(id, view);
         let visible: BTreeSet<_> = view.visible_cells.iter().map(|c| c.location).collect();
         let visits = |at| ai.visits.get(&at).copied().unwrap_or(0);
@@ -89,35 +114,39 @@ impl Game {
         }
         let mut best = None;
         while let Some((at, frame, first, depth, retraced)) = queue.pop_front() {
-            let exits = map.remembered_steps_from(at, frame);
-            // Inspect blind bends and narrow exits before sweeping open space.
-            // Avoid retracing a checked path when a fresh branch is available.
+            let mut exits = 0;
+            for (_, next, orientation) in map.remembered_steps_from(at, frame) {
+                exits += 1;
+                if depth < MAX_SEARCH_STEPS
+                    && seen.len() < MAX_SEARCH_STATES
+                    && !occupied.contains(&next)
+                    && seen.insert((next, orientation))
+                {
+                    queue.push_back((
+                        next,
+                        orientation,
+                        first,
+                        depth + 1,
+                        retraced.saturating_add(visits(next)),
+                    ));
+                }
+            }
+            // Prefer unchecked paths, then blind bends and narrow exits.
             let rank = if !visible.contains(&at) {
                 0
-            } else if (2..=3).contains(&exits.len()) {
+            } else if (2..=3).contains(&exits) {
                 1
             } else {
                 2
             };
             let score = (visits(at), retraced, rank, depth);
+            // Breadth-first order guarantees that no later state can improve
+            // on a completely fresh path to a cell beyond current sight.
+            if score == (0, 0, 0, depth) {
+                return Some(Action::Move(first));
+            }
             if best.is_none_or(|(old, _)| score < old) {
                 best = Some((score, first));
-            }
-            if depth < 6 {
-                for (_, next, orientation) in exits {
-                    if seen.len() < 96
-                        && !occupied.contains(&next)
-                        && seen.insert((next, orientation))
-                    {
-                        queue.push_back((
-                            next,
-                            orientation,
-                            first,
-                            depth + 1,
-                            retraced.saturating_add(visits(next)),
-                        ));
-                    }
-                }
             }
         }
         best.map(|(_, step)| Action::Move(step))
