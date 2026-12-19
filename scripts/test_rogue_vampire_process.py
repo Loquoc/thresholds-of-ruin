@@ -74,7 +74,7 @@ class RogueVampireProcesses(ProcessTestCase):
             payload = database.execute("SELECT payload FROM checkpoint").fetchone()[0]
         document = json.loads(decode_checkpoint_payload(payload))
         refs = document["game"]["intentions"]
-        return {"next_id": refs["next_id"], "entries": [
+        return {"ids": refs["ids"], "entries": [
             document["shared"]["intentions"]["entries"][index] for index in refs["entries"]]}
 
     def finish(self, subject, peer, current=None):
@@ -509,7 +509,7 @@ class RogueVampireProcesses(ProcessTestCase):
         # Restored human queues suspend until their controller explicitly
         # resumes the same work. Only that lifecycle state may differ.
         restored_work = self.saved_intentions()
-        expected_work = {"next_id": paid_work["next_id"], "entries": []}
+        expected_work = {"ids": paid_work["ids"], "entries": []}
         for entry in paid_work["entries"]:
             self.assertEqual(entry["actor"], 3)
             self.assertEqual(entry["work"], {"kind": "action", "action": {"type": "wait"}})
