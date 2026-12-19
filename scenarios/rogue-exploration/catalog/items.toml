@@ -489,7 +489,7 @@ magical = true
 class = "scroll"
 stackable = true
 appearance_pool = "rogue.scrolls"
-readable = { discovery = "never", effects = [{ kind = "alter_equipment", selection = { kind = "slot", slot = "weapon", class = "weapon", last = true }, alteration = "enchant_weapon" }] }
+readable = { discovery = "self_effect", effects = [{ kind = "alter_equipment", selection = { kind = "slot", slot = "weapon", class = "weapon", last = true }, alteration = "enchant_weapon" }] }
 
 [items."rogue.remove_curse"]
 asset = "item.scroll"

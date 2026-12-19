@@ -5,19 +5,19 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "417eaf3d970e781545b4f0bb8f6974d21ad1f14e9134b87816660c5d3fb2e55a",
+  "content_hash": "9f4cabf13e488329d9bcbecbe94db95be3ce6ebdb2b7fe5c425243fd47d3d8ca",
   "files": {
     "catalog/actors.toml": "260a6343ecff2246d80142d01c8edda6628a33958e47a6c004b693be3e0fffb5",
     "catalog/bodies.toml": "52555c3c9e589aad0c7f59f0470aa7c4444ac1d87010617dcd92ae4d449534ba",
     "catalog/creatures.toml": "2b5d58cc6607e711f94b1578b9ce1d0e10ab909d49fce90a662b5f2788b89a50",
-    "catalog/items.toml": "c705fccb5c00d304327f393f8702991374621ae93f90b4073833c7d0780b9066",
+    "catalog/items.toml": "429d38defee872cca4c973c81d08066dd87a6b07e926078103ec3914a59304ec",
     "index.json": "9bcdcd8e7340350480abf05c4edbe9b8a8ef04e77258d462167b598589354902",
     "rules.toml": "1090c60796161bd336dc291175712a5be81e685b1794942835b792867682375c",
-    "scenario.toml": "2a1c3f40814fd83038b11a5b54fe4fa475170056baa8a3fa7c248444a8545ea4",
+    "scenario.toml": "ed4e17e5a8aa846b177e6b7bfba801fd9a4d157a43f12a99eff3a6a86eb055ec",
     "scripts/biomes.luau": "435cc297a1fabff046506dadc45e65cab15ef7ff1eb46aeb396d9c3cc5b67076",
     "scripts/outcome.luau": "5225e0891b07a3f30f6c5b7c043de901a73e37d62a2a87c7c173ef3b71f2b664"
   },
   "regions": 0,
-  "model_hash": "9eeb7809c4297015b56e5797db8f234c0ad14a152e2998ddfaa1f3c9304a0b5f",
+  "model_hash": "61c96ee0c4fdf8e808faec7df41f909540b6cb1486ac2e0a1c64dc2460d66510",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

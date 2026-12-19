@@ -164,7 +164,7 @@ Each column of cells is drawn as what stands at your own height there:
 | grey | Remembered, not in sight now |
 
 Weapons (`)`), armor (`[`) and scrolls (`?`) use coral,
-light blue and parchment glyphs, respectively. Both wands and staves use `/`;
+light blue and white glyphs, respectively. Both wands and staves use `/`;
 read the item name in Look or Inventory to tell them apart from each other or
 an open door. Inventory uses the same item glyphs and colors as the live map,
 including potion colors. A potion's glyph and color follow the appearance assigned
@@ -471,6 +471,9 @@ items no longer there. Hidden changes never refresh memory.
 
 Travel selection and left-click accept a column with a perceived **or remembered**
 walkable cell at your foot level. Current observations override stale memory.
+A room can reappear before the corridor linking it to you returns to the
+screen. The server follows remembered connections up to 16 cells beyond each
+horizontal edge. Longer detours can still leave gaps.
 Unknown columns, columns known only at head height, walls and known closed doors
 are rejected. The server handles stale obstacles using the character’s known
 routes. The travel cursor’s `<`/`>` keys find known stairs; they do not browse

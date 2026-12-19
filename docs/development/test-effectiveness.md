@@ -57,6 +57,26 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Distinguish a perceived cue from its consequences
+
+**Gameplay and presentation.** A secret door can conceal its identity yet
+advertise its position through a lit wall. Check the view from the dark side
+and compare it with the lit side. For a sleep scroll check the end of the
+condition as well as its onset. For enchant weapon, start with unknown floor
+stock and inspect a surviving copy. Starter inventory already knows the type,
+and a correct glow alone did not establish identification under the previous
+policy. Blindness, no eligible weapon and explicit never-identify content
+are separate controls.
+
+## Returning rooms need an offscreen path
+
+**Projection defect.** A straight run and reversal can pass using retained
+client placements. Reattach a fresh ASCII client across a U-shaped path and
+verify the starting stair as grey memory at the far edge. Before the fix the
+server reported complete coverage but omitted it. Independently compare a
+single-column request and the full projection using only recorded links.
+Longer detours beyond the bounded search can still be omitted.
+
 ## Wake-up and combat engagement
 
 **Gameplay defect.** A successful wake contest and a saved detection record

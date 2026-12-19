@@ -54,6 +54,15 @@ fn effect(alteration: EquipmentAlteration) -> Effect {
     }
 }
 fn scroll(game: &mut Game, id: u64, effects: Vec<Effect>) -> ItemId {
+    scroll_with_discovery(game, id, effects, ItemDiscovery::Never)
+}
+
+fn scroll_with_discovery(
+    game: &mut Game,
+    id: u64,
+    effects: Vec<Effect>,
+    discovery: ItemDiscovery,
+) -> ItemId {
     let mut spec = ItemSpec::ordinary(
         "item.test.unread-scroll".parse().unwrap(),
         "unread scroll".into(),
@@ -68,7 +77,7 @@ fn scroll(game: &mut Game, id: u64, effects: Vec<Effect>) -> ItemId {
         effects,
         descriptors: vec![],
         identify: None,
-        discovery: ItemDiscovery::Never,
+        discovery,
     });
     game.place_item_stack(
         id,
@@ -426,16 +435,63 @@ fn weapon(game: &mut Game, id: u64) -> ItemId {
         .unwrap();
     item
 }
-#[test]
-fn weapon_enchantment_draws_once_only_for_eligible_weapon_and_uncurses() {
-    let operation = Effect::AlterEquipment {
+fn enchant_weapon() -> Effect {
+    Effect::AlterEquipment {
         selection: EquippedSelection::Slot {
             slot: EquipmentSlot::new("weapon").unwrap(),
             class: ItemClass::Weapon,
             last: true,
         },
         alteration: EquipmentAlteration::EnchantWeapon,
-    };
+    }
+}
+
+#[test]
+fn weapon_scroll_identification_requires_an_applied_visible_glow() {
+    for (sight, wielded, discovery, known) in [
+        (true, true, ItemDiscovery::SelfEffect, true),
+        (false, true, ItemDiscovery::SelfEffect, false),
+        (true, false, ItemDiscovery::SelfEffect, false),
+        (true, true, ItemDiscovery::Never, false),
+    ] {
+        let mut game = super::ray_tests::fixture_with(|_, _, species| {
+            if !sight {
+                species.modifiers.push(crate::rules::Modifier {
+                    cancellable: false,
+                    scope: crate::rules::Scope::Always,
+                    op: crate::rules::ModifierOp::Perception {
+                        value: crate::perception::PerceptionValue::Sight { enabled: false },
+                    },
+                });
+            }
+        });
+        let blade = wielded.then(|| weapon(&mut game, 20));
+        let page = scroll_with_discovery(&mut game, 30, vec![enchant_weapon()], discovery);
+        let identity = game.items[&page].spec.identity.clone();
+        execute(&mut game, Action::Read { item: page });
+        assert!(!game.items.contains_key(&page));
+        if let Some(blade) = blade {
+            let condition = game.items[&blade].condition;
+            assert_eq!(condition.hit_enchantment + condition.damage_enchantment, 1);
+        }
+        assert_eq!(
+            game.actors[&ActorId(1)].knowledge.contains(&identity),
+            known
+        );
+        let cues = game.take_script_report().gameplay_narration;
+        assert_eq!(
+            cues.iter().any(|cue| cue.segments
+                == [crate::scripting::MessageSegment::Text(
+                    "A brief glow runs along your weapon.".into()
+                )]),
+            sight && wielded
+        );
+    }
+}
+
+#[test]
+fn weapon_enchantment_draws_once_only_for_eligible_weapon_and_uncurses() {
+    let operation = enchant_weapon();
     let mut branches = std::collections::BTreeSet::new();
     for seed in 1..=32 {
         let mut game = fixture();

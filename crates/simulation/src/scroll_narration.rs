@@ -72,7 +72,35 @@ impl Senses {
         }
     }
 }
+impl crate::Actor {
+    pub(crate) fn under_sleep_effect(&self) -> bool {
+        self.combat.as_ref().is_some_and(|combat| {
+            combat.creature().conditions().instances().any(|entry| {
+                entry.condition.as_str() == "rogue.sleep"
+                    && entry.phase == crate::conditions::ConditionPhase::Active
+                    && entry.remaining != Some(0)
+            })
+        })
+    }
+}
+
 impl Game {
+    /// Applied weapon enchantment is recognizable only by its visual cue.
+    /// Other changed effects on the same scroll retain their own evidence.
+    pub(crate) fn discerns_read_effect(&self, reader: ActorId, outcome: &Outcome) -> bool {
+        outcome.effects.iter().any(|effect| {
+            effect.changed()
+                && match effect {
+                    ResolvedEffect::AlterEquipment { alteration }
+                        if alteration.plan.alteration == EquipmentAlteration::EnchantWeapon =>
+                    {
+                        self.actors[&reader].perception().sight
+                    }
+                    _ => true,
+                }
+        })
+    }
+
     pub(crate) fn narrate_read_effects(
         &mut self,
         reader: ActorId,

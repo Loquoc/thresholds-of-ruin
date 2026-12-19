@@ -2090,10 +2090,18 @@ impl ExploredMap {
                 omitted = true;
             }
         }
+        // A remembered room can re-enter the viewport before its connecting
+        // corridor. Follow only saved links around nearby bends. Keep live
+        // seeds, output clipping and all work limits independent of this margin.
+        let mut traversal = halo;
+        traversal.min.x = domain.min.x.saturating_sub(16);
+        traversal.min.y = domain.min.y.saturating_sub(16);
+        traversal.max.x = domain.max.x.saturating_add(16);
+        traversal.max.y = domain.max.y.saturating_add(16);
         let mut projection = Projection {
             map: self,
             window,
-            halo,
+            halo: traversal,
             current,
             states: Vec::new(),
             ids: BTreeMap::new(),
@@ -2133,7 +2141,7 @@ impl Game {
     }
 
     /// Project a subwindow using the containing domain's current scene anchors
-    /// and one-cell traversal halo. Output clipping never narrows the evidence
+    /// and bounded offscreen traversal. Output clipping never narrows the evidence
     /// used to resolve placements, aliases or ambiguity. Both windows retain
     /// the ordinary bounds and all projection work limits remain in force.
     pub fn project_explored_map_region(

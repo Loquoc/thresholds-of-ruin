@@ -371,8 +371,8 @@ class AsciiInteractionProcesses(ProcessTestCase):
         swaps = {
             'archetype = "rogue.mace", quantity = 1, equipped_slot = 0':
                 'archetype = "rogue.mace", quantity = 1',
-            'archetype = "rogue.shortbow", quantity = 1 },\n  # Rogue':
-                'archetype = "rogue.shortbow", quantity = 1, equipped_slot = 0 },\n  # Rogue',
+            'archetype = "rogue.starting_shortbow", quantity = 1 },\n  # Rogue':
+                'archetype = "rogue.starting_shortbow", quantity = 1, equipped_slot = 0 },\n  # Rogue',
             '{ archetype = "rogue.arrow", quantity = { kind = "uniform", minimum = 25, maximum = 39 } },':
                 '{ archetype = "rogue.arrow", quantity = 2 },\n'
                 '  { archetype = "rogue.spare_arrow", quantity = 3 },',
@@ -555,7 +555,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
             ("identity item.wand.wand-light", "wand", "/", None),
             ("recipe rogue.generated_mace", "mace", ")", 0xF2A084),
             ("recipe rogue.generated_ring_mail", "ring mail", "[", 0x92C4F4),
-            ("identity item.scroll.teleportation", "scroll titled", "?", 0xF4DF9B),
+            ("identity item.scroll.teleportation", "scroll titled", "?", 0xFFFFFF),
             ("identity item.potion.hallucination", "potion", "!", None),
         ]
         # Nearby known empty floor columns so no creature, door or pre-existing item

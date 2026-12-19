@@ -1037,7 +1037,8 @@ readiness and does not issue actions, learn cells, or load distant world regions
 
 A subwindow clips the returned appearances, not their anchoring domain: the
 server traverses saved witnessed geometry within the normal viewport and its
-existing bounded halo, using current sight only as anchors. A thin off-sight
+margin of 16 cells on each horizontal axis and one cell vertically. Current
+sight anchors still use only the original one-cell margin. A thin off-sight
 edge has the same certified appearances as that portion of the full projection
 when both outputs fit their appearance limits. Appearance limits apply to the
 requested output window. The same traversal/work limits apply; requesting a narrow window

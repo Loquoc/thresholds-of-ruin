@@ -349,6 +349,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         mace, = [item for item in items(initial, "weapon")
                  if item["identity"] == "item.weapon.mace"]
         armor, = items(initial, "armor")
+        bow, = [item for item in items(initial, "weapon")
+                if item["identity"] == "item.weapon.shortbow"]
+        self.assertEqual(bow["knowledge"]["buc"], "item.buc.uncursed")
+        self.assertEqual((bow["knowledge"]["enchantments"]["hit"],
+                          bow["knowledge"]["enchantments"]["damage"]), (1, 0))
         self.assertEqual(mace["knowledge"]["buc"], "item.buc.uncursed")
         self.assertEqual((mace["knowledge"]["enchantments"]["hit"],
                           mace["knowledge"]["enchantments"]["damage"]), (1, 1))

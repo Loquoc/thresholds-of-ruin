@@ -101,9 +101,11 @@ class RogueProfileContent(unittest.TestCase):
     def test_rogue_starting_kit_has_no_bandages(self):
         [character] = self.manifest["characters"]
         kit = {row["archetype"]: row["quantity"] for row in character["loadout"]}
-        self.assertEqual(kit, {"rogue.mace": 1, "rogue.ring_mail": 1, "rogue.shortbow": 1,
+        self.assertEqual(kit, {"rogue.mace": 1, "rogue.ring_mail": 1, "rogue.starting_shortbow": 1,
                                "rogue.arrow": {"kind": "uniform", "minimum": 25, "maximum": 39}, "rogue.ration": 1})
-        self.assertTrue({IDENTITIES[key] for key in kit} <= set(character["known_identities"]))
+        recipes = load(PACKAGE / "catalog/items.toml")["item_recipes"]
+        identities = {IDENTITIES[recipes.get(key, {}).get("definition", key)] for key in kit}
+        self.assertTrue(identities <= set(character["known_identities"]))
 
     def test_linked_treasure_counts_and_carried_amulet(self):
         stages = self.manifest["floor_activation"]["profiles"]["rogue.low_depth"]["stages"]
@@ -217,6 +219,9 @@ class RogueProfileContent(unittest.TestCase):
         items = load(PACKAGE / "catalog/items.toml")
         self.assertTrue(items["items"]["rogue.amulet_of_yendor"].pop("suspends_baseline_hunger"))
         self.assertEqual(items["items"]["rogue.scare_monster"].pop("drop_ward_ticks"), 10000)
+        self.assertEqual(items["item_recipes"].pop("rogue.starting_shortbow"), {
+            "definition": "rogue.shortbow",
+            "equipment_generation": {"kind": "authored", "hit_enchantment": 1, "damage_enchantment": 0}})
         self.assertEqual(items, load(STARTER / "catalog/items.toml"))
         self.assertEqual((PACKAGE / "catalog/actors.toml").read_bytes(), (STARTER / "catalog/actors.toml").read_bytes())
         reference = load(STARTER / "catalog/bodies.toml")

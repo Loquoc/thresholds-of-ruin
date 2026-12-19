@@ -71,6 +71,52 @@ class ScenarioCapabilityProcesses(ProcessTestCase):
         self.assertFalse([row for row in ground if row["item"]["name"].endswith("corpse")])
         partner.stop()
 
+    def test_visible_enchantment_identifies_surviving_weapon_scroll(self):
+        from headless_frames import transcript_frames
+        from discovery_package import fixture, write_package
+        from process_harness import settle_rogue_action
+
+        data = fixture()
+        data["manifest"]["characters"][0]["loadout"] = [
+            {"archetype": "rogue.mace", "quantity": 1, "equipped_slot": 0}]
+        data["regions"][0]["items"] = [
+            {"archetype": "rogue.enchant_weapon", "quantity": 2, "at": [1, 2, 0], "id": 1001}]
+        self.server(scenario=write_package(self, data, "weapon-glow"), seed=42)
+        player, initial = self.client(omit_memory=True)
+        ground, = observation(initial)["ground_items"]
+        taken = self.act(player, {"type": "take", "item": ground["item"]["id"], "quantity": "2"})
+        scroll, = [row for row in observation(taken)["inventory"] if row["class"] == "scroll"]
+        self.assertFalse(scroll["identified"])
+        start = len(player.transcript)
+        read = self.act(player, {"type": "read", "item": scroll["id"]})
+        after = settle_rogue_action(self, player, read)
+        lines = [line for frame in transcript_frames(player.transcript, start)
+                 for line in frame.get("narration", [])]
+        self.assertIn("A brief glow runs along your weapon.", lines)
+        remaining, = [row for row in observation(after)["inventory"] if row["class"] == "scroll"]
+        self.assertEqual(u64(remaining["quantity"]), 1)
+        self.assertTrue(remaining["identified"])
+        self.assertEqual(remaining["identity"], "item.scroll.enchant-weapon")
+
+    def test_reading_sleep_scroll_announces_waking_once(self):
+        from headless_frames import transcript_frames
+        from process_harness import settle_rogue_action
+
+        def give_scroll(manifest):
+            manifest["characters"][0]["loadout"].append({"archetype": "rogue.sleep", "quantity": 1})
+
+        self.server(scenario=self.validated_rogue_copy(give_scroll), seed=42)
+        player, initial = self.client(omit_memory=True)
+        scroll, = [row for row in observation(initial)["inventory"] if row["class"] == "scroll"]
+        start = len(player.transcript)
+        read = self.act(player, {"type": "read", "item": scroll["id"]})
+        after = settle_rogue_action(self, player, read)
+        self.assertGreaterEqual(u64(observation(after)["tick"]) - u64(observation(initial)["tick"]), 400)
+        self.assertIsNone(self.act(player, {"type": "wait"})["error"])
+        lines = [line for frame in transcript_frames(player.transcript, start)
+                 for line in frame.get("narration", [])]
+        self.assertEqual(lines.count("You wake up."), 1, lines)
+
     def test_rogue_package_starts_locked_with_rogue_kit_and_no_care(self):
         self.server(scenario=ROOT / "scenarios/rogue", seed=11)
         player, initial = self.client()

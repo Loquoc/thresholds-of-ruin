@@ -182,6 +182,38 @@ fn projection_regions_require_valid_containing_bounded_domains() {
 }
 
 #[test]
+fn edge_strip_and_full_map_follow_a_witnessed_offscreen_bend() {
+    let (mut game, actor) = game();
+    let anchor = seen(at(1, 1), pos(0, 0, 0), 0);
+    // As on the fifth floor, two parallel halls join beyond the east edge.
+    let path: Vec<_> = (0..=42)
+        .map(|x| (x, 0))
+        .chain([(42, 1)])
+        .chain((31..=42).rev().map(|x| (x, 2)))
+        .map(|(x, y)| seen(cell(1, x + 1, y + 1, 0), pos(x, y, 0), 0))
+        .collect();
+    for pair in path.windows(2) {
+        record(&mut game, actor, pair);
+    }
+    let room = path.last().unwrap();
+    let edge = MapWindow {
+        min: pos(31, -16, -2),
+        max: window().max,
+    };
+    for output in [window(), edge] {
+        let projection = game
+            .project_explored_map_region(actor, &[anchor], output, window())
+            .unwrap();
+        assert!(projection.complete && !projection.ambiguous);
+        assert!(projection
+            .cells
+            .iter()
+            .any(|c| c.location == room.location && c.position == room.offset));
+        assert!(projection.cells.iter().all(|c| output.contains(c.position)));
+    }
+}
+
+#[test]
 fn off_sight_region_uses_only_its_actors_saved_appearances_and_bounded_anchors() {
     let (mut game, actor) = game();
     let other = game
@@ -507,8 +539,8 @@ fn more_than_4096_sequential_sightings_survive_return_without_history_projection
         .unwrap();
     assert!(result.complete);
     assert_eq!(result.cells.len(), 32);
-    assert!(result.work.projection_states <= 33);
-    assert!(result.work.candidate_relations < 400);
+    assert!(result.work.projection_states <= 32 + 16);
+    assert!(result.work.candidate_relations <= 48 * 10);
 }
 #[test]
 fn source_bucket_copy_growth_is_distinct_from_region_directory_growth() {
@@ -613,8 +645,8 @@ fn source_bucket_copy_growth_is_distinct_from_region_directory_growth() {
             let reconnect_ns = started.elapsed().as_nanos();
             assert!(projection.complete);
             assert_eq!(projection.cells.len(), (size as usize).min(32));
-            assert!(projection.work.projection_states <= 33);
-            assert!(projection.work.candidate_relations < 400);
+            assert!(projection.work.projection_states <= 32 + 16);
+            assert!(projection.work.candidate_relations <= 48 * 10);
             assert_eq!(map_work_counts().validation_cells, 0);
             samples.push((unchanged_ns, changed_ns, reconnect_ns));
             receipt = Some((

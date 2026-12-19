@@ -1663,6 +1663,14 @@ impl Game {
             outcome.state.motion.active_fall = None;
         }
         self.publish_relocation_sources(&outcome)?;
+        // Compare committed condition lifetimes. Time projections, repeated
+        // extensions and ordinary returns to a lair produce no wake message.
+        if outcome.state.alive()
+            && self.actors[&id].under_sleep_effect()
+            && !outcome.state.under_sleep_effect()
+        {
+            self.narrate_gameplay(id, "You wake up.".into());
+        }
         self.actors.insert(id, outcome.state);
         self.relocate_body_return_authority(id, from, from_orientation);
         for item in outcome.extinguish_lights {

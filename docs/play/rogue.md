@@ -18,7 +18,8 @@ scenario being tuned toward Rogue's experience; see the
 [tuning plan](../plans/rogue-tuning.md). It shares this package's dungeon,
 roster and items but keeps only Rogue's mechanics active. You play one
 adventurer with Rogue's kit (mace, ring mail, shortbow, 25–39 arrows, one ration)
-and no bandages. Each new Hit Die applies the next row of the authored build
+and no bandages. The starting shortbow is uncursed with +1 to hit and +0
+damage. Dungeon shortbows still roll their bonuses and curses. Each new Hit Die applies the next row of the authored build
 automatically; the advancement screen shows the build as locked, and purchases,
 source choices and respec are refused. Bind Wounds is not granted, and the dead
 leave no corpses, though what they carried still drops. Load it with
@@ -38,6 +39,7 @@ attacks can cross a ward. Wandering monsters have no living-count cap in Rogue.
 
 Sleeping gas retains its poison immunity and resistance check. On failed resistance,
 it puts the creature to sleep for a uniformly rolled 400–600 active ticks.
+When this sleep or a sleep scroll wears off, you see “You wake up.”
 
 Carrying the Amulet cancels baseline hunger while food remains positive. Worn
 rings still affect digestion.

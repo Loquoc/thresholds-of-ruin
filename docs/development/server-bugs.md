@@ -9,6 +9,41 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### A lit room gives away a closed secret entrance in darkness
+
+Ambient lighting on the room side was attached to the entire door. From
+the corridor, the hidden entrance appeared as an isolated lit stone wall.
+The discovery process witness looks from two squares away, then moves
+adjacent. Room light now follows the visible side of the door. Local sensing
+and portable lighting remain available.
+
+### The starter shortbow can roll a curse
+
+Seed 42 in the December 18 ASCII run started with a cursed −2 shortbow.
+The kit used the random loot recipe. The Rogue starter now references its
+own fixed recipe using the same weapon definition. The initial inventory
+test checks the known uncursed state, +1 hit and +0 damage.
+
+### No feedback when magical sleep ends
+
+On December 18 the player read a sleep scroll at tick 337472 and next moved
+at tick 338372. The player received a drowsiness cue but no wake message.
+The sleep-scroll process test checks one wake message across expiry and the
+following wait. Condition removal on a living actor supplies the cue.
+
+### Remembered rooms disappear in vertical strips
+
+The December 18 ASCII run reported gaps on floors 3–6. On floor 5 at tick
+156984 the player had visited the northern hall, then returned east along the
+southern hall. The connecting bend lay beyond the projection's one-cell margin
+when the northern hall first re-entered view. The server returned empty columns
+that the client treated as complete.
+
+`AsciiMemoryProcesses.test_reopen_projects_known_room_through_offscreen_corridor`
+starts a fresh client after walking a U-shaped corridor. Its remembered stair
+depends on a bend eight rows offscreen. The server now follows saved links up
+to 16 cells beyond each horizontal edge, keeping output and work limits intact.
+
 ### Awake lair residents ignore detected hostiles
 
 The December 18 ASCII save from the wardrobe build contained two awake

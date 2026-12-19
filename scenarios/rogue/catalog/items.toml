@@ -490,7 +490,7 @@ magical = true
 class = "scroll"
 stackable = true
 appearance_pool = "rogue.scrolls"
-readable = { discovery = "never", effects = [{ kind = "alter_equipment", selection = { kind = "slot", slot = "weapon", class = "weapon", last = true }, alteration = "enchant_weapon" }] }
+readable = { discovery = "self_effect", effects = [{ kind = "alter_equipment", selection = { kind = "slot", slot = "weapon", class = "weapon", last = true }, alteration = "enchant_weapon" }] }
 
 [items."rogue.remove_curse"]
 asset = "item.scroll"
@@ -1017,6 +1017,10 @@ equipment_generation = { kind = "weapon", curse_percent = 10, enchant_percent = 
 [item_recipes."rogue.dagger"]
 definition = "rogue.dagger"
 equipment_generation = { kind = "weapon", curse_percent = 10, enchant_percent = 5, minimum = 1, maximum = 3 }
+
+[item_recipes."rogue.starting_shortbow"]
+definition = "rogue.shortbow"
+equipment_generation = { kind = "authored", hit_enchantment = 1, damage_enchantment = 0 }
 
 [item_recipes."rogue.shortbow"]
 definition = "rogue.shortbow"

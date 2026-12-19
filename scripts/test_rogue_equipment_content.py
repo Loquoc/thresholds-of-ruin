@@ -69,7 +69,8 @@ class RogueEquipmentContent(unittest.TestCase):
                          {"kind": "slot", "slot": "weapon" if key == "enchant_weapon" else "body_armor",
                           "class": "weapon" if key == "enchant_weapon" else "armor",
                           "last": key == "enchant_weapon"})
-            self.assertEqual(items["rogue." + key]["readable"], {"discovery": "never", "effects": [
+            discovery = "self_effect" if key == "enchant_weapon" else "never"
+            self.assertEqual(items["rogue." + key]["readable"], {"discovery": discovery, "effects": [
                 {"kind": "alter_equipment", "selection": selection, "alteration": key}]})
         for category in ("weapon", "armor"):
             self.assertEqual(items["rogue.identify_" + category]["readable"],
