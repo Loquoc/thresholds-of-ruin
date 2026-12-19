@@ -14,6 +14,7 @@ use tor_protocol::*;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub enum Event {
+    PickupApplied(AutoPickupPolicy),
     Palette(Palette),
     Session {
         role: AccessRole,
@@ -181,6 +182,7 @@ async fn run(
     let mut connection = Connection::connect(address, token, actor, "ascii").await?;
     connection.use_external_advancement_presentation();
     connection.set_pace(startup.pace);
+    let mut pickup = startup.auto_pickup;
     publish(
         tx,
         Event::Session {
@@ -209,13 +211,7 @@ async fn run(
             tx,
         )
         .await?;
-        configure_auto_pickup(
-            &mut connection,
-            &mut shown_palette,
-            &startup.auto_pickup,
-            tx,
-        )
-        .await?;
+        configure_auto_pickup(&mut connection, &mut shown_palette, &pickup, tx).await?;
     } else {
         publish(
             tx,
@@ -306,13 +302,14 @@ async fn run(
                         publish(tx, Event::Ready)?;
                         continue;
                     }
-                    if !transact_observation_result(
+                    if !transaction(
                         &mut connection,
                         &mut shown_palette,
                         plan.observation_request(),
                         tx,
                     )
                     .await?
+                    .observed
                     {
                         publish(
                             tx,
@@ -459,15 +456,14 @@ async fn run(
                     }
                     let acquiring = matches!(request.as_ref(), Request::AcquireControl)
                         && !connection.state.has_control();
-                    transact(&mut connection, &mut shown_palette, *request, tx).await?;
+                    let reply =
+                        transaction(&mut connection, &mut shown_palette, *request, tx).await?;
+                    if let Some(policy) = reply.pickup {
+                        pickup = policy;
+                    }
                     if acquiring {
-                        configure_auto_pickup(
-                            &mut connection,
-                            &mut shown_palette,
-                            &startup.auto_pickup,
-                            tx,
-                        )
-                        .await?;
+                        configure_auto_pickup(&mut connection, &mut shown_palette, &pickup, tx)
+                            .await?;
                     }
                     publish(tx, Event::Ready)?;
                 }
@@ -807,8 +803,7 @@ async fn configure_auto_pickup(
     if !connection.state.has_control() || (policy.categories.is_empty() && !policy.recover_own) {
         return Ok(());
     }
-    // Startup preferences are constant for the connection. The server starts
-    // each new lease disabled, so send the first revision only after acquire.
+    // Each new lease starts disabled. Restore the latest confirmed choice.
     let request = Request::SetAutoPickup {
         context: connection.state.input_context(),
         branch: connection.state.branch().clone(),
@@ -824,20 +819,29 @@ async fn transact(
     request: Request,
     tx: &SyncSender<Event>,
 ) -> Result<(), Error> {
-    transact_observation_result(connection, shown_palette, request, tx)
+    transaction(connection, shown_palette, request, tx)
         .await
         .map(|_| ())
 }
 
-/// True only when the exact explicit Observe demand completed successfully.
-async fn transact_observation_result(
+#[derive(Default)]
+struct Transaction {
+    observed: bool,
+    pickup: Option<AutoPickupPolicy>,
+}
+
+async fn transaction(
     connection: &mut Connection,
     shown_palette: &mut (Option<u64>, bool),
     request: Request,
     tx: &SyncSender<Event>,
-) -> Result<bool, Error> {
+) -> Result<Transaction, Error> {
     let gameplay = tor_client_ascii::new_play_command(&request).is_some();
-    let auto_pickup_settings = matches!(&request, Request::SetAutoPickup { .. });
+    let pickup = match &request {
+        Request::SetAutoPickup { policy, .. } => Some(policy.clone()),
+        _ => None,
+    };
+    let auto_pickup_settings = pickup.is_some();
     let advancement_query = matches!(
         &request,
         Request::Command {
@@ -881,11 +885,11 @@ async fn transact_observation_result(
     }
     let mut refresh_preview = weapon_preview || projectile_choices;
     let mut pending = tor_client_common::PendingRequest::new(id.clone());
-    let mut observed = false;
+    let mut reply = Transaction::default();
     timeout(Duration::from_secs(10), async {
         loop {
             let message = next(connection, shown_palette, tx).await?;
-            observed |= connection.completed_observation_request(&id, &message);
+            reply.observed |= connection.completed_observation_request(&id, &message);
             let completion = pending.observe(connection, &message);
             let complete = completion.is_some();
             if let Some(tor_client_common::RequestCompletion::Reply(
@@ -908,9 +912,9 @@ async fn transact_observation_result(
             if !settings_reply {
                 present(message, tx)?;
             }
-            if auto_pickup_settings {
-                if let Some(result) = completion {
-                    present_auto_pickup_result(result, tx)?;
+            if let (Some(policy), Some(result)) = (&pickup, completion) {
+                if present_auto_pickup_result(result, policy, tx)? {
+                    reply.pickup = Some(policy.clone());
                 }
             }
             if stale_preview {
@@ -928,22 +932,26 @@ async fn transact_observation_result(
     })
     .await
     .map_err(|_| "Response timed out; the last request may have committed")??;
-    Ok(observed)
+    Ok(reply)
 }
 
 fn present_auto_pickup_result(
     result: tor_client_common::RequestCompletion<'_>,
+    policy: &AutoPickupPolicy,
     tx: &SyncSender<Event>,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     use tor_client_common::{ConfirmedReply, RequestCompletion};
     let event = match result {
         RequestCompletion::Reply(ConfirmedReply::Receipt(
             tor_protocol::RequestReceipt::Immediate { entry_id: None, .. },
-        )) => Event::Status("Auto-pickup settings applied.".into()),
+        )) => {
+            publish(tx, Event::PickupApplied(policy.clone()))?;
+            return Ok(true);
+        }
         RequestCompletion::Reply(ConfirmedReply::Rejected { code, message }) => {
             let reason = match code {
                 ErrorCode::StaleRevision | ErrorCode::StaleContext | ErrorCode::WrongBranch => {
-                    "The game changed. Restart the client to try again.".into()
+                    "The game changed. Try again.".into()
                 }
                 _ => tor_client_ascii::plain_error(*code, message),
             };
@@ -951,7 +959,8 @@ fn present_auto_pickup_result(
         }
         _ => Event::Refused("Could not confirm that auto-pickup settings were applied.".into()),
     };
-    publish(tx, event)
+    publish(tx, event)?;
+    Ok(false)
 }
 
 fn present(message: ServerMessage, tx: &SyncSender<Event>) -> Result<(), Error> {

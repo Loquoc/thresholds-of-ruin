@@ -41,6 +41,8 @@ fn native_key_with_modifiers(key: NativeKey, shift: bool, ctrl: bool) -> Option<
             NativeKey::Comma => Some(Key::Ascend),
             NativeKey::Period => Some(Key::Descend),
             NativeKey::Slash => Some(Key::Help),
+            NativeKey::Digit2 => Some(Key::ToggleAutoPickup),
+            NativeKey::KeyO => Some(Key::PickupOptions),
             NativeKey::Digit3 => Some(Key::Commands),
             NativeKey::ArrowUp | NativeKey::KeyK => Some(Key::RunUp),
             NativeKey::ArrowDown | NativeKey::KeyJ => Some(Key::RunDown),
@@ -456,6 +458,7 @@ fn apply_network_event(app: &mut App, event: Event) -> Result<bool, Error> {
             refuse_on_error(app, shown);
         }
         Event::CombatDiagnostics(report) => app.show_combat_diagnostics(&report)?,
+        Event::PickupApplied(policy) => app.pickup_applied(policy),
         Event::Status(status) => app.status = status,
         Event::Admission(receipt) => app.note_admission(&receipt),
         Event::InputYield => app.input_yielded(),
@@ -558,6 +561,8 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "intentions":state.map(|s|s.intentions()),"action_hint":app.intention_hint(),
                 "places_open":app.places_open,"place_selected":app.place_selected,"place_name":app.place_name,
                 "narration":state.map(|s|s.narration())});
+    report["auto_pickup_on"] = serde_json::json!(app.auto_pickup_on);
+    report["pickup_options"] = serde_json::json!(app.pickup_options.as_ref().map(|m| &m.draft));
     let serde_json::Value::Object(screen_fields) = serde_json::json!({
                 "messages":{"shown":app.messages.shown(app.role!=tor_protocol::AccessRole::Spectator),"more":app.messages.more(),"turn":app.messages.text(),"log":app.messages.log().collect::<Vec<_>>()},
                 "screen":{"pickup":!app.pickup.is_empty(),"inventory":app.inventory_open,"charts":app.charts_open,"help":app.help_page.is_some(),"help_page":app.help_page.map(|page| page.title()),"help_paused_action":app.help_page.and_then(|_| app.paused_action_label()),"stats":app.stats_open,"stats_scroll":app.stats_scroll,"message_log":app.message_log,"look_cursor":app.look_cursor,"running":app.running},
@@ -1374,6 +1379,8 @@ mod tests {
             (NativeKey::Comma, Key::Ascend),
             (NativeKey::Period, Key::Descend),
             (NativeKey::Slash, Key::Help),
+            (NativeKey::Digit2, Key::ToggleAutoPickup),
+            (NativeKey::KeyO, Key::PickupOptions),
             (NativeKey::Digit3, Key::Commands),
         ] {
             assert_eq!(
@@ -1391,11 +1398,9 @@ mod tests {
             NativeKey::KeyF,
             NativeKey::KeyI,
             NativeKey::KeyM,
-            NativeKey::KeyO,
             NativeKey::KeyQ,
             NativeKey::KeyV,
             NativeKey::KeyX,
-            NativeKey::Digit2,
             NativeKey::Semicolon,
             NativeKey::BracketLeft,
             NativeKey::BracketRight,

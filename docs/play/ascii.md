@@ -205,13 +205,20 @@ does not prevent observation; press F3 once that client releases control. The
 server address must be a numeric loopback socket address (IPv4 or IPv6).
 Automatic server launch and packaged builds are not available; see [status](../status.md).
 
-Auto-pickup is off by default. To turn it on for specific item classes, launch
-the ASCII client with `--auto-pickup wand,potion`. Use
-`--recover-own-projectiles` independently to recover only ammunition you
-fired or items you threw. The client applies these preferences when it acquires
-control; attaching to observe does not change another player's settings. The
-client reports whether the settings were applied; a refusal does not prevent
-you from playing.
+Auto-pickup starts off by default. Press `@` (Shift+2) during play to toggle
+it without spending a turn. The first toggle uses all item classes unless
+you specified filters at launch. Turning it off preserves your last selection.
+
+Press `O` (Shift+o) or enter `#autopickup` to choose filters. Use Up/Down
+to move, Space to toggle a row and Tab to select or clear all item classes.
+The last row independently recovers items you fired or threw. For just those
+items, clear the classes and check that row. Enter applies and enables the
+selection. An empty selection turns pickup off. Esc discards edits.
+
+Only the controller can change settings. The client remembers confirmed
+choices when you release and regain control during the same session. For
+startup preferences, use `--auto-pickup wand,potion` and/or
+`--recover-own-projectiles`. Launching a new client resets the session.
 
 A successful move can queue one ordinary pickup for the matching items on the
 landing square. It costs the usual pickup time, not an extra Travel step. If
@@ -237,7 +244,7 @@ command. There is no numeric-keypad mode.
 | --- | --- |
 | `h` `j` `k` `l` `y` `u` `b` `n`, arrow keys | Move one cell; after your own strike prefix, cancel-and-step when permitted; otherwise moving into a hostile creature attacks it (`--bump-attacks hostile\|any\|off`) |
 | Shift + direction; `g` or `G`, then direction | Run using Thresholds' stop rules: a message, a creature in sight, or the way ahead not being open floor stops it. Any key stops a run. Both prefixes use the same rules; they do not introduce NetHack's differing corridor policies |
-| `m`, then direction | One step without converting the movement into a bump attack; the server can still refuse a blocked step. There is no automatic pickup to disable |
+| `m`, then direction | One step without converting the movement into a bump attack; the server can still refuse a blocked step. Your current auto-pickup setting still applies |
 | `<` / `>` | Go up / down where a stair or vertical link is |
 | `.` or Space | Wait one action |
 | `s` | Use your disclosed Search ability on yourself. This is a paid action, unlike look; nothing is invented if Search is not granted |
@@ -245,6 +252,8 @@ command. There is no numeric-keypad mode.
 | `f` | Fire with your equipped launcher. The sole launcher is selected automatically. Use the compatible quivered stack, automatically quiver a sole compatible stack, or ask which of several stacks to use. Aim or cancel with Esc. At the direction prompt, Tab switches to a map cursor: teal is short range, gold is long range, and red cannot fire. Move to a visible square and press period or Enter once to fire; Tab switches back |
 | `#quiver` | Select preferred ammunition for your equipped launcher without aiming or spending a turn. Fire and Launch reuse the stack while it is compatible |
 | `t` | Choose a disclosed hand-throw source and direction, then confirm. Fire can fall back to hand throws if no launcher choice is available |
+| `@` | Turn automatic pickup on or off |
+| `O` or `#autopickup` | Edit item classes and recovery of your own projectiles |
 | `,` | Pick up. A lone object is taken at once; otherwise choose by letter (digits first set a count) |
 | `d` | Drop: choose by inventory letter, digits first set a count |
 | `w` | Wield a carried weapon, choosing it by inventory letter. If the socket is occupied, the client removes the old weapon, then equips the new one using normal timing. These are two server actions. Esc stops the shortcut, not a submitted action; if the second step is refused, the socket can be empty. Use `#equip` to fill a free secondary socket instead |
@@ -297,9 +306,9 @@ the same server authority checks. Tab completes a unique command-name prefix.
 Enter confirms the command. Opening, completing or cancelling the editor costs no turn.
 
 Unsupported NetHack mechanics are not bound to unrelated actions: force-fighting
-an empty square, automatic pickup, two-weapon mode, kicking,
+an empty square, two-weapon mode, kicking,
 and count-prefixed repeated commands are not added by this layout. In particular,
-`@` and `X` do not toggle any of those mechanics. `a` applies only portable
+`X` does not toggle any of those mechanics. `a` applies only portable
 lights; it does not break a wand or invent other tool uses. `Z` lists all disclosed
 non-basic abilities, not a client-inferred spell list. Search, Throw and Launch
 shortcuts require unambiguous current grants of the appropriate target kind.
