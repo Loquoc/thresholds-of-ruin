@@ -29,6 +29,7 @@ delivery promise.
 | [Shared requirements](requirements.md) | Unfinished reusable capabilities and their acceptance boundaries |
 | [Action compositor](action-compositor.md) | Implemented beat/timeline plan and disclosure amendments; sequence follow-through is defined but not yet emitted |
 | [Parallel regions](parallel-regions.md) | Partially shipped foundations and instrumentation; speculative workers and scaling qualification remain open |
+| [Forwarding runtime](forwarding-runtime.md) | Design note for speculative AI-turn workers; not planned and probably not worth building, with gates before any implementation |
 | [Rogue adaptation](rogue.md) | Accepted adaptation decisions and remaining full-run/calibration work |
 | [Python bot API and Rogue-O-Matic](python-bot-api.md) | Historical implementation sequence and API goals; qualification and pause are tracked above |
 | [Rogue tuning](rogue-tuning.md) | Shipped Rogue-only tuning and bounded historical acceptance; deep-run balance remains unqualified |

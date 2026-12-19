@@ -1047,6 +1047,10 @@ Worker time rises to about twice the serial execution: useful work, plus
 treat receipts as reads overstate forwarding by about 0.08. Implementing
 phase 4 remains unauthorized.
 
+The [forwarding runtime note](forwarding-runtime.md) records how such a
+runtime would work, why it is probably not worth building, and the gates
+before any implementation.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
