@@ -1347,7 +1347,12 @@ fn after_a_commit_contacts_read_only_the_touched_actors_places() {
         game.reconcile_control_contacts().unwrap();
         recording.finish()
     };
-    assert!(reconcile(&mut game).scanned(), "without a commit it sweeps");
+    let loaded: BTreeSet<_> = game.loaded_regions().collect();
+    let swept = reconcile(&mut game);
+    assert!(
+        !swept.scanned() && swept.regions == loaded,
+        "without a commit it sweeps every loaded region: {swept:?}"
+    );
     let mut game = committed(game);
     game.teleport(ActorId(2), at(3)).unwrap();
     let reads = reconcile(&mut game);

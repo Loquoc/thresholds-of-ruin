@@ -407,3 +407,31 @@ fn batched_exclusion_matches_each_check_in_any_candidate_order() {
     expected.remove(&actors[7]);
     assert_eq!(check(&game, &actors), expected);
 }
+
+#[test]
+fn membership_since_a_base_names_births_and_removals_without_reads() {
+    let (base, actors) = corridor(&[(1, 2), (1, 6), (5, 6)]);
+    let mut game = base.clone();
+    assert_eq!(game.actor_membership_since(&base), (vec![], vec![]));
+    game.act(actors[0], Action::Move(Direction::East)).unwrap();
+    let born = game
+        .spawn_actor_in_region(
+            Location {
+                region: RegionId(3),
+                position: Position { x: 4, y: 1, z: 0 },
+            },
+            NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    game.actors.remove(&actors[2]);
+    let recording = crate::read_set::Recording::start();
+    let changes = game.actor_membership_since(&base);
+    let reads = recording.finish();
+    // The mover changed but stayed, so only the birth and the removal count.
+    assert_eq!(changes, (vec![born], vec![actors[2]]));
+    assert!(reads.regions.is_empty() && !reads.scanned(), "{reads:?}");
+    assert_eq!(
+        base.actor_membership_since(&game),
+        (vec![actors[2]], vec![born])
+    );
+}

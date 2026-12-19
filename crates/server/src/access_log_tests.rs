@@ -17,6 +17,60 @@ fn local(region: u64) -> CommitAccess {
             regions: regions(&[region]),
             world: BTreeSet::from([WorldState::Events, WorldState::Tick]),
         },
+        timing: CommitTiming::default(),
+        units: Vec::new(),
+    }
+}
+
+/// A unit that read and wrote `region`, running `execute` milliseconds.
+fn unit(region: u64, execute: u64) -> UnitAccess {
+    UnitAccess {
+        kind: UnitKind::Visit,
+        reads: ReadSet {
+            regions: regions(&[region]),
+            ..ReadSet::default()
+        },
+        writes: WriteSet {
+            regions: regions(&[region]),
+            world: BTreeSet::new(),
+        },
+        execute: Duration::from_millis(execute),
+    }
+}
+
+/// A recorded commit made of `units`, reading and writing all their regions,
+/// with a `serial` part in milliseconds.
+fn of_units(units: Vec<UnitAccess>, serial: u64) -> CommitAccess {
+    let touched: BTreeSet<RegionId> = units
+        .iter()
+        .flat_map(|unit| unit.writes.regions.iter().copied())
+        .collect();
+    CommitAccess {
+        reads: Some(ReadSet {
+            regions: touched.clone(),
+            ..ReadSet::default()
+        }),
+        host_reads: None,
+        writes: WriteSet {
+            regions: touched,
+            world: BTreeSet::new(),
+        },
+        timing: CommitTiming {
+            execute: units.iter().map(|unit| unit.execute).sum(),
+            serial: Duration::from_millis(serial),
+        },
+        units,
+    }
+}
+
+/// [`local`], taking `execute` and then `serial` milliseconds.
+fn timed(region: u64, execute: u64, serial: u64) -> CommitAccess {
+    CommitAccess {
+        timing: CommitTiming {
+            execute: Duration::from_millis(execute),
+            serial: Duration::from_millis(serial),
+        },
+        ..local(region)
     }
 }
 
@@ -122,6 +176,21 @@ fn summary_counts_recorded_scanning_and_barrier_commits() {
 }
 
 #[test]
+fn a_clock_advance_is_counted_and_waits_only_for_the_regions_it_read() {
+    let mut advance = local(1);
+    let reads = advance.reads.as_mut().unwrap();
+    reads.clock_advances = 1;
+    reads.regions = regions(&[1, 2]);
+    // The advance runs beside region 3's first commit, and region 3's second
+    // commit waits only for the first.
+    let log = vec![local(3), advance, local(3)];
+    let report = summary(&log);
+    assert_eq!(report["clock_advances"], 1);
+    assert_eq!(report["barriers"], 0);
+    assert_eq!(lookahead_rate(&log, 4), 1.5);
+}
+
+#[test]
 fn only_a_begun_transaction_logs_its_reads() {
     let _ = take();
     let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
@@ -210,4 +279,276 @@ fn the_host_phase_splits_a_recorded_transaction() {
         assert!(log[0].host_reads.as_ref().unwrap().scanned());
         assert!(barrier(&log[1]));
     }
+}
+
+#[test]
+fn independent_executions_run_together_and_serial_parts_queue() {
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 10, 0)).collect();
+    assert_eq!(charged_speedup(&log, 4), 4.0);
+    assert_eq!(charged_speedup(&log, 2), 2.0);
+    // Executions overlap, but the commit thread runs each serial part in
+    // turn: commits end at 10, 11, 12 and 13 of 40 serial milliseconds.
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 9, 1)).collect();
+    assert!((charged_speedup(&log, 8) - 40.0 / 13.0).abs() < 1e-9);
+    // Serial work alone gains nothing.
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 0, 10)).collect();
+    assert_eq!(charged_speedup(&log, 4), 1.0);
+    assert_eq!(charged_speedup(&[], 4), 0.0);
+}
+
+#[test]
+fn an_execution_waits_for_the_commit_of_what_it_read() {
+    // Each execution reads the region the previous commit wrote, so it starts
+    // only after that commit's serial part: nothing overlaps.
+    let chain: Vec<_> = (0..4).map(|_| timed(1, 9, 1)).collect();
+    assert_eq!(charged_speedup(&chain, 4), 1.0);
+    // A barrier waits for every earlier commit, and later commits wait for it.
+    let mut barrier = timed(2, 9, 1);
+    barrier.reads = scanning().reads;
+    let log = vec![timed(1, 9, 1), barrier, timed(3, 9, 1)];
+    assert_eq!(charged_speedup(&log, 4), 1.0);
+}
+
+#[test]
+fn each_commit_is_timed_as_execution_and_serial_work() {
+    let _ = take();
+    let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let result = base.clone();
+    let pause = Duration::from_millis(5);
+    let wait = || std::thread::sleep(pause);
+
+    // A split AI turn: the host's part after its execution is serial.
+    begin();
+    wait();
+    host_phase();
+    wait();
+    commit(true, &base, &result);
+    // An unsplit command executes throughout; the time since the previous
+    // commit is serial.
+    wait();
+    begin();
+    wait();
+    commit(true, &base, &result);
+    // An unrecorded commit is serial throughout.
+    wait();
+    begin();
+    wait();
+    commit(false, &base, &result);
+
+    let log = take();
+    assert_eq!(log.len(), 3);
+    let [split, unsplit, unrecorded] = [log[0].timing, log[1].timing, log[2].timing];
+    assert!(split.execute >= pause && split.serial >= pause, "{split:?}");
+    assert!(
+        unsplit.execute >= pause && unsplit.serial >= pause,
+        "{unsplit:?}"
+    );
+    assert!(
+        unrecorded.execute.is_zero() && unrecorded.serial >= 2 * pause,
+        "{unrecorded:?}"
+    );
+    let report = summary(&log);
+    assert!(report["timing_ms"]["serial"].as_f64().unwrap() >= 20.0);
+}
+
+#[test]
+fn time_the_driver_spends_between_calls_is_not_serial() {
+    let _ = take();
+    let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let result = base.clone();
+    let driver = Duration::from_millis(200);
+    // Before any commit there is nothing to exclude, and nothing is timed.
+    engine_entered();
+    begin();
+    commit(true, &base, &result);
+    // The driver checks what it got back, then calls the engine again.
+    std::thread::sleep(driver);
+    engine_entered();
+    begin();
+    commit(true, &base, &result);
+    // Without the mark the same pause is serial.
+    std::thread::sleep(driver);
+    begin();
+    commit(true, &base, &result);
+    let log = take();
+    assert_eq!(log.len(), 3);
+    assert!(log[0].timing.serial < driver, "{:?}", log[0].timing);
+    assert!(log[1].timing.serial < driver, "{:?}", log[1].timing);
+    assert!(log[2].timing.serial >= driver, "{:?}", log[2].timing);
+}
+
+#[test]
+fn a_unit_waits_only_for_what_it_read() {
+    // Whole, the second commit reads region 1, which the first wrote, so it
+    // waits for all 20 ms of the first: 30 of 30 ms. In units, the first
+    // commit's two units run side by side and commit at 10 ms; the second
+    // commit's unit follows region 1's: 30 of 20 ms.
+    let log = vec![
+        of_units(vec![unit(1, 10), unit(2, 10)], 0),
+        of_units(vec![unit(1, 10)], 0),
+    ];
+    assert_eq!(charged_speedup(&log, 4), 1.0);
+    assert_eq!(charged_speedup_in_units(&log, 4), 1.5);
+    // Units of one commit that read what an earlier unit wrote wait for it.
+    let chained = vec![of_units(vec![unit(1, 10), unit(1, 10)], 0)];
+    assert_eq!(charged_speedup_in_units(&chained, 4), 1.0);
+    // The last unit carries the commit's serial part: the units end at 10,
+    // then 5 ms of serial work; the next commit's unit runs beside it.
+    let log = vec![
+        of_units(vec![unit(1, 10), unit(2, 10)], 5),
+        of_units(vec![unit(3, 10)], 0),
+    ];
+    assert!((charged_speedup_in_units(&log, 4) - 35.0 / 15.0).abs() < 1e-9);
+    // Commits without units are scheduled whole.
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 9, 1)).collect();
+    assert_eq!(charged_speedup_in_units(&log, 8), charged_speedup(&log, 8));
+    // A scanning unit is a barrier on its own.
+    let mut scan = unit(2, 10);
+    scan.reads.scans.insert("somewhere.rs:1".into(), 3);
+    let log = vec![
+        of_units(vec![unit(1, 10), scan], 0),
+        of_units(vec![unit(3, 10)], 0),
+    ];
+    assert_eq!(charged_speedup_in_units(&log, 4), 1.0);
+}
+
+#[test]
+fn transaction_scoped_state_orders_only_its_own_commits_units() {
+    let scoped = |region, execute| {
+        let mut unit = unit(region, execute);
+        unit.writes.world.insert(WorldState::Continuations);
+        unit
+    };
+    // Each commit's first unit opens its transaction and its last closes
+    // it. The second commit's units don't wait for the first commit's; they
+    // run beside them and finish at 20 ms: 40 of 20 ms.
+    let log = vec![
+        of_units(vec![scoped(1, 10), scoped(2, 10)], 0),
+        of_units(vec![scoped(3, 10), scoped(4, 10)], 0),
+    ];
+    assert_eq!(charged_speedup_in_units(&log, 4), 2.0);
+    // Within one commit, units after a scoped write wait for it, and a
+    // scoped unit waits for every earlier unit to execute: 10, 20, then
+    // 30 ms.
+    let log = vec![of_units(vec![scoped(1, 10), unit(2, 10), scoped(3, 10)], 0)];
+    assert_eq!(charged_speedup_in_units(&log, 4), 1.0);
+    // Without the scoped writes the three units run together.
+    let log = vec![of_units(vec![unit(1, 10), unit(2, 10), unit(3, 10)], 0)];
+    assert_eq!(charged_speedup_in_units(&log, 4), 3.0);
+    // A whole commit that writes it is still a barrier.
+    let mut leaked = local(1);
+    leaked.writes.world.insert(WorldState::Continuations);
+    assert!(barrier(&leaked));
+}
+
+#[test]
+fn other_commits_wait_only_for_what_a_commit_wrote_in_the_end() {
+    // The first commit's first unit takes an intention and its second
+    // queues one, so the count ends as it began; the second commit reads
+    // the count but needn't wait: all three units run together.
+    let mut takes = unit(1, 10);
+    takes.writes.world.insert(WorldState::IntentionCount);
+    let mut reads_count = unit(3, 10);
+    reads_count.reads.world.insert(WorldState::IntentionCount);
+    let mut log = vec![
+        of_units(vec![takes, unit(2, 10)], 0),
+        of_units(vec![reads_count], 0),
+    ];
+    assert_eq!(charged_speedup_in_units(&log, 4), 3.0);
+    // When the count did change, the reader waits for the unit that last
+    // changed it to commit, at 10 ms.
+    log[0].writes.world.insert(WorldState::IntentionCount);
+    assert_eq!(charged_speedup_in_units(&log, 4), 1.5);
+    // Within a commit, a unit waits for the earlier unit that wrote what it
+    // read to execute, even when the commit undoes that write in the end.
+    let mut takes = unit(1, 10);
+    takes.writes.world.insert(WorldState::IntentionCount);
+    let mut reads_count = unit(3, 10);
+    reads_count.reads.world.insert(WorldState::IntentionCount);
+    let log = vec![of_units(vec![takes, reads_count], 0)];
+    assert_eq!(charged_speedup_in_units(&log, 4), 1.0);
+}
+
+#[test]
+fn summary_reports_units_by_kind() {
+    let mut clock = unit(1, 4);
+    clock.kind = UnitKind::Clock;
+    let log = vec![
+        of_units(vec![unit(1, 10), unit(2, 10)], 0),
+        of_units(vec![clock], 0),
+        local(3),
+    ];
+    let report = summary(&log);
+    let units = &report["units"];
+    assert_eq!(units["by_kind"]["Visit"]["count"], 2);
+    assert_eq!(units["by_kind"]["Visit"]["execute_ms"], 20.0);
+    assert_eq!(units["by_kind"]["Visit"]["read_regions"]["1"], 2);
+    assert_eq!(units["by_kind"]["Clock"]["count"], 1);
+    assert_eq!(units["by_kind"]["Clock"]["barriers"], 0);
+    assert_eq!(units["per_commit"]["2"], 1);
+    assert_eq!(units["per_commit"]["1"], 1);
+    assert!(report["speedup_in_units"]["4"].as_f64().unwrap() > 1.0);
+}
+
+#[test]
+fn a_recorded_commit_keeps_its_units_reads_writes_and_time() {
+    let _ = take();
+    let mut game = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let mut spawn = |region, x| {
+        let location = tor_world::Location {
+            region: RegionId(region),
+            position: tor_world::Position { x, y: 1, z: 0 },
+        };
+        game.spawn_actor(location, std::num::NonZeroU64::new(100).unwrap())
+            .unwrap()
+    };
+    spawn(1, 1);
+    spawn(2, 2);
+    // Once one has waited, the other's wait moves the clock.
+    let first = game.next_actor().expect("a scheduled actor");
+    game.act(first, s::Action::Wait).unwrap();
+    let second = game.next_actor().expect("the other actor");
+    let base = game.clone();
+
+    begin();
+    game.act(second, s::Action::Wait).unwrap();
+    commit(true, &base, &game);
+    // An unrecorded commit keeps no units.
+    begin();
+    commit(false, &base, &game);
+
+    let log = take();
+    assert!(game.tick() > base.tick(), "the wait moves the clock");
+    assert!(log[1].units.is_empty());
+    let access = &log[0];
+    if !s::read_set::Recording::available() {
+        assert!(access.units.is_empty());
+        return;
+    }
+    let kinds: Vec<UnitKind> = access.units.iter().map(|unit| unit.kind).collect();
+    assert_eq!(kinds, [UnitKind::Transition, UnitKind::Clock]);
+    let execute: Duration = access.units.iter().map(|unit| unit.execute).sum();
+    assert_eq!(access.timing.execute, execute);
+    // The units divide the commit's reads and writes between them.
+    let mut read = BTreeSet::new();
+    let mut wrote = WriteSet::default();
+    for unit in &access.units {
+        read.extend(unit.reads.regions.iter().copied());
+        wrote.regions.extend(unit.writes.regions.iter().copied());
+        wrote.world.extend(unit.writes.world.iter().copied());
+    }
+    assert_eq!(read, access.reads.as_ref().unwrap().regions);
+    // A unit can write what a later unit restores, such as an awareness
+    // settlement the action queues and the clock unit drains, so the units
+    // may write more than the commit did, but never less.
+    assert_eq!(wrote.regions, access.writes.regions);
+    assert!(wrote.world.is_superset(&access.writes.world), "{wrote:?}");
+    assert!(access.units[0]
+        .writes
+        .world
+        .contains(&WorldState::AwarenessSettlement));
+    // Only the clock unit moves the clock.
+    assert!(!access.units[0].writes.world.contains(&WorldState::Tick));
+    assert!(access.units[1].writes.world.contains(&WorldState::Tick));
+    assert_eq!(access.units[1].reads.clock_advances, 1);
 }

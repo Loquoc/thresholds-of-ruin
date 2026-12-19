@@ -1400,6 +1400,21 @@ impl Game {
             CandidateStep::Settled(value)
         }
     }
+    /// Run `work` inside the host's candidate: light counts as settled as of
+    /// now, and a region the work needs is reported to the host as a
+    /// boundary. The transaction's opening and closing are units of their own
+    /// (see [`crate::read_set::unit()`]), so its framing isn't counted against
+    /// the work.
+    fn host_transaction<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        self.light_settled = Some(self.light_settled_now());
+        self.host_region_continuation = true;
+        crate::read_set::framed(self);
+        let result = work(self);
+        crate::read_set::unit(crate::read_set::UnitKind::Framing, self);
+        self.host_region_continuation = false;
+        self.light_settled = None;
+        result
+    }
     /// Execute an action inside the host's unpublished region-settlement candidate.
     ///
     /// [`CandidateStep::AwaitingRegions`] is provisional. The host must settle
@@ -1420,11 +1435,7 @@ impl Game {
         if self.region_transition_pending() || self.host_region_continuation {
             return Err(invalid());
         }
-        self.light_settled = Some(self.light_settled_now());
-        self.host_region_continuation = true;
-        let result = self.act(id, action);
-        self.host_region_continuation = false;
-        self.light_settled = None;
+        let result = self.host_transaction(|game| game.act(id, action));
         result.map(|value| self.candidate_step(value))
     }
     /// Execute selected admitted work inside the host's unpublished candidate.
@@ -1456,11 +1467,9 @@ impl Game {
         if self.region_transition_pending() || self.host_region_continuation {
             return None;
         }
-        self.light_settled = Some(self.light_settled_now());
-        self.host_region_continuation = true;
-        let result = self.execute_next_intention_with_stair_fallback(allow_stair_fallback);
-        self.host_region_continuation = false;
-        self.light_settled = None;
+        let result = self.host_transaction(|game| {
+            game.execute_next_intention_with_stair_fallback(allow_stair_fallback)
+        });
         result.map(|value| self.candidate_step(value))
     }
     /// Cancel exact admitted work, optionally stepping, in a private host candidate.
@@ -1482,11 +1491,7 @@ impl Game {
         if self.region_transition_pending() || self.host_region_continuation {
             return Err(invalid());
         }
-        self.light_settled = Some(self.light_settled_now());
-        self.host_region_continuation = true;
-        let result = self.cancel_intention_with_step(actor, id, step);
-        self.host_region_continuation = false;
-        self.light_settled = None;
+        let result = self.host_transaction(|game| game.cancel_intention_with_step(actor, id, step));
         result.map(|value| self.candidate_step(value))
     }
     /// Apply authorized setup relocation in an unpublished host candidate.
@@ -1506,11 +1511,7 @@ impl Game {
         if self.region_transition_pending() || self.host_region_continuation {
             return Err(invalid());
         }
-        self.light_settled = Some(self.light_settled_now());
-        self.host_region_continuation = true;
-        let result = self.teleport(actor, at);
-        self.host_region_continuation = false;
-        self.light_settled = None;
+        let result = self.host_transaction(|game| game.teleport(actor, at));
         result.map(|value| self.candidate_step(value))
     }
     pub(crate) fn activation_item_births_at(&self, tick: u64) -> BTreeSet<ItemId> {
@@ -1940,18 +1941,15 @@ impl Game {
             || self.trap_region_boundary.is_some()
             || !report.frozen.is_empty()
         {
-            self.light_settled = Some(self.light_settled_now());
-            self.host_region_continuation = true;
-            let result = self.resume_trap_region_boundary().and_then(|_| {
-                if self.trap_region_boundary.is_some() {
-                    return Ok(());
-                }
-                self.resolve_preparations()
-                    .and_then(|()| self.advance_to_next_decision())
-            });
-            self.host_region_continuation = false;
-            self.light_settled = None;
-            result?;
+            self.host_transaction(|game| {
+                game.resume_trap_region_boundary().and_then(|_| {
+                    if game.trap_region_boundary.is_some() {
+                        return Ok(());
+                    }
+                    game.resolve_preparations()
+                        .and_then(|()| game.advance_to_next_decision())
+                })
+            })?;
         }
         Ok(())
     }

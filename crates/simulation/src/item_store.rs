@@ -157,6 +157,14 @@ impl ItemStore {
         self.entries.values()
     }
 
+    /// Every loaded item, in identity order, read as every loaded region.
+    pub(crate) fn loaded_iter(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> btree_map::Iter<'_, ItemId, Item> {
+        self.entries.iter()
+    }
+
     /// Items whose records differ from `base`'s, in identity order.
     pub(crate) fn changed_items(&self, base: &Self) -> Vec<ItemId> {
         if self.entries.shares_storage(&base.entries) {
@@ -314,9 +322,11 @@ impl ItemStore {
         }
     }
 
-    #[track_caller]
-    pub(crate) fn hunger_suspending_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
+    /// Carriers of hunger-suspending items, read as every loaded region.
+    pub(crate) fn hunger_suspending_owners(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> impl Iterator<Item = ActorId> + '_ {
         self.hunger_items
             .iter()
             .filter_map(|id| match self.entries[id].location {

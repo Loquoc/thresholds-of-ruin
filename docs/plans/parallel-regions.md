@@ -464,10 +464,12 @@ The close-out order:
    become read and write keys.
 3. **Inverted preparation and observer passes.** Visit what the commit's
    writes can reach, not every candidate.
-4. **Clock advances.** Resolve due preparations as region work.
+4. **Clock advances.** Resolve due preparations as region work. (Done
+   differently: advances read every loaded region; see below.)
 5. **Re-measure and decide.** Phase 4 goes ahead only if the estimate,
    charging the commit thread's serial cost, still clears two commits per
-   step with four workers.
+   step with four workers. (Done: it does not; see
+   [the decision](#serial-cost-and-the-phase-4-decision-december-19-2026).)
 
 **Intention queue, done.** An intention's identity now comes from the
 namespace of the region its actor is in when it is issued, as actor and item
@@ -602,6 +604,268 @@ neighbour reads are attack listeners whose hearing reaches the attack, which
 is a real dependency, and due preparations at clock advances. The estimate
 does not yet charge the commit thread's serial cost (step 5).
 
+**Clock advances, done.** A clock advance was a barrier: it recorded a scan,
+and so did the passes it runs, which visit every loaded actor or item. Those
+are fall retirement, physics integration under gravity, due creature timers,
+and, before the first commit or after the clock moved, the scare-contact and
+carried-hunger sweeps. Each now reads every loaded region instead
+(`read_set::loaded`), and the store accessors it uses take the proof that it
+did. Loading or unloading a region changes geometry, which conflicts with
+every transition, so the set of regions read can't change unseen. An advance
+then waits only for the regions' latest writers, not for every earlier
+commit.
+
+Resolving due preparations as separate region work was estimated first and
+set aside. The estimate replayed each clock advance that wrote every region as
+a clock unit and one unit per region, each reading and writing its own
+region. At one step per commit, even free region units gained four workers
+about 0.05 commits per step: each region's later turns depend on its own
+strikes however the work is split. Measured time reverses this (see the
+[serial-cost measurement](#serial-cost-and-the-phase-4-decision-december-19-2026)):
+an advance costs several turns.
+
+The same 64-step run, with gameplay and saved bytes unchanged:
+
+| Measure | Heard cells | Clock advances |
+| --- | ---: | ---: |
+| Barriers | 835 | 283 |
+| Lookahead, 2 / 4 / 8 workers | 1.63 / 2.16 / 2.82 | 1.68 / 2.32 / 3.26 |
+
+Removing every remaining barrier would give 2.35 with four workers. They are
+the footprint exclusion's stamp table, scans in items, combat, streaming and
+theft, and the 488 advances still read every loaded region, since a world
+with gravity integrates every actor each tick. A rest index, visiting only
+actors that may move, would let an advance read just the regions with due
+work; the estimate, keeping the other barriers, puts that at 2.37.
+
+### Serial cost and the phase 4 decision, December 19, 2026
+
+The estimates above give every commit one step. The access log now times each
+commit on the engine thread and splits the time in two. The execution, from
+capturing the candidate to the end of the simulation's execution, is what a
+worker would run. Everything else is serial: the host's work afterwards,
+publication, and the time between commits (scheduling, saving and the
+bench's driver). `charged_speedup` replays the log with one commit thread and
+N workers besides it, so two workers can exceed twice one thread. An execution starts when a worker is free and every commit it
+depends on has committed. A commit's serial part runs after its execution
+and after the previous commit, in commit order. The speedup is the
+single-thread time divided by the replay's.
+
+On the same 64-step run (one run; three more agreed within 6%):
+
+| Measure | Value |
+| --- | ---: |
+| Execution time | 3,738 ms |
+| Serial time, recording included | 2,175 ms (37%) |
+| Serial time without the `read-sets` recording | about 1,745 ms (32%) |
+| Clock advances' share of execution | 860 ms in 488 commits (23%) |
+| Mean execution, AI turn / clock advance | 0.23 ms / 1.76 ms |
+
+Recording barely changes the execution (3,650 ms of simulation without it,
+3,710 ms with it), but adds about 350 ms of serial time, mostly the write set
+computed at each commit. The estimates below scale serial time
+down to the unrecorded run. About 970 ms of that serial time is in no named
+engine phase.
+
+| Model, 2 / 4 / 8 workers | Speedup |
+| --- | ---: |
+| Commits wait for their dependencies' commits (as measured) | 1.38 / 1.39 / 1.39 |
+| No dependencies: serial time alone bounds it | 2.93 / 3.14 / 3.14 |
+| No serial time: dependencies alone | 1.38 / 1.56 / 1.64 |
+| Same-region successors wait only for the predecessor's execution | 1.61 / 1.61 / 1.61 |
+| That, with clock advances split into region units | 1.79 / 1.82 / 1.82 |
+| That, with half the serial time | 2.14 / 2.14 / 2.16 |
+
+The fourth row models the planned region workers: a worker runs its region's
+actions in order on its own copy, so it need not wait for the commit thread
+between them. The last two rows are what-ifs, not measurements: each clock
+advance's execution split evenly into one unit per region it wrote, and serial
+time halved.
+
+**Phase 4 does not go ahead now.** Charging the commit thread's serial cost,
+four workers reach 1.4 to 1.6 times one thread, short of the 2.0 the plan
+requires. Two costs, not read sets, now bound it:
+
+- **The serial commit thread**, a third of the engine's time. Even with no
+  dependencies at all, it caps the speedup near 3. Publication (370 ms),
+  observer perception (270 ms), region transitions (200 ms), journal
+  serialization (140 ms) and the unattributed 970 ms are the targets.
+- **Clock advances**, a quarter of the execution. Each settles every region's
+  due strikes and integrates every actor in one commit, and every later
+  commit waits for it. Splitting that work into region units, the plan's
+  original step 4, matters once time is charged.
+
+Only both together clear 2.0 with four workers, and only in the region-worker
+model. A tie order that doesn't run one region's turns back to back would help
+further; region-keyed identities make same-region actors adjacent at equal
+readiness. It changes which turn runs first, so it is a gameplay decision.
+Shrinking the serial commit pays off without phase 4, since it is a third of
+single-thread time. It is the proposed next milestone, with region work for
+clock advances after it, and a new measurement before any speculation
+runtime.
+
+### Serial commit, first cuts, December 19, 2026
+
+Throwaway timers on the engine thread attributed the 64-step run's serial time
+(12,700 AI turns, a build without recording):
+
+| Serial part of an AI turn | ms |
+| --- | ---: |
+| Resolving the action for observers: scenes, event receipts, projection checks, navigation, new actors | 641 |
+| Publishing: intention changes, explored and observation knowledge, rollback boundary, journal admission, publication | 475 |
+| Region residency after the action | 179 |
+| Capture, admission and other steps | 83 |
+| The bench's own checks between engine calls | 314 |
+
+The last row isn't engine work. The bench now calls
+`access_log::engine_entered` before each engine call, so the time since the
+previous commit no longer includes its checks. That accounts for most of the
+"about 970 ms in no named phase" reported above. The rest was observer
+resolution, which the engine profile only partly names.
+
+Observer resolution handles about 19 of the roughly 101 loaded actors per
+turn. Its per-observer work (a scene from before, the commit's event facts,
+two projection checks) is about 8,000 instructions. The count follows from
+lit sight: an observer sees 16 cells, two regions either way, so a change in
+one region reaches about four regions' worth of actors. Excluding observers
+by seen regions instead of their whole footprint, which adds hearing, would
+not help this bench, since sight already covers hearing everywhere it's lit.
+It may help on dark Rogue floors; that isn't measured or implemented.
+
+The one change with a measured gain: the engine found the actors a
+transaction added and removed by looking up every loaded actor in the other
+game, twice per AI turn. `Game::actor_membership_since` now compares only the
+actor chunks the candidate no longer shares with its base. It records no read,
+since against its own base the answer is what the transaction wrote. Debug
+builds compare it with the full scan.
+
+Four interleaved runs each of the previous and new binaries, on one machine
+(timings vary about 10% from run to run, so ratios to each run's own
+simulation time are compared):
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Engine time outside the simulation, without recording (median) | 1,446 ms | 1,318 ms |
+| Same, as a share of simulation time | 0.404 | 0.374 |
+| Serial time / execution time, recorded | 0.59 | 0.40 |
+| Speedup charging serial cost, recorded, 2 / 4 / 8 workers | 1.35 / 1.35 / 1.35 | 1.39 / 1.41 / 1.41 |
+
+Gameplay, work counts, saved bytes and replay are identical. Most of the drop
+in recorded serial time is the bench's checks leaving the measure; with
+recording, each skipped lookup also skipped a recorded read, so the change
+saves more there (about 200 ms) than without it (about 130 ms).
+
+The speedup barely moves because dependencies, not serial time, now bound it
+(the "dependencies alone" row above). Three more findings limit what further
+serial cuts can buy:
+
+- **The host phase reads every region.** In every recorded AI turn, the host's
+  reads cover all 20 regions. They come from the observer list over every
+  loaded actor, the footprint stamp table, and the list of every actor's
+  preparation. Host work can't move to the workers until those reads are
+  narrow.
+- **The journal is serialized at its position.** Journal entries refer to
+  recent entries by their offset from the record's own position, so encoding
+  (about 130 ms) needs the commit order. Moving it off the commit thread
+  means encoding references after the order is fixed.
+- **Checks that were considered and not changed:** re-validating each
+  observer's projection on the game before the action (about 0.7% of a turn;
+  dropping it would rest on an invariant no check enforces), and journal
+  entry identifiers (the profiler counts their hashing as 1.7% of
+  instructions, but with the CPU's hashing instructions it's about 15 ms).
+
+So the serial commit can't be halved with local cuts like this one. Halving
+it needs either the host phase moved into the workers, which first needs its
+reads narrowed to the regions it touches, or journal references encoded after
+the commit order is fixed. Both are larger changes. Meanwhile dependencies
+bound the speedup at least as much, so splitting clock advances into region
+units, the other half of the decision above, is the next step either way; see
+[units within a transaction](#units-within-a-transaction-december-19-2026).
+
+### Units within a transaction, December 19, 2026
+
+A recorded transaction is now divided into units at the boundaries the
+simulation already has (`read_set::unit`):
+
+- **Framing:** opening a host transaction, with whatever the host did in the
+  candidate before it, such as admitting the AI's intention, and closing it.
+- **Transition:** the action itself.
+- **Clock:** each clock advance, with physics, due timers and the sweeps that
+  follow.
+- **Visit:** each owner's preparation visit, in the pass's identity order.
+
+Gameplay order doesn't change. Each unit keeps its reads, its time and a
+snapshot of the game where it began. The access log takes each unit's writes
+from consecutive snapshots, and `charged_speedup_in_units` schedules units as
+commits of their own. The rules:
+
+- A unit waits for the earlier commits whose final writes it read, and for
+  the earlier units of its own commit that wrote what it read, but only until
+  they have executed.
+- Other commits see only what a commit wrote in the end. When one unit takes
+  an intention and a later unit queues one, the count doesn't order the next
+  commit.
+- Transaction-scoped state (`WorldState::Continuations`: host continuation,
+  region boundaries, the light settlement) is a barrier within its commit
+  only. Commits never write it, since each transaction leaves it as it found
+  it.
+
+The five copies of the host transaction's framing are now one helper,
+`Game::host_transaction`, which also marks the framing units.
+
+In the 64-step run, the 12,764 commits have 25,528 framing units, 12,764
+action units, 488 clock units and 108,353 visits, about 8.5 per commit. Three
+recorded runs (the units' snapshots add about 10% to recorded execution and
+serial time, alike, so ratios are compared within each run):
+
+| Measure | Whole commits | Units |
+| --- | ---: | ---: |
+| Speedup charging serial cost, 2 / 4 / 8 workers | 1.38 / 1.40 / 1.40 | 1.36 / 1.63 / 1.81 |
+
+Execution by kind, of about 5,100 ms: visits 2,900, actions 1,940, clock
+advances 200, framing 140. The clock units are small: each reads every loaded
+region, but together they wait only about 40 ms. Narrowing their reads, the
+step this work was meant to lead to, buys nothing measurable here.
+
+At 4 workers, units wait for (ms):
+
+| Cause | ms |
+| --- | ---: |
+| Visits, for a commit-local unit of their commit | 8,200 |
+| Closing framing, for the commit's other units | 1,640 |
+| Visits, for the latest barrier | 560 |
+| Opening framing, for an earlier commit's region | 500 |
+| Actions, for the opening framing | 480 |
+| Visits, for an earlier commit's region | 400 |
+| Actions, for the preparation settlement | 340 |
+
+Visits wait mostly on their own commit's action. The action writes
+transaction-scoped state (it refreshes the light settlement), and visits that
+change actors refresh it again. A throwaway variant that let visits and clock
+advances write it without ordering the commit's later units raised the
+estimate only to 1.65 / 1.86 at 4 / 8 workers. Visits then waited on the
+action's region instead, which they read anyway. Making the light settlement
+region-keyed would buy little, so it isn't done.
+
+What bounds the units estimate now:
+
+- **Each commit's work is mostly a chain.** The action runs first, the visits
+  depend on it, and the closing waits for all of them. Units let visits of one
+  commit run beside each other and beside other commits' units, and that is
+  where the gain at 8 workers comes from.
+- **Serial time** is about 28% of the recorded total, a ceiling of about 3.5
+  at any worker count.
+- **Barriers:** 144 actions write the actors' world-wide revisions, and about
+  1,060 visits and 130 framing units scan. The host phase, which scans, still
+  runs on the commit thread.
+
+So splitting transactions into units is worth about 0.24 at 4 workers and 0.41
+at 8 on this bench. That is more than any other change measured here, but the
+estimate stays well under 2. Raising it further needs the action's own work to
+depend less on whole regions (the visits read the action's region), or the
+serial part cut further, as the section above describes. Neither is a local
+change. Phase 4 remains unauthorized.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
@@ -621,8 +885,9 @@ simulation and server suites pass with the check.
 next: the next decision, attack, creature timer, fuel expiry and periodic
 clock. These queries run on the commit thread, between transactions, so the
 recorder doesn't count them (`read_set::schedule`). They only borrow the game.
-When the answer moves the clock, the advance is recorded as a world-wide read
-(`clock advance`): it settles due work in every region, so it is a barrier.
+When the answer moves the clock, the advance reads every loaded region: it
+settles due work and integrates physics in each of them. It is counted, so
+measurements can tell advances apart, but it is not a barrier.
 
 **Touched actors.** A commit (`Game::commit_settled`) records the actor and
 item mutation ledgers' positions. A pass in the next transaction asks for the

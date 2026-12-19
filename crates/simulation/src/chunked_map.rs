@@ -180,6 +180,37 @@ impl<K: ChunkKey, V> ChunkedMap<K, V> {
         changed
     }
 
+    /// Keys `self` has that `base` lacks, and keys `base` has that `self`
+    /// lacks, each in key order. Like [`ChunkedMap::changed_keys`] it skips
+    /// shared chunks, and it compares no values.
+    pub(crate) fn membership_changes(&self, base: &Self) -> (Vec<K>, Vec<K>) {
+        let (mut added, mut removed) = (Vec::new(), Vec::new());
+        if self.chunks.shares_storage(&base.chunks) {
+            return (added, removed);
+        }
+        let empty = BTreeMap::new();
+        let chunks: std::collections::BTreeSet<u64> = self
+            .chunks
+            .keys()
+            .chain(base.chunks.keys())
+            .copied()
+            .collect();
+        for chunk in chunks {
+            let (now, then) = (self.chunks.get(&chunk), base.chunks.get(&chunk));
+            if now
+                .zip(then)
+                .is_some_and(|(now, then)| now.shares_storage(then))
+            {
+                continue;
+            }
+            let now = now.map_or(&empty, |chunk| &**chunk);
+            let then = then.map_or(&empty, |chunk| &**chunk);
+            added.extend(now.keys().filter(|key| !then.contains_key(key)).cloned());
+            removed.extend(then.keys().filter(|key| !now.contains_key(key)).cloned());
+        }
+        (added, removed)
+    }
+
     /// The shared chunk that holds `key`, for tests of sharing.
     #[cfg(test)]
     pub(crate) fn chunk_of(&self, key: &K) -> Option<&Shared<BTreeMap<K, V>>> {

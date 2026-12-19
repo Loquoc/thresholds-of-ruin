@@ -84,9 +84,10 @@ impl Game {
     /// Settle only expired deadlines. Fractional progress on all other actors
     /// remains lazy until they are touched or projected for an observation.
     pub(crate) fn settle_creature_time(&mut self) -> Result<(), GameError> {
+        let loaded = self.read_loaded();
         let due: Vec<_> = self
             .actors
-            .scheduled_timers()
+            .loaded_scheduled_timers(loaded)
             .take_while(|(deadline, _)| *deadline <= self.tick)
             .map(|(_, id)| id)
             .collect();
@@ -222,13 +223,14 @@ impl Game {
     /// Every actor whose suspended hunger disagrees with what it carries, in
     /// identity order, with what it should be. Reads every actor.
     pub(crate) fn unsettled_carried_hunger(&self) -> Vec<(ActorId, bool)> {
+        let loaded = self.read_loaded();
         let owners: std::collections::BTreeSet<_> = self
             .items
-            .hunger_suspending_owners()
+            .hunger_suspending_owners(loaded)
             .filter(|id| self.actors.get(id).is_some_and(needs_food))
             .collect();
         owners
-            .symmetric_difference(self.actors.suspended_hunger())
+            .symmetric_difference(self.actors.suspended_hunger(loaded))
             .map(|id| (*id, owners.contains(id)))
             .collect()
     }

@@ -185,7 +185,7 @@ fn carried_hunger_is_reconciled_for_touched_actors_only() {
 }
 
 #[test]
-fn without_a_commit_the_hunger_pass_sweeps_every_actor() {
+fn without_a_commit_the_hunger_pass_reads_every_loaded_region() {
     let (mut game, actors) = corridor(&[(1, 2), (3, 4)]);
     game.configure_nutrition(actors[1], crate::nutrition::NutritionRequirement::Required)
         .unwrap();
@@ -195,7 +195,9 @@ fn without_a_commit_the_hunger_pass_sweeps_every_actor() {
     game.reconcile_carried_hunger().unwrap();
     let reads = recording.finish();
     assert!(game.actors.hunger_suspended(&actors[1]));
-    assert!(reads.scanned(), "{reads:?}");
+    let loaded: BTreeSet<_> = game.loaded_regions().collect();
+    assert!(!reads.scanned(), "{reads:?}");
+    assert_eq!(reads.regions, loaded, "every loaded region: {reads:?}");
 }
 
 #[test]
