@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::time::{Duration, Instant};
 
 use tor_simulation::read_set::{ReadSet, Recording, Unit, UnitKind};
-use tor_simulation::{Game, WorldState, WriteSet};
+use tor_simulation::{ActorId, Game, WorldState, WriteSet};
 use tor_world::RegionId;
 
 /// What one commit read and wrote. `reads` is `None` when the commit was not
@@ -49,7 +49,27 @@ pub struct CommitAccess {
     /// write at least what the commit wrote, and more when a unit restores
     /// what an earlier one changed.
     pub units: Vec<UnitAccess>,
+    /// Whose turn the commit was, and whose the scheduler expected next.
+    pub schedule: Schedule,
+    /// The observers whose event receipts the commit changed.
+    pub receipts: BTreeSet<ActorId>,
+    /// How long finding the commit's writes took: about what merging them
+    /// into a view built for a later execution would cost.
+    pub diff: Duration,
 }
+
+/// The scheduler's view around one commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Schedule {
+    /// For a recorded commit, the actor the scheduler named before it.
+    pub turn: Option<ActorId>,
+    /// The turns the scheduler expects after the commit, nearest first, if
+    /// nothing changed their readiness: [`PREDICTED_TURNS`] of them at most.
+    pub next: Vec<ActorId>,
+}
+
+/// How many turns ahead [`Schedule::next`] looks.
+pub const PREDICTED_TURNS: usize = 16;
 
 /// One unit of a recorded execution: what it read and wrote, and how long it
 /// ran. Its reads are part of its commit's `reads`, and its writes part of
@@ -140,8 +160,18 @@ pub(crate) fn commit(recorded: bool, base: &Game, result: &Game) {
         reads.map(resolve),
         host_reads.filter(|_| recorded).map(resolve),
     );
+    let diffing = Instant::now();
     let writes = result.write_set_since(base);
+    let diff = diffing.elapsed();
     let mut timing = commit_timing(recorded);
+    let schedule = Schedule {
+        turn: reads
+            .is_some()
+            .then(|| base.predicted_turns(1).first().copied())
+            .flatten(),
+        next: result.predicted_turns(PREDICTED_TURNS),
+    };
+    let receipts = result.receipts_written_since(base);
     let units = unit_accesses(units, base, result);
     if !units.is_empty() {
         // The units' own times leave out the recording's snapshots.
@@ -154,6 +184,9 @@ pub(crate) fn commit(recorded: bool, base: &Game, result: &Game) {
             writes,
             timing,
             units,
+            schedule,
+            receipts,
+            diff,
         })
     });
     // Telling the units apart was the recording's work, not the engine's.
@@ -414,6 +447,207 @@ pub fn charged_speedup_with_host_on_workers(log: &[CommitAccess], workers: usize
         .iter()
         .flat_map(|access| Piece::units_with(access, true));
     charged(pieces, workers, false).0
+}
+
+/// What a runtime that forwards writes and redoes stale work is assumed to
+/// do in [`speculate`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Speculation {
+    /// Find a stale execution only when it ends, rather than as soon as an
+    /// earlier commit's execution replaces something it read.
+    pub lazy: bool,
+    /// Treat each observer's event receipts as keyed state that its readers
+    /// depend on. Its writers' receipts are visible once they commit when
+    /// `receipts_at_commit`, and once their execution ends otherwise.
+    pub receipts: bool,
+    pub receipts_at_commit: bool,
+    /// Start a turn only once its actor is known: once the execution of an
+    /// earlier commit has ended whose [`Schedule::next`], at most `window`
+    /// turns before it, named its actor in its place. `None` knows every
+    /// turn in advance.
+    pub window: Option<usize>,
+    /// Charge each execution for building its view: the [`CommitAccess::diff`]
+    /// of every earlier commit still uncommitted when it starts.
+    pub views: bool,
+}
+
+/// What [`speculate`] found.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Speculated {
+    pub speedup: f64,
+    /// Executions started again because something they read was replaced.
+    pub reruns: usize,
+    /// Worker time spent on executions that were started again.
+    pub wasted: Duration,
+    /// Worker time spent building views.
+    pub views: Duration,
+}
+
+/// How much faster than one thread the log would run if `workers` ran
+/// executions ahead without waiting for what they read, each reading the
+/// latest execution's writes, and one commit thread ran the serial parts in
+/// commit order. An execution is stale when an earlier commit's execution
+/// ends after it started and wrote something it read; it is started again
+/// once that is found, until it reads nothing stale. A barrier starts once
+/// every earlier commit has committed. Only the useful work counts towards
+/// the speedup: the commits' own execution and serial time, not reruns or
+/// views. Executions of wrongly predicted turns are not charged.
+pub fn speculate(log: &[CommitAccess], workers: usize, plan: Speculation) -> Speculated {
+    let mut out = Speculated::default();
+    let mut total = Duration::ZERO;
+    let mut free: BinaryHeap<std::cmp::Reverse<Duration>> = (0..workers.max(1))
+        .map(|_| std::cmp::Reverse(Duration::ZERO))
+        .collect();
+    let mut written: BTreeMap<RegionId, Duration> = BTreeMap::new();
+    let mut keyed: BTreeMap<WorldState, Duration> = BTreeMap::new();
+    let mut receipts: BTreeMap<ActorId, Duration> = BTreeMap::new();
+    let (mut fence, mut committed) = (Duration::ZERO, Duration::ZERO);
+    // When each commit's execution ended, and when it committed.
+    let mut ended: Vec<Duration> = Vec::with_capacity(log.len());
+    let mut commits: Vec<Duration> = Vec::with_capacity(log.len());
+    for (index, access) in log.iter().enumerate() {
+        total += access.timing.execute + access.timing.serial;
+        let std::cmp::Reverse(worker) = free.pop().expect("worker");
+        let execute = access.timing.execute;
+        let end = match access.reads.as_ref().filter(|_| !barrier(access)) {
+            None => committed.max(worker) + execute,
+            Some(reads) => {
+                let known = match plan.window {
+                    None => Duration::ZERO,
+                    Some(window) => turn_known(log, index, window, &ended).unwrap_or(committed),
+                };
+                let mut stale: Vec<Duration> = (reads.regions.iter())
+                    .filter_map(|region| written.get(region))
+                    .chain(reads.world.iter().filter_map(|state| keyed.get(state)))
+                    .chain(
+                        (reads.receipts.iter())
+                            .filter(|_| plan.receipts)
+                            .filter_map(|observer| receipts.get(observer)),
+                    )
+                    .copied()
+                    .collect();
+                stale.sort_unstable();
+                // What building a view at `start` costs: merging every
+                // earlier commit not yet committed.
+                let view = |start: Duration| -> Duration {
+                    if !plan.views {
+                        return Duration::ZERO;
+                    }
+                    (commits.iter().rev())
+                        .zip(log[..index].iter().rev())
+                        .take_while(|(at, _)| **at > start)
+                        .map(|(_, earlier)| earlier.diff)
+                        .sum()
+                };
+                let mut start = worker.max(fence).max(known);
+                while let Some(replaced) = stale.iter().find(|at| **at > start).copied() {
+                    let found = if plan.lazy {
+                        replaced.max(start + view(start) + execute)
+                    } else {
+                        replaced
+                    };
+                    out.reruns += 1;
+                    out.wasted += found - start;
+                    start = found;
+                }
+                let view = view(start);
+                out.views += view;
+                start + view + execute
+            }
+        };
+        free.push(std::cmp::Reverse(end));
+        committed = committed.max(end) + access.timing.serial;
+        if barrier(access) {
+            fence = committed;
+        }
+        for region in &access.writes.regions {
+            written.insert(*region, end);
+        }
+        for state in access.writes.world.iter().filter(|s| s.reads_recorded()) {
+            keyed.insert(*state, end);
+        }
+        let seen = if plan.receipts_at_commit {
+            committed
+        } else {
+            end
+        };
+        for observer in &access.receipts {
+            receipts.insert(*observer, seen);
+        }
+        ended.push(end);
+        commits.push(committed);
+    }
+    if !committed.is_zero() {
+        out.speedup = total.as_secs_f64() / committed.as_secs_f64();
+    }
+    out
+}
+
+/// When commit `index`'s actor is first known: the earliest end, among the
+/// executions of the commits at most `window` turns before it, of one whose
+/// [`Schedule::next`] named that actor in its place. `None` when none did,
+/// or when the commit isn't a turn.
+fn turn_known(
+    log: &[CommitAccess],
+    index: usize,
+    window: usize,
+    ended: &[Duration],
+) -> Option<Duration> {
+    let turn = log[index].schedule.turn?;
+    let mut turns = 1;
+    let mut known: Option<Duration> = None;
+    for earlier in (0..index).rev() {
+        if turns > window {
+            break;
+        }
+        if log[earlier].schedule.next.get(turns - 1) == Some(&turn) {
+            known = Some(known.map_or(ended[earlier], |at| at.min(ended[earlier])));
+        }
+        if log[earlier].schedule.turn.is_some() {
+            turns += 1;
+        }
+    }
+    known
+}
+
+/// How well each commit's [`Schedule::next`] predicted the turns after it:
+/// for each distance `k`, the share of turns whose actor the latest commit
+/// `k` turns earlier named `k`th; and, by turn, the furthest distance up to
+/// `window` that named it, 0 for none.
+pub fn turn_prediction(log: &[CommitAccess], window: usize) -> (Vec<f64>, BTreeMap<usize, usize>) {
+    let mut hits = vec![(0usize, 0usize); window];
+    let mut leads = BTreeMap::<usize, usize>::new();
+    for (index, access) in log.iter().enumerate() {
+        let Some(turn) = access.schedule.turn else {
+            continue;
+        };
+        let mut turns = 1;
+        let mut lead = 0;
+        let mut counted = vec![false; window];
+        for earlier in (0..index).rev() {
+            if turns > window {
+                break;
+            }
+            let named = log[earlier].schedule.next.get(turns - 1) == Some(&turn);
+            if !counted[turns - 1] {
+                counted[turns - 1] = true;
+                hits[turns - 1].1 += 1;
+                hits[turns - 1].0 += usize::from(named);
+            }
+            if named {
+                lead = lead.max(turns);
+            }
+            if log[earlier].schedule.turn.is_some() {
+                turns += 1;
+            }
+        }
+        *leads.entry(lead).or_default() += 1;
+    }
+    let shares = hits
+        .into_iter()
+        .map(|(hit, of)| if of == 0 { 0.0 } else { hit as f64 / of as f64 })
+        .collect();
+    (shares, leads)
 }
 
 /// The speedup, and what the pieces waited for; see [`unit_waits`]. With
@@ -678,6 +912,87 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         },
         "units": unit_summary(log),
         "unit_waits_ms_4_workers": unit_waits(log, 4),
+        "speculation": speculation_summary(log),
+    })
+}
+
+/// [`speculate`] under each assumption in turn, each adding a cost to the
+/// one before, with how well turns were predicted and what views cost.
+fn speculation_summary(log: &[CommitAccess]) -> serde_json::Value {
+    let eager = Speculation::default();
+    let lazy = Speculation {
+        lazy: true,
+        ..eager
+    };
+    let receipts = Speculation {
+        receipts: true,
+        ..eager
+    };
+    let receipts_at_commit = Speculation {
+        receipts_at_commit: true,
+        ..receipts
+    };
+    let predicted = Speculation {
+        window: Some(8),
+        ..receipts_at_commit
+    };
+    let views = Speculation {
+        views: true,
+        ..predicted
+    };
+    let lazy_views = Speculation {
+        lazy: true,
+        ..views
+    };
+    let report = |plan: Speculation| {
+        let at = |workers| speculate(log, workers, plan);
+        let four = at(4);
+        serde_json::json!({
+            "2": at(2).speedup,
+            "4": four.speedup,
+            "8": at(8).speedup,
+            "reruns_4_workers": four.reruns,
+            "wasted_ms_4_workers": ms(four.wasted),
+            "views_ms_4_workers": ms(four.views),
+        })
+    };
+    let (shares, leads) = turn_prediction(log, 8);
+    let mut diffs: Vec<Duration> = log.iter().map(|access| access.diff).collect();
+    diffs.sort_unstable();
+    let quantile = |q: f64| {
+        diffs
+            .get(((diffs.len() as f64 - 1.0) * q).round() as usize)
+            .map_or(0.0, |d| ms(*d))
+    };
+    let mut receipt_reads = BTreeMap::<usize, usize>::new();
+    for reads in log.iter().filter_map(|access| access.reads.as_ref()) {
+        *receipt_reads.entry(reads.receipts.len()).or_default() += 1;
+    }
+    let mut receipt_writes = BTreeMap::<usize, usize>::new();
+    for access in log {
+        *receipt_writes.entry(access.receipts.len()).or_default() += 1;
+    }
+    serde_json::json!({
+        "assumes": "whole commits; each execution reads the latest forwarded writes and is redone when one it read is replaced; useful work only",
+        "eager": report(eager),
+        "lazy": report(lazy),
+        "receipts_forwarded": report(receipts),
+        "receipts_at_commit": report(receipts_at_commit),
+        "predicted_turns_8": report(predicted),
+        "with_views": report(views),
+        "lazy_with_views": report(lazy_views),
+        "turn_prediction": {
+            "named_kth_by_distance": shares,
+            "furthest_lead": leads,
+        },
+        "diff_ms": {
+            "total": ms(diffs.iter().sum()),
+            "p50": quantile(0.5),
+            "p95": quantile(0.95),
+            "max": quantile(1.0),
+        },
+        "receipt_observers_read": receipt_reads,
+        "receipt_observers_written": receipt_writes,
     })
 }
 

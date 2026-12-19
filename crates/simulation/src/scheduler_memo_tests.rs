@@ -112,3 +112,24 @@ fn copies_and_rewinds_keep_answers_for_their_own_state() {
     game = snapshot.clone();
     assert_eq!(next(&game), (Some(first), true), "a rewind restores both");
 }
+
+#[test]
+fn predicted_turns_follow_the_schedule_after_the_next_actor() {
+    let (mut game, [first, second, third]) = fixture();
+    assert_eq!(game.predicted_turns(3), [first, second, third]);
+    assert_eq!(game.predicted_turns(2), [first, second]);
+    assert!(game.predicted_turns(0).is_empty());
+    // The first prediction is always the scheduler's own answer.
+    set_ready(&mut game, third, 5);
+    assert_eq!(game.predicted_turns(3)[0], next(&game).0.unwrap());
+    assert_eq!(game.predicted_turns(3), [third, first, second]);
+    // Ties in ready time fall back to identity, as the scheduler's do.
+    set_ready(&mut game, second, 5);
+    let expected = if second < third {
+        [second, third]
+    } else {
+        [third, second]
+    };
+    assert_eq!(game.predicted_turns(2), expected);
+    assert_eq!(game.predicted_turns(1)[0], next(&game).0.unwrap());
+}

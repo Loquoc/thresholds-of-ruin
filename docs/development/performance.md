@@ -1480,7 +1480,12 @@ execution into framing, the action, clock advances and preparation visits;
 `speedup_in_units_forwarding` let an execution read an earlier commit's
 writes once that commit has executed, not committed, and
 `speedup_in_units_host_on_workers` moves the host's work, timed as
-`timing_ms.host`, onto the workers. Recording slows the run, so these
+`timing_ms.host`, onto the workers. `speculation` schedules whole commits as
+a runtime that forwards writes and redoes stale executions would: eagerly or
+lazily, with each observer's event receipts as keyed state, starting a turn
+only once an earlier schedule named its actor (`turn_prediction`), and
+charging the merge of uncommitted predecessors into each view, estimated from
+`diff_ms`, the time each commit's write set took to find. Recording slows the run, so these
 builds are for the parallel-regions measurements only, never for latency.
 The [parallel-regions plan](../plans/parallel-regions.md) records the results.
 

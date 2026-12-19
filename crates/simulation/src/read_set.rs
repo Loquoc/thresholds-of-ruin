@@ -36,6 +36,10 @@ pub struct ReadSet {
     /// World-wide state read whose writers are recorded, such as
     /// [`crate::WorldState::IntentionCount`].
     pub world: BTreeSet<crate::WorldState>,
+    /// Observers whose event receipts were read: which earlier events each
+    /// may recall. The receipts are world-wide state, but each observer's
+    /// row changes only when it witnesses an event.
+    pub receipts: BTreeSet<crate::ActorId>,
     /// How many times the transition advanced the clock. Each advance reads
     /// every loaded region.
     pub clock_advances: usize,
@@ -185,6 +189,17 @@ pub(crate) fn world(state: crate::WorldState) {
     });
     #[cfg(not(any(test, feature = "read-sets")))]
     let _ = state;
+}
+
+/// A read of `observer`'s event receipts.
+#[inline]
+pub(crate) fn receipts(observer: crate::ActorId) {
+    #[cfg(any(test, feature = "read-sets"))]
+    active::with(|reads| {
+        reads.receipts.insert(observer);
+    });
+    #[cfg(not(any(test, feature = "read-sets")))]
+    let _ = observer;
 }
 
 /// A read of `region`'s state.

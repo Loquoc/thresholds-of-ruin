@@ -944,6 +944,109 @@ unit's commit-local waits then dominate. So:
   before charging for validation, redone executions and its own bookkeeping.
   That is the phase 4 question, which remains unauthorized.
 
+### A forwarding runtime, measured offline, December 19, 2026
+
+`charged_speedup_forwarding` above assumed nothing is ever redone and that
+every turn is known in advance. It also left out three costs:
+- redoing work that read something stale;
+- not knowing whose turn comes next;
+- building each execution's view from uncommitted results.
+
+`speculate` in `crates/server/src/access_log.rs` schedules whole commits the
+way such a runtime would. Each execution starts as soon as a worker is free,
+reads the latest forwarded writes, and is started again when an earlier
+execution replaces something it read. Only useful work counts towards the
+speedup: the commits' own execution and serial time, not reruns or views.
+A design was worth writing up only if this still cleared about 1.6 at 4
+workers after every cost.
+
+**Event receipts were not recorded reads.** Execution reads the event log in
+two ways:
+- By position within its own transaction, from a length taken at the start of
+  a step. Absolute positions are assigned at commit, so this orders nothing.
+- Through the acting observer's receipts, which earlier commits write. This
+  does order turns.
+
+Read sets now record which observers' receipts a transaction reads, and each
+commit records which observers' receipts it changed. Of 12,764 recorded
+commits:
+- 9,321 read one observer's receipts, 3,160 read two, and a few read up to
+  101.
+- 9,135 change no receipts; the rest change 2 to 60 observers' receipts.
+
+A transaction's participants receive their receipts during the execution.
+Other witnesses' receipts are recorded afterwards, by the host on the commit
+thread, so the realistic case is that a reader sees receipts only once their
+writer commits.
+
+**Turns are predictable eight ahead most of the time.** Each commit records
+whose turn it was and the 16 turns the scheduler expects next, assuming
+nothing changes anyone's readiness (`Game::predicted_turns`). The scheduler
+is always right one turn ahead. How often it named the right actor `k`
+turns ahead:
+
+| k | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Named correctly | 1.000 | 0.982 | 0.963 | 0.945 | 0.926 | 0.908 | 0.889 | 0.871 |
+
+For 11,111 turns (87%), the schedule eight turns earlier already named the
+actor. For each lead from 1 to 7, there were 236 turns. A 16-step diagnostic
+run found 55 such breaks, and every one followed a turn of 29 units or more:
+a clock advance whose preparation visits re-planned other actors.
+
+**Building a view costs about as much as finding a commit's writes.**
+`diff_ms` times `write_set_since` for each commit: 14–15 µs at the median,
+43–46 µs at p95, and 250–266 ms over a run. An execution's view is charged
+the diff of every earlier commit still uncommitted when it starts. That is
+about 105 µs per execution at 4 workers, because the commit thread trails
+the workers by about seven commits. This is an estimate: finding the
+changes is not copying them. The receipts map and the event log would also
+need merges that the diff doesn't time.
+
+Three recorded 64-step runs, 2 / 4 / 8 workers. Each row adds to the one
+before, except the lazy rows, which change only how stale work is found:
+
+| Assumption | Speedup | Reruns at 4 | Wasted worker ms at 4 |
+| --- | ---: | ---: | ---: |
+| Eager: redone as soon as a write it read is replaced | 1.83 / 2.07–2.09 / 2.21–2.22 | 6,790–6,810 | 4,260–4,510 |
+| Lazy: found stale only when it ends | 1.51 / 1.76–1.77 / 1.90–1.91 | 5,820–5,830 | 6,730–7,150 |
+| Eager, receipts visible at execution end | 1.83 / 2.07–2.09 / 2.21–2.22 | 6,870–6,890 | 4,260–4,510 |
+| Eager, receipts visible at commit | 1.76–1.77 / 1.99–2.01 / 2.10–2.11 | 7,830–7,860 | 4,830–5,100 |
+| Plus turns known only when predicted, at most 8 ahead | 1.76–1.77 / 1.99–2.01 / 2.10–2.11 | 7,470–7,500 | 3,120–3,280 |
+| Plus building views | 1.64–1.65 / 1.85 / 1.94–1.96 | 7,560–7,570 | 3,500–3,690 |
+| Same, lazy | 1.36 / 1.56 / 1.67–1.68 | 6,600–6,630 | 4,860–5,160 |
+
+Execution totalled 5,010–5,350 ms and serial work 2,020–2,140 ms. Views
+cost 1,330–1,420 ms of worker time at 4 workers.
+
+Three things stand out:
+- **Eager speculation is exactly the forwarding estimate.** A worker that
+  restarts each time a write it read is replaced is busy until its last
+  dependency is visible, just as if it had waited.
+- **Receipts and turn prediction cost little.** Receipts visible only at
+  commit cost about 0.08 at 4 workers. Gating turns on prediction costs
+  nothing measurable, because forwarded dependencies already hold turns back
+  further than the scheduler's horizon. It even cuts wasted work, since turns
+  start later.
+- **Views cost about 0.15.**
+
+**Result against the bar.** With every measured cost, eager speculation
+reaches 1.85 at 4 workers, which clears 1.6. A runtime that finds stale work
+only when it finishes reaches 1.56, which does not. So a design is worth
+writing up only if it invalidates dependents as soon as a replaced version is
+published, and builds views at about the cost of a diff.
+
+These estimates still leave out several costs:
+- recording and validating read sets in a production build;
+- the version store's bookkeeping and memory;
+- executions of wrongly predicted turns, which cost only worker time;
+- every bench other than this one.
+
+Worker time rises to about twice the serial execution: useful work, plus
+3.5–3.7 s redone, plus views. Earlier estimates in this plan that don't
+treat receipts as reads overstate forwarding by about 0.08. Implementing
+phase 4 remains unauthorized.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
