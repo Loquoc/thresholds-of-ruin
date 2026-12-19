@@ -223,19 +223,33 @@ enum CancelIntention {
     Preparation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Queued work, at most one entry per actor.
+///
+/// An intention's identity comes from the namespace of the region its actor
+/// is in when it is issued, as actor and item identities do, so issuing work
+/// in one region never writes another's counter. Entries are chunked by
+/// actor, so a commit copies and writes only the entries of the actors it
+/// queued for. Identity order is admission order within one region only.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct IntentionQueue {
-    next_id: u64,
-    entries: BTreeMap<ActorId, QueuedIntention>,
+    ids: crate::identity::IdentitySpace,
+    entries: crate::chunked_map::ChunkedMap<ActorId, QueuedIntention>,
 }
 
-impl Default for IntentionQueue {
-    fn default() -> Self {
-        Self {
-            next_id: 1,
-            entries: BTreeMap::new(),
-        }
+impl IntentionQueue {
+    /// What this queue issued and holds that `base` didn't: the actors whose
+    /// entries differ, the identity counters, and whether the number of
+    /// entries, which bounds admission, changed.
+    pub(crate) fn changed_actors(&self, base: &Self) -> Vec<ActorId> {
+        self.entries.changed_keys(&base.entries)
+    }
+
+    pub(crate) fn ids(&self) -> &crate::identity::IdentitySpace {
+        &self.ids
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -400,17 +414,30 @@ impl Game {
         }
     }
 
-    fn check_intention_slot(&self, actor: ActorId) -> Result<u64, GameError> {
+    /// The identity a new intention for `actor` would receive: from the
+    /// namespace of the region the actor is in.
+    fn check_intention_slot(&self, actor: ActorId) -> Result<IntentionId, GameError> {
         if self.intentions.entries.contains_key(&actor) {
             return Err(GameError::ActorBusy);
         }
-        if self.intentions.entries.len() >= MAX_QUEUED_INTENTIONS {
+        if self.queued_intention_count() >= MAX_QUEUED_INTENTIONS {
             return Err(GameError::Schedule(crate::ScheduleError::QueueFull));
         }
-        self.intentions
-            .next_id
-            .checked_add(1)
-            .ok_or(GameError::IdentityExhausted)
+        self.next_intention_id(actor)
+    }
+
+    /// How many entries the queue holds: a read of the queue's occupancy,
+    /// which only a commit that changes the count conflicts with.
+    fn queued_intention_count(&self) -> usize {
+        crate::read_set::world(crate::WorldState::IntentionCount);
+        self.intentions.entries.len()
+    }
+
+    fn next_intention_id(&self, actor: ActorId) -> Result<IntentionId, GameError> {
+        let region = self
+            .known_actor_region(actor)
+            .ok_or(GameError::UnknownActor)?;
+        self.intentions.ids.next(region).map(IntentionId)
     }
 
     fn insert_intention(
@@ -418,11 +445,10 @@ impl Game {
         actor: ActorId,
         work: IntentionWork,
         origin: IntentionOrigin,
-        next: u64,
+        id: IntentionId,
         movement_context: Option<MovementContext>,
         human_operands: Option<crate::HumanOperandBinding>,
     ) -> IntentionId {
-        let id = IntentionId(self.intentions.next_id);
         let terminal_exit_context = match &work {
             IntentionWork::Action(action) => self.terminal_exit_context(actor, action),
             _ => None,
@@ -440,7 +466,10 @@ impl Game {
                 human_operands,
             },
         );
-        self.intentions.next_id = next;
+        self.intentions
+            .ids
+            .reserve(id.0)
+            .expect("a checked identity is representable");
         id
     }
 
@@ -794,8 +823,19 @@ impl Game {
     }
 
     pub fn suspend_human_intentions(&mut self) {
-        for intention in self.intentions.entries.values_mut() {
-            if intention.origin == IntentionOrigin::Human {
+        // Only the entries that change are written, so other chunks stay shared.
+        let human: Vec<ActorId> = self
+            .intentions
+            .entries
+            .values()
+            .filter(|intention| {
+                intention.origin == IntentionOrigin::Human
+                    && intention.state != IntentionState::Suspended
+            })
+            .map(|intention| intention.actor)
+            .collect();
+        for actor in human {
+            if let Some(intention) = self.intentions.entries.get_mut(&actor) {
                 intention.state = IntentionState::Suspended;
             }
         }
@@ -860,7 +900,7 @@ impl Game {
         if self.condition_blocks_action(actor, &preparation.plan.work().action()) {
             return Err(GameError::ActorBusy);
         }
-        if self.intentions.entries.len() >= MAX_QUEUED_INTENTIONS {
+        if self.queued_intention_count() >= MAX_QUEUED_INTENTIONS {
             return Err(GameError::Schedule(crate::ScheduleError::QueueFull));
         }
         Ok(ResumeIntention::Preparation {
@@ -938,7 +978,7 @@ impl Game {
     }
 
     pub fn continue_intention_ids(&mut self, later: &Game) {
-        self.intentions.next_id = self.intentions.next_id.max(later.intentions.next_id);
+        self.intentions.ids.continue_from(&later.intentions.ids);
     }
 
     pub(crate) fn intentions_valid(&self) -> bool {
@@ -953,13 +993,11 @@ impl Game {
                 }))
                 .collect();
         let mut origins = BTreeSet::new();
-        self.intentions.next_id != 0
-            && self.intentions.entries.len() <= MAX_QUEUED_INTENTIONS
+        self.intentions.entries.len() <= MAX_QUEUED_INTENTIONS
             && self.intentions.entries.iter().all(|(actor, entry)| {
                 actor.0 != 0
                     && *actor == entry.actor
-                    && entry.id.0 != 0
-                    && entry.id.0 < self.intentions.next_id
+                    && self.intention_issued(entry.id)
                     && ids.insert(entry.id)
                     && match (&entry.work, entry.origin, &entry.human_operands) {
                         (IntentionWork::Action(action), IntentionOrigin::Human, Some(binding)) =>
@@ -1088,15 +1126,15 @@ impl Game {
                     (!preparation.plan.needs_item_payment()
                         || preparation.origin_intention().is_some())
                         && preparation.origin_intention().is_none_or(|origin| {
-                            origin.0 != 0
-                                && origin.0 < self.intentions.next_id
-                                && preparation.intention.is_none_or(|latest| origin <= latest)
+                            self.intention_issued(origin)
+                                && preparation
+                                    .intention
+                                    .is_none_or(|latest| intention_not_before(origin, latest))
                                 && origins.insert(origin)
                                 && owners.get(&origin).is_none_or(|owner| *owner == actor)
                         })
                         && preparation.intention.is_none_or(|id| {
-                            id.0 != 0
-                                && id.0 < self.intentions.next_id
+                            self.intention_issued(id)
                                 && (ids.insert(id)
                                     || self.pending_intention(actor).is_some_and(|queued| {
                                         queued.id == id
@@ -1111,19 +1149,26 @@ impl Game {
 
     /// A deterministic reaction receives provenance without creating a second
     /// user/AI queue entry or replacing the toucher's current intention.
-    pub(crate) fn issue_reaction_intention(&mut self) -> Result<IntentionId, GameError> {
-        let id = IntentionId(self.intentions.next_id);
-        self.intentions.next_id = self
-            .intentions
-            .next_id
-            .checked_add(1)
-            .ok_or(GameError::IdentityExhausted)?;
+    pub(crate) fn issue_reaction_intention(
+        &mut self,
+        actor: ActorId,
+    ) -> Result<IntentionId, GameError> {
+        let id = self.next_intention_id(actor)?;
+        self.intentions.ids.reserve(id.0)?;
         Ok(id)
     }
 
     pub(crate) fn intention_issued(&self, id: IntentionId) -> bool {
-        id.0 != 0 && id.0 < self.intentions.next_id
+        self.intentions.ids.issued(id.0)
     }
+}
+
+/// Whether `latest` could have been issued no earlier than `origin`. Order
+/// is admission order only within one namespace: work issued in different
+/// regions has no order to check.
+pub(crate) fn intention_not_before(origin: IntentionId, latest: IntentionId) -> bool {
+    let namespace = |id: IntentionId| id.0 >> crate::identity::SEQUENCE_BITS;
+    namespace(origin) != namespace(latest) || origin <= latest
 }
 
 #[cfg(test)]

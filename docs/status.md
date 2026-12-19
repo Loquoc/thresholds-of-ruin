@@ -24,12 +24,14 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **106**, scenario format **38**,
+**Current formats:** protocol **96**, save format **107**, scenario format **38**,
 ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 106
-retains scenario livery recipes and assignments. Protocol 96 carries
-the visible finishes through ordinary asset names. Finish existing
-format-105 games with the [format-105 build](https://github.com/Loquoc/thresholds-of-ruin/blob/422d6253/README.md#play-from-source).
+Unsupported identities are rejected rather than migrated. Save format 107
+issues queued-intention identities from the region of the actor that queued
+them, as actor and item identities are, and records each region's counter.
+Save format 106 retains scenario livery recipes and assignments. Protocol 96
+carries the visible finishes through ordinary asset names. Finish existing
+format-106 games with the [format-106 build](https://github.com/Loquoc/thresholds-of-ruin/blob/2e2f6004150dcb0c4f2ee97de4aaff825ad5cd3d/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 

@@ -1075,7 +1075,8 @@ fn ordered_strikes_maximum_plan_reuses_capture_and_never_clones_actor_tables_per
     assert_eq!(after.game_clones - before.game_clones, 0);
     assert_eq!(
         after.preparation_candidates - before.preparation_candidates,
-        2
+        1,
+        "only the owner with work is a candidate"
     );
     assert_eq!(after.strike_resolutions - before.strike_resolutions, 16);
     assert_eq!(after.rider_resolutions - before.rider_resolutions, 128);
@@ -1378,8 +1379,8 @@ fn ordered_strikes_fixed_actor_work_counts_do_not_scale_with_uninvolved_regions(
         assert_eq!(counts[0].1, 0, "no actor table copy per rider or resume");
         assert_eq!(counts[0].7, 0, "no full Game snapshot per rider or resume");
         assert_eq!(
-            counts[0].8, 6,
-            "two actors visited in each of three schedules"
+            counts[0].8, 3,
+            "only the owner with work is a candidate in each of three schedules"
         );
         assert_eq!((counts[0].9, counts[0].10), (3, 6));
     }
@@ -1802,8 +1803,8 @@ fn ordered_strikes_scheduler_counts_sparse_work_at_two_and_256_actor_density() {
             let after = crate::diagnostics::work_counts();
             assert_eq!(
                 after.preparation_candidates - before.preparation_candidates,
-                actor_count as usize * ticks.len(),
-                "the existing all-actor scan is measured honestly"
+                ticks.len(),
+                "a pass visits the one owner with work, not every actor"
             );
             assert_eq!(
                 after.strike_resolutions - before.strike_resolutions,

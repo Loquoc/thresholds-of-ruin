@@ -339,6 +339,8 @@ pub(crate) struct ActorStore {
     /// Actors carrying a hallucination clock. Their projections can change
     /// with time alone, without a new actor publication.
     hallucination_clocks: Shared<BTreeSet<ActorId>>,
+    /// Actors with recorded preparation work.
+    preparing: Shared<BTreeSet<ActorId>>,
     perception_revision: u64,
     visibility_epoch: u64,
     /// Each actor's own visibility revision, renewed exactly when its
@@ -520,6 +522,7 @@ impl ActorStore {
         let mut pending_aggravation = BTreeSet::new();
         let mut guised_owners = BTreeSet::new();
         let mut hallucination_clocks = BTreeSet::new();
+        let mut preparing = BTreeSet::new();
         for (&id, actor) in &entries {
             mutations.publish(
                 id,
@@ -535,6 +538,9 @@ impl ActorStore {
             }
             if actor.hallucination.is_some() {
                 hallucination_clocks.insert(id);
+            }
+            if actor.pending.is_some() {
+                preparing.insert(id);
             }
             if actor.awareness.pending() {
                 pending_aggravation.insert(id);
@@ -585,6 +591,7 @@ impl ActorStore {
             pending_aggravation: Shared::new(pending_aggravation),
             guised_owners: Shared::new(guised_owners),
             hallucination_clocks: Shared::new(hallucination_clocks),
+            preparing: Shared::new(preparing),
             perception_revision: fresh_perception_revision(),
             visibility_epoch: fresh_perception_revision(),
             visibility_versions,
@@ -677,10 +684,66 @@ impl ActorStore {
         }
     }
 
-    #[track_caller]
+    /// Actors whose recovery depends on context, in identity order. Reads
+    /// the index, then each owner's region as it is yielded.
     pub fn contextual_recovery_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
-        self.contextual_recovery.iter().copied()
+        self.owners(
+            &self.contextual_recovery,
+            crate::WorldState::ContextualRecoveryOwners,
+        )
+    }
+
+    /// Whether any actor's recovery depends on context: a read of that index
+    /// alone.
+    pub(crate) fn has_contextual_recovery(&self) -> bool {
+        crate::read_set::world(crate::WorldState::ContextualRecoveryOwners);
+        !self.contextual_recovery.is_empty()
+    }
+
+    /// The members of an owner index: a read of the index as `key`, and of
+    /// each owner's region as it is yielded, never of the regions of actors
+    /// outside it.
+    fn owners<'a>(
+        &'a self,
+        index: &'a BTreeSet<ActorId>,
+        key: crate::WorldState,
+    ) -> impl Iterator<Item = ActorId> + 'a {
+        crate::read_set::world(key);
+        index.iter().map(|id| {
+            if let Some(actor) = self.entries.get(id) {
+                crate::read_set::region(actor.location.region);
+            }
+            *id
+        })
+    }
+
+    /// The owner indexes whose membership differs from `base`'s. Membership
+    /// follows the actors it lists, whose regions are written too.
+    pub(crate) fn changed_owner_indexes(&self, base: &Self) -> Vec<crate::WorldState> {
+        let differs = |now: &Shared<BTreeSet<ActorId>>, then: &Shared<BTreeSet<ActorId>>| {
+            !now.shares_storage(then) && **now != **then
+        };
+        [
+            (
+                crate::WorldState::ContextualRecoveryOwners,
+                differs(&self.contextual_recovery, &base.contextual_recovery),
+            ),
+            (
+                crate::WorldState::GuiseOwners,
+                differs(&self.guised_owners, &base.guised_owners),
+            ),
+            (
+                crate::WorldState::HallucinationClockOwners,
+                differs(&self.hallucination_clocks, &base.hallucination_clocks),
+            ),
+            (
+                crate::WorldState::PreparationOwners,
+                differs(&self.preparing, &base.preparing),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, changed)| changed.then_some(key))
+        .collect()
     }
 
     /// Derived lookup over only actors carrying one unsettled causal episode.
@@ -781,17 +844,26 @@ impl ActorStore {
             .collect()
     }
 
-    #[track_caller]
+    /// Actors with recorded preparation work, in identity order: a read of
+    /// that index, not of the owners' regions.
+    pub(crate) fn preparation_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        crate::read_set::world(crate::WorldState::PreparationOwners);
+        self.preparing.iter().copied()
+    }
+
+    /// Whether any actor wears a guise: a read of that index alone.
     pub(crate) fn has_guises(&self) -> bool {
-        crate::read_set::scan();
+        crate::read_set::world(crate::WorldState::GuiseOwners);
         !self.guised_owners.is_empty()
     }
 
-    /// Actors carrying a hallucination clock, in identity order.
-    #[track_caller]
+    /// Actors carrying a hallucination clock, in identity order. Reads the
+    /// index, then each owner's region as it is yielded.
     pub(crate) fn hallucination_clock_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
-        self.hallucination_clocks.iter().copied()
+        self.owners(
+            &self.hallucination_clocks,
+            crate::WorldState::HallucinationClockOwners,
+        )
     }
 
     /// Detach only the handles a write of `id` touches: the chunk directory
@@ -837,6 +909,7 @@ impl ActorStore {
             id,
             actor.guise.appearance().is_some(),
         );
+        update_pending_search(&mut self.preparing, id, actor.pending.is_some());
         update_pending_search(
             &mut self.hallucination_clocks,
             id,
@@ -955,6 +1028,7 @@ impl ActorStore {
         self.pending_aggravation.remove(id);
         self.guised_owners.remove(id);
         self.hallucination_clocks.remove(id);
+        self.preparing.remove(id);
         if let Some(interval) = next_timer(&old) {
             self.timer_deadlines.remove(&(interval, *id));
         }
@@ -1019,6 +1093,7 @@ impl ActorStore {
             pending_aggravation: &mut self.pending_aggravation,
             guised_owners: &mut self.guised_owners,
             hallucination_clocks: &mut self.hallucination_clocks,
+            preparing: &mut self.preparing,
         })
     }
 }
@@ -1051,6 +1126,7 @@ pub(crate) struct ActorEdit<'a> {
     pending_aggravation: &'a mut Shared<BTreeSet<ActorId>>,
     guised_owners: &'a mut Shared<BTreeSet<ActorId>>,
     hallucination_clocks: &'a mut Shared<BTreeSet<ActorId>>,
+    preparing: &'a mut Shared<BTreeSet<ActorId>>,
 }
 /// An actor publication that can change only awareness. See
 /// [`ActorStore::awareness_mut`].
@@ -1091,6 +1167,7 @@ impl Drop for ActorEdit<'_> {
             self.id,
             self.actor.hallucination.is_some(),
         );
+        update_pending_search(self.preparing, self.id, self.actor.pending.is_some());
         update_pending_search(
             self.pending_searches,
             self.id,

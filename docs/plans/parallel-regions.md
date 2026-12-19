@@ -412,6 +412,196 @@ Next in phase 3:
    affected-observer exclusion, preparation validity and region-contribution
    checks where the measured gain holds.
 
+### Phase 3 close-out measurement, December 18, 2026
+
+After the drained queues, touched-actor passes, event-driven residency and
+region-local light, `active_mob_bench --steps 64` with `read-sets` recorded
+12,764 commits. The access log now splits an AI turn's reads at the end of
+the simulation's execution. What the host reads afterwards (transitions,
+intention changes, observations) runs on the commit thread in commit order.
+It adds serial cost but never invalidates work run ahead, so the estimate
+doesn't count it as a conflict. Player commands are not split.
+
+| Measure | Commits | Share |
+| --- | ---: | ---: |
+| AI turns, split at the execution | 12,700 | 99.5% |
+| Commits whose simulation reads scan every region | 12,764 | 100% |
+| Writing one region | 12,521 | 98.1% |
+| Writing all 20 regions (clock advances) | 235 | 1.8% |
+| Intention queue written | 12,700 | 99.5% |
+
+Every commit is still a barrier, so running ahead gains nothing yet (1.0
+commits per step with 2, 4 or 8 workers). The writes are as region-shaped as
+before. The reads are not: five call sites inside the simulation's
+execution scan on every commit.
+
+| Site | What it reads |
+| --- | --- |
+| `has_discovery_cues` | whether any actor anywhere has a guise |
+| emitter signature | every fuelled item, to detect a changed light |
+| recovery contexts | whether any actor anywhere recovers by context |
+| preparation pass | every loaded actor, to skip the unchanged ones |
+| footprint exclusion | every candidate observer's stamp, and the candidates are every AI actor |
+
+The first three ask whether a world-wide owner index is empty or unchanged.
+Reading an index conflicts only with a commit that writes it, so each index
+becomes a read and write key of its own, not a scan. The last two need the
+inverted query: start from the regions and actors a commit wrote, and visit
+only the preparations and observers that can see them. The footprint index
+already answers which observers touch a set of regions.
+
+The host's commit-thread passes scan too: preparations, emitters, loaded
+actors, footprints and map disclosure candidates. They cost serial time on
+the commit thread, which phase 4's estimate must charge, but they don't
+block lookahead.
+
+The close-out order:
+
+1. **Intention queue.** Key intention identities by the region that issues
+   them, as actor and item identities are, and chunk the queue by actor, so
+   a commit writes the entries of its own actors only.
+2. **Owner indexes as keys.** Guise, contextual-recovery and fuel owners
+   become read and write keys.
+3. **Inverted preparation and observer passes.** Visit what the commit's
+   writes can reach, not every candidate.
+4. **Clock advances.** Resolve due preparations as region work.
+5. **Re-measure and decide.** Phase 4 goes ahead only if the estimate,
+   charging the commit thread's serial cost, still clears two commits per
+   step with four workers.
+
+**Intention queue, done.** An intention's identity now comes from the
+namespace of the region its actor is in when it is issued, as actor and item
+identities do, and the queue is chunked by actor. A commit writes the queue
+entries of its own actors and its region's counter, both region writes. Its
+occupancy, which bounds admission, is a world-wide key: admission records it
+as a read, and only a commit that changes the number of entries writes it.
+An AI turn admits and resolves its decision in one commit, so it leaves the
+count as it was. Identity order is admission order only within one region,
+so checkpoint validation compares a preparation's origin and latest
+intention only when one region issued both. Unavailable actors' queued work
+resolves in identity order. Save format 107 records the per-region
+counters.
+
+**Owner indexes, done.** The guise, contextual-recovery, hallucination-clock
+and fuel indexes are world-wide keys. Asking whether one is empty reads its
+key alone. Listing its members reads the key and each member where it is,
+so a lit torch read in region 3 reads region 3. A commit writes the key only
+when the index's membership changes, which also writes the member's region.
+The same 64-step run now shows no intention-queue writes at all. The
+discovery, emitter and recovery scans are gone. The preparation pass and the
+footprint exclusion still scan on every commit, so every commit is still a
+barrier.
+
+**Preparation pass, done.** The actor store keeps an index of actors with
+recorded work, a world-wide key, and the pass visits only its members: a
+visit to any other actor changed nothing. A pass at the same tick as a
+*settled* one doesn't read the index either. A settled pass noted every
+owner with work, changed nothing and didn't stop early, and nothing changed
+after it. The next pass then visits the owners that changed since, with work,
+and the noted owners its skip proof doesn't cover. Each noted owner keeps
+its target and its record's stamp, so a skip reads neither actor and
+consults only the derived footprint index, never the stamp table. Whether
+the current record is settled is a key of its own, `PreparationSettlement`.
+A pass that measures from a record reads it. A commit writes it when it
+leaves the record unsettled or changes whether it is settled. A commit that
+settles its own work therefore orders no later pass.
+
+The same 64-step run: commits that scan fell from 12,764 to 3,794. The only
+site left is the awareness pass's footprint exclusion, in 3,559 commits.
+The owner index changed in 11,098 commits and the settlement in 3,589, but
+only passes without a settled record read them. Lookahead is still 1.0,
+because every commit, scanning or not, still reads all 20 regions.
+
+A sampled trace of where the simulation phase first reads each region
+(every 50th recording, 5,260 first reads) names those readers:
+
+| Reader | Share of first reads |
+| --- | ---: |
+| awareness pass: every AI actor's eligibility (`reconcile_awareness` and its footprint candidates) | 67% |
+| preparation visits, in passes without a settled record | 20% |
+| intention identity issue (the actor's region) | 5% |
+| portable light reference witnesses | 5% |
+| polymorph physics | 3% |
+
+**Awareness pass, done.** It now takes the preparation pass's shape. Its
+record at a tick keeps each reconciled observer's engagement and the stamp
+its footprint was noted at, the AI actors it passed over as frozen, and the
+AI directory. A later pass at the same tick considers only these observers:
+
+- AI actors that changed since, or whose AI entry changed;
+- observers that were frozen then;
+- observers the record holds no footprint for;
+- observers whose recorded footprint the changes touch.
+
+Eligibility and engagement follow an observer's record and the clock, so an
+unchanged observer stays as it was; only the frozen bit is checked live.
+An attack's listeners use the same proof with the regions the attack
+reaches. `AwarenessSettlement` is the record's key, written by the same
+rule as the preparation settlement. The pre-check that asked whether any
+actor of an enemy faction existed anywhere is gone. Only perceivable
+subjects become hostile contacts, and the projection finds those.
+
+The same 64-step run, with the access log now naming what each waiting
+commit waited for:
+
+| Measure | Preparation pass done | Awareness pass done |
+| --- | ---: | ---: |
+| Commits that scan (barriers) | 3,794 | 820 |
+| Commits reading all 20 regions | 12,764 | 1,283 |
+| Commits reading 4 or 5 regions | 0 | 9,243 |
+
+The remaining barriers are clock advances (488), each scanning physics,
+creature time and the clock, plus a few hundred scans in scroll control,
+creature time and items. Lookahead is still 1.0. With four workers, 11,243
+commits wait for a region the commit before them wrote, 819 are barriers
+and 701 wait for the latest barrier. Scans no longer serialize the run.
+Where its writes land does.
+
+**Why region reads chained every commit.** The workload runs its AI in actor
+order, and its actors are numbered region by region, so each cycle runs
+regions 1 to 20 in turn. Every commit read the regions on either side of its
+own, and usually region 1, so every commit depended on the one before it:
+12,763 of 12,763 consecutive pairs. Removing every barrier from the estimate
+still gave 1.0. If each commit read only its own region and region 1, four
+workers would reach 2.46. The neighbour reads came from four proofs that were
+coarser than the checks they stand for:
+
+- **Hearing in the footprint.** An observer's footprint includes the regions
+  its hearing scene reaches, and the scene builder's read set takes in whole
+  linked regions. But only attack-sound alerts read hearing, and they test
+  single cells. The preparation skip and awareness reconciliation now test
+  the regions the observer sees or senses by local awareness. An attack
+  listener is unreached when its seen regions miss the attacker's body and
+  its recorded heard cells miss the attack's source and impact cells.
+- **Preparations across ticks.** A preparation pass measured from a record
+  only at the same tick, and a visit that changed something discarded the
+  record. A noted owner's proof now lasts until its work is due or either
+  party's creature projection may change. A pass whose own visits changed
+  something still leaves a record, carrying the owners its changes reached.
+- **The scheduler.** Settling read the next actor's readiness into the
+  transaction. The next actor, which is in the next region, is scheduler
+  state, answered in commit order like the next actor's identity.
+- **Light references.** Every residency check read each reference point's
+  target, the player in region 1, even with no light burning, when the
+  references are never compared.
+
+The same 64-step run after each step. The preparation change alone left
+lookahead at 1.0, since the hearing footprint still reached the neighbours:
+
+| Measure | Preparations across ticks | Seen footprints | Scheduler, light | Heard cells |
+| --- | ---: | ---: | ---: | ---: |
+| Commits reading only regions they write | 235 | 397 | 9,209 | 10,590 |
+| Consecutive commits that depend | 12,763 | 7,194 | 6,848 | 5,448 |
+| Lookahead, 2 / 4 / 8 workers | 1.0 / 1.0 / 1.0 | 1.47 / 1.80 / 2.17 | 1.50 / 1.85 / 2.25 | 1.63 / 2.16 / 2.82 |
+| The same, clock advances not barriers | 1.0 / 1.0 / 1.0 | 1.49 / 1.89 / 2.39 | 1.53 / 1.94 / 2.48 | 1.67 / 2.27 / 3.10 |
+
+Gameplay was identical in every run: the same moves, strikes and saved
+bytes. Five actors share each region, so consecutive turns in one region
+still depend; that alone bounds four workers near 2.6. The remaining
+neighbour reads are attack listeners whose hearing reaches the attack, which
+is a real dependency, and due preparations at clock advances. The estimate
+does not yet charge the commit thread's serial cost (step 5).
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
@@ -551,7 +741,7 @@ below:
 | `tick` and the scheduler | World-wide | Commit thread (unchanged order) |
 | `ActorStore` entries and indexes (timer deadlines, suspended timers, falls, hunger, searches, relocations, aggravation, guises) | One `Shared` map or set each, copied whole on write | Region-partitioned |
 | `ItemStore`, `spatial_registry` | World-wide | Region-partitioned |
-| `intentions` queue | World-wide | Per region, merged by the commit thread |
+| `intentions` queue | Entries chunked by actor and identities per region; occupancy is a world-wide read key (done) | Per region, merged by the commit thread |
 | `event_log`, `event_receipts`, `event_origins` | Appended in commit order | Commit thread |
 | `navigation`, `explored_maps`, `chart_history` | Per actor, in world-wide maps | Owned by the actor's region |
 | Combat `selected`, `hostility`, `characters`, `input_boundaries` | World-wide | Read-mostly; a change is world-wide |

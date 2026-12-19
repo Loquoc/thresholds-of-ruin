@@ -909,7 +909,8 @@ fn reflected_ray_uses_borrowed_operands_inside_one_scheduler_pass() {
     );
     assert_eq!(
         after.preparation_candidates - before.preparation_candidates,
-        2
+        1,
+        "only the owner with work is a candidate"
     );
     assert_eq!(after.strike_resolutions - before.strike_resolutions, 3);
     assert_eq!(after.rider_resolutions, before.rider_resolutions);

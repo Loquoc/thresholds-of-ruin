@@ -68,6 +68,7 @@ impl FootprintIndex {
         // change, and the region index is already right.
         if let Some(old) = self.entries.get_mut(&observer) {
             if old.regions == footprint.regions {
+                // `seen` is not indexed, so it needs no index change.
                 *old = footprint;
                 return;
             }
@@ -151,7 +152,14 @@ struct Generation {
 struct Footprint {
     stamp: MutationStamp,
     selected: bool,
+    /// Regions the observer can see, sense or hear: what its projection reads.
     regions: Arc<BTreeSet<RegionId>>,
+    /// The subset it can see or sense by local awareness, without hearing:
+    /// what its eye scene and physical contact read.
+    seen: Arc<BTreeSet<RegionId>>,
+    /// The cells it hears, which an attack sound alert tests one by one.
+    /// Every one lies in `regions`.
+    heard: Arc<BTreeSet<tor_world::Location>>,
 }
 
 /// Observers a footprint view excluded, in identity order.
@@ -163,6 +171,7 @@ impl Excluded {
         self.0.binary_search(&observer).is_ok()
     }
 
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = ActorId> + '_ {
         self.0.iter().copied()
     }
@@ -252,11 +261,66 @@ impl FootprintView<'_> {
         Excluded(excluded)
     }
 
-    /// Whether `observer`'s recorded footprint proves that nothing in
-    /// `regions` can reach its perception. False whenever that is unproven:
-    /// without a current entry, for a hallucinating observer, whose
-    /// projection follows its clock, and across planes, whose perception
-    /// reaches actors outside footprints.
+    /// Whether `observer`'s whole recorded footprint, hearing included,
+    /// misses `regions`: the region-level proof the narrower ones below
+    /// refine, kept for tests that contrast them.
+    #[cfg(test)]
+    pub(crate) fn unaffected(
+        &self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        regions: &BTreeSet<RegionId>,
+    ) -> bool {
+        self.current
+            && self.index.entries.get(&observer).is_some_and(|entry| {
+                entry.stamp == stamp
+                    && entry.selected == (self.game.combat.selected == Some(observer))
+                    && entry.regions.is_disjoint(regions)
+            })
+    }
+
+    /// Whether `observer`'s recorded footprint, noted when its record bore
+    /// `stamp`, proves that nothing in `regions` can reach its eye scene or
+    /// physical contact. Hearing is left out, so it serves only checks that
+    /// never read what the observer hears. Reads no actor: the caller
+    /// establishes that the record still bears `stamp`. False whenever that
+    /// is unproven: without a current entry, for a hallucinating observer,
+    /// whose projection follows its clock and so has no entry, and across
+    /// planes, whose perception reaches actors outside footprints.
+    pub(crate) fn unseen(
+        &self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        regions: &BTreeSet<RegionId>,
+    ) -> bool {
+        self.current
+            && self.index.entries.get(&observer).is_some_and(|entry| {
+                entry.stamp == stamp
+                    && entry.selected == (self.game.combat.selected == Some(observer))
+                    && entry.seen.is_disjoint(regions)
+            })
+    }
+
+    /// Whether `observer`'s recorded footprint, noted when its record bore
+    /// `stamp`, proves that it can see no body standing in `bodies` and hear
+    /// none of `sounds`: an attack's source body regions and the cells its
+    /// sound comes from. Reads no actor, like [`FootprintView::unseen`].
+    pub(crate) fn unreached(
+        &self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        bodies: &BTreeSet<RegionId>,
+        sounds: &[tor_world::Location],
+    ) -> bool {
+        self.current
+            && self.index.entries.get(&observer).is_some_and(|entry| {
+                entry.stamp == stamp
+                    && entry.selected == (self.game.combat.selected == Some(observer))
+                    && entry.seen.is_disjoint(bodies)
+                    && sounds.iter().all(|at| !entry.heard.contains(at))
+            })
+    }
+
     /// The canonical per-observer check behind [`FootprintView::excluded`].
     #[cfg(any(test, debug_assertions))]
     pub(crate) fn excludes(&self, observer: ActorId, regions: &BTreeSet<RegionId>) -> bool {
@@ -312,9 +376,10 @@ impl Game {
                 noted.push((observer, stamp, None));
                 continue;
             }
-            let regions = self
-                .scene_snapshot_shared(observer)?
-                .footprint_regions(self);
+            let scene = self.scene_snapshot_shared(observer)?;
+            let regions = scene
+                .footprint_regions(self)
+                .map(|regions| (regions, scene.seen_regions(self), scene.heard_cells(self)));
             noted.push((observer, stamp, regions));
         }
         let mut index = self.lifecycle.footprints.lock();
@@ -323,16 +388,26 @@ impl Game {
             index.generation = Some(generation);
         }
         for (observer, stamp, regions) in noted {
-            let Some(regions) = regions else {
+            let Some((regions, seen, heard)) = regions else {
                 index.remove(observer);
                 continue;
             };
+            debug_assert!(
+                seen.is_subset(&regions),
+                "seen regions are footprint regions"
+            );
+            debug_assert!(
+                heard.iter().all(|at| regions.contains(&at.region)),
+                "heard cells are in footprint regions"
+            );
             index.insert(
                 observer,
                 Footprint {
                     stamp,
                     selected: self.combat.selected == Some(observer),
                     regions,
+                    seen,
+                    heard,
                 },
             );
         }

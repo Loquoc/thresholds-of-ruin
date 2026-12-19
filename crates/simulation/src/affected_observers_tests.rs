@@ -289,6 +289,8 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
         stamp,
         selected: false,
         regions: Arc::new(regions(ids)),
+        seen: Arc::new(regions(&ids[..1])),
+        heard: Arc::default(),
     };
     let mut index = FootprintIndex::default();
     index.insert(a, footprint(&[1, 2]));
@@ -307,11 +309,18 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
             stamp: renewed,
             selected: true,
             regions: Arc::new(regions(&[1, 2])),
+            seen: Arc::new(regions(&[2])),
+            heard: Arc::default(),
         },
     );
     index.assert_inverse();
     assert_eq!(index.entries[&a].stamp, renewed);
     assert!(index.entries[&a].selected);
+    assert_eq!(
+        *index.entries[&a].seen,
+        regions(&[2]),
+        "and the new seen regions"
+    );
     assert_eq!(index.touching(&regions(&[1])), vec![a]);
 
     // A refreshed footprint leaves its old regions and joins its new ones.

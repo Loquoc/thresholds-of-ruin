@@ -12,6 +12,7 @@ fn local(region: u64) -> CommitAccess {
             regions: regions(&[region]),
             ..ReadSet::default()
         }),
+        host_reads: None,
         writes: WriteSet {
             regions: regions(&[region]),
             world: BTreeSet::from([WorldState::Events, WorldState::Tick]),
@@ -38,6 +39,11 @@ fn independent_commits_run_together_up_to_the_worker_count() {
 fn a_commit_waits_for_the_last_writer_of_what_it_read() {
     let chain: Vec<_> = (0..4).map(|_| local(1)).collect();
     assert_eq!(lookahead_rate(&chain, 4), 1.0);
+    assert_eq!(
+        lookahead_waits(&chain, 4),
+        BTreeMap::from([("region".to_owned(), 3)]),
+        "each later commit waits for the region its predecessor wrote"
+    );
 
     // Region 2's second commit can run ahead of region 1's chain.
     let log = vec![local(1), local(1), local(2), local(2)];
@@ -58,10 +64,39 @@ fn barriers_wait_for_everything_and_everything_waits_for_them() {
     ] {
         let log = vec![local(1), local(2), barrier, local(1), local(2)];
         assert_eq!(lookahead_rate(&log, 4), 5.0 / 3.0);
+        assert_eq!(
+            lookahead_waits(&log, 4),
+            BTreeMap::from([("barrier".to_owned(), 1), ("fence".to_owned(), 2)])
+        );
     }
     // Commit-ordered world-wide writes alone are not barriers.
     let log = vec![local(1), local(2), local(3), local(4)];
     assert_eq!(lookahead_rate(&log, 4), 4.0);
+}
+
+#[test]
+fn keyed_world_state_orders_only_its_readers() {
+    let mut admits = local(2);
+    admits.writes.world.insert(WorldState::IntentionCount);
+    let mut reads_count = local(3);
+    reads_count
+        .reads
+        .as_mut()
+        .unwrap()
+        .world
+        .insert(WorldState::IntentionCount);
+    assert!(!barrier(&admits));
+    // Region 3's reader of the count waits for region 2's writer; region 4
+    // runs beside them.
+    let log = vec![admits.clone(), reads_count.clone(), local(4)];
+    assert_eq!(lookahead_rate(&log, 4), 1.5);
+    assert_eq!(
+        lookahead_waits(&log, 4),
+        BTreeMap::from([("IntentionCount".to_owned(), 1)]),
+        "the wait names the keyed state"
+    );
+    let log = vec![admits, local(3), local(4)];
+    assert_eq!(lookahead_rate(&log, 4), 3.0);
 }
 
 #[test]
@@ -116,4 +151,63 @@ fn only_a_begun_transaction_logs_its_reads() {
         .iter()
         .all(|access| access.writes.regions == regions(&[1])));
     assert!(take().is_empty());
+}
+
+#[test]
+fn host_scans_are_reported_apart_and_never_block() {
+    let mut host = local(1);
+    host.host_reads = scanning().reads;
+    assert!(!barrier(&host), "the commit thread's scans block nothing");
+    let log = vec![host, local(2), scanning()];
+    assert_eq!(lookahead_rate(&log, 4), 1.5);
+    let report = summary(&log);
+    assert_eq!(report["host_phase_commits"], 1);
+    assert_eq!(report["barriers"], 1);
+    assert_eq!(report["host_scans_by_site"]["somewhere.rs:1"], 1);
+    assert_eq!(report["host_read_regions"]["1"], 1);
+    assert_eq!(report["scans_by_site"]["somewhere.rs:1"], 1);
+}
+
+#[test]
+fn the_host_phase_splits_a_recorded_transaction() {
+    let _ = take();
+    let mut base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let mut spawn = |region, x| {
+        let location = tor_world::Location {
+            region: RegionId(region),
+            position: tor_world::Position { x, y: 1, z: 0 },
+        };
+        base.spawn_actor(location, std::num::NonZeroU64::new(100).unwrap())
+            .unwrap()
+    };
+    let actor = spawn(1, 1);
+    spawn(2, 2);
+    let result = base.clone();
+
+    begin();
+    // The simulation reads one actor; the host then walks every actor.
+    assert_eq!(result.known_actor_region(actor), Some(RegionId(1)));
+    host_phase();
+    assert!(result.loaded_actor_ids().count() > 1);
+    commit(true, &base, &result);
+    // An unsplit commit keeps every read as a simulation read.
+    begin();
+    assert!(result.loaded_actor_ids().count() > 1);
+    commit(true, &base, &result);
+    // Marking the host phase outside a recorded transaction does nothing.
+    host_phase();
+    commit(false, &base, &result);
+
+    let log = take();
+    assert_eq!(log.len(), 3);
+    assert!(log[0].reads.is_some() && log[0].host_reads.is_some());
+    assert!(log[1].reads.is_some() && log[1].host_reads.is_none());
+    assert!(log[2].reads.is_none() && log[2].host_reads.is_none());
+    if s::read_set::Recording::available() {
+        let reads = log[0].reads.as_ref().unwrap();
+        assert_eq!(reads.regions, BTreeSet::from([RegionId(1)]));
+        assert!(!reads.scanned() && !barrier(&log[0]));
+        assert!(log[0].host_reads.as_ref().unwrap().scanned());
+        assert!(barrier(&log[1]));
+    }
 }

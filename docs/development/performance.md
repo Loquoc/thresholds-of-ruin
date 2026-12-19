@@ -1470,7 +1470,10 @@ load run. Preserve replay evidence separately from latency acceptance.
 Built with `--features read-sets`, the direct report adds `access_sets`: each
 measured commit's read and write regions, the call sites that scanned every
 region, world-wide writes, and an estimate of how many commits could run per
-step if workers ran ahead in commit order. Recording slows the run, so these
+step if workers ran ahead in commit order. An AI turn's reads are split at the
+end of the simulation's execution: `host_scans_by_site` and
+`host_read_regions` report what the host read afterwards on the commit thread,
+which the estimate doesn't count as conflicts. Recording slows the run, so these
 builds are for the parallel-regions measurements only, never for latency.
 The [parallel-regions plan](../plans/parallel-regions.md) records the results.
 
