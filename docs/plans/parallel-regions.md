@@ -468,7 +468,8 @@ The close-out order:
    differently: advances read every loaded region; see below.)
 5. **Re-measure and decide.** Phase 4 goes ahead only if the estimate,
    charging the commit thread's serial cost, still clears two commits per
-   step with four workers.
+   step with four workers. (Done: it does not; see
+   [the decision](#serial-cost-and-the-phase-4-decision-december-19-2026).)
 
 **Intention queue, done.** An intention's identity now comes from the
 namespace of the region its actor is in when it is issued, as actor and item
@@ -614,12 +615,14 @@ every transition, so the set of regions read can't change unseen. An advance
 then waits only for the regions' latest writers, not for every earlier
 commit.
 
-Resolving due preparations as separate region work was measured first and
-dropped. The estimate replayed each clock advance that wrote every region as
+Resolving due preparations as separate region work was estimated first and
+set aside. The estimate replayed each clock advance that wrote every region as
 a clock unit and one unit per region, each reading and writing its own
-region. Even with free region units, four workers gained about 0.05 commits
-per step. The strikes fall due in every region at the same tick, and each
-region's later turns depend on its own strikes however the work is split.
+region. At one step per commit, even free region units gained four workers
+about 0.05 commits per step: each region's later turns depend on its own
+strikes however the work is split. Measured time reverses this (see the
+[serial-cost measurement](#serial-cost-and-the-phase-4-decision-december-19-2026)):
+an advance costs several turns.
 
 The same 64-step run, with gameplay and saved bytes unchanged:
 
@@ -634,6 +637,72 @@ theft, and the 488 advances still read every loaded region, since a world
 with gravity integrates every actor each tick. A rest index, visiting only
 actors that may move, would let an advance read just the regions with due
 work; the estimate, keeping the other barriers, puts that at 2.37.
+
+### Serial cost and the phase 4 decision, December 19, 2026
+
+The estimates above give every commit one step. The access log now times each
+commit on the engine thread and splits the time in two. The execution, from
+capturing the candidate to the end of the simulation's execution, is what a
+worker would run. Everything else is serial: the host's work afterwards,
+publication, and the time between commits (scheduling, saving and the
+bench's driver). `charged_speedup` replays the log with one commit thread and
+N workers besides it, so two workers can exceed twice one thread. An execution starts when a worker is free and every commit it
+depends on has committed. A commit's serial part runs after its execution
+and after the previous commit, in commit order. The speedup is the
+single-thread time divided by the replay's.
+
+On the same 64-step run (one run; three more agreed within 6%):
+
+| Measure | Value |
+| --- | ---: |
+| Execution time | 3,738 ms |
+| Serial time, recording included | 2,175 ms (37%) |
+| Serial time without the `read-sets` recording | about 1,745 ms (32%) |
+| Clock advances' share of execution | 860 ms in 488 commits (23%) |
+| Mean execution, AI turn / clock advance | 0.23 ms / 1.76 ms |
+
+Recording barely changes the execution (3,650 ms of simulation without it,
+3,710 ms with it), but adds about 350 ms of serial time, mostly the write set
+computed at each commit. The estimates below scale serial time
+down to the unrecorded run. About 970 ms of that serial time is in no named
+engine phase.
+
+| Model, 2 / 4 / 8 workers | Speedup |
+| --- | ---: |
+| Commits wait for their dependencies' commits (as measured) | 1.38 / 1.39 / 1.39 |
+| No dependencies: serial time alone bounds it | 2.93 / 3.14 / 3.14 |
+| No serial time: dependencies alone | 1.38 / 1.56 / 1.64 |
+| Same-region successors wait only for the predecessor's execution | 1.61 / 1.61 / 1.61 |
+| That, with clock advances split into region units | 1.79 / 1.82 / 1.82 |
+| That, with half the serial time | 2.14 / 2.14 / 2.16 |
+
+The fourth row models the planned region workers: a worker runs its region's
+actions in order on its own copy, so it need not wait for the commit thread
+between them. The last two rows are what-ifs, not measurements: each clock
+advance's execution split evenly into one unit per region it wrote, and serial
+time halved.
+
+**Phase 4 does not go ahead now.** Charging the commit thread's serial cost,
+four workers reach 1.4 to 1.6 times one thread, short of the 2.0 the plan
+requires. Two costs, not read sets, now bound it:
+
+- **The serial commit thread**, a third of the engine's time. Even with no
+  dependencies at all, it caps the speedup near 3. Publication (370 ms),
+  observer perception (270 ms), region transitions (200 ms), journal
+  serialization (140 ms) and the unattributed 970 ms are the targets.
+- **Clock advances**, a quarter of the execution. Each settles every region's
+  due strikes and integrates every actor in one commit, and every later
+  commit waits for it. Splitting that work into region units, the plan's
+  original step 4, matters once time is charged.
+
+Only both together clear 2.0 with four workers, and only in the region-worker
+model. A tie order that doesn't run one region's turns back to back would help
+further; region-keyed identities make same-region actors adjacent at equal
+readiness. It changes which turn runs first, so it is a gameplay decision.
+Shrinking the serial commit pays off without phase 4, since it is a third of
+single-thread time. It is the proposed next milestone, with region work for
+clock advances after it, and a new measurement before any speculation
+runtime.
 
 ### Settled boundaries and audiences
 

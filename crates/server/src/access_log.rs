@@ -9,9 +9,16 @@
 //! observations) runs on the commit thread in commit order, so it adds serial
 //! cost but never invalidates work run ahead. Commands are not split: all of
 //! their reads count as simulation reads.
+//!
+//! Each commit is timed the same way. Its execution, from capturing the
+//! candidate to the end of the simulation's execution, is what a worker would
+//! run. Everything else on the engine thread is serial: the host's work after
+//! the execution, publication, and whatever ran between the previous commit
+//! and this capture, such as scheduling, saving and abandoned candidates.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::time::{Duration, Instant};
 
 use tor_simulation::read_set::{ReadSet, Recording};
 use tor_simulation::{Game, WorldState, WriteSet};
@@ -26,6 +33,17 @@ pub struct CommitAccess {
     pub reads: Option<ReadSet>,
     pub host_reads: Option<ReadSet>,
     pub writes: WriteSet,
+    pub timing: CommitTiming,
+}
+
+/// How long one commit took on the engine thread, split into the part a
+/// worker could run ahead and the part only the commit thread can run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommitTiming {
+    /// The simulation's execution of a recorded command or AI turn.
+    pub execute: Duration,
+    /// Everything else since the previous commit.
+    pub serial: Duration,
 }
 
 // The engine commits on one thread, so the log is per thread too.
@@ -33,11 +51,16 @@ thread_local! {
     static ACTIVE: RefCell<Option<Recording>> = const { RefCell::new(None) };
     static SIMULATION: RefCell<Option<ReadSet>> = const { RefCell::new(None) };
     static LOG: RefCell<Vec<CommitAccess>> = const { RefCell::new(Vec::new()) };
+    static BEGAN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static HOSTED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static COMMITTED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Start recording a transaction on this thread, abandoning any earlier one
 /// that never committed.
 pub(crate) fn begin() {
+    BEGAN.set(Some(Instant::now()));
+    HOSTED.set(None);
     SIMULATION.with(|simulation| simulation.borrow_mut().take());
     ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
@@ -52,6 +75,7 @@ pub(crate) fn host_phase() {
     ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
         if let Some(recording) = active.take() {
+            HOSTED.set(Some(Instant::now()));
             SIMULATION.with(|simulation| *simulation.borrow_mut() = Some(recording.finish()));
             *active = Some(Recording::start());
         }
@@ -76,18 +100,45 @@ pub(crate) fn commit(recorded: bool, base: &Game, result: &Game) {
     };
     let (reads, host_reads) = (resolve(reads), resolve(host_reads));
     let writes = result.write_set_since(base);
+    let timing = commit_timing(recorded);
     LOG.with(|log| {
         log.borrow_mut().push(CommitAccess {
             reads,
             host_reads,
             writes,
+            timing,
         })
     });
+}
+
+/// Time the commit ending now. An unrecorded commit is serial throughout.
+fn commit_timing(recorded: bool) -> CommitTiming {
+    let now = Instant::now();
+    let previous = COMMITTED.replace(Some(now));
+    let (began, hosted) = (BEGAN.take(), HOSTED.take());
+    let since = |from: Option<Instant>, to: Instant| {
+        from.map_or(Duration::ZERO, |from| to.saturating_duration_since(from))
+    };
+    match began.filter(|_| recorded) {
+        Some(began) => {
+            let executed = hosted.unwrap_or(now);
+            CommitTiming {
+                execute: executed.saturating_duration_since(began),
+                serial: since(previous, began) + now.saturating_duration_since(executed),
+            }
+        }
+        None => CommitTiming {
+            execute: Duration::ZERO,
+            serial: since(previous.or(began), now),
+        },
+    }
 }
 
 /// Every commit logged on this thread so far, oldest first, leaving the log
 /// empty.
 pub fn take() -> Vec<CommitAccess> {
+    // The next commit is timed from its own capture, not from the last one.
+    COMMITTED.set(None);
     LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
@@ -111,6 +162,48 @@ fn barrier(access: &CommitAccess) -> bool {
 /// later commit waits for it.
 pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
     lookahead(log, workers).0
+}
+
+/// How many times faster than one thread the log would run if `workers` ran
+/// executions ahead and one commit thread ran the serial parts, in commit
+/// order. An execution starts once a worker is free and every commit it
+/// depends on, as in [`lookahead_rate`], has committed. A commit's serial part
+/// starts once its execution is done and the previous commit has committed.
+pub fn charged_speedup(log: &[CommitAccess], workers: usize) -> f64 {
+    let total: Duration = log.iter().map(|a| a.timing.execute + a.timing.serial).sum();
+    let mut free: BinaryHeap<std::cmp::Reverse<Duration>> = (0..workers.max(1))
+        .map(|_| std::cmp::Reverse(Duration::ZERO))
+        .collect();
+    let mut written: BTreeMap<RegionId, Duration> = BTreeMap::new();
+    let mut keyed: BTreeMap<WorldState, Duration> = BTreeMap::new();
+    let (mut fence, mut committed) = (Duration::ZERO, Duration::ZERO);
+    for access in log {
+        let ready = if barrier(access) {
+            committed
+        } else {
+            let reads = access.reads.as_ref().expect("recorded");
+            let regions = reads.regions.iter().filter_map(|r| written.get(r));
+            let world = reads.world.iter().filter_map(|state| keyed.get(state));
+            regions.chain(world).copied().fold(fence, Duration::max)
+        };
+        let std::cmp::Reverse(worker) = free.pop().expect("worker");
+        let executed = ready.max(worker) + access.timing.execute;
+        free.push(std::cmp::Reverse(executed));
+        committed = committed.max(executed) + access.timing.serial;
+        if barrier(access) {
+            fence = committed;
+        }
+        for region in &access.writes.regions {
+            written.insert(*region, committed);
+        }
+        for state in access.writes.world.iter().filter(|s| s.reads_recorded()) {
+            keyed.insert(*state, committed);
+        }
+    }
+    if committed.is_zero() {
+        return 0.0;
+    }
+    total.as_secs_f64() / committed.as_secs_f64()
 }
 
 /// [`lookahead_rate`], and what held each commit that waited for an earlier
@@ -242,7 +335,21 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
             "8": lookahead_rate(log, 8),
         },
         "lookahead_waits_4_workers": lookahead_waits(log, 4),
+        "timing_ms": {
+            "execute": ms(log.iter().map(|a| a.timing.execute).sum()),
+            "serial": ms(log.iter().map(|a| a.timing.serial).sum()),
+        },
+        "speedup_charging_serial_cost": {
+            "assumes": "measured execution runs on workers; every other part of each commit, and the time between commits, runs on one commit thread in commit order",
+            "2": charged_speedup(log, 2),
+            "4": charged_speedup(log, 4),
+            "8": charged_speedup(log, 8),
+        },
     })
+}
+
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
 }
 
 #[cfg(test)]

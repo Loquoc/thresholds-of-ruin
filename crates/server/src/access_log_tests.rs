@@ -17,6 +17,18 @@ fn local(region: u64) -> CommitAccess {
             regions: regions(&[region]),
             world: BTreeSet::from([WorldState::Events, WorldState::Tick]),
         },
+        timing: CommitTiming::default(),
+    }
+}
+
+/// [`local`], taking `execute` and then `serial` milliseconds.
+fn timed(region: u64, execute: u64, serial: u64) -> CommitAccess {
+    CommitAccess {
+        timing: CommitTiming {
+            execute: Duration::from_millis(execute),
+            serial: Duration::from_millis(serial),
+        },
+        ..local(region)
     }
 }
 
@@ -225,4 +237,74 @@ fn the_host_phase_splits_a_recorded_transaction() {
         assert!(log[0].host_reads.as_ref().unwrap().scanned());
         assert!(barrier(&log[1]));
     }
+}
+
+#[test]
+fn independent_executions_run_together_and_serial_parts_queue() {
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 10, 0)).collect();
+    assert_eq!(charged_speedup(&log, 4), 4.0);
+    assert_eq!(charged_speedup(&log, 2), 2.0);
+    // Executions overlap, but the commit thread runs each serial part in
+    // turn: commits end at 10, 11, 12 and 13 of 40 serial milliseconds.
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 9, 1)).collect();
+    assert!((charged_speedup(&log, 8) - 40.0 / 13.0).abs() < 1e-9);
+    // Serial work alone gains nothing.
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 0, 10)).collect();
+    assert_eq!(charged_speedup(&log, 4), 1.0);
+    assert_eq!(charged_speedup(&[], 4), 0.0);
+}
+
+#[test]
+fn an_execution_waits_for_the_commit_of_what_it_read() {
+    // Each execution reads the region the previous commit wrote, so it starts
+    // only after that commit's serial part: nothing overlaps.
+    let chain: Vec<_> = (0..4).map(|_| timed(1, 9, 1)).collect();
+    assert_eq!(charged_speedup(&chain, 4), 1.0);
+    // A barrier waits for every earlier commit, and later commits wait for it.
+    let mut barrier = timed(2, 9, 1);
+    barrier.reads = scanning().reads;
+    let log = vec![timed(1, 9, 1), barrier, timed(3, 9, 1)];
+    assert_eq!(charged_speedup(&log, 4), 1.0);
+}
+
+#[test]
+fn each_commit_is_timed_as_execution_and_serial_work() {
+    let _ = take();
+    let base = s::Game::two_room_in_stone(42, crate::engine::diagnostic_content().unwrap());
+    let result = base.clone();
+    let pause = Duration::from_millis(5);
+    let wait = || std::thread::sleep(pause);
+
+    // A split AI turn: the host's part after its execution is serial.
+    begin();
+    wait();
+    host_phase();
+    wait();
+    commit(true, &base, &result);
+    // An unsplit command executes throughout; the time since the previous
+    // commit is serial.
+    wait();
+    begin();
+    wait();
+    commit(true, &base, &result);
+    // An unrecorded commit is serial throughout.
+    wait();
+    begin();
+    wait();
+    commit(false, &base, &result);
+
+    let log = take();
+    assert_eq!(log.len(), 3);
+    let [split, unsplit, unrecorded] = [log[0].timing, log[1].timing, log[2].timing];
+    assert!(split.execute >= pause && split.serial >= pause, "{split:?}");
+    assert!(
+        unsplit.execute >= pause && unsplit.serial >= pause,
+        "{unsplit:?}"
+    );
+    assert!(
+        unrecorded.execute.is_zero() && unrecorded.serial >= 2 * pause,
+        "{unrecorded:?}"
+    );
+    let report = summary(&log);
+    assert!(report["timing_ms"]["serial"].as_f64().unwrap() >= 20.0);
 }
