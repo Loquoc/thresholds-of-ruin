@@ -1476,7 +1476,11 @@ end of the simulation's execution: `host_scans_by_site` and
 which the estimate doesn't count as conflicts. `units` divides each recorded
 execution into framing, the action, clock advances and preparation visits;
 `speedup_in_units` schedules those units as commits of their own, and
-`unit_waits_ms_4_workers` names what held them. Recording slows the run, so these
+`unit_waits_ms_4_workers` names what held them. `speedup_forwarding` and
+`speedup_in_units_forwarding` let an execution read an earlier commit's
+writes once that commit has executed, not committed, and
+`speedup_in_units_host_on_workers` moves the host's work, timed as
+`timing_ms.host`, onto the workers. Recording slows the run, so these
 builds are for the parallel-regions measurements only, never for latency.
 The [parallel-regions plan](../plans/parallel-regions.md) records the results.
 

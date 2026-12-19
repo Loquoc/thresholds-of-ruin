@@ -58,6 +58,7 @@ fn of_units(units: Vec<UnitAccess>, serial: u64) -> CommitAccess {
         timing: CommitTiming {
             execute: units.iter().map(|unit| unit.execute).sum(),
             serial: Duration::from_millis(serial),
+            host: Duration::ZERO,
         },
         units,
     }
@@ -69,6 +70,7 @@ fn timed(region: u64, execute: u64, serial: u64) -> CommitAccess {
         timing: CommitTiming {
             execute: Duration::from_millis(execute),
             serial: Duration::from_millis(serial),
+            host: Duration::ZERO,
         },
         ..local(region)
     }
@@ -339,6 +341,12 @@ fn each_commit_is_timed_as_execution_and_serial_work() {
     assert_eq!(log.len(), 3);
     let [split, unsplit, unrecorded] = [log[0].timing, log[1].timing, log[2].timing];
     assert!(split.execute >= pause && split.serial >= pause, "{split:?}");
+    // The host's part is the split commit's serial work after its execution.
+    assert!(
+        split.host >= pause && split.host <= split.serial,
+        "{split:?}"
+    );
+    assert!(unsplit.host.is_zero() && unrecorded.host.is_zero());
     assert!(
         unsplit.execute >= pause && unsplit.serial >= pause,
         "{unsplit:?}"
@@ -467,6 +475,66 @@ fn other_commits_wait_only_for_what_a_commit_wrote_in_the_end() {
     reads_count.reads.world.insert(WorldState::IntentionCount);
     let log = vec![of_units(vec![takes, reads_count], 0)];
     assert_eq!(charged_speedup_in_units(&log, 4), 1.0);
+}
+
+#[test]
+fn forwarding_lets_an_execution_read_a_write_before_it_commits() {
+    // Each commit reads the region the one before wrote. Without
+    // forwarding nothing overlaps. Forwarding, each execution starts when
+    // the previous one ends, while the commit thread runs 1 ms behind:
+    // executions end at 9, 18, 27 and 36, commits at 10, 19, 28 and 37.
+    let chain: Vec<_> = (0..4).map(|_| timed(1, 9, 1)).collect();
+    assert_eq!(charged_speedup(&chain, 4), 1.0);
+    assert!((charged_speedup_forwarding(&chain, 4) - 40.0 / 37.0).abs() < 1e-9);
+    // Independent commits gain nothing more from it.
+    let log: Vec<_> = (1..=4).map(|region| timed(region, 9, 1)).collect();
+    assert_eq!(
+        charged_speedup_forwarding(&log, 8),
+        charged_speedup(&log, 8)
+    );
+    // Units forward the same way: the second commit's unit reads region 1
+    // once the first commit's unit has executed, at 10 ms, not after the
+    // first commit's 10 ms serial part.
+    let log = vec![
+        of_units(vec![unit(1, 10)], 10),
+        of_units(vec![unit(1, 10)], 0),
+    ];
+    assert!((charged_speedup_in_units(&log, 4) - 30.0 / 30.0).abs() < 1e-9);
+    assert!((charged_speedup_in_units_forwarding(&log, 4) - 30.0 / 20.0).abs() < 1e-9);
+}
+
+#[test]
+fn host_work_on_workers_moves_its_time_and_reads_into_the_last_unit() {
+    // Each commit's unit runs 10 ms, then 10 ms of serial work, 8 of them
+    // the host's, which reads only the commit's own region but also scans.
+    let hosted = |region| {
+        let mut access = of_units(vec![unit(region, 10)], 10);
+        access.timing.host = Duration::from_millis(8);
+        let mut reads = ReadSet {
+            regions: regions(&[region]),
+            ..ReadSet::default()
+        };
+        reads.scans.insert("somewhere.rs:1".into(), 3);
+        access.host_reads = Some(reads);
+        access
+    };
+    // On the commit thread: commits at 20 and 30 ms, of 40 ms of work.
+    let log = vec![hosted(1), hosted(2)];
+    assert!((charged_speedup_in_units(&log, 4) - 40.0 / 30.0).abs() < 1e-9);
+    // On the workers, without the scan: both units run 18 ms side by side,
+    // and the commits' 2 ms serial parts end at 20 and 22 ms.
+    assert!((charged_speedup_with_host_on_workers(&log, 4) - 40.0 / 22.0).abs() < 1e-9);
+    // The host's reads order the unit: reading the first commit's region,
+    // the second waits for it to commit at 20 ms, and ends at 40.
+    let mut reads_first = hosted(2);
+    reads_first
+        .host_reads
+        .as_mut()
+        .unwrap()
+        .regions
+        .insert(RegionId(1));
+    let log = vec![hosted(1), reads_first];
+    assert_eq!(charged_speedup_with_host_on_workers(&log, 4), 1.0);
 }
 
 #[test]

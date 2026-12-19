@@ -70,6 +70,9 @@ pub struct CommitTiming {
     pub execute: Duration,
     /// Everything else since the previous commit.
     pub serial: Duration,
+    /// The part of `serial` that was the host's work after a split
+    /// execution, up to the commit.
+    pub host: Duration,
 }
 
 // The engine commits on one thread, so the log is per thread too.
@@ -193,11 +196,13 @@ fn commit_timing(recorded: bool) -> CommitTiming {
             CommitTiming {
                 execute: executed.saturating_duration_since(began),
                 serial: since(previous, began) + now.saturating_duration_since(executed),
+                host: since(hosted, now),
             }
         }
         None => CommitTiming {
             execute: Duration::ZERO,
             serial: since(previous.or(began), now),
+            host: Duration::ZERO,
         },
     }
 }
@@ -257,7 +262,7 @@ fn commit_local(writes: &WriteSet) -> bool {
 
 /// What [`charged`] schedules: a commit, or one unit of a commit.
 struct Piece<'a> {
-    reads: Option<&'a ReadSet>,
+    reads: Option<Cow<'a, ReadSet>>,
     writes: &'a WriteSet,
     /// What later commits see of `writes`: the commit's own writes that no
     /// later unit of the commit writes again.
@@ -274,7 +279,7 @@ struct Piece<'a> {
 impl<'a> Piece<'a> {
     fn commit(access: &'a CommitAccess) -> Self {
         Self {
-            reads: access.reads.as_ref(),
+            reads: access.reads.as_ref().map(Cow::Borrowed),
             writes: &access.writes,
             published: Cow::Borrowed(&access.writes),
             execute: access.timing.execute,
@@ -288,6 +293,13 @@ impl<'a> Piece<'a> {
     /// The commit's units in order, the last carrying the commit's serial
     /// part, or the whole commit when it has no units.
     fn units(access: &'a CommitAccess) -> Vec<Self> {
+        Self::units_with(access, false)
+    }
+
+    /// [`Piece::units`], with the host's work after the execution moved
+    /// into the last unit when `host_on_workers`: its time leaves the
+    /// serial part, and its reads, without their scans, join the unit's.
+    fn units_with(access: &'a CommitAccess, host_on_workers: bool) -> Vec<Self> {
         if access.units.is_empty() {
             return vec![Self::commit(access)];
         }
@@ -309,20 +321,31 @@ impl<'a> Piece<'a> {
         }
         published.reverse();
         let last = access.units.len() - 1;
+        let host = access.host_reads.as_ref().filter(|_| host_on_workers);
         (access.units.iter().zip(published).enumerate())
-            .map(|(index, (unit, published))| Self {
-                reads: Some(&unit.reads),
-                writes: &unit.writes,
-                published: Cow::Owned(published),
-                execute: unit.execute,
-                serial: if index == last {
-                    access.timing.serial
-                } else {
-                    Duration::ZERO
-                },
-                unit: true,
-                kind: Some(unit.kind),
-                first: index == 0,
+            .map(|(index, (unit, published))| {
+                let mut piece = Self {
+                    reads: Some(Cow::Borrowed(&unit.reads)),
+                    writes: &unit.writes,
+                    published: Cow::Owned(published),
+                    execute: unit.execute,
+                    serial: Duration::ZERO,
+                    unit: true,
+                    kind: Some(unit.kind),
+                    first: index == 0,
+                };
+                if index == last {
+                    piece.serial = access.timing.serial;
+                    if let Some(host) = host {
+                        let mut reads = unit.reads.clone();
+                        reads.regions.extend(host.regions.iter().copied());
+                        reads.world.extend(host.world.iter().copied());
+                        piece.reads = Some(Cow::Owned(reads));
+                        piece.execute += access.timing.host;
+                        piece.serial = piece.serial.saturating_sub(access.timing.host);
+                    }
+                }
+                piece
             })
             .collect()
     }
@@ -343,7 +366,15 @@ pub fn lookahead_rate(log: &[CommitAccess], workers: usize) -> f64 {
 /// depends on, as in [`lookahead_rate`], has committed. A commit's serial part
 /// starts once its execution is done and the previous commit has committed.
 pub fn charged_speedup(log: &[CommitAccess], workers: usize) -> f64 {
-    charged(log.iter().map(Piece::commit), workers).0
+    charged(log.iter().map(Piece::commit), workers, false).0
+}
+
+/// [`charged_speedup`] if an execution could read what an earlier commit
+/// wrote as soon as that commit's execution ended, rather than once it
+/// committed: a runtime that forwards uncommitted results in commit order
+/// and validates them at commit. It assumes no execution is ever redone.
+pub fn charged_speedup_forwarding(log: &[CommitAccess], workers: usize) -> f64 {
+    charged(log.iter().map(Piece::commit), workers, true).0
 }
 
 /// [`charged_speedup`] with each recorded commit's units as commits of their
@@ -355,7 +386,13 @@ pub fn charged_speedup(log: &[CommitAccess], workers: usize) -> f64 {
 /// commit undoes or writes again orders nothing outside it. A unit that
 /// writes transaction-scoped state is a barrier within its commit only.
 pub fn charged_speedup_in_units(log: &[CommitAccess], workers: usize) -> f64 {
-    charged(log.iter().flat_map(Piece::units), workers).0
+    charged(log.iter().flat_map(Piece::units), workers, false).0
+}
+
+/// [`charged_speedup_in_units`], forwarding as [`charged_speedup_forwarding`]
+/// does.
+pub fn charged_speedup_in_units_forwarding(log: &[CommitAccess], workers: usize) -> f64 {
+    charged(log.iter().flat_map(Piece::units), workers, true).0
 }
 
 /// What held the units of [`charged_speedup_in_units`] after a worker was
@@ -365,13 +402,26 @@ pub fn charged_speedup_in_units(log: &[CommitAccess], workers: usize) -> f64 {
 /// earlier unit's write in the same commit, `local barrier` for a
 /// commit-local unit or the latest one. Ties name the first of those.
 pub fn unit_waits(log: &[CommitAccess], workers: usize) -> BTreeMap<String, f64> {
-    charged(log.iter().flat_map(Piece::units), workers).1
+    charged(log.iter().flat_map(Piece::units), workers, false).1
 }
 
-/// The speedup, and what the pieces waited for; see [`unit_waits`].
+/// [`charged_speedup_in_units`] if the host's work after each split
+/// execution ran on the workers, as the last unit of its commit, and read
+/// only the regions and keyed state it reads now, without its scans: what
+/// narrowing the host phase could buy at most.
+pub fn charged_speedup_with_host_on_workers(log: &[CommitAccess], workers: usize) -> f64 {
+    let pieces = log
+        .iter()
+        .flat_map(|access| Piece::units_with(access, true));
+    charged(pieces, workers, false).0
+}
+
+/// The speedup, and what the pieces waited for; see [`unit_waits`]. With
+/// `forward`, a write is visible to later commits once its execution ends.
 fn charged<'a>(
     pieces: impl Iterator<Item = Piece<'a>>,
     workers: usize,
+    forward: bool,
 ) -> (f64, BTreeMap<String, f64>) {
     let mut waits = BTreeMap::<String, f64>::new();
     let mut total = Duration::ZERO;
@@ -396,14 +446,15 @@ fn charged<'a>(
             local_keyed.clear();
             (local_fence, local_executed) = (Duration::ZERO, Duration::ZERO);
         }
-        let (barrier, local) = match piece.reads.filter(|_| piece.unit) {
+        let reads = piece.reads.as_deref();
+        let (barrier, local) = match reads.filter(|_| piece.unit) {
             Some(reads) => (
                 unit_barrier(reads, piece.writes),
                 commit_local(piece.writes),
             ),
-            None => (barrier_of(piece.reads, piece.writes), false),
+            None => (barrier_of(reads, piece.writes), false),
         };
-        let (ready, cause) = match piece.reads.filter(|_| !barrier) {
+        let (ready, cause) = match reads.filter(|_| !barrier) {
             None => (committed.max(local_executed), "barrier".to_owned()),
             Some(reads) => {
                 let mut held = (fence, "fence".to_owned());
@@ -447,11 +498,12 @@ fn charged<'a>(
         for state in piece.writes.world.iter().filter(|s| s.reads_recorded()) {
             local_keyed.insert(*state, executed);
         }
+        let visible = if forward { executed } else { committed };
         for region in &piece.published.regions {
-            written.insert(*region, committed);
+            written.insert(*region, visible);
         }
         for state in piece.published.world.iter().filter(|s| s.reads_recorded()) {
-            keyed.insert(*state, committed);
+            keyed.insert(*state, visible);
         }
     }
     if committed.is_zero() {
@@ -592,6 +644,7 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
         "timing_ms": {
             "execute": ms(log.iter().map(|a| a.timing.execute).sum()),
             "serial": ms(log.iter().map(|a| a.timing.serial).sum()),
+            "host": ms(log.iter().map(|a| a.timing.host).sum()),
         },
         "speedup_charging_serial_cost": {
             "assumes": "measured execution runs on workers; every other part of each commit, and the time between commits, runs on one commit thread in commit order",
@@ -604,6 +657,24 @@ pub fn summary(log: &[CommitAccess]) -> serde_json::Value {
             "2": charged_speedup_in_units(log, 2),
             "4": charged_speedup_in_units(log, 4),
             "8": charged_speedup_in_units(log, 8),
+        },
+        "speedup_forwarding": {
+            "assumes": "as speedup_charging_serial_cost, but a write is visible to later executions once its execution ends, not once it commits, and nothing is redone",
+            "2": charged_speedup_forwarding(log, 2),
+            "4": charged_speedup_forwarding(log, 4),
+            "8": charged_speedup_forwarding(log, 8),
+        },
+        "speedup_in_units_forwarding": {
+            "assumes": "as speedup_in_units, forwarding as speedup_forwarding",
+            "2": charged_speedup_in_units_forwarding(log, 2),
+            "4": charged_speedup_in_units_forwarding(log, 4),
+            "8": charged_speedup_in_units_forwarding(log, 8),
+        },
+        "speedup_in_units_host_on_workers": {
+            "assumes": "as speedup_in_units, with the host's work after each execution on the workers, reading its regions and keyed state but not scanning",
+            "2": charged_speedup_with_host_on_workers(log, 2),
+            "4": charged_speedup_with_host_on_workers(log, 4),
+            "8": charged_speedup_with_host_on_workers(log, 8),
         },
         "units": unit_summary(log),
         "unit_waits_ms_4_workers": unit_waits(log, 4),

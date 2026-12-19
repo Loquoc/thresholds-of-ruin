@@ -866,6 +866,84 @@ depend less on whole regions (the visits read the action's region), or the
 serial part cut further, as the section above describes. Neither is a local
 change. Phase 4 remains unauthorized.
 
+### The host phase, and when writes become visible, December 19, 2026
+
+The host-phase milestone set out to index the host's three all-region scans
+(the observer list over every loaded actor, the footprint stamp table and the
+list of every preparation). The idea was that its reads would narrow, its
+serial time would shrink, and its work could later move to the workers.
+Measuring first changed the plan, and no index was built.
+
+**The scans cost almost nothing.** A 16-step instruction profile puts the
+host's serial work per AI turn at about 340,000 instructions, spread over
+many parts:
+
+| Part | Share |
+| --- | ---: |
+| Event facts for each affected observer | about 21% |
+| Region residency after the action | about 19% |
+| Journal encoding and queueing | about 15% |
+| Choosing affected observers | about 12% |
+| Reconciling actors | about 9% |
+| Projection checks | about 8% |
+| Map disclosure, intention changes, scene capture | about 15% |
+
+The scans sit inside the cheaper rows. Deriving intention changes, which
+lists every preparation, costs about 14,500 instructions per turn in all
+(about 4%). The stamp table and the observer list are a part of the
+affected-observer and reconciliation rows. Indexing the scans would narrow
+the recorded reads, but save at most a small part of those rows.
+
+**Host work isn't what bounds the estimate.** The access log now times the
+host's part of each commit (`timing.host`): about 2,000 of the roughly
+2,050 ms of recorded serial time. Two more estimates measure what moving it
+would buy:
+
+- `charged_speedup_with_host_on_workers` runs the host's work as part of each
+  commit's last unit, on the workers. The unit then also reads the host's
+  regions and keyed state, but without its scans, as if they were indexed.
+- A throwaway variant also dropped the host's reads entirely, the most that
+  any narrowing could give.
+
+**Writes become visible too late.** The estimates so far let an execution read
+an earlier commit's write only once that commit has committed, and commits
+happen in order. So depending on any recent commit means waiting for every
+earlier one. `charged_speedup_forwarding` instead lets an execution read an
+earlier commit's result as soon as that commit's execution ends: a runtime
+that forwards uncommitted results in commit order and validates them at
+commit, like multi-version designs such as Block-STM. It assumes no
+execution is redone, so it's an upper bound for such a runtime.
+
+Three recorded 64-step runs, 2 / 4 / 8 workers:
+
+| Estimate | Wait for the writer's commit | Forwarding |
+| --- | ---: | ---: |
+| Whole commits | 1.38 / 1.40 / 1.40 | 1.82 / 2.08 / 2.21 |
+| Units | 1.36 / 1.63 / 1.81 | 1.44 / 1.79 / 2.19 |
+| Units, host work on workers without scans | 1.35 / 1.61 / 1.75 | not measured |
+| Same, with no host reads at all (throwaway) | 1.36 / 1.63 / 1.78 | not measured |
+
+Moving the host's work to the workers makes the estimate slightly worse even
+without its scans. The host reads the regions around each commit (4 or 5 in
+most commits, all 20 in about 3,500), so as worker work it adds dependencies
+that the commit thread never had. Dropping its reads entirely only matches
+the units estimate. Taking about 2 s of serial work off the commit thread
+changes nothing, because the executions themselves form a chain.
+
+Forwarding is the only change measured here that crosses the plan's
+two-commits-per-step gate, and only for whole commits at 4 or more workers.
+Units do worse than whole commits with forwarding at 2 and 4 workers, since a
+unit's commit-local waits then dominate. So:
+
+- **The host phase stays on the commit thread.** Indexing its scans can
+  wait until host work has a reason to move.
+- **Serial cuts help a single-threaded server directly,** but they don't
+  raise the parallel estimate. Each of the parts above is a separate,
+  modest change.
+- **A parallel runtime would need forwarding to reach 2 on this bench,**
+  before charging for validation, redone executions and its own bookkeeping.
+  That is the phase 4 question, which remains unauthorized.
+
 ### Settled boundaries and audiences
 
 The post-action passes rest on one invariant: a committed game is *settled*.
