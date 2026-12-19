@@ -1473,7 +1473,10 @@ region, world-wide writes, and an estimate of how many commits could run per
 step if workers ran ahead in commit order. An AI turn's reads are split at the
 end of the simulation's execution: `host_scans_by_site` and
 `host_read_regions` report what the host read afterwards on the commit thread,
-which the estimate doesn't count as conflicts. Recording slows the run, so these
+which the estimate doesn't count as conflicts. `units` divides each recorded
+execution into framing, the action, clock advances and preparation visits;
+`speedup_in_units` schedules those units as commits of their own, and
+`unit_waits_ms_4_workers` names what held them. Recording slows the run, so these
 builds are for the parallel-regions measurements only, never for latency.
 The [parallel-regions plan](../plans/parallel-regions.md) records the results.
 

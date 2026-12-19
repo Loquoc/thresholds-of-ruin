@@ -49,6 +49,7 @@ impl Game {
                 skips.note_skipped(owner);
                 continue;
             }
+            crate::read_set::unit(crate::read_set::UnitKind::Visit, self);
             match self.visit_preparation(owner)? {
                 PreparationVisit::Unchanged => self.note_preparation_unchanged(&mut skips, owner),
                 PreparationVisit::Changed => {

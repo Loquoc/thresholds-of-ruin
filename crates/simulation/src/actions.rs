@@ -1352,6 +1352,9 @@ impl Game {
                 .min()
                 .unwrap_or(self.tick);
             let previous_tick = self.tick;
+            if next_tick != previous_tick {
+                crate::read_set::unit(crate::read_set::UnitKind::Clock, self);
+            }
             self.tick = self.advance_physics(next_tick)?;
             if self.region_transition_pending() {
                 break;

@@ -661,7 +661,11 @@ namespace would create it. Iterating every actor or item, or a world-wide
 index, is a scan, counted by call site. A pass that must visit every loaded
 actor or item, as a clock advance does, reads each loaded region instead
 (`read_set::loaded`): loading or unloading a region changes geometry, so the
-set can't change unseen. Recording exists only in tests and
+set can't change unseen. A recording is divided into units at the
+transaction's own boundaries (`read_set::unit`): the host transaction's
+opening and closing, the action, each clock advance and each preparation
+visit. Each unit keeps its reads, its time and a snapshot of where it began,
+so its writes can be told apart. Recording exists only in tests and
 with the simulation crate's `read-sets` feature; otherwise the hooks compile
 to nothing. Reads of state outside the two stores, such as geometry, content
 and scripts, aren't recorded: that state is world-wide, and a write to it

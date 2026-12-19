@@ -63,20 +63,117 @@ impl ReadSet {
 
 #[cfg(any(test, feature = "read-sets"))]
 mod active {
-    use super::ReadSet;
+    use super::{ReadSet, Unit, UnitKind};
     use std::cell::RefCell;
+    use std::time::Instant;
 
-    thread_local! {
-        pub(super) static RECORDING: RefCell<Option<ReadSet>> = const { RefCell::new(None) };
+    /// A running recording: every read, and the reads of the unit running
+    /// now (see [`super::unit()`]).
+    pub(super) struct Active {
+        pub(super) total: ReadSet,
+        pub(super) unit: ReadSet,
+        pub(super) kind: UnitKind,
+        pub(super) began: Instant,
+        pub(super) start: Option<crate::Game>,
+        pub(super) units: Vec<Unit>,
     }
 
-    pub(super) fn with(record: impl FnOnce(&mut ReadSet)) {
+    impl Active {
+        pub(super) fn new() -> Self {
+            Self {
+                total: ReadSet::default(),
+                unit: ReadSet::default(),
+                kind: UnitKind::Transition,
+                began: Instant::now(),
+                start: None,
+                units: Vec::new(),
+            }
+        }
+
+        /// End the running unit now and keep it.
+        pub(super) fn close(&mut self) {
+            let ended = Instant::now();
+            self.units.push(Unit {
+                kind: self.kind,
+                reads: std::mem::take(&mut self.unit),
+                execute: ended.saturating_duration_since(self.began),
+                start: self.start.take(),
+            });
+        }
+    }
+
+    thread_local! {
+        pub(super) static RECORDING: RefCell<Option<Active>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn with(mut record: impl FnMut(&mut ReadSet)) {
         RECORDING.with(|recording| {
-            if let Some(reads) = recording.borrow_mut().as_mut() {
-                record(reads);
+            if let Some(active) = recording.borrow_mut().as_mut() {
+                record(&mut active.total);
+                record(&mut active.unit);
             }
         });
     }
+}
+
+/// What starts a unit of a recorded transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnitKind {
+    /// Opening or closing a host transaction, and what the host did in its
+    /// candidate before opening it.
+    Framing,
+    /// The transition's own work, up to its first boundary.
+    Transition,
+    /// Moving the clock: physics, due timers and the sweeps that follow.
+    Clock,
+    /// One owner's preparation visit, and the pass's work up to the next.
+    Visit,
+}
+
+/// One part of a recorded transition, between two boundaries that
+/// `unit` marks. Units run in order; each sees the earlier units' writes.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    pub kind: UnitKind,
+    /// What the unit read.
+    pub reads: ReadSet,
+    /// How long it ran, without the recording's own snapshots.
+    pub execute: std::time::Duration,
+    /// The game when it began; `None` for the first unit, which began at the
+    /// transition's base. The next unit's start, or the transition's result,
+    /// is where it ended.
+    pub start: Option<crate::Game>,
+}
+
+/// Mark where the running transition's next unit, of `kind`, begins, at
+/// `game`. Measurement only: it keeps a snapshot of `game` so the units'
+/// writes can be told apart, and does nothing unless reads are recorded.
+#[inline]
+pub(crate) fn unit(kind: UnitKind, game: &crate::Game) {
+    #[cfg(any(test, feature = "read-sets"))]
+    active::RECORDING.with(|recording| {
+        if let Some(active) = recording.borrow_mut().as_mut() {
+            active.close();
+            active.kind = kind;
+            active.start = Some(game.clone());
+            active.began = std::time::Instant::now();
+        }
+    });
+    #[cfg(not(any(test, feature = "read-sets")))]
+    let _ = (kind, game);
+}
+
+/// Mark that a host transaction has just opened at `game`: the running unit
+/// was its framing, and the transition's own work begins.
+#[inline]
+pub(crate) fn framed(game: &crate::Game) {
+    #[cfg(any(test, feature = "read-sets"))]
+    active::RECORDING.with(|recording| {
+        if let Some(active) = recording.borrow_mut().as_mut() {
+            active.kind = UnitKind::Framing;
+        }
+    });
+    unit(UnitKind::Transition, game);
 }
 
 /// A read of world-wide `state` that records its readers.
@@ -149,7 +246,10 @@ pub(crate) fn unrecorded<R>(check: impl FnOnce() -> R) -> R {
 #[inline]
 pub(crate) fn loaded(regions: impl Iterator<Item = RegionId>) -> Loaded {
     #[cfg(any(test, feature = "read-sets"))]
-    active::with(|reads| reads.regions.extend(regions));
+    {
+        let regions: Vec<RegionId> = regions.collect();
+        active::with(|reads| reads.regions.extend(regions.iter().copied()));
+    }
     #[cfg(not(any(test, feature = "read-sets")))]
     let _ = regions;
     Loaded(())
@@ -206,7 +306,7 @@ impl Recording {
         active::RECORDING.with(|recording| {
             let mut recording = recording.borrow_mut();
             assert!(recording.is_none(), "one read recording per thread");
-            *recording = Some(ReadSet::default());
+            *recording = Some(active::Active::new());
         });
         Self(())
     }
@@ -218,18 +318,28 @@ impl Recording {
 
     /// Stop and return what was read. Empty when this build doesn't record.
     pub fn finish(self) -> ReadSet {
-        let reads = self.take();
-        std::mem::forget(self);
-        reads
+        self.finish_units().0
     }
 
-    fn take(&self) -> ReadSet {
+    /// Stop and return what was read, and the units `unit` divided it
+    /// into, in order: at least one when this build records.
+    pub fn finish_units(self) -> (ReadSet, Vec<Unit>) {
+        let finished = self.take();
+        std::mem::forget(self);
+        finished
+    }
+
+    fn take(&self) -> (ReadSet, Vec<Unit>) {
         #[cfg(any(test, feature = "read-sets"))]
         return active::RECORDING
             .with(|recording| recording.borrow_mut().take())
+            .map(|mut active| {
+                active.close();
+                (active.total, active.units)
+            })
             .unwrap_or_default();
         #[cfg(not(any(test, feature = "read-sets")))]
-        ReadSet::default()
+        Default::default()
     }
 }
 

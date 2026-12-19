@@ -779,7 +779,92 @@ it needs either the host phase moved into the workers, which first needs its
 reads narrowed to the regions it touches, or journal references encoded after
 the commit order is fixed. Both are larger changes. Meanwhile dependencies
 bound the speedup at least as much, so splitting clock advances into region
-units, the other half of the decision above, is the next step either way.
+units, the other half of the decision above, is the next step either way; see
+[units within a transaction](#units-within-a-transaction-december-19-2026).
+
+### Units within a transaction, December 19, 2026
+
+A recorded transaction is now divided into units at the boundaries the
+simulation already has (`read_set::unit`):
+
+- **Framing:** opening a host transaction, with whatever the host did in the
+  candidate before it, such as admitting the AI's intention, and closing it.
+- **Transition:** the action itself.
+- **Clock:** each clock advance, with physics, due timers and the sweeps that
+  follow.
+- **Visit:** each owner's preparation visit, in the pass's identity order.
+
+Gameplay order doesn't change. Each unit keeps its reads, its time and a
+snapshot of the game where it began. The access log takes each unit's writes
+from consecutive snapshots, and `charged_speedup_in_units` schedules units as
+commits of their own. The rules:
+
+- A unit waits for the earlier commits whose final writes it read, and for
+  the earlier units of its own commit that wrote what it read, but only until
+  they have executed.
+- Other commits see only what a commit wrote in the end. When one unit takes
+  an intention and a later unit queues one, the count doesn't order the next
+  commit.
+- Transaction-scoped state (`WorldState::Continuations`: host continuation,
+  region boundaries, the light settlement) is a barrier within its commit
+  only. Commits never write it, since each transaction leaves it as it found
+  it.
+
+The five copies of the host transaction's framing are now one helper,
+`Game::host_transaction`, which also marks the framing units.
+
+In the 64-step run, the 12,764 commits have 25,528 framing units, 12,764
+action units, 488 clock units and 108,353 visits, about 8.5 per commit. Three
+recorded runs (the units' snapshots add about 10% to recorded execution and
+serial time, alike, so ratios are compared within each run):
+
+| Measure | Whole commits | Units |
+| --- | ---: | ---: |
+| Speedup charging serial cost, 2 / 4 / 8 workers | 1.38 / 1.40 / 1.40 | 1.36 / 1.63 / 1.81 |
+
+Execution by kind, of about 5,100 ms: visits 2,900, actions 1,940, clock
+advances 200, framing 140. The clock units are small: each reads every loaded
+region, but together they wait only about 40 ms. Narrowing their reads, the
+step this work was meant to lead to, buys nothing measurable here.
+
+At 4 workers, units wait for (ms):
+
+| Cause | ms |
+| --- | ---: |
+| Visits, for a commit-local unit of their commit | 8,200 |
+| Closing framing, for the commit's other units | 1,640 |
+| Visits, for the latest barrier | 560 |
+| Opening framing, for an earlier commit's region | 500 |
+| Actions, for the opening framing | 480 |
+| Visits, for an earlier commit's region | 400 |
+| Actions, for the preparation settlement | 340 |
+
+Visits wait mostly on their own commit's action. The action writes
+transaction-scoped state (it refreshes the light settlement), and visits that
+change actors refresh it again. A throwaway variant that let visits and clock
+advances write it without ordering the commit's later units raised the
+estimate only to 1.65 / 1.86 at 4 / 8 workers. Visits then waited on the
+action's region instead, which they read anyway. Making the light settlement
+region-keyed would buy little, so it isn't done.
+
+What bounds the units estimate now:
+
+- **Each commit's work is mostly a chain.** The action runs first, the visits
+  depend on it, and the closing waits for all of them. Units let visits of one
+  commit run beside each other and beside other commits' units, and that is
+  where the gain at 8 workers comes from.
+- **Serial time** is about 28% of the recorded total, a ceiling of about 3.5
+  at any worker count.
+- **Barriers:** 144 actions write the actors' world-wide revisions, and about
+  1,060 visits and 130 framing units scan. The host phase, which scans, still
+  runs on the commit thread.
+
+So splitting transactions into units is worth about 0.24 at 4 workers and 0.41
+at 8 on this bench. That is more than any other change measured here, but the
+estimate stays well under 2. Raising it further needs the action's own work to
+depend less on whole regions (the visits read the action's region), or the
+serial part cut further, as the section above describes. Neither is a local
+change. Phase 4 remains unauthorized.
 
 ### Settled boundaries and audiences
 

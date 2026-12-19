@@ -4525,3 +4525,27 @@ fn later_strike_is_unavailable_when_a_bystander_blocks_a_stationary_target() {
         "checkpoint lost the original reason"
     );
 }
+
+#[test]
+fn each_preparation_visit_is_a_unit_of_the_pass() {
+    let (mut game, _) = sequence_game(&[0, 10, 20]);
+    game.tick = 10;
+    let recording = crate::read_set::Recording::start();
+    game.resolve_preparations().unwrap();
+    let (reads, units) = recording.finish_units();
+    let kinds: Vec<_> = units.iter().map(|unit| unit.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            crate::read_set::UnitKind::Transition,
+            crate::read_set::UnitKind::Visit
+        ]
+    );
+    // The visit starts before the strike lands, and reads where it lands.
+    let start = units[1].start.as_ref().expect("a snapshot");
+    assert_eq!(start.health(crate::ActorId(2)).unwrap().0, 100);
+    assert_eq!(game.health(crate::ActorId(2)).unwrap().0, 97);
+    let target = game.actors[&crate::ActorId(2)].location.region;
+    assert!(units[1].reads.regions.contains(&target), "{units:?}");
+    assert!(reads.regions.is_superset(&units[1].reads.regions));
+}
