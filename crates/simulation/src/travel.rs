@@ -325,11 +325,19 @@ impl<'a> RouteSearch<'a> {
 
     /// The same remembered transitions used by routing, without reading terrain.
     pub(crate) fn remembered_steps(&self) -> Vec<(Direction, Location, u8)> {
+        self.remembered_steps_from(self.start.0, self.start.1)
+    }
+
+    pub(crate) fn remembered_steps_from(
+        &self,
+        at: Location,
+        frame: u8,
+    ) -> Vec<(Direction, Location, u8)> {
         self.steps
             .iter()
             .filter_map(|&(direction, duration)| {
                 duration?;
-                self.step(self.start, direction)
+                self.step((at, frame), direction)
                     .map(|(at, orientation)| (direction, at, orientation))
             })
             .collect()

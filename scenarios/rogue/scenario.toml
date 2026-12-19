@@ -98,7 +98,7 @@ max_depth = 1000000
 family = "dungeon"
 
 [capabilities]
-npc_stair_traversal = false
+npc_stair_traversal = true
 owner_advancement = false
 corpses = false
 # Rogue 5.4.4 monsters never flee on low Health; forced flight still applies.

@@ -76,8 +76,10 @@ hostile they detect without waiting for the first blow. Quiet, idle residents
 can return to their room and sleep again. Other passive creatures normally
 need provocation, with separate rules for wanderers and the xeroc’s touch ambush. Mean acquisition is direct for an eligible visible opponent;
 continual Stealth still gates awareness. See [AI decision order](../reference/ai.md).
-Idle policy does not change remembered pursuit or combat. Rogue's NPC stair
-restriction remains in force.
+Idle policy does not change remembered pursuit or combat. If a pursuer
+loses sight of you, it checks where it last saw you, then searches nearby
+passages until it finds you or forgets the sighting. Even a monster that
+normally stands still when idle can search if it can move.
 Only active creatures take turns, and waiting for player input still pauses the
 adventure. Frozen floors do not accumulate missed roaming turns.
 
@@ -181,8 +183,9 @@ Preparing nearby geometry does not populate it. Successful first entry does,
 before subsequent simulation time advances. Supplies must be reached and taken
 through normal actions. Slain foes remain dead and picked-up or consumed supplies
 remain gone on revisits. Floors persist, and the return stair pairs with its
-original endpoint. Rogue's NPCs cannot voluntarily use the abstract stairs;
-physical pushes, falls and physical portals retain the shared physics rules.
+original endpoint. Monsters can follow you up or down stairs and can
+also wander between floors on their own. A pursuer that last saw you on the
+stairs can check the other landing. Leaving a floor no longer guarantees escape.
 
 Ordinary and treasure actors use `racial_after` depth 26: each birth appends one
 actual racial HD per effective birth depth beyond 26, preserving its base rows,

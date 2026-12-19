@@ -303,7 +303,8 @@ Both fly and carry no birth stock. Griffin owns thirteen magical-beast racial
 HD, RG1 on HD 1 and Second Strike on HD 2, with 4d3/3d5 natural damage. It is
 mean, flies and has a 20% finite birth-stock chance from the shared supply pool.
 Flight permits unsupported paid movement but preserves clearance, imposed
-velocity and Rogue's NPC abstract-stair prohibition.
+velocity and ordinary stair clearance. Mobile monsters can use paired stairs
+while roaming or searching for a lost target.
 
 Venus flytrap owns eight plant racial HD, remains mean and stationary, and buys
 Clutch on HD 1 and Tightening Hold on HD 6. The creating contact deals zero

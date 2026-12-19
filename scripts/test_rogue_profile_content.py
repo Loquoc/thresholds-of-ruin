@@ -95,7 +95,7 @@ class RogueProfileContent(unittest.TestCase):
 
     def test_capabilities_disable_owner_choices_corpses_and_flight(self):
         self.assertEqual(self.manifest["capabilities"], {
-            "npc_stair_traversal": False, "owner_advancement": False, "corpses": False,
+            "npc_stair_traversal": True, "owner_advancement": False, "corpses": False,
             "low_health_flight": False})
 
     def test_rogue_starting_kit_has_no_bandages(self):

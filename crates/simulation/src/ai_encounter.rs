@@ -96,7 +96,10 @@ impl Game {
                 }) {
                     engagement.location = visible.location;
                     engagement.last_seen = self.actor_clock(id);
-                } else if view.location == engagement.location {
+                } else if (view.location == engagement.location || ai.state == State::Search)
+                    && candidate.is_some()
+                {
+                    // A fresh eligible threat can interrupt the local sweep.
                     behavior.engagement = None;
                 }
             }
@@ -151,11 +154,23 @@ impl Game {
         let frightened = forced_flee.is_some()
             || (self.scenario_capabilities().low_health_flight
                 && low_health(hp, max, ai.profile.flee_percent));
+        let sweeping = ai.state == State::Search
+            && behavior
+                .engagement
+                .is_some_and(|entry| ai.visits.get(&entry.location).is_some());
         ai.state = TRANSITIONS
             .iter()
             .find(|(low, known, _)| *low == frightened && *known == threat.is_some())
             .unwrap()
             .2;
+        if ai.state == State::Attack
+            && target.is_none()
+            && behavior
+                .engagement
+                .is_some_and(|entry| sweeping || view.location == entry.location)
+        {
+            ai.state = State::Search;
+        }
         Some(EncounterFacts {
             sensed_target: target.map(|target| target.id),
             threat,
@@ -166,7 +181,7 @@ impl Game {
 
     /// After care, erratic movement, escape and frozen-prefix fallback: defense,
     /// tactical attack/reposition, then remembered pursuit. Temporary occupancy
-    /// leaves the exact lead intact; no static route still releases the draft.
+    /// leaves the exact lead intact. Lost mobile targets warrant a local search.
     pub(super) fn choose_ai_engagement(
         &self,
         id: ActorId,
@@ -191,6 +206,13 @@ impl Game {
             ..
         }) = behavior.engagement
         {
+            if ai.state == State::Search && sensed_target.is_none() {
+                ai.note_visit(view.location);
+                let action = self
+                    .search_for_lost_target(id, ai, view, at)
+                    .unwrap_or(Action::Wait);
+                return Some(AiChoice::Request(action));
+            }
             // Remembered positions support pursuit, but only a currently
             // disclosed target can prompt a paid technique.
             if ai.state != State::Flee
@@ -246,6 +268,7 @@ impl Game {
                 }
                 if let Some(step) = route(at).and_then(|r| r.first().copied()) {
                     if self.actor_translation(id, step.direction).is_some() {
+                        ai.note_visit(view.location);
                         return Some(AiChoice::Request(Action::Move(step.direction)));
                     }
                     if self.step_refusal(id, step.direction) == crate::GameError::Occupied {
@@ -257,8 +280,15 @@ impl Game {
                         return Some(AiChoice::Request(next.map_or(Action::Wait, Action::Move)));
                     }
                 }
-                behavior.engagement = None;
                 ai.state = State::Search;
+                if sensed_target.is_none() && !self.actors[&id].locomotion().stationary {
+                    ai.note_visit(view.location);
+                    let action = self
+                        .search_for_lost_target(id, ai, view, at)
+                        .unwrap_or(Action::Wait);
+                    return Some(AiChoice::Request(action));
+                }
+                behavior.engagement = None;
             }
         }
         None

@@ -208,6 +208,8 @@ mod exploration;
 mod flight_safety;
 #[path = "ai_projectiles.rs"]
 mod projectiles;
+#[path = "ai_search.rs"]
+mod search;
 #[path = "ai_tactical_movement.rs"]
 mod tactical_movement;
 

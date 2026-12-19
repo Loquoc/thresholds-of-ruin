@@ -107,7 +107,7 @@ class RoguePlayableContent(unittest.TestCase):
 
     def test_floor_profile_is_selected_protagonist_once_only_finite_content(self):
         manifest = source("scenario.toml")
-        self.assertEqual(manifest["capabilities"], {"npc_stair_traversal": False})
+        self.assertEqual(manifest["capabilities"], {"npc_stair_traversal": True})
         activation = manifest["floor_activation"]
         self.assertEqual(activation["version"], 1)
         self.assertEqual(activation["protagonist"], "selected_character")
