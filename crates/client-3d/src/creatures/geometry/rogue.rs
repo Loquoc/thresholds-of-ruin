@@ -74,7 +74,19 @@ mod feather_tests {
                         0.032,
                     )
                 };
-                covert_rows(&mut parts.matte, wrist, chord, outward, width, BONE);
+                covert_rows(
+                    &mut parts.matte,
+                    wrist,
+                    chord,
+                    outward,
+                    width,
+                    if folded {
+                        Coverts::Raised
+                    } else {
+                        Coverts::Seated
+                    },
+                    BONE,
+                );
                 mesh_triangles(parts)
                     .iter()
                     .flatten()
@@ -92,6 +104,53 @@ mod feather_tests {
                 points(-1.0),
                 "layered feathers follow both mirrored wing frames"
             );
+        }
+    }
+
+    #[test]
+    fn kestrel_coverts_enter_the_actual_feather_bed() {
+        for side in [-1.0, 1.0] {
+            let wrist = Vec3::new(side * 0.3, 0.04, -0.03);
+            let chord = Vec3::new(side * 0.15, -0.04, -1.0).normalize();
+            let normal = wrist.normalize().cross(chord).normalize() * side;
+            let mut parts = Parts::default();
+            kestrel_feather_bed(&mut parts.matte, wrist, BONE);
+            let bed = mesh_triangles(parts);
+
+            // Sample both rows over the central wing, clear of the shoulder
+            // and wrist. A vertical line through each root must meet the
+            // real bed mesh on both sides, not just its nominal bounds.
+            for row in 0..2 {
+                for k in 1..4 {
+                    let t = (k as f32 + row as f32 * 0.5) / 5.0;
+                    let [height, depth] = (Coverts::Seated.root(row, k) * 0.032).to_array();
+                    let root = wrist * t + normal * height + chord * depth;
+                    let mut bottom = f32::INFINITY;
+                    let mut top = f32::NEG_INFINITY;
+                    for tri in &bed {
+                        let [a, b, c] = tri.map(|v| v - root);
+                        let project = |v: Vec3| Vec2::new(v.x, v.z);
+                        let ab = project(b - a);
+                        let ac = project(c - a);
+                        let area = ab.perp_dot(ac);
+                        if area.abs() < 1e-8 {
+                            continue;
+                        }
+                        let bc = -project(a);
+                        let u = bc.perp_dot(ac) / area;
+                        let v = ab.perp_dot(bc) / area;
+                        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                            let hit = a.y + (b.y - a.y) * u + (c.y - a.y) * v;
+                            bottom = bottom.min(hit);
+                            top = top.max(hit);
+                        }
+                    }
+                    assert!(
+                        bottom <= 0.0 && top >= 0.0,
+                        "{side}/{row}/{k}: root must seat in the emitted bed, y interval {bottom}..{top}"
+                    );
+                }
+            }
         }
     }
 
@@ -583,13 +642,42 @@ pub(super) fn membrane(b: &mut Builder, center: Vec3, rim: &[Vec3], outward: Vec
     .emit(b, color);
 }
 
-/// A closed feather with two broad vanes around a narrow raised rachis.
-/// Length, width and orientation belong to the wing recipe; thickness follows
-/// width, so small flight feathers and large beast quills share one form.
+#[derive(Clone, Copy)]
+enum Coverts {
+    /// A thick wing shows more of the overlapping layers.
+    Raised,
+    /// Take the roots into the arm's thin feather bed rather than floating above it.
+    Seated,
+}
+
+impl Coverts {
+    fn root(self, row: usize, feather: usize) -> Vec2 {
+        let t = (feather as f32 + row as f32 * 0.5) / 5.0;
+        let bow = (PI * t).sin();
+        // Neighboring vanes overlap in plan; stagger their heights so their
+        // ridges do not sit in the same plane.
+        let (height, shingle, inset) = match self {
+            Self::Raised => (1.5 - row as f32 * 0.65, 0.3, 0.0),
+            Self::Seated => (0.44 - row as f32 * 0.23, 0.12, 0.45),
+        };
+        Vec2::new(
+            height + 0.15 * bow + (feather as f32 - 2.0) * shingle,
+            row as f32 * 1.35 - 0.6 + 0.6 * bow - inset,
+        )
+    }
+}
+
 /// Short overlapping feathers bridge the arm into its longer secondaries.
-/// The recipes provide the wing plane, while one staggered layout follows
-/// either a spread flight wing or a beast's folded wing.
-fn covert_rows(b: &mut Builder, wrist: Vec3, chord: Vec3, outward: Vec3, width: f32, color: Vec3) {
+/// The recipes provide the wing plane and bed depth; the staggered layout is shared.
+fn covert_rows(
+    b: &mut Builder,
+    wrist: Vec3,
+    chord: Vec3,
+    outward: Vec3,
+    width: f32,
+    coverts: Coverts,
+    color: Vec3,
+) {
     let span = wrist.normalize_or(Vec3::X);
     let chord = chord.normalize_or(Vec3::NEG_Z);
     let mut normal = span.cross(chord).normalize_or(outward);
@@ -600,12 +688,8 @@ fn covert_rows(b: &mut Builder, wrist: Vec3, chord: Vec3, outward: Vec3, width: 
         for k in 0..5 {
             let t = (k as f32 + row as f32 * 0.5) / 5.0;
             let bow = (PI * t).sin();
-            // Neighboring vanes overlap in plan, so stack their solid shells
-            // instead of intersecting their ridges in one shared plane.
-            let shingle = (k as f32 - 2.0) * 0.3;
-            let root = wrist * t
-                + normal * width * (1.5 - row as f32 * 0.65 + 0.15 * bow + shingle)
-                + chord * width * (row as f32 * 1.35 - 0.6 + 0.6 * bow);
+            let [height, depth] = coverts.root(row, k).to_array();
+            let root = wrist * t + normal * width * height + chord * width * depth;
             vane(
                 b,
                 root,
@@ -1003,15 +1087,18 @@ fn bat_hand(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
     membrane(&mut p.matte, Vec3::ZERO, &rim, Vec3::Y, l.cloth);
 }
 
-/// The kestrel's arm: rufous spotted coverts over a row of secondaries.
-fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
-    let back = l.skin;
-    p.matte.tube_framed(
-        &[Vec3::ZERO, wrist * 0.5 + Vec3::new(0.0, 0.015, 0.0), wrist],
+/// The curved trailing edge of the arm supports the overlapping coverts.
+fn kestrel_feather_bed(b: &mut Builder, wrist: Vec3, back: Vec3) {
+    b.tube_framed(
         &[
-            Vec2::new(0.036, 0.028),
-            Vec2::new(0.040, 0.024),
-            Vec2::new(0.025, 0.018),
+            Vec3::new(0.0, 0.0, -0.018),
+            wrist * 0.5 + Vec3::new(0.0, 0.008, -0.021),
+            wrist,
+        ],
+        &[
+            Vec2::new(0.049, 0.027),
+            Vec2::new(0.062, 0.024),
+            Vec2::new(0.031, 0.018),
         ],
         8,
         &|_, at, _| {
@@ -1023,12 +1110,19 @@ fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         },
         Some(Vec3::Z),
     );
+}
+
+/// The kestrel's arm: rufous spotted coverts over a row of secondaries.
+fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
+    let back = l.skin;
+    kestrel_feather_bed(&mut p.matte, wrist, back);
     covert_rows(
         &mut p.matte,
         wrist,
         Vec3::new(side * 0.15, -0.04, -1.0),
         Vec3::Y,
         0.032,
+        Coverts::Seated,
         back,
     );
     for k in 0..6 {
@@ -2661,6 +2755,7 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
                 Vec3::new(side * 0.45, -0.55, -0.7),
                 Vec3::X * side,
                 0.042,
+                Coverts::Raised,
                 coverts,
             );
             for k in 0..6 {
