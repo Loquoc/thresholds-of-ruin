@@ -20,9 +20,9 @@ cargo run -p tor-server -- [options]
 | `--character <id>` | package default | Starting character to play in a new authored game. |
 | `--allow-unvalidated` | off | Allow a structurally valid package whose validation certificate is missing or stale, with a warning. |
 | `--wizard` | off | Enable [wizard mode](../development/wizard.md). **Permanently** marks the game, even if no wizard command is used. Requires `TOR_WIZARD_TOKEN`. |
-| `--save-target-ms <ms>` | `30000` | Prefer saving once the oldest unsaved record reaches this age. |
-| `--save-max-ms <ms>` | `60000` | Start saving even if activity continues. |
-| `--save-idle-ms <ms>` | `750` | Quiet time before a target-age save. |
+| `--save-target-ms <ms>` | `30000` | Save after a quiet moment once the oldest unsaved record reaches this age. |
+| `--save-max-ms <ms>` | `60000` | Hold play while the oldest unsaved record is this old. A save starts halfway between the target and this age even if activity continues. |
+| `--save-idle-ms <ms>` | `750` | Quiet time a target-age save waits for. |
 | `--save-reply-ms <ms>` | `5000` | Time an explicit Save waits before returning `save_behind`; the write remains queued. |
 | `--save-queue-bytes <n>` | `16777216` | Encoded pending-data budget; copied-source empty-queue exception applies (below). |
 | `--checkpoint-interval <n>` | `1024` | Journal entries between [checkpoints](../architecture/persistence.md); `0` disables them (for diagnostics), maximum 1,000,000. |

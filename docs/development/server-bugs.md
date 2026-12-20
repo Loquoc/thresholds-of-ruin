@@ -21,6 +21,28 @@ procedural Rogue or altering the ownership of gameplay draws.
 
 ## Server fixes
 
+### Continuous play fell behind on every background save
+
+Watching the Rogue bot, the server warned "Saving is behind schedule"
+about once a minute, even with a fast disk and small saves. Campaign runs
+had also logged delayed saves (see seed 4108 below and the
+[Rogue tuning notes](../plans/rogue-tuning.md)). The writer was not the
+cause. With the default policy a background write waited for a 750-ms pause
+after the 30-second target age, or else for the 60-second maximum age. A bot,
+or autonomous monsters, never pauses that long. Every write therefore started
+exactly when saving counted as overdue, and the session held play until the
+batch committed.
+
+The writer-level regression `continuous_play_is_saved_before_its_records_become_overdue`
+appends a record every 5 ms against a 6-second maximum age and a quiet
+interval that never elapses. On the old policy, its records became overdue at
+6 seconds.
+
+**Fixed in the save policy.** A target-age write waits for a pause only until
+halfway to the maximum age, 45 seconds by default. In paired release bot games
+on seeds 1 and 2, main warned 1 and 2 times; the fixed server never did
+([measurements](performance.md#saving-under-continuous-play-december-20-2026)).
+
 ### Natural bite narration repeats the same contact
 
 [Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). In the

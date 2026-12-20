@@ -439,4 +439,6 @@ Fixes made while measuring:
 - A failed closing save no longer discards a finished run. Three concurrent
   debug servers with 35–70 MB saves fell behind on saving ("Saving is behind
   schedule") until an explicit save reply timed out; this is recorded as a
-  possible persistence performance issue, not investigated here.
+  possible persistence performance issue, not investigated here. One cause,
+  writes that waited for the maximum age under continuous play, was later
+  fixed ([server bug register](../development/server-bugs.md#continuous-play-fell-behind-on-every-background-save)).

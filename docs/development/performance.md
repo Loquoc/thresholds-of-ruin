@@ -3004,6 +3004,40 @@ bench's `state_sha256` differs between two runs of the same binary, so it is
 not a determinism check; the counts are. These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Saving under continuous play, December 20, 2026
+
+Watching the Rogue bot, "Saving is behind schedule" appeared about once a
+minute. The writer was not slow. With the default policy, a background write
+waited for a 750-ms pause in admissions after the 30-second target age, or
+else for the 60-second maximum age. A bot, or monsters acting between its
+moves, never pauses that long. Every write therefore started at the maximum
+age, the same moment the session counts saving as overdue. Play was held, and
+fresh commands were refused with `save_behind`, until the batch committed.
+
+A target-age write now waits for a pause only until halfway to the maximum age
+(45 seconds by default). Under continuous play the write starts with half the
+window left, so "behind schedule" now means storage really cannot keep up. The
+policy, flags and save format are unchanged.
+
+The release Rogue bot played the default scenario against each server with the
+default save policy until its game ended. Both servers were built from
+`8a0cdb31`, one of them with this change. The table counts the server's
+behind-schedule warnings, which are written to its standard error.
+
+| Seed | Decisions | Main: warnings | Main: seconds | Change: warnings | Change: seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4,464 | 1 | 91.5 | 0 | 92.9 |
+| 2 | 7,125 | 2 | 154.6 | 0 | 148.9 |
+| 3 | 2,859 | 0 | 54.5 | 0 | 53.1 |
+
+Seed 3 ended before its first minute, so neither server reached a deadline. An
+earlier pair, with the change on the previous main, matched it: 1 and 2 warnings
+on main, none with the change. At these save sizes (1–3 MB) in a release build,
+each hold was short. Wall-clock differences stayed within run-to-run noise,
+which was 14 seconds between two runs of main on seed 1. Larger saves and debug
+builds write more slowly; those holds would last longer. Batch and checkpoint
+timings were not separately measured here.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

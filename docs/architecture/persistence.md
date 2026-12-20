@@ -48,7 +48,12 @@ validation. None of these logical changes alters physical storage framing.
 ## Admission, durability and save policy
 
 The [CLI reference](../reference/cli.md) owns save-policy flags and defaults. The
-policy combines oldest-record age, quiet time and queue pressure. Queue accounting
+policy combines oldest-record age, quiet time and queue pressure. Once the
+oldest unsaved record reaches the target age, a write waits for a quiet moment,
+but only until halfway to the maximum age. Continuous play, such as a bot or
+autonomous monsters, never leaves a quiet moment; that write still starts with
+half the window left, so the maximum age marks storage that cannot keep up
+rather than the scheduled start of an ordinary write. Queue accounting
 includes encoded journal records, attachment payloads, copied region sources and
 the batch being written.
 It is not a strict bound on total pending memory: when the queue is empty, copied
@@ -63,7 +68,7 @@ One worker owns background journal/checkpoint writes. Lazy reads of detached
 regions and saved compiled inputs use separate connections on the caller's thread,
 including the preloader when enabled. Those reads can wait for SQLite; they do
 not acquire the worker's shared status lock while performing I/O. Maximum age is
-a scheduling deadline, not a promise that slow or failed storage will finish on time.
+a backpressure threshold, not a promise that slow or failed storage will finish on time.
 The server broadcasts a warning when saving is overdue or fails. While saving is
 overdue, autonomous play pauses and fresh commands that would journal a change
 receive a correlated `save_behind` rejection. The same rule applies to
@@ -353,9 +358,9 @@ may be deferred while the journal commits. An unsaved snapshot may disappear wit
 
 Appending a journal record wakes the storage worker only when its schedule
 changes: for the first pending record, or for a record that makes the batch due
-(a forced save, the maximum age, three quarters of the byte budget, or the
-target age after the idle interval). Otherwise the worker sleeps until the batch
-falls due by its own deadline, and the commit thread pays no wake-up per record.
+(a forced save, three quarters of the byte budget, the target age after the
+idle interval, or halfway from the target age to the maximum age). Otherwise
+the worker sleeps until the batch falls due by its own deadline, and the commit thread pays no wake-up per record.
 Flush callers wait on a separate signal that the worker raises after each
 written or failed batch.
 
