@@ -18,6 +18,111 @@ from rogue_roster_package import roster_package
 
 
 class AiInteractionProcesses(ProcessTestCase):
+    def stair_encounter(self, *, roaming=False):
+        production = ROOT / "scenarios/rogue"
+        package = roster_package(self, "emu", autonomous=True, production=production)
+        path = package / "scenario.toml"
+        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        source = tomllib.loads((production / "scenario.toml").read_text(encoding="utf-8"))
+        manifest["capabilities"] = source["capabilities"]
+        manifest["stair_pairs"] = {"escape": {"upper": "1/start", "lower": "2/up"}}
+        manifest["ai_profiles"]["rogue_hostile"]["idle"] = "explore" if roaming else "wait"
+        path = package / "regions/1.toml"
+        upper = tomllib.loads(path.read_text(encoding="utf-8"))
+        upper["actors"][0]["at"] = [6, 2, 0]
+        lower = {**upper, "id": 2, "name": "Refuge", "anchors": {"up": [1, 2, 0]}, "actors": []}
+        if roaming:
+            # The destination is open, but the player cannot be seen from below.
+            upper["anchors"]["start"] = [5, 2, 0]
+            upper["anchors"]["exit"] = [1, 2, 0]
+            manifest["stair_pairs"]["escape"]["upper"] = "1/exit"
+            lower["actors"] = [{**upper["actors"].pop(), "at": [1, 2, 0]}]
+        (package / "scenario.toml").write_text(toml_source(manifest), encoding="utf-8", newline="\n")
+        path.write_text(toml_source(upper), encoding="utf-8", newline="\n")
+        path.with_name("2.toml").write_text(toml_source(lower), encoding="utf-8", newline="\n")
+        self.validate_item_package(package)
+        self.server("--checkpoint-interval", 1, scenario=package, seed=42)
+        return self.client()[0]
+
+    def test_idle_explorer_takes_up_stairs_without_an_engagement(self):
+        from status_condition_package import checkpoint
+        player = self.stair_encounter(roaming=True)
+        self.completed_idle_wait(player)
+        actor = checkpoint(self, player)["actors"]["3"]
+        self.assertEqual(actor["location"]["region"], 1)
+        self.assertIsNone(actor["behavior"]["engagement"])
+
+    def test_pursuer_searches_beyond_last_sighting_down_stairs(self):
+        from process_harness import settle_rogue_action
+        from status_condition_package import checkpoint
+        player = self.stair_encounter()
+
+        def pursuer():
+            return checkpoint(self, player)["actors"]["3"]
+
+        self.completed_idle_wait(player)
+        lead = pursuer()["behavior"]["engagement"]
+        self.assertEqual(lead["target"], 1)
+        for direction in ("down", "east", "east"):
+            settle_rogue_action(self, player, self.act(player, {"type": "move", "direction": direction}))
+        for _ in range(6):
+            actor = pursuer()
+            self.assertEqual(actor["behavior"]["engagement"], lead)
+            if actor["location"]["region"] == 2:
+                break
+            self.completed_idle_wait(player)
+        self.assertEqual(actor["location"]["region"], 2)
+        self.completed_idle_wait(player)
+        fresh = pursuer()["behavior"]["engagement"]
+        self.assertEqual((fresh["target"], fresh["location"]["region"]), (1, 2))
+        self.assertGreater(fresh["last_seen"], lead["last_seen"])
+
+    def test_lost_target_search_rounds_a_bend_before_redisclosure(self):
+        from status_condition_package import checkpoint
+        package = roster_package(self, "emu", autonomous=True,
+                                 production=ROOT / "scenarios/rogue")
+        path = package / "scenario.toml"
+        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        manifest["ai_profiles"]["rogue_hostile"]["idle"] = "wait"
+        path.write_text(toml_source(manifest), encoding="utf-8", newline="\n")
+        path = package / "regions/1.toml"
+        region = tomllib.loads(path.read_text(encoding="utf-8"))
+        region["size"] = [7, 7, 2]
+        region["actors"][0]["at"] = [4, 2, 0]
+        # Two parallel halls meet at the west end. The target cannot be
+        # redisclosed from the original sighting at the first corner.
+        region["walls"] = [[x, y, z] for x in range(7) for y in range(7) for z in range(2)
+                           if not (1 <= x <= 5 and y in (2, 5) or x == 1 and 2 < y < 5)]
+        path.write_text(toml_source(region), encoding="utf-8", newline="\n")
+        self.validate_item_package(package)
+        server = self.server("--checkpoint-interval", 1, scenario=package, wizard=True, seed=42)
+        player, _ = self.client()
+        wizard = self.wizard()
+        self.completed_idle_wait(player)
+        lead = checkpoint(self, player)["actors"]["3"]["behavior"]["engagement"]
+        self.assertEqual(lead["target"], 1)
+        self.wizard_command(wizard, "teleport 1 1 5 5 0")
+        searched = False
+        for _ in range(9):
+            self.completed_idle_wait(player)
+            actor = checkpoint(self, player)["actors"]["3"]
+            current = actor["behavior"]["engagement"]
+            self.assertIsNotNone(current)
+            if current != lead:
+                self.assertTrue(searched)
+                self.assertEqual(current["location"]["position"], {"x": 5, "y": 5, "z": 0})
+                self.assertGreater(current["last_seen"], lead["last_seen"])
+                return
+            if not searched and actor["location"]["position"]["y"] > 2:
+                searched = True
+                wizard.stop(save=False)
+                player.stop(save=False)
+                server.stop(save=False)
+                self.server("--checkpoint-interval", 1, scenario=package, wizard=True, seed=None)
+                player, _ = self.client()
+                self.assertEqual(checkpoint(self, player)["actors"]["3"], actor)
+        self.fail("the pursuer never rounded the second corner")
+
     def test_two_emu_pursuit_retries_after_a_remembered_hall_square_clears(self):
         from status_condition_package import checkpoint
         package = roster_package(self, "emu", autonomous=True, height=2,

@@ -65,6 +65,9 @@ def generated_carrier_manifest(species="vampire"):
     stock = CARRIER_STOCK[glyph]
     manifest = copy.deepcopy(encounter_sources()["manifest"])
     manifest["id"] = f"generated-{species}-stock-mechanism"
+    # Keep this single-room witness on its one activation. A roaming carrier
+    # can otherwise leave by the stairs before the player makes contact.
+    manifest["capabilities"]["npc_stair_traversal"] = False
     character = manifest["characters"][0]
     creature, _ = recipe("warrior_rank_heavy", 16)
     creature.update(species="rogue.human", name="Authored stock witness", faction="delvers")

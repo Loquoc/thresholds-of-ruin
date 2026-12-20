@@ -1,6 +1,7 @@
 """Source-backed poison/sight bindings and bounded generated-stock contracts."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_identity_contracts import IDENTITIES
@@ -10,7 +11,7 @@ PACKAGE = ROOT / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((PACKAGE / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PACKAGE / name).read_text(encoding="utf-8")))
 
 
 class RogueUtilityPotionsContent(unittest.TestCase):

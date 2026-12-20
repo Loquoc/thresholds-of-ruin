@@ -252,8 +252,6 @@ pub struct ItemSpec {
     pub equipment: Option<crate::EquipmentSpec>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub projectile: Option<crate::projectile_profiles::ProjectileSpec>,
-    #[serde(deserialize_with = "crate::bounded::required_option")]
-    pub equipment_generation: Option<crate::EquipmentGeneration>,
     pub consumable: Option<crate::ConsumableSpec>,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub readable: Option<crate::ReadableSpec>,
@@ -270,7 +268,6 @@ pub struct ItemSpec {
     #[serde(deserialize_with = "crate::bounded::required_option")]
     pub supply: Option<crate::content_ids::SupplyId>,
     pub class: ItemClass,
-    pub archetype: String,
     pub identity: crate::ItemIdentity,
     pub name: String,
     pub appearance: String,
@@ -296,8 +293,6 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             equipment: Option<crate::EquipmentSpec>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             projectile: Option<crate::projectile_profiles::ProjectileSpec>,
-            #[serde(deserialize_with = "crate::bounded::required_option")]
-            equipment_generation: Option<crate::EquipmentGeneration>,
             consumable: Option<crate::ConsumableSpec>,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             readable: Option<crate::ReadableSpec>,
@@ -314,7 +309,6 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             #[serde(deserialize_with = "crate::bounded::required_option")]
             supply: Option<crate::content_ids::SupplyId>,
             class: ItemClass,
-            archetype: String,
             identity: crate::ItemIdentity,
             name: String,
             appearance: String,
@@ -331,7 +325,6 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             currency: fields.currency,
             equipment: fields.equipment,
             projectile: fields.projectile,
-            equipment_generation: fields.equipment_generation,
             consumable: fields.consumable,
             readable: fields.readable,
             ground_scare: fields.ground_scare,
@@ -341,7 +334,6 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             edible: fields.edible,
             supply: fields.supply,
             class: fields.class,
-            archetype: fields.archetype,
             identity: fields.identity,
             name: fields.name,
             appearance: fields.appearance,
@@ -368,7 +360,6 @@ impl Clone for ItemSpec {
             currency: self.currency,
             equipment: self.equipment.clone(),
             projectile: self.projectile.clone(),
-            equipment_generation: self.equipment_generation,
             consumable: self.consumable.clone(),
             readable: self.readable.clone(),
             ground_scare: self.ground_scare.clone(),
@@ -378,7 +369,6 @@ impl Clone for ItemSpec {
             edible: self.edible.clone(),
             supply: self.supply.clone(),
             class: self.class,
-            archetype: self.archetype.clone(),
             identity: self.identity.clone(),
             name: self.name.clone(),
             appearance: self.appearance.clone(),
@@ -424,7 +414,6 @@ impl ItemSpec {
             currency: None,
             equipment: None,
             projectile: None,
-            equipment_generation: None,
             consumable: None,
             readable: None,
             ground_scare: None,
@@ -434,7 +423,6 @@ impl ItemSpec {
             edible: None,
             supply: None,
             class: ItemClass::Misc,
-            archetype: identity.to_string(),
             identity,
             appearance: name.clone(),
             name,
@@ -449,17 +437,6 @@ impl ItemSpec {
         &self,
         rules: &crate::rules::Ruleset,
     ) -> Result<(), crate::rules::RulesetError> {
-        if self.equipment_generation.is_some_and(|policy| {
-            !policy.valid_for(
-                self.class,
-                self.equipment.as_ref(),
-                self.projectile.as_ref(),
-            )
-        }) {
-            return Err(crate::rules::RulesetError::Bound {
-                field: "equipment_generation".into(),
-            });
-        }
         if let Some(supply) = &self.supply {
             if self.equipment.is_some() {
                 return Err(crate::rules::RulesetError::Bound {
@@ -553,13 +530,6 @@ impl ItemSpec {
                     && self.projectile.is_none()
                     && self.supply.is_none()
             })
-            && self.equipment_generation.is_none_or(|policy| {
-                policy.valid_for(
-                    self.class,
-                    self.equipment.as_ref(),
-                    self.projectile.as_ref(),
-                )
-            })
             && self.currency.is_none_or(|_| {
                 self.class == ItemClass::Coin
                     && self.stackable
@@ -585,7 +555,7 @@ impl ItemSpec {
             && self.edible.as_ref().is_none_or(|edible| {
                 edible.valid() && self.equipment.is_none() && self.consumable.is_none()
             })
-            && [&self.archetype, &self.name, &self.appearance]
+            && [&self.name, &self.appearance]
                 .iter()
                 .all(|s| !s.is_empty() && s.len() <= 80 && !s.chars().any(char::is_control))
             && !self.identity.is_unknown()
@@ -971,13 +941,20 @@ impl Game {
         at: Location,
         owner: Option<ActorId>,
         quantity: u64,
-        mut spec: ItemSpec,
+        recipe: impl Into<crate::ItemRecipe>,
     ) -> Result<ItemId, GameError> {
-        if quantity == 0 || (!spec.stackable && quantity != 1) || !spec.valid() {
+        let recipe = recipe.into();
+        if quantity == 0 || (!recipe.definition.stackable && quantity != 1) || !recipe.valid() {
             return Err(GameError::InvalidQuantity);
         }
-        spec.validate_rules(self.content.rules())
+        recipe
+            .definition
+            .validate_rules(self.content.rules())
             .map_err(|_| GameError::Rule(crate::abilities::RuleError::InvalidDefinition))?;
+        let draw_owner = owner.map_or(crate::DrawOwner::Region(at.region), crate::DrawOwner::Actor);
+        let mut rng = self.draws.stream(draw_owner);
+        let (condition, charges) = recipe.sample(&mut rng)?;
+        let mut spec = recipe.definition;
         // Issue colors exactly once, never on a later transfer or equip.
         // Concealed items keep their independent public appearance pool.
         if !spec.concealed && spec.equipment.is_some() {
@@ -999,25 +976,6 @@ impl Game {
                 spec.asset = Some(finished);
             }
         }
-        let draw_owner = owner.map_or(crate::DrawOwner::Region(at.region), crate::DrawOwner::Actor);
-        let mut rng = self.draws.stream(draw_owner);
-        let condition = spec
-            .equipment_generation
-            .map(|policy| {
-                policy.sample(
-                    spec.class,
-                    spec.equipment.as_ref(),
-                    spec.projectile.as_ref(),
-                    &mut rng,
-                )
-            })
-            .transpose()?
-            .unwrap_or_default();
-        let charges = spec
-            .device
-            .as_ref()
-            .map(|device| device.initial_charges.sample(&mut rng))
-            .transpose()?;
         let item =
             self.place_authored_item(id, at, spec.identity.clone(), spec.name.clone(), owner)?;
         self.items
@@ -1028,7 +986,8 @@ impl Game {
                     .and_then(|gear| gear.periodic_relocation)
                     .map(|_| 0);
                 entry.fuel = crate::portable_light::initial_fuel(&spec);
-                entry.spec = tor_world::Shared::new(spec);
+                entry.origin = recipe.origin;
+                entry.spec = spec;
                 entry.quantity = quantity;
                 entry.charges = charges;
                 entry.condition = condition;
@@ -1289,6 +1248,7 @@ impl Game {
                 {
                     return Err(GameError::ItemUnavailable);
                 }
+                transferred.origin = item.origin.combine(&destination.origin);
                 destination
                     .quantity
                     .checked_add(quantity)
@@ -1323,24 +1283,11 @@ impl Game {
         if fresh && (result != self.next_item_at(location)? || self.items.contains_key(&result)) {
             return Err(GameError::ItemUnavailable);
         }
-        let (motion, orientation) = match (
-            self.items
-                .get(&source)
-                .ok_or(GameError::ItemUnavailable)?
-                .location,
-            location,
-        ) {
-            (ItemLocation::Carried(owner), ItemLocation::Ground(_)) => (
-                self.actors
-                    .get(&owner)
-                    .ok_or(GameError::UnknownActor)?
-                    .motion
-                    .without_fall(),
-                self.actors
-                    .get(&owner)
-                    .ok_or(GameError::UnknownActor)?
-                    .orientation,
-            ),
+        let (motion, orientation) = match (item.location, location) {
+            (ItemLocation::Carried(owner), ItemLocation::Ground(_)) => {
+                let actor = self.actors.get(&owner).ok_or(GameError::UnknownActor)?;
+                (actor.motion.without_fall(), actor.orientation)
+            }
             _ => (crate::MotionState::default(), 0),
         };
         if item.charges.is_some() {
@@ -1371,40 +1318,10 @@ impl Game {
                 .ok_or(GameError::ItemUnavailable)?;
             return Ok(());
         }
-        let charges = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .charges;
-        let fuel = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .fuel
-            .map(|mut fuel| {
-                if matches!(location, ItemLocation::Carried(_)) {
-                    fuel.lit = false;
-                }
-                fuel
-            });
-        let relocation_elapsed = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .relocation_elapsed;
-        let spec = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .spec
-            .clone();
-        let remainder = self
-            .items
-            .get(&source)
-            .ok_or(GameError::ItemUnavailable)?
-            .quantity
-            .checked_sub(quantity)
-            .ok_or(GameError::InvalidQuantity)?;
+        // The validated snapshot already owns the definition and origin.
+        // Reuse it after editing the source instead of looking up each field.
+        let remainder = transferred.quantity - quantity;
+        let origin = transferred.origin;
         if remainder == 0 {
             self.items.remove(&source);
         } else {
@@ -1418,6 +1335,7 @@ impl Game {
         if merge == Some(result) {
             self.items
                 .edit(result, |existing| {
+                    existing.origin = origin;
                     existing.quantity = destination_quantity.expect("validated merge");
                     existing.projectile_claims = result_claims;
                 })
@@ -1429,17 +1347,23 @@ impl Game {
             self.items.insert(
                 result,
                 Item {
+                    origin,
                     condition,
-                    charges,
+                    charges: transferred.charges,
                     ward: None,
                     projectile_claims: result_claims,
-                    relocation_elapsed,
-                    fuel,
+                    relocation_elapsed: transferred.relocation_elapsed,
+                    fuel: transferred.fuel.map(|mut fuel| {
+                        if recipient.is_some() {
+                            fuel.lit = false;
+                        }
+                        fuel
+                    }),
                     corpse: None,
                     holds: vec![],
                     motion,
                     orientation,
-                    spec,
+                    spec: transferred.spec,
                     quantity: destination_quantity.unwrap_or(quantity),
                     location,
                 },
@@ -1462,8 +1386,7 @@ mod tests {
         let first = ItemSpec::ordinary(identity.clone(), "copper token".into());
         let translated = ItemSpec::ordinary(identity.clone(), "translated token label".into());
         assert_eq!(first.identity, translated.identity);
-        assert_eq!(first.archetype, identity.as_str());
-        assert_eq!(translated.archetype, first.archetype);
+        assert_eq!(first.identity, translated.identity);
         assert_ne!(first.name, translated.name);
     }
 

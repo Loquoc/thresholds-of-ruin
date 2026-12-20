@@ -19,8 +19,8 @@ from rogue_earned_route_process import (
 
 def rules_as_historical_v60(raw):
     """Normalize only current identity for immutable historical source comparisons."""
-    assert raw.count(b'id = "interactions-v73"') == 1
-    return raw.replace(b'id = "interactions-v73"', b'id = "interactions-v60"', 1)
+    assert raw.count(b'id = "interactions-v74"') == 1
+    return raw.replace(b'id = "interactions-v74"', b'id = "interactions-v60"', 1)
 
 
 def rules_before_effect_presentation(raw):
@@ -247,6 +247,33 @@ class EarnedRouteEvidenceTests(unittest.TestCase):
 
 
 class RouteResumeHardeningTests(unittest.TestCase):
+    def test_only_queued_saves_repeat_with_a_bounded_recorded_barrier(self):
+        from process_harness import SAVE_BEHIND_RETRIES
+
+        save = {'type': 'request', 'request': {'type': 'save'}}
+        queued = {'error': 'SaveBehind: queued'}
+        with tempfile.TemporaryDirectory() as root:
+            route = RouteExecution.__new__(RouteExecution)
+            route.output = Path(root)
+            route.commands = []
+            route.phase = 'initial'
+            route.player = Mock()
+            route.check_time = Mock()
+            route.frame = Mock(side_effect=[queued, {'error': None}])
+            self.assertIsNone(route.issue(save)['error'])
+            self.assertEqual([row['command'] for row in route.commands], [save, save])
+            for request, refusal, count in (
+                (save, queued, SAVE_BEHIND_RETRIES),
+                (save, {'error': 'SaveFailed: disk'}, 1),
+                ({'type': 'request', 'request': {'type': 'observe'}}, queued, 1),
+            ):
+                route.frame = Mock(return_value=refusal)
+                with self.assertRaisesRegex(ValueError, refusal['error']):
+                    route.issue(request)
+                self.assertEqual(route.frame.call_count, count)
+            rows = (route.output / 'commands.jsonl').read_text().splitlines()
+            self.assertEqual([json.loads(row) for row in rows], route.commands)
+
     def report(self, root):
         from rogue_earned_route import Controller
         source = root / 'source'; source.write_text('pinned')
@@ -1965,8 +1992,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v61"', b'import = "interactions-v60"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v61"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v61"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v61': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(rules_as_historical_v60(bundled_current)).hexdigest(), prior['rules_dependencies']['interactions-v60'])
@@ -2001,8 +2028,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v62"', b'import = "interactions-v61"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v62"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v62"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v62': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v62"', b'id = "interactions-v61"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v61'])
@@ -2037,8 +2064,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v63"', b'import = "interactions-v62"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v63"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v63"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v63': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v63"', b'id = "interactions-v62"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v62'])
@@ -2073,8 +2100,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v64"', b'import = "interactions-v63"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v64"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v64"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v64': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v64"', b'id = "interactions-v63"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v63'])
@@ -2109,8 +2136,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v65"', b'import = "interactions-v64"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v65"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v65"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v65': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v65"', b'id = "interactions-v64"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v64'])
@@ -2145,8 +2172,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v66"', b'import = "interactions-v65"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v66"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v66"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v66': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v66"', b'id = "interactions-v65"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v65'])
@@ -2181,8 +2208,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v67"', b'import = "interactions-v66"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v67"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v67"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v67': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v67"', b'id = "interactions-v66"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v66'])
@@ -2217,8 +2244,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v68"', b'import = "interactions-v67"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v68"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v68"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v68': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v68"', b'id = "interactions-v67"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v67'])
@@ -2253,8 +2280,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v69"', b'import = "interactions-v68"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v69"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v69"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v69': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v69"', b'id = "interactions-v68"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v68'])
@@ -2289,8 +2316,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v70"', b'import = "interactions-v69"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v70"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v70"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v70': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v70"', b'id = "interactions-v69"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v69'])
@@ -2325,8 +2352,8 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v71"', b'import = "interactions-v70"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled_current = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
-        self.assertEqual(bundled_current.count(b'id = "interactions-v73"'), 1)
-        bundled = bundled_current.replace(b'id = "interactions-v73"', b'id = "interactions-v71"', 1)
+        self.assertEqual(bundled_current.count(b'id = "interactions-v74"'), 1)
+        bundled = bundled_current.replace(b'id = "interactions-v74"', b'id = "interactions-v71"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v71': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v71"', b'id = "interactions-v70"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v70'])
@@ -2361,7 +2388,7 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 current = current.replace(b'import = "interactions-v72"', b'import = "interactions-v71"', 1)
             self.assertEqual(current, (previous / 'package' / name).read_bytes(), name)
         bundled = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes().replace(
-            b'id = "interactions-v73"', b'id = "interactions-v72"', 1)
+            b'id = "interactions-v74"', b'id = "interactions-v72"', 1)
         self.assertEqual(source['rules_dependencies'], {'interactions-v72': hashlib.sha256(bundled).hexdigest()})
         self.assertEqual(transition['current_rules_dependencies'], source['rules_dependencies'])
         self.assertEqual(hashlib.sha256(bundled.replace(b'id = "interactions-v72"', b'id = "interactions-v71"', 1)).hexdigest(), prior['rules_dependencies']['interactions-v71'])
@@ -2421,13 +2448,14 @@ class RouteResumeHardeningTests(unittest.TestCase):
                          hashlib.sha256((prior / 'source.json').read_bytes()).hexdigest())
         self.assertTrue(source['reference'].endswith(hashlib.sha256(transition).hexdigest()))
         self.assertEqual(source['rules_dependencies'], {'interactions-v73': hashlib.sha256(
-            (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()).hexdigest()})
+            (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes().replace(
+                b'interactions-v74', b'interactions-v73', 1)).hexdigest()})
         for name in source['package_inputs']:
             old = (prior / 'package' / name).read_bytes()
             expected = old.replace(b'interactions-v72', b'interactions-v73', 1) if name == 'rules.toml' else old
             self.assertEqual((current / 'package' / name).read_bytes(), expected)
 
-    def test_current_baseline_v48_drops_only_the_authored_family_block(self):
+    def test_baseline_v48_drops_only_the_authored_family_block(self):
         import hashlib
         from arena_evaluation import files
         from process_harness import ROOT
@@ -2460,8 +2488,41 @@ class RouteResumeHardeningTests(unittest.TestCase):
                 old = old.replace(b'\nbase_region = 1\n', b'\n', 1)
             self.assertEqual((current / 'package' / name).read_bytes(), old, name)
         self.assertFalse((prior / 'package/regions').exists())
+
+    def test_current_baseline_v49_changes_only_format_and_import(self):
+        import hashlib
+        from arena_evaluation import files
+        from process_harness import ROOT
+
+        prior = ROOT / 'scripts/fixtures/rogue-earned-baseline-v48'
+        current = prior.with_name('rogue-earned-baseline-v49')
+        original = (prior / 'source.json').read_bytes()
+        before = json.loads(original)
+        source = json.loads((current / 'source.json').read_bytes())
+        raw = (current / 'format-transition.json').read_bytes()
+        receipt = json.loads(raw)
+        self.assertEqual(receipt['previous_source_sha256'], hashlib.sha256(original).hexdigest())
+        for key, value in before.items():
+            self.assertEqual(receipt['previous_' + key], value)
+        self.assertEqual((receipt['previous_snapshot'], receipt['current_snapshot']), (prior.name, current.name))
+        self.assertEqual((receipt['previous_scenario_format'], receipt['current_scenario_format']), (38, 39))
+        self.assertEqual((receipt['previous_ruleset'], receipt['current_ruleset']), ('interactions-v73', 'interactions-v74'))
+        self.assertTrue(source['reference'].startswith(before['reference'] + '; '))
+        self.assertTrue(source['reference'].endswith('transition-sha256:' + hashlib.sha256(raw).hexdigest()))
+        bundled = (ROOT / 'crates/simulation/data/default-ruleset.toml').read_bytes()
+        self.assertEqual(source['rules_dependencies'], {'interactions-v74': hashlib.sha256(bundled).hexdigest()})
+        self.assertEqual(receipt['current_rules_dependencies'], source['rules_dependencies'])
+        self.assertEqual(files(current / 'package'), source['package_inputs'])
+        self.assertEqual(set(source['package_inputs']), set(before['package_inputs']))
+        for name in source['package_inputs']:
+            expected = (prior / 'package' / name).read_bytes()
+            if name == 'scenario.toml':
+                expected = expected.replace(b'format = 38', b'format = 39', 1)
+            elif name == 'rules.toml':
+                expected = expected.replace(b'interactions-v73', b'interactions-v74', 1)
+            self.assertEqual((current / 'package' / name).read_bytes(), expected, name)
         loader = (ROOT / 'scripts/test_rogue_earned_route_process.py').read_text()
-        self.assertIn("'production': ROOT / 'scripts/fixtures/rogue-earned-baseline-v48'", loader)
+        self.assertIn("'production': ROOT / 'scripts/fixtures/rogue-earned-baseline-v49'", loader)
 
     def test_artifact_capacity_is_infrastructure_not_controller_failure(self):
         self.assertEqual(classify_failure(ValueError('JSON artifact exceeds bounded size')),

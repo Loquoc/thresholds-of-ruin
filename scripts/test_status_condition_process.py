@@ -675,6 +675,24 @@ class NativeStatusConditionProcesses(StatusConditionHelpers, ProcessTestCase):
 
 
 class StatusPeerContextTests(unittest.TestCase):
+    """Status client helpers for durable checkpoints and peer readiness."""
+
+    def test_queued_checkpoint_requires_durability_before_sqlite_read(self):
+        harness = Mock(assertIsNone=self.assertIsNone)
+        harness.request.return_value = {"error": "SaveBehind: queued"}
+        harness.flush_save.side_effect = AssertionError("still behind")
+        with self.assertRaisesRegex(AssertionError, "still behind"):
+            checkpoint(harness, object())
+        harness.flush_save.assert_called_once_with()
+        harness.save.resolve.assert_not_called()
+
+    def test_checkpoint_propagates_unrelated_errors_without_retry(self):
+        harness = Mock(assertIsNone=self.assertIsNone)
+        harness.request.return_value = {"error": "AccessDenied"}
+        with self.assertRaisesRegex(AssertionError, "AccessDenied"):
+            checkpoint(harness, object())
+        harness.flush_save.assert_not_called()
+
     @staticmethod
     def value(*, pending=False, error=None, ready=True, admission=True):
         return {"error": error, "state": {"observation": {"ready": ready,

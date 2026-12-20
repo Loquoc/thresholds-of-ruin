@@ -210,7 +210,7 @@ fn bandages(game: &mut Game, id: u64, owner: Option<ActorId>, quantity: u64, x: 
         at(x),
         owner,
         quantity,
-        serde_json::from_value(spec).unwrap(),
+        serde_json::from_value::<tor_simulation::ItemSpec>(spec).unwrap(),
     )
     .unwrap();
 }
@@ -375,7 +375,7 @@ fn unknown_bandages_are_not_automatically_used_or_disclosed_as_supplies() {
         at(1),
         Some(actor),
         1,
-        serde_json::from_value(spec).unwrap(),
+        serde_json::from_value::<tor_simulation::ItemSpec>(spec).unwrap(),
     )
     .unwrap();
     let before = game.clone();
@@ -1504,6 +1504,7 @@ fn phase5_container_checkpoint_rejects_positional_held_item() {
             "fuel",
             "motion",
             "orientation",
+            "origin",
             "spec",
             "quantity",
             "holds",
@@ -1588,7 +1589,6 @@ fn phase5_container_checkpoint_rejects_positional_item_spec() {
             "currency",
             "equipment",
             "projectile",
-            "equipment_generation",
             "consumable",
             "readable",
             "ground_scare",
@@ -1596,7 +1596,6 @@ fn phase5_container_checkpoint_rejects_positional_item_spec() {
             "edible",
             "supply",
             "class",
-            "archetype",
             "identity",
             "name",
             "appearance",

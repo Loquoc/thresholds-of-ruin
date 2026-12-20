@@ -201,14 +201,14 @@ class RogueEquipmentReceiptTests(unittest.TestCase):
             with self.subTest(field=field, value=invalid), self.assertRaises(AssertionError):
                 assert_equipment_item_receipts(self, receipts)
 
-    def test_generated_aliases_require_exact_archetype_and_shared_identity(self):
+    def test_generated_aliases_keep_shared_identity_without_recipe_provenance(self):
         for content, identity in (("rogue.generated_mace", "item.weapon.mace"),
                                   ("rogue.generated_ring_mail", "item.armor.ring-mail"),
                                   ("rogue.generated_arrow", "item.weapon.arrow"),
                                   ("rogue.long_sword", "item.weapon.long-sword"),
                                   ("rogue.enchant_armor", "item.scroll.enchant-armor"),
                                   ("rogue.healing", "item.potion.healing")):
-            item = {"spec": {"archetype": content, "identity": identity}}
+            item = {"spec": {"identity": identity}}
             assert_finite_item_identity(self, item, content)
             for field in ("archetype", "identity"):
                 forged = copy.deepcopy(item)

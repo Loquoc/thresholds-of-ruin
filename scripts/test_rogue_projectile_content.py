@@ -1,6 +1,7 @@
 """Approved physical-projectile authoring contracts; runtime has separate owners."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_identity_contracts import IDENTITIES
@@ -10,7 +11,7 @@ PACKAGE = ROOT / "scenarios/rogue-exploration"
 
 
 def source(relative):
-    return tomllib.loads((PACKAGE / relative).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PACKAGE / relative).read_text(encoding="utf-8")))
 
 
 def override(*path):

@@ -118,9 +118,9 @@ def theft_package(test, species):
     # The production starter mace now carries magical +1/+1 birth state and is
     # correctly eligible for theft while unequipped. This mechanism witness
     # needs mundane recovery gear while its empty natural contact provokes.
-    mundane = copy.deepcopy(source["items"]["rogue.mace"])
-    mundane.update(identity="item.weapon.fixture-mundane-mace", name="mundane witness mace",
-                   equipment_generation={"kind": "authored"})
+    mundane = source["items"]["rogue.mace"].copy()
+    mundane.pop("equipment_generation")
+    mundane.update(identity="item.weapon.fixture-mundane-mace", name="mundane witness mace")
     fixture_module = "catalog/theft-fixture.toml"
     manifest["modules"].append(fixture_module)
     (package / fixture_module).write_text(toml_source(

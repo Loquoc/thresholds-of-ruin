@@ -1,4 +1,4 @@
-format = 38
+format = 39
 id = "rogue-tutorial"
 version = "0.1"
 ruleset = "rules.toml"
@@ -22,6 +22,7 @@ known_identities = ["item.weapon.mace", "item.armor.ring-mail", "item.weapon.sho
 loadout = [
   { archetype = "rogue.mace", quantity = 1, equipped_slot = 0 },
   { archetype = "rogue.ring_mail", quantity = 1, equipped_slot = 2 },
+  # Keep the rolled bow for the optional Remove Curse lesson.
   { archetype = "rogue.shortbow", quantity = 1 },
   # Rogue starts with 25-39 arrows; roll the stack once for this adventurer.
   { archetype = "rogue.arrow", quantity = { kind = "uniform", minimum = 25, maximum = 39 } },
@@ -65,6 +66,7 @@ growth_schedule = [
 ]
 
 [capabilities]
+# The recovery lesson promises a safe landing above the cellar guard.
 npc_stair_traversal = false
 owner_advancement = false
 corpses = false

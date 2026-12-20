@@ -611,6 +611,9 @@ rows. Both component routes still have to agree before the shared endpoint is
 checked for being open.
 
 Target ranking and pursuit share one search across destinations within a decision.
+After losing sight, a [local sweep](../reference/ai.md) reuses its remembered
+edge rows. The sweep ranks escape paths in breadth-first order and leaves
+the minimum-cost route frontier intact.
 If another creature blocks the usual first step, pursuit can run one bounded
 alternative search. Only its first edge checks current movement legality; later
 edges use remembered topology and avoid disclosed occupied destinations.

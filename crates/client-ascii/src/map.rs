@@ -222,7 +222,7 @@ fn item_appearance(palette: &Palette, class: ItemClass, asset: Option<&str>) -> 
     if class == ItemClass::Scroll {
         return AsciiAppearance {
             glyph,
-            color: 0xf4df9b,
+            color: 0xffffff,
         };
     }
     let resolved = presentation::resolve(palette, asset);
@@ -758,7 +758,7 @@ mod item_appearance_tests {
             (ItemClass::Wand, staff, '/', 0xedc579),
             (ItemClass::Weapon, mace, ')', 0xf2a084),
             (ItemClass::Armor, armor, '[', 0x92c4f4),
-            (ItemClass::Scroll, scroll, '?', 0xf4df9b),
+            (ItemClass::Scroll, scroll, '?', 0xffffff),
         ] {
             for asset in [Some(asset), None] {
                 let actual = item_appearance(&palette, class, asset);

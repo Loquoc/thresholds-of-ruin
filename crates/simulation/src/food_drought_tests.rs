@@ -1,13 +1,13 @@
 // Included by floor_activation::tests.
 
 fn food_choice(identity: &str, content: &str) -> PreparedItemChoice {
-    let mut spec = ItemSpec::ordinary(identity.parse().unwrap(), content.into());
+    let mut spec = crate::ItemSpec::ordinary(identity.parse().unwrap(), content.into());
     spec.stackable = true;
     PreparedItemChoice {
         content: content.into(),
         weight: 1,
         quantity: QuantityExpr::Fixed { quantity: 1 },
-        spec,
+        spec: spec.into(),
     }
 }
 

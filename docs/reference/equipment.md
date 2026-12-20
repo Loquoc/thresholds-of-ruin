@@ -150,9 +150,11 @@ uncursing. Remove-curse affects equipped items only, preserving negative weapon
 bonuses and physical armor losses. All changes, randomness, payment and knowledge
 share the enclosing rollback boundary.
 
-These four scrolls consume their unit and action even with no eligible equipment,
-and use explicit `discovery = "never"`: neither success nor a no-op learns the
-scroll type. Paid armor/weapon identification records exact-instance details;
+These four scrolls consume their unit and action even with no eligible equipment.
+Seeing a weapon glow after a successful enchantment identifies the scroll for
+its reader, including other copies. A blind reader can still enchant a weapon
+but learns no scroll identity from it. With no eligible weapon there is no glow
+or identification. Paid armor/weapon identification records exact-instance details;
 knowing a type does not reveal every copy's condition. Equipping armor observes
 its numeric contribution, while a paid failed cursed removal learns only that
 item's curse. Failed removal keeps the authored removal timing (three turns
@@ -301,7 +303,9 @@ These finite rates and equal subtype weights are provisional TOR tuning, not
 Rogue's complete item probability table. Shortbow changes the existing equipment
 pool's choices and its resulting outcomes; it is not a guaranteed bow per floor.
 Earlier stage IDs, order and choices remain unchanged, preserving their
-independent generation streams. The four alteration scrolls use `discovery = "never"`; the two class-identification scrolls use
+independent generation streams. Enchant weapon uses `discovery = "self_effect"`
+with the visual requirement above. Enchant armor, protect armor and remove
+curse retain `discovery = "never"`. The two class-identification scrolls use
 `discovery = "on_use"` and no direct effects.
 
 ## Explaining unavailable actions

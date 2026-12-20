@@ -1662,7 +1662,8 @@ class RoguePlayableProcesses(RogueChecks, ProcessTestCase):
         self.assertEqual(self.private_receipts(), entered_receipts)
 
     def test_ordinary_rogue_death_stays_terminal_after_reopening(self):
-        server = self.server(scenario=fixed_walkthrough_package(self), seed=42)
+        # This flat-floor combat route reaches a foe before a trapdoor on seed 1.
+        server = self.server(scenario=fixed_walkthrough_package(self), seed=1)
         # This driver checks terminal/current state, not accumulated map memory.
         player, current = self.client(omit_memory=True, compact_background=True)
         at, visited, floor = (0, 0), set(), set()

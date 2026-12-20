@@ -1,6 +1,7 @@
 """Opt-in Nothing content uses shared paid self-device semantics, without changing legacy stock."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_staves_package import METALS, expected_forms
@@ -9,7 +10,7 @@ PRODUCTION = Path(__file__).resolve().parents[1] / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8")))
 
 
 class RogueNothingContent(unittest.TestCase):
@@ -19,7 +20,7 @@ class RogueNothingContent(unittest.TestCase):
             "asset": "item.wand", "name": "wand of nothing", "identity": "item.wand.wand-nothing",
             "magical": True, "class": "wand", "stackable": False, "appearance_pool": "rogue.wands",
             "forms": expected_forms("nothing"),
-            "device": {"ability": "rogue.wand_nothing", "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"}})
+            "device": {"ability": "rogue.wand_nothing", "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"}})
         definitions = [row["value"] for row in source("rules.toml")["overrides"]
                        if row["path"] == ["abilities", "rogue.wand_nothing"]]
         self.assertEqual(definitions, [{"id": "rogue.wand_nothing", "name": "Nothing",

@@ -4,7 +4,7 @@ use crate::creatures::{
     record::BuildRecord, BuildError, CreatureBuild, HdChoices, PlannedAdvancement,
     RestorationPolicy,
 };
-use crate::{ActorId, AnatomySpec, BodySpec, CreatureIdentity, Game, GameError, ItemId, ItemSpec};
+use crate::{ActorId, AnatomySpec, BodySpec, CreatureIdentity, Game, GameError, ItemId};
 use serde::{Deserialize, Serialize};
 use tor_world::Location;
 
@@ -670,7 +670,7 @@ impl Game {
         at: Location,
         turn_ticks: std::num::NonZeroU64,
         build: Option<CreatureBuild>,
-        carried: Option<(u64, &ItemSpec)>,
+        carried: Option<(u64, &crate::ItemRecipe)>,
     ) -> Result<(ActorId, Option<ItemId>), GameError> {
         let actor = self.spawn_actor_in_region(at, turn_ticks)?;
         self.configure_prepared_actor_build(actor, definition, build)?;
@@ -733,7 +733,7 @@ impl Game {
         &mut self,
         owner: ActorId,
         quantity: u64,
-        spec: ItemSpec,
+        spec: impl Into<crate::ItemRecipe>,
     ) -> Result<ItemId, GameError> {
         let at = self
             .actors
@@ -751,7 +751,7 @@ impl Game {
         at: Location,
         owner: Option<ActorId>,
         quantity: u64,
-        spec: ItemSpec,
+        spec: impl Into<crate::ItemRecipe>,
     ) -> Result<ItemId, GameError> {
         let id = self.item_ids.next(at.region)?;
         self.place_item_stack(id, at, owner, quantity, spec)
@@ -766,7 +766,7 @@ impl Game {
         at: Location,
         owner: Option<ActorId>,
         quantity: u64,
-        spec: ItemSpec,
+        spec: impl Into<crate::ItemRecipe>,
     ) -> Result<ItemId, GameError> {
         let id = self.item_ids.next(crate::identity::SETUP)?;
         self.place_item_stack(id, at, owner, quantity, spec)

@@ -212,16 +212,11 @@ impl Game {
         {
             let can_move = !self.condition_blocks_action(id, &Action::Move(Direction::North));
             if !has_retained && can_move {
-                let count = ai
-                    .visits
-                    .get(&view.location)
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(1);
-                crate::diagnostics::ai_visit_entries_copied(
-                    ai.visits.copy_on_write_entries(&view.location),
-                );
-                ai.visits.insert(view.location, count);
+                ai.note_visit(view.location);
+                if let Some(action) = self.investigate_stairs(id, ai, view, false) {
+                    ai.exploration_destination = None;
+                    return Some(action);
+                }
             }
             if !can_move {
                 return Some(Action::Wait);

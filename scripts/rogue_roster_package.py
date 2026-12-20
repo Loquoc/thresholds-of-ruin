@@ -3,6 +3,7 @@
 Copies production species, recipes, rules and actual selected-character kit.
 Only encounter geometry/control changes. This is not a balance-study runner.
 """
+from rogue_item_table import resolve_item_recipes
 import copy
 import shutil
 import subprocess
@@ -29,7 +30,7 @@ def encounter_sources(*, production=None):
             "actors": read("catalog/actors.toml")["actors"],
             "species": read("catalog/creatures.toml")["creatures"]["species"],
             "body_packages": read("catalog/bodies.toml")["creatures"]["body_packages"],
-            "items": read("catalog/items.toml")["items"]}
+            "items": resolve_item_recipes(read("catalog/items.toml"))["items"]}
 
 
 def encounter(species, *, character=1, autonomous=False, height=2, production=None):

@@ -518,7 +518,7 @@ class AdventureProcesses(ProcessTestCase):
                                     "validate", package], capture_output=True,
                                    text=True, encoding="utf-8", timeout=20)
         self.assertEqual(validated.returncode, 0, validated.stderr)
-        self.server(scenario=package)
+        server = self.server("--checkpoint-interval", 1, scenario=package)
         player, welcome = self.adventure()
         self.assertIn("ruin scout", welcome)
         self.assertEqual(
@@ -542,6 +542,27 @@ class AdventureProcesses(ProcessTestCase):
         taken = self.say(player, "take corpse")
         self.assertTrue(taken.startswith("You walk over to the ruin scout corpse and pick it up.\n"), taken)
         self.assertIn("ruin scout corpse", self.say(player, "inventory"))
+
+        from status_condition_package import checkpoint
+        observer, frame = self.client(observe=True)
+        visible, = [row for row in frame["state"]["observation"]["inventory"] if row.get("corpse")]
+        self.assertNotIn("death_tick", visible["corpse"])
+        player.stop()
+        observer.stop()
+        owner, _ = self.client()
+        saved = checkpoint(self, owner)
+        body, = [record for record in saved["items"].values() if record["corpse"]]
+        self.assertGreater(body["corpse"]["actor"], 0)
+        self.assertLessEqual(body["corpse"]["death_tick"], saved["tick"])
+        self.assertNotIn("actor", body["spec"]["properties"])
+        self.assertNotIn("death_tick", body["spec"]["properties"])
+        owner.stop()
+        server.stop()
+        shutil.rmtree(package)
+        self.server("--checkpoint-interval", 1, scenario="items", seed=None)
+        owner, restored = self.client()
+        self.assertIn(visible, restored["state"]["observation"]["inventory"])
+        self.assertEqual(checkpoint(self, owner)["items"], saved["items"])
 
     def test_rooms_are_described_from_their_extent_and_doors_are_their_ways(self):
         self.server()

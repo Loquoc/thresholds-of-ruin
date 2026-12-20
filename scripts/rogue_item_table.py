@@ -182,3 +182,27 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def resolve_item_recipes(catalog):
+    """Read resolved Rogue item rows for the independent content oracles."""
+    if "item_recipes" not in catalog:
+        return catalog
+    definitions = catalog["items"]
+    rows = dict(definitions)
+    for key, recipe in catalog["item_recipes"].items():
+        source = recipe["definition"]
+        if source != key and key in definitions:
+            raise ValueError(f"Recipe shadows another item: {key}")
+        row = dict(definitions[source])
+        row.pop("equipment_generation", None)
+        if "equipment_generation" in recipe:
+            row["equipment_generation"] = recipe["equipment_generation"]
+        if "initial_charges" in recipe:
+            device = dict(row["device"])
+            if "capacity" not in device:
+                device["capacity"] = device["initial_charges"]["maximum"]
+            device["initial_charges"] = recipe["initial_charges"]
+            row["device"] = device
+        rows[key] = row
+    return dict(catalog, items=rows)

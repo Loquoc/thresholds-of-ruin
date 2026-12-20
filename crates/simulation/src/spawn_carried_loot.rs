@@ -174,7 +174,7 @@ impl CarryChance {
 #[derive(Clone, Copy)]
 pub(super) struct SelectedBirthStock<'a> {
     pub content: &'a str,
-    pub spec: &'a ItemSpec,
+    pub spec: &'a ItemRecipe,
     pub quantity: u64,
 }
 

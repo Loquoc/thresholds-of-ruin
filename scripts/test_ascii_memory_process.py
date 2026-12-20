@@ -100,6 +100,34 @@ class AsciiMemoryProcesses(ProcessTestCase):
                   for y in range(cy - 4, cy + 4) for x in range(cx - 4, cx + 4)]
         self.assertIn(bytes([98, 98, 98]), colors)
 
+    def test_reopen_projects_known_room_through_offscreen_corridor(self):
+        # The west and east halls meet eight rows below the viewport.
+        package = self.directory / "returning-room"
+        shutil.copytree(ROOT / "scenarios/tests/paired-stairs", package,
+                        ignore=shutil.ignore_patterns(".compiled"))
+        walls = [[x, y, 0] for x in range(1, 6) for y in range(24)]
+        (package / "regions/1.toml").write_text(
+            'id = 1\nname = "Folded hall"\nsize = [7, 25, 1]\nchamber = true\n'
+            'anchors = { stair = [0, 16, 0] }\n'
+            f'walls = {json.dumps(walls)}\n', encoding="utf-8", newline="\n")
+        checked = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.server(scenario=package)
+        player, initial = self.client(omit_memory=True)
+        start = next(cell["key"] for cell in initial["state"]["observation"]["visible_cells"]
+                     if cell["position"] == {"x": 0, "y": 0, "z": 0})
+        for direction in ["south"] * 8 + ["east"] * 6 + ["north"] * 24:
+            self.assertIsNone(self.act(player, {"type": "move", "direction": direction})["error"])
+        player.stop()
+        window, frame = self.window()
+        if not frame["map_hydration"]["complete"]:
+            frame = self.frame(window, lambda f: f.get("map_hydration", {}).get("complete"))
+        self.assertNotIn(start, [cell["key"] for cell in frame["state"]["observation"]["visible_cells"]])
+        self.assertIn({"x": -6, "y": 16, "z": 0},
+                      [tile["position"] for tile in frame["map_tiles"] if tile["remembered"]])
+        self.assertEqual(self.tile(frame, -6, 16)["glyph"], ">")
+
     def test_native_run_draws_a_known_wall_on_the_first_returning_frame(self):
         source = self.directory / "wide-memory-chamber"
         shutil.copytree(ROOT / "scenarios/two-room", source, ignore=shutil.ignore_patterns(".compiled"))

@@ -571,6 +571,7 @@ mod tests {
             }],
         });
         Item {
+            origin: crate::ItemOrigin::Direct,
             corpse: None,
             condition: ItemCondition::default(),
             charges: None,

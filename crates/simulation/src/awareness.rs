@@ -1344,11 +1344,15 @@ mod event_tests {
     use crate::perception::PerceptionValue;
 
     fn pair() -> Game {
+        pair_with_disposition(crate::behavior::Disposition::Mean)
+    }
+
+    fn pair_with_disposition(disposition: crate::behavior::Disposition) -> Game {
         let mut game = fixture_with(
             &[],
             &[PerceptionValue::ContinualStealth { edge: 1 }],
             |_, owner, _| {
-                owner.behavior.disposition = crate::behavior::Disposition::Mean;
+                owner.behavior.disposition = disposition;
             },
         );
         game.actors
@@ -1397,7 +1401,7 @@ mod event_tests {
 
     #[test]
     fn natural_rest_first_contact_and_adjacent_entry_are_distinct_trials() {
-        let mut game = pair();
+        let mut game = pair_with_disposition(crate::behavior::Disposition::Passive);
         game.teleport(SUBJECT, at(2, 4, 2)).unwrap();
         let anchor = game.actors[&OWNER].location;
         let rest = crate::natural_rest::LairRest::new(anchor, 1, 42);
@@ -1445,6 +1449,25 @@ mod event_tests {
         assert!(!game.naturally_asleep(OWNER));
         assert!(game.actors[&OWNER].awareness.detected(SUBJECT));
         assert_eq!(game.draws.clone(), after_adjacent);
+        let mut undetected = game.clone();
+        undetected
+            .actors
+            .get_mut(&OWNER)
+            .unwrap()
+            .awareness
+            .contacts
+            .clear();
+        assert!(undetected
+            .choose_ai(OWNER)
+            .unwrap()
+            .behavior
+            .engagement
+            .is_none());
+
+        let decision = game.choose_ai(OWNER).unwrap();
+        assert_eq!(decision.behavior.engagement.unwrap().target, SUBJECT);
+        assert!(game.actors[&OWNER].behavior.engagement.is_none());
+        assert_eq!(game.draws, after_adjacent);
     }
 
     #[test]

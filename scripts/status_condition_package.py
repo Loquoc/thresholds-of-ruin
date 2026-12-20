@@ -68,7 +68,13 @@ def checkpoint(test, client):
     Save flushes accepted records. It does not force a new checkpoint or settle
     lazy creature clocks, so keep actor anchors and frozen stamps intact.
     """
-    test.assertIsNone(test.request(client, {"type": "save"})["error"])
+    error = test.request(client, {"type": "save"})["error"]
+    if (error or "").startswith("SaveBehind:"):
+        # A queued save is not durable. Use the ordinary bounded save barrier
+        # before opening SQLite, keeping all other failures visible.
+        test.flush_save()
+    else:
+        test.assertIsNone(error)
     with closing(sqlite3.connect(test.save.resolve().as_uri() + "?mode=ro", uri=True)) as database:
         row = database.execute("SELECT sequence, payload FROM checkpoint").fetchone()
         test.assertIsNotNone(row, "Checkpoint fixture requires --checkpoint-interval 1")

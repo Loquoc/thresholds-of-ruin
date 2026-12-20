@@ -66,7 +66,10 @@ fn wizard_item_resolves_pinned_identity_appearance_and_equivalent_alias() {
     assert_eq!(aliases, ["a-arrow", "arrow"]);
 
     let by_identity = index.wizard_item(Some(arrow_identity), None, None).unwrap();
-    assert_eq!(by_identity.archetype, "a-arrow");
+    assert_eq!(
+        by_identity.origin,
+        tor_simulation::ItemOrigin::Recipe("a-arrow".into())
+    );
     assert_eq!(by_identity.identity.as_str(), arrow_identity);
     assert!(by_identity.stackable);
     assert_eq!(
@@ -231,19 +234,28 @@ fn wizard_item_exact_rogue_recipe_resolves_distinct_birth_policies() {
                 .contains("Ambiguous"));
         }
         let base = index.wizard_item(None, None, Some(ordinary)).unwrap();
-        assert_eq!(base.archetype, ordinary);
+        assert_eq!(
+            base.origin,
+            tor_simulation::ItemOrigin::Recipe(ordinary.into())
+        );
         assert_eq!(base.identity.as_str(), identity);
         assert_eq!(base.asset.as_deref(), Some(appearance));
         assert_eq!(
-            base.equipment_generation.is_none(),
+            base.initialization.equipment_generation.is_none(),
             ordinary == "rogue.arrow"
         );
         let loot = index
             .wizard_item(Some(identity), Some(appearance), Some(generated))
             .unwrap();
-        assert_eq!(loot.archetype, generated);
-        assert!(loot.equipment_generation.is_some());
-        assert_ne!(loot.equipment_generation, base.equipment_generation);
+        assert_eq!(
+            loot.origin,
+            tor_simulation::ItemOrigin::Recipe(generated.into())
+        );
+        assert!(loot.initialization.equipment_generation.is_some());
+        assert_ne!(
+            loot.initialization.equipment_generation,
+            base.initialization.equipment_generation
+        );
         assert!(index
             .wizard_item(Some("item.potion.hallucination"), None, Some(ordinary))
             .is_err());
@@ -525,8 +537,8 @@ fn current_package_rejects_previous_validator_and_rules_identity() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/two-room");
     let original = read_package(&root).unwrap();
     original.check_identity().unwrap();
-    assert_eq!(original.certificate.validator, "tor-scenario-52");
-    assert_eq!(original.certificate.ruleset, "interactions-v73");
+    assert_eq!(original.certificate.validator, "tor-scenario-53");
+    assert_eq!(original.certificate.ruleset, "interactions-v74");
     let current_artifact = artifact::relative_root(&original);
     for (boundary, identity) in [
         ("validator", "tor-scenario-27"),
@@ -537,6 +549,8 @@ fn current_package_rejects_previous_validator_and_rules_identity() {
         ("validator", "tor-scenario-32"),
         ("validator", "tor-scenario-47"),
         ("validator", "tor-scenario-51"),
+        ("validator", "tor-scenario-52"),
+        ("ruleset", "interactions-v73"),
         ("ruleset", "interactions-v38"),
         ("ruleset", "interactions-v39"),
         ("ruleset", "interactions-v40"),
@@ -2495,7 +2509,7 @@ fn streamed_save_uses_pinned_rules_when_general_import_changes() {
 
 #[test]
 fn shared_rules_import_accepts_validated_scenario_override() {
-    let source = r#"import = "interactions-v73"
+    let source = r#"import = "interactions-v74"
 [[overrides]]
 op = "set"
 path = ["constants", "base_defense"]

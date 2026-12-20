@@ -410,6 +410,8 @@ class RogueRosterContent(unittest.TestCase):
                             ("jabberwock", 21)):
             with self.subTest(species=name):
                 fixture = generated_carrier_manifest(name)
+                self.assertFalse(fixture["capabilities"]["npc_stair_traversal"])
+                self.assertTrue(manifest["capabilities"]["npc_stair_traversal"])
                 self.assertEqual(fixture["modules"], manifest["modules"])
                 self.assertEqual(fixture["ai_profiles"], manifest["ai_profiles"])
                 stage = fixture["floor_activation"]["profiles"]["rogue.low_depth"]["stages"][0]

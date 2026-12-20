@@ -25,9 +25,7 @@ fn fixture_with_seed(allow_stairs: bool, foes: u64, seed: u64) -> Game {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue-exploration");
     let production = crate::scenario_package::read_package(&root).unwrap();
     let mut manifest = production.manifest.clone();
-    if allow_stairs {
-        manifest.capabilities.as_mut().unwrap().npc_stair_traversal = true;
-    }
+    manifest.capabilities.as_mut().unwrap().npc_stair_traversal = allow_stairs;
     manifest.characters.retain(|character| character.id == 1);
     manifest.characters[0].anchor = "2/start".into();
     manifest.procedural_worlds.clear();
@@ -136,7 +134,7 @@ fn wall_column(game: &mut Game, x: i32, y: i32) {
 }
 
 #[test]
-fn hobgoblin_stair_policy_blocks_the_only_exit_and_allowed_counterfactual_takes_it() {
+fn hobgoblin_roaming_respects_both_stair_policies() {
     for allow_stairs in [false, true] {
         let mut game = fixture_with(allow_stairs, 1);
         for x in 2..=4 {

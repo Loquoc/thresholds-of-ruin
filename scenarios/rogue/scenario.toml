@@ -1,4 +1,4 @@
-format = 38
+format = 39
 id = "rogue"
 version = "1.0"
 ruleset = "rules.toml"
@@ -22,7 +22,7 @@ known_identities = ["item.weapon.mace", "item.armor.ring-mail", "item.weapon.sho
 loadout = [
   { archetype = "rogue.mace", quantity = 1, equipped_slot = 0 },
   { archetype = "rogue.ring_mail", quantity = 1, equipped_slot = 2 },
-  { archetype = "rogue.shortbow", quantity = 1 },
+  { archetype = "rogue.starting_shortbow", quantity = 1 },
   # Rogue starts with 25-39 arrows; roll the stack once for this adventurer.
   { archetype = "rogue.arrow", quantity = { kind = "uniform", minimum = 25, maximum = 39 } },
   { archetype = "rogue.ration", quantity = 1 },
@@ -98,7 +98,7 @@ max_depth = 1000000
 family = "dungeon"
 
 [capabilities]
-npc_stair_traversal = false
+npc_stair_traversal = true
 owner_advancement = false
 corpses = false
 # Rogue 5.4.4 monsters never flee on low Health; forced flight still applies.

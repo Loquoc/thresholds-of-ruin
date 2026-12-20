@@ -300,16 +300,50 @@ impl crate::Game {
         radius: u8,
     ) -> Vec<tor_world::SightCell> {
         let portable = self.portable_lit_cells();
-        if portable.is_empty() {
-            return self.world.illuminated_eye_scene(at, frame, radius);
+        let mut scene = if portable.is_empty() {
+            self.world.illuminated_eye_scene(at, frame, radius)
+        } else {
+            self.world
+                .eye_scene(at, frame, radius)
+                .into_iter()
+                .filter(|cell| {
+                    self.world.is_lit(cell.location) == Some(true)
+                        || portable.contains(&cell.location)
+                })
+                .collect()
+        };
+        if self.world.has_concealed_features() {
+            scene.retain_mut(|cell| {
+                if cell.visible_faces == 0
+                    || portable.contains(&cell.location)
+                    || self.world.secret_door(cell.location).is_none()
+                {
+                    return true;
+                }
+                // A closed secret entrance borrows ambient light from its room.
+                // The opposite face must not advertise the entrance down an
+                // otherwise dark corridor. Face bits are in the eye's frame.
+                use tor_world::Direction::*;
+                let directions = [West, East, North, South, Down, Up];
+                for face in 0..6 {
+                    let bit = 1 << face;
+                    if cell.visible_faces & bit == 0 {
+                        continue;
+                    }
+                    let local = tor_world::observer_face_to_local(face, cell.rotation)
+                        .expect("physical sight uses cube rotations");
+                    let lit = self
+                        .world
+                        .physical_geometry_neighbor(cell.location, directions[local as usize])
+                        .is_some_and(|(other, _)| self.world.is_lit(other) == Some(true));
+                    if !lit {
+                        cell.visible_faces &= !bit;
+                    }
+                }
+                cell.visible_faces != 0
+            });
         }
-        self.world
-            .eye_scene(at, frame, radius)
-            .into_iter()
-            .filter(|cell| {
-                self.world.is_lit(cell.location) == Some(true) || portable.contains(&cell.location)
-            })
-            .collect()
+        scene
     }
     pub(crate) fn light_required_regions(&self) -> BTreeSet<RegionId> {
         self.emitter_signature()

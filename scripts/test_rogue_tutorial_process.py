@@ -29,7 +29,7 @@ class TutorialContent(unittest.TestCase):
             with self.subTest(name=name):
                 stock = (scenarios / "rogue" / name).read_bytes()
                 if name == "catalog/items.toml":
-                    charges = b'ability = "rogue.wand_light", initial_charges = { minimum = 10, maximum = 19 }'
+                    charges = b'definition = "rogue.wand_light"\ninitial_charges = { minimum = 10, maximum = 19 }'
                     self.assertEqual(stock.count(charges), 1)
                     stock = stock.replace(charges, charges.replace(b"10, maximum = 19", b"14, maximum = 14"))
                 self.assertEqual(stock, (scenarios / "rogue-tutorial" / name).read_bytes())
@@ -42,6 +42,8 @@ class TutorialContent(unittest.TestCase):
             return tomllib.loads((scenarios / name / "scenario.toml").read_text(encoding="utf-8"))
 
         rogue, tutorial = manifest("rogue"), manifest("rogue-tutorial")
+        self.assertTrue(rogue["capabilities"].pop("npc_stair_traversal"))
+        self.assertFalse(tutorial["capabilities"].pop("npc_stair_traversal"))
         for key in ("modules", "ruleset", "capabilities", "factions", "ai_profiles"):
             self.assertEqual(tutorial[key], rogue[key], key)
         original, apprentice = rogue["characters"][0], tutorial["characters"][0]
@@ -53,6 +55,9 @@ class TutorialContent(unittest.TestCase):
                          "item.potion.blindness", "item.potion.see-invisible", "item.ring.ring-sustain-strength"):
             apprentice["known_identities"].remove(identity)
         original["loadout"].remove({"archetype": "rogue.ration", "quantity": 1})
+        # The firing line demonstrates a stuck weapon and ordinary Remove Curse.
+        bow = original["loadout"].index({"archetype": "rogue.starting_shortbow", "quantity": 1})
+        original["loadout"][bow] = {"archetype": "rogue.shortbow", "quantity": 1}
         self.assertEqual(apprentice, original)
 
 
