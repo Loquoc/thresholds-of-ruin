@@ -1,6 +1,26 @@
 //! Closed feather vanes shared by wings, armor trim and headwear.
 use super::*;
 
+/// Locate a feather's narrow insertion at its actual anatomical surface and
+/// sink it into the supporting mass. The free direction remains independent
+/// of the cast direction so the visible vane can sweep or flare naturally.
+pub(super) fn root_on_support(
+    support: &crate::sdf::Sculpt,
+    outside: Vec3,
+    inward: Vec3,
+    embed: f32,
+) -> Vec3 {
+    debug_assert!(embed > 0.0 && embed.is_finite());
+    debug_assert!(inward.is_finite() && inward.length_squared() > 0.0);
+    let inward = inward.normalize();
+    let root = support.onto(outside, inward) + inward * embed;
+    debug_assert!(
+        support.distance(root) < 0.0,
+        "feather root must lie inside its support"
+    );
+    root
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn vane(
     b: &mut Builder,
@@ -84,5 +104,25 @@ pub(super) fn vane(
             root + dir,
             color,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sdf::{Sculpt, Shape::Ellipsoid};
+
+    #[test]
+    fn feather_seats_follow_a_sculpted_support_from_multiple_faces() {
+        let mut support = Sculpt::default();
+        support.add(
+            Ellipsoid(Vec3::new(0.0, 0.03, 0.0), Vec3::new(0.11, 0.14, 0.18)),
+            0.0,
+        );
+        for outward in [Vec3::Y, Vec3::X, Vec3::NEG_X, Vec3::NEG_Z] {
+            let root = root_on_support(&support, Vec3::Y * 0.03 + outward * 0.4, -outward, 0.008);
+            assert!(support.distance(root) < -0.003);
+            assert!(support.distance(root + outward * 0.025) > 0.0);
+        }
     }
 }

@@ -6,7 +6,7 @@
 //! proportions as the rest of the cast. Nothing here decides what the server
 //! has not disclosed: a bat is drawn on the wing because it is a bat.
 use super::beast_parts::{FangArc, LeafBlade, ShellPlate};
-use super::feather_parts::vane;
+use super::feather_parts::{root_on_support, vane};
 use super::membrane_parts::{ArticulatedFan, MembraneFan, SpokeSkin};
 use super::ornament_parts::leaf;
 use super::surface::pigment_edge;
@@ -2337,7 +2337,7 @@ fn griffin_neck(p: &mut Parts, l: &Look, head: Vec3) {
         for k in 0..9 {
             let a = (k as f32 + row as f32 * 0.5) / 9.0 * TAU;
             let radial = Vec3::new(a.sin(), 0.0, a.cos());
-            let root = neck.onto(head * t + radial * 0.45, -radial) + radial * 0.004;
+            let root = root_on_support(&neck, head * t + radial * 0.45, -radial, 0.008);
             let down = (Vec3::NEG_Y + radial * 0.5).normalize();
             vane(
                 &mut p.matte,
@@ -2452,7 +2452,12 @@ fn griffin_head(p: &mut Parts, l: &Look) {
     // Raised, swept groups follow the skull arc rather than one flat crown plane.
     for k in 0..5 {
         let u = (k as f32 - 2.0) / 2.0;
-        let root = Vec3::new(u * 0.10, 0.185 - u.abs() * 0.045, -0.05 - u.abs() * 0.025);
+        let root = root_on_support(
+            &skull,
+            Vec3::new(u * 0.10, 0.32, -0.05 - u.abs() * 0.025),
+            Vec3::NEG_Y,
+            0.012,
+        );
         vane(
             &mut p.matte,
             root,

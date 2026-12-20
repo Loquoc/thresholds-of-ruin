@@ -333,8 +333,12 @@ pub(super) fn bird(kit: &mut Kit, lift: Entity, look: &Look) {
             let count = if row == 0 { 3 } else { 4 };
             for k in 0..count {
                 let side = (k as f32 - (count - 1) as f32 * 0.5) * 0.014;
-                let surface = skull.onto(Vec3::new(side, 0.16, z), Vec3::NEG_Y);
-                let root = surface - Vec3::Y * 0.005;
+                let root = super::feather_parts::root_on_support(
+                    &skull,
+                    Vec3::new(side, 0.16, z),
+                    Vec3::NEG_Y,
+                    0.005,
+                );
                 let dir = Vec3::new(side * 9.0, 0.58 + 0.12 * row as f32, -1.0);
                 super::feather_parts::vane(
                     &mut p.matte,
