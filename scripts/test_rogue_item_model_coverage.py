@@ -15,6 +15,19 @@ EXPECTED = json.loads((ROOT / "scripts/fixtures/rogue-item-model-coverage.json")
 
 
 class RogueItemModelCoverage(unittest.TestCase):
+    def presentation_catalog(self, package):
+        path = ROOT / "scenarios" / package / "catalog/items.toml"
+        catalog = resolve_item_recipes(tomllib.loads(path.read_text()))
+        if package == "rogue":
+            # The starting enchantment adds no public identity or physical form.
+            self.assertEqual(catalog["item_recipes"]["rogue.starting_shortbow"]["definition"], "rogue.shortbow")
+            starter = catalog["items"].pop("rogue.starting_shortbow")
+            ordinary = catalog["items"]["rogue.shortbow"].copy()
+            starter.pop("equipment_generation")
+            ordinary.pop("equipment_generation", None)
+            self.assertEqual(starter, ordinary)
+        return catalog
+
     def test_rogue_identity_hierarchy_preserves_all_old_equivalence_groups(self):
         rows = json.loads((ROOT / "scripts/fixtures/rogue-identity-coverage.json").read_text())
         old_to_new, new_to_old = {}, {}
@@ -28,7 +41,7 @@ class RogueItemModelCoverage(unittest.TestCase):
         self.assertEqual(len(old_to_new), 83)
         self.assertEqual(len(new_to_old), 83)
         for package in ("rogue", "rogue-exploration"):
-            catalog = resolve_item_recipes(tomllib.loads((ROOT / "scenarios" / package / "catalog/items.toml").read_text()))["items"]
+            catalog = self.presentation_catalog(package)["items"]
             self.assertEqual({key: value["identity"] for key, value in catalog.items() if key != "rogue.generated_arrow"},
                              {row["archetype"]: row["new_identity"] for row in rows})
 
@@ -76,7 +89,7 @@ class RogueItemModelCoverage(unittest.TestCase):
         recipes = dict(re.findall(r'\("([^"]+)", ItemModel::(\w+)\)', table))
         for package in ("rogue", "rogue-exploration"):
             root = ROOT / "scenarios" / package
-            catalog = resolve_item_recipes(tomllib.loads((root / "catalog/items.toml").read_text()))
+            catalog = self.presentation_catalog(package)
             palette = tomllib.loads((root / "scenario.toml").read_text())["assets"]["dungeon"]
             self.assertEqual(set(catalog["items"]), set(EXPECTED["items"]), package)
             forms = 0
@@ -114,7 +127,7 @@ class RogueItemModelCoverage(unittest.TestCase):
                           index["appearance_labels"], index["unique_recipes"]), (86, 100, 74, 28))
         self.assertEqual(index["true_identity_groups"], 83)
         self.assertEqual(len(index["forms"]), 100)
-        catalog = resolve_item_recipes(tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text()))["items"]
+        catalog = self.presentation_catalog("rogue")["items"]
         self.assertEqual({row.get("archetype") for row in index["forms"]}, set(catalog))
         for row in index["forms"]:
             self.assertEqual(row["identity"], catalog[row["archetype"]]["identity"])
