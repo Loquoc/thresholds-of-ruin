@@ -555,13 +555,14 @@ fn disclosed_bolt_and_griffin_reaction_stay_aligned_across_a_long_frame() {
 
 #[test]
 fn flytrap_bite_stays_live_until_a_lethal_bolt_reaches_it() {
+    use crate::props::Accent;
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
     use tor_protocol::{
         EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
     };
 
-    let run = |cells: i32, contact_ms: u64, lethal: bool| {
+    let run = |attack: Move, cells: i32, contact_ms: u64, lethal: bool| {
         let at = crate::scene::stand(IVec3::new(cells, 0, 0));
         let (mut app, plant) =
             rogue_tests::animate_look(Look::of(CreatureModel::Flytrap, 42), 12, |_| at);
@@ -605,7 +606,7 @@ fn flytrap_bite_stays_live_until_a_lethal_bolt_reaches_it() {
         }
         let mut anim = app.world_mut().get_mut::<Anim>(plant).unwrap();
         anim.quiet = true;
-        anim.action = Some((Move::Strike, 0.10));
+        anim.action = Some((attack, 0.10));
         let update = |app: &mut App, ms| {
             *app.world_mut().resource_mut::<TimeUpdateStrategy>() =
                 TimeUpdateStrategy::ManualDuration(Duration::from_millis(ms));
@@ -652,22 +653,26 @@ fn flytrap_bite_stays_live_until_a_lethal_bolt_reaches_it() {
         update(&mut app, 80);
         [before, contact, sample(&app)]
     };
-    for (cells, contact_ms) in [(4, 320), (8, 640)] {
-        let live = run(cells, contact_ms, false);
-        let lethal = run(cells, contact_ms, true);
-        for (frame, label) in ["before", "at"].into_iter().enumerate() {
-            for (joint, (living, dying)) in live[frame].into_iter().zip(lethal[frame]).enumerate() {
-                let difference = living.angle_between(dying);
-                assert!(
-                    difference < 0.003,
-                    "{cells} cells, joint {joint}: changed {difference} radians {label} impact"
-                );
+    for attack in [Move::Strike, Move::Bite(Accent::Teal)] {
+        for (cells, contact_ms) in [(4, 320), (8, 640)] {
+            let live = run(attack, cells, contact_ms, false);
+            let lethal = run(attack, cells, contact_ms, true);
+            for (frame, label) in ["before", "at"].into_iter().enumerate() {
+                for (joint, (living, dying)) in
+                    live[frame].into_iter().zip(lethal[frame]).enumerate()
+                {
+                    let difference = living.angle_between(dying);
+                    assert!(
+                        difference < 0.003,
+                        "{attack:?}, {cells} cells, joint {joint}: changed {difference} radians {label} impact"
+                    );
+                }
             }
+            assert!(
+                lethal[1][3].angle_between(lethal[2][3]) > 0.02,
+                "{attack:?}, {cells} cells: the jaw should release from its contact pose after impact"
+            );
         }
-        assert!(
-            lethal[1][3].angle_between(lethal[2][3]) > 0.02,
-            "{cells} cells: the jaw should release from its contact pose after impact"
-        );
     }
 }
 

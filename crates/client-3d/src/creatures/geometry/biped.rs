@@ -478,16 +478,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         skirts(kit, &figure, hips)
     };
     let torso = kit.joint(J::Torso, hips, body.torso, "torso", |p| {
-        torso_parts(p, &figure);
-        if look.style == Style::SolidGhost {
-            ghost::wraps(
-                p,
-                body,
-                &figure.look,
-                outfit.bodice.edge,
-                &figure.body_support(),
-            );
-        }
+        torso_parts(p, &figure)
     });
     let head_recipe = kit.head_recipe;
     let head = kit.joint(J::Head, torso, body.head, "head", |p| {
@@ -1002,9 +993,13 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                         tunic.lerp(outfit.bodice.edge, cut.wrap_facing(at, sh))
                     } else {
                         match outfit.bodice.pattern {
-                            _ if style == Style::Ghost => {
-                                ghost::spectral_linen(tunic, body, outfit.bodice.edge, at)
-                            }
+                            _ if style.trailing_ghost() => ghost::linen(
+                                tunic,
+                                body,
+                                outfit.bodice.edge,
+                                at,
+                                style == Style::Ghost,
+                            ),
                             Pattern::Brocade { .. } => tunic,
                             pattern => pattern.paint(tunic, at),
                         }

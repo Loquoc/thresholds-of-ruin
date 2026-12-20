@@ -36,47 +36,21 @@ fn bias_direction(body: HumanoidBody) -> f32 {
     }
 }
 
-// Trace the same folded border on raised linen and blended linen.
+// Trace the same folded border on opaque and translucent linen.
 fn bound_fold(body: HumanoidBody, row: usize) -> bool {
     body.woman && row == 1
 }
 
-/// Raised diagonal linen on the solid body only.
-pub(super) fn wraps(
-    p: &mut Parts,
+/// Shade the folds on one continuous cloth exterior. Fitted strips over
+/// this surface can interfere with translucent blending and pass through the
+/// base cloth when the two are reduced together for distant rendering.
+pub(super) fn linen(
+    base: Vec3,
     body: HumanoidBody,
-    look: &Look,
     binding: Vec3,
-    support: &crate::sdf::Sculpt,
-) {
-    for (row, &(_, front)) in BIAS_FOLDS.iter().enumerate() {
-        let path = std::array::from_fn::<_, 19, _>(|i| {
-            let t = i as f32 / 18.0;
-            let x = bias_direction(body) * (0.20 - 0.36 * t) * body.build;
-            let (y, width) = fold_at(row, t, body.build);
-            (Vec2::new(x, y), width)
-        });
-        let color = if bound_fold(body, row) {
-            binding
-        } else {
-            look.cloth * if row % 2 == 0 { 1.045 } else { 0.975 }
-        };
-        fitted_ribbon(
-            &mut p.matte,
-            support,
-            &path,
-            front,
-            0.014 + row as f32 * 0.002,
-            color,
-        );
-    }
-}
-
-/// In blended linen, extra surfaces over the torso leave dark wedges as
-/// depth order changes. Carry the very same bias lines in the one exterior
-/// surface instead. The strip's raised-looking light edge and soft shadow
-/// are pigments; they cannot obscure skin or add a second blend.
-pub(super) fn spectral_linen(base: Vec3, body: HumanoidBody, binding: Vec3, at: Vec3) -> Vec3 {
+    at: Vec3,
+    spectral: bool,
+) -> Vec3 {
     let along = (0.20 - bias_direction(body) * at.x / body.build) / 0.36;
     let t = along.clamp(0.0, 1.0);
     let side = ease((0.09 - (along - t).abs()) / 0.09) * ease(at.z.abs() / 0.056);
@@ -95,9 +69,12 @@ pub(super) fn spectral_linen(base: Vec3, body: HumanoidBody, binding: Vec3, at: 
         lift = lift.max((1.0 - (edge - 0.51).abs() / 0.84).max(0.0));
         shade = shade.max((1.0 - (edge + 0.65).abs() / 0.63).max(0.0));
     }
-    base.lerp(Vec3::new(0.93, 0.89, 0.78), 0.56)
-        .lerp(binding, side * border)
-        * (1.0 + side * (0.22 * lift - 0.20 * shade))
+    let (ground, lit, shadow) = if spectral {
+        (base.lerp(Vec3::new(0.93, 0.89, 0.78), 0.56), 0.22, 0.20)
+    } else {
+        (base, 0.16, 0.15)
+    };
+    ground.lerp(binding, side * border) * (1.0 + side * (lit * lift - shadow * shade))
 }
 
 /// Cloth sleeve bands terminate in uneven tapered pennants. Hands and the
@@ -974,9 +951,12 @@ mod tests {
     }
 
     #[test]
-    fn spectral_linen_emits_a_single_exterior_across_the_front_wraps() {
-        for woman in [false, true] {
-            let (world, rig, library, meshes) = spawn_one(&look(CreatureModel::Ghost, woman));
+    fn ghost_linen_avoids_overlapping_wraps() {
+        for (model, woman) in [CreatureModel::Ghost, CreatureModel::SolidGhost]
+            .into_iter()
+            .flat_map(|model| [false, true].map(|woman| (model, woman)))
+        {
+            let (world, rig, library, meshes) = spawn_one(&look(model, woman));
             let torso = rig.joint(J::Torso).unwrap();
             let layers: Vec<_> = world
                 .get::<Children>(torso)
@@ -994,7 +974,10 @@ mod tests {
                 1,
                 "the ghost torso must have authored exterior"
             );
-            assert_eq!(layers[0].1 .0, library.materials.ghost());
+            assert_eq!(
+                layers[0].1 .0 == library.materials.ghost(),
+                model == CreatureModel::Ghost
+            );
             let mesh = meshes.get(&layers[0].0 .0).unwrap();
             let Some(VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -1009,12 +992,28 @@ mod tests {
                 .map(|tri| tri.map(|i| Vec3::from_array(points[i])))
                 .collect();
 
-            // Look through the real emitted wrap, orthographic in torso space.
-            // Ignore the rear surface and count distinct front intersections.
+            // Look through the real emitted wrap in torso space. Opaque linen
+            // also has raised neckline trim and a crossover seam near the
+            // center, so probe its lateral cloth field below the neckline.
+            // Keep the wider probe for the translucent form, where a second
+            // surface would blend twice.
+            let (xs, ys, minimum): (&[f32], &[f32], usize) = if model == CreatureModel::Ghost {
+                (
+                    &[-0.103, -0.071, -0.039, 0.008, 0.047, 0.078, 0.110],
+                    &[0.081, 0.124, 0.162, 0.214, 0.251, 0.289, 0.322, 0.366],
+                    42,
+                )
+            } else {
+                (
+                    &[-0.110, -0.078, 0.078, 0.110],
+                    &[0.081, 0.124, 0.162, 0.214, 0.251],
+                    16,
+                )
+            };
             let mut checked = 0;
             let mut doubled = 0;
-            for x in [-0.103, -0.071, -0.039, 0.008, 0.047, 0.078, 0.110] {
-                for y in [0.081, 0.124, 0.162, 0.214, 0.251, 0.289, 0.322, 0.366] {
+            for &x in xs {
+                for &y in ys {
                     let mut depths: Vec<f32> = triangles
                         .iter()
                         .filter_map(|&[a, b, c]| {
@@ -1040,11 +1039,22 @@ mod tests {
                     doubled += usize::from(depths.len() > 1);
                 }
             }
-            assert!(checked >= 42, "fixture missed the torso: {checked} rays");
-            assert_eq!(
-                doubled, 0,
-                "{woman}: folds blend more than once on {doubled} rays"
+            assert!(
+                checked >= minimum,
+                "{model:?} {woman}: fixture missed the torso: {checked} rays"
             );
+            if model == CreatureModel::Ghost {
+                assert_eq!(doubled, 0, "{woman}: {doubled} rays would blend twice");
+            } else {
+                // The torso and its retained trim need not be a height field:
+                // individual rays can pass through a fold or curved edge twice.
+                // This checks for layers covering an appreciable part of the
+                // waist, not the absence of every distinct front intersection.
+                assert!(
+                    doubled * 4 < checked,
+                    "{woman}: overlapping cloth on {doubled} of {checked} waist rays"
+                );
+            }
         }
     }
 }
