@@ -1708,7 +1708,11 @@ fn live_sword_swaps_align_handles_and_clear_unequipped_meshes() {
     }
     let mut previous = None;
     for (kind, scale) in [(ItemModel::Greatsword, 1.0), (ItemModel::ShortSword, 0.62)] {
-        app.world_mut().resource_mut::<Fixture>().0.inventory[0].model = kind;
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            fixture.0.inventory[0].model = kind;
+            fixture.0.actors[0].wearing.weapons[0] = Some(kind);
+        }
         update(&mut app);
         let (hand, (actual, entity)) = held_one(&app);
         assert_eq!(actual, kind);
@@ -1736,7 +1740,11 @@ fn live_sword_swaps_align_handles_and_clear_unequipped_meshes() {
             "unchanged loadout must retain the visible entity"
         );
     }
-    app.world_mut().resource_mut::<Fixture>().0.inventory[0].equipped = None;
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.inventory[0].equipped = None;
+        fixture.0.actors[0].wearing.weapons[0] = None;
+    }
     update(&mut app);
     assert!(app.world().resource::<Game>().held.is_empty());
     assert!(app.world().get_entity(previous.unwrap()).is_err());
@@ -2224,7 +2232,11 @@ fn disclosed_equipped_devices_render_for_self_and_clear_when_removed() {
         });
     }
     for kind in [ItemModel::Wand, ItemModel::Staff] {
-        app.world_mut().resource_mut::<Fixture>().0.inventory[0].model = kind;
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            fixture.0.inventory[0].model = kind;
+            fixture.0.actors[0].wearing.weapons[0] = Some(kind);
+        }
         update(&mut app);
         assert_eq!(
             app.world().resource::<Game>().held.len(),
@@ -2246,7 +2258,11 @@ fn disclosed_equipped_devices_render_for_self_and_clear_when_removed() {
         } else {
             ItemSurface::Staff(3)
         };
-        app.world_mut().resource_mut::<Fixture>().0.inventory[0].surface = surface;
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            fixture.0.inventory[0].surface = surface;
+            fixture.0.actors[0].wearing.weapon_surfaces[0] = surface;
+        }
         update(&mut app);
         assert_ne!(
             held_one(&app).1 .1,
@@ -2268,9 +2284,38 @@ fn disclosed_equipped_devices_render_for_self_and_clear_when_removed() {
         );
         app.world_mut().resource_mut::<Fixture>().0.actors[0].is_self = true;
     }
-    app.world_mut().resource_mut::<Fixture>().0.inventory[0].equipped = None;
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.inventory[0].equipped = None;
+        fixture.0.actors[0].wearing.weapons[0] = None;
+    }
     update(&mut app);
     assert!(app.world().resource::<Game>().held.is_empty());
+}
+
+#[test]
+fn primary_grip_uses_the_same_socket_for_owner_and_observers() {
+    let mut app = app(CreatureModel::Human);
+    for own in [true, false] {
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let actor = &mut fixture.0.actors[0];
+            actor.is_self = own;
+            actor.wearing.weapons = [Some(ItemModel::Mace), Some(ItemModel::Wand)];
+            actor.wearing.weapon_surfaces = [ItemSurface::Neutral, ItemSurface::Wand(2)];
+        }
+        update(&mut app);
+        let (hand, (kind, _)) = held_one(&app);
+        assert_eq!(kind, ItemModel::Mace);
+        app.world_mut().resource_mut::<Fixture>().0.actors[0]
+            .wearing
+            .weapons[0] = None;
+        update(&mut app);
+        assert!(
+            !app.world().resource::<Game>().held.contains_key(&hand),
+            "the secondary socket must not silently replace the primary grip"
+        );
+    }
 }
 
 #[test]

@@ -1082,7 +1082,6 @@ fn build_actors(
     let mut fallen = Vec::new();
     let mut parked = Vec::new();
     let view_serial = game.view_serial;
-    let previous_view = game.view.as_ref();
     // The outcome and new picture may commit independently, even in different
     // playback generations. Keep only death cues for currently installed actors.
     for event in &view.events {
@@ -1109,12 +1108,7 @@ fn build_actors(
                         && actor_states
                             .get(*entity)
                             .is_ok_and(|(_, _, _, pending)| pending)
-                        && (if body.own {
-                            previous_view.and_then(own_prop)
-                        } else {
-                            worn_prop(&body.wearing)
-                        })
-                        .is_some()
+                        && primary_held_prop(&body.wearing).is_some()
                     {
                         commands.entity(*entity).insert(SuppressLateCosmetic);
                     }
@@ -1205,15 +1199,9 @@ fn build_actors(
         at
     };
     let snap = game.discontinuous_snap;
-    let own = own_prop(view);
     let mut wanted = HashMap::new();
     let mut record_prop = |actor: &tor_client_3d_model::Actor, hand: Entity| {
-        let desired = if actor.is_self {
-            own
-        } else {
-            worn_prop(&actor.wearing)
-        };
-        if let Some(prop) = desired {
+        if let Some(prop) = primary_held_prop(&actor.wearing) {
             wanted.insert(hand, prop);
         }
     };
@@ -2203,16 +2191,9 @@ fn prune_corpses(
     });
 }
 
-/// The player's equipment comes from inventory. Other actors only disclose
-/// worn appearance, which the scene keeps current even while a rig loads.
-fn own_prop(view: &View) -> Option<(ItemModel, ItemSurface)> {
-    view.inventory
-        .iter()
-        .find(|c| c.equipped.is_some() && matches!(c.class, ItemClass::Weapon | ItemClass::Wand))
-        .map(|c| (c.model, c.surface))
-}
-
-fn worn_prop(wearing: &tor_client_3d_model::Wearing) -> Option<(ItemModel, ItemSurface)> {
+/// The renderer currently presents the primary weapon socket on HandR.
+/// Both owned and public appearances are resolved in the model projection.
+fn primary_held_prop(wearing: &tor_client_3d_model::Wearing) -> Option<(ItemModel, ItemSurface)> {
     wearing.weapons[0].map(|kind| (kind, wearing.weapon_surfaces[0]))
 }
 
@@ -2251,12 +2232,7 @@ pub(super) fn install_hand(
     if let Some(old) = game.hands.insert(entity, hand) {
         game.held.remove(&old);
     }
-    let desired = if body.own {
-        game.view.as_ref().and_then(own_prop)
-    } else {
-        worn_prop(&body.wearing)
-    };
-    if let Some((kind, surface)) = desired {
+    if let Some((kind, surface)) = primary_held_prop(&body.wearing) {
         let prop = spawn_held_item(
             &mut commands,
             &mut library,
