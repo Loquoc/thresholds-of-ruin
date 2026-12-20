@@ -66,7 +66,8 @@ growth_schedule = [
 ]
 
 [capabilities]
-npc_stair_traversal = true
+# The recovery lesson promises a safe landing above the cellar guard.
+npc_stair_traversal = false
 owner_advancement = false
 corpses = false
 # Rogue 5.4.4 monsters never flee on low Health; forced flight still applies.

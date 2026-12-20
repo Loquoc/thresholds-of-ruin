@@ -42,6 +42,8 @@ class TutorialContent(unittest.TestCase):
             return tomllib.loads((scenarios / name / "scenario.toml").read_text(encoding="utf-8"))
 
         rogue, tutorial = manifest("rogue"), manifest("rogue-tutorial")
+        self.assertTrue(rogue["capabilities"].pop("npc_stair_traversal"))
+        self.assertFalse(tutorial["capabilities"].pop("npc_stair_traversal"))
         for key in ("modules", "ruleset", "capabilities", "factions", "ai_profiles"):
             self.assertEqual(tutorial[key], rogue[key], key)
         original, apprentice = rogue["characters"][0], tutorial["characters"][0]

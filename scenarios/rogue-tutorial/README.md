@@ -55,6 +55,9 @@ Standing at the final stairs is not victory. An early trip outside is
 reversible. In procedural Rogue, the Amulet can relocate when re-entering
 a deep floor after dropping it.
 
+The cellar guard stays downstairs so you can practice recovering safely.
+In regular Rogue, monsters can follow you up or down stairs.
+
 The catalog matches stock Rogue except that the practice light devices start
 with a fixed charge count, which players still have to learn. The rules
 match stock Rogue except for a lower starting food
