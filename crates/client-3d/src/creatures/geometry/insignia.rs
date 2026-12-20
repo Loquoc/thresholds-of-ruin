@@ -418,6 +418,103 @@ mod tests {
     }
 
     #[test]
+    fn each_grip_is_independent_of_the_other_and_unrelated_equipment() {
+        let key = |look: &Look, part| ModelKeys::new(look).for_part(part).to_owned();
+        for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+            let bare = Look::of(model, 42);
+            let right = bare.clone().with_grip_occupancy([true, false]);
+            let left = bare.clone().with_grip_occupancy([false, true]);
+            let both = bare.clone().with_grip_occupancy([true, true]);
+            assert_ne!(key(&bare, "handr"), key(&right, "handr"));
+            assert_ne!(key(&bare, "handl"), key(&left, "handl"));
+            assert_eq!(key(&bare, "handr"), key(&left, "handr"));
+            assert_eq!(key(&bare, "handl"), key(&right, "handl"));
+            assert_eq!(key(&both, "handr"), key(&right, "handr"));
+            assert_eq!(key(&both, "handl"), key(&left, "handl"));
+        }
+        let person = Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let mut gloves = Equipment::default();
+        gloves.select("riding-gloves").unwrap();
+        let gloved = person
+            .clone()
+            .equipped(gloves)
+            .with_grip_occupancy([false, true]);
+        gloves.select("combat-boots").unwrap();
+        gloves.select("hawaiian-shirt").unwrap();
+        let dressed = person
+            .clone()
+            .equipped(gloves)
+            .with_grip_occupancy([false, true]);
+        assert_eq!(key(&gloved, "handl"), key(&dressed, "handl"));
+        assert_eq!(key(&gloved, "handr"), key(&dressed, "handr"));
+        let released = gloved.clone().with_grip_occupancy([false, false]);
+        assert_eq!(key(&released, "handr"), key(&gloved, "handr"));
+        assert_ne!(key(&released, "handl"), key(&gloved, "handl"));
+    }
+
+    #[test]
+    fn ghost_palm_meshes_are_shared_only_when_their_own_grip_matches() {
+        use super::super::test_support::joint_meshes;
+        use crate::creatures::rogue_tests::spawn_one;
+        let look = Look::of(CreatureModel::SolidGhost, 42);
+        let (mut world, bare, mut library, mut meshes) = spawn_one(&look);
+        let mut draw = |occupied| {
+            let parent = world.spawn(Transform::default()).id();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let rig = spawn(
+                &mut Commands::new(&mut queue, &world),
+                &mut library,
+                &mut meshes,
+                parent,
+                &look.clone().with_grip_occupancy(occupied),
+            );
+            queue.apply(&mut world);
+            rig
+        };
+        let right = draw([true, false]);
+        let left = draw([false, true]);
+        let both = draw([true, true]);
+        let surfaces =
+            |rig: &Rig, joint| joint_meshes(&world, rig, &meshes, rig.joint(joint).unwrap());
+        let shared = |a: &Rig, b: &Rig, joint| {
+            let a = surfaces(a, joint);
+            let b = surfaces(b, joint);
+            assert!(!a.is_empty() && !b.is_empty());
+            a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| std::ptr::eq(a.mesh, b.mesh))
+        };
+        for (a, b, j) in [
+            (&bare, &left, J::HandR),
+            (&bare, &right, J::HandL),
+            (&both, &right, J::HandR),
+            (&both, &left, J::HandL),
+            (&bare, &both, J::Torso),
+            (&bare, &both, J::Head),
+        ] {
+            assert!(shared(a, b, j), "{j:?} should reuse the same mesh");
+        }
+        for (rig, j) in [(&left, J::HandL), (&right, J::HandR)] {
+            let a = surfaces(&bare, j);
+            let b = surfaces(rig, j);
+            assert!(!shared(&bare, rig, j));
+            assert!(
+                a.len() != b.len()
+                    || a.iter()
+                        .zip(&b)
+                        .any(|(a, b)| a.mesh.create_packed_vertex_buffer_data()
+                            != b.mesh.create_packed_vertex_buffer_data()),
+                "closing {j:?} must change the visible palm"
+            );
+        }
+    }
+
+    #[test]
     fn mark_and_captured_shield_only_invalidate_participating_parts() {
         let key = |look: &Look, part| ModelKeys::new(look).for_part(part).to_owned();
         let helm = |look: &Look| head::Recipe::resolve(look).key(look);

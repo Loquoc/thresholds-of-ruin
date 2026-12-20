@@ -1278,14 +1278,19 @@ fn model_key(look: &Look) -> String {
     }
 }
 
-/// Only equipped bipeds need additional keys. Resolve each distinct
-/// selection once per spawn, sharing it between sides and adjacent parts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PartProjection {
+    equipment: Equipment,
+    livery: Option<tor_protocol::livery::Livery>,
+    grips: [bool; 2],
+}
+
+/// Resolve each distinct part recipe once per spawn. Each hand contributes
+/// only its own grip shape, alongside the equipment and livery it actually uses.
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
-    /// Grip occupancy changes only the palm mesh, not the rest of the rig.
-    unheld: Option<String>,
-    subsets: Vec<(Equipment, Option<tor_protocol::livery::Livery>, String)>,
+    subsets: Vec<(PartProjection, String)>,
 }
 
 impl<'a> ModelKeys<'a> {
@@ -1293,19 +1298,19 @@ impl<'a> ModelKeys<'a> {
         Self {
             look,
             full: model_key(look),
-            unheld: (look.grip_pose != [false; 2])
-                .then(|| model_key(&look.clone().with_grip_occupancy([false; 2]))),
             subsets: Vec::new(),
         }
     }
 
     fn for_part(&mut self, part: &str) -> &str {
         let gear = self.look.equipment;
-        if self.unheld.is_some() && matches!(part, "handl" | "handr") {
-            return &self.full;
-        }
+        let grips = match part {
+            "handr" => [self.look.grip_pose[0], false],
+            "handl" => [false, self.look.grip_pose[1]],
+            _ => [false; 2],
+        };
         if self.look.plan != Plan::Biped || (gear.is_empty() && self.look.livery.is_none()) {
-            return self.unheld.as_deref().unwrap_or(&self.full);
+            return self.projected(gear, self.look.livery, grips);
         }
         // Retain the complete recipe for unknown parts and moving cloth.
         // Gloves meet forearm sleeves, boots meet knee armor, and the
@@ -1373,23 +1378,40 @@ impl<'a> ModelKeys<'a> {
                 Some(finish)
             }
         });
-        if selected == gear && dye == self.look.livery {
-            return self.unheld.as_deref().unwrap_or(&self.full);
+        self.projected(selected, dye, grips)
+    }
+
+    fn projected(
+        &mut self,
+        selected: Equipment,
+        dye: Option<tor_protocol::livery::Livery>,
+        grips: [bool; 2],
+    ) -> &str {
+        if selected == self.look.equipment
+            && dye == self.look.livery
+            && grips == self.look.grip_pose
+        {
+            return &self.full;
         }
+        let part = PartProjection {
+            equipment: selected,
+            livery: dye,
+            grips,
+        };
         if let Some(i) = self
             .subsets
             .iter()
-            .position(|(items, finish, _)| *items == selected && *finish == dye)
+            .position(|(candidate, _)| *candidate == part)
         {
-            return &self.subsets[i].2;
+            return &self.subsets[i].1;
         }
         let mut projected = self.look.clone();
-        projected.equipment = selected;
-        projected.livery = dye;
-        projected.grip_pose = [false; 2];
+        projected.equipment = part.equipment;
+        projected.livery = part.livery;
+        projected.grip_pose = part.grips;
         projected.refresh_clothing_key();
-        self.subsets.push((selected, dye, model_key(&projected)));
-        &self.subsets.last().unwrap().2
+        self.subsets.push((part, model_key(&projected)));
+        &self.subsets.last().unwrap().1
     }
 }
 
