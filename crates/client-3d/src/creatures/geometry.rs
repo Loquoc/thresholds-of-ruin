@@ -1280,14 +1280,29 @@ fn model_key(look: &Look) -> String {
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
+    /// Grip occupancy changes only the palm mesh, not the rest of the rig.
+    unheld: Option<String>,
     subsets: Vec<(Equipment, Option<tor_protocol::livery::Livery>, String)>,
 }
 
-impl ModelKeys<'_> {
+impl<'a> ModelKeys<'a> {
+    fn new(look: &'a Look) -> Self {
+        Self {
+            look,
+            full: model_key(look),
+            unheld: (look.grip_pose != [false; 2])
+                .then(|| model_key(&look.clone().with_grip_occupancy([false; 2]))),
+            subsets: Vec::new(),
+        }
+    }
+
     fn for_part(&mut self, part: &str) -> &str {
         let gear = self.look.equipment;
-        if self.look.plan != Plan::Biped || (gear.is_empty() && self.look.livery.is_none()) {
+        if self.unheld.is_some() && matches!(part, "handl" | "handr") {
             return &self.full;
+        }
+        if self.look.plan != Plan::Biped || (gear.is_empty() && self.look.livery.is_none()) {
+            return self.unheld.as_deref().unwrap_or(&self.full);
         }
         // Retain the complete recipe for unknown parts and moving cloth.
         // Gloves meet forearm sleeves, boots meet knee armor, and the
@@ -1356,7 +1371,7 @@ impl ModelKeys<'_> {
             }
         });
         if selected == gear && dye == self.look.livery {
-            return &self.full;
+            return self.unheld.as_deref().unwrap_or(&self.full);
         }
         if let Some(i) = self
             .subsets
@@ -1368,6 +1383,7 @@ impl ModelKeys<'_> {
         let mut projected = self.look.clone();
         projected.equipment = selected;
         projected.livery = dye;
+        projected.grip_pose = [false; 2];
         projected.refresh_clothing_key();
         self.subsets.push((selected, dye, model_key(&projected)));
         &self.subsets.last().unwrap().2
@@ -1443,11 +1459,7 @@ pub(super) fn spawn_with_mount(
             ghost_cloth: Vec::new(),
             skirt_layers: Vec::new(),
         },
-        keys: ModelKeys {
-            look,
-            full: model_key(look),
-            subsets: Vec::new(),
-        },
+        keys: ModelKeys::new(look),
         head_key: head_recipe.key(look),
         head_recipe,
         hair_key: hair_envelope::cache_key(look),

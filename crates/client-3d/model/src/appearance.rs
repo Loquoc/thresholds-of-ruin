@@ -516,6 +516,23 @@ pub struct Wearing {
 }
 
 impl Wearing {
+    /// Physical hand presentation in right, left order. Weapon socket
+    /// occurrences retain their preferred hands; the shield reserves the
+    /// left. If the first socket is empty, a shield wearer may hold the
+    /// second weapon in the free right hand. This is visual placement only,
+    /// not the character's designated default attack or equip permission.
+    pub fn held_grips(&self) -> [Option<(ItemModel, ItemSurface)>; 2] {
+        let mut grips =
+            std::array::from_fn(|i| self.weapons[i].map(|model| (model, self.weapon_surfaces[i])));
+        if self.shield.is_some() {
+            let secondary = grips[1].take();
+            if grips[0].is_none() {
+                grips[0] = secondary;
+            }
+        }
+        grips
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -588,6 +605,24 @@ pub fn wearing(palette: &Palette, worn: &[WornView]) -> Wearing {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn held_grips_resolve_the_shield_conflict_without_losing_socket_priority() {
+        let mut worn = Wearing {
+            weapons: [Some(ItemModel::Mace), Some(ItemModel::Wand)],
+            weapon_surfaces: [ItemSurface::Neutral, ItemSurface::Wand(2)],
+            ..Default::default()
+        };
+        let mace = Some((ItemModel::Mace, ItemSurface::Neutral));
+        let wand = Some((ItemModel::Wand, ItemSurface::Wand(2)));
+        assert_eq!(worn.held_grips(), [mace, wand]);
+        worn.weapons[0] = None;
+        assert_eq!(worn.held_grips(), [None, wand]);
+        worn.shield = Some(ItemModel::Shield);
+        assert_eq!(worn.held_grips(), [wand, None]);
+        worn.weapons[0] = Some(ItemModel::Mace);
+        assert_eq!(worn.held_grips(), [mace, None]);
+    }
+
     #[test]
     fn flying_objects_require_admitted_nonplaceholder_recipes() {
         use tor_protocol::{

@@ -366,6 +366,30 @@ fn mace_wrap_mesh_uses_the_shared_grasp_aligned_to_its_shaft() {
 }
 
 #[test]
+fn mirrored_grips_center_the_same_authored_handles_without_rescaling() {
+    use crate::creatures::GripSide;
+    for (kind, handle) in [
+        (
+            Kind::Greatsword,
+            sword_handle_frame(Kind::Greatsword).unwrap(),
+        ),
+        (Kind::Mace, mace_handle_frame(Kind::Mace).unwrap()),
+        (
+            Kind::Staff,
+            rogue_supplies::grip_frame(Kind::Staff).unwrap(),
+        ),
+    ] {
+        for (side, x) in [(GripSide::Right, -0.03), (GripSide::Left, 0.03)] {
+            let transform = held_transform_for(kind, side);
+            let at = transform.transform_point(handle.translation);
+            assert!(at.distance(Vec3::new(x, -0.02, 0.0)) < 0.0001);
+            assert!((transform.rotation * handle.rotation * Vec3::X).distance(Vec3::Z) < 0.0001);
+            assert_eq!(transform.scale, Vec3::ONE);
+        }
+    }
+}
+
+#[test]
 fn nonsword_items_do_not_claim_sword_handle_frames() {
     for kind in [Kind::Mace, Kind::Wand, Kind::RingMail, Kind::Placeholder] {
         assert!(sword_handle_frame(kind).is_none());

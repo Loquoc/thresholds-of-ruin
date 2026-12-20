@@ -862,10 +862,10 @@ fn readiness_keeps_current_position_animation_and_unrelated_children() {
         Some((Move::Jump, _))
     ));
     assert_eq!(world.get::<ChildOf>(ring).unwrap().parent(), parent);
-    let hand = world.get::<Rig>(parent).unwrap().joint(J::HandR).unwrap();
+    let rig = world.get::<Rig>(parent).unwrap();
     assert_eq!(
-        world.resource::<crate::Game>().hands.get(&parent),
-        Some(&hand)
+        world.resource::<crate::Game>().hands.get(&parent).copied(),
+        crate::GripJoints::from_rig(rig)
     );
 }
 

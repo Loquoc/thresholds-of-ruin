@@ -704,6 +704,28 @@ fn held_item_capture_supports_explicit_grips_and_is_never_ignored_live() {
 }
 
 #[test]
+fn structured_held_grips_are_explicit_and_cannot_conflict() {
+    let mut value = fixture();
+    value["actors"][0]["held_grips"] = json!([
+        {"model":"Mace"},
+        {"model":"Wand", "asset":"item.wand.copper"}
+    ]);
+    let script = parse(value.clone()).unwrap();
+    let grips = script.actors[0].resolved_held_grips().unwrap();
+    assert_eq!(grips[0].unwrap().0, tor_client_3d_model::ItemModel::Mace);
+    assert_eq!(grips[1].unwrap().0, tor_client_3d_model::ItemModel::Wand);
+    assert!(Script::parse_live(&serde_json::to_vec(&value).unwrap()).is_err());
+    value["actors"][0]["held_item"] = json!("Staff");
+    assert!(parse(value.clone()).is_err());
+    value["actors"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("held_item");
+    value["actors"][0]["equipment"] = json!(["shield"]);
+    assert!(parse(value).is_err());
+}
+
+#[test]
 fn held_item_reattaches_to_the_new_hand_after_equipment_change() {
     let mut value = fixture();
     value["actors"][0]["outfit"] = json!("native");

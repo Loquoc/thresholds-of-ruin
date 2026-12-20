@@ -734,19 +734,19 @@ impl Worker {
                             installed_live = true;
                             let generator = self.generator.as_mut().expect("completed worker");
                             let rig = prepared.install(world, entity, &mut generator.sources);
-                            let hand = rig.joint(J::HandR);
+                            let grips = crate::GripJoints::from_rig(&rig);
                             world.entity_mut(egg).despawn();
                             world
                                 .entity_mut(entity)
                                 .remove::<(PendingModel, LoadFailed, Snuffed)>()
                                 .insert(rig);
-                            if let Some(hand) = hand {
+                            if let Some(grips) = grips {
                                 world
                                     .run_system_cached_with(
-                                        crate::scene::install_hand,
-                                        (entity, hand),
+                                        crate::scene::install_grips,
+                                        (entity, grips),
                                     )
-                                    .expect("ready-hand reconciliation");
+                                    .expect("ready-grips reconciliation");
                             }
                         }
                         Err(message) => {

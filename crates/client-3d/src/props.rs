@@ -9,8 +9,8 @@ use bevy::{
     camera::primitives::{Aabb, MeshAabb},
     math::Affine3A,
     mesh::{
-        Indices, VertexAttributeValues,
         skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+        Indices, VertexAttributeValues,
     },
     platform::collections::HashMap as MeshMap,
     prelude::*,
@@ -1324,14 +1324,24 @@ fn mace_handle_frame(kind: Kind) -> Option<Transform> {
 /// is the existing hand convention, not yet an anatomy-resolved grasp frame.
 /// Parent hand scale is unchanged; no additional item scaling is introduced.
 pub(crate) fn held_transform(kind: Kind) -> Transform {
+    held_transform_for(kind, crate::creatures::GripSide::Right)
+}
+
+pub(crate) fn held_transform_for(kind: Kind, side: crate::creatures::GripSide) -> Transform {
+    let sign = match side {
+        crate::creatures::GripSide::Right => 1.0,
+        crate::creatures::GripSide::Left => -1.0,
+    };
+    // Mirrored palm axes with a proper rotation, not a negative mesh scale.
+    // Both grips keep the authored weapon shaft aimed along local +Z.
     let rotation = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
-        * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        * Quat::from_rotation_x(sign * std::f32::consts::FRAC_PI_2);
     if let Some(handle) = sword_handle_frame(kind)
         .or_else(|| mace_handle_frame(kind))
         .or_else(|| rogue_weapons::grip_frame(kind))
         .or_else(|| rogue_supplies::grip_frame(kind))
     {
-        let grasp = Vec3::new(-0.03, -0.02, 0.0);
+        let grasp = Vec3::new(sign * -0.03, -0.02, 0.0);
         // Align the whole authored handle frame with the hand. This also
         // removes any floor-rest tilt without modifying the ground recipe.
         let rotation = rotation * handle.rotation.inverse();

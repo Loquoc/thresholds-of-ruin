@@ -153,6 +153,14 @@ The [held equipment audit](../held-equipment-audit.md) explains how to compare
 [interrupted actions](held-interrupt.json), [prop silhouettes](held-lineup.json)
 and [attachment motion across rigs](held-rigs.json).
 
+[Two grips](held-two-grips.json) compares both equipped hands on a human,
+centaur and ghost. The explicit held-grip array is ordered right, left,
+each entry an item model with optional surface or livery, or null for an
+empty hand. It cannot be mixed with the legacy single held-item fields.
+The manifest records both world transforms alongside the legacy right
+transform. The fixture tests attachment and pose continuity, not which
+weapon a server-selected action actually uses.
+
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,

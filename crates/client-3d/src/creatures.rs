@@ -87,6 +87,31 @@ enum BodyChoice {
     Assigned(AppearanceGender),
 }
 
+/// Visual hand sockets, in the same order as Wearing::held_grips.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GripSide {
+    Right,
+    Left,
+}
+
+impl GripSide {
+    pub(crate) const ALL: [Self; 2] = [Self::Right, Self::Left];
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Right => 0,
+            Self::Left => 1,
+        }
+    }
+
+    pub(crate) const fn joint(self) -> J {
+        match self {
+            Self::Right => J::HandR,
+            Self::Left => J::HandL,
+        }
+    }
+}
+
 /// What a creature looks like.
 #[derive(Clone, Debug)]
 pub struct Look {
@@ -113,6 +138,8 @@ pub struct Look {
     /// Preset identity is separate from independent equipped visual pieces.
     wardrobe: Wardrobe,
     equipment: Equipment,
+    /// Only occupied palms requiring a different mesh, not item identity.
+    grip_pose: [bool; 2],
     livery: Option<tor_protocol::livery::Livery>,
 }
 
@@ -470,6 +497,38 @@ impl Look {
         self
     }
 
+    /// Native right fists need no refit; trailing ghosts and expressive left
+    /// palms need a closed version when they carry an item.
+    pub(crate) fn resolved_grip_pose(&self, occupied: [bool; 2]) -> [bool; 2] {
+        if self.plan != Plan::Biped || matches!(self.style, Style::Guardian | Style::Yeti) {
+            return [false; 2];
+        }
+        let expressive_left = self.v.woman
+            || self.style.trailing_ghost()
+            || matches!(
+                self.style,
+                Style::Zombie
+                    | Style::Vampire
+                    | Style::Troll
+                    | Style::Medusa
+                    | Style::Phantom
+                    | Style::Wraith
+                    | Style::Caster
+                    | Style::Leprechaun
+                    | Style::Nymph
+            );
+        [
+            self.style.trailing_ghost() && occupied[0],
+            expressive_left && occupied[1],
+        ]
+    }
+
+    pub(crate) fn with_grip_occupancy(mut self, occupied: [bool; 2]) -> Self {
+        self.grip_pose = self.resolved_grip_pose(occupied);
+        self.refresh_clothing_key();
+        self
+    }
+
     fn refresh_clothing_key(&mut self) {
         let body = self.body_key.take().unwrap_or_else(|| self.key.clone());
         self.key = body.clone();
@@ -480,10 +539,16 @@ impl Look {
             self.key
                 .push_str(&format!(":equipment:{:?}", self.equipment));
         }
+        if self.grip_pose != [false; 2] {
+            self.key.push_str(&format!(":grips:{:?}", self.grip_pose));
+        }
         if let Some(finish) = self.livery {
             self.key.push_str(&format!(":livery:{finish:?}"));
         }
-        if self.wardrobe != Wardrobe::Native || !self.equipment.is_empty() || self.livery.is_some()
+        if self.wardrobe != Wardrobe::Native
+            || !self.equipment.is_empty()
+            || self.grip_pose != [false; 2]
+            || self.livery.is_some()
         {
             self.body_key = Some(body);
         }
@@ -705,6 +770,7 @@ impl Look {
             body_key: None,
             wardrobe: Wardrobe::Native,
             equipment: Equipment::default(),
+            grip_pose: [false; 2],
             livery: None,
         };
         let teal = Vec3::new(0.045, 0.6, 0.55);

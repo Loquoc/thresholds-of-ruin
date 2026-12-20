@@ -486,7 +486,7 @@ fn late_hands_use_the_latest_primary_even_when_empty_without_another_view() {
         let mut other = primary.clone();
         other.id = second;
         other.position.x += 2;
-        other.wearing.weapons[0] = Some(ItemModel::Wand);
+        other.wearing.weapons = [Some(ItemModel::Wand), Some(ItemModel::Mace)];
         fixture.0.actors.push(other);
         primary.id
     };
@@ -526,13 +526,17 @@ fn late_hands_use_the_latest_primary_even_when_empty_without_another_view() {
         }
         let game = world.resource::<Game>();
         assert!(
-            !game.held.contains_key(&game.hands[&root]),
+            !game.held.contains_key(&game.hands[&root].right().unwrap()),
             "alias overrode empty primary"
         );
-        let other = game.hands[&game.actors[&second]];
+        let other = game.hands[&game.actors[&second]].right().unwrap();
         let (appearance, child) = game.held[&other];
         assert_eq!(appearance, (ItemModel::Wand, ItemSurface::Wand(2)));
         assert_eq!(world.get::<ChildOf>(child).unwrap().parent(), other);
+        let left = game.hands[&game.actors[&second]].0[1].unwrap();
+        let (appearance, child) = game.held[&left];
+        assert_eq!(appearance, (ItemModel::Mace, ItemSurface::Neutral));
+        assert_eq!(world.get::<ChildOf>(child).unwrap().parent(), left);
     }
 }
 
@@ -1289,7 +1293,7 @@ fn centaur_disclosed_weapon_replaces_its_authored_spear_without_rebuilding() {
         .values()
         .next()
         .unwrap();
-    let hand = app.world().resource::<Game>().hands[&body];
+    let hand = app.world().resource::<Game>().hands[&body].right().unwrap();
     let visible_props = |app: &App| {
         let world = app.world();
         world
@@ -1316,7 +1320,10 @@ fn centaur_disclosed_weapon_replaces_its_authored_spear_without_rebuilding() {
             .wearing
             .weapons[0] = Some(weapon);
         update(&mut app);
-        assert_eq!(app.world().resource::<Game>().hands[&body], hand);
+        assert_eq!(
+            app.world().resource::<Game>().hands[&body].right(),
+            Some(hand)
+        );
         assert_eq!(held_one(&app).1 .0, weapon);
         assert_eq!(
             visible_props(&app),
@@ -1328,7 +1335,10 @@ fn centaur_disclosed_weapon_replaces_its_authored_spear_without_rebuilding() {
         .wearing
         .weapons[0] = None;
     update(&mut app);
-    assert_eq!(app.world().resource::<Game>().hands[&body], hand);
+    assert_eq!(
+        app.world().resource::<Game>().hands[&body].right(),
+        Some(hand)
+    );
     assert!(app.world().resource::<Game>().held.is_empty());
     assert_ne!(
         app.world().get::<Visibility>(authored),
@@ -1439,7 +1449,7 @@ fn centaur_fall_does_not_replace_removed_equipment_with_a_decorative_spear() {
         update(&mut app);
         let game = app.world().resource::<Game>();
         let body = game.actors[&id];
-        let hand = game.hands[&body];
+        let hand = game.hands[&body].right().unwrap();
         let spear = app
             .world()
             .get::<creatures::Rig>(body)
@@ -2294,7 +2304,7 @@ fn disclosed_equipped_devices_render_for_self_and_clear_when_removed() {
 }
 
 #[test]
-fn primary_grip_uses_the_same_socket_for_owner_and_observers() {
+fn both_grips_use_the_same_sockets_for_owner_and_observers() {
     let mut app = app(CreatureModel::Human);
     for own in [true, false] {
         {
@@ -2305,17 +2315,56 @@ fn primary_grip_uses_the_same_socket_for_owner_and_observers() {
             actor.wearing.weapon_surfaces = [ItemSurface::Neutral, ItemSurface::Wand(2)];
         }
         update(&mut app);
-        let (hand, (kind, _)) = held_one(&app);
-        assert_eq!(kind, ItemModel::Mace);
+        let game = app.world().resource::<Game>();
+        let body = *game.actors.values().next().unwrap();
+        let grips = game.hands[&body];
+        let right = grips.0[0].unwrap();
+        let left = grips.0[1].unwrap();
+        assert_eq!(game.held[&right].0, (ItemModel::Mace, ItemSurface::Neutral));
+        assert_eq!(game.held[&left].0, (ItemModel::Wand, ItemSurface::Wand(2)));
+        let secondary = game.held[&left].1;
         app.world_mut().resource_mut::<Fixture>().0.actors[0]
             .wearing
             .weapons[0] = None;
         update(&mut app);
-        assert!(
-            !app.world().resource::<Game>().held.contains_key(&hand),
-            "the secondary socket must not silently replace the primary grip"
+        let game = app.world().resource::<Game>();
+        assert!(!game.held.contains_key(&right));
+        assert_eq!(
+            game.held[&left].1, secondary,
+            "an unchanged secondary stays in its own grip"
         );
+        assert_eq!(game.held.len(), 1);
     }
+}
+
+#[test]
+fn both_disclosed_grips_clear_on_departure_and_death() {
+    let mut app = app(CreatureModel::Human);
+    let mut actor = {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.actors[0].wearing.weapons = [Some(ItemModel::Mace), Some(ItemModel::ShortSword)];
+        fixture.0.actors[0].clone()
+    };
+    update(&mut app);
+    assert_eq!(app.world().resource::<Game>().held.len(), 2);
+    app.world_mut().resource_mut::<Fixture>().0.actors.clear();
+    update(&mut app);
+    assert!(app.world().resource::<Game>().held.is_empty());
+    actor.position.x += 1;
+    app.world_mut()
+        .resource_mut::<Fixture>()
+        .0
+        .actors
+        .push(actor.clone());
+    update(&mut app);
+    assert_eq!(app.world().resource::<Game>().held.len(), 2);
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.actors.clear();
+        fixture.0.events.push(Happening::Died(actor.id));
+    }
+    update(&mut app);
+    assert!(app.world().resource::<Game>().held.is_empty());
 }
 
 #[test]

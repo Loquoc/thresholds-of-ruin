@@ -405,16 +405,21 @@ mod tests {
     }
 
     #[test]
+    fn gripping_does_not_invalidate_unrelated_part_sources() {
+        let plain = Look::of(CreatureModel::Ghost, 42);
+        let armed = plain.clone().with_grip_occupancy([true, true]);
+        let key = |look: &Look, part| ModelKeys::new(look).for_part(part).to_owned();
+        assert_ne!(model_key(&plain), model_key(&armed));
+        for part in ["torso", "head", "arml", "forel", "legl"] {
+            assert_eq!(key(&plain, part), key(&armed, part));
+        }
+        assert_ne!(key(&plain, "handl"), key(&armed, "handl"));
+        assert_ne!(key(&plain, "handr"), key(&armed, "handr"));
+    }
+
+    #[test]
     fn mark_and_captured_shield_only_invalidate_participating_parts() {
-        let key = |look: &Look, part| {
-            ModelKeys {
-                look,
-                full: model_key(look),
-                subsets: Vec::new(),
-            }
-            .for_part(part)
-            .to_owned()
-        };
+        let key = |look: &Look, part| ModelKeys::new(look).for_part(part).to_owned();
         let helm = |look: &Look| head::Recipe::resolve(look).key(look);
         let first = guard().liveried(Some(Livery::CRIMSON));
         let branch = guard().liveried(Some(Livery {

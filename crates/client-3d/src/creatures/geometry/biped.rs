@@ -2450,7 +2450,9 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     | Style::Wraith
             );
             // A woman's free hand is open and relaxed, ready to gesture.
-            let open = !(side > 0. && l.equipment.shield.is_some())
+            let occupied = l.grip_pose[if side > 0.0 { 1 } else { 0 }];
+            let open = !occupied
+                && !(side > 0. && l.equipment.shield.is_some())
                 && (clawed
                     || body.bust.is_some()
                     || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph));
@@ -2466,7 +2468,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         relaxed,
                         clawed,
                     );
-                } else if style.trailing_ghost() || relaxed {
+                } else if (style.trailing_ghost() && !occupied) || relaxed {
                     open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
                     fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);
