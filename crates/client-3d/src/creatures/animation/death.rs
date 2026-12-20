@@ -248,7 +248,7 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
             p.r(J::Body, tilt(0.045 * brace + 0.07 * wobble));
         }
         Plan::Quadruped | Plan::Centaur => {
-            if rig.plan == Plan::Quadruped && anim.death_motion == DeathMotion::Dramatic {
+            if anim.death_motion == DeathMotion::Dramatic {
                 quadruped_brace(p, rig, anim, phase, side);
             }
             p.r(
@@ -410,7 +410,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dramatic_quadrupeds_shift_weight_without_moving_their_support() {
+    fn dramatic_four_footed_actors_shift_weight_without_moving_their_support() {
         use crate::creatures::rogue_tests::spawn_one;
 
         for model in [
@@ -418,6 +418,9 @@ mod tests {
             CreatureModel::Quagga,
             CreatureModel::Griffin,
             CreatureModel::Jabberwock,
+            CreatureModel::BlackUnicorn,
+            CreatureModel::Dragon,
+            CreatureModel::Centaur,
         ] {
             let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
             let mut anim = Anim::new(42, Vec3::ZERO);

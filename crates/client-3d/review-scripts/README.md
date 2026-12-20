@@ -103,6 +103,11 @@ on two differently built characters, from front, rear and side views, at
 rest and during walking. The native geometry check matches the actual
 torso shell triangles rather than guessing their identity from pigment.
 
+[Centaur dramatic fall](centaur-theatre.json) and its [closer oblique
+view](centaur-theatre-close.json) show an ordinary fall alongside the rare
+dramatic one. The latter uses the same planted-hoof recoil and sideways
+weight shift as other four-footed creatures, then settles into the same body.
+
 [Equine ears](equine-ears.json) compares Quagga and Black Unicorn at rest and
 walking, including close views of the cupped ears. The same closed skin and
 inner pigment recipe is used on the Bat, with species-specific proportions.
