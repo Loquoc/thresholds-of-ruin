@@ -1152,3 +1152,127 @@ fn later_record(settled: &Game) -> Game {
     rewound.lifecycle.preparation_passes = ahead.lifecycle.preparation_passes.clone();
     rewound
 }
+
+/// The corridor fixture with the target attacking the owner in return, and
+/// a third actor far down the corridor, outside both footprints, attacking
+/// a fourth: owners 1, 2 and 3 aimed at 2, 1 and 4, with every party's
+/// footprint noted after a first pass.
+fn three_owners() -> (Game, ActorId) {
+    let mut far = None;
+    let (game, _) = super::strike_tests::sequence_game_on_world_configured(
+        &[0, 10, 20],
+        |_| {},
+        |_, _| {},
+        Some(16),
+        |game| far = Some(far_attack(game)),
+    );
+    let [far, far_target] = far.unwrap();
+    let mut game = mutual(game);
+    assert_eq!(pass(&mut game).1, 0, "the first pass has no record");
+    game.note_observer_footprints([OWNER, TARGET, far, far_target])
+        .unwrap();
+    assert_eq!(
+        game.actors.preparation_owners().collect::<Vec<_>>(),
+        [OWNER, TARGET, far]
+    );
+    (game, far)
+}
+
+/// Spawns two actors far down the corridor, before the fixture's own work,
+/// and starts the first one's attack on the second.
+fn far_attack(game: &mut Game) -> [ActorId; 2] {
+    use crate::{abilities::AbilityInvocation, Action, IntentionOrigin};
+    let build = game.creature(OWNER).unwrap().build().clone();
+    let ability = game
+        .content
+        .rules()
+        .document()
+        .abilities
+        .iter()
+        .find(|ability| ability.basic_attack)
+        .unwrap()
+        .id
+        .clone();
+    let far: Vec<ActorId> = [6, 7]
+        .into_iter()
+        .map(|x| {
+            let at = Location {
+                region: RegionId(9),
+                position: Position { x, y: 1, z: 0 },
+            };
+            let actor = game
+                .spawn_actor(at, std::num::NonZeroU64::new(100).unwrap())
+                .unwrap();
+            game.configure_creature(
+                actor,
+                crate::CreatureIdentity {
+                    corpse_identity: format!("item.corpse.test.far-{x}").parse().unwrap(),
+                    name: format!("far {x}"),
+                    faction: "neutral".into(),
+                },
+                build.clone(),
+            )
+            .unwrap();
+            actor
+        })
+        .collect();
+    // The far attacker acts first and the fixture's pair follow. The far
+    // target stays due without work of its own, so no turn advances time.
+    let ready: Vec<(ActorId, u64)> = [OWNER, TARGET]
+        .map(|id| (id, game.actors[&id].ready_at))
+        .into();
+    for (id, _) in &ready {
+        game.actors.get_mut(id).unwrap().ready_at = 1000;
+    }
+    for actor in &far {
+        game.actors.get_mut(actor).unwrap().ready_at = game.tick;
+    }
+    game.admit_intention(
+        far[0],
+        Action::UseAbility {
+            id: ability,
+            invocation: AbilityInvocation::actor_target(far[1]),
+            supplies: Default::default(),
+        },
+        IntentionOrigin::Human,
+    )
+    .unwrap();
+    game.execute_next_intention().unwrap().outcome.unwrap();
+    for (id, at) in ready {
+        game.actors.get_mut(&id).unwrap().ready_at = at;
+    }
+    [far[0], far[1]]
+}
+
+/// After a visit changes something, the rest of the pass is chosen again
+/// from the settled record, starting after that owner: a later owner keeps
+/// its skip when the change is outside its footprint.
+#[test]
+fn owners_after_a_change_keep_skips_the_change_cannot_reach() {
+    let (mut game, far) = three_owners();
+    assert_eq!(pass(&mut game), (0, 3), "each target checked on its own");
+    // Displacement interrupts the owner's work without a publication. The
+    // target's work, aimed at the changed owner, is visited; the far
+    // owner's is skipped.
+    game.physics.displaced.insert(OWNER);
+    assert_eq!(pass(&mut game), (2, 1));
+    assert!(game.preparation(OWNER).is_none());
+    assert!(game.preparation(far).is_some());
+    assert_eq!(pass(&mut game), (0, 2));
+}
+
+/// An owner changed in the middle of the ordered list is visited alone: the
+/// owner before it was skipped, and the one after it still is.
+#[test]
+fn a_changed_owner_between_skipped_owners_is_visited_alone() {
+    let (mut game, far) = three_owners();
+    assert_eq!(pass(&mut game), (0, 3));
+    // Displacement interrupts the target's work without a publication.
+    game.physics.displaced.insert(TARGET);
+    assert_eq!(pass(&mut game), (1, 2));
+    assert!(game.preparation(TARGET).is_none());
+    // The owner, aimed at the changed target, is carried.
+    assert_eq!(pass(&mut game), (1, 1));
+    assert_eq!(pass(&mut game), (0, 2));
+    assert!(game.preparation(far).is_some());
+}
