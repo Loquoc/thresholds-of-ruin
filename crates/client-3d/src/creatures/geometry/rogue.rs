@@ -528,8 +528,8 @@ const MEDUSA_SCALP: LimbMass = LimbMass {
 fn medusa_scalp_root(a: f32) -> Vec3 {
     let x = a.sin() * 0.075;
     let z = a.cos() * 0.07 - 0.03;
-    let offset = (Vec3::new(x, MEDUSA_SCALP.center.y, z) - MEDUSA_SCALP.center)
-        / MEDUSA_SCALP.radii;
+    let offset =
+        (Vec3::new(x, MEDUSA_SCALP.center.y, z) - MEDUSA_SCALP.center) / MEDUSA_SCALP.radii;
     let surface_y = MEDUSA_SCALP.center.y
         + MEDUSA_SCALP.radii.y * (1.0 - offset.length_squared()).max(0.0).sqrt();
     // Sink the complete circular attachment beneath the curved scalp so a
@@ -1848,14 +1848,91 @@ fn supported_spines(
     }
 }
 
-/// Scales: a soft repeating variation over the hide, lighter on the belly.
-fn scaled(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
-    if normal.y < -0.35 {
-        let band = ((at.z * 38.0).sin() * 0.5 + 0.5).powi(4);
-        return belly * (0.92 + 0.08 * band);
-    }
+/// Reptile skin and ventral bands share the same soft pigment transition on
+/// each anatomical surface. Keep the pigment coordinate independent of
+/// whether the part is horizontal (tail) or upright (breast/neck).
+fn reptile_pigment(base: Vec3, belly: Vec3, at: Vec3, along: f32, ventral: f32) -> Vec3 {
     let cell = (at.x * 61.0).sin() * (at.y * 57.0 + at.z * 43.0).cos();
-    base * (0.93 + 0.08 * cell)
+    let hide = base * (0.93 + 0.08 * cell);
+    let band = ((along * 38.0).sin() * 0.5 + 0.5).powi(4);
+    hide.lerp(belly * (0.92 + 0.08 * band), ventral)
+}
+
+fn ventral_pigment(normal: Vec3) -> f32 {
+    pigment_edge(-normal.y, 0.35, 0.16)
+}
+
+fn scaled(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    reptile_pigment(base, belly, at, at.z, ventral_pigment(normal))
+}
+
+/// An upright chest has a breast stripe as well as the underside of the
+/// abdomen. Merge the two fields rather than switch to a flat paint patch.
+fn jabberwock_breast(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    let stripe = pigment_edge(normal.z, 0.35, 0.16)
+        * pigment_edge(at.z, 0.0, 0.045)
+        * pigment_edge(-at.x.abs(), -0.18, 0.05);
+    reptile_pigment(
+        base,
+        belly,
+        at,
+        at.y + at.z * 0.35,
+        stripe.max(ventral_pigment(normal)),
+    )
+}
+
+fn reptile_neck_pigment(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3, axis: Vec3) -> Vec3 {
+    let front = pigment_edge(normal.z, 0.45, 0.16);
+    let below = pigment_edge(-normal.y, 0.5, 0.16);
+    reptile_pigment(base, belly, at, at.dot(axis), front.max(below))
+}
+
+#[cfg(test)]
+mod reptile_pigment_tests {
+    use super::*;
+
+    const GREEN: Vec3 = Vec3::new(0.25, 0.50, 0.23);
+    const CREAM: Vec3 = Vec3::new(0.88, 0.74, 0.46);
+
+    #[test]
+    fn breast_stripe_has_soft_margins_and_a_visible_colored_center() {
+        let color = |x: f32| jabberwock_breast(GREEN, CREAM, Vec3::new(x, 0.35, 0.3), Vec3::Z);
+        let center = color(0.0);
+        let flank = color(0.26);
+        assert!(center.distance(CREAM) < 0.11);
+        assert!(flank.distance(GREEN) < 0.12);
+        assert!(center.distance(flank) > 0.40);
+        let middle = color(0.18);
+        assert!(middle.distance(GREEN) > 0.12 && middle.distance(CREAM) > 0.12);
+        for i in 10..26 {
+            let x = i as f32 * 0.01;
+            assert!(color(x).distance(color(x + 0.01)) < 0.16, "edge at {x}");
+            assert!(color(-x).is_finite());
+        }
+    }
+
+    #[test]
+    fn belly_and_neck_blend_without_erasing_dorsal_color() {
+        let at = Vec3::new(0.025, 0.11, 0.2);
+        let neck = |z: f32| {
+            let n = Vec3::new((1.0 - z * z).max(0.0).sqrt(), 0.0, z);
+            reptile_neck_pigment(GREEN, CREAM, at, n, Vec3::Y)
+        };
+        let side = neck(0.0);
+        let front = neck(1.0);
+        assert!(side.distance(GREEN) < 0.12 && front.distance(CREAM) < 0.11);
+        for i in 0..99 {
+            let z = i as f32 * 0.01;
+            assert!(neck(z).distance(neck(z + 0.01)) < 0.06);
+        }
+        let lower = |y: f32| {
+            let normal = Vec3::new((1.0 - y * y).max(0.0).sqrt(), y, 0.0);
+            scaled(GREEN, CREAM, at, normal)
+        };
+        assert!(lower(-1.0).distance(CREAM) < 0.11);
+        assert!(lower(1.0).distance(GREEN) < 0.12);
+        assert!(lower(-0.34).distance(lower(-0.36)) < 0.1);
+    }
 }
 
 fn griffin_body(p: &mut Parts, l: &Look) {
@@ -2009,13 +2086,7 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
         Vec3::new(-0.39, -0.29, -0.62),
         Vec3::new(0.39, 0.72, 0.49),
         0.012,
-        &|at, normal| {
-            if normal.z > 0.35 && at.z > 0.0 && at.x.abs() < 0.16 {
-                belly
-            } else {
-                scaled(green, belly, at, normal)
-            }
-        },
+        &|at, normal| jabberwock_breast(green, belly, at, normal),
     );
     // Orange frills along the spine, and scale-feathers at the shoulders.
     spines(
@@ -2043,8 +2114,7 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
 
 fn aquator_hide(teal: Vec3, cream: Vec3, rust: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
     let underside = pigment_edge(-normal.y, 0.3, 0.16);
-    let breast = pigment_edge(normal.z, 0.5, 0.16)
-        * pigment_edge(-at.y, -0.05, 0.035);
+    let breast = pigment_edge(normal.z, 0.5, 0.16) * pigment_edge(-at.y, -0.05, 0.035);
     // The rust field belongs to the skin, not its paler underside.
     let spot = (at.x * 23.0 + 1.3).sin() * (at.z * 19.0).cos() * (at.y * 17.0 + 0.7).sin();
     let skin = (teal * (0.92 + 0.1 * normal.y)).lerp(rust * 0.95, pigment_edge(spot, 0.42, 0.12));
@@ -2230,12 +2300,9 @@ fn scaled_neck(p: &mut Parts, l: &Look, head: Vec3) {
         low = low.min(center - radii - Vec3::splat(0.05));
         high = high.max(center + radii + Vec3::splat(0.05));
     }
+    let axis = head.normalize_or(Vec3::Y);
     neck.mesh(&mut p.matte, low, high, 0.01, &|at, normal| {
-        if normal.z > 0.45 || normal.y < -0.5 {
-            l.cloth
-        } else {
-            scaled(l.skin, l.cloth, at, normal)
-        }
+        reptile_neck_pigment(l.skin, l.cloth, at, normal, axis)
     });
     let crest = if l.style == Style::Jabberwock {
         l.trim
