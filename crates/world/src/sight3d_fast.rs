@@ -4,7 +4,9 @@
 //! The model is unchanged. The speed comes from resolving plain routes
 //! directly, stepping plain cells without topology lookups, caching each
 //! cell's state and exposed faces once per scene, walking only the cells along
-//! each sight line, and testing a blocker's cube before its bevels.
+//! each sight line, and testing a blocker's cube before its bevels. The
+//! per-cell cache is reused across scenes on a thread and invalidated by a
+//! generation stamp, so starting a scene does not clear it.
 use crate::geometry::{axis_sign, RegionInfo};
 use crate::sight3d::Fraction;
 use crate::sight_cache::SightMode;
@@ -19,6 +21,60 @@ const WALL: u8 = 4;
 /// Set in `faces` once a cell's exposed faces are known.
 const FACES_KNOWN: u8 = 0x40;
 
+/// What a scene has learned about one offset in its reach cube.
+#[derive(Clone, Copy, Default)]
+struct CachedCell {
+    /// The scene generation that wrote this entry; any other value means the
+    /// entry is stale and reads as the default.
+    generation: u32,
+    /// Index of the cell's location in [`SceneCache::resolved`].
+    slot: u32,
+    state: u8,
+    faces: u8,
+    /// The straight segment from the eye cannot meet a blocker.
+    unoccluded: bool,
+}
+
+/// Per-cell storage reused by every scene built on a thread. A new scene
+/// takes the next generation instead of clearing the cube.
+#[derive(Default)]
+struct SceneCache {
+    cells: Vec<CachedCell>,
+    generation: u32,
+    resolved: Vec<(Location, u8)>,
+}
+
+impl SceneCache {
+    /// Makes every entry of a cube of `len` cells read as unresolved.
+    fn begin(&mut self, len: usize) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            // Entries from 2^32 scenes ago would look current again.
+            self.cells.fill(CachedCell::default());
+            self.generation = 1;
+        }
+        if self.cells.len() < len {
+            self.cells.resize(len, CachedCell::default());
+        }
+        self.resolved.clear();
+    }
+
+    fn cell(&mut self, i: usize) -> &mut CachedCell {
+        let cell = &mut self.cells[i];
+        if cell.generation != self.generation {
+            *cell = CachedCell {
+                generation: self.generation,
+                ..CachedCell::default()
+            };
+        }
+        cell
+    }
+}
+
+thread_local! {
+    static SCENE_CACHE: std::cell::Cell<SceneCache> = std::cell::Cell::default();
+}
+
 struct Scene<'a> {
     world: &'a World,
     eye: Location,
@@ -26,11 +82,7 @@ struct Scene<'a> {
     frame: u8,
     reach: i32,
     side: usize,
-    state: Vec<u8>,
-    unoccluded: Vec<bool>,
-    faces: Vec<u8>,
-    slot: Vec<u32>,
-    resolved: Vec<(Location, u8)>,
+    cache: SceneCache,
     /// Index 0 is the eye's region.
     regions: Vec<RegionInfo>,
 }
@@ -56,10 +108,19 @@ impl Scene<'_> {
         let Some(i) = self.index(o) else {
             return MISSING;
         };
-        if self.state[i] == UNRESOLVED {
-            self.state[i] = self.resolve(i, o);
+        let state = self.cache.cell(i).state;
+        if state != UNRESOLVED {
+            return state;
         }
-        self.state[i]
+        let state = self.resolve(i, o);
+        self.cache.cell(i).state = state;
+        state
+    }
+
+    /// The location and rotation of a resolved, present offset.
+    fn resolved(&mut self, i: usize) -> (Location, u8) {
+        let slot = self.cache.cell(i).slot;
+        self.cache.resolved[slot as usize]
     }
 
     /// Same result as [`World::geometry_route`]. A route inside the eye's
@@ -190,10 +251,12 @@ impl Scene<'_> {
         };
         // A straight segment wholly inside a convex transparent box cannot
         // meet a blocker. Portal routes and solid surfaces retain exact rays.
-        self.unoccluded[i] =
-            plain && self.regions[0].unoccluded(self.eye.position, location.position);
-        self.slot[i] = self.resolved.len() as u32;
-        self.resolved.push((location, rotation));
+        let unoccluded = plain && self.regions[0].unoccluded(self.eye.position, location.position);
+        let slot = self.cache.resolved.len() as u32;
+        self.cache.resolved.push((location, rotation));
+        let cell = self.cache.cell(i);
+        cell.unoccluded = unoccluded;
+        cell.slot = slot;
         if matches!(self.world.terrain(location), Some(Terrain::Solid(_))) {
             WALL
         } else if self.world.door(location).is_some_and(|d| !d.open) {
@@ -207,20 +270,22 @@ impl Scene<'_> {
     /// neighbour across it exists and is not opaque.
     fn exposed_faces(&mut self, o: [i32; 3]) -> u8 {
         let i = self.index(o).expect("blockers lie within reach");
-        if self.faces[i] & FACES_KNOWN == 0 {
-            let mut bits = FACES_KNOWN;
-            for axis in 0..3 {
-                for (side, sign) in [-1, 1].into_iter().enumerate() {
-                    let mut n = o;
-                    n[axis] += sign;
-                    if self.state(n) == EMPTY {
-                        bits |= 1 << (2 * axis + side);
-                    }
+        let known = self.cache.cell(i).faces;
+        if known & FACES_KNOWN != 0 {
+            return known;
+        }
+        let mut bits = FACES_KNOWN;
+        for axis in 0..3 {
+            for (side, sign) in [-1, 1].into_iter().enumerate() {
+                let mut n = o;
+                n[axis] += sign;
+                if self.state(n) == EMPTY {
+                    bits |= 1 << (2 * axis + side);
                 }
             }
-            self.faces[i] = bits;
         }
-        self.faces[i]
+        self.cache.cell(i).faces = bits;
+        bits
     }
 
     /// Whether the segment from the eye centre to `to` passes through the
@@ -648,13 +713,10 @@ impl World {
             frame,
             reach,
             side,
-            state: vec![UNRESOLVED; side * side * side],
-            unoccluded: vec![false; side * side * side],
-            faces: vec![0; side * side * side],
-            slot: vec![0; side * side * side],
-            resolved: Vec::new(),
+            cache: SCENE_CACHE.take(),
             regions: vec![eye_region],
         };
+        scene.cache.begin(side * side * side);
         let (slab, slab_regions) = self.sight_slab(eye, frame);
         let mut cells = Vec::new();
         for z in -radius..=radius {
@@ -671,13 +733,13 @@ impl World {
                         continue;
                     }
                     let index = scene.index(o).expect("target lies within reach");
-                    let (target, _) = scene.resolved[scene.slot[index] as usize];
+                    let (target, rotation) = scene.resolved(index);
                     if illuminated && self.is_lit(target) != Some(true) {
                         continue;
                     }
                     let centre = o.map(|v| 2 * i64::from(v));
                     let (visible, visible_faces) = if state == EMPTY {
-                        (scene.unoccluded[index] || scene.sees(centre), 0)
+                        (scene.cache.cell(index).unoccluded || scene.sees(centre), 0)
                     } else {
                         let bits = scene.exposed_faces(o);
                         let mut mask = 0u8;
@@ -693,11 +755,9 @@ impl World {
                         (mask != 0, mask)
                     };
                     if visible {
-                        let i = scene.index(o).expect("targets lie within reach");
-                        let (location, rotation) = scene.resolved[scene.slot[i] as usize];
                         cells.push(SightCell {
                             physical: true,
-                            location,
+                            location: target,
                             offset: Position { x, y, z },
                             rotation,
                             wall: state == WALL,
@@ -718,6 +778,7 @@ impl World {
             .collect();
         regions.sort();
         regions.dedup();
+        SCENE_CACHE.set(scene.cache);
         let proof = if slab.is_some() {
             slab_regions
                 .into_iter()
@@ -782,5 +843,77 @@ mod slab_tests {
             world.eye_scene(eye, 0, 16),
             world.eye_scene_reference(eye, 0, 16)
         );
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::{Extent, Region};
+
+    #[test]
+    fn a_new_generation_hides_earlier_entries_without_shrinking() {
+        let mut cache = SceneCache::default();
+        cache.begin(8);
+        cache.cell(5).state = WALL;
+        cache.resolved.push((
+            Location {
+                region: RegionId(1),
+                position: Position { x: 0, y: 0, z: 0 },
+            },
+            0,
+        ));
+        cache.begin(4);
+        assert_eq!(cache.cells.len(), 8);
+        assert!(cache.resolved.is_empty());
+        assert_eq!(cache.cell(5).state, UNRESOLVED);
+    }
+
+    #[test]
+    fn a_wrapped_generation_clears_entries_that_would_look_current() {
+        let mut cache = SceneCache::default();
+        cache.begin(2);
+        cache.cell(1).faces = FACES_KNOWN;
+        cache.generation = u32::MAX;
+        cache.begin(2);
+        assert_eq!(cache.generation, 1);
+        assert_eq!(cache.cell(1).faces, 0);
+    }
+
+    /// Scenes built one after another on a thread share the cache, with cubes
+    /// of different sizes indexing it differently.
+    #[test]
+    fn consecutive_scenes_of_different_reach_match_the_reference() {
+        let mut world = World::new(vec![], vec![]).unwrap();
+        world
+            .add_chamber(Region {
+                id: RegionId(1),
+                name: "pillars".into(),
+                bounds: Extent::new(9, 9, 3).unwrap(),
+            })
+            .unwrap();
+        let at = |x, y, z| Location {
+            region: RegionId(1),
+            position: Position { x, y, z },
+        };
+        for (x, y) in [(2, 2), (4, 5), (6, 3), (5, 7)] {
+            world.set_wall(at(x, y, 0), true).unwrap();
+            world.set_wall(at(x, y, 1), true).unwrap();
+        }
+        let scenes = [
+            (at(1, 1, 1), 16),
+            (at(7, 7, 1), 2),
+            (at(4, 1, 0), 9),
+            (at(1, 1, 1), 1),
+            (at(3, 6, 2), 16),
+            (at(7, 1, 1), 5),
+        ];
+        for (eye, radius) in scenes {
+            assert_eq!(
+                world.build_eye_scene(eye, 0, radius, false).cells,
+                world.eye_scene_reference(eye, 0, radius),
+                "eye {eye:?} radius {radius}"
+            );
+        }
     }
 }

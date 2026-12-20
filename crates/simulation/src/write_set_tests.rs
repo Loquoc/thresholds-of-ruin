@@ -204,6 +204,7 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
     assert!(!game.actors.has_contextual_recovery());
     assert_eq!(game.actors.hallucination_clock_owners().count(), 0);
     assert_eq!(game.items.fuel_candidates().count(), 0);
+    assert!(!game.items.has_ground_scares());
     assert_eq!(game.actors.preparation_owners().count(), 0);
     let reads = recording.finish();
     assert!(!reads.scanned() && reads.regions.is_empty(), "{reads:?}");
@@ -214,6 +215,7 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
             WorldState::ContextualRecoveryOwners,
             WorldState::HallucinationClockOwners,
             WorldState::FuelledItems,
+            WorldState::GroundScares,
             WorldState::PreparationOwners,
         ])
     );
@@ -258,6 +260,28 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
     let recording = Recording::start();
     assert_eq!(lit.items.fuel_candidates().count(), 1);
     assert_eq!(recording.finish().regions, regions(&[5]));
+
+    // A ground scare is active only while it lies on the ground.
+    let mut scared = placed.clone();
+    scared.items.edit(token, |item| {
+        let mut spec = (*item.spec).clone();
+        spec.ground_scare = Some(crate::control_scrolls::ScareSpec {
+            condition: crate::content_ids::ConditionId::new("fixture.scared").unwrap(),
+            duration: 10,
+        });
+        item.spec = tor_world::Shared::new(spec);
+    });
+    let writes = scared.write_set_since(&placed);
+    assert_eq!(writes.regions, regions(&[5]), "{writes:?}");
+    assert_eq!(writes.world, BTreeSet::from([WorldState::GroundScares]));
+    let mut lifted = scared.clone();
+    lifted.items.edit(token, |item| {
+        item.location = ItemLocation::Carried(actors[0])
+    });
+    assert_eq!(
+        lifted.write_set_since(&scared).world,
+        BTreeSet::from([WorldState::GroundScares])
+    );
 }
 
 #[test]
@@ -268,6 +292,7 @@ fn only_world_state_with_recorded_readers_is_keyed() {
         WorldState::GuiseOwners,
         WorldState::HallucinationClockOwners,
         WorldState::FuelledItems,
+        WorldState::GroundScares,
         WorldState::PreparationOwners,
         WorldState::PreparationSettlement,
     ] {

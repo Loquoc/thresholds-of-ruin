@@ -57,6 +57,8 @@ pub enum WorldState {
     HallucinationClockOwners,
     /// Which items carry fuel.
     FuelledItems,
+    /// Which items are active ground scares.
+    GroundScares,
     /// Which actors have recorded preparation work.
     PreparationOwners,
     /// Whether the latest preparation pass, at this tick or before, left
@@ -91,6 +93,7 @@ impl WorldState {
                 | Self::GuiseOwners
                 | Self::HallucinationClockOwners
                 | Self::FuelledItems
+                | Self::GroundScares
                 | Self::PreparationOwners
                 | Self::PreparationSettlement
                 | Self::AwarenessSettlement
@@ -261,6 +264,10 @@ impl Game {
             record.writes.world.insert(index);
         }
         record.world(WorldState::FuelledItems, items.fuel_changed(&base.items));
+        record.world(
+            WorldState::GroundScares,
+            items.ground_scares_changed(&base.items),
+        );
         for item in items.changed_items(&base.items) {
             record.item(item);
         }

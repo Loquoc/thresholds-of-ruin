@@ -2919,6 +2919,45 @@ rarely meets them. A ledger flag, a second footprint stamp and parallel
 awareness-ignoring APIs were not worth that. The attempt is commit `88c725e`,
 reverted.
 
+### Scare contacts and eye-scene storage, December 19, 2026
+
+A callgrind profile of the 16-step bench on `3c0bf61` named two small, exact
+savings. Both keep every result unchanged:
+
+- **Scare contacts with no ground scare.** After a commit, the contact pass
+  visited each candidate actor's contact cells, eight neighbours per body cell,
+  even with no ground scare anywhere. The item store now keeps an index of
+  active ground scares, a keyed world read like the fuel index (see the
+  [parallel regions plan](../plans/parallel-regions.md)). When it is empty, a
+  candidate's contacts can only clear, so the pass clears them and checks that
+  the body resolves, without its cells. Candidates beside a vacated scare are
+  still chosen by their cells. The full sweep consults the index before
+  scanning loaded items.
+- **Eye-scene storage.** Each eye scene allocated and zeroed four arrays the
+  size of its reach cube, about 350 KB at radius 16. The scene's cells now
+  share one array of per-cell entries that a thread reuses across scenes. A
+  generation stamp marks earlier scenes' entries stale, so a new scene starts
+  without clearing it (see [perception](../architecture/perception.md)).
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+5.41B to 5.19B instructions (−4.1%). Scare contacts fell from 0.20B to 0.04B
+and eye scenes from 0.50B to 0.42B, of which zeroing had been 0.08B.
+
+`scripts/perf_compare.py 3c0bf617 --case active-mobs --rounds 5 --order balanced`
+on December 19, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.348 / 0.768 ms | 0.332 / 0.732 ms (−4.4% / −4.7%) |
+| Player command | 320 | 1.425 / 6.338 ms | 1.182 / 5.971 ms (−17.1% / −5.8%) |
+| Player cycle | 320 | 102.9 / 115.7 ms | 98.3 / 110.2 ms (−4.4% / −4.8%) |
+| Workload | 5 | 6,521 / 6,581 ms | 6,218 / 6,357 ms (−4.6% / −3.4%) |
+
+Every gameplay and work count matched except two. Contact-cell probes fell from
+143,968 to none, and body-cell resolutions from 1,067,164 to 1,049,168. These
+results are not in the [ledger](../../perf/ledger.jsonl): a ledger line needs
+an uploaded raw bundle.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

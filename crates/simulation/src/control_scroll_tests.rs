@@ -1339,6 +1339,46 @@ fn after_a_commit_removing_a_scare_clears_its_untouched_neighbours_receipt() {
 }
 
 #[test]
+fn after_a_commit_with_no_ground_scare_a_touched_actor_reads_no_contact_cells() {
+    let mut game = committed(game());
+    assert!(!game.items.has_ground_scares());
+    game.teleport(ActorId(2), at(3)).unwrap();
+    assert!(!untouched(&game, ActorId(2)));
+    let expected = game.clone();
+    let before = crate::diagnostics::work_counts();
+    let recording = crate::read_set::Recording::start();
+    game.reconcile_control_contacts().unwrap();
+    let reads = recording.finish();
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(game, expected);
+    assert_eq!(
+        after.control_contact_neighbor_probes - before.control_contact_neighbor_probes,
+        0
+    );
+    assert!(!reads.scanned(), "{reads:?}");
+    assert!(
+        reads.world.contains(&crate::WorldState::GroundScares),
+        "{reads:?}"
+    );
+}
+
+#[test]
+fn after_a_commit_with_no_ground_scare_a_touched_body_must_still_resolve() {
+    let mut game = committed(game());
+    {
+        let mut actor = game.actors.get_mut(&ActorId(2)).unwrap();
+        actor.location.region = tor_world::RegionId(999);
+        actor.body.cells = vec![[0, 0, 0], [1, 0, 0]];
+    }
+    assert!(!untouched(&game, ActorId(2)));
+    assert!(!game.items.has_ground_scares());
+    assert_eq!(
+        game.reconcile_control_contacts(),
+        Err(GameError::InvalidLocation)
+    );
+}
+
+#[test]
 fn after_a_commit_contacts_read_only_the_touched_actors_places() {
     let mut game = game();
     scare(&mut game);

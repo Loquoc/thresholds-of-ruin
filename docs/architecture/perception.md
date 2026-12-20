@@ -399,7 +399,9 @@ rules selectable by a player.
      plane in that exit's direction. Only those steps can be redirected by a
      passage or by rim projection.
    - **Per-scene caches.** Each cell's state and exposed faces are computed
-     once per scene.
+     once per scene. The cache's storage is reused by every scene a thread
+     builds. A generation stamp marks earlier scenes' entries stale, so a new
+     scene starts without clearing it.
    - **Traversal instead of a bounding box.** A sight line tests only the cells
      whose closed cube it meets, found slab by slab along its major axis, rather
      than every cell in its bounding box.

@@ -484,8 +484,8 @@ intention only when one region issued both. Unavailable actors' queued work
 resolves in identity order. Save format 107 records the per-region
 counters.
 
-**Owner indexes, done.** The guise, contextual-recovery, hallucination-clock
-and fuel indexes are world-wide keys. Asking whether one is empty reads its
+**Owner indexes, done.** The guise, contextual-recovery, hallucination-clock,
+fuel and ground-scare indexes are world-wide keys. Asking whether one is empty reads its
 key alone. Listing its members reads the key and each member where it is,
 so a lit torch read in region 3 reads region 3. A commit writes the key only
 when the index's membership changes, which also writes the member's region.
@@ -1090,7 +1090,9 @@ item ledger records whether each changed item was an active ground scare, and
 configuring a new AI touches the actor. Scare-scroll contacts use these. After
 a commit they visit the touched actors, and AI actors beside a cell where an
 actor or ground item changed, if a ground scare lies there now or one left it.
-They sweep every actor before the first commit, or when any commit fact
+With no active ground scare anywhere, which the ground-scare index answers as
+one key, a candidate's contacts can only clear, so its contact cells are not
+inspected. They sweep every actor before the first commit, or when any commit fact
 changed. Debug builds check after each candidate pass that a sweep of every
 actor changes nothing.
 
