@@ -8,6 +8,7 @@
 use super::beast_parts::{FangArc, LeafBlade, ShellPlate};
 use super::feather_parts::vane;
 use super::ornament_parts::leaf;
+use super::surface::pigment_edge;
 use super::*;
 use crate::sdf::{Sculpt, Shape::*};
 
@@ -1969,13 +1970,6 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
             );
         }
     }
-}
-
-/// Soft pigment boundary in the sampled field's own units. Choose a width
-/// large enough to survive neighboring surface samples instead of a binary
-/// pigment switch at a single vertex.
-fn pigment_edge(value: f32, edge: f32, feather: f32) -> f32 {
-    ease((value - edge + feather) / (2.0 * feather))
 }
 
 fn aquator_hide(teal: Vec3, cream: Vec3, rust: Vec3, at: Vec3, normal: Vec3) -> Vec3 {

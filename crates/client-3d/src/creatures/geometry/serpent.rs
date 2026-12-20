@@ -1,3 +1,4 @@
+use super::surface::pigment_edge;
 use super::*;
 use crate::creatures::animation::ease;
 
@@ -25,35 +26,9 @@ pub(super) fn serpent(kit: &mut Kit, lift: Entity, look: &Look) {
                         tone * (0.9 + 0.05 * ring as f32),
                     );
                 }
-            } else if rattler {
-                // Dark diamonds outlined in cream down the olive back.
-                let half_length = (r * 1.9).max(0.052);
-                p.satin.blob_painted(
-                    Vec3::ZERO,
-                    Vec3::new(r, r * 0.75, half_length),
-                    i as u64,
-                    0.0,
-                    &|normal, at| {
-                        let phase = (i % 2) as f32 * half_length;
-                        let diamond = at.x.abs() / (r * 0.85)
-                            + ((at.z + phase).rem_euclid(half_length * 2.0) - half_length).abs()
-                                / (half_length * 0.9);
-                        if normal.y < -0.25 {
-                            l.trim
-                        } else if normal.y > -0.1 && diamond < 0.75 {
-                            Vec3::new(0.24, 0.17, 0.1)
-                        } else if normal.y > -0.1 && diamond < 0.95 {
-                            l.cloth
-                        } else {
-                            l.skin
-                        }
-                    },
-                );
             } else {
-                // A painted belly and flush dorsal diamonds share the same
-                // surface as the banded hide. No floating blocks on the spine.
-                let band = (i / 2) % 2 == 1;
-                let c = if band { l.cloth } else { l.skin };
+                // Paint all overlapping bands in the same spine coordinate,
+                // rather than restarting the pattern on every piece.
                 let half_length = (r * 1.9).max(0.052);
                 p.satin.blob_painted(
                     Vec3::ZERO,
@@ -61,14 +36,7 @@ pub(super) fn serpent(kit: &mut Kit, lift: Entity, look: &Look) {
                     i as u64,
                     0.0,
                     &|normal, at| {
-                        let diamond = at.x.abs() / (r * 0.7) + at.z.abs() / (half_length * 0.6);
-                        if normal.y < -0.25 {
-                            l.trim
-                        } else if i % 2 == 0 && normal.y > 0.35 && diamond < 1.0 {
-                            l.skin * 0.68
-                        } else {
-                            c
-                        }
+                        snake_hide(&l, snake_skin_coordinate(i, at.z), at.x / r, normal.y)
                     },
                 );
             }
@@ -140,6 +108,76 @@ pub(super) fn serpent(kit: &mut Kit, lift: Entity, look: &Look) {
     kit.commands.entity(jaw).add_child(e);
     kit.rig.joints[J::Snout as usize] = Some(e);
     kit.rig.rest[J::Snout as usize] = dimensions.tongue();
+}
+
+/// A body material coordinate measured along the animated chain. Local +Z
+/// points toward the head, opposite increasing segment indices.
+fn snake_skin_coordinate(index: usize, local_z: f32) -> f32 {
+    index as f32 * SNAKE_LINK_LENGTH - local_z
+}
+
+fn diamond_distance(spine: f32, across: f32, period: f32) -> f32 {
+    let center = (spine + period * 0.5).rem_euclid(period) - period * 0.5;
+    across.abs() / 0.85 + center.abs() / (period * 0.45)
+}
+
+fn snake_hide(l: &Look, spine: f32, across: f32, up: f32) -> Vec3 {
+    let dorsal = if l.style == Style::Rattlesnake {
+        let diamond = diamond_distance(spine, across, 3.0 * SNAKE_LINK_LENGTH);
+        let mask = pigment_edge(up, -0.05, 0.14);
+        l.skin
+            .lerp(l.cloth, mask * (1.0 - pigment_edge(diamond, 0.95, 0.10)))
+            .lerp(
+                Vec3::new(0.24, 0.17, 0.1),
+                mask * (1.0 - pigment_edge(diamond, 0.75, 0.10)),
+            )
+    } else {
+        let phase = (spine / SNAKE_LINK_LENGTH - 0.5) * TAU / 4.0;
+        let band = pigment_edge(-phase.cos(), 0.0, 0.22);
+        let diamond = diamond_distance(spine, across, 2.0 * SNAKE_LINK_LENGTH);
+        l.skin.lerp(l.cloth, band).lerp(
+            l.skin * 0.68,
+            pigment_edge(up, 0.35, 0.12) * (1.0 - pigment_edge(diamond, 1.0, 0.15)),
+        )
+    };
+    dorsal.lerp(l.trim, pigment_edge(-up, 0.25, 0.12))
+}
+
+#[cfg(test)]
+mod skin_tests {
+    use super::*;
+
+    #[test]
+    fn serpent_pigment_agrees_where_neighbouring_bands_overlap() {
+        for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+            let look = Look::of(model, 42);
+            for i in 1..SNAKE - 4 {
+                for offset in [-0.04, -0.034, -0.028] {
+                    let a = snake_skin_coordinate(i, offset);
+                    let b = snake_skin_coordinate(i + 1, offset + SNAKE_LINK_LENGTH);
+                    for across in [0.0, 0.35, 0.75] {
+                        for up in [-1.0, -0.25, 0.0, 0.5, 1.0] {
+                            assert!(
+                                snake_hide(&look, a, across, up)
+                                    .distance(snake_hide(&look, b, across, up))
+                                    < 0.00001
+                            );
+                        }
+                    }
+                }
+            }
+            // The palette still includes the pale underside and distinctive
+            // back markings, with no abrupt switch at the belly edge.
+            assert_eq!(snake_hide(&look, 0.0, 0.0, -1.0), look.trim);
+            let dorsal = snake_hide(&look, 0.0, 0.0, 1.0);
+            assert!(dorsal.distance(look.skin) > 0.05);
+            assert!(
+                snake_hide(&look, 0.0, 0.2, -0.249)
+                    .distance(snake_hide(&look, 0.0, 0.2, -0.251))
+                    < 0.05
+            );
+        }
+    }
 }
 
 /// Both snakes share a broad sculpted skull, seated eyes and a separate jaw.
@@ -270,6 +308,7 @@ pub(super) fn serpent_jaw(p: &mut Parts, l: &Look) {
 /// Segments in a snake's body.
 pub(in crate::creatures) const SNAKE: usize = 20;
 pub(in crate::creatures) const SNAKE_WARNING_LIFT: f32 = 0.16;
+const SNAKE_LINK_LENGTH: f32 = 0.068;
 
 /// Horizontal radius shared by the tapered mesh and its floor placement.
 /// Body sections are three quarters as high as they are wide; the separately
@@ -296,7 +335,7 @@ pub(in crate::creatures) fn snake_ground_height(index: usize, roll: f32, style: 
 
 /// A fixed-length band step shared by the stored and animated paths.
 pub(in crate::creatures) fn snake_link(dy: f32, yaw: f32) -> Vec3 {
-    let horizontal = (0.068f32.powi(2) - dy * dy).max(0.0).sqrt();
+    let horizontal = (SNAKE_LINK_LENGTH.powi(2) - dy * dy).max(0.0).sqrt();
     Vec3::new(-yaw.sin() * horizontal, dy, -yaw.cos() * horizontal)
 }
 
