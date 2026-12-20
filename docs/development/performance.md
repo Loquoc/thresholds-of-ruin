@@ -3083,6 +3083,51 @@ player and workload differences are within this container's round-to-round
 spread (workload p50 ranged over 5.07–6.04 s). These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Route search with numbered cells, December 20, 2026
+
+After the preparation merge, bounded route search was the largest remaining
+part of the AI loop, at 0.42B of 4.27B instructions. Each settled node cost
+several hash lookups keyed by `(Location, orientation)`: one each for its
+distance, its predecessor and whether it was settled, and one for each edge's
+end. A diagonal step also looked up both side rows. The frontier was a B-tree
+set. The search returns the same routes; the work is now:
+
+- **Numbered cells.** The first time the search reaches a location, it numbers
+  the location and stores the location's openness, its cached row of edges and
+  the frame it settled in beside the number. Edges name their end cells by
+  number, so following an edge or reading a diagonal's side rows is an index,
+  not a hash lookup.
+- **One entry per node.** A node's best cost and predecessor share one entry.
+- **A heap frontier.** Entries order by cost, then by insertion, and no two
+  share that pair. A binary heap therefore pops exactly the sequence the B-tree
+  set did, and a budget shared by several searches is spent node for node the
+  same.
+
+A new test searches an 8 × 8 grid with closed cells from one actor to every
+destination. It checks each result and settled count against the test-only
+reference search, and that a budget one node short of that count finds no
+route. Every work count in the bench matched.
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+4.27B to 4.14B instructions (−3.0%). Bounded route search fell from 0.42B to
+0.29B (−30%). Of what remains, stepping along edges is 0.22B and building and reading
+rows 0.15B, of which numbering locations is 0.06B.
+
+`scripts/perf_compare.py e055bcaa --case active-mobs --rounds 5 --order balanced`
+on December 20, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.266 / 0.635 ms | 0.252 / 0.608 ms (−5.3% / −4.3%) |
+| Player command | 320 | 1.076 / 5.112 ms | 1.073 / 5.011 ms (−0.3% / −2.0%) |
+| Player cycle | 320 | 79.2 / 91.3 ms | 75.9 / 88.1 ms (−4.1% / −3.6%) |
+| Workload | 5 | 5,104 / 5,269 ms | 4,785 / 5,145 ms (−6.2% / −2.4%) |
+
+Every gameplay and work count matched. The AI command and workload medians both
+improved, though the workload rounds still overlap (base 4.90–5.27 s, change
+4.75–5.14 s). These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

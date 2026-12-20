@@ -598,8 +598,12 @@ choose authoritative ordering. Remembered information can remain stale outside
 current perception, so each executed move revalidates current geometry/body fit.
 
 `RouteSearch` is a deterministic Dijkstra-style minimum-tick search over
-`(Location, orientation)` nodes. Its ordered frontier stores accumulated `u128`
-cost, insertion order and node; distances/predecessors are ordered maps. Edge
+`(Location, orientation)` nodes. Its frontier pops least accumulated `u128`
+cost first, then earliest insertion. That order has no ties, so the binary heap
+holding it pops the same sequence an ordered set would, and a shared budget is
+spent node for node the same. The search numbers the cells it reaches; each
+cell's openness, row and settled frame sit beside it, edges name their end
+cells by number, and a node's cost and predecessor share one entry. Edge
 cost is the actor's checked movement duration. Physical link rotations and
 flight-gated vertical edges matter. For a diagonal, the component routes must
 produce a legal agreeing endpoint/frame when both exist; one valid side route
