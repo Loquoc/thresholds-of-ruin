@@ -1,4 +1,4 @@
-use super::*;
+use super::{surface::pigment_edge, *};
 
 /// The actual rider support, shared by sculpt emission and fitted attachments.
 fn centaur_torso_support(l: &Look) -> crate::sdf::Sculpt {
@@ -231,6 +231,55 @@ pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
     }
 }
 
+/// One painted coat recipe, sampled in the existing local joint frames.
+/// Preserve the individual forequarter bands and pale underside without an
+/// abrupt cutoff at the chest, neck or muzzle.
+#[derive(Clone, Copy)]
+struct QuaggaCoat {
+    chestnut: Vec3,
+    cream: Vec3,
+    pattern: f32,
+}
+
+impl QuaggaCoat {
+    const DARK_BAND: Vec3 = Vec3::new(0.38, 0.21, 0.11);
+
+    fn bands(self, phase: f32, coverage: f32) -> Vec3 {
+        self.cream.lerp(
+            Self::DARK_BAND,
+            pigment_edge(phase.sin(), 0.25, 0.28) * coverage,
+        )
+    }
+
+    fn barrel(self, at: Vec3, normal: Vec3) -> Vec3 {
+        let pv = self.pattern;
+        let phase = at.z * (30.0 + 3.0 * pv)
+            + at.y * (4.0 + 2.5 * (pv - 1.5))
+            + (at.y * 5.0).sin() * 1.2
+            + pv * 1.7;
+        let belly = pigment_edge(-normal.y, 0.5, 0.15);
+        let chest = pigment_edge(normal.z, 0.55, 0.2) * pigment_edge(at.z, 0.2, 0.10);
+        let front = ease((at.z + 0.1) / 0.5);
+        self.chestnut
+            .lerp(self.bands(phase, 1.0 - chest * 0.55), front)
+            .lerp(self.cream, belly)
+    }
+
+    fn neck(self, at: Vec3, normal: Vec3) -> Vec3 {
+        let throat = pigment_edge(normal.z, 0.7, 0.16) * pigment_edge(0.32 - at.y, 0.0, 0.07);
+        self.bands(at.y * 52.0 + at.z * 12.0, 1.0 - throat * 0.55)
+    }
+
+    fn face(self, at: Vec3) -> Vec3 {
+        let band = self.bands(
+            at.z * 30.0 - at.y * 20.0,
+            1.0 - pigment_edge(at.z, 0.2, 0.025),
+        );
+        let nose = pigment_edge(at.z, 0.275, 0.015) * pigment_edge(-at.y, 0.025, 0.012);
+        band.lerp(DARK * 3.0, nose)
+    }
+}
+
 impl Kit<'_, '_, '_> {
     /// Equine limbs and features share rigid geometry, never pose entities.
     /// Each call supplies just the inputs baked into that mesh.
@@ -270,26 +319,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
     kit.rig.girth = 0.32 * equine.breadth;
     // A quagga's coat: chestnut behind, cream and brown stripes over the
     // forequarters, neck and face, a pale belly. Painted, not banded.
-    let coat = move |dir: Vec3, at: Vec3| -> Vec3 {
-        if !quagga {
-            return equine_hide(l.skin, style, dir);
+    let pattern = QuaggaCoat {
+        chestnut: l.skin,
+        cream: l.cloth,
+        pattern: f32::from(l.v.pattern),
+    };
+    let coat = |dir: Vec3, at: Vec3| -> Vec3 {
+        if quagga {
+            pattern.barrel(at, dir)
+        } else {
+            equine_hide(l.skin, style, dir)
         }
-        let dark = Vec3::new(0.36, 0.2, 0.1);
-        let cream = l.cloth;
-        // A cream chest and belly; stripes band the sides.
-        if dir.y < -0.5 || (dir.z > 0.45 && at.z > 0.2) {
-            return cream;
-        }
-        let front = ease((at.z + 0.1) / 0.5);
-        // Each quagga's stripes are its own: spacing, slant and phase.
-        let pv = f32::from(l.v.pattern);
-        let wave = (at.z * (30.0 + 3.0 * pv)
-            + at.y * (4.0 + 2.5 * (pv - 1.5))
-            + (at.y * 5.0).sin() * 1.2
-            + pv * 1.7)
-            .sin();
-        let striped = cream.lerp(dark, ((wave - 0.15) * 6.0).clamp(0.0, 1.0));
-        l.skin.lerp(striped, front)
     };
     let build_barrel = |p: &mut Parts| {
         let barrel = equine_barrel(equine.breadth);
@@ -528,15 +568,11 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         let key = format!("{style:?}:{coat:?}:{mane:?}/neck");
         let neck = kit.equine_joint(J::Neck, body, neck_at, key, |p| {
             let top = Vec3::new(0.0, 0.36, 0.3);
-            let neck_coat = |dir: Vec3, at: Vec3| -> Vec3 {
+            let neck_coat = |at, normal| {
                 if quagga {
-                    let wave = (at.y * 52.0 + at.z * 12.0).sin();
-                    l.cloth.lerp(
-                        Vec3::new(0.38, 0.21, 0.11),
-                        ((wave - 0.05) * 3.0).clamp(0.0, 1.0),
-                    )
+                    pattern.neck(at, normal)
                 } else {
-                    equine_hide(l.skin, style, dir)
+                    equine_hide(l.skin, style, normal)
                 }
             };
             // The crest, throat and root form one angled neck. Its broad
@@ -562,13 +598,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 Vec3::new(-0.17, -0.25, -0.25),
                 Vec3::new(0.17, 0.49, 0.42),
                 0.009,
-                &|at, normal| {
-                    if quagga && normal.z > 0.7 && at.y < 0.32 {
-                        l.cloth
-                    } else {
-                        neck_coat(normal, at)
-                    }
-                },
+                &neck_coat,
             );
             // The mane: locks along the crest. A unicorn's falls long and
             // sweeps to one side; a quagga's stands up in a short brush.
@@ -622,15 +652,6 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         let key = format!("{style:?}:{coat:?}:{mane:?}:{:?}:{:?}/head", l.skin, l.eyes);
         let snout_at = Vec3::new(0.0, 0.4, 0.31);
         kit.equine_joint(J::Snout, neck, snout_at, key, |p| {
-            let face = |normal: Vec3, at: Vec3| -> Vec3 {
-                if quagga && (at.z * 30.0 - at.y * 20.0).sin() > 0.35 && at.z < 0.2 {
-                    Vec3::new(0.38, 0.21, 0.11)
-                } else if quagga {
-                    l.cloth
-                } else {
-                    equine_hide(l.skin, style, normal)
-                }
-            };
             // A touch larger than life, as the renders draw it.
             p.set_transform(Affine3A::from_scale(Vec3::splat(1.28)));
             use crate::sdf::{Sculpt, Shape::*};
@@ -687,14 +708,15 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 Vec3::new(0.14, 0.15, 0.405),
                 0.006,
                 &|at, normal| {
-                    if at.z > 0.275 && at.y < -0.025 {
-                        if quagga {
-                            DARK * 3.0
-                        } else {
-                            equine_hide(l.skin, style, normal) * 0.88
-                        }
+                    if quagga {
+                        pattern.face(at)
                     } else {
-                        face(normal, at)
+                        let color = equine_hide(l.skin, style, normal);
+                        if at.z > 0.275 && at.y < -0.025 {
+                            color * 0.88
+                        } else {
+                            color
+                        }
                     }
                 },
             );
@@ -891,6 +913,61 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         kit.equine_joint(hoof, lower, ankle_at, "hoof".into(), |p| {
             equine_parts::hoof(&mut p.chitin, DARK * 2.4);
         });
+    }
+}
+
+#[cfg(test)]
+mod quagga_coat_tests {
+    use super::*;
+
+    #[test]
+    fn painted_bands_have_readable_cores_and_continuous_margins() {
+        let coat = QuaggaCoat {
+            chestnut: Vec3::new(0.6, 0.3, 0.12),
+            cream: Vec3::new(0.9, 0.83, 0.65),
+            pattern: 2.0,
+        };
+        assert_eq!(coat.bands(PI / 2.0, 1.0), QuaggaCoat::DARK_BAND);
+        assert_eq!(coat.bands(-PI / 2.0, 1.0), coat.cream);
+        assert_eq!(
+            coat.barrel(Vec3::new(0.0, 0.1, -0.5), Vec3::X),
+            coat.chestnut
+        );
+        assert_eq!(coat.barrel(Vec3::new(0.0, -0.3, 0.4), -Vec3::Y), coat.cream);
+
+        let continuity = |a: Vec3, b: Vec3| {
+            assert!(a.distance(b) < 0.02, "paint jumps: {a:?}, {b:?}");
+        };
+        let face_edge = Vec3::Z * (0.35f32.asin() / 30.0);
+        continuity(
+            coat.face(face_edge - Vec3::Z * 0.0001),
+            coat.face(face_edge + Vec3::Z * 0.0001),
+        );
+        let nose = Vec3::new(0.0, -0.06, 0.275);
+        continuity(
+            coat.face(nose - Vec3::Z * 0.0001),
+            coat.face(nose + Vec3::Z * 0.0001),
+        );
+        let normal = |z: f32| Vec3::new((1.0 - z * z).sqrt(), 0.0, z);
+        let neck = Vec3::new(0.0, 0.16, 0.12);
+        continuity(
+            coat.neck(neck, normal(0.6999)),
+            coat.neck(neck, normal(0.7001)),
+        );
+        let chest = Vec3::new(0.0, 0.10, 0.30);
+        continuity(
+            coat.barrel(chest, normal(0.4499)),
+            coat.barrel(chest, normal(0.4501)),
+        );
+        assert!(
+            coat.barrel(chest, Vec3::X).distance(
+                QuaggaCoat {
+                    pattern: 0.0,
+                    ..coat
+                }
+                .barrel(chest, Vec3::X)
+            ) > 0.02
+        );
     }
 }
 
