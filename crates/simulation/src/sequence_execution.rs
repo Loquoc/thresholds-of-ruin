@@ -41,12 +41,12 @@ impl Game {
                 skips.note_frozen(owner);
                 continue;
             }
-            if skip {
+            if let Some(waiting) = skip {
                 crate::diagnostics::preparation_owner_unaffected();
                 // The replay reads what a visit would; the skip reads nothing.
                 #[cfg(debug_assertions)]
                 crate::read_set::unrecorded(|| self.assert_preparation_visit_unneeded(owner));
-                skips.note_skipped(owner);
+                skips.note_skipped(owner, waiting);
                 continue;
             }
             crate::read_set::unit(crate::read_set::UnitKind::Visit, self);
