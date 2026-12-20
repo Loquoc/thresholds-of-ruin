@@ -827,6 +827,108 @@ fn fitted_cloth_defines_both_folds_and_tapers_at_the_waist() {
     }
 }
 
+/// Emit the resolved torso shell itself, separate from laces and other
+/// decorations. The skirt seam and test oracle consume the same source shape.
+fn emit_torso_shell(p: &mut Parts, figure: &Figure) {
+    let &Figure {
+        body,
+        build: b,
+        outfit,
+        ref shell_shape,
+        ..
+    } = figure;
+    let (
+        Some(shell),
+        Some(Outer::Shell {
+            color,
+            top,
+            quilted,
+            underbust,
+            leather,
+            opening,
+            sleeveless,
+            ..
+        }),
+    ) = (shell_shape.as_ref(), outfit.outer)
+    else {
+        return;
+    };
+    let top = shell_top(body, top, underbust);
+    let facing = (body.woman && opening == ShellOpening::OpenCoat).then(|| coat_opening(body));
+    let yoke = body.woman
+        && matches!(
+            outfit.torso_ornament,
+            Some(TorsoOrnament::RivetedVest { .. })
+        );
+    // Padded cloth is matte; leather and fine cloth keep their sheen.
+    let builder = if quilted { &mut p.matte } else { &mut p.satin };
+    // A plain vest can use a coarser grid. Center one column of surface
+    // cells on the painted seam regardless of the wearer's build.
+    let mut min = Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0);
+    let step = if leather && sleeveless && !quilted && !underbust && opening == ShellOpening::Closed
+    {
+        let spacing = 0.009;
+        min.x = ((min.x / spacing).floor() - 0.5) * spacing;
+        spacing
+    } else {
+        0.0075
+    };
+    shell.mesh(
+        builder,
+        min,
+        Vec3::new(0.36, top + 0.03, 0.22) * b.max(1.0),
+        step,
+        &move |at, n| {
+            // Seams darken the front opening and the edges.
+            let seam = if at.x.abs() < 0.006 && n.z > 0.5 {
+                0.7
+            } else {
+                1.0
+            };
+            // A gambeson is stitched in diamonds, each cell padded.
+            let quilting = if quilted {
+                let (u, v) = ((at.x + at.y) / 0.045, (at.x - at.y) / 0.045);
+                let (du, dv) = (u - u.round(), v - v.round());
+                if du.abs() < 0.07 || dv.abs() < 0.07 {
+                    0.72
+                } else {
+                    1.0 - 0.12 * (du.abs() + dv.abs())
+                }
+            } else {
+                1.0
+            };
+            let panel = if yoke {
+                vest_yoke(color, at, b)
+            } else if let Some(cutter) = facing {
+                let inset = cutter.distance(at);
+                color.lerp(GILT, ease((0.036 * b - inset) / 0.012))
+            } else {
+                color
+            };
+            panel
+                * body
+                    .bust
+                    .as_ref()
+                    .map_or(1.0, |bust| fitted_cloth_value(bust, at, n))
+                * seam
+                * quilting
+                * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())
+        },
+    );
+}
+
+#[cfg(test)]
+pub(in crate::creatures) fn emitted_shell_triangles(look: &Look) -> Vec<[Vec3; 3]> {
+    let figure = Figure::resolve(HumanoidBody::resolve(look), look);
+    let mut parts = Parts::creature(None);
+    emit_torso_shell(&mut parts, &figure);
+    parts
+        .matte
+        .surface_triangles()
+        .chain(parts.satin.surface_triangles())
+        .collect()
+}
+
 /// The chest, bust, waist and every garment layer on the torso.
 fn torso_parts(p: &mut Parts, figure: &Figure) {
     let &Figure {
@@ -1278,79 +1380,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     }
     // This is the same resolved surface used by the lower seam.
     let shell = shell_shape.as_ref();
-    if let (
-        Some(shell),
-        Some(Outer::Shell {
-            color,
-            top,
-            quilted,
-            underbust,
-            leather,
-            opening,
-            sleeveless,
-            ..
-        }),
-    ) = (shell, outfit.outer)
-    {
+    emit_torso_shell(p, figure);
+    if let (Some(shell), Some(Outer::Shell { top, underbust, .. })) = (shell, outfit.outer) {
         let top = shell_top(body, top, underbust);
-        let facing = (body.woman && opening == ShellOpening::OpenCoat).then(|| coat_opening(body));
-        let yoke = body.woman
-            && matches!(
-                outfit.torso_ornament,
-                Some(TorsoOrnament::RivetedVest { .. })
-            );
-        // Padded cloth is matte; leather and fine cloth keep their sheen.
-        let builder = if quilted { &mut p.matte } else { &mut p.satin };
-        // A plain vest can use a coarser grid. Center one column of surface
-        // cells on the painted seam regardless of the wearer's build.
-        let mut min = Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0);
-        let step =
-            if leather && sleeveless && !quilted && !underbust && opening == ShellOpening::Closed {
-                let spacing = 0.009;
-                min.x = ((min.x / spacing).floor() - 0.5) * spacing;
-                spacing
-            } else {
-                0.0075
-            };
-        shell.mesh(
-            builder,
-            min,
-            Vec3::new(0.36, top + 0.03, 0.22) * b.max(1.0),
-            step,
-            &move |at, n| {
-                // Seams darken the front opening and the edges.
-                let seam = if at.x.abs() < 0.006 && n.z > 0.5 {
-                    0.7
-                } else {
-                    1.0
-                };
-                // A gambeson is stitched in diamonds, each cell padded.
-                let quilting = if quilted {
-                    let (u, v) = ((at.x + at.y) / 0.045, (at.x - at.y) / 0.045);
-                    let (du, dv) = (u - u.round(), v - v.round());
-                    if du.abs() < 0.07 || dv.abs() < 0.07 {
-                        0.72
-                    } else {
-                        1.0 - 0.12 * (du.abs() + dv.abs())
-                    }
-                } else {
-                    1.0
-                };
-                let panel = if yoke {
-                    vest_yoke(color, at, b)
-                } else if let Some(cutter) = facing {
-                    let inset = cutter.distance(at);
-                    color.lerp(GILT, ease((0.036 * b - inset) / 0.012))
-                } else {
-                    color
-                };
-                panel
-                    * cloth_value(at, n)
-                    * seam
-                    * quilting
-                    * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())
-            },
-        );
         if underbust
             && !matches!(
                 outfit.torso_ornament,

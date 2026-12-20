@@ -104,6 +104,8 @@ pub(in crate::creatures) use fitting::*;
 mod torso;
 pub(in crate::creatures) use torso::*;
 mod biped;
+#[cfg(test)]
+pub(super) use biped::emitted_shell_triangles;
 pub(crate) mod insignia;
 pub(crate) mod shield;
 use biped::*;

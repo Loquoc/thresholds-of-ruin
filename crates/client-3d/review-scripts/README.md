@@ -98,6 +98,11 @@ Watch the hands settle behind the shoulders during breathing, the knees
 soften under the recoil and one foot stay planted through the sidestep.
 The raised camera shows the same reactions from above.
 
+[Peplum fit](peplum-fit.json) compares the leather lower seam at the waist
+on two differently built characters, from front, rear and side views, at
+rest and during walking. The native geometry check matches the actual
+torso shell triangles rather than guessing their identity from pigment.
+
 [Equine ears](equine-ears.json) compares Quagga and Black Unicorn at rest and
 walking, including close views of the cupped ears. The same closed skin and
 inner pigment recipe is used on the Bat, with species-specific proportions.

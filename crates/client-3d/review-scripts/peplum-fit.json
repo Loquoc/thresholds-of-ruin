@@ -1,0 +1,27 @@
+{
+  "version":1,"hz":60,"viewport":[1000,700],
+  "actors":[
+    {"id":"human","model":"Human","seed":2,"body":{"woman":true,"build":0},"outfit":"native","equipment":[],"position":[-0.65,-0.5,0],"yaw":0},
+    {"id":"nymph","model":"Nymph","seed":2,"body":{"woman":true,"build":1},"outfit":"ranger","equipment":[],"position":[0.65,-0.5,0],"yaw":0}
+  ],
+  "cameras":[
+    {"id":"front","position":[0,0.85,2.75],"target":[0,0.27,0],"fov_degrees":37},
+    {"id":"side-human","position":[0.45,0.55,0.95],"target":[-0.65,0.27,0],"fov_degrees":34},
+    {"id":"side-nymph","position":[1.65,0.55,0.87],"target":[0.65,0.27,0],"fov_degrees":34},
+    {"id":"rear","position":[0,0.85,-2.75],"target":[0,0.27,0],"fov_degrees":37}
+  ],
+  "events":[
+    {"tick":20,"actor":"human","operation":{"type":"velocity","value":[0,0,0.6]}},
+    {"tick":20,"actor":"nymph","operation":{"type":"velocity","value":[0,0,0.6]}}
+  ],
+  "captures":[
+    {"tick":18,"name":"01-front","camera":"front"},
+    {"tick":18,"name":"02-human-side","camera":"side-human"},
+    {"tick":18,"name":"03-nymph-side","camera":"side-nymph"},
+    {"tick":18,"name":"04-rear","camera":"rear"},
+    {"tick":42,"name":"05-walking","camera":"front"},
+    {"tick":42,"name":"06-human-side-walk","camera":"side-human"},
+    {"tick":42,"name":"07-nymph-side-walk","camera":"side-nymph"}
+  ],
+  "floor_color":[0.14,0.16,0.21]
+}

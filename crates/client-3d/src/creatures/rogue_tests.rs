@@ -3723,12 +3723,22 @@ fn wardrobe_lower_panels_follow_the_outfit_rather_than_the_native_costume() {
 fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
     use bevy::mesh::VertexAttributeValues;
 
-    // Both roots are direct children of hips, but their mesh scales differ.
-    // Keep only the shell's authored pigment range on the torso so belts,
-    // baldrics and skin cannot masquerade as attachment support. Sculpt
-    // occlusion multiplies linear RGB after paint, so compare chromaticity
-    // rather than rejecting valid shell vertices for their baked brightness.
-    let triangles = |world: &World, meshes: &Assets<Mesh>, root: Entity, shell: Option<Vec3>| {
+    // Identify the actual shell triangles by their emitted geometry rather
+    // than their pigment. The same shell builder produces the torso surface;
+    // a color-based selection loses valid faces when tailored cloth shading
+    // changes their sRGB values. Match every expected triangle to the real
+    // attached mesh before measuring the seam, excluding skin and belts.
+    use std::collections::HashSet;
+    type TriangleKey = [[u32; 3]; 3];
+    let key = |p: [Vec3; 3]| -> TriangleKey {
+        let mut v = p.map(|p| p.to_array().map(|v| if v == 0.0 { 0 } else { v.to_bits() }));
+        v.sort_unstable();
+        v
+    };
+    let triangles = |world: &World,
+                     meshes: &Assets<Mesh>,
+                     root: Entity,
+                     mut shell: Option<HashSet<TriangleKey>>| {
         let root_transform = world.get::<Transform>(root).unwrap().compute_affine();
         let mut result = Vec::new();
         for child in world.get::<Children>(root).unwrap().iter() {
@@ -3738,60 +3748,33 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
             let Some(VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
-                panic!("attachment mesh positions")
-            };
-            let Some(VertexAttributeValues::Float32x4(colors)) =
-                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-            else {
-                panic!("attachment mesh pigments")
+                panic!("attachment mesh positions");
             };
             let transform =
                 root_transform * world.get::<Transform>(child).unwrap().compute_affine();
             let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
             for ids in indices.as_chunks::<3>().0 {
-                if let Some(color) = shell {
-                    let matches = |i: usize| {
-                        let in_range = |factor: f32| {
-                            let low = Color::srgb(
-                                color.x * factor * 0.965,
-                                color.y * factor * 0.965,
-                                color.z * factor * 0.965,
-                            )
-                            .to_linear();
-                            let high = Color::srgb(
-                                color.x * factor * 1.035,
-                                color.y * factor * 1.035,
-                                color.z * factor * 1.035,
-                            )
-                            .to_linear();
-                            let low = Vec3::new(low.red, low.green, low.blue).normalize_or_zero();
-                            let high =
-                                Vec3::new(high.red, high.green, high.blue).normalize_or_zero();
-                            let pigment = Vec3::new(colors[i][0], colors[i][1], colors[i][2])
-                                .normalize_or_zero();
-                            let minimum = low.min(high);
-                            let maximum = low.max(high);
-                            (0..3).all(|axis| {
-                                pigment[axis] >= minimum[axis] - 1e-5
-                                    && pigment[axis] <= maximum[axis] + 1e-5
-                            })
-                        };
-                        in_range(1.0)
-                            || (positions[i][0].abs() < 0.008
-                                && positions[i][2] > 0.0
-                                && in_range(0.7))
-                    };
-                    if !ids.iter().all(|&i| matches(i)) {
-                        continue;
-                    }
+                let points = ids.map(|i| Vec3::from(positions[i]));
+                if shell
+                    .as_mut()
+                    .is_some_and(|remaining| !remaining.remove(&key(points)))
+                {
+                    continue;
                 }
-                result.push(ids.map(|i| transform.transform_point3(Vec3::from(positions[i]))));
+                result.push(points.map(|p| transform.transform_point3(p)));
             }
         }
         assert!(
             !result.is_empty(),
             "the authored attachment mesh must be present"
         );
+        if let Some(remaining) = shell {
+            assert!(
+                remaining.is_empty(),
+                "{} authored shell triangles absent from the attached torso",
+                remaining.len()
+            );
+        }
         result
     };
     let mut failures = Vec::new();
@@ -3819,7 +3802,6 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
                 )
                 .dressed(wardrobe);
                 let Some(outfit::Outer::Shell {
-                    color,
                     peplum: Some(peplum),
                     ..
                 }) = outfit::Outfit::worn(&look).outer
@@ -3837,7 +3819,12 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
                     .0;
                 assert!(world.get::<Children>(hips).unwrap().contains(&torso));
                 assert!(world.get::<Children>(hips).unwrap().contains(&drape));
-                let shell = triangles(&world, &meshes, torso, Some(color));
+                let shell_keys: HashSet<_> = geometry::emitted_shell_triangles(&look)
+                    .into_iter()
+                    .map(key)
+                    .collect();
+                assert!(!shell_keys.is_empty());
+                let shell = triangles(&world, &meshes, torso, Some(shell_keys));
                 let outer = triangles(&world, &meshes, drape, None);
                 let top_y = outer
                     .iter()
@@ -4538,7 +4525,19 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
         base.clone().equipped(gear)
     };
     let plain = dressed(&["hawaiian-shirt"]);
-    let geared = dressed(&["hawaiian-shirt", "boots", "riding-gloves"]);
+    // Generic leather boots can resolve to the same foot recipe as the
+    // native ones. Use distinct authored footwear to exercise the cache split.
+    let generic = dressed(&["hawaiian-shirt", "boots"]);
+    let geared = dressed(&["hawaiian-shirt", "combat-boots", "riding-gloves"]);
+    let resolved_boot = |look: &Look| {
+        let outfit = outfit::Outfit::worn(look);
+        let outfit::Feet::Boots(boot) = outfit.feet else {
+            panic!("fixture boot");
+        };
+        (boot.heel, outfit.boot(look.skin))
+    };
+    assert_eq!(resolved_boot(&plain), resolved_boot(&generic));
+    assert_ne!(resolved_boot(&plain), resolved_boot(&geared));
     for (first, second) in [(&plain, &geared), (&geared, &plain)] {
         let mut materials = Assets::<StandardMaterial>::default();
         let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
@@ -4609,6 +4608,13 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
         assert_ne!(forearm, &b[5]);
         assert_ne!(shin, &b[6]);
         let (native, _) = draw(&plain);
+        let (same_foot, _) = draw(&generic);
+        assert_eq!(
+            native[1], same_foot[1],
+            "identical below-ankle recipe should be shared"
+        );
+        assert_eq!(native[0], same_foot[0], "boot must not rekey torso");
+
         let (tee, _) = draw(&dressed(&["t-shirt"]));
         assert_ne!(native[3], tee[3]);
         assert_ne!(native[4], tee[4]);
