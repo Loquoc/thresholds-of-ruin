@@ -702,13 +702,19 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 0.018,
                 Vec3::new(0.92, 0.08, 0.38),
             );
+            let nostrils = super::muzzle_parts::NostrilPair::seat(
+                &mut skull,
+                Vec3::new(0.0, -0.045, 0.46),
+                0.043,
+                Vec3::new(0.014, 0.019, 0.020),
+            );
             skull.mesh(
                 &mut p.matte,
                 Vec3::new(-0.14, -0.17, -0.12),
                 Vec3::new(0.14, 0.15, 0.405),
                 0.006,
                 &|at, normal| {
-                    if quagga {
+                    let color = if quagga {
                         pattern.face(at)
                     } else {
                         let color = equine_hide(l.skin, style, normal);
@@ -717,17 +723,11 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                         } else {
                             color
                         }
-                    }
+                    };
+                    color.lerp(DARK, nostrils.coverage(at))
                 },
             );
             for side in [-1.0f32, 1.0] {
-                p.matte.blob(
-                    skull.onto(Vec3::new(side * 0.043, -0.045, 0.46), -Vec3::Z) + Vec3::Z * 0.003,
-                    Vec3::new(0.012, 0.016, 0.01),
-                    0,
-                    0.0,
-                    DARK,
-                );
                 // Leaf-shaped ears, cupped forward, darker inside.
                 let base = Vec3::new(side * 0.045, 0.08, -0.01);
                 super::ear_parts::Pinna {

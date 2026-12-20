@@ -21,6 +21,7 @@ mod accessory_parts;
 mod bracelet_tests;
 mod ear_attachment;
 mod ear_parts;
+mod muzzle_parts;
 use ear_attachment::*;
 mod arm;
 #[cfg(test)]
