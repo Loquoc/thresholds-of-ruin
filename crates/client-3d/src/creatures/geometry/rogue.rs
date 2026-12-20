@@ -1971,6 +1971,49 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
     }
 }
 
+/// Soft pigment boundary in the sampled field's own units. Choose a width
+/// large enough to survive neighboring surface samples instead of a binary
+/// pigment switch at a single vertex.
+fn pigment_edge(value: f32, edge: f32, feather: f32) -> f32 {
+    ease((value - edge + feather) / (2.0 * feather))
+}
+
+fn aquator_hide(teal: Vec3, cream: Vec3, rust: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    let underside = pigment_edge(-normal.y, 0.3, 0.16);
+    let breast = pigment_edge(normal.z, 0.5, 0.16)
+        * pigment_edge(-at.y, -0.05, 0.035);
+    // The rust field belongs to the skin, not its paler underside.
+    let spot = (at.x * 23.0 + 1.3).sin() * (at.z * 19.0).cos() * (at.y * 17.0 + 0.7).sin();
+    let skin = (teal * (0.92 + 0.1 * normal.y)).lerp(rust * 0.95, pigment_edge(spot, 0.42, 0.12));
+    skin.lerp(cream, underside.max(breast))
+}
+
+#[cfg(test)]
+mod aquator_pigment_tests {
+    use super::*;
+
+    #[test]
+    fn skin_pigment_fades_across_breast_and_flank_without_losing_the_palette() {
+        let teal = Vec3::new(0.1, 0.6, 0.65);
+        let cream = Vec3::new(0.9, 0.85, 0.65);
+        let rust = Vec3::new(0.95, 0.28, 0.12);
+        let shade = |at, normal| aquator_hide(teal, cream, rust, at, normal);
+
+        // A shoulder crossing the old hard breast boundary cannot jump
+        // directly from cream to teal across adjacent pigment samples.
+        let normal = Vec3::Z;
+        let below = shade(Vec3::new(0.0, 0.049, 0.12), normal);
+        let above = shade(Vec3::new(0.0, 0.051, 0.12), normal);
+        assert!(above.distance(below) < 0.09);
+        assert_eq!(shade(Vec3::new(0.0, -0.16, 0.0), Vec3::NEG_Y), cream);
+
+        assert_eq!(pigment_edge(0.0, 0.42, 0.12), 0.0);
+        assert_eq!(pigment_edge(1.0, 0.42, 0.12), 1.0);
+        assert!((pigment_edge(0.42, 0.42, 0.12) - 0.5).abs() < 0.0001);
+        assert!((pigment_edge(0.43, 0.42, 0.12) - pigment_edge(0.41, 0.42, 0.12)).abs() < 0.14);
+    }
+}
+
 fn aquator_body(p: &mut Parts, l: &Look) {
     // A compact amphibian ribcage narrows between the shoulder girdle and
     // powerful lateral haunches. Limb roots overlap these connected masses.
@@ -2002,18 +2045,7 @@ fn aquator_body(p: &mut Parts, l: &Look) {
         Vec3::new(-0.48, -0.27, -0.47),
         Vec3::new(0.48, 0.30, 0.44),
         0.012,
-        &|at, normal| {
-            if normal.y < -0.3 || (normal.z > 0.5 && at.y < 0.05) {
-                return cream;
-            }
-            // Rust mottling on the wet teal skin.
-            let spot = (at.x * 23.0 + 1.3).sin() * (at.z * 19.0).cos() * (at.y * 17.0 + 0.7).sin();
-            if spot > 0.42 {
-                rust * 0.95
-            } else {
-                teal * (0.92 + 0.1 * normal.y)
-            }
-        },
+        &|at, normal| aquator_hide(teal, cream, rust, at, normal),
     );
     // A crest of flexible dorsal gills.
     for k in 0..7 {
@@ -2429,11 +2461,10 @@ fn aquator_head(p: &mut Parts, l: &Look) {
         Vec3::new(0.34, 0.24, 0.25),
         0.008,
         &|at, normal| {
-            if normal.y < -0.2 && at.y < -0.035 && at.z > 0.0 {
-                cream
-            } else {
-                teal
-            }
+            let throat = pigment_edge(-normal.y, 0.2, 0.16)
+                * pigment_edge(-at.y, 0.035, 0.02)
+                * pigment_edge(at.z, 0.0, 0.025);
+            teal.lerp(cream, throat)
         },
     );
     animal_eyes(p, frames, 0.036, Vec3::new(0.045, 0.055, 0.04), teal, None);
