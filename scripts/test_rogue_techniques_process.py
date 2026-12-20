@@ -224,7 +224,8 @@ class RogueTechniquesProcesses(ProcessTestCase):
         self.assertNotIn("spark_lance_fire", content_ids(combat(current)["own_stats"]["abilities"]))
 
     def test_bind_wounds_heals_combat_injury_spends_one_bandage_and_obeys_cooldown(self):
-        self.server(scenario=fixed_walkthrough_package(self), seed=42)
+        # This flat-floor combat route reaches a foe before a trapdoor on seed 1.
+        self.server(scenario=fixed_walkthrough_package(self), seed=1)
         # This witness inspects stock/HP/cooldown at the queued ACK itself,
         # so request full derived frames, not compact background diagnostics.
         player, current = self.client(omit_memory=True)

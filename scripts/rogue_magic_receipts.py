@@ -84,8 +84,8 @@ EQUIPMENT_ITEM_STAGE_IDS = tuple(identity for identity, _ in EQUIPMENT_ITEM_STAG
 
 
 def assert_finite_item_identity(test, item, content):
-    """Birth archetypes may intentionally share a neutral equipment identity."""
-    test.assertEqual(item["spec"]["archetype"], content)
+    """The receipt owns the recipe name. Realized equipment shares its base identity."""
+    test.assertNotIn("archetype", item["spec"])
     identity = IDENTITIES["rogue.arrow" if content == "rogue.generated_arrow" else content]
     test.assertEqual(item["spec"]["identity"], identity)
 

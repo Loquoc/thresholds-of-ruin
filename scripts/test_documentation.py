@@ -58,6 +58,7 @@ WORKLOAD_IDENTIFIERS = {
     "rogue-earned-baseline-v46",
     "rogue-earned-baseline-v47",
     "rogue-earned-baseline-v48",
+    "rogue-earned-baseline-v49",
     "tor-arena-run-v6",
     "performance-v1",
     "performance-v2",
