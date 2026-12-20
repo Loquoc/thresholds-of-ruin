@@ -1,0 +1,204 @@
+//! A cupped animal pinna, with the inner pigment on its actual skin instead of
+//! an independent insert. This shared profile can be fitted to differently
+//! proportioned skulls without a separate shape or material algorithm.
+use super::surface::pigment_edge;
+use super::*;
+
+const ROWS: usize = 8;
+const COLS: usize = 8;
+
+#[derive(Clone, Copy)]
+pub(super) struct Pinna {
+    pub root: Vec3,
+    pub tip: Vec3,
+    pub outward: Vec3,
+    pub half_width: f32,
+    pub depth: f32,
+    pub thickness: f32,
+}
+
+impl Pinna {
+    fn basis(self) -> (Vec3, Vec3) {
+        let axis = (self.tip - self.root).normalize_or(Vec3::Y);
+        let across = axis.cross(self.outward).normalize_or(Vec3::X);
+        (across, across.cross(axis).normalize_or(self.outward))
+    }
+
+    fn point(self, t: f32, u: f32, front: bool) -> Vec3 {
+        let (across, outward) = self.basis();
+        // A broad, rounded lower lobe narrows to a small rounded tip.
+        let envelope = (1.0 - t).powf(0.55) * (0.45 + 0.85 * (PI * t).sin());
+        let width = 0.002 + (self.half_width - 0.002) * envelope;
+        let depth = self.depth * (PI * t).sin().max(0.0).powf(0.7) * (1.0 - u * u);
+        let side = if front { 0.5 } else { -0.5 };
+        self.root.lerp(self.tip, t)
+            + across * (width * u)
+            + outward * (self.thickness * side - depth)
+    }
+
+    fn normal(self, t: f32, u: f32, front: bool) -> Vec3 {
+        let delta = 0.001;
+        let tangent =
+            self.point((t + delta).min(1.0), u, front) - self.point((t - delta).max(0.0), u, front);
+        let lateral = self.point(t, (u + delta).min(1.0), front)
+            - self.point(t, (u - delta).max(-1.0), front);
+        let normal = lateral.cross(tangent).normalize_or(self.basis().1);
+        if front {
+            normal
+        } else {
+            -normal
+        }
+    }
+
+    fn color(self, t: f32, u: f32, front: bool, outer: Vec3, inner: Vec3) -> Vec3 {
+        if !front {
+            return outer * (0.86 + 0.14 * t);
+        }
+        let interior = pigment_edge(1.0 - u.abs(), 0.18, 0.095)
+            * pigment_edge(t, 0.10, 0.07)
+            * pigment_edge(1.0 - t, 0.065, 0.035);
+        outer.lerp(inner * (0.77 + 0.23 * t), interior)
+    }
+
+    pub(super) fn emit(self, b: &mut Builder, outer: Vec3, inner: Vec3) {
+        debug_assert!(self.root.is_finite() && self.tip.is_finite());
+        debug_assert!(self.half_width > 0.002 && self.thickness > 0.0 && self.depth >= 0.0);
+        let sample = |row: usize, col: usize, front| {
+            (
+                row as f32 / ROWS as f32,
+                2.0 * col as f32 / COLS as f32 - 1.0,
+                front,
+            )
+        };
+        for front in [true, false] {
+            for row in 0..ROWS {
+                for col in 0..COLS {
+                    let q = [
+                        sample(row, col, front),
+                        sample(row, col + 1, front),
+                        sample(row + 1, col + 1, front),
+                        sample(row + 1, col, front),
+                    ];
+                    let triangles = if front {
+                        [[0, 1, 2], [0, 2, 3]]
+                    } else {
+                        [[0, 2, 1], [0, 3, 2]]
+                    };
+                    for tri in triangles {
+                        let nodes = tri.map(|i| q[i]);
+                        b.tri_smooth(
+                            nodes.map(|(t, u, f)| self.point(t, u, f)),
+                            nodes.map(|(t, u, f)| self.normal(t, u, f)),
+                            nodes.map(|(t, u, f)| self.color(t, u, f, outer, inner)),
+                        );
+                    }
+                }
+            }
+        }
+        // Close the single shell around its perimeter. Interior pigment and
+        // rim share the same vertices; no coincident ear-insert surfaces.
+        let boundary: Vec<_> = (0..=COLS)
+            .map(|col| (0, col))
+            .chain((1..=ROWS).map(|row| (row, COLS)))
+            .chain((0..COLS).rev().map(|col| (ROWS, col)))
+            .chain((1..ROWS).rev().map(|row| (row, 0)))
+            .collect();
+        for k in 0..boundary.len() {
+            let (r1, c1) = boundary[k];
+            let (r2, c2) = boundary[(k + 1) % boundary.len()];
+            let (t1, u1, _) = sample(r1, c1, true);
+            let (t2, u2, _) = sample(r2, c2, true);
+            let [a, b1, c, d] = [
+                self.point(t1, u1, true),
+                self.point(t1, u1, false),
+                self.point(t2, u2, false),
+                self.point(t2, u2, true),
+            ];
+            b.tri([a, b1, c], outer * 0.92);
+            b.tri([a, c, d], outer * 0.92);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+    use std::collections::BTreeMap;
+
+    fn example(side: f32, height: f32, width: f32) -> Pinna {
+        let root = Vec3::new(side * 0.05, 0.09, -0.01);
+        Pinna {
+            root,
+            tip: root + Vec3::new(side * 0.07, height, -0.03),
+            outward: Vec3::Z,
+            half_width: width,
+            depth: width * 0.35,
+            thickness: 0.007,
+        }
+    }
+
+    #[test]
+    fn cup_and_pigment_share_a_mirrored_closed_surface() {
+        let fur = Vec3::new(0.62, 0.29, 0.14);
+        let lining = Vec3::new(0.94, 0.52, 0.41);
+        for (height, width) in [(0.20, 0.068), (0.14, 0.036)] {
+            let right = example(1.0, height, width);
+            let left = example(-1.0, height, width);
+            for front in [false, true] {
+                for row in 0..=ROWS {
+                    for col in 0..=COLS {
+                        let t = row as f32 / ROWS as f32;
+                        let u = 2.0 * col as f32 / COLS as f32 - 1.0;
+                        let a = right.point(t, u, front);
+                        let b = left.point(t, -u, front);
+                        assert!((a * Vec3::new(-1.0, 1.0, 1.0)).distance(b) < 1e-5);
+                    }
+                }
+            }
+            let outward = right.basis().1;
+            let center = right.point(0.5, 0.0, true);
+            let rim = right.point(0.5, 1.0, true);
+            assert!(
+                (rim - center).dot(outward) > width * 0.3,
+                "real concave cup"
+            );
+            assert_eq!(right.color(0.5, 1.0, true, fur, lining), fur);
+            assert!(right.color(0.5, 0.0, true, fur, lining).distance(fur) > 0.2);
+            for pinna in [right, left] {
+                let mut parts = Parts::default();
+                pinna.emit(&mut parts.matte, fur, lining);
+                let mut meshes = Assets::<Mesh>::default();
+                let mut materials = Assets::<StandardMaterial>::default();
+                let model = parts.finish(
+                    &mut meshes,
+                    &crate::props::PropMaterials::new(&mut materials),
+                );
+                assert_eq!(model.parts.len(), 1);
+                let mesh = meshes.get(&model.parts[0].mesh).unwrap();
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("pinna positions")
+                };
+                let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+                let key = |v: [f32; 3]| v.map(|x| (x * 1_000_000.0).round() as i32);
+                let mut edges = BTreeMap::new();
+                let mut volume = 0.0;
+                for t in indices.as_chunks::<3>().0 {
+                    let p = t.map(|i| Vec3::from(points[i]));
+                    volume += p[0].dot(p[1].cross(p[2])) / 6.0;
+                    let [a, b, c] = t.map(|i| key(points[i]));
+                    for (a, b) in [(a, b), (b, c), (c, a)] {
+                        let (pair, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                        let v = edges.entry(pair).or_insert((0, 0));
+                        v.0 += 1;
+                        v.1 += sign;
+                    }
+                }
+                assert!(volume > 0.0, "positive closed thickness");
+                assert!(edges.values().all(|v| *v == (2, 0)), "one closed shell");
+            }
+        }
+    }
+}

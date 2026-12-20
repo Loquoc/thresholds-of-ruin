@@ -1,0 +1,26 @@
+{
+  "version": 1, "hz": 60, "viewport": [1000, 700],
+  "actors": [
+    {"id":"quagga","model":"Quagga","seed":18,"body":{"woman":false,"build":1,"hair":1},"outfit":"native","equipment":[],"position":[-1.4,-0.5,0],"yaw":0},
+    {"id":"unicorn","model":"BlackUnicorn","seed":17,"body":{"woman":false,"build":1,"hair":1},"outfit":"native","equipment":[],"position":[1.4,-0.5,0],"yaw":0}
+  ],
+  "cameras": [
+    {"id":"front","position":[0,1.4,4.7],"target":[0,0.55,0.25],"fov_degrees":39},
+    {"id":"oblique","position":[2.4,1.5,4.7],"target":[0,0.55,0.25],"fov_degrees":39},
+    {"id":"quagga-close","position":[-0.8,1.05,1.65],"target":[-1.4,0.62,0.45],"fov_degrees":32},
+    {"id":"unicorn-close","position":[2.0,1.08,1.65],"target":[1.4,0.65,0.45],"fov_degrees":32}
+  ],
+  "events":[
+    {"tick":18,"actor":"quagga","operation":{"type":"velocity","value":[0,0,0.6]}},
+    {"tick":18,"actor":"unicorn","operation":{"type":"velocity","value":[0,0,0.6]}}
+  ],
+  "captures":[
+    {"tick":16,"name":"01-front","camera":"front"},
+    {"tick":16,"name":"02-oblique","camera":"oblique"},
+    {"tick":16,"name":"03-quagga","camera":"quagga-close"},
+    {"tick":16,"name":"04-unicorn","camera":"unicorn-close"},
+    {"tick":35,"name":"05-walk","camera":"front"},
+    {"tick":35,"name":"06-walk-oblique","camera":"oblique"}
+  ],
+  "floor_color":[0.14,0.16,0.21]
+}

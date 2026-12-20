@@ -1103,35 +1103,15 @@ fn bat_head(p: &mut Parts, l: &Look) {
     // Tall ears, broad at the root, pink within.
     for side in [-1.0f32, 1.0] {
         let root = Vec3::new(side * 0.05, 0.09, -0.01);
-        let tip = Vec3::new(side * 0.12, 0.33, -0.04);
-        let across = (tip - root).cross(Vec3::Z).normalize_or(Vec3::X);
-        let mid = root.lerp(tip, 0.45) + Vec3::X * side * 0.012;
-        p.matte.tube_framed(
-            &[root, mid, tip],
-            &[
-                Vec2::new(0.055, 0.012),
-                Vec2::new(0.05, 0.01),
-                Vec2::splat(0.003),
-            ],
-            8,
-            &|_, _, _| fur,
-            Some(across),
-        );
-        p.matte.tube_framed(
-            &[
-                root + Vec3::Z * 0.008,
-                mid + Vec3::Z * 0.008,
-                tip.lerp(root, 0.15) + Vec3::Z * 0.008,
-            ],
-            &[
-                Vec2::new(0.035, 0.005),
-                Vec2::new(0.032, 0.005),
-                Vec2::splat(0.002),
-            ],
-            6,
-            &|_, _, _| Vec3::new(0.86, 0.5, 0.46),
-            Some(across),
-        );
+        super::ear_parts::Pinna {
+            root,
+            tip: Vec3::new(side * 0.12, 0.29, -0.04),
+            outward: Vec3::Z,
+            half_width: 0.068,
+            depth: 0.024,
+            thickness: 0.008,
+        }
+        .emit(&mut p.matte, fur, Vec3::new(0.86, 0.5, 0.46));
         // A small fang.
         p.matte.prism(
             Vec3::new(side * 0.016, -0.005, 0.135),

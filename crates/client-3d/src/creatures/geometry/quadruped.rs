@@ -708,23 +708,15 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 );
                 // Leaf-shaped ears, cupped forward, darker inside.
                 let base = Vec3::new(side * 0.045, 0.08, -0.01);
-                let ear = [
-                    base,
-                    base + Vec3::new(side * 0.01, 0.07, 0.0),
-                    base + Vec3::new(side * 0.02, 0.14, -0.03),
-                ];
-                tube(
-                    &mut p.matte,
-                    &ear,
-                    &[(0.034, 0.016), (0.03, 0.014), (0.004, 0.004)],
-                    l.skin,
-                );
-                tube(
-                    &mut p.matte,
-                    &ear.map(|v| v + Vec3::Z * 0.008),
-                    &[(0.022, 0.007), (0.019, 0.007), (0.002, 0.002)],
-                    l.skin * 0.55,
-                );
+                super::ear_parts::Pinna {
+                    root: base,
+                    tip: base + Vec3::new(side * 0.02, 0.14, -0.03),
+                    outward: Vec3::Z,
+                    half_width: 0.036,
+                    depth: 0.012,
+                    thickness: 0.010,
+                }
+                .emit(&mut p.matte, l.skin, l.skin * 0.55);
             }
             // The forelock spills over the brow.
             hair_tufts(

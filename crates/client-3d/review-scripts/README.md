@@ -54,7 +54,8 @@ wings swept back for a narrow silhouette at the bite, then spread for braking;
 the oblique view shows the head still leading the dive. At the front brake,
 look for an unbroken membrane between the body, the forearm and the wrist;
 both Bat and Dragon now use one articulated skin instead of separate rigid
-sheets at the joint.
+sheets at the joint. The ears have a broad cupped inner surface instead of
+a separate pink insert.
 
 [Dragon breath](dragon-breath.json) shows the late inhale, release, and
 sustained open jaw from matched side and oblique views. Watch the skull tip
@@ -96,6 +97,10 @@ at rest, through a hit at tick 100 and through opposite dodges at tick 140.
 Watch the hands settle behind the shoulders during breathing, the knees
 soften under the recoil and one foot stay planted through the sidestep.
 The raised camera shows the same reactions from above.
+
+[Equine ears](equine-ears.json) compares Quagga and Black Unicorn at rest and
+walking, including close views of the cupped ears. The same closed skin and
+inner pigment recipe is used on the Bat, with species-specific proportions.
 
 [Beast reactions](beast-reactions.json) shows a Quagga, Griffin, Aquator
 and Jabberwock taking a hit and ducking sideways. Compare the barrel with

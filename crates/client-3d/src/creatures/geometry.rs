@@ -20,6 +20,7 @@ mod accessory_parts;
 #[cfg(test)]
 mod bracelet_tests;
 mod ear_attachment;
+mod ear_parts;
 use ear_attachment::*;
 mod arm;
 #[cfg(test)]
