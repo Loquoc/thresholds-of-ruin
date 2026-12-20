@@ -1152,3 +1152,51 @@ fn only_transitions_that_unsettle_a_current_reconciliation_write_its_settlement(
     later.actors.get_mut(&bystander).unwrap().ready_at += 1;
     assert!(!written(&later, &base), "no record at this tick");
 }
+
+#[test]
+fn a_read_observer_keeps_its_proof_only_while_its_settled_engagement_holds() {
+    let mut game = encounter(false);
+    game.reconcile_awareness().unwrap();
+    assert!(game.actors[&OWNER].awareness.detected(SUBJECT));
+    // An AI entry change reads the observer without republishing it, so its
+    // footprint stays current.
+    let stamp = game.actors.mutation_stamp(&OWNER);
+    game.combat
+        .ai
+        .get_mut(&OWNER)
+        .unwrap()
+        .exploration_destination = Some(at(1, 2, 2));
+    assert_eq!(game.actors.mutation_stamp(&OWNER), stamp);
+    let previous = game.lifecycle.awareness_contexts.0.clone();
+    let old = game
+        .awareness_record(&previous)
+        .expect("a record at this tick");
+    let changes = game.changes_since_base(&old.base, []).unwrap();
+    let ai_changed = game.combat.ai.changed_keys(&old.ai);
+    assert_eq!(ai_changed, [OWNER]);
+    let proof = |old: &AwarenessWitness| {
+        let candidates = game.awareness_candidates(
+            old,
+            &changes,
+            &ai_changed,
+            &changes.regions,
+            Pass::Reconciliation,
+        );
+        let (_, proof) = candidates
+            .into_iter()
+            .find(|(observer, _)| *observer == OWNER)
+            .expect("the observer is a candidate");
+        proof
+    };
+    assert_eq!(proof(old), Some(stamp), "positive fixture: still proven");
+    // A record that settled another engagement proves nothing for it.
+    let mut doctored = old.clone();
+    let entry = doctored
+        .eligible
+        .iter_mut()
+        .find(|(then, _)| then.observer == OWNER)
+        .unwrap();
+    assert_eq!(entry.0.contact, None);
+    entry.0.contact = Some((SUBJECT, crate::perception::ActorReferenceKind::Creature));
+    assert_eq!(proof(&doctored), None);
+}

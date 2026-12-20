@@ -404,13 +404,14 @@ impl Game {
         }
         let world = self.world.perception_snapshot();
         let previous = self.lifecycle.awareness_contexts.0.clone();
-        let scope = self
-            .awareness_record(&previous)
-            .and_then(|old| Some((old, self.changes_since_base(&old.base, [])?)));
-        if let Some((old, changes)) = &scope {
+        let scope = self.awareness_record(&previous).and_then(|old| {
+            let changes = self.changes_since_base(&old.base, [])?;
+            Some((old, changes, self.combat.ai.changed_keys(&old.ai)))
+        });
+        if let Some((old, changes, ai_changed)) = &scope {
             if changes.observers.is_empty()
                 && changes.regions.is_empty()
-                && self.combat.ai.changed_keys(&old.ai).is_empty()
+                && ai_changed.is_empty()
                 && old.frozen.iter().all(|id| self.actor_frozen(*id))
             {
                 // Nothing changed since every observer was reconciled, and
@@ -421,9 +422,13 @@ impl Game {
         // Every eligible observer, and the footprint stamp that proves it
         // unaffected, if one does.
         let candidates: Vec<(ActorId, Option<Option<MutationStamp>>)> = match &scope {
-            Some((old, changes)) => {
-                self.awareness_candidates(old, changes, &changes.regions, Pass::Reconciliation)
-            }
+            Some((old, changes, ai_changed)) => self.awareness_candidates(
+                old,
+                changes,
+                ai_changed,
+                &changes.regions,
+                Pass::Reconciliation,
+            ),
             None => self.combat.ai.keys().map(|id| (*id, None)).collect(),
         };
         let mut eligible = Vec::with_capacity(candidates.len());
@@ -438,7 +443,7 @@ impl Game {
                 #[cfg(debug_assertions)]
                 crate::read_set::unrecorded(|| self.assert_awareness_unaffected(observer));
                 crate::diagnostics::awareness_observers_unaffected();
-                let old = scope.as_ref().expect("a proof has a record").0;
+                let (old, _, _) = scope.as_ref().expect("a proof has a record");
                 eligible.push((old_entry(old, observer).0.clone(), stamp));
                 continue;
             }
@@ -528,8 +533,10 @@ impl Game {
         let previous = self.lifecycle.awareness_contexts.0.clone();
         if let Some(old) = self.awareness_record(&previous) {
             if let Some(changes) = self.changes_since_base(&old.base, []) {
+                let ai_changed = self.combat.ai.changed_keys(&old.ai);
+                let pass = Pass::AttackListeners { sounds };
                 return self
-                    .awareness_candidates(old, &changes, bodies, Pass::AttackListeners { sounds })
+                    .awareness_candidates(old, &changes, &ai_changed, bodies, pass)
                     .into_iter()
                     .map(|(id, proof)| (id, proof.is_some()))
                     .collect();
@@ -564,8 +571,10 @@ impl Game {
     /// Eligibility and personal engagement follow the record and the clock,
     /// and the frozen bit is checked live, so an unchanged observer stays
     /// eligible as it was; every other AI actor was ineligible then and still
-    /// is. An actor `changes` names is read: it must still be eligible, and
-    /// for a reconciliation keep its engagement. No other actor is read.
+    /// is. An actor `changes` names is read, as is one whose AI entry is in
+    /// `ai_changed` (the directory's changes since the record), was frozen
+    /// then, or had no footprint: it must still be eligible, and for a
+    /// reconciliation keep its engagement. No other actor is read.
     ///
     /// A reconciliation reads each observer's contacts from its eye scene,
     /// never what it hears, so only the regions its footprint sees count. An
@@ -576,10 +585,103 @@ impl Game {
         &self,
         old: &AwarenessWitness,
         changes: &crate::affected_observers::ChangeScope,
+        ai_changed: &[ActorId],
         regions: &BTreeSet<tor_world::RegionId>,
         pass: Pass<'_>,
     ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let view = self.footprint_view();
+        let mut footprints = view.ascending();
+        let mut unaffected = |observer, stamp| match pass {
+            Pass::Reconciliation => footprints.unseen(observer, stamp, regions),
+            Pass::AttackListeners { sounds } => {
+                footprints.unreached(observer, stamp, regions, sounds)
+            }
+        };
+        let personal = pass == Pass::Reconciliation;
+        let mut read: Vec<ActorId> = changes
+            .observers
+            .iter()
+            .chain(ai_changed)
+            .chain(&old.frozen)
+            // Without a recorded footprint, the proof reads the observer, as
+            // its visit would.
+            .chain(
+                old.eligible
+                    .iter()
+                    .filter(|(_, stamp)| stamp.is_none())
+                    .map(|(then, _)| &then.observer),
+            )
+            .copied()
+            .collect();
+        read.sort_unstable();
+        read.dedup();
+        read.retain(|id| self.combat.ai.contains_key(id));
+
+        // Both lists ascend, so one merge visits each observer once, in
+        // order, as the footprint probe requires.
+        let mut candidates = Vec::with_capacity(read.len() + old.eligible.len());
+        let mut read = read.into_iter().peekable();
+        let mut eligible = old.eligible.iter().peekable();
+        loop {
+            let observer = match (read.peek(), eligible.peek()) {
+                (None, None) => break,
+                (Some(&id), None) => id,
+                (None, Some((then, _))) => then.observer,
+                (Some(&id), Some((then, _))) => id.min(then.observer),
+            };
+            let then = eligible.next_if(|(then, _)| then.observer == observer);
+            let proof = if read.next_if_eq(&observer).is_some() {
+                // A reconciliation also needs the engagement it settled then.
+                let then = then.map(|(then, _)| then);
+                if personal && then.is_none() {
+                    None
+                } else {
+                    let stamp = self.actors.mutation_stamp(&observer);
+                    let proven = stamp.is_some_and(|stamp| unaffected(observer, stamp))
+                        && self.awareness_eligible(observer)
+                        && then.is_none_or(|then| {
+                            !personal || self.personal_contact(observer) == *then
+                        });
+                    proven.then_some(stamp)
+                }
+            } else {
+                if !self.combat.ai.contains_key(&observer) {
+                    continue;
+                }
+                let (_, stamp) = then.expect("an observer comes from one of the lists");
+                stamp
+                    .is_some_and(|stamp| unaffected(observer, stamp))
+                    .then_some(*stamp)
+            };
+            candidates.push((observer, proof));
+        }
+        #[cfg(debug_assertions)]
+        crate::read_set::unrecorded(|| {
+            crate::diagnostics::uncounted(|| {
+                assert_eq!(
+                    candidates,
+                    self.awareness_candidates_canonical(
+                        &view, old, changes, ai_changed, regions, pass
+                    ),
+                    "merged awareness candidates are canonical"
+                );
+            });
+        });
+        candidates
+    }
+
+    /// [`Game::awareness_candidates`] as separate lookups per observer: the
+    /// definition the merge must match.
+    #[cfg(debug_assertions)]
+    fn awareness_candidates_canonical(
+        &self,
+        view: &crate::affected_observers::FootprintView<'_>,
+        old: &AwarenessWitness,
+        changes: &crate::affected_observers::ChangeScope,
+        ai_changed: &[ActorId],
+        regions: &BTreeSet<tor_world::RegionId>,
+        pass: Pass<'_>,
+    ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let personal = pass == Pass::Reconciliation;
         let unaffected = |observer, stamp| match pass {
             Pass::Reconciliation => view.unseen(observer, stamp, regions),
@@ -588,22 +690,19 @@ impl Game {
         let mut candidates: std::collections::BTreeMap<_, _> = changes
             .observers
             .iter()
-            .copied()
-            .chain(self.combat.ai.changed_keys(&old.ai))
-            .chain(old.frozen.iter().copied())
-            // Without a recorded footprint, the proof reads the observer, as
-            // its visit would.
+            .chain(ai_changed)
+            .chain(&old.frozen)
             .chain(
                 old.eligible
                     .iter()
                     .filter(|(_, stamp)| stamp.is_none())
-                    .map(|(then, _)| then.observer),
+                    .map(|(then, _)| &then.observer),
             )
+            .copied()
             .filter(|id| self.combat.ai.contains_key(id))
             .map(|id| (id, None))
             .collect();
         for (observer, proof) in &mut candidates {
-            // A reconciliation also needs the engagement it settled then.
             let then = old.entry(*observer).map(|(then, _)| then);
             if personal && then.is_none() {
                 continue;

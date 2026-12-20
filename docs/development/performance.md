@@ -2958,6 +2958,52 @@ Every gameplay and work count matched except two. Contact-cell probes fell from
 results are not in the [ledger](../../perf/ledger.jsonl): a ledger line needs
 an uploaded raw bundle.
 
+### Awareness candidates as one merge, December 20, 2026
+
+After the scare-contact change, choosing awareness candidates was the AI loop's
+largest single function: 0.50B of 5.19B instructions on the 16-step bench, over
+4,691 calls. Each call collected the actors to read into a B-tree map. Then, for
+every observer the record held as eligible, it searched that map, the AI
+directory and the footprint index, and intersected two region sets. The
+answers stay the same; the work is now:
+
+- **One merge.** The actors to read form a sorted list. It is merged with the
+  record's eligible observers, which are already in identity order, so each
+  observer is visited once, without a map or a search.
+- **Stepped footprints.** The footprint proofs step through the index entries
+  in that order instead of searching for each observer. A small-set
+  disjointness test probes the larger set with the smaller one: the changed
+  regions are usually one or two.
+- **One directory diff.** A reconciliation compared the AI directory with its
+  record twice, once to skip a settled pass and once to choose candidates. It
+  now compares once. That diff, and every write-set key diff, steps through
+  both maps together rather than collecting their keys into a set and
+  searching each map for each key.
+
+Debug builds compare every merged answer with the per-observer definition. A
+test with a doctored record gives the engagement clause a witness of its own:
+it cannot differ while an observer's record stamp and the tick match.
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+5.19B to 4.89B instructions (−5.8%). Candidate choice fell from 0.50B to 0.20B,
+and the AI directory diff from 0.064B to 0.025B.
+
+`scripts/perf_compare.py 1aa48cbf --case active-mobs --rounds 5 --order balanced`
+on December 20, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.343 / 0.764 ms | 0.309 / 0.716 ms (−9.8% / −6.2%) |
+| Player command | 320 | 1.222 / 6.185 ms | 1.181 / 5.838 ms (−3.3% / −5.6%) |
+| Player cycle | 320 | 101.5 / 115.0 ms | 92.2 / 105.5 ms (−9.1% / −8.3%) |
+| Workload | 5 | 6,426 / 6,495 ms | 5,880 / 5,934 ms (−8.5% / −8.6%) |
+
+Every gameplay and work count matched. The time saved is larger than the
+instruction count suggests, which fits removing pointer-chasing searches. The
+bench's `state_sha256` differs between two runs of the same binary, so it is
+not a determinism check; the counts are. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

@@ -307,3 +307,41 @@ fn only_world_state_with_recorded_readers_is_keyed() {
         assert!(!state.reads_recorded(), "{state:?}");
     }
 }
+
+#[test]
+fn an_outer_join_visits_each_key_once_with_its_value_on_each_side() {
+    let a = BTreeMap::from([(1, "a1"), (3, "a3"), (4, "a4")]);
+    let b = BTreeMap::from([(0, "b0"), (3, "b3"), (5, "b5")]);
+    let joined: Vec<_> = super::outer_join(&a, &b)
+        .map(|(key, a, b)| (*key, a.copied(), b.copied()))
+        .collect();
+    assert_eq!(
+        joined,
+        [
+            (0, None, Some("b0")),
+            (1, Some("a1"), None),
+            (3, Some("a3"), Some("b3")),
+            (4, Some("a4"), None),
+            (5, None, Some("b5")),
+        ]
+    );
+    let empty = BTreeMap::new();
+    assert_eq!(super::outer_join(&empty, &empty).count(), 0);
+    assert_eq!(super::outer_join(&a, &empty).count(), 3);
+    assert_eq!(super::outer_join(&empty, &b).count(), 3);
+}
+
+#[test]
+fn changed_keys_are_the_keys_whose_values_differ_in_key_order() {
+    let base = BTreeMap::from([(1, 10), (2, 20), (3, 30), (7, 70)]);
+    let now = BTreeMap::from([(0, 0), (2, 20), (3, 31), (8, 80)]);
+    // The canonical answer: look every key of either map up in both.
+    let keys: BTreeSet<_> = now.keys().chain(base.keys()).copied().collect();
+    let canonical: Vec<_> = keys
+        .into_iter()
+        .filter(|key| now.get(key) != base.get(key))
+        .collect();
+    assert_eq!(super::changed_keys(&now, &base), [0, 1, 3, 7, 8]);
+    assert_eq!(super::changed_keys(&now, &base), canonical);
+    assert!(super::changed_keys(&now, &now.clone()).is_empty());
+}
