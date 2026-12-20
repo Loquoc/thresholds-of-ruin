@@ -51,12 +51,18 @@ view shows the face still aimed at the opponent rather than at the floor.
 [Bat bite](bat-bite.json) shows the same bat in steady flight, gathering,
 biting, braking, and returning to flight. The front comparison shows both
 wings swept back for a narrow silhouette at the bite, then spread for braking;
-the oblique view shows the head still leading the dive.
+the oblique view shows the head still leading the dive. At the front brake,
+look for an unbroken membrane between the body, the forearm and the wrist;
+both Bat and Dragon now use one articulated skin instead of separate rigid
+sheets at the joint.
 
 [Dragon breath](dragon-breath.json) shows the late inhale, release, and
 sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
+[Wing membrane falls](wing-membrane-death.json) interrupts a Bat bite with
+collapse and a Dragon breath with a dramatic fall, showing how both skins
+remain connected as the wings fold and the bodies settle.
 
 [Faction liveries](faction-liveries.json) compares the ten founding
 presets on one native Sentinel recipe. The actor's optional `livery` names

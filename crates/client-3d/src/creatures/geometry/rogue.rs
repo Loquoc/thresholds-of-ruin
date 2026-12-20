@@ -7,11 +7,16 @@
 //! has not disclosed: a bat is drawn on the wing because it is a bat.
 use super::beast_parts::{FangArc, LeafBlade, ShellPlate};
 use super::feather_parts::vane;
+use super::membrane_parts::{ArticulatedFan, MembraneFan, SpokeSkin};
 use super::ornament_parts::leaf;
 use super::surface::pigment_edge;
 use super::*;
 use crate::creatures::anatomy::LimbMass;
 use crate::sdf::{Sculpt, Shape::*};
+use bevy::{
+    camera::primitives::Aabb,
+    mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+};
 
 #[cfg(test)]
 mod feather_tests {
@@ -699,8 +704,12 @@ pub(in crate::creatures) const FLIGHT: f32 = 1.6;
 /// Tensioned skin around the anatomical supports, with curved free edges and
 /// real thickness. Explicit facing keeps the same material outside both wings.
 pub(super) fn membrane(b: &mut Builder, center: Vec3, rim: &[Vec3], outward: Vec3, color: Vec3) {
+    membrane_fan(center, rim, outward).emit(b, color);
+}
+
+fn membrane_fan(center: Vec3, rim: &[Vec3], outward: Vec3) -> MembraneFan<'_> {
     let reach = rim.iter().map(|p| p.distance(center)).fold(0.0, f32::max);
-    super::membrane_parts::MembraneFan {
+    MembraneFan {
         center,
         rim,
         outward,
@@ -709,7 +718,88 @@ pub(super) fn membrane(b: &mut Builder, center: Vec3, rim: &[Vec3], outward: Vec
         support_bow: reach * 0.018,
         thickness: (reach * 0.009).clamp(0.003, 0.008),
     }
-    .emit(b, color);
+}
+
+/// A membranous wing's authored bone and surface landmarks in their neutral
+/// joint frames. Both folded Dragon and flying Bat use one connected skin
+/// instead of separately closed arm/hand sheets at a moving wrist.
+struct WingMembrane {
+    root: Vec3,
+    wrist: Vec3,
+    fingers: [Vec3; 4],
+    trail: Vec3,
+    flank: Option<Vec3>,
+    outward: Vec3,
+    pigment: Vec3,
+}
+
+impl WingMembrane {
+    fn spawn(&self, kit: &mut Kit, body: Entity, arm: Entity, hand: Entity, tag: &str) {
+        let mut rim: Vec<_> = self.fingers.iter().map(|&tip| self.wrist + tip).collect();
+        let mut spokes = vec![SpokeSkin::rigid(SpokeSkin::HAND); self.fingers.len()];
+        rim.push(self.trail);
+        spokes.push(SpokeSkin::rigid(SpokeSkin::ARM));
+        if let Some(flank) = self.flank {
+            // The inner skin stretches between wrist and body. Its flank
+            // anchor must not follow the arm around the shoulder.
+            rim.push(flank);
+            spokes.push(SpokeSkin {
+                near: SpokeSkin::ARM,
+                far: SpokeSkin::BODY,
+            });
+        }
+        rim.push(Vec3::ZERO);
+        spokes.push(SpokeSkin::rigid(SpokeSkin::ARM));
+
+        let fan = ArticulatedFan::new(membrane_fan(self.wrist, &rim, self.outward), &spokes);
+        let model = kit.part_prepared(
+            &format!("wing-membrane{tag}"),
+            |p| fan.emit(&mut p.matte, self.pigment),
+            |mesh| fan.bind(mesh),
+        );
+        let layers: Vec<_> = model
+            .parts
+            .into_iter()
+            .map(|part| {
+                let mut layer = kit.commands.spawn((
+                    Mesh3d(part.mesh),
+                    MeshMaterial3d(part.material),
+                    Transform::IDENTITY,
+                ));
+                if let Some(bounds) = part.bounds {
+                    // The body/arm rotate about the shoulder, the hand about
+                    // the wrist. Any blend lies inside their bounding spheres,
+                    // even when the wing is folded to its extreme pose.
+                    let center = Vec3::from(bounds.center);
+                    let half = Vec3::from(bounds.half_extents).length();
+                    let reach = ((center - self.wrist).length() + self.wrist.length())
+                        .max(center.length())
+                        + half;
+                    layer.insert(Aabb::from_min_max(Vec3::splat(-reach), Vec3::splat(reach)));
+                }
+                let e = layer.id();
+                kit.commands.entity(arm).add_child(e);
+                e
+            })
+            .collect();
+        let root = self.root;
+        let wrist = self.wrist;
+        kit.commands.queue(move |world: &mut World| {
+            let inverse_bindposes = world
+                .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
+                .add(SkinnedMeshInverseBindposes::from(vec![
+                    Mat4::from_translation(root),
+                    Mat4::IDENTITY,
+                    Mat4::from_translation(-wrist),
+                ]));
+            for e in layers {
+                world.entity_mut(e).insert(SkinnedMesh {
+                    inverse_bindposes: inverse_bindposes.clone(),
+                    joints: vec![body, arm, hand],
+                });
+            }
+        });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -869,27 +959,38 @@ pub(super) fn flier(kit: &mut Kit, lift: Entity, look: &Look) {
         (-1.0, J::WingR, J::WingTipR, J::LegR, J::ShinR),
     ] {
         let tag = if side > 0.0 { "l" } else { "r" };
+        let root = Vec3::new(side * 0.08, 0.05, 0.05);
         let wrist = Vec3::new(side * 0.3, 0.04, -0.03);
-        let arm = kit.joint(
-            wing,
-            body,
-            Vec3::new(side * 0.08, 0.05, 0.05),
-            &format!("wing{tag}"),
-            |p| {
-                if bat {
-                    bat_arm(p, &l, side, wrist);
-                } else {
-                    kestrel_arm(p, &l, side, wrist);
-                }
-            },
-        );
-        kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
+        let fingers = bat_fingers(side);
+        let arm = kit.joint(wing, body, root, &format!("wing{tag}"), |p| {
             if bat {
-                bat_hand(p, &l, side, wrist);
+                bat_arm(p, &l, wrist);
+            } else {
+                kestrel_arm(p, &l, side, wrist);
+            }
+        });
+        let hand = kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
+            if bat {
+                bat_hand(p, &l, side, fingers);
             } else {
                 kestrel_hand(p, &l, side);
             }
         });
+        if bat {
+            WingMembrane {
+                root,
+                wrist,
+                fingers,
+                trail: Vec3::new(side * 0.06, -0.04, -0.26),
+                // This body-local seat is inside the generated torso's
+                // rounded flank; the inner sheet stays anchored as the
+                // shoulder beats and the wrist flexes independently.
+                flank: Some(Vec3::new(side * 0.065, -0.02, -0.11) - root),
+                outward: Vec3::Y,
+                pigment: l.cloth,
+            }
+            .spawn(kit, body, arm, hand, tag);
+        }
         // Small legs trail beneath, clawed or taloned.
         let thigh = kit.joint(
             leg,
@@ -1104,8 +1205,8 @@ fn kestrel_head(p: &mut Parts, l: &Look) {
     );
 }
 
-/// The bat's arm: a long bony forearm and the skin between it and the flank.
-fn bat_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
+/// The bat's arm: its bony forearm supports the continuous membrane.
+fn bat_arm(p: &mut Parts, l: &Look, wrist: Vec3) {
     let bone = l.skin * 0.7;
     tube(
         &mut p.matte,
@@ -1113,26 +1214,20 @@ fn bat_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         &[(0.030, 0.030), (0.023, 0.023), (0.020, 0.020)],
         bone,
     );
-    let flank = Vec3::new(side * 0.01, -0.05, -0.2);
-    let trail = Vec3::new(side * 0.06, -0.04, -0.26);
-    membrane(
-        &mut p.matte,
-        Vec3::ZERO,
-        &[wrist, trail + (wrist - trail) * 0.1, trail, flank],
-        Vec3::Y,
-        l.cloth,
-    );
 }
 
-/// The bat's hand: long fingers fanning from the wrist with skin between.
-fn bat_hand(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
-    let bone = l.skin * 0.7;
-    let tips = [
+fn bat_fingers(side: f32) -> [Vec3; 4] {
+    [
         Vec3::new(side * 0.36, 0.06, 0.03),
         Vec3::new(side * 0.4, -0.02, -0.15),
         Vec3::new(side * 0.28, -0.03, -0.3),
         Vec3::new(side * 0.12, -0.03, -0.34),
-    ];
+    ]
+}
+
+/// The bat's hand: long fingers fan from the wrist and anchor the skin.
+fn bat_hand(p: &mut Parts, l: &Look, side: f32, tips: [Vec3; 4]) {
+    let bone = l.skin * 0.7;
     for tip in tips {
         tube(
             &mut p.matte,
@@ -1151,10 +1246,6 @@ fn bat_hand(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         DARK * 2.0,
         0.0,
     );
-    let trail = Vec3::new(side * 0.06, -0.04, -0.26) - wrist;
-    let mut rim = tips.to_vec();
-    rim.push(trail);
-    membrane(&mut p.matte, Vec3::ZERO, &rim, Vec3::Y, l.cloth);
 }
 
 /// The curved trailing edge of the arm supports the overlapping coverts.
@@ -2892,13 +2983,6 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
             if dragon { bone } else { coverts },
         );
         if dragon {
-            membrane(
-                &mut p.matte,
-                Vec3::ZERO,
-                &[wrist, trail],
-                Vec3::X * side,
-                skin,
-            );
             p.matte.prism(
                 wrist,
                 wrist + Vec3::new(0.0, 0.08, 0.04),
@@ -2935,14 +3019,13 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
             }
         }
     });
-    let trail_from_wrist = trail - wrist;
-    kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
-        let tips = [
-            Vec3::new(side * 0.02, 0.1, -0.46),
-            Vec3::new(side * 0.07, -0.14, -0.6),
-            Vec3::new(side * 0.13, -0.32, -0.5),
-            Vec3::new(side * 0.17, -0.42, -0.26),
-        ];
+    let tips = [
+        Vec3::new(side * 0.02, 0.1, -0.46),
+        Vec3::new(side * 0.07, -0.14, -0.6),
+        Vec3::new(side * 0.13, -0.32, -0.5),
+        Vec3::new(side * 0.17, -0.42, -0.26),
+    ];
+    let hand = kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
         if dragon {
             for t in tips {
                 tube(
@@ -2952,13 +3035,22 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
                     bone,
                 );
             }
-            let mut rim = tips.to_vec();
-            rim.push(trail_from_wrist);
-            membrane(&mut p.matte, Vec3::ZERO, &rim, Vec3::X * side, skin);
         } else {
             folded_primaries(&mut p.matte, side, quills);
         }
     });
+    if dragon {
+        WingMembrane {
+            root,
+            wrist,
+            fingers: tips,
+            trail,
+            flank: None,
+            outward: Vec3::X * side,
+            pigment: skin,
+        }
+        .spawn(kit, body, arm, hand, tag);
+    }
 }
 
 /// Primaries lie back along the flank, overlapping like shingles.

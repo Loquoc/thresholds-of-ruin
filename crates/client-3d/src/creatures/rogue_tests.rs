@@ -824,10 +824,71 @@ fn freezing_touch_releases_the_reaching_fan_into_each_fall() {
     }
 }
 
+/// Read rigid or skinned vertices in the posed actor's local floor frame.
+/// A skin follows its own inverse bind poses, not the mesh's parent frame:
+/// measuring its undeformed rest vertices would misjudge clearance.
+fn posed_mesh_heights(
+    world: &World,
+    rig_root: Entity,
+    node: Entity,
+    at: Affine3A,
+    mesh: &Mesh,
+) -> Vec<f32> {
+    use bevy::mesh::{
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+        VertexAttributeValues,
+    };
+    let Some(VertexAttributeValues::Float32x3(vertices)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("posed mesh positions");
+    };
+    let Some(skin) = world.get::<SkinnedMesh>(node) else {
+        return vertices
+            .iter()
+            .map(|&v| at.transform_point3(v.into()).y)
+            .collect();
+    };
+    let Some(VertexAttributeValues::Uint16x4(indices)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!("posed skin indices");
+    };
+    let Some(VertexAttributeValues::Float32x4(weights)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!("posed skin weights");
+    };
+    let bindposes = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+    let binds = bindposes.get(&skin.inverse_bindposes).unwrap();
+    let frame = |mut joint: Entity| {
+        let mut matrix = Mat4::IDENTITY;
+        while joint != rig_root {
+            matrix = world.get::<Transform>(joint).unwrap().to_matrix() * matrix;
+            joint = world.get::<ChildOf>(joint).unwrap().parent();
+        }
+        matrix
+    };
+    let frames: Vec<_> = skin
+        .joints
+        .iter()
+        .zip(binds.iter())
+        .map(|(&joint, bind)| frame(joint) * *bind)
+        .collect();
+    vertices
+        .iter()
+        .zip(indices)
+        .zip(weights)
+        .map(|((&v, &i), &w)| {
+            (0..4)
+                .filter(|&k| w[k] > 0.0)
+                .map(|k| frames[i[k] as usize].transform_point3(v.into()).y * w[k])
+                .sum::<f32>()
+        })
+        .collect()
+}
+
 #[test]
 fn dead_fliers_settle_on_their_body_not_a_wingtip() {
-    use bevy::mesh::VertexAttributeValues;
-
     for model in [CreatureModel::Kestrel, CreatureModel::Bat] {
         for seed in [2.0, 7.0] {
             let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
@@ -848,13 +909,8 @@ fn dead_fliers_settle_on_their_body_not_a_wingtip() {
                 let mut stack = vec![(root, Affine3A::IDENTITY, false)];
                 while let Some((node, at, on_body)) = stack.pop() {
                     if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0)) {
-                        let Some(VertexAttributeValues::Float32x3(vertices)) =
-                            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                        else {
-                            panic!("flier mesh positions");
-                        };
-                        for &v in vertices {
-                            let y = at.transform_point3(v.into()).y / rig.scale;
+                        for y in posed_mesh_heights(world, root, node, at, mesh) {
+                            let y = y / rig.scale;
                             floor = floor.min(y);
                             if on_body {
                                 belly = belly.min(y);
