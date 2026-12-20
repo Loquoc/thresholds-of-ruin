@@ -315,6 +315,9 @@ pub fn animate(
             || (large_step && !body.is_some_and(|body| body.walk.continues_between(last, at)));
         if placed {
             anim.transition = Default::default();
+            if let Some(veil) = &mut rig.veil {
+                veil.reset_motion();
+            }
         }
         let step = if placed || anim.dead.is_some() {
             0.0
@@ -858,7 +861,13 @@ fn present_pose(
             }
         }
     }
-    if let Some(veil) = &rig.veil {
+    let drape_drive =
+        (rig.veil.is_some() || !rig.drapes.is_empty()).then(|| DrapeDrive::sample(anim));
+    if let (Some(veil), Some(drive)) = (&mut rig.veil, drape_drive) {
+        // The train is skinned to the fixed crown and the torso, unlike the
+        // other drapes. It shares the gait drive but hinges and rests on its
+        // own floor-supporting frame.
+        veil.follow_motion(drive.veil_rotation(), dt);
         let frame = |j: J| {
             Affine3A::from_rotation_translation(
                 pose.rot[j as usize],
@@ -878,9 +887,9 @@ fn present_pose(
             * Affine3A::from_translation(-rig.rest[J::Head as usize])
             * scale;
         if let Ok(mut transform) = joints.get_mut(veil.train) {
-            // Negative phase only faces the body for corridor clearance.
-            let performing_death = anim.dead.is_some_and(|phase| phase >= 0.0);
-            let train = veil.pose(torso * scale, head, anim.death_fall(), performing_death);
+            // Negative phase only faces the body for corridor clearance;
+            // floor support is continuous even before the death begins.
+            let train = veil.pose(torso * scale, head, anim.death_fall());
             publication::joint(&mut transform, train.translation, train.rotation);
         }
     }
@@ -889,7 +898,9 @@ fn present_pose(
     // before the robe/outer-panel contact solver consumes them.
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     place_segments(rig, anim, joints);
-    swing_drapes(rig, anim, dt, joints);
+    if let Some(drive) = drape_drive {
+        swing_drapes(rig, drive, dt, joints);
+    }
     // The nape must counter-rotate on every pivot change, including on
     // frames where the CPU garment scheduler skips contact fitting.
     if let Some(skin) = &rig.high_back {
@@ -1071,26 +1082,86 @@ fn present_pose(
     deferred
 }
 
-/// Hanging cloth and hair follow their wearer with a little lag: a cloak
-/// flares back as they travel and trails through a turn; skirts and rags
-/// sway with the stride, longer cloth less far; long hair lifts with each
-/// step. At rest they barely stir; the dead's lie still. Each eases toward
-/// its swing rather than taking it at once, so a sudden turn or stop never
-/// snaps it.
-fn swing_drapes(rig: &Rig, a: &Anim, dt: f32, joints: &mut Query<&mut Transform, Without<Rig>>) {
+/// Shared locomotion cues for hanging cloth and hair. The desired swing is
+/// separate from a piece's attachment, inertia and floor-support geometry.
+#[derive(Clone, Copy)]
+struct DrapeDrive {
+    walk: f32,
+    turning: f32,
+    stir: f32,
+    stride: f32,
+    phase: f32,
+}
+
+impl DrapeDrive {
+    fn sample(a: &Anim) -> Self {
+        let alive = if a.dead.is_none() { 1.0 } else { 0.0 };
+        Self {
+            walk: ease(a.speed * 4.0) * alive,
+            turning: a.target_yaw.map_or(0.0, |goal| {
+                ((goal - a.yaw + PI).rem_euclid(TAU) - PI).clamp(-1.0, 1.0)
+            }) * alive,
+            stir: (a.time * 1.3 + a.seed).sin() * alive,
+            stride: a.walk.sin(),
+            phase: a.walk,
+        }
+    }
+
+    fn rotation(self, kind: Drape) -> Quat {
+        let Self {
+            walk,
+            turning,
+            stir,
+            stride,
+            phase,
+        } = self;
+        match kind {
+            Drape::Cloak => {
+                Quat::from_rotation_x(0.3 * walk + 0.05 * stride.abs() * walk + 0.012 * stir)
+                    * Quat::from_rotation_z(0.3 * turning + 0.04 * stride * walk)
+            }
+            Drape::Skirt(length) => {
+                let give = 1.0 / (1.0 + 2.5 * length);
+                Quat::from_rotation_z((0.09 * stride * walk + 0.2 * turning) * give)
+                    * Quat::from_rotation_x((0.1 * walk + 0.008 * stir) * give)
+            }
+            Drape::Hair => {
+                // Back from the crown, with a lift on every step and a
+                // smaller lateral swing against a turn.
+                let step = (phase * 2.0).cos();
+                Quat::from_rotation_x(0.1 * walk + 0.025 * step * walk + 0.012 * stir)
+                    * Quat::from_rotation_z(0.16 * turning + 0.035 * stride * walk)
+            }
+        }
+    }
+
+    /// Long, floor-length sheets keep the upper attachment still and
+    /// respond more gently than a shoulder-length cape. An idle look
+    /// toward a target is not locomotion and cannot kick the train aside.
+    fn veil_rotation(self) -> Quat {
+        Quat::from_rotation_x((0.10 + 0.025 * self.stride.abs()) * self.walk)
+            * Quat::from_rotation_z((0.13 * self.turning + 0.022 * self.stride) * self.walk)
+    }
+}
+
+/// Follow a desired drape angle with the same exponential, frame-rate
+/// independent response as the original hanging-cloth motion.
+pub(in crate::creatures) fn follow_drape(current: Quat, target: Quat, dt: f32) -> Quat {
+    current.slerp(target, 1.0 - (-dt * 7.0).exp())
+}
+
+/// Hanging layers fitted around the same waist keep their relative
+/// placement. Independently hung cloaks, hair and peplums keep their
+/// own response to the common drive.
+fn swing_drapes(
+    rig: &Rig,
+    drive: DrapeDrive,
+    dt: f32,
+    joints: &mut Query<&mut Transform, Without<Rig>>,
+) {
     if rig.drapes.is_empty() {
         return;
     }
-    let alive = if a.dead.is_none() { 1.0 } else { 0.0 };
-    let walk = ease(a.speed * 4.0) * alive;
-    let turning = a.target_yaw.map_or(0.0, |goal| {
-        ((goal - a.yaw + PI).rem_euclid(TAU) - PI).clamp(-1.0, 1.0)
-    }) * alive;
-    let stir = (a.time * 1.3 + a.seed).sin() * alive;
-    let stride = a.walk.sin();
-    // Layers fitted around the same waist retain their relative placement.
-    // The longest authored layer sets the response of that garment stack;
-    // independent peplums, cloaks and hair keep their own motion.
     let layered_length = rig
         .drapes
         .iter()
@@ -1100,33 +1171,14 @@ fn swing_drapes(rig: &Rig, a: &Anim, dt: f32, joints: &mut Query<&mut Transform,
         })
         .reduce(f32::max);
     for &(e, kind) in &rig.drapes {
-        let rotation = match kind {
-            Drape::Cloak => {
-                Quat::from_rotation_x(0.3 * walk + 0.05 * stride.abs() * walk + 0.012 * stir)
-                    * Quat::from_rotation_z(0.3 * turning + 0.04 * stride * walk)
+        let kind = match kind {
+            Drape::Skirt(length) if rig.skirt_layers.contains(&e) => {
+                Drape::Skirt(layered_length.unwrap_or(length))
             }
-            Drape::Skirt(length) => {
-                let length = if rig.skirt_layers.contains(&e) {
-                    layered_length.unwrap_or(length)
-                } else {
-                    length
-                };
-                let give = 1.0 / (1.0 + 2.5 * length);
-                Quat::from_rotation_z((0.09 * stride * walk + 0.2 * turning) * give)
-                    * Quat::from_rotation_x((0.1 * walk + 0.008 * stir) * give)
-            }
-            Drape::Hair => {
-                // Back from the crown as she goes, a lift on every step
-                // (twice a stride), swinging out against a turn.
-                let step = (a.walk * 2.0).cos();
-                Quat::from_rotation_x(0.1 * walk + 0.025 * step * walk + 0.012 * stir)
-                    * Quat::from_rotation_z(0.16 * turning + 0.035 * stride * walk)
-            }
+            _ => kind,
         };
         if let Ok(mut transform) = joints.get_mut(e) {
-            // Its own inertia: a seventh of a second or so to follow.
-            let follow = 1.0 - (-dt * 7.0).exp();
-            let rotation = transform.rotation.slerp(rotation, follow);
+            let rotation = follow_drape(transform.rotation, drive.rotation(kind), dt);
             publication::rotation(&mut transform, rotation);
         }
     }

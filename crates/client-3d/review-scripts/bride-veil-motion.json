@@ -1,0 +1,241 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    960,
+    720
+  ],
+  "actors": [
+    {
+      "id": "bride-a",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "hair": 0
+      },
+      "outfit": "royal-bride",
+      "equipment": [],
+      "position": [
+        -0.75,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "bride-b",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "royal-bride",
+      "equipment": [],
+      "position": [
+        0.75,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0.3,
+        1.3,
+        4.5
+      ],
+      "target": [
+        0.3,
+        0.5,
+        0.45
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "rear",
+      "position": [
+        -0.7,
+        1.2,
+        -4.2
+      ],
+      "target": [
+        0.3,
+        0.45,
+        0.4
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "side",
+      "position": [
+        4.3,
+        1.0,
+        2.5
+      ],
+      "target": [
+        0.3,
+        0.4,
+        0.5
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 5,
+      "actor": "bride-a",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.8
+        ]
+      }
+    },
+    {
+      "tick": 5,
+      "actor": "bride-b",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.8
+        ]
+      }
+    },
+    {
+      "tick": 35,
+      "actor": "bride-a",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.8,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 35,
+      "actor": "bride-b",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.8,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 65,
+      "actor": "bride-a",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 65,
+      "actor": "bride-b",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 4,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 4,
+      "name": "rest-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 4,
+      "name": "rest-side",
+      "camera": "side"
+    },
+    {
+      "tick": 31,
+      "name": "walk-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 31,
+      "name": "walk-side",
+      "camera": "side"
+    },
+    {
+      "tick": 43,
+      "name": "turn-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 43,
+      "name": "turn-side",
+      "camera": "side"
+    },
+    {
+      "tick": 62,
+      "name": "moving-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 62,
+      "name": "moving-side",
+      "camera": "side"
+    },
+    {
+      "tick": 73,
+      "name": "stop-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 73,
+      "name": "stop-side",
+      "camera": "side"
+    },
+    {
+      "tick": 116,
+      "name": "settled-front",
+      "camera": "front"
+    },
+    {
+      "tick": 116,
+      "name": "settled-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 116,
+      "name": "settled-side",
+      "camera": "side"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

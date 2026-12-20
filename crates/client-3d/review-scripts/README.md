@@ -112,6 +112,13 @@ front, side and rear at rest, then the serpent heads as the gaze develops
 and settles. The body and gaze timing should remain unchanged while the
 individual roots stay embedded in their shared scalp support.
 
+[Bridal veil motion](bride-veil-motion.json) compares slender and sturdy
+Royal Brides at rest, walking, turning, braking and settling. The crown
+attachment stays pinned to each head while the free lower sheet trails in
+motion and keeps its edge above the floor. [Bridal veil equipment](bride-veil-equipment.json)
+adds a cloak and replaces the decorative crown with a helm mid-walk, then
+removes the helm so the veil returns without losing the equipped cloak.
+
 [Phantom walk](phantom-walk.json) pairs a Phantom with a Wraith. Follow
 the space between the Phantom's arms and waist as the hands sweep back.
 The Wraith keeps its arms close under the cloak. Check the blue cuff in

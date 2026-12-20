@@ -1480,6 +1480,9 @@ impl Rig {
     }
     /// Re-enter a preloaded review scene without retaining prior cloth/contact caches.
     pub(crate) fn reset_presentation(&mut self) {
+        if let Some(veil) = &mut self.veil {
+            veil.reset_motion();
+        }
         for panel in &mut self.hip_garments {
             panel.invalidate();
         }
