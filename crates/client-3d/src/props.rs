@@ -9,8 +9,8 @@ use bevy::{
     camera::primitives::{Aabb, MeshAabb},
     math::Affine3A,
     mesh::{
-        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
         Indices, VertexAttributeValues,
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     },
     platform::collections::HashMap as MeshMap,
     prelude::*,
@@ -1304,6 +1304,22 @@ fn sword_handle_frame(kind: Kind) -> Option<Transform> {
     })
 }
 
+// The flanged mace rests at an angle on the floor. Its wrapped grip is a
+// segment of the same shaft, not a translation guessed from the model bounds.
+const MACE_SHAFT_START: Vec3 = Vec3::new(-0.34, 0.028, 0.0);
+const MACE_SHAFT_END: Vec3 = Vec3::new(0.26, 0.072, 0.0);
+const MACE_GRIP_RANGE: (f32, f32) = (0.04, 0.27);
+
+fn mace_handle_frame(kind: Kind) -> Option<Transform> {
+    (kind == Kind::Mace).then(|| {
+        let (low, high) = MACE_GRIP_RANGE;
+        let center = MACE_SHAFT_START.lerp(MACE_SHAFT_END, (low + high) * 0.5);
+        let direction = (MACE_SHAFT_END - MACE_SHAFT_START).normalize();
+        Transform::from_translation(center)
+            .with_rotation(Quat::from_rotation_arc(Vec3::X, direction))
+    })
+}
+
 /// Shared hand-local presentation for live and preview consumers. The target
 /// is the existing hand convention, not yet an anatomy-resolved grasp frame.
 /// Parent hand scale is unchanged; no additional item scaling is introduced.
@@ -1311,12 +1327,14 @@ pub(crate) fn held_transform(kind: Kind) -> Transform {
     let rotation = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
         * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     if let Some(handle) = sword_handle_frame(kind)
+        .or_else(|| mace_handle_frame(kind))
         .or_else(|| rogue_weapons::grip_frame(kind))
         .or_else(|| rogue_supplies::grip_frame(kind))
     {
         let grasp = Vec3::new(-0.03, -0.02, 0.0);
-        // Align the authored handle with the target, rather than estimating
-        // a model-dependent forward offset in each caller.
+        // Align the whole authored handle frame with the hand. This also
+        // removes any floor-rest tilt without modifying the ground recipe.
+        let rotation = rotation * handle.rotation.inverse();
         Transform::from_rotation(rotation).with_translation(grasp - rotation * handle.translation)
     } else {
         // Preserve existing non-sword presentation until its recipe declares
@@ -1395,14 +1413,14 @@ fn build_finished(kind: Kind, name: &str, dye: Finish) -> Parts {
 
 /// A flanged mace lying on the floor, its head propping up the haft.
 fn mace(p: &mut Parts, dye: Finish) {
-    let a = Vec3::new(-0.34, 0.028, 0.0);
-    let b = Vec3::new(0.26, 0.072, 0.0);
+    let a = MACE_SHAFT_START;
+    let b = MACE_SHAFT_END;
     let at = |t: f32| a.lerp(b, t);
     let axis = (b - a).normalize();
     p.wood.prism(at(0.05), at(0.72), 0.024, 0.027, 6, WOOD, 0.0);
     p.satin.prism(
-        at(0.04),
-        at(0.27),
+        at(MACE_GRIP_RANGE.0),
+        at(MACE_GRIP_RANGE.1),
         0.031,
         0.031,
         6,
