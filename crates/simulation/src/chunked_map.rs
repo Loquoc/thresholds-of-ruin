@@ -159,25 +159,33 @@ impl<K: ChunkKey, V> ChunkedMap<K, V> {
         }
         let mut changed = Vec::new();
         let empty = BTreeMap::new();
-        let chunks: std::collections::BTreeSet<u64> = self
-            .chunks
-            .keys()
-            .chain(base.chunks.keys())
-            .copied()
-            .collect();
-        for chunk in chunks {
-            let (now, then) = (self.chunks.get(&chunk), base.chunks.get(&chunk));
-            if now
-                .zip(then)
-                .is_some_and(|(now, then)| now.shares_storage(then))
-            {
-                continue;
-            }
-            let now = now.map_or(&empty, |chunk| &**chunk);
-            let then = then.map_or(&empty, |chunk| &**chunk);
+        for (now, then) in self.unshared_chunks(base, &empty) {
             changed.extend(crate::write_set::changed_keys(now, then));
         }
         changed
+    }
+
+    /// Each chunk `self` and `base` don't share, as the pair of its entries
+    /// in each, in key order; a chunk one side lacks is `empty` there.
+    fn unshared_chunks<'m>(
+        &'m self,
+        base: &'m Self,
+        empty: &'m BTreeMap<K, V>,
+    ) -> impl Iterator<Item = (&'m BTreeMap<K, V>, &'m BTreeMap<K, V>)> {
+        crate::write_set::outer_join(&self.chunks, &base.chunks).filter_map(
+            move |(_, now, then)| {
+                if now
+                    .zip(then)
+                    .is_some_and(|(now, then)| now.shares_storage(then))
+                {
+                    return None;
+                }
+                Some((
+                    now.map_or(empty, |chunk| &**chunk),
+                    then.map_or(empty, |chunk| &**chunk),
+                ))
+            },
+        )
     }
 
     /// Keys `self` has that `base` lacks, and keys `base` has that `self`
@@ -189,24 +197,14 @@ impl<K: ChunkKey, V> ChunkedMap<K, V> {
             return (added, removed);
         }
         let empty = BTreeMap::new();
-        let chunks: std::collections::BTreeSet<u64> = self
-            .chunks
-            .keys()
-            .chain(base.chunks.keys())
-            .copied()
-            .collect();
-        for chunk in chunks {
-            let (now, then) = (self.chunks.get(&chunk), base.chunks.get(&chunk));
-            if now
-                .zip(then)
-                .is_some_and(|(now, then)| now.shares_storage(then))
-            {
-                continue;
+        for (now, then) in self.unshared_chunks(base, &empty) {
+            for (key, now, then) in crate::write_set::outer_join(now, then) {
+                match (now, then) {
+                    (Some(_), None) => added.push(key.clone()),
+                    (None, Some(_)) => removed.push(key.clone()),
+                    _ => {}
+                }
             }
-            let now = now.map_or(&empty, |chunk| &**chunk);
-            let then = then.map_or(&empty, |chunk| &**chunk);
-            added.extend(now.keys().filter(|key| !then.contains_key(key)).cloned());
-            removed.extend(then.keys().filter(|key| !now.contains_key(key)).cloned());
         }
         (added, removed)
     }

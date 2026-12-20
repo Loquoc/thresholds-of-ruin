@@ -201,7 +201,10 @@ transition) no change reaches. Attack awareness skips a listener whose footprint
 holds neither the attacker's body nor the impact point. Neither skip applies with
 planes installed, to a hallucinating observer, or without a current footprint.
 Debug builds recompute every skipped observer and assert equal contacts, no
-contest roll, and no heard or seen attack. Applying attack awareness clears only
+contest roll, and no heard or seen attack. Choosing the candidates is one merge,
+in identity order, of the record's eligible observers with the actors the pass
+must read, stepping through the footprint entries alongside. Debug builds compare
+it with a per-observer lookup of each. Applying attack awareness clears only
 the global "settled" proof; the listeners it writes publish their actors, so the
 next reconciliation still reconsiders them.
 

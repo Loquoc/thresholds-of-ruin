@@ -127,11 +127,35 @@ pub(crate) fn changed_keys<K: Ord + Clone, V: PartialEq>(
     now: &BTreeMap<K, V>,
     base: &BTreeMap<K, V>,
 ) -> Vec<K> {
-    let keys: BTreeSet<&K> = now.keys().chain(base.keys()).collect();
-    keys.into_iter()
-        .filter(|key| now.get(*key) != base.get(*key))
-        .cloned()
+    outer_join(now, base)
+        .filter(|(_, now, base)| now != base)
+        .map(|(key, _, _)| key.clone())
         .collect()
+}
+
+/// Every key of `a` or `b` once, ascending, with its value in each: one
+/// step through both maps rather than a lookup per key.
+pub(crate) fn outer_join<'m, K: Ord, V>(
+    a: &'m BTreeMap<K, V>,
+    b: &'m BTreeMap<K, V>,
+) -> impl Iterator<Item = (&'m K, Option<&'m V>, Option<&'m V>)> {
+    let (mut a, mut b) = (a.iter().peekable(), b.iter().peekable());
+    std::iter::from_fn(move || {
+        let order = match (a.peek(), b.peek()) {
+            (None, None) => return None,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some((x, _)), Some((y, _))) => x.cmp(y),
+        };
+        Some(match order {
+            std::cmp::Ordering::Less => a.next().map(|(key, value)| (key, Some(value), None))?,
+            std::cmp::Ordering::Greater => b.next().map(|(key, value)| (key, None, Some(value)))?,
+            std::cmp::Ordering::Equal => {
+                let (key, value) = a.next()?;
+                (key, Some(value), b.next().map(|(_, value)| value))
+            }
+        })
+    })
 }
 
 struct Recorder<'a> {
