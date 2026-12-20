@@ -248,6 +248,9 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
             p.r(J::Body, tilt(0.045 * brace + 0.07 * wobble));
         }
         Plan::Quadruped | Plan::Centaur => {
+            if rig.plan == Plan::Quadruped && anim.death_motion == DeathMotion::Dramatic {
+                quadruped_brace(p, rig, anim, phase, side);
+            }
             p.r(
                 J::Neck,
                 bow(0.36 * brace - 0.37 * flourish) * tilt(0.13 * wobble),
@@ -300,6 +303,49 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
             p.r(J::Lift, tilt(0.23 * brace + 0.29 * wobble));
             p.o(J::Lift, Vec3::Y * (0.04 * brace + 0.20 * flourish));
         }
+    }
+}
+
+/// The rare fall starts with a backward recoil and a failed sideways
+/// recovery. Keep the supported paws and hooves down as the weight shifts;
+/// unsupported grasping limbs and wings retain their own motion.
+fn quadruped_brace(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, side: f32) {
+    let recoil = envelope(phase, 0.02, 0.13, 0.17, 0.29);
+    let falter = envelope(phase, 0.23, 0.40, 0.54, 0.68);
+    let load = recoil.max(falter);
+    if load == 0.0 {
+        return;
+    }
+    // Leave the shared rolling fall in charge of the final pose.
+    let release = 1.0 - ease(anim.death_motion.fall(phase) / 0.25);
+    p.o(
+        J::Lift,
+        Vec3::new(
+            side * 0.26 * falter,
+            -0.17 * recoil - 0.23 * falter,
+            -0.15 * recoil + 0.09 * falter,
+        ) * rig.legs
+            * release,
+    );
+    p.r(
+        J::Body,
+        bow((-0.055 * recoil + 0.085 * falter) * release)
+            * Quat::from_rotation_z(-side * 0.09 * falter * release),
+    );
+    for leg in walk_legs(rig, anim).into_iter().flatten() {
+        beast_limb(
+            p,
+            leg.thigh,
+            leg.shin,
+            leg.foot,
+            rig.rest[leg.body as usize],
+            rig.rest[leg.thigh as usize],
+            rig.rest[leg.shin as usize],
+            rig.rest[leg.foot as usize],
+            leg.rest.with_y(leg.floor),
+            leg.bend,
+            ease(load * 6.0) * release,
+        );
     }
 }
 
@@ -362,6 +408,57 @@ fn heavy_biped_collapse(p: &mut Pose, style: Style, phase: f32, side: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dramatic_quadrupeds_shift_weight_without_moving_their_support() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        for model in [
+            CreatureModel::Xeroc,
+            CreatureModel::Quagga,
+            CreatureModel::Griffin,
+            CreatureModel::Jabberwock,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
+            let mut anim = Anim::new(42, Vec3::ZERO);
+            for side_seed in [2.0, 8.0] {
+                anim.seed = side_seed;
+                anim.death_motion = DeathMotion::Dramatic;
+                for phase in [0.13, 0.42, 0.54] {
+                    anim.dead = Some(phase);
+                    let p = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    let shift = p.off[J::Lift as usize] / rig.legs;
+                    if phase < 0.2 {
+                        assert!(shift.z < -0.13, "{model:?} must recoil");
+                    } else {
+                        assert!(
+                            shift.x.abs() > 0.22 && shift.y < -0.2,
+                            "{model:?} must stagger"
+                        );
+                        assert_eq!(shift.x > 0.0, side_seed > 5.0);
+                    }
+                    for leg in walk_legs(&rig, &anim).into_iter().flatten() {
+                        let ankle = posed_ankle(&p, &rig, leg);
+                        let target = leg.rest.with_y(leg.floor);
+                        assert!(
+                            ankle.distance(target) < 0.005,
+                            "{model:?}/{phase} {:?}: {ankle:?} vs {target:?}",
+                            leg.foot
+                        );
+                        let sole = sole_parent(&p, leg.body, leg.thigh, leg.shin)
+                            * p.rot[leg.foot as usize];
+                        assert!((sole * Vec3::Y).distance(Vec3::Y) < 0.001);
+                    }
+                }
+                anim.dead = Some(1.0);
+                let finished = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                anim.death_motion = DeathMotion::Collapse;
+                let control = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                assert_eq!(finished.rot, control.rot);
+                assert_eq!(finished.off, control.off);
+            }
+        }
+    }
 
     #[test]
     fn flight_wait_is_in_seconds_for_every_death_motion() {
