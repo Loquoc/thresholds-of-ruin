@@ -179,6 +179,52 @@ mod tests {
     }
 
     #[test]
+    fn a_prop_in_either_hand_excludes_the_open_palm_dance() {
+        let (mut app, root) = animate_look(dancer(), 1, |_| Vec3::ZERO);
+        let hands = GripSide::ALL.map(|side| {
+            app.world()
+                .get::<Rig>(root)
+                .unwrap()
+                .joint(side.joint())
+                .unwrap()
+        });
+        let prop = app.world_mut().spawn_empty().id();
+        app.init_resource::<crate::Game>();
+        app.insert_resource(Boredom(BORED_AFTER + 4.0));
+        for occupied in [
+            [false, false],
+            [true, false],
+            [false, true],
+            [true, true],
+            [false, false],
+        ] {
+            let mut game = app.world_mut().resource_mut::<crate::Game>();
+            game.held.clear();
+            for (hand, occupied) in hands.into_iter().zip(occupied) {
+                if occupied {
+                    game.held.insert(
+                        hand,
+                        (
+                            (
+                                crate::ItemModel::Dagger,
+                                tor_client_3d_model::ItemSurface::Neutral,
+                            ),
+                            prop,
+                        ),
+                    );
+                }
+            }
+            app.update();
+            let anim = app.world().get::<Anim>(root).unwrap();
+            assert_eq!(anim.holding_prop, occupied.into_iter().any(|held| held));
+            assert_eq!(
+                eligible(app.world().get::<Rig>(root).unwrap(), anim),
+                occupied == [false, false]
+            );
+        }
+    }
+
+    #[test]
     fn macarena_alternates_reaches_flips_and_contacts() {
         for side in [-1.0, 1.0] {
             let sample = |count: f32| {

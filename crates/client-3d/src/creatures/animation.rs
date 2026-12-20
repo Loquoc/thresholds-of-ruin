@@ -292,8 +292,10 @@ pub fn animate(
     for (entity, mut rig, mut anim, root, body, parked) in &mut rigs {
         if fun > 0.0 {
             anim.holding_prop = game.as_ref().is_some_and(|game| {
-                rig.joint(J::HandR)
-                    .is_some_and(|hand| game.held.contains_key(&hand))
+                GripSide::ALL
+                    .into_iter()
+                    .filter_map(|side| rig.joint(side.joint()))
+                    .any(|hand| game.held.contains_key(&hand))
             });
         }
         // Actor roots are unparented. Their current Transform already includes
