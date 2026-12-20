@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [
+    800,
+    600
+  ],
+  "actors": [
+    {
+      "id": "medusa",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.08,
+        1.8
+      ],
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "fov_degrees": 32
+    },
+    {
+      "id": "side",
+      "position": [
+        1.8,
+        1.08,
+        0.2
+      ],
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "fov_degrees": 32
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        1.2,
+        -1.8
+      ],
+      "target": [
+        0,
+        0.95,
+        0
+      ],
+      "fov_degrees": 32
+    },
+    {
+      "id": "play",
+      "position": [
+        0,
+        4.3,
+        3.6
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "events": [
+    {
+      "tick": 18,
+      "actor": "medusa",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 17,
+      "name": "17-front",
+      "camera": "front"
+    },
+    {
+      "tick": 17,
+      "name": "17-side",
+      "camera": "side"
+    },
+    {
+      "tick": 17,
+      "name": "17-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 17,
+      "name": "17-play",
+      "camera": "play"
+    },
+    {
+      "tick": 27,
+      "name": "27-front",
+      "camera": "front"
+    },
+    {
+      "tick": 35,
+      "name": "35-front",
+      "camera": "front"
+    },
+    {
+      "tick": 35,
+      "name": "35-side",
+      "camera": "side"
+    },
+    {
+      "tick": 47,
+      "name": "47-front",
+      "camera": "front"
+    },
+    {
+      "tick": 47,
+      "name": "47-side",
+      "camera": "side"
+    },
+    {
+      "tick": 65,
+      "name": "65-front",
+      "camera": "front"
+    }
+  ]
+}

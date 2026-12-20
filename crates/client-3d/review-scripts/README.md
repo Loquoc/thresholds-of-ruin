@@ -107,6 +107,11 @@ with the left hand and stealing with the right. Watch the empty hand travel
 from full reach at tick 22 to the belt at tick 33 in both views. The elbow
 should fold back smoothly without another forward jab or a step.
 
+[Medusa crown](medusa-crown.json) captures the scalp attachments from
+front, side and rear at rest, then the serpent heads as the gaze develops
+and settles. The body and gaze timing should remain unchanged while the
+individual roots stay embedded in their shared scalp support.
+
 [Phantom walk](phantom-walk.json) pairs a Phantom with a Wraith. Follow
 the space between the Phantom's arms and waist as the hands sweep back.
 The Wraith keeps its arms close under the cloak. Check the blue cuff in

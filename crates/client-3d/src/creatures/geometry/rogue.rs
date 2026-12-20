@@ -10,6 +10,7 @@ use super::feather_parts::vane;
 use super::ornament_parts::leaf;
 use super::surface::pigment_edge;
 use super::*;
+use crate::creatures::anatomy::LimbMass;
 use crate::sdf::{Sculpt, Shape::*};
 
 #[cfg(test)]
@@ -494,8 +495,8 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
             }
             // A dark scaled scalp from which the serpents grow.
             p.matte.blob(
-                Vec3::new(0.0, 0.205, -0.02),
-                Vec3::new(0.106, 0.095, 0.11),
+                MEDUSA_SCALP.center,
+                MEDUSA_SCALP.radii,
                 2,
                 0.0,
                 Vec3::new(0.2, 0.32, 0.22),
@@ -515,6 +516,25 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         _ => {}
     }
+}
+
+/// The same anatomical support emits the dark scalp and seats the articulated
+/// serpents. Headwear is separate from this surface.
+const MEDUSA_SCALP: LimbMass = LimbMass {
+    center: Vec3::new(0.0, 0.205, -0.02),
+    radii: Vec3::new(0.106, 0.095, 0.11),
+};
+
+fn medusa_scalp_root(a: f32) -> Vec3 {
+    let x = a.sin() * 0.075;
+    let z = a.cos() * 0.07 - 0.03;
+    let offset = (Vec3::new(x, MEDUSA_SCALP.center.y, z) - MEDUSA_SCALP.center)
+        / MEDUSA_SCALP.radii;
+    let surface_y = MEDUSA_SCALP.center.y
+        + MEDUSA_SCALP.radii.y * (1.0 - offset.length_squared()).max(0.0).sqrt();
+    // Sink the complete circular attachment beneath the curved scalp so a
+    // rotating serpent cannot reveal a flat cut end above its support.
+    Vec3::new(x, surface_y - 0.028, z)
 }
 
 /// Where a point on the face mesh lands in the head joint's frame: the
@@ -544,8 +564,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
         let a = (k as f32 + 0.5) / count as f32 * TAU;
         // Rooted over the crown and back of the head, none over the face.
         let lean = if a.cos() > 0.55 { 0.35 } else { 1.0 };
-        let root_mesh = Vec3::new(a.sin() * 0.075, 0.27, a.cos() * 0.07 - 0.03);
-        let root = head_space(root_mesh, fem);
+        let root = head_space(medusa_scalp_root(a), fem);
         let out = Vec3::new(a.sin(), 0.0, a.cos() * lean - 0.4).normalize();
         let length = 0.18 + 0.07 * rand(101, k);
         let skin = Vec3::new(0.22, 0.42, 0.24) * (0.85 + 0.3 * rand(102, k));
@@ -618,6 +637,56 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
         kit.commands.entity(e).with_children(|p| model.attach(p));
         kit.commands.entity(head).add_child(e);
         kit.rig.segments.push(e);
+    }
+}
+
+#[cfg(test)]
+mod medusa_scalp_tests {
+    use super::*;
+    use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn medusa_serpent_root_caps_are_inside_their_scalp_support() {
+        let scalp = Ellipsoid(MEDUSA_SCALP.center, MEDUSA_SCALP.radii);
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Medusa,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let (world, rig, _, _) = spawn_one(&look);
+                assert_eq!(rig.segments.len(), 11);
+                let origin = head_space(Vec3::ZERO, woman);
+                let scale = head_space(Vec3::ONE, woman) - origin;
+                for segment in rig.segments {
+                    let root = world.get::<Transform>(segment).unwrap().translation;
+                    // A serpent can rotate about its root. Sample its full
+                    // circular cap radius in the head frame, then convert to
+                    // the actual authored scalp coordinates.
+                    for latitude in 0..=8 {
+                        let polar = latitude as f32 * PI / 8.0;
+                        for longitude in 0..16 {
+                            let azimuth = longitude as f32 * TAU / 16.0;
+                            let radial = Vec3::new(
+                                polar.sin() * azimuth.cos(),
+                                polar.cos(),
+                                polar.sin() * azimuth.sin(),
+                            );
+                            let cap = (root + radial * 0.018 - origin) / scale;
+                            assert!(
+                                scalp.distance(cap) < 0.0,
+                                "serpent cap extends outside scalp: {cap:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
