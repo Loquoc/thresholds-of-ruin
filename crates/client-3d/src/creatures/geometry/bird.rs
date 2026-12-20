@@ -326,16 +326,28 @@ pub(super) fn bird(kit: &mut Kit, lift: Entity, look: &Look) {
             l.cloth,
             None,
         );
-        // A shaggy dark crest.
-        hair_tufts(
-            p,
-            Vec3::new(0.0, 0.08, -0.01),
-            0.04,
-            7,
-            Vec3::new(0.0, 0.6, -1.0),
-            l.skin * 0.55,
-            19,
-        );
+        // Narrow, swept crest feathers grow out of the sculpted crown.
+        // The same closed vane shape as the flight feathers keeps their tips
+        // pointed instead of rendering a cluster of rounded hair locks.
+        for (row, z) in [-0.025, 0.018].into_iter().enumerate() {
+            let count = if row == 0 { 3 } else { 4 };
+            for k in 0..count {
+                let side = (k as f32 - (count - 1) as f32 * 0.5) * 0.014;
+                let surface = skull.onto(Vec3::new(side, 0.16, z), Vec3::NEG_Y);
+                let root = surface - Vec3::Y * 0.005;
+                let dir = Vec3::new(side * 9.0, 0.58 + 0.12 * row as f32, -1.0);
+                super::feather_parts::vane(
+                    &mut p.matte,
+                    root,
+                    dir,
+                    0.065 + 0.012 * row as f32 - side.abs() * 0.2,
+                    0.010,
+                    Vec3::X,
+                    l.skin * 0.55,
+                    None,
+                );
+            }
+        }
     });
     for (side, leg, shin, foot) in [
         (1.0f32, J::LegL, J::ShinL, J::FootL),
