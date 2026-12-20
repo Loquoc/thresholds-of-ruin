@@ -564,7 +564,8 @@ mod tests {
         );
         spec.class = ItemClass::Armor;
         spec.equipment = Some(armor());
-        spec.equipment_generation = Some(EquipmentGeneration::Armor {
+        let mut spec = crate::ItemRecipe::from(spec);
+        spec.initialization.equipment_generation = Some(EquipmentGeneration::Armor {
             curse_percent: 20,
             enchant_percent: 8,
             minimum: 1,
@@ -578,7 +579,7 @@ mod tests {
         let first = game
             .place_item_stack(100, at, None, 1, spec.clone())
             .unwrap();
-        assert_eq!(*game.items[&first].spec, spec);
+        assert_eq!(game.items[&first].spec, spec.definition);
         let after_birth = game.clone();
         assert!(game
             .place_item_stack(100, at, None, 1, spec.clone())

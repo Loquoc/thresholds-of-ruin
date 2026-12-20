@@ -18,7 +18,7 @@ fn carried_plan(chance: [u32; 2]) -> PopulationPlan {
     };
     let mut value = serde_json::to_value(plan(vec![])).unwrap();
     value["actors"] = serde_json::json!([actor]);
-    value["item_specs"] = serde_json::json!([marker()]);
+    value["item_specs"] = serde_json::json!([crate::ItemRecipe::from(marker())]);
     value["carried_item_pools"] = serde_json::json!({
         "supplies": {"version": 1, "choices": [{
             "content": "marker", "weight": 1, "quantity": {"kind":"fixed","quantity":3}, "spec": 0
@@ -56,10 +56,7 @@ fn guaranteed_birth_stock_is_an_ordinary_owned_stack_before_publication() {
     let mut game = carrier_game([1, 1]);
     let rng = game.draws.clone();
     game.activate_initial_floor().unwrap();
-    assert_eq!(
-        game.items[&STOCK].location,
-        ItemLocation::Carried(CARRIER)
-    );
+    assert_eq!(game.items[&STOCK].location, ItemLocation::Carried(CARRIER));
     assert_eq!(game.items[&STOCK].quantity, 3);
     assert_eq!(*game.items[&STOCK].spec, marker());
     let records = serde_json::to_value(game.activations_since(0).unwrap()).unwrap();
@@ -228,6 +225,7 @@ fn birth_stock_policies_validate_unreachable_pools_and_all_exact_stack_constrain
             7 => {
                 plan.carried_item_pools.get_mut("supplies").unwrap().choices[0]
                     .spec
+                    .definition
                     .stackable = false
             }
             8 => plan.carried_item_pools.get_mut("supplies").unwrap().choices[0].weight = 0,
@@ -364,6 +362,8 @@ fn carried_stock_survives_checkpoint_and_revisit_with_exact_ownership() {
     let first = game.activations_since(0).unwrap();
     let mut shared = crate::checkpoint::SharedState::default();
     let snapshot = game.checkpoint(&mut shared);
+    let bytes = serde_json::to_vec(&(snapshot, shared)).unwrap();
+    let (snapshot, shared) = serde_json::from_slice(&bytes).unwrap();
     let mut restored = Game::restore_checkpoint(snapshot, &shared, game.content.clone()).unwrap();
     assert_eq!(restored, game);
     let mut original = game.clone();
@@ -381,6 +381,10 @@ fn carried_stock_survives_checkpoint_and_revisit_with_exact_ownership() {
     // same identities as it does without the checkpoint.
     assert_eq!(restored.next_runtime_item_id(1), runtime(1, 2));
     assert_eq!(restored.item_ids, original.item_ids);
+    assert_eq!(
+        restored, original,
+        "future births, draw streams and receipts must match"
+    );
     assert!(restored.activation_state_valid());
 }
 
@@ -583,7 +587,9 @@ fn living_carrier_game(chance: [u32; 2], healing_stock: bool) -> Game {
         doors: false,
     });
     if healing_stock {
-        let spec = &mut plan.carried_item_pools.get_mut("supplies").unwrap().choices[0].spec;
+        let spec = &mut plan.carried_item_pools.get_mut("supplies").unwrap().choices[0]
+            .spec
+            .definition;
         spec.class = crate::ItemClass::Potion;
         spec.consumable = Some(crate::ConsumableSpec {
             descriptors: vec![],
@@ -786,7 +792,7 @@ fn invalid_runtime_birth_item_keeps_its_typed_error_and_discards_the_actor() {
             .get_mut("supplies")
             .unwrap();
         let expected = if bad_rules {
-            pool.choices[0].spec.supply =
+            pool.choices[0].spec.definition.supply =
                 Some(crate::content_ids::SupplyId::new("missing").unwrap());
             GameError::Rule(crate::abilities::RuleError::InvalidDefinition)
         } else {

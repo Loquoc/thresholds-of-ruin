@@ -377,8 +377,8 @@ block voluntary actions and pause preparation.
 Secrets select one-cell-wide corridor mouths immediately outside room interiors.
 Each is a real full-height, initially closed opaque barrier: undiscovered observers
 see wall, not an open doorway with a hidden label. Ordinary room entrances remain
-doorless. A lit room illuminates its closure's exterior surface, not the corridor
-beyond it. Discovery is actor-owned; opening changes the one shared physical world.
+doorless. A lit room illuminates the face of a closed secret entrance facing
+the room. The reverse face stays dark in an unlit corridor. Discovery is actor-owned; opening changes the one shared physical world.
 The all-open required-route graph is validated against the unchanged connected
 carving. There is no promise of an always-visible alternate route, and this stage
 does not itself omit rooms or add mazes; those are separate optional stages.

@@ -102,7 +102,7 @@ credential; the server decides the role.
 | `--script` | text | off | Original line-oriented diagnostic interface; see the [text client](../play/text.md#diagnostic-mode). |
 | `--pace <ms>` | text, ASCII | text `0`, ASCII `75` | Client presentation delay; never changes simulation time. |
 | `--bump-attacks hostile\|any\|off` | ASCII | `hostile` | Whether moving into an actor attacks it. |
-| `--auto-pickup <category,category>` | ASCII | off | Try to pick up selected categories after moving, such as `wand,potion`. |
+| `--auto-pickup <category,category>` | ASCII | off | Try to pick up selected categories after moving, such as `wand,potion`. Press `@` to toggle or `O` to edit during play. |
 | `--recover-own-projectiles` | ASCII | off | Separately try to recover the actor’s own shots and throws. |
 | `--automation` | ASCII | off | Test-only: read JSON input events on stdin and report presented frames. |
 | `--report-frames` | ASCII | off | Test-only: report frames while keeping native keyboard input. |

@@ -268,7 +268,7 @@ impl ReadableSpec {
 #[serde(deny_unknown_fields)]
 pub struct DeviceSpec {
     pub ability: crate::content_ids::AbilityId,
-    pub initial_charges: ChargeRange,
+    pub capacity: u16,
     pub discovery: ItemDiscovery,
 }
 impl<'de> Deserialize<'de> for DeviceSpec {
@@ -277,24 +277,23 @@ impl<'de> Deserialize<'de> for DeviceSpec {
         #[serde(deny_unknown_fields)]
         struct Fields {
             ability: crate::content_ids::AbilityId,
-            initial_charges: ChargeRange,
+            capacity: u16,
             discovery: ItemDiscovery,
         }
         let f: Fields = crate::bounded::named_map(d)?;
         Ok(Self {
             ability: f.ability,
-            initial_charges: f.initial_charges,
+            capacity: f.capacity,
             discovery: f.discovery,
         })
     }
 }
 impl DeviceSpec {
     pub fn valid(&self) -> bool {
-        self.initial_charges.valid()
-            && matches!(
-                self.discovery,
-                ItemDiscovery::OnUse | ItemDiscovery::DiscernibleEffect | ItemDiscovery::Never
-            )
+        matches!(
+            self.discovery,
+            ItemDiscovery::OnUse | ItemDiscovery::DiscernibleEffect | ItemDiscovery::Never
+        )
     }
     pub fn validate_rules(
         &self,
@@ -662,7 +661,7 @@ impl Game {
                 self.item_issued(fact.item)
                     && self.items.get(&fact.item).is_none_or(|item| {
                         item.spec.device.as_ref().is_some_and(|device| {
-                            fact.charges <= device.initial_charges.maximum
+                            fact.charges <= device.capacity
                                 && item.charges.is_some_and(|balance| balance <= fact.charges)
                                 && (!fact.confirmed
                                     || (item.location == crate::ItemLocation::Carried(actor)
@@ -722,7 +721,8 @@ mod identification_format_tests {
 
     #[test]
     fn discernible_device_policy_roundtrips_without_aliasing_other_policies() {
-        let value = json!({"ability":"fixture_ray", "initial_charges":{"minimum":2,"maximum":2}, "discovery":"discernible_effect"});
+        let value =
+            json!({"ability":"fixture_ray", "capacity":2, "discovery":"discernible_effect"});
         let device: DeviceSpec = serde_json::from_value(value.clone()).unwrap();
         assert!(device.valid());
         assert_eq!(device.discovery, ItemDiscovery::DiscernibleEffect);

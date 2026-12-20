@@ -34,10 +34,7 @@ fn device(game: &mut Game, id: u64, charges: u16, owner: Option<ActorId>) -> Ite
     spec.class = ItemClass::Wand;
     spec.device = Some(DeviceSpec {
         ability: crate::content_ids::AbilityId::new("fixture_charge_projection").unwrap(),
-        initial_charges: ChargeRange {
-            minimum: charges,
-            maximum: charges,
-        },
+        capacity: charges,
         discovery: ItemDiscovery::OnUse,
     });
     game.place_item_stack(id, game.actors[&OWNER].location, owner, 1, spec)

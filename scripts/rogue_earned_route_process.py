@@ -23,7 +23,7 @@ import time
 from arena_evaluation import digest, files, write_json
 from checkpoint_payload import decode_checkpoint_payload
 from scalar_wire import u64
-from process_harness import ProcessTestCase, ROOT, SUFFIX, binaries, settle_rogue_action
+from process_harness import ProcessTestCase, ROOT, SAVE_BEHIND_RETRIES, SUFFIX, binaries, settle_rogue_action
 from rogue_earned_route import POLICY_REVISION, CHECKPOINT_DEPTHS, starting_body_hd, ControllerError
 from ruleset_sources import resolve_with_dependencies
 from process_work_budget import ProcessBudgetExceeded, ProcessOutputBudget
@@ -757,16 +757,23 @@ class RouteExecution:
                 raise CommandBudgetCensor('Deterministic command budget reached before submission')
             self.controller.consume_command(kind=kind, action=value.get('action'))
             self.counts[self.phase] += 1
-        self.commands.append({'kind': kind, 'phase': self.phase, 'command': copy.deepcopy(value)})
-        with (self.output / 'commands.jsonl').open('a', encoding='utf-8') as log:
-            log.write(json.dumps(self.commands[-1], sort_keys=True) + '\n')
-        self.player.write(json.dumps(value))
-        response = self.frame(self.player, lambda frame: frame['type'] == 'ready')
-        self.current = response
-        self.check_time()
-        if response.get('error'):
-            raise ValueError(f'Ordinary command refused: {value}: {response["error"]}')
-        return response
+        # A queued save is not a durability barrier. Keep every request in the
+        # transcript and never repeat a gameplay command or other refusal.
+        saving = kind == 'read' and value == {'type': 'request', 'request': {'type': 'save'}}
+        for _ in range(SAVE_BEHIND_RETRIES if saving else 1):
+            self.commands.append({'kind': kind, 'phase': self.phase, 'command': copy.deepcopy(value)})
+            with (self.output / 'commands.jsonl').open('a', encoding='utf-8') as log:
+                log.write(json.dumps(self.commands[-1], sort_keys=True) + '\n')
+            self.player.write(json.dumps(value))
+            response = self.frame(self.player, lambda frame: frame['type'] == 'ready')
+            self.current = response
+            self.check_time()
+            error = response.get('error')
+            if not error:
+                return response
+            if not error.startswith('SaveBehind:'):
+                break
+        raise ValueError(f'Ordinary command refused: {value}: {error}')
 
     @_timed_route
     def owner_overview(self):

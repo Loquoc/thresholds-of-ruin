@@ -597,6 +597,7 @@ mod tests {
 
     fn item(location: ItemLocation) -> Item {
         Item {
+            origin: crate::ItemOrigin::Direct,
             condition: crate::armor::ItemCondition::default(),
             charges: None,
             ward: None,

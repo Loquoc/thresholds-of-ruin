@@ -1663,6 +1663,14 @@ impl Game {
             outcome.state.motion.active_fall = None;
         }
         self.publish_relocation_sources(&outcome)?;
+        // Compare committed condition lifetimes. Time projections, repeated
+        // extensions and ordinary returns to a lair produce no wake message.
+        if outcome.state.alive()
+            && self.actors[&id].under_sleep_effect()
+            && !outcome.state.under_sleep_effect()
+        {
+            self.narrate_gameplay(id, "You wake up.".into());
+        }
         self.actors.insert(id, outcome.state);
         self.relocate_body_return_authority(id, from, from_orientation);
         for item in outcome.extinguish_lights {
@@ -1799,10 +1807,6 @@ impl Game {
             format!("{} corpse", combat.identity.name),
         );
         spec.class = crate::ItemClass::Corpse;
-        spec.properties
-            .insert("actor".into(), outcome.id.0.to_string());
-        spec.properties
-            .insert("death_tick".into(), self.tick.to_string());
         if let Some(preparation) = actor.cancel_preparation() {
             if preparation.plan.ability_id().is_some() {
                 outcome.events.push(CombatEvent::SequenceEnded {
@@ -1815,13 +1819,15 @@ impl Game {
         actor.equipment.clear();
         actor.motion.active_fall = None;
         let body = Item {
+            origin: crate::ItemOrigin::Direct,
             ward: None,
             projectile_claims: None,
             relocation_elapsed: None,
             fuel: None,
             condition: crate::armor::ItemCondition::default(),
             charges: None,
-            corpse: Some(crate::CorpseAppearance {
+            corpse: Some(crate::CorpseState {
+                death_tick: self.tick,
                 actor: outcome.id,
                 asset: actor.current_body_asset(),
                 gender: actor.current_body_gender(),

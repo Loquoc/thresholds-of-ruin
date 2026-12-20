@@ -1,5 +1,5 @@
 # All catalog mobs share a peaceful, fully lit viewing hall.
-format = 38
+format = 39
 id = "peaceful-menagerie"
 version = "1.0"
 ruleset = "rules.toml"

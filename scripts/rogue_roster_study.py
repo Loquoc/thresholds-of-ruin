@@ -5,6 +5,7 @@ retained playable-mode contract and the existing starter-study/matrix helpers.
 It writes ordinary validated packages and arena_evaluation plans, never battles,
 production population edits, numeric balance claims or earned-route evidence.
 """
+from rogue_item_table import resolve_item_recipes
 import argparse
 import copy
 import hashlib
@@ -56,7 +57,7 @@ def encounter_sources(snapshot=None):
         return tomllib.loads(raw.decode("utf-8"))
     return {"manifest": read("scenario.toml"), "actors": read("catalog/actors.toml")["actors"],
             "species": read("catalog/creatures.toml")["creatures"]["species"],
-            "items": read("catalog/items.toml")["items"]}
+            "items": resolve_item_recipes(read("catalog/items.toml"))["items"]}
 
 
 def source_cases(source, reference="arena-diagnostic"):

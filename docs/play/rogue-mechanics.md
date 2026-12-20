@@ -14,6 +14,11 @@ the player species. They are not a claim of original Rogue behavioral parity or
 balanced encounter pressure. Human defaults apply only when a human is explicitly
 AI-controlled; they do not automate the selected player's turns.
 
+Passive describes the species default. Ordinary floor births of B/C/I/J/L/N/P/W/Y
+start asleep in a lair. While awake they can engage a visible hostile they detect
+without provocation. The end of the minimum awake interval permits idle rest
+and leaves combat acquisition active until they sleep again.
+
 | Species | Idle | Doors | Care | Equipment | Useful loot | Gold interest |
 | --- | --- | --- | --- | --- | --- | --- |
 | Human, hobgoblin, centaur, troll, vampire, medusa | Explore | Yes | Yes | Yes | Yes | No |
@@ -298,7 +303,8 @@ Both fly and carry no birth stock. Griffin owns thirteen magical-beast racial
 HD, RG1 on HD 1 and Second Strike on HD 2, with 4d3/3d5 natural damage. It is
 mean, flies and has a 20% finite birth-stock chance from the shared supply pool.
 Flight permits unsupported paid movement but preserves clearance, imposed
-velocity and Rogue's NPC abstract-stair prohibition.
+velocity and ordinary stair clearance. Mobile monsters can use paired stairs
+while roaming or searching for a lost target.
 
 Venus flytrap owns eight plant racial HD, remains mean and stationary, and buys
 Clutch on HD 1 and Tightening Hold on HD 6. The creating contact deals zero
@@ -331,7 +337,7 @@ by all free carried Gold. Its range is frozen from the current floor when the
 attack is prepared. Nymphs (N), at depths 10–19, likewise own three fey HD,
 Filch Charm (TR2) on HD 1 and Vanish on HD 2, with one unspent point and zero
 natural damage. Their checked rider can steal one free unequipped magical unit.
-L and N retain passive acquisition until ordinarily provoked.
+L and N can initiate theft against an eligible foe once awake in a lair encounter.
 
 Both successful thieves may relocate to a legal cell on the same floor after an
 actual transfer. Failed checks, no eligible stock or fully held units cannot
@@ -363,8 +369,8 @@ starts at preparation. M is mean and has a 40% finite birth-stock chance.
 
 Phantom (P), at depths 15–24, has eight undead racial HD, the incorporeal
 subtype, one natural 4d4 strike, typed invisibility and the existing 1/5
-erratic movement chance. It retains passive acquisition and carries no birth
-stock. The incorporeal label grants neither immunity nor wall passing.
+erratic movement chance. An awake lair phantom can engage without provocation. It carries
+no birth stock. The incorporeal label grants neither immunity nor wall passing.
 
 Xeroc (X), at depths 16–25, has seven aberration racial HD and the shapechanger
 subtype. It buys MI1 Object Guise on HD 1 and MI2 Ambush From Guise on HD 6,
@@ -551,8 +557,7 @@ pipeline. Centaur owns one racial body HD plus four personal Warrior HD (five
 total). Second Strike belongs to its second personal class row (HD 3 overall),
 and Third Strike to its fourth (HD 5 overall); its natural sequence is 1d2/1d5/1d5. Yeti owns four
 actual racial HD, purchases Second Strike on HD 2 and uses 1d6/1d6; its cold
-subtype retains descriptor immunity. Both explore while retaining passive
-acquisition until actual hostile provocation. Their 15%/30% birth carry chances
+subtype retains descriptor immunity. Both explore when idle and can engage once awake as lair residents. Their 15%/30% birth carry chances
 follow the pinned reference. The shared ordinary birth pool contains 79 subtypes:
 potion/scroll/food/weapon/armor/ring/device category masses are
 26/36/16/7/7/4/4, with the reference conditional subtype weights. One result may
@@ -598,8 +603,7 @@ and recovery retain their ordinary active-time behavior. No ice-only scheduler o
 fixed-damage replacement attack is introduced.
 
 The wraith owns five actual undead racial-HD rows. DR2 Energy Drain costs the
-HD 1 point, has no DR1 parent, and leaves four points unspent. W explores but
-retains passive acquisition until ordinary hostile provocation. Its single keen
+HD 1 point, has no DR1 parent, and leaves four points unspent. W explores when idle and can engage once awake as a lair resident. Its single keen
 1d6 contact is followed by a separate natural-attack check against Spiritual that removes the victim's latest
 actual HD and its purchases. There is no extra 1d10 loss, percentage proc, Feed,
 flight, incorporeality or regeneration. W has zero carried-loot chance and appears
@@ -643,7 +647,8 @@ fights, earned advancement/escape routes and coupled food/recovery measurements
 remain necessary to assess these provisional food, recovery, ability and stat costs.
 
 Each species explicitly owns its acquisition disposition: K/E/S/H/R/Z/Q/F/T/U/V/G
-are mean, while B/I/C/Y/W/J and the player species are passive.
+are mean, while B/C/I/J/L/N/P/W/Y have passive defaults with the lair behavior described above.
+The player species remains passive by default.
 The [idle policy matrix](#species-idle-policy) and 1,000-tick memory bound are
 provisional. CH1 explicitly declares hostile contact, independent of its AI
 priority; its strike and rider come from the shared natural attack pipeline.

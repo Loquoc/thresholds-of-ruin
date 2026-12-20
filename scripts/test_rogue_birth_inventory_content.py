@@ -7,6 +7,7 @@ from fractions import Fraction
 import json
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +16,7 @@ PACKAGES = ("rogue", "rogue-exploration")
 
 
 def source(package, name):
-    return tomllib.loads((ROOT / "scenarios" / package / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((ROOT / "scenarios" / package / name).read_text(encoding="utf-8")))
 
 
 def actor_choices(manifest):

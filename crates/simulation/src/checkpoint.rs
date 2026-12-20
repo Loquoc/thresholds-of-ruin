@@ -1856,7 +1856,7 @@ impl Game {
                 .spec
                 .device
                 .as_ref()
-                .is_some_and(|d| item.charges.is_none_or(|c| c > d.initial_charges.maximum))
+                .is_some_and(|d| item.charges.is_none_or(|c| c > d.capacity))
         {
             return false;
         }
@@ -1865,11 +1865,15 @@ impl Game {
             && item.quantity != 0
             && item.holds_valid()
             && (item.spec.stackable || item.quantity == 1)
+            && item.origin.valid()
             && item.spec.valid()
             && crate::portable_light::valid_item(item)
             && item.corpse.as_ref().is_none_or(|corpse| {
                 item.spec.class == crate::ItemClass::Corpse
                     && !item.spec.stackable
+                    && corpse.death_tick <= self.tick
+                    && !item.spec.properties.contains_key("actor")
+                    && !item.spec.properties.contains_key("death_tick")
                     && corpse.actor.0 != 0
                     && self.actor_issued(corpse.actor)
             })

@@ -329,7 +329,8 @@ fn torch_map_skip_rejects_fuel_increase_extinction_and_nonfuel_changes() {
                 7 => entry.motion.velocity = [1, 0, 0],
                 8 => entry.spec.name.push('x'),
                 9 => {
-                    entry.corpse = Some(crate::CorpseAppearance {
+                    entry.corpse = Some(crate::CorpseState {
+                        death_tick: 0,
                         actor: OWNER,
                         asset: None,
                         gender: None,

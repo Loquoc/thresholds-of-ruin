@@ -22,7 +22,7 @@ const GOLD: u32 = 0xedc579;
 const DANGER: u32 = 0xef958c;
 
 /// The key hint under the status lines.
-const HINT: &str = "? help  # commands  hjklyubn move/run  , pickup  s search  r read  z zap  Z abilities  a apply  t throw  ^X stats  ^P messages  S save/close";
+const HINT: &str = "? help  # commands  hjklyubn move/run  , pickup  @ auto  O filters  s search  r read  z zap  Z abilities  ^X stats  ^P messages  S save/close";
 
 /// Visible transient glyphs on the map; the frame report uses the same path.
 pub fn effect_glyphs<'a>(
@@ -506,6 +506,7 @@ impl Canvas {
         self.draw_message_log(app);
         self.draw_discoveries(app);
         self.draw_help(app);
+        self.draw_auto_pickup(app);
         self.draw_stats(app);
         self.draw_ability_choices(app);
         self.draw_hold_choices(app);
@@ -878,6 +879,50 @@ impl Canvas {
                 self.text(72, 152 + i * 22, row, TEXT, 2, 66);
             }
         }
+    }
+
+    fn draw_auto_pickup(&mut self, app: &App) {
+        let Some(menu) = &app.pickup_options else {
+            return;
+        };
+        self.screen(
+            if app.auto_pickup_on {
+                "AUTO-PICKUP   /   ON"
+            } else {
+                "AUTO-PICKUP   /   OFF"
+            },
+            "UP/DOWN select    SPACE toggle    TAB all/no classes    ENTER apply    ESC cancel",
+        );
+        for (index, (label, checked)) in menu.rows().enumerate() {
+            let focus = index == menu.selected;
+            let line = format!(
+                "{} [{}]  {label}",
+                if focus { ">" } else { " " },
+                if checked { "x" } else { " " }
+            );
+            self.text(
+                72,
+                158 + index * 29,
+                &line,
+                if focus { GOLD } else { TEXT },
+                2,
+                66,
+            );
+        }
+        let message = if menu.draft.categories.is_empty() && !menu.draft.recover_own {
+            "ENTER turns auto-pickup off. Previous filters are kept."
+        } else {
+            "ENTER enables these filters. Use @ during play to pause."
+        };
+        self.text(72, 620, message, ACCENT, 2, 66);
+        self.text(
+            72,
+            658,
+            "Changing settings is free. Picking up items takes time.",
+            MUTED,
+            2,
+            66,
+        );
     }
 
     fn draw_help(&mut self, app: &App) {

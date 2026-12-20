@@ -43,6 +43,7 @@ impl Game {
 /// Actual loaded instance facts, not a freshly materialized catalog recipe.
 /// This trusted backend view never grants discovery or updates equipment knowledge.
 pub struct WizardItemInstance<'a> {
+    pub origin: &'a crate::ItemOrigin,
     pub spec: &'a crate::ItemSpec,
     pub quantity: u64,
     pub charges: Option<u16>,
@@ -78,6 +79,7 @@ impl Game {
             })
             .unwrap_or_default();
         Some(WizardItemInstance {
+            origin: &item.origin,
             spec: &item.spec,
             quantity: item.quantity,
             charges: item.charges,

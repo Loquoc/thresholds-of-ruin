@@ -206,7 +206,8 @@ fn food_amount(game: &mut Game, actor: ActorId, id: u64, quantity: u64, nourishm
     spec.stackable = true;
     let mut encoded = serde_json::to_value(spec).unwrap();
     encoded["edible"] = json!({"nutrition":nourishment});
-    let spec = serde_json::from_value(encoded).expect("food has an explicit edible capability");
+    let spec: tor_simulation::ItemSpec =
+        serde_json::from_value(encoded).expect("food has an explicit edible capability");
     game.place_item_stack(id, at(actor.0, 1), Some(actor), quantity, spec)
         .unwrap();
 }
@@ -1665,7 +1666,7 @@ fn pooled_population_item_recipes_retain_distinct_declared_meal_operands() {
             content: "meal".into(),
             weight: 1,
             quantity: tor_simulation::quantity::QuantityExpr::Fixed { quantity: 1 },
-            spec: serde_json::from_value(spec).unwrap(),
+            spec: serde_json::from_value::<ItemSpec>(spec).unwrap().into(),
         };
         assert_eq!(
             serde_json::from_value::<PreparedItemChoice>(serde_json::to_value(&item).unwrap())

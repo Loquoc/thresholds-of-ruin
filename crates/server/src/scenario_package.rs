@@ -83,13 +83,13 @@ pub use tor_simulation::EdibleSpec;
 use tor_simulation::Game;
 use tor_world::{Direction, Extent, Location, Passage, Position, Region, RegionId, World};
 
-pub const RULESET: &str = "interactions-v73";
-const VALIDATOR: &str = "tor-scenario-52";
+pub const RULESET: &str = "interactions-v74";
+const VALIDATOR: &str = "tor-scenario-53";
 /// The manifest and the validator's files are bounded to this.
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// The package layout this version reads: `scenario.toml`, one file per
 /// region in `regions/`, and the validator's `index.json`.
-pub const FORMAT: u32 = 38;
+pub const FORMAT: u32 = 39;
 const REGION_DIR: &str = "regions";
 /// Regions a package may have.
 pub const MAX_REGIONS: usize = 65_536;
@@ -5742,7 +5742,7 @@ impl PackageIndex {
         identity: Option<&str>,
         appearance: Option<&str>,
         recipe: Option<&str>,
-    ) -> Result<tor_simulation::ItemSpec, Failure> {
+    ) -> Result<tor_simulation::ItemRecipe, Failure> {
         require(
             identity.is_some() || appearance.is_some() || recipe.is_some(),
             "A wizard item selector is required",

@@ -23,10 +23,7 @@ fn stick_spec(staff: bool) -> ItemSpec {
     spec.concealed = true;
     spec.device = Some(DeviceSpec {
         ability: crate::content_ids::AbilityId::new("fixture_ray").unwrap(),
-        initial_charges: ChargeRange {
-            minimum: 3,
-            maximum: 3,
-        },
+        capacity: 3,
         discovery: ItemDiscovery::OnUse,
     });
     spec.equipment = Some(EquipmentSpec {

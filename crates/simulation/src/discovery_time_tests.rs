@@ -275,6 +275,34 @@ fn rust_protection_and_flight_do_not_erase_imposed_floor_collision() {
     }
 }
 #[test]
+fn secret_entrance_borrows_light_only_on_the_room_side() {
+    let (mut game, _) = fixture(vec![]);
+    let door = at(3);
+    game.place_authored_door(33, door, false, 1).unwrap();
+    game.world
+        .conceal_door(door, tor_world::Concealment { dc: 100 })
+        .unwrap();
+    game.world.set_cell_light(at(2), false).unwrap();
+    let faces = |game: &Game, x| {
+        game.illuminated_scene(at(x), 0, 5)
+            .iter()
+            .find(|cell| cell.location == door)
+            .map(|cell| cell.visible_faces)
+    };
+    // In the open chamber the side faces still receive light. Only the
+    // west face is dark until the rest of the corridor is darkened too.
+    assert_eq!(faces(&game, 1).unwrap() & 1, 0);
+    game.world.set_region_light(RegionId(1), false).unwrap();
+    for x in 3..=5 {
+        game.world.set_cell_light(at(x), true).unwrap();
+    }
+    assert_eq!(faces(&game, 5), Some(2));
+    assert_eq!(faces(&game, 1), None);
+    game.world.set_cell_light(at(2), true).unwrap();
+    assert_eq!(faces(&game, 1), Some(1));
+}
+
+#[test]
 fn sleep_trap_uses_ordinary_timed_condition_and_no_query_retrigger() {
     let (mut game, actor) = fixture(vec![]);
     game.place_trap(
@@ -298,6 +326,35 @@ fn sleep_trap_uses_ordinary_timed_condition_and_no_query_retrigger() {
     game.observe(actor).unwrap();
     game.reconcile_trap_contacts(actor, None).unwrap();
     assert!(game.condition_allows_voluntary_input(actor));
+}
+
+#[test]
+fn sleep_expiry_narrates_once_after_extension_and_never_from_queries() {
+    let (mut game, actor) = fixture_with(vec![], |document| {
+        let sleep = document.conditions.last_mut().unwrap();
+        sleep.id = crate::content_ids::ConditionId::new("rogue.sleep").unwrap();
+    });
+    let sleep = crate::content_ids::ConditionId::new("rogue.sleep").unwrap();
+    for _ in 0..2 {
+        game.apply_condition(actor, &sleep, actor, 100).unwrap();
+    }
+    game.advance_physics(100).unwrap();
+    game.observe(actor).unwrap();
+    assert!(game.take_script_report().gameplay_narration.is_empty());
+    assert!(game.actors[&actor].under_sleep_effect());
+    game.advance_physics(200).unwrap();
+    assert!(!game.actors[&actor].under_sleep_effect());
+    let report = game.take_script_report();
+    assert_eq!(report.gameplay_narration.len(), 1);
+    assert_eq!(
+        report.gameplay_narration[0].segments,
+        [crate::scripting::MessageSegment::Text(
+            "You wake up.".into()
+        )]
+    );
+    game.observe(actor).unwrap();
+    game.advance_physics(300).unwrap();
+    assert!(game.take_script_report().gameplay_narration.is_empty());
 }
 
 #[test]

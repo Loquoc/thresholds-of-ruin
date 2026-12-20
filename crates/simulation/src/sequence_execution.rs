@@ -623,6 +623,8 @@ impl Game {
                             ..
                         }
                     ) || (outcome.identifies()
+                        && (!matches!(&resolved.plan, crate::abilities::Plan::Read { .. })
+                            || self.discerns_read_effect(id, &outcome.outcome))
                         && !matches!(
                             &resolved.plan,
                             crate::abilities::Plan::Read {

@@ -1,6 +1,7 @@
 """Finite equipment birth/content contracts; no compiler or runtime invocation."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_identity_contracts import IDENTITIES
@@ -9,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1] / "scenarios/rogue-exploration"
 
 
 def source(name):
-    return tomllib.loads((ROOT / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((ROOT / name).read_text(encoding="utf-8")))
 
 
 class RogueEquipmentContent(unittest.TestCase):
@@ -68,7 +69,8 @@ class RogueEquipmentContent(unittest.TestCase):
                          {"kind": "slot", "slot": "weapon" if key == "enchant_weapon" else "body_armor",
                           "class": "weapon" if key == "enchant_weapon" else "armor",
                           "last": key == "enchant_weapon"})
-            self.assertEqual(items["rogue." + key]["readable"], {"discovery": "never", "effects": [
+            discovery = "self_effect" if key == "enchant_weapon" else "never"
+            self.assertEqual(items["rogue." + key]["readable"], {"discovery": discovery, "effects": [
                 {"kind": "alter_equipment", "selection": selection, "alteration": key}]})
         for category in ("weapon", "armor"):
             self.assertEqual(items["rogue.identify_" + category]["readable"],

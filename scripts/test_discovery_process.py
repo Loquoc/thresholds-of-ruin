@@ -32,6 +32,55 @@ def _native_ambiguous_command_letter(case, window, native):
 class DiscoveryProcesses(ProcessTestCase):
     graphical = True
 
+    @non_graphical
+    def test_secret_door_does_not_glow_down_a_dark_corridor(self):
+        data = fixture(dc=100)
+        region = data["regions"][0]
+        region.update(lit=False, traps=[], lighting=[
+            {"at": [x, 2, z], "lit": True} for x in range(3, 7) for z in range(2)])
+        data["manifest"]["characters"][0]["anchor"] = "1/start"
+        self.server(scenario=write_package(self, data, "dark-corridor"))
+        player, initial = self.client(omit_memory=True)
+
+        def column(frame, dx):
+            return [cell for cell in observation(frame)["visible_cells"]
+                    if cell["position"]["x"] == dx and cell["position"]["y"] == 0]
+
+        self.assertFalse(column(initial, 2), "Room light must not expose the dark back of a secret door")
+        near = self.act(player, {"type": "move", "direction": "east"})
+        self.assertIsNone(near["error"])
+        self.assertTrue(column(near, 1))
+        self.assertTrue(all(cell["wall"] and not cell.get("door") for cell in column(near, 1)))
+
+    @non_graphical
+    def test_missed_trap_arrow_retains_ordinary_origin_through_pickup(self):
+        from status_condition_package import checkpoint
+        data = fixture(dc=100)
+        region = data["regions"][0]
+        region["items"] = []
+        region["traps"] = [{"id": 1, "at": [2, 2, 0], "dc": 100, "kind": {
+            "kind": "arrow", "attack_bonus": -100, "ammunition": "rogue.arrow"}}]
+        package = write_package(self, data, "arrow-origin")
+        self.server("--checkpoint-interval", 1, scenario=package)
+        owner, _ = self.client()
+        stepped = self.act(owner, {"type": "move", "direction": "east"})
+        self.assertIsNone(stepped["error"])
+        arrow, = [row["item"] for row in observation(stepped)["ground_items"]]
+        self.assertEqual((arrow["quantity"], arrow["name"]), ("1", "arrow"))
+        self.assertNotIn("origin", arrow)
+        before = checkpoint(self, owner)
+        item_id, = before["items"]
+        shot = before["items"][item_id]
+        self.assertEqual(shot["origin"], {"recipe": "rogue.arrow"})
+        taken = self.act(owner, {"type": "take", "item": arrow["id"], "quantity": None})
+        self.assertIsNone(taken["error"])
+        after = checkpoint(self, owner)
+        self.assertEqual(list(after["items"]), [item_id])
+        carried = after["items"][item_id]
+        self.assertEqual(carried["location"], {"Carried": 1})
+        for key in ("origin", "spec", "quantity", "condition"):
+            self.assertEqual(carried[key], shot[key])
+
     def snapshot(self, client):
         frame = self.request(client, {"type": "snapshot"})
         self.assertIsNone(frame["error"])
@@ -397,7 +446,7 @@ class DiscoveryProcesses(ProcessTestCase):
         self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
         text, _ = self.adventure()
         peer, before = self.client(SPECTATOR_TOKEN)
-        self.say(text, "step east")
+        self.assertEqual(self.say(text, "step east").count("You wake up."), 1)
         after = self.snapshot(peer)
         self.assertNotEqual(underfoot(before["state"])["key"], underfoot(after["state"])["key"])
         elapsed = int(observation(after)["tick"]) - int(observation(before)["tick"])

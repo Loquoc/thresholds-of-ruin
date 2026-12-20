@@ -465,7 +465,7 @@ async fn startup_pickup_preferences(refuse: bool) {
     loop {
         match received.recv_timeout(Duration::from_secs(2)).unwrap() {
             Event::Ready => break,
-            Event::Status(status) if status == "Auto-pickup settings applied." => applied = true,
+            Event::PickupApplied(_) => applied = true,
             Event::Refused(reason) => assert!(refusal.replace(reason).is_none()),
             _ => {}
         }
@@ -473,7 +473,7 @@ async fn startup_pickup_preferences(refuse: bool) {
     assert_eq!(applied, !refuse);
     assert_eq!(
         refusal.as_deref(),
-        refuse.then_some("Auto-pickup settings were not applied. The game changed. Restart the client to try again.")
+        refuse.then_some("Auto-pickup settings were not applied. The game changed. Try again.")
     );
     commands
         .send(Command::Request {

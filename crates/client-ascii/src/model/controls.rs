@@ -28,6 +28,11 @@ commands![
     ("abandon", "permanently end this Rogue run", AbandonRogue),
     ("abilities", "choose a disclosed ability (Z)", Abilities),
     ("apply", "use a disclosed portable light (a)", Apply),
+    (
+        "autopickup",
+        "choose automatic pickup filters (O)",
+        PickupOptions
+    ),
     ("attack", "choose a visible attack target", Attack),
     (
         "advancement",
@@ -305,7 +310,7 @@ impl App {
                 self.input(Input::Key { key: run })
             }
             MovementPrefix::MoveOnly => {
-                // TOR has no automatic pickup. Suppress only the existing client
+                // Auto-pickup is server-owned. Suppress only the client
                 // bump-to-attack conversion; the server still validates the step.
                 let previous = self.bump_attacks;
                 self.bump_attacks = BumpAttacks::Off;

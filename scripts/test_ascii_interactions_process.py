@@ -259,6 +259,79 @@ class AsciiInteractionProcesses(ProcessTestCase):
         self.assertEqual([row[-1][-1] for row in baseline["floor"] if row[3]], [LARGE_PILE] * 2)
         self.assertEqual(refused, baseline, "auto-pickup refusal changed the paid walk boundary")
 
+    def test_control_transfer_restores_live_auto_pickup_instead_of_launch_filters(self):
+        self.server(scenario=self.pickup_stack_package(pile_quantity=3))
+        window = self.launch("tor-client-ascii", [
+            "--connect", self.address, "--automation", "--auto-pickup", "wand",
+        ])
+        self.ascii_frame(window, lambda f: f["has_control"] and not f["busy"])
+        self.assertEqual(self.key(window, "pickup_options")["pickup_options"]["categories"], ["wand"])
+        self.key(window, "wait")  # Space adds Miscellaneous to the launch filters.
+        self.assertTrue(self.key(window, "enter")["auto_pickup_on"])
+        self.assertFalse(self.key(window, "release")["has_control"])
+        self.assertFalse(self.key(window, "toggle_auto_pickup")["auto_pickup_on"])
+        self.assertTrue(self.key(window, "control")["auto_pickup_on"])
+        options = self.key(window, "pickup_options")["pickup_options"]
+        self.assertCountEqual(options["categories"], ["misc", "wand"])
+        self.key(window, "escape")
+        self.assertFalse(self.key(window, "toggle_auto_pickup")["auto_pickup_on"])
+        self.key(window, "release")
+        self.assertFalse(self.key(window, "control")["auto_pickup_on"])
+
+    def test_live_auto_pickup_toggle_preserves_filters_and_costs_no_turn(self):
+        self.server(scenario=self.pickup_stack_package(pile_quantity=3))
+        window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
+
+        def ready(frame):
+            return (frame["state"] and not frame["busy"] and frame["observation_current"]
+                    and frame["can_admit_intention"])
+
+        initial = self.ascii_frame(window, ready)
+        native = self.native_keys(window)
+
+        def press(name, reported, *, shift=False):
+            if shift:
+                native("Shift_L", True)
+            try:
+                return self.native_press(window, native, name, reported, wait_for_simulation=False)
+            finally:
+                if shift:
+                    native("Shift_L", False)
+
+        def applied(frame, on):
+            if not ready(frame) or frame["auto_pickup_on"] != on:
+                frame = self.ascii_frame(window, lambda f: ready(f) and f["auto_pickup_on"] == on)
+            self.assertIsNone(frame["pickup_options"])
+            return frame["state"]["observation"]["tick"]
+
+        def walk(name, total):
+            def collected(frame):
+                return ready(frame) and sum(int(item["quantity"]) for item in
+                                            frame["state"]["observation"]["inventory"]
+                                            if item["name"] == "stack token") == total
+            frame = self.native_press(window, native, name, name.lower(), wait_for_ready=True,
+                                      wait_for_admission=True)
+            return frame if collected(frame) else self.ascii_frame(window, collected)
+
+        self.assertFalse(initial["auto_pickup_on"])
+        tick = initial["state"]["observation"]["tick"]
+        options = press("o", "pickup_options", shift=True)
+        self.assertEqual(len(options["pickup_options"]["categories"]), 14)
+        press("Tab", "tab")
+        selected = press("space", "wait")
+        self.assertEqual(selected["pickup_options"]["categories"], ["misc"])
+        self.assertEqual(applied(press("Return", "enter"), True), tick)
+        self.assertEqual(applied(press("2", "toggle_auto_pickup", shift=True), False), tick)
+        walk("Right", 2)
+        back = walk("Left", 2)
+        self.assertEqual(applied(press("2", "toggle_auto_pickup", shift=True), True),
+                         back["state"]["observation"]["tick"])
+        restored = press("o", "pickup_options", shift=True)
+        self.assertEqual(restored["pickup_options"], selected["pickup_options"])
+        press("Tab", "tab")
+        press("Escape", "escape")
+        walk("Right", 8)
+
     def test_auto_pickup_applies_on_the_first_landing_but_not_immediately_after_drop(self):
         package = self.pickup_stack_package(pile_quantity=3)
         self.server(scenario=package)
@@ -371,8 +444,8 @@ class AsciiInteractionProcesses(ProcessTestCase):
         swaps = {
             'archetype = "rogue.mace", quantity = 1, equipped_slot = 0':
                 'archetype = "rogue.mace", quantity = 1',
-            'archetype = "rogue.shortbow", quantity = 1 },\n  # Rogue':
-                'archetype = "rogue.shortbow", quantity = 1, equipped_slot = 0 },\n  # Rogue',
+            'archetype = "rogue.starting_shortbow", quantity = 1 },\n  # Rogue':
+                'archetype = "rogue.starting_shortbow", quantity = 1, equipped_slot = 0 },\n  # Rogue',
             '{ archetype = "rogue.arrow", quantity = { kind = "uniform", minimum = 25, maximum = 39 } },':
                 '{ archetype = "rogue.arrow", quantity = 2 },\n'
                 '  { archetype = "rogue.spare_arrow", quantity = 3 },',
@@ -555,7 +628,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
             ("identity item.wand.wand-light", "wand", "/", None),
             ("recipe rogue.generated_mace", "mace", ")", 0xF2A084),
             ("recipe rogue.generated_ring_mail", "ring mail", "[", 0x92C4F4),
-            ("identity item.scroll.teleportation", "scroll titled", "?", 0xF4DF9B),
+            ("identity item.scroll.teleportation", "scroll titled", "?", 0xFFFFFF),
             ("identity item.potion.hallucination", "potion", "!", None),
         ]
         # Nearby known empty floor columns so no creature, door or pre-existing item

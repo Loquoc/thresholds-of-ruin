@@ -2,7 +2,7 @@
 //!
 //! Population profiles repeat the same monster and item definitions across
 //! dozens of depth bands and stages. Pooling unique [`PreparedActor`] and
-//! [`ItemSpec`] entries in deterministic first-reference order eliminates that
+//! [`ItemRecipe`] entries in deterministic first-reference order eliminates that
 //! duplication while failing closed on duplicate, unreferenced, or out-of-range
 //! pool entries.
 use super::*;
@@ -15,7 +15,7 @@ const MAX_POOLED_ITEM_SPECS: usize = 4096;
 struct PooledPlanRef<'a> {
     protagonist: ActorId,
     actors: Vec<&'a PreparedActor>,
-    item_specs: Vec<&'a ItemSpec>,
+    item_specs: Vec<&'a ItemRecipe>,
     carried_item_pools: BTreeMap<&'a str, PooledCarriedItemPoolRef<'a>>,
     profiles: BTreeMap<&'a str, PooledProfileRef<'a>>,
 }
@@ -120,7 +120,7 @@ fn intern<'a, T: Eq>(pool: &mut Vec<&'a T>, value: &'a T) -> usize {
 
 fn encode_item_choice<'a>(
     choice: &'a PreparedItemChoice,
-    item_specs: &mut Vec<&'a ItemSpec>,
+    item_specs: &mut Vec<&'a ItemRecipe>,
 ) -> PooledItemChoiceRef<'a> {
     PooledItemChoiceRef {
         content: &choice.content,
@@ -132,7 +132,7 @@ fn encode_item_choice<'a>(
 
 fn encode_item_bands<'a>(
     bands: &'a [DepthBand<PreparedItemChoice>],
-    item_specs: &mut Vec<&'a ItemSpec>,
+    item_specs: &mut Vec<&'a ItemRecipe>,
 ) -> Vec<PooledDepthBandRef<PooledItemChoiceRef<'a>>> {
     bands
         .iter()
@@ -424,8 +424,8 @@ fn read_actor_pool<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PreparedActor>
     Ok(crate::bounded::Bounded::<PreparedActor, MAX_POOLED_ACTORS>::deserialize(d)?.0)
 }
 
-fn read_item_spec_pool<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ItemSpec>, D::Error> {
-    Ok(crate::bounded::Bounded::<ItemSpec, MAX_POOLED_ITEM_SPECS>::deserialize(d)?.0)
+fn read_item_spec_pool<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ItemRecipe>, D::Error> {
+    Ok(crate::bounded::Bounded::<ItemRecipe, MAX_POOLED_ITEM_SPECS>::deserialize(d)?.0)
 }
 
 fn all_unique<T: Eq>(values: &[T]) -> bool {
@@ -439,7 +439,7 @@ fn all_unique<T: Eq>(values: &[T]) -> bool {
 
 fn decode_item_choice<E: serde::de::Error>(
     choice: PooledItemChoice,
-    item_specs: &[ItemSpec],
+    item_specs: &[ItemRecipe],
     used_items: &mut [bool],
 ) -> Result<PreparedItemChoice, E> {
     let spec = item_specs
@@ -456,7 +456,7 @@ fn decode_item_choice<E: serde::de::Error>(
 
 fn decode_item_bands<E: serde::de::Error>(
     bands: Vec<PooledDepthBand<PooledItemChoice>>,
-    item_specs: &[ItemSpec],
+    item_specs: &[ItemRecipe],
     used_items: &mut [bool],
 ) -> Result<Vec<DepthBand<PreparedItemChoice>>, E> {
     bands
@@ -520,7 +520,7 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         #[serde(deserialize_with = "read_actor_pool")]
         actors: Vec<PreparedActor>,
         #[serde(deserialize_with = "read_item_spec_pool")]
-        item_specs: Vec<ItemSpec>,
+        item_specs: Vec<ItemRecipe>,
         #[serde(deserialize_with = "read_pooled_carried_pools")]
         carried_item_pools: BTreeMap<String, PooledCarriedItemPool>,
         #[serde(deserialize_with = "read_pooled_profiles")]

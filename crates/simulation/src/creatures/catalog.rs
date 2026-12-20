@@ -430,7 +430,6 @@ impl Content {
                     || !spec.stackable
                     || spec.concealed
                     || spec.magical
-                    || spec.equipment_generation.is_some()
                     || spec.validate_rules(&content.rules).is_err()
             })
         {

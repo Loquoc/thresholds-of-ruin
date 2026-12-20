@@ -42,6 +42,25 @@ placement are separate from connection identity. A seeded finite extent is a
 pure topology decision; an open family's operational budget is a resource limit,
 not a secretly generated final floor or victory condition.
 
+## Item creation
+
+A typed item definition supplies an ordinary recipe unless its key has an
+explicit replacement. Additional recipes reference a definition in the same
+source unit. Lowering checks the original table, limits expanded size and
+retains keys for placement, wizard selection and population weights. Low-level
+archetypes remain a combined authoring form. Both paths compile to
+[`ItemRecipe`](../../crates/simulation/src/item_recipe.rs), with a resolved
+definition and separate initialization. Saved pending work keeps those inputs.
+A live stack keeps the realized state, a diagnostic origin and its definition.
+Checkpoint restore shares structurally equal definitions without consulting
+the installed package.
+
+Device capacity constrains both initial draws and continuing charge knowledge.
+Ordinary trap ammunition retains its recipe key without an equipment roll.
+At death, the body captures the actor, tick and appearance privately. Only
+the existing appearance projection reaches authorized observers. The death
+clock and actor ID never become authored definition properties.
+
 ## Syntax decision
 
 TOML remains the sole declarative schema frontend because the hard examples can be

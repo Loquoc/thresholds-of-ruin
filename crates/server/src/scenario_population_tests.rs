@@ -1199,7 +1199,7 @@ fn actual_rogue_birth_pools_compile_and_round_trip_without_source_files() {
             }
         );
         assert_eq!(
-            arrow.spec.equipment_generation,
+            arrow.spec.initialization.equipment_generation,
             Some(tor_simulation::EquipmentGeneration::Weapon {
                 curse_percent: 10,
                 enchant_percent: 5,

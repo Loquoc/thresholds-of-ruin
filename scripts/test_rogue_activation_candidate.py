@@ -720,7 +720,7 @@ class RogueActivationCandidateTests(unittest.TestCase):
         self.assertEqual(activation["protagonist"], "selected_character")
         self.assertEqual(candidate["characters"], original["characters"])
         self.assertEqual(candidate["procedural_worlds"], original["procedural_worlds"])
-        self.assertEqual(candidate["capabilities"], {"npc_stair_traversal": False})
+        self.assertEqual(candidate["capabilities"], {"npc_stair_traversal": True})
         self.assertNotIn("objective", candidate)
         stages = activation["profiles"]["rogue.low_depth"]["stages"]
         self.assertEqual(stages[0]["count"], [4, 4])

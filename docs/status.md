@@ -24,18 +24,16 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **107**, scenario format **38**,
-ruleset **`interactions-v73`**, scenario validator **`tor-scenario-52`**.
-Unsupported identities are rejected rather than migrated. Save format 107
-issues queued-intention identities from the region of the actor that queued
-them, as actor and item identities are, and records each region's counter.
-Save format 106 retains scenario livery recipes and assignments. Protocol 96
-carries the visible finishes through ordinary asset names. Finish existing
-format-106 games with the [format-106 build](https://github.com/Loquoc/thresholds-of-ruin/blob/2e2f6004150dcb0c4f2ee97de4aaff825ad5cd3d/README.md#play-from-source).
+**Current formats:** protocol **96**, save format **108**, scenario format **39**,
+ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
+Unsupported identities are rejected rather than migrated. Save format 108
+separates future item recipes from realized stacks. Scenario format 39
+supports named item recipes. Protocol 96 is unchanged. Finish existing
+format-107 games with the [format-107 build](https://github.com/Loquoc/thresholds-of-ruin/blob/1aa48cbf9b380bbf47eccf8d6d5eb0b588e5b8b1/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **27**, ContentPackage **36** and
+Independent compiled inputs are RulesInput **27**, ContentPackage **37** and
 RegionInput **10**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v6`**. Other guides link here instead of duplicating version lists.
@@ -54,7 +52,7 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 | Advancement | Ordinary purchases/respec, fixed choices, expertise and retained Intellect learning, earned XP, body/personal ownership, drain/restoration | [Progression](reference/progression.md), [player controls](play/advancement.md) |
 | World | Region-local 3D geometry, 24 portal rotations, finite volumes, multi-cell bodies, gravity, cardinal/diagonal movement, doors and paired stairs | [Geometry](architecture/geometry.md), [movement](reference/movement.md) |
 | Planes | Coexisting planes: overlaps and overlap ranges, authored, derived and generated-family plane regions, overlap-group residency, shifting with stays and returns, the `plane_shift` effect, plane movement modes, perception channels, plane knowledge, cross-plane strikes and glimpses, and engine-assigned family identity blocks | [Planes](reference/planes.md), [plan](plans/planes.md) |
-| Perception and AI | Illuminated eye-based sight, awareness/contact, checked private discovery/guise recognition, remembered navigation and bounded knowledge-limited tactics | [Perception](architecture/perception.md), [AI](reference/ai.md) |
+| Perception and AI | Remembered rooms across offscreen bends, illuminated eye-based sight, awareness/contact, combat engagement for awake lair residents, checked private discovery/guise recognition, remembered navigation and bounded knowledge-limited tactics | [Perception](architecture/perception.md), [AI](reference/ai.md) |
 | Regions | Lazy authored/generated content, active/frozen/detached state, no frozen-time catch-up, load-only spatial preparation and first-entry activation | [Streaming](architecture/streaming.md), [spatial registry](architecture/spatial-registry.md) |
 | Sessions and storage | Authenticated loopback WebSockets, save-aware command admission, ordered causal outcomes separate from demand-driven pictures, journaling, durability barriers, checkpoints/replay and bounded wizard rewind | [Wire lifecycle](reference/protocol-lifecycle.md), [protocol](reference/protocol.md), [persistence](architecture/persistence.md) |
 | Authoring and generation | Strict modular TOML, canonical compiled bundles, shared rules imports/overrides, deterministic independent stages and compact lazy world families | [Packages](reference/scenario-packages.md), [generation](reference/generation.md) |

@@ -4,6 +4,7 @@ Production effects, conditions, species, appearances and assets remain unchanged
 A distinct human-derived speed-zero fixture species and exempt external owners
 isolate ordinary paid clocks. This module launches no process on import.
 """
+from rogue_item_table import resolve_item_recipes
 import copy
 import json
 import sqlite3
@@ -35,7 +36,7 @@ def fixture(*, paging=False, mapping=False, certified=True, production=PRODUCTIO
     def read(name):
         return tomllib.loads((production / name).read_text(encoding="utf-8"))
     source = read("scenario.toml")
-    items = read("catalog/items.toml")
+    items = resolve_item_recipes(read("catalog/items.toml"))
     species = read("catalog/creatures.toml")["creatures"]["species"]
     actors = read("catalog/actors.toml")["actors"]
     bodies = read("catalog/bodies.toml")["creatures"]["body_packages"]

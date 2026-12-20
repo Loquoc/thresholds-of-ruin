@@ -114,7 +114,8 @@ fn configured(depth: u32, base: usize, destination: u64) -> (Game, CreatureBuild
                     content: "marker".into(),
                     weight: 1,
                     quantity: tor_simulation::quantity::QuantityExpr::Fixed { quantity: 1 },
-                    spec: ItemSpec::ordinary("item.test.marker".parse().unwrap(), "marker".into()),
+                    spec: ItemSpec::ordinary("item.test.marker".parse().unwrap(), "marker".into())
+                        .into(),
                 }],
             }],
         },

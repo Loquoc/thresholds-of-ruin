@@ -168,7 +168,7 @@ class RogueTechniquesProcesses(ProcessTestCase):
         self.assertNotEqual(underfoot(current["state"])["key"], before)
         return current, target
 
-    def apply_first_technique(self, character, selection, identity, *, seed=42):
+    def apply_first_technique(self, character, selection, identity, *, seed):
         self.server(scenario=fixed_walkthrough_package(self), seed=seed, character=character)
         # Current observations and transient events are asserted, not map memory.
         player, _ = self.client(actor=character, omit_memory=True, compact_background=True)
@@ -214,7 +214,7 @@ class RogueTechniquesProcesses(ProcessTestCase):
         self.fail(f"{identity} did not apply within the disclosed exploration bound: {outcomes}")
 
     def test_warrior_first_rattling_blow_applies_to_an_ordinary_visible_foe(self):
-        self.apply_first_technique(1, "talent rattling_blow", "rattling_blow")
+        self.apply_first_technique(1, "talent rattling_blow", "rattling_blow", seed=1)
 
     def test_mage_first_cold_lance_applies_to_an_ordinary_visible_foe(self):
         # Seed 1: the Mage's owner-keyed draws (scripts/rules_draws.py) leave
@@ -224,7 +224,8 @@ class RogueTechniquesProcesses(ProcessTestCase):
         self.assertNotIn("spark_lance_fire", content_ids(combat(current)["own_stats"]["abilities"]))
 
     def test_bind_wounds_heals_combat_injury_spends_one_bandage_and_obeys_cooldown(self):
-        self.server(scenario=fixed_walkthrough_package(self), seed=42)
+        # This flat-floor combat route reaches a foe before a trapdoor on seed 1.
+        self.server(scenario=fixed_walkthrough_package(self), seed=1)
         # This witness inspects stock/HP/cooldown at the queued ACK itself,
         # so request full derived frames, not compact background diagnostics.
         player, current = self.client(omit_memory=True)

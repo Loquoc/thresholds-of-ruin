@@ -85,26 +85,34 @@ impl Game {
                     )
                 })
         });
-        // Retained work resumes its frozen operands; it does not acquire a new
-        // enemy, refresh memory or reroll a sensory cue.
+        let mut target = behavior.engagement.and_then(|entry| {
+            view.visible_actors.iter().find(|other| {
+                other.id == entry.target
+                    && self.awareness_allows_target(id, other.id)
+                    && other.disclosure.reference() == Some(entry.reference)
+            })
+        });
+        // Search also covers idle exploration. Require evidence that the
+        // last sighting was visited before continuing a sweep away from it.
+        let sweeping = behavior.engagement.is_some_and(|entry| {
+            view.location == entry.location
+                || (ai.state == State::Search && ai.visits.get(&entry.location).is_some())
+        });
+        // Retained work resumes frozen operands without refreshing memory.
         if refresh {
-            if let Some(engagement) = behavior.engagement.as_mut() {
-                if let Some(visible) = view.visible_actors.iter().find(|other| {
-                    other.id == engagement.target
-                        && self.awareness_allows_target(id, other.id)
-                        && other.disclosure.reference() == Some(engagement.reference)
-                }) {
-                    engagement.location = visible.location;
-                    engagement.last_seen = self.actor_clock(id);
-                } else if view.location == engagement.location {
-                    behavior.engagement = None;
-                }
+            if let (Some(engagement), Some(visible)) = (&mut behavior.engagement, target) {
+                engagement.location = visible.location;
+                engagement.last_seen = self.actor_clock(id);
             }
             // A greedy species pursues known Gold it can safely collect and
             // acquires a visible hostile only when there is none.
             let acquires = wandering_target.is_some()
                 || match policy.disposition {
-                    crate::behavior::Disposition::Passive => false,
+                    // An awake lair resident can engage until it actually
+                    // sleeps again, even after its minimum awake time expires.
+                    crate::behavior::Disposition::Passive => actor
+                        .natural_rest
+                        .is_some_and(|rest| !rest.phase.sleeping()),
                     crate::behavior::Disposition::Mean => true,
                     crate::behavior::Disposition::Greedy => {
                         self.exposed_to_visible_hostile(id, view.location, view)
@@ -113,8 +121,13 @@ impl Game {
                             })
                     }
                 };
-            if behavior.engagement.is_none() && policy.memory_ticks > 0 && acquires {
+            // A bystander cannot erase a live lead. Replace it only when
+            // the actor would actually acquire the newly disclosed foe.
+            let can_switch = sweeping && target.is_none();
+            if (behavior.engagement.is_none() || can_switch) && policy.memory_ticks > 0 && acquires
+            {
                 if let Some(visible) = candidate {
+                    target = Some(visible);
                     behavior.engagement = Some(crate::behavior::Engagement {
                         target: visible.id,
                         reference: visible.disclosure.reference().expect("disclosed foe"),
@@ -124,13 +137,6 @@ impl Game {
                 }
             }
         }
-        let target = behavior.engagement.and_then(|entry| {
-            view.visible_actors.iter().find(|other| {
-                other.id == entry.target
-                    && self.awareness_allows_target(id, other.id)
-                    && other.disclosure.reference() == Some(entry.reference)
-            })
-        });
         let forced_flee = self.forced_flee_location(id);
         let alert = actor.awareness.alert_at(self.actor_clock(id));
         let threat = forced_flee
@@ -152,6 +158,9 @@ impl Game {
             .find(|(low, known, _)| *low == frightened && *known == threat.is_some())
             .unwrap()
             .2;
+        if ai.state == State::Attack && target.is_none() && sweeping {
+            ai.state = State::Search;
+        }
         Some(EncounterFacts {
             sensed_target: target.map(|target| target.id),
             threat,
@@ -162,14 +171,14 @@ impl Game {
 
     /// After care, erratic movement, escape and frozen-prefix fallback: defense,
     /// tactical attack/reposition, then remembered pursuit. Temporary occupancy
-    /// leaves the exact lead intact; no static route still releases the draft.
+    /// leaves the exact lead intact. Lost mobile targets warrant a local search.
     pub(super) fn choose_ai_engagement(
         &self,
         id: ActorId,
         ai: &mut Ai,
         behavior: &mut Behavior,
         snapshot: &DecisionSnapshot,
-        route: &mut impl FnMut(Location) -> Option<Vec<TravelStep>>,
+        mut search: Option<&mut crate::travel::RouteSearch<'_>>,
         sensed_target: Option<ActorId>,
     ) -> Option<AiChoice> {
         let view = &snapshot.view;
@@ -182,20 +191,16 @@ impl Game {
         }
         if let Some(crate::behavior::Engagement {
             target,
-            reference,
             location: at,
             ..
         }) = behavior.engagement
         {
+            if ai.state == State::Search && sensed_target.is_none() {
+                return Some(self.lost_target_choice(id, ai, view, at, search.as_deref()));
+            }
             // Remembered positions support pursuit, but only a currently
             // disclosed target can prompt a paid technique.
-            if ai.state != State::Flee
-                && view.visible_actors.iter().any(|actor| {
-                    actor.id == target
-                        && self.awareness_allows_target(id, target)
-                        && actor.disclosure.reference() == Some(reference)
-                })
-            {
+            if ai.state != State::Flee && sensed_target == Some(target) {
                 if let Some(direction) =
                     self.ai_ranged_reposition(id, target, &snapshot.sight, &snapshot.scene, view)
                 {
@@ -211,13 +216,7 @@ impl Game {
                     return Some(ability);
                 }
             }
-            if ai.state == State::Flee
-                && view.visible_actors.iter().any(|actor| {
-                    actor.id == target
-                        && self.awareness_allows_target(id, target)
-                        && actor.disclosure.reference() == Some(reference)
-                })
-            {
+            if ai.state == State::Flee && sensed_target == Some(target) {
                 if let Some(ability) = self.choose_ai_ability(
                     id,
                     target,
@@ -240,8 +239,13 @@ impl Game {
                 if goal_blocked {
                     return Some(AiChoice::Request(Action::Wait));
                 }
-                if let Some(step) = route(at).and_then(|r| r.first().copied()) {
+                if let Some(step) = search
+                    .as_mut()
+                    .and_then(|map| map.route(at).ok())
+                    .and_then(|r| r.first().copied())
+                {
                     if self.actor_translation(id, step.direction).is_some() {
+                        ai.note_visit(view.location);
                         return Some(AiChoice::Request(Action::Move(step.direction)));
                     }
                     if self.step_refusal(id, step.direction) == crate::GameError::Occupied {
@@ -253,8 +257,11 @@ impl Game {
                         return Some(AiChoice::Request(next.map_or(Action::Wait, Action::Move)));
                     }
                 }
-                behavior.engagement = None;
                 ai.state = State::Search;
+                if sensed_target.is_none() && !self.actors[&id].locomotion().stationary {
+                    return Some(self.lost_target_choice(id, ai, view, at, search.as_deref()));
+                }
+                behavior.engagement = None;
             }
         }
         None

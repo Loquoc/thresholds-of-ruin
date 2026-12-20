@@ -228,10 +228,7 @@ fn fixture_with_options(
     spec.concealed = true;
     spec.device = Some(crate::DeviceSpec {
         ability: crate::content_ids::AbilityId::new("fixture_ray").unwrap(),
-        initial_charges: crate::ChargeRange {
-            minimum: 3,
-            maximum: 3,
-        },
+        capacity: 3,
         discovery,
     });
     let item = game

@@ -584,6 +584,10 @@ fn reusable_arrow_misses_leave_real_ordinary_ammunition_and_do_not_repeat_in_pla
     assert!(game
         .items
         .iter()
+        .all(|(_, item)| item.origin == crate::ItemOrigin::Recipe("fixture.arrow".into())));
+    assert!(game
+        .items
+        .iter()
         .all(|(_, item)| item.spec.projectile.is_some() && !item.spec.magical));
 }
 #[test]

@@ -1,7 +1,7 @@
 # A generated family derived onto the Ethereal Plane: every generated room has
 # a shadow in the family's identity block. The run starts by shifting the
 # character. Validate after every edit.
-format = 38
+format = 39
 id = "planes-generated"
 version = "1.0"
 ruleset = "rules.toml"
