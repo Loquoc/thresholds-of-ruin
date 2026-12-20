@@ -3,13 +3,13 @@
   "hz": 50,
   "viewport": [864, 540],
   "actors": [
-    {"id": "left", "model": "Phantom", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, 0, 0], "yaw": 0},
-    {"id": "right", "model": "Wraith", "seed": 42, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [0.76, 0, 0], "yaw": 0}
+    {"id": "left", "model": "Phantom", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, -0.5, 0], "yaw": 0},
+    {"id": "right", "model": "Wraith", "seed": 42, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [0.76, -0.5, 0], "yaw": 0}
   ],
   "cameras": [
-    {"id": "front", "position": [0, 1.32, 4.1], "target": [0, 0.74, 0.52], "fov_degrees": 34},
-    {"id": "side", "position": [6, 6, 0.52], "target": [-0.76, 0.65, 0.52], "fov_degrees": 34},
-    {"id": "play", "position": [0, 5.8, 4.52], "target": [0, 0.65, 0.52], "fov_degrees": 40}
+    {"id": "front", "position": [0, 0.82, 4.1], "target": [0, 0.24, 0.52], "fov_degrees": 34},
+    {"id": "side", "position": [6, 5.5, 0.52], "target": [-0.76, 0.15, 0.52], "fov_degrees": 34},
+    {"id": "play", "position": [0, 5.3, 4.52], "target": [0, 0.15, 0.52], "fov_degrees": 40}
   ],
   "events": [
     {"tick": 1, "actor": "left", "operation": {"type": "velocity", "value": [0, 0, 0.85]}},
