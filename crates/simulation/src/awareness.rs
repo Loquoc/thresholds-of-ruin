@@ -1,5 +1,6 @@
 //! Committed sensory events own awareness contests. Queries only read receipts.
 //! Location alerts are snapshots, never actor references or identification.
+use crate::mutation::MutationStamp;
 use crate::{ActorId, Game, GameError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -227,18 +228,40 @@ struct PersonalContactWitness {
 }
 #[derive(Clone, Debug)]
 struct AwarenessWitness {
+    tick: u64,
     world: tor_world::PerceptionSnapshot,
-    actors: u64,
-    eligible: Vec<ActorId>,
     hostility: crate::combat::Hostility,
-    personal: Vec<PersonalContactWitness>,
-    /// False once contacts may have changed outside reconciliation, so the
-    /// global comparison above can no longer prove everything settled.
-    settled: bool,
+    /// Eligible observers, ascending, each with its personal engagement and
+    /// the record stamp its footprint was noted at, if it has one.
+    eligible: Vec<(PersonalContactWitness, Option<MutationStamp>)>,
+    /// AI actors passed over as frozen, ascending: thawing publishes nothing.
+    frozen: Vec<ActorId>,
+    /// The AI directory then, so a later pass finds the actors whose AI
+    /// changed without a publication of their record.
+    ai: crate::chunked_map::ChunkedMap<ActorId, crate::ai::Ai>,
     /// The publication these contacts were reconciled in, so the next
     /// reconciliation can skip observers nothing has reached since.
     base: crate::affected_observers::ChangeBase,
 }
+
+impl AwarenessWitness {
+    fn entry(&self, observer: ActorId) -> Option<&(PersonalContactWitness, Option<MutationStamp>)> {
+        self.eligible
+            .binary_search_by_key(&observer, |(personal, _)| personal.observer)
+            .ok()
+            .map(|index| &self.eligible[index])
+    }
+}
+/// Which awareness pass chooses candidates: they read different senses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass<'a> {
+    /// Contact reconciliation, which reads only the eye scene.
+    Reconciliation,
+    /// An attack's listeners, who may see the attacker's body or hear one of
+    /// these cells.
+    AttackListeners { sounds: &'a [Location] },
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AwarenessContexts(tor_world::Shared<Option<AwarenessWitness>>);
 
@@ -379,52 +402,50 @@ impl Game {
         if self.lifecycle.initial_awareness_deferred {
             return Ok(());
         }
-        let observers: Vec<_> = self
-            .combat
-            .ai
-            .keys()
-            .copied()
-            .filter(|id| self.awareness_eligible(*id))
-            .collect();
         let world = self.world.perception_snapshot();
-        let actors = self.actors.visibility_epoch();
-        let personal: Vec<_> = observers
-            .iter()
-            .map(|id| PersonalContactWitness {
-                observer: *id,
-                contact: self.actors[id]
-                    .engagement_at(self.actor_clock(*id))
-                    .map(|contact| (contact.target, contact.reference)),
-            })
-            .collect();
-        if self
-            .lifecycle
-            .awareness_contexts
-            .0
-            .as_ref()
-            .is_some_and(|old| {
-                old.settled
-                    && old.world == world
-                    && old.actors == actors
-                    && old.eligible == observers
-                    && old.personal == personal
-                    && old.hostility == self.combat.hostility
-            })
-        {
-            return Ok(());
+        let previous = self.lifecycle.awareness_contexts.0.clone();
+        let scope = self
+            .awareness_record(&previous)
+            .and_then(|old| Some((old, self.changes_since_base(&old.base, [])?)));
+        if let Some((old, changes)) = &scope {
+            if changes.observers.is_empty()
+                && changes.regions.is_empty()
+                && self.combat.ai.changed_keys(&old.ai).is_empty()
+                && old.frozen.iter().all(|id| self.actor_frozen(*id))
+            {
+                // Nothing changed since every observer was reconciled, and
+                // none thawed.
+                return Ok(());
+            }
         }
-        let unaffected = self.awareness_unaffected(&observers, &personal);
-        let mut reviewed = Vec::with_capacity(observers.len());
-        for &observer in &observers {
+        // Every eligible observer, and the footprint stamp that proves it
+        // unaffected, if one does.
+        let candidates: Vec<(ActorId, Option<Option<MutationStamp>>)> = match &scope {
+            Some((old, changes)) => {
+                self.awareness_candidates(old, changes, &changes.regions, Pass::Reconciliation)
+            }
+            None => self.combat.ai.keys().map(|id| (*id, None)).collect(),
+        };
+        let mut eligible = Vec::with_capacity(candidates.len());
+        let mut frozen = Vec::new();
+        let mut reviewed = Vec::with_capacity(candidates.len());
+        for &(observer, unaffected) in &candidates {
+            if self.actor_frozen(observer) {
+                frozen.push(observer);
+                continue;
+            }
+            if let Some(stamp) = unaffected {
+                #[cfg(debug_assertions)]
+                crate::read_set::unrecorded(|| self.assert_awareness_unaffected(observer));
+                crate::diagnostics::awareness_observers_unaffected();
+                let old = scope.as_ref().expect("a proof has a record").0;
+                eligible.push((old_entry(old, observer).0.clone(), stamp));
+                continue;
+            }
             if !self.awareness_eligible(observer) {
                 continue;
             }
-            if unaffected.contains(&observer) {
-                #[cfg(debug_assertions)]
-                self.assert_awareness_unaffected(observer);
-                crate::diagnostics::awareness_observers_unaffected();
-                continue;
-            }
+            let personal = self.personal_contact(observer);
             let (contacts, projected) = self.reconciled_contacts(observer)?;
             // Reclassification is causal even when its result is unchanged.
             // Avoid publishing a no-op actor write: it would detach snapshots
@@ -438,52 +459,172 @@ impl Game {
             if projected {
                 reviewed.push(observer);
             }
+            eligible.push((personal, None));
         }
         // Only projected observers have a scene to take a footprint from.
-        self.note_observer_footprints(reviewed)?;
+        self.note_observer_footprints(reviewed.iter().copied())?;
+        for (personal, stamp) in &mut eligible {
+            if stamp.is_none() && reviewed.binary_search(&personal.observer).is_ok() {
+                *stamp = self.actors.mutation_stamp(&personal.observer);
+            }
+        }
         let witness = AwarenessWitness {
+            tick: self.tick,
             world,
-            actors,
-            eligible: observers,
-            personal,
             hostility: self.combat.hostility.clone(),
-            settled: true,
+            eligible,
+            frozen,
+            ai: self.combat.ai.clone(),
             base: self.change_base(),
         };
         self.lifecycle.awareness_contexts.0 = tor_world::Shared::new(Some(witness));
         Ok(())
     }
-    /// AI observers whose contacts are proven unchanged since the last
-    /// reconciliation: still eligible, with the same personal engagement, and
-    /// with a footprint that no actor or item change since then reaches.
-    /// Reconciling them would roll no contest and write nothing.
-    fn awareness_unaffected(
+
+    /// The record a reconciliation or attack at this instant measures from:
+    /// one taken at this tick, World perception and hostility. Using it reads
+    /// whether it was left settled.
+    fn awareness_record<'a>(
         &self,
-        observers: &[ActorId],
-        personal: &[PersonalContactWitness],
-    ) -> BTreeSet<ActorId> {
-        let Some(old) = self.lifecycle.awareness_contexts.0.as_ref() else {
-            return BTreeSet::new();
-        };
-        let Some(scope) = self.changes_since_base(&old.base, []) else {
-            return BTreeSet::new();
-        };
-        let unchanged = observers
-            .iter()
-            .zip(personal)
-            .filter(|(observer, witness)| {
-                // Personal witnesses exist only for observers that were eligible
-                // then, so a newly eligible observer is reconciled.
-                old.personal
-                    .binary_search_by_key(*observer, |old| old.observer)
-                    .is_ok_and(|index| old.personal[index] == **witness)
-            });
-        // A changed observer, carrier or selection fails the footprint's own
-        // stamp, body region or selection check.
-        self.footprint_view()
-            .excluded(unchanged.map(|(observer, _)| *observer), &scope.regions)
-            .iter()
+        previous: &'a tor_world::Shared<Option<AwarenessWitness>>,
+    ) -> Option<&'a AwarenessWitness> {
+        let old = Option::as_ref(&**previous).filter(|old| {
+            old.tick == self.tick
+                && old.world == self.world.perception_snapshot()
+                && old.hostility == self.combat.hostility
+        })?;
+        crate::read_set::world(crate::WorldState::AwarenessSettlement);
+        Some(old)
+    }
+
+    /// Whether the latest reconciliation is the record a later one at this
+    /// instant measures from, and if so whether nothing changed since. A
+    /// transition that leaves an unsettled record, or changes its
+    /// settlement, writes [`crate::WorldState::AwarenessSettlement`].
+    pub(crate) fn awareness_settled(&self) -> Option<bool> {
+        let old = Option::as_ref(&*self.lifecycle.awareness_contexts.0).filter(|old| {
+            old.tick == self.tick
+                && old.world == self.world.perception_snapshot()
+                && old.hostility == self.combat.hostility
+        })?;
+        Some(crate::read_set::unrecorded(|| {
+            self.combat.ai.changed_keys(&old.ai).is_empty()
+                && self
+                    .changes_since_base(&old.base, [])
+                    .is_some_and(|changes| {
+                        changes.observers.is_empty() && changes.regions.is_empty()
+                    })
+        }))
+    }
+
+    /// Each AI actor an attack may reach, ascending, and whether its
+    /// footprint proves that it can see no body in `bodies` and hear none of
+    /// `sounds`.
+    fn attack_listeners(
+        &self,
+        bodies: &BTreeSet<tor_world::RegionId>,
+        sounds: &[Location],
+    ) -> Vec<(ActorId, bool)> {
+        let previous = self.lifecycle.awareness_contexts.0.clone();
+        if let Some(old) = self.awareness_record(&previous) {
+            if let Some(changes) = self.changes_since_base(&old.base, []) {
+                return self
+                    .awareness_candidates(old, &changes, bodies, Pass::AttackListeners { sounds })
+                    .into_iter()
+                    .map(|(id, proof)| (id, proof.is_some()))
+                    .collect();
+            }
+        }
+        // Without a record, the batched region exclusion: a footprint that
+        // misses every region the attack reaches misses its sounds too.
+        let mut reached = bodies.clone();
+        reached.extend(sounds.iter().map(|at| at.region));
+        let unreached = self
+            .footprint_view()
+            .excluded(self.combat.ai.keys().copied(), &reached);
+        self.combat
+            .ai
+            .keys()
+            .map(|id| (*id, unreached.contains(*id)))
             .collect()
+    }
+
+    fn personal_contact(&self, observer: ActorId) -> PersonalContactWitness {
+        PersonalContactWitness {
+            observer,
+            contact: self.actors[&observer]
+                .engagement_at(self.actor_clock(observer))
+                .map(|contact| (contact.target, contact.reference)),
+        }
+    }
+
+    /// The AI actors a pass at the record's tick considers, ascending, each
+    /// with the footprint stamp that proves it unaffected, if one does: it was
+    /// eligible then, with a current footprint that `regions` don't reach.
+    /// Eligibility and personal engagement follow the record and the clock,
+    /// and the frozen bit is checked live, so an unchanged observer stays
+    /// eligible as it was; every other AI actor was ineligible then and still
+    /// is. An actor `changes` names is read: it must still be eligible, and
+    /// for a reconciliation keep its engagement. No other actor is read.
+    ///
+    /// A reconciliation reads each observer's contacts from its eye scene,
+    /// never what it hears, so only the regions its footprint sees count. An
+    /// attack listener is reached by seeing a body in `regions` or by hearing
+    /// one of the attack's sound cells, which its footprint tests cell by
+    /// cell: hearing reaches into regions it covers only in part.
+    fn awareness_candidates(
+        &self,
+        old: &AwarenessWitness,
+        changes: &crate::affected_observers::ChangeScope,
+        regions: &BTreeSet<tor_world::RegionId>,
+        pass: Pass<'_>,
+    ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
+        let view = self.footprint_view();
+        let personal = pass == Pass::Reconciliation;
+        let unaffected = |observer, stamp| match pass {
+            Pass::Reconciliation => view.unseen(observer, stamp, regions),
+            Pass::AttackListeners { sounds } => view.unreached(observer, stamp, regions, sounds),
+        };
+        let mut candidates: std::collections::BTreeMap<_, _> = changes
+            .observers
+            .iter()
+            .copied()
+            .chain(self.combat.ai.changed_keys(&old.ai))
+            .chain(old.frozen.iter().copied())
+            // Without a recorded footprint, the proof reads the observer, as
+            // its visit would.
+            .chain(
+                old.eligible
+                    .iter()
+                    .filter(|(_, stamp)| stamp.is_none())
+                    .map(|(then, _)| then.observer),
+            )
+            .filter(|id| self.combat.ai.contains_key(id))
+            .map(|id| (id, None))
+            .collect();
+        for (observer, proof) in &mut candidates {
+            // A reconciliation also needs the engagement it settled then.
+            let then = old.entry(*observer).map(|(then, _)| then);
+            if personal && then.is_none() {
+                continue;
+            }
+            let stamp = self.actors.mutation_stamp(observer);
+            if stamp.is_some_and(|stamp| unaffected(*observer, stamp))
+                && self.awareness_eligible(*observer)
+                && then.is_none_or(|then| !personal || self.personal_contact(*observer) == *then)
+            {
+                *proof = Some(stamp);
+            }
+        }
+        for (then, stamp) in &old.eligible {
+            let observer = then.observer;
+            if candidates.contains_key(&observer) || !self.combat.ai.contains_key(&observer) {
+                continue;
+            }
+            let proven = stamp.is_some_and(|stamp| unaffected(observer, stamp));
+            candidates.insert(observer, proven.then_some(*stamp));
+        }
+        candidates.into_iter().collect()
     }
 
     #[cfg(debug_assertions)]
@@ -574,7 +715,9 @@ impl Game {
         Ok((contacts, true))
     }
     /// Whether `perceived_hostile` could hold for this observer and any
-    /// subject: it needs an engagement, or a faction enemy among the actors.
+    /// subject: it needs an engagement, or a faction with enemies. Whether
+    /// an enemy is there to perceive is the projection's question, asked of
+    /// the observer's own scene rather than of every actor.
     fn may_perceive_hostility(&self, observer: ActorId) -> bool {
         let Some(actor) = self.actors.get(&observer) else {
             return true;
@@ -582,21 +725,11 @@ impl Game {
         if actor.engagement_at(self.actor_clock(observer)).is_some() {
             return true;
         }
-        let Some(enemies) = actor
+        actor
             .combat
             .as_ref()
             .and_then(|combat| self.combat.hostility.get(&combat.identity.faction))
-            .filter(|enemies| !enemies.is_empty())
-        else {
-            return false;
-        };
-        self.actors.keys().any(|&subject| {
-            subject != observer
-                && self.actors[&subject]
-                    .combat
-                    .as_ref()
-                    .is_some_and(|combat| enemies.contains(&combat.identity.faction))
-        })
+            .is_some_and(|enemies| !enemies.is_empty())
     }
     fn observed_lair_adjacency(
         &self,
@@ -845,31 +978,35 @@ impl Game {
         let impact_at = impact
             .then(|| self.actors.get(&target).map(|actor| actor.location))
             .flatten();
-        // A listener hears only within its hearing scene and references only
-        // actors whose bodies it sees, both inside its footprint.
-        let mut reached = BTreeSet::new();
-        self.extend_body_regions(source, &mut reached);
-        reached.extend(impact_at.map(|at| at.region));
-        let unreached = self
-            .footprint_view()
-            .excluded(self.combat.ai.keys().copied(), &reached);
+        // A listener hears only cells of its hearing scene and references
+        // only actors whose bodies it sees, both inside its footprint.
+        let mut bodies = BTreeSet::new();
+        self.extend_body_regions(source, &mut bodies);
+        let sounds: Vec<Location> = std::iter::once(source_at).chain(impact_at).collect();
         let mut cues = Vec::new();
-        for listener in self.combat.ai.keys().copied() {
-            if listener == source || !self.awareness_eligible(listener) {
+        for (listener, unreached) in self.attack_listeners(&bodies, &sounds) {
+            if listener == source || self.actor_frozen(listener) {
                 continue;
             }
-            if unreached.contains(listener) {
+            // An unreached listener was eligible and is unchanged, so it
+            // still is; only a reached one is read.
+            if !unreached && !self.awareness_eligible(listener) {
+                continue;
+            }
+            if unreached {
                 #[cfg(debug_assertions)]
-                crate::diagnostics::uncounted(|| {
-                    let alert = self.attack_sound_alert(listener, source_at, impact_at);
-                    let view = self.observe_actor_references(listener);
-                    assert!(
-                        matches!(alert, Ok(None))
-                            && view.is_ok_and(|view| {
-                                view.visible_actors.iter().all(|actor| actor.id != source)
-                            }),
-                        "an attack listener outside the footprint would hear or see the attack"
-                    );
+                crate::read_set::unrecorded(|| {
+                    crate::diagnostics::uncounted(|| {
+                        let alert = self.attack_sound_alert(listener, source_at, impact_at);
+                        let view = self.observe_actor_references(listener);
+                        assert!(
+                            matches!(alert, Ok(None))
+                                && view.is_ok_and(|view| {
+                                    view.visible_actors.iter().all(|actor| actor.id != source)
+                                }),
+                            "an attack listener outside the footprint would hear or see the attack"
+                        );
+                    })
                 });
                 crate::diagnostics::attack_listeners_unaffected();
                 continue;
@@ -1092,10 +1229,7 @@ impl Game {
             }
         }
         // Listener writes publish their actors, so the base still localizes
-        // them; only the global settled proof is lost.
-        if let Some(witness) = self.lifecycle.awareness_contexts.0.as_mut() {
-            witness.settled = false;
-        }
+        // them.
         Ok(())
     }
 }
@@ -1967,4 +2101,12 @@ mod unavailable_execution_tests {
             Some(at(1, 3, 2))
         );
     }
+}
+
+fn old_entry(
+    old: &AwarenessWitness,
+    observer: ActorId,
+) -> &(PersonalContactWitness, Option<MutationStamp>) {
+    old.entry(observer)
+        .expect("an unaffected observer was eligible then")
 }

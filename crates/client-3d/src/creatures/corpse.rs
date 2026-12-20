@@ -50,7 +50,7 @@ pub struct Snuffed(Vec<(Entity, f32)>);
 pub fn snuff(
     mut commands: Commands,
     library: Option<Res<PropLibrary>>,
-    rigs: Query<(Entity, &Anim, Option<&Snuffed>), With<Rig>>,
+    rigs: Query<(Entity, &Anim, &Rig, Option<&Snuffed>)>,
     children: Query<&Children>,
     mut materials: Query<&mut MeshMaterial3d<StandardMaterial>>,
     mut lights: Query<&mut PointLight>,
@@ -58,8 +58,18 @@ pub fn snuff(
     let Some(library) = library else {
         return;
     };
-    for (entity, anim, snuffed) in &rigs {
+    for (entity, anim, rig, snuffed) in &rigs {
         let dead = anim.dead.is_some() && anim.death_fall() > 0.3;
+        // A dropped shield now has its own ground prop.
+        if dead != snuffed.is_some() {
+            if let Some(shield) = rig.shield {
+                commands.entity(shield).insert(if dead {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                });
+            }
+        }
         match (dead, snuffed) {
             (true, None) => {
                 let mut put_out = Vec::new();

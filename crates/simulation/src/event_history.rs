@@ -1275,7 +1275,7 @@ impl Game {
         if through > self.event_log.len() {
             return Err(invalid());
         }
-        let old = self.event_receipts.observers.get(&observer);
+        let old = self.receipt_row(observer);
         if old.is_some_and(|row| row.generation != self.event_receipts.generation) {
             return Err(invalid());
         }
@@ -1725,7 +1725,7 @@ impl Game {
         let Some(observer) = proof.observer else {
             return false;
         };
-        let row = self.event_receipts.observers.get(&observer);
+        let row = self.receipt_row(observer);
         proof.entries.iter().any(|entry| {
             if entry.teleport_visual()
                 && self.event_receipts.teleport_bindings >= crate::limits::TELEPORT_VISUAL_RECEIPTS
@@ -1786,7 +1786,7 @@ impl Game {
         if self.event_receipts.sealed != self.event_log.len() {
             self.seal_participant_events()?;
         }
-        let row = self.event_receipts.observers.get(&observer);
+        let row = self.receipt_row(observer);
         let additions = proof
             .entries
             .iter()
@@ -1814,11 +1814,40 @@ impl Game {
         Ok(())
     }
 
+    /// `observer`'s receipts, recorded as a read of them.
+    fn receipt_row(&self, observer: ActorId) -> Option<&Shared<ObserverReceipts>> {
+        crate::read_set::receipts(observer);
+        self.event_receipts.observers.get(&observer)
+    }
+
+    /// The observers whose receipts differ between `base` and `self`: those
+    /// a transition from `base` gave receipts or removed. A new generation
+    /// changes every observer's.
+    pub fn receipts_written_since(&self, base: &Game) -> BTreeSet<ActorId> {
+        let (now, then) = (&self.event_receipts, &base.event_receipts);
+        if now.observers.shares_storage(&then.observers) {
+            return BTreeSet::new();
+        }
+        let changed = |row: Option<&Shared<ObserverReceipts>>,
+                       other: Option<&Shared<ObserverReceipts>>| {
+            now.generation != then.generation
+                || match (row, other) {
+                    (Some(row), Some(other)) => !row.shares_storage(other) && row != other,
+                    (None, None) => false,
+                    _ => true,
+                }
+        };
+        (now.observers.keys())
+            .chain(then.observers.keys())
+            .filter(|observer| changed(now.observers.get(observer), then.observers.get(observer)))
+            .copied()
+            .collect()
+    }
+
     pub(crate) fn owns_event_receipt(&self, observer: ActorId, index: usize) -> bool {
-        let Some(row) =
-            self.event_receipts.observers.get(&observer).filter(|row| {
-                row.generation == self.event_receipts.generation && index < row.through
-            })
+        let Some(row) = self
+            .receipt_row(observer)
+            .filter(|row| row.generation == self.event_receipts.generation && index < row.through)
         else {
             return false;
         };
@@ -1845,7 +1874,7 @@ impl Game {
         if index >= self.event_receipts.sealed {
             return None;
         }
-        let row = self.event_receipts.observers.get(&observer).filter(|row| {
+        let row = self.receipt_row(observer).filter(|row| {
             row.generation == self.event_receipts.generation
                 && index < row.through
                 && row.through <= self.event_log.len()
@@ -1868,7 +1897,7 @@ impl Game {
     }
 
     pub(crate) fn disclosed_event_history(&self, observer: ActorId) -> Vec<DisclosedCombatEvent> {
-        let Some(row) = self.event_receipts.observers.get(&observer).filter(|row| {
+        let Some(row) = self.receipt_row(observer).filter(|row| {
             row.generation == self.event_receipts.generation && row.through <= self.event_log.len()
         }) else {
             return Vec::new();

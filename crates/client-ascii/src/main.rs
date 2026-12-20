@@ -580,6 +580,7 @@ fn frame_report(app: &App, facts: FrameFacts) -> serde_json::Value {
                 "projectile_prompt":app.projectile_prompt(),"quiver_notice":app.quiver_notice(),"weapon_preview":app.weapon_confirmation,"weapon_preview_rows":app.weapon_preview_rows(),
                 "projectile_selection":app.projectile_selection,"projectile_rows":app.projectile_rows(),"projectile_cursor":app.projectile_cursor(),
                 "selected_weapon":app.selected_weapon,"weapon_selection":app.weapon_selection,"weapon_rows":app.weapon_rows(),
+                "objective_line":state.and_then(tor_client_ascii::objective_line),
                 "status_lines":state.map(|s|tor_client_ascii::status_lines(app,s)),
                 "rendered_status_lines":state.map(|s|tor_client_ascii::status_lines_at_width(app,s,(tor_client_ascii::render::WIDTH-48)/16)),
                 "status":app.status,"input_done":facts.input_done,"native_input_sequence":facts.native_input_sequence,

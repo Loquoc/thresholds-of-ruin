@@ -3,16 +3,20 @@
 use super::*;
 
 pub(super) fn ground(kind: Kind) -> Option<Parts> {
+    finished(kind, Finish::default())
+}
+
+pub(super) fn finished(kind: Kind, dye: Finish) -> Option<Parts> {
     let mut p = Parts::default();
     match kind {
         Kind::Potion => flask(&mut p),
-        Kind::Wand => device(&mut p, false),
-        Kind::Staff => device(&mut p, true),
-        Kind::Amulet => pendant(&mut p),
+        Kind::Wand => device(&mut p, false, dye),
+        Kind::Staff => device(&mut p, true, dye),
+        Kind::Amulet => pendant(&mut p, dye),
         Kind::Bandage => dressing(&mut p),
         Kind::Ration => provisions(&mut p),
         Kind::Fruit => fruit(&mut p),
-        Kind::Torch => torch(&mut p),
+        Kind::Torch => torch(&mut p, dye),
         _ => return None,
     }
     Some(p)
@@ -76,7 +80,7 @@ fn flask(p: &mut Parts) {
         .torus(Vec3::Y * 0.19, Vec3::Y, 0.039, 0.004, 10, 4, BRONZE * 0.8);
 }
 
-fn device(p: &mut Parts, staff: bool) {
+fn device(p: &mut Parts, staff: bool, dye: Finish) {
     if staff {
         let path = [
             Vec3::new(-0.65, 0.035, 0.0),
@@ -105,7 +109,7 @@ fn device(p: &mut Parts, staff: bool) {
             0.025,
             0.024,
             8,
-            IRON * 0.75,
+            dye.metal(IRON) * 0.75,
             0.0,
         );
         for x in [-0.23, 0.04] {
@@ -116,7 +120,7 @@ fn device(p: &mut Parts, staff: bool) {
                 0.005,
                 8,
                 4,
-                BRONZE,
+                dye.trim(BRONZE),
             );
         }
         for x in [-0.20, -0.16, -0.12, -0.08, -0.04, 0.0] {
@@ -127,7 +131,7 @@ fn device(p: &mut Parts, staff: bool) {
                 0.005,
                 8,
                 4,
-                LEATHER,
+                dye.primary(dye.leather(LEATHER)),
             );
         }
     } else {
@@ -157,7 +161,7 @@ fn device(p: &mut Parts, staff: bool) {
                 0.005,
                 8,
                 4,
-                BRONZE,
+                dye.trim(BRONZE),
             );
         }
         p.stone.prism(
@@ -172,7 +176,7 @@ fn device(p: &mut Parts, staff: bool) {
     }
 }
 
-fn pendant(p: &mut Parts) {
+fn pendant(p: &mut Parts, dye: Finish) {
     // Laid-out linked chain and substantial medallion, not a ring or a gem
     // colour that implies the unique amulet's true identity.
     for i in 0..16 {
@@ -184,7 +188,7 @@ fn pendant(p: &mut Parts) {
             Vec3::new(a.cos(), 0.7, a.sin()).normalize()
         };
         p.gold
-            .torus(center, normal, 0.019, 0.004, 8, 4, GOLD * 0.88);
+            .torus(center, normal, 0.019, 0.004, 8, 4, dye.metal(GOLD) * 0.88);
     }
     let at = Vec3::new(0.13, 0.024, 0.0);
     p.gold.prism(
@@ -193,7 +197,7 @@ fn pendant(p: &mut Parts) {
         0.073,
         0.069,
         10,
-        GOLD * 0.72,
+        dye.metal(GOLD) * 0.72,
         0.0,
     );
     p.gold.prism(
@@ -202,7 +206,7 @@ fn pendant(p: &mut Parts) {
         0.056,
         0.056,
         10,
-        GOLD * 1.06,
+        dye.primary(GOLD * 1.06),
         0.0,
     );
     p.gold.torus(
@@ -212,8 +216,17 @@ fn pendant(p: &mut Parts) {
         0.006,
         10,
         4,
-        GOLD * 0.75,
+        dye.trim(GOLD) * 0.75,
     );
+    if dye.0.emblem.is_some() {
+        dye.badge(
+            &mut p.gold,
+            at + Vec3::Y * 0.024,
+            0.04,
+            dye.primary(GOLD * 1.06),
+        );
+        return;
+    }
     p.metal.prism(
         at + Vec3::Y * 0.024,
         at + Vec3::Y * 0.029,
@@ -265,7 +278,7 @@ fn fruit(p: &mut Parts) {
     );
 }
 
-fn torch(p: &mut Parts) {
+fn torch(p: &mut Parts, dye: Finish) {
     p.matte.prism(
         Vec3::new(-0.35, 0.045, 0.0),
         Vec3::new(0.24, 0.045, 0.0),
@@ -285,8 +298,15 @@ fn torch(p: &mut Parts) {
         0.0,
     );
     for x in [0.17, 0.21, 0.25, 0.29] {
-        p.matte
-            .torus(Vec3::new(x, 0.055, 0.0), Vec3::X, 0.057, 0.007, 8, 4, TWINE);
+        p.matte.torus(
+            Vec3::new(x, 0.055, 0.0),
+            Vec3::X,
+            0.057,
+            0.007,
+            8,
+            4,
+            dye.primary(TWINE),
+        );
     }
     p.matte.prism(
         Vec3::new(0.31, 0.055, 0.0),

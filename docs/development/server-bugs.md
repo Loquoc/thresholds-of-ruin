@@ -7,6 +7,18 @@ fix when available. A workaround belongs in the same entry. Keep the entry
 open until a server-side explanation or fix has been checked against the
 reproduction. If the cause proves to be elsewhere, record that finding here.
 
+## Open: region RNG for authored items with rolled starting charges
+
+PR #243 exposed a difference in the seed-0 authored tutorial between an eager
+build and loading all six regions individually. The placed Room Light devices in
+region 3 advanced its draw stream in the eager build, but the lazy result lacked
+that advanced stream. The revealing assertion is
+`every_package_selected_regions_match_their_reference_in_any_order` with the
+tutorial light device authored at 10–19 starting charges.
+The tutorial uses a fixed initial count as a content workaround. A server fix
+should make both build paths preserve the same draw state without changing
+procedural Rogue or altering the ownership of gameplay draws.
+
 ## Server fixes
 
 ### A lit room gives away a closed secret entrance in darkness
@@ -213,7 +225,8 @@ to the attacking character could also read it. The [merged follow-up](https://gi
 uses the same private, typed target-interruption record for melee and
 mutual sight, both before work starts and during its wind-up. The original
 intention and event-time target name remain available to the controller in
-live output and History, not to the same-character spectator. The changed journal report shipped in archive revision 105 without a protocol bump.
+live output and History, not to the same-character spectator. The format-105 build introduced
+this journal report without a protocol bump.
 
 ### A queued door command omits the visible reason it could not act
 
@@ -501,6 +514,34 @@ advanced time before a teleport; under period 0 it still does.
 `growing_between_scheduled_releases_keeps_every_resident_region` walks the
 corridor out and back under a schedule that never comes due. It failed at
 step 0-37 before the fix, when region 1 froze as region 5 loaded.
+
+### A growing transition checked kept regions' pins before their geometry loaded
+
+[Issue #245](https://github.com/Loquoc/thresholds-of-ruin/issues/245). A
+Rogue o-matic campaign on seed 71009 stopped at floor 5, tick 136,367, on
+its 1,342nd submission, an ordinary southeast move. The debug server's
+residency check panicked: the shortcut found no changed pin, but settling
+would load regions 28, 30, 34 and 36. Only the player had changed since the
+last settlement, moving within region 41. The missing regions were the view
+of three monsters in region 32, which was active only because the
+transaction kept every resident region.
+
+A growing transition plans with the kept regions, then attaches what the
+plan asks for and checks every pin again in the game it leaves. That check
+settled only the proposed horizon. An observer in a kept region sees through
+the geometry the transition attaches, so its view can grow past what the
+plan computed. The check never asked, and residency was marked settled one
+step short of every pin holding. The next command that changed no pin then
+took the shortcut. Release builds would have left those regions unloaded
+until something else made residency grow.
+
+The check now settles the same kept regions as the plan. With that fix the
+same campaign ran to its 1,450-action budget without the assertion.
+`a_kept_observer_seeing_through_newly_loaded_geometry_settles_what_it_now_sees`
+loads the region next to a kept observer whose sight crosses it. It failed
+before the fix, which loaded only regions 1 and 2. Proposing the observer's
+region loads region 3 as well. A control step that changes no pin still
+takes the shortcut, and the shortcut agrees with the full plan.
 
 ## Investigated reports
 

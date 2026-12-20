@@ -221,7 +221,11 @@ fn run(path: &Path, output: &Path, offscreen: bool) -> Result<(), crate::Error> 
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
         .insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
-            brightness: 180.0,
+            brightness: match script.lighting {
+                ReviewLight::Daylight => 180.,
+                ReviewLight::Torch => 75.,
+                ReviewLight::Shade => 260.,
+            },
             ..default()
         })
         .insert_resource(ReviewTiming::default())
@@ -442,10 +446,8 @@ fn setup(
                     let kind = item_model(&spec.model).expect("validated ground model");
                     (
                         kind,
-                        tor_client_3d_model::item_surface(
-                            kind,
-                            spec.asset.as_deref().unwrap_or(""),
-                        ),
+                        item_finish(kind, spec.asset.as_deref(), spec.livery.as_deref())
+                            .expect("validated item"),
                     )
                 })
                 .collect();
@@ -463,10 +465,12 @@ fn setup(
                     &mut library,
                     &mut meshes,
                     item_model(&spec.model).expect("validated ground model"),
-                    tor_client_3d_model::item_surface(
+                    item_finish(
                         item_model(&spec.model).expect("validated ground model"),
-                        spec.asset.as_deref().unwrap_or(""),
-                    ),
+                        spec.asset.as_deref(),
+                        spec.livery.as_deref(),
+                    )
+                    .expect("validated item"),
                     Vec3::from_array(spec.position),
                     spec.yaw.to_radians(),
                 );
@@ -492,14 +496,33 @@ fn setup(
             })),
             Transform::from_xyz(0.0, -0.5, 0.0),
         ));
-        commands.spawn((
-            DirectionalLight {
-                illuminance: 8000.0,
-                shadow_maps_enabled: true,
-                ..default()
-            },
-            Transform::from_xyz(3.0, 5.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
-        ));
+        match run.script.lighting {
+            ReviewLight::Daylight => {
+                commands.spawn((
+                    DirectionalLight {
+                        illuminance: 8000.0,
+                        shadow_maps_enabled: true,
+                        ..default()
+                    },
+                    Transform::from_xyz(3.0, 5.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+                ));
+            }
+            ReviewLight::Torch => {
+                for x in [-6., -2., 2., 6.] {
+                    commands.spawn((
+                        PointLight {
+                            color: Color::srgb(1., 0.65, 0.32),
+                            intensity: 9000.,
+                            range: 5.,
+                            radius: 0.15,
+                            ..default()
+                        },
+                        Transform::from_xyz(x, 1.5, 1.65),
+                    ));
+                }
+            }
+            ReviewLight::Shade => {}
+        }
     }
     let target = if run.offscreen {
         let image = images.add(offscreen_image(run.script.viewport));
@@ -534,8 +557,12 @@ fn spawn_capture_rig(
     );
     if let Some(kind) = &spec.held_item {
         let kind = item_model(kind).expect("validated held model");
-        let surface =
-            tor_client_3d_model::item_surface(kind, spec.held_asset.as_deref().unwrap_or(""));
+        let surface = item_finish(
+            kind,
+            spec.held_asset.as_deref(),
+            spec.held_livery.as_deref(),
+        )
+        .expect("validated item");
         crate::scene::spawn_held_item(
             commands,
             library,
@@ -739,21 +766,64 @@ fn apply(
     }
     for (entity, mut actor, mut anim, mut transform, rig) in &mut actors {
         let mut rebuild = false;
+        let mut previous_gear = None;
+        let mut redressed = false;
         for event in run.script.events.iter().filter(|e| e.tick == run.tick) {
             if actor.spec.id != event.actor {
                 continue;
             }
             let ActorState { spec, velocity } = &mut *actor;
+            match &event.operation {
+                Operation::Equipment { .. } => {
+                    previous_gear.get_or_insert_with(|| {
+                        equipment(&spec.equipment).expect("validated equipment")
+                    });
+                }
+                Operation::Dress { .. } => redressed = true,
+                _ => {}
+            }
             rebuild |= apply_operation(spec, velocity, &mut anim, &mut transform, &event.operation);
+            if let Operation::Action {
+                spell_target: Some(point),
+                ..
+            } = &event.operation
+            {
+                let (motion, _) = anim.action.expect("validated spell");
+                creatures::stage(
+                    &mut commands,
+                    &mut library,
+                    &mut meshes,
+                    motion,
+                    (
+                        entity,
+                        transform.translation,
+                        spec.look().expect("validated actor").height(),
+                    ),
+                    Some((Vec3::from_array(*point), 0.0)),
+                    false,
+                );
+            }
             if matches!(
                 event.operation,
-                Operation::Action { .. } | Operation::Death { .. } | Operation::Teleport { .. }
+                Operation::Action { .. }
+                    | Operation::Death { .. }
+                    | Operation::Hit {}
+                    | Operation::Dodge {}
+                    | Operation::Teleport { .. }
             ) {
                 commands.entity(entity).insert(creatures::PoseRefresh);
             }
         }
         if rebuild {
             readiness.0.lock().unwrap().ready = false;
+            if !redressed
+                && previous_gear.is_some_and(|old| {
+                    let next = equipment(&actor.spec.equipment).expect("validated equipment");
+                    rig.swap_shield(&mut commands, &mut library, &mut meshes, old, next)
+                })
+            {
+                continue;
+            }
             if let Some(lift) = rig.joint(J::Lift) {
                 commands.entity(lift).despawn();
             }
@@ -780,7 +850,7 @@ fn apply_operation(
     operation: &Operation,
 ) -> bool {
     match operation {
-        Operation::Action { name } => {
+        Operation::Action { name, .. } => {
             if let Some(action) = schema::action(name).expect("validated action") {
                 let model = schema::model(&spec.model).expect("validated model");
                 anim.act(action.for_body(model, spec.held_item.is_some()));
@@ -788,6 +858,8 @@ fn apply_operation(
                 anim.cancel_action();
             }
         }
+        Operation::Hit {} => anim.hit(0.0),
+        Operation::Dodge {} => anim.miss(0.0),
         Operation::Death { motion } => {
             *velocity = Vec3::ZERO;
             anim.preview_death(motion.unwrap_or_default());
@@ -843,6 +915,7 @@ fn capture(
     mut camera: Query<(&mut Transform, &mut Projection), With<ReviewCamera>>,
     actors: Query<(&ActorState, &Anim, &Transform, &Rig, &Children), Without<ReviewCamera>>,
     joints: Query<&GlobalTransform>,
+    bolts: Query<&creatures::Bolt>,
     held: Query<(&ChildOf, &GlobalTransform), With<crate::scene::HeldItemProp>>,
     skins: Query<(&Mesh3d, &bevy::mesh::skinning::SkinnedMesh)>,
     meshes: Res<Assets<Mesh>>,
@@ -927,7 +1000,8 @@ fn capture(
         "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
         "held_transform":rig.joint(J::HandR).and_then(|hand|held.iter().find(|(parent,_)|parent.parent()==hand)
             .map(|(_,transform)|transform.to_matrix().to_cols_array())),
-        "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear].into_iter().filter_map(|joint| {
+        "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear,
+            J::Body,J::Neck,J::HoofFL,J::HoofFR,J::HoofBL,J::HoofBR].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;
             let matrix=joints.get(entity).ok()?.to_matrix().to_cols_array();
             Some((format!("{joint:?}"),json!(matrix)))
@@ -942,8 +1016,16 @@ fn capture(
         .find(|c| c.id == shot.camera)
         .unwrap()
         .clone();
-    let report = json!({"name":shot.name,"tick":run.tick,"clock_ns":run.clock.elapsed().as_nanos().to_string(),
+    let mut report = json!({"name":shot.name,"tick":run.tick,"clock_ns":run.clock.elapsed().as_nanos().to_string(),
         "camera":camera_spec,"actors":states,"renderer":adapter,"cpu_timing":run.manifest.get("cpu_timing")});
+    let mut origins: Vec<_> = bolts
+        .iter()
+        .filter_map(creatures::Bolt::launched_origin)
+        .collect();
+    if !origins.is_empty() {
+        origins.sort_by(|a, b| a.x.total_cmp(&b.x));
+        report["spell_origins"] = json!(origins);
+    }
     let output = run.output.clone();
     run.phase = Phase::Pending;
     let screenshot = match offscreen {

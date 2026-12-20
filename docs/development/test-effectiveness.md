@@ -3297,6 +3297,16 @@ from those tests:
 
 Neither reached a published build, so neither is counted as an escaped defect.
 
+Save format 107 issues intention identities per region too, and the saved
+queue records each region's next sequence (`ids`) instead of one `next_id`.
+Hosted CI found that the two first-technique restart methods in
+`test_rogue_vampire_process` still read `next_id` from the checkpoint, and
+failed with a missing key before any assertion. They now compare the
+per-region counters, so the check is unchanged: a restore keeps the owned
+intention identities and their queued prefix. This is a stale test, one root
+cause, two methods. The Linux and Windows Python lanes are repeats. The local
+process checkpoint for that change ran other intention modules, not this one.
+
 ## Transaction base and in-place copy counts
 
 The first version of region-local scare contacts kept a copy of the committed
@@ -3398,3 +3408,25 @@ thaw. It also checks that the pause catches the subject mid-recovery and
 still afraid. This is a stale test, not a production defect. One method
 failed in two CI lanes (debug and release Linux Python). The lanes are
 repeats, not separate failures.
+
+A Rogue campaign on main then found a fourth production defect, also from the
+growth transition ([issue #245](https://github.com/Loquoc/thresholds-of-ruin/issues/245)).
+The earlier fix had the plan and the transition keep resident regions, but
+the pin check after attaching still settled only the proposed horizon. An
+observer in a kept region could see through the geometry just attached, and
+the check never re-read its view. The debug residency assertion caught it in
+the campaign, one command after the transition. No test had a kept-only
+observer next to a region the same transition loaded. The new regression
+failed at the intended assertion before the fix. One root cause, one method,
+found in published code.
+
+## Weighted route cost and a step allowance are independent
+
+A published Python client route could discard a more expensive path reaching
+the same cell in fewer steps. An ordinary observed map with one destination
+has a cheapest eleven-step route and a feasible ten-step route; the latter
+was reported unreachable before the fix. Keep all three assertions (uncapped,
+ten-step and impossible nine-step) to distinguish the two constraints.
+One production defect and one newly failing regression method. A separate local
+seeded exact-step oracle checks constrained minimum costs. Matched campaign
+replays are a compatibility control, not evidence of a higher win rate.

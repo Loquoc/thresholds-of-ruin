@@ -167,6 +167,8 @@ pub(crate) struct LightSettled {
 struct LightFacts {
     world: tor_world::PerceptionSnapshot,
     emitters: EmitterSignature,
+    /// Each reference point and where its target sees from. Empty while no
+    /// light burns: a dark state is never compared by its references.
     references: Vec<LightReferenceWitness>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,17 +182,24 @@ pub(crate) struct EmitterSignature(pub Vec<(crate::ItemId, Location, u8, u8)>);
 
 impl crate::Game {
     fn light_facts(&self) -> LightFacts {
-        LightFacts {
-            world: self.world.perception_snapshot(),
-            emitters: self.emitter_signature(),
-            references: self
-                .reference_points()
+        let emitters = self.emitter_signature();
+        // Only two lit states compare reference points (see
+        // light_resident_since), so a dark game reads none of their targets.
+        let references = if emitters.0.is_empty() {
+            Vec::new()
+        } else {
+            self.reference_points()
                 .map(|(id, point)| LightReferenceWitness {
                     id,
                     point: *point,
                     eye: self.observer_eye(point.target, &|_| true),
                 })
-                .collect(),
+                .collect()
+        };
+        LightFacts {
+            world: self.world.perception_snapshot(),
+            emitters,
+            references,
         }
     }
     /// Light as it stands now, for a host that has just settled residency.

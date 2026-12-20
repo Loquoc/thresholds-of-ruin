@@ -21,6 +21,7 @@ mod macarena;
 pub use death::DeathMotion;
 pub(super) mod publication;
 mod rogue;
+mod stance;
 pub(super) mod transition;
 
 // ---------------------------------------------------------------------------
@@ -411,6 +412,11 @@ pub fn animate(
         anim.time += elapsed;
         anim.hurt = anim.hurt.map(|t| t + elapsed).filter(|t| *t < 0.4);
         anim.dodge = anim.dodge.map(|t| t + elapsed).filter(|t| *t < 0.45);
+        anim.previous_hurt = anim.previous_hurt.map(|t| t + elapsed).filter(|t| *t < 0.4);
+        anim.previous_dodge = anim
+            .previous_dodge
+            .map(|t| t + elapsed)
+            .filter(|t| *t < 0.45);
         let death_motion = anim.death_motion;
         if let Some(d) = anim.dead.as_mut() {
             *d = death_motion.advance(*d, elapsed);
@@ -492,7 +498,10 @@ pub fn animate(
                 && rig.robe.is_none()
                 && rig.aprons.is_empty()
                 && rig.hip_garments.iter().all(skirt_motion::Panel::fitted);
-            let due = hip_ordinal % 3 == slot;
+            // The first weight transfer bends both knees quickly. Check
+            // each pose until the stance settles, then stagger idle cloth.
+            let entering = stance::relaxed(rig.style) && anim.time < stance::ENTRY_SECONDS;
+            let due = entering || hip_ordinal % 3 == slot;
             hip_ordinal += 1;
             fit_idle_layer(
                 &mut anim.idle_hip_wait,
@@ -913,13 +922,13 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
-        let relief = (anim.dead.is_none()
-            && cloth_travel > 0.0
-            && rig
-                .hip_garments
-                .iter()
-                .any(|panel| panel.leg_relief.is_some()))
-        .then(|| {
+        let pressure = rig
+            .hip_garments
+            .iter()
+            .filter_map(|panel| panel.leg_relief)
+            .map(|profile| profile.pose_weight(cloth_travel))
+            .fold(0.0_f32, f32::max);
+        let relief = (anim.dead.is_none() && pressure > 0.0).then(|| {
             let leg_points = |i: usize| {
                 let (_, shin, foot) = BIPED_LEGS[i];
                 let sk = rig.rest[shin as usize];
@@ -936,8 +945,8 @@ fn present_pose(
             super::skirt_motion::ReliefLegs {
                 knee_y,
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
-                knee: [left.0, right.0].map(|d| d * cloth_travel),
-                ankle: [left.1, right.1].map(|d| d * cloth_travel),
+                knee: [left.0, right.0].map(|d| d * pressure),
+                ankle: [left.1, right.1].map(|d| d * pressure),
             }
         });
         let relief = if anim.dead.is_some() {
@@ -1129,14 +1138,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     let s = a.speed * alive;
     let w = a.walk * alive;
     let breath = (a.time * 1.8 + a.seed).sin() * alive;
-    let hurt = a
-        .hurt
-        .filter(|t| *t >= 0.0)
-        .map_or(0.0, |t| (1.0 - t / 0.4) * (t / 0.06).min(1.0));
-    let dodge = a
-        .dodge
-        .filter(|t| *t >= 0.0)
-        .map_or(0.0, |t| (t / 0.45 * PI).sin());
+    let reaction = stance::Reaction::sample(a);
     let (m, t) = a
         .action
         .filter(|_| a.dead.is_none())
@@ -1154,19 +1156,25 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // Retain the blend for revival, but living layers stop when death starts.
     // Real deaths can retain rest = 1, unlike discovered corpse construction.
     let calm = (1.0 - ease(s * 4.0).max(a.contacts.blend)) * a.rest * alive;
+    // Once an action owns the legs, a reaction must not change their
+    // remaining idle blend (in particular during the airborne tuck).
+    let standing = calm * m.map_or(1., |_| 1. - ease(t / ACTION_SUPPORT_IN));
     let mut bird_plant = 0.0;
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
-        if !rogue::idle(&mut p, rig, time, a.seed, calm) {
+        let gesture = calm - standing * reaction.gesture_release();
+        if !rogue::idle(&mut p, rig, time, a.seed, gesture) {
             if rig.plan == Plan::Bird {
-                bird_plant = idle_ground_bird(&mut p, time, calm);
+                bird_plant = idle_ground_bird(&mut p, time, gesture);
             } else {
-                idle(&mut p, rig, time, a.seed, calm);
+                idle(&mut p, rig, time, a.seed, gesture);
             }
         }
     }
     let dance = antic_frame::apply(&mut p, rig, a, fun, calm, moving, dt);
     let world_walk = supported && (moving || a.contacts.rig.is_some());
+    let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
+    let resting = standing * (1. - trick);
     match rig.plan {
         Plan::Biped if rig.style.trailing_ghost() => {
             biped_pose(&mut p, rig, 0.0, w, breath, m.map(|m| (m, t)), a.carriage);
@@ -1187,7 +1195,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             }
         }
         Plan::Quadruped | Plan::Centaur => {
-            quad_pose(&mut p, rig, s, w, breath, m, t, !world_walk);
+            let plant = reaction.brace_beast(&mut p, rig, a, resting);
+            quad_pose(&mut p, rig, s, w, breath, m, t, !world_walk, plant);
             if let Some(transfer) = a.strike_entry {
                 beast_strike_entry_contacts(&mut p, rig, a, transfer.seed, t);
             }
@@ -1199,6 +1208,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
         Plan::Serpent | Plan::Floater | Plan::Marker => {}
     }
+    // Let the stride or action take over the supported resting stance.
+    reaction.apply(&mut p, rig, a, resting);
     if !rig.style.trailing_ghost() {
         if world_walk {
             let base_y = p.off[J::Lift as usize].y;
@@ -1209,7 +1220,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         } else if rig.plan == Plan::Biped && a.dead.is_none() {
             if let Some(m) = m {
                 grounded_action(&mut p, rig, a, m, t);
-            } else if a.hurt.is_none() && a.dodge.is_none() && s > 0.0 {
+            } else if s > 0.0 {
                 grounded_walk(&mut p, rig, a);
             }
         }
@@ -1217,16 +1228,24 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     if let Some((progress, weight)) = dance {
         macarena::perform(&mut p, rig, progress, weight);
     }
-    // Reactions, shared by every plan.
-    p.r(J::Lift, Quat::from_rotation_x(-0.28 * hurt));
-    p.o(J::Lift, Vec3::new(0.0, 0.0, -0.08 * hurt));
-    p.r(J::Head, bow(-0.35 * hurt));
-    p.r(J::Neck, bow(-0.3 * hurt));
-    let side = if a.seed > 5.0 { 1.0 } else { -1.0 };
-    p.o(J::Lift, Vec3::new(side * 0.28 * dodge, 0.0, -0.05 * dodge));
-    p.r(J::Lift, Quat::from_rotation_z(-side * 0.25 * dodge));
+    if rig.shield.is_some() {
+        // Carry the weight on a bent elbow. Counter the arm's rotation at
+        // the wrist so the shield faces forward even during a sidestep.
+        let weight = (1. - trick) * (1. - a.death_fall());
+        let brace = reaction.strength();
+        let arm = J::ArmL as usize;
+        let fore = J::ForeL as usize;
+        let hand = J::HandL as usize;
+        let lift = 0.18 + 0.08 * breath + 0.34 * brace;
+        p.rot[arm] = p.rot[arm].slerp(fwd(lift) * Quat::from_rotation_z(0.22), 0.82 * weight);
+        p.rot[fore] = p.rot[fore].slerp(fwd(0.93 + 0.22 * brace), 0.88 * weight);
+        let guard = (p.rot[arm] * p.rot[fore]).inverse()
+            * Quat::from_rotation_y(0.12 - 0.18 * brace)
+            * bow(-0.12 - 0.06 * breath);
+        p.rot[hand] = p.rot[hand].slerp(guard, weight);
+    }
     if rig.style == Style::Troll && rig.scalp_exposed && !a.quiet {
-        let uninterrupted = 1.0 - hurt.max(dodge).max(m.map_or(0.0, |_| ease(t / 0.12)));
+        let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
         rogue::troll_scratch(&mut p, rig, a.time + a.seed * 3.7, calm * uninterrupted);
     }
     if a.dead.is_some() || a.fallen > 0.0 {
@@ -1536,8 +1555,8 @@ fn strike_entry_from_walk(p: &Pose, rig: &Rig, a: &Anim) -> Option<StrikeEntry> 
     if a.action.is_some()
         || a.contacts.blend != 1.0
         || (settle.is_some() && rig.style != Style::Hobgoblin)
-        || a.hurt.is_some()
-        || a.dodge.is_some()
+        || a.hurt.is_some_and(|t| t >= 0.)
+        || a.dodge.is_some_and(|t| t >= 0.)
         || a.fallen > 0.0
     {
         return None;
@@ -1599,8 +1618,8 @@ fn valid_strike_entry(rig: &Rig, a: &Anim, phase: f32) -> bool {
             && (0.0..=STRIKE_ENTRY_RELEASE_SECS + 0.05).contains(&since_cue)
             && moved.y.abs() <= 0.001
             && moved.with_y(0.0).length_squared() <= 0.25
-            && a.hurt.is_none()
-            && a.dodge.is_none()
+            && a.hurt.is_none_or(|t| t < 0.)
+            && a.dodge.is_none_or(|t| t < 0.)
             && a.fallen == 0.0
     })
 }
@@ -1939,6 +1958,10 @@ fn grounded_world_walk(p: &mut Pose, rig: &Rig, a: &mut Anim, dt: f32, moving: b
 }
 
 fn solve_biped_contacts(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f32) {
+    solve_legs(p, rig, contacts, blend, 0.001);
+}
+
+fn solve_legs(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f32, margin: f32) {
     for (i, (leg, shin, foot)) in BIPED_LEGS.into_iter().enumerate() {
         if rig.joint(foot).is_none() {
             continue;
@@ -1957,7 +1980,7 @@ fn solve_biped_contacts(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f3
             - p.off[leg as usize];
         let distance = target
             .length()
-            .clamp((upper - lower).abs() + 0.001, upper + lower - 0.001);
+            .clamp((upper - lower).abs() + 0.001, upper + lower - margin);
         let direction = target.normalize_or(Vec3::NEG_Y);
         let along = (upper * upper - lower * lower + distance * distance) / (2.0 * distance);
         let bend = (upper * upper - along * along).max(0.0).sqrt();
@@ -1970,10 +1993,17 @@ fn solve_biped_contacts(p: &mut Pose, rig: &Rig, contacts: &[Vec3; 2], blend: f3
         );
         // Fade right to zero so both travel and actions can give the individual
         // idle pose back without snapping a knee at a speed/timer threshold.
-        p.rot[leg as usize] = p.rot[leg as usize].slerp(thigh, blend);
-        p.rot[shin as usize] = p.rot[shin as usize].slerp(thigh.inverse() * calf, blend);
-        let actual = root * hips * p.rot[leg as usize] * p.rot[shin as usize];
-        p.rot[foot as usize] = p.rot[foot as usize].slerp(actual.inverse(), blend);
+        if blend == 1.0 {
+            // Full support is the common case for a standing or walking actor.
+            p.rot[leg as usize] = thigh;
+            p.rot[shin as usize] = thigh.inverse() * calf;
+            p.rot[foot as usize] = (root * hips * calf).inverse();
+        } else {
+            p.rot[leg as usize] = p.rot[leg as usize].slerp(thigh, blend);
+            p.rot[shin as usize] = p.rot[shin as usize].slerp(thigh.inverse() * calf, blend);
+            let actual = root * hips * p.rot[leg as usize] * p.rot[shin as usize];
+            p.rot[foot as usize] = p.rot[foot as usize].slerp(actual.inverse(), blend);
+        }
     }
 }
 
@@ -2714,7 +2744,9 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
     let sway = (time * 0.6).sin();
     match rig.plan {
         Plan::Biped => {
-            p.r(J::Lift, Quat::from_rotation_z(sway * 0.025 * k));
+            if !stance::relaxed(rig.style) {
+                p.r(J::Lift, Quat::from_rotation_z(sway * 0.025 * k));
+            }
             p.r(J::Hips, Quat::from_rotation_z(-sway * 0.04 * k));
             if rig.humanoid.is_some_and(|body| body.woman)
                 && !matches!(rig.style, Style::Zombie | Style::Guardian)
@@ -2723,7 +2755,8 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // concept sheets: the hip rises over it, the shoulders and
                 // head counter it, and the free knee softens. The side
                 // changes now and then, easing across.
-                let side = (time * 0.07 + seed).sin().clamp(-0.4, 0.4) / 0.4;
+                let side = (time * 0.07 + seed).sin();
+                let side = 2. * ease((side + 0.4) / 0.8) - 1.;
                 p.r(J::Hips, Quat::from_rotation_z(0.07 * side * k));
                 p.r(J::Torso, Quat::from_rotation_z(-0.08 * side * k));
                 p.r(J::Head, Quat::from_rotation_z(0.05 * side * k));
@@ -2752,7 +2785,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // hair, hung as its own drape, swings with it.
                 let beat = (time / 11.0 + seed * 0.37).fract();
                 let toss = if beat < 0.07 {
-                    (std::f32::consts::PI * beat / 0.07).sin() * k
+                    (PI * beat / 0.07).sin().powi(2) * k
                 } else {
                     0.0
                 };
@@ -2795,7 +2828,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                     // Quick glances and a compact grip check. Bring up the arm
                     // and turn the forearm with the hand, rather than spinning
                     // the hand on its cuff while keeping the elbow straight.
-                    let dart = ((time * 0.9).sin() * 3.0).clamp(-1.0, 1.0) * 0.45;
+                    let dart = (ease(0.5 + 1.5 * (time * 0.9).sin()) - 0.5) * 0.9;
                     p.r(J::Head, Quat::from_rotation_y(dart * k));
                     p.o(J::Lift, Vec3::Y * -0.03 * k);
                     let lift = every(time, 5.5, 3.0, 4.2) * k;
@@ -3057,17 +3090,27 @@ fn biped_pose(
         p.r(J::Lift, Quat::from_rotation_z(roll));
     }
     if zombie {
-        // The arms stay reaching and the head lolls, while the right foot
-        // drags through its longer, lower-clearance support/return path.
+        // The left arm reaches over the dragging right foot. Let the
+        // elbows and slack wrist follow a little behind the shoulders.
+        // All walking offsets fade together as an action takes over.
+        let follow = (cycle - 0.58).cos() * blend;
         p.r(
             J::ArmL,
-            fwd(1.25 + breath * 0.05) * Quat::from_rotation_z(0.1),
+            fwd(1.25 + breath * 0.05 + 0.29 * blend - 0.16 * lead)
+                * Quat::from_rotation_z(0.1 + 0.12 * blend),
         );
+        p.r(J::ForeL, fwd(0.34 * blend - 0.12 * follow));
+        p.r(J::HandL, fwd(-0.48 * blend + 0.14 * follow));
         p.r(
             J::ArmR,
-            fwd(1.15 - breath * 0.05) * Quat::from_rotation_z(-0.1),
+            fwd(1.15 - breath * 0.05 - 0.07 * blend + 0.17 * lead)
+                * Quat::from_rotation_z(-0.1 - 0.09 * blend),
         );
-        p.r(J::Head, Quat::from_rotation_z(0.25 + breath * 0.05));
+        p.r(J::ForeR, fwd(0.12 * blend + 0.09 * follow));
+        p.r(
+            J::Head,
+            Quat::from_rotation_z(0.25 + breath * 0.05 + 0.12 * follow),
+        );
         let roll = -lead * 0.045;
         p.r(J::Lift, Quat::from_rotation_z(roll));
     } else {
@@ -3081,6 +3124,19 @@ fn biped_pose(
         );
         p.r(J::ForeL, fwd(0.25 + 0.2 * s));
         p.r(J::ForeR, fwd(0.3 + 0.2 * s));
+        if rig.style == Style::Phantom && blend > 0.0 {
+            // Open both arms as the body passes over the planted foot.
+            // The elbows trail the shoulders, like cloth in a current.
+            let spread = 0.39 * blend - 0.14 * lead;
+            let trail = (cycle - 0.65).cos() * blend;
+            for (arm, fore, side) in [(J::ArmL, J::ForeL, 1.), (J::ArmR, J::ForeR, -1.)] {
+                p.r(
+                    arm,
+                    Quat::from_rotation_z(side * spread) * fwd(-0.36 * blend),
+                );
+                p.r(fore, fwd(0.15 * trail - 0.15 * blend));
+            }
+        }
     }
     p.r(J::Head, bow(-rig.hunch * 0.7 + breath * 0.02));
     // At rest the weapon hangs point-down from the fist; a move takes it over.
@@ -3508,6 +3564,12 @@ fn beast_limb(
     let upper_rot = Quat::from_rotation_arc(upper.normalize(), knee.normalize());
     let lower_rot = upper_rot.inverse()
         * Quat::from_rotation_arc(lower.normalize(), (direction * distance - knee).normalize());
+    if weight == 1.0 {
+        p.rot[thigh as usize] = upper_rot;
+        p.rot[shin as usize] = lower_rot;
+        p.rot[foot as usize] = (root * body * upper_rot * lower_rot).inverse();
+        return;
+    }
     p.rot[thigh as usize] = p.rot[thigh as usize].slerp(upper_rot, weight);
     p.rot[shin as usize] = p.rot[shin as usize].slerp(lower_rot, weight);
     let actual = root * body * p.rot[thigh as usize] * p.rot[shin as usize];
@@ -3621,6 +3683,7 @@ fn quad_pose(
     m: Option<Move>,
     t: f32,
     local_legs: bool,
+    plant: f32,
 ) {
     let walk = ease(s * 4.0);
     let trot = ease((s - 0.38) / 0.45);
@@ -3727,7 +3790,10 @@ fn quad_pose(
             );
         }
     }
-    if !local_legs {
+    // Don't sample four foot trajectories or solve any chains at rest.
+    // The reaction has its own crouch, independent of travelling height.
+    let support = support.max(plant);
+    if !local_legs || support == 0.0 {
         return;
     }
     for (thigh, shin, hoof, offset, front, side) in [
@@ -3799,6 +3865,7 @@ fn release_quadruped_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
         Some(motion),
         phase,
         true,
+        0.,
     );
     for (index, rot) in p.rot.iter_mut().enumerate() {
         *rot = live.rot[index].slerp(*rot, fall);
@@ -4032,7 +4099,7 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
             (gather, 0.0, 0.0)
         }
     };
-    let (gather, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
+    let (_, strike, attack) = m.map_or((0.0, 0.0, 0.0), |motion| attack_weights(motion, t));
     if rogue::place(rig, a, gag, fun, joints) {
         return;
     }
@@ -4045,14 +4112,29 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
             // Release the last rendered bite into the fall. Clearing the
             // cancelled action immediately must not teleport the whole spine
             // out of its lunge, even during the live corridor-facing pre-roll.
-            let (gather, strike) = match (a.dead, a.death_entry) {
-                (Some(_), Some(entry)) => entry.action.map_or((0.0, 0.0), |(motion, phase)| {
-                    let (g, s, _) = attack_weights(motion, phase);
-                    let release = 1.0 - ease((a.time - entry.started_at) / 0.22);
-                    (g * release, s * release)
-                }),
-                _ => (gather, strike),
+            let (cue, keep) = match (a.dead, a.death_entry) {
+                (Some(_), Some(entry)) => {
+                    (entry.action, 1.0 - ease((a.time - entry.started_at) / 0.22))
+                }
+                _ => (m.map(|motion| (motion, t)), 1.0),
             };
+            // Lead with the neck. Keep the fangs extended into the approach
+            // and close the jaws on the original impact beat.
+            let (gather, strike, open) = cue.map_or((0.0, 0.0, 0.0), |(motion, phase)| {
+                if matches!(motion, Move::Strike | Move::Bite(_)) {
+                    let (coil, reach) = rogue::reach_timing(motion, phase);
+                    let hit = motion.impact();
+                    let gape = envelope(phase, 0.0, hit * 0.5, hit - 0.125, hit);
+                    (coil * keep, reach * keep, gape * keep)
+                } else {
+                    let (coil, reach, _) = attack_weights(motion, phase);
+                    (
+                        coil * keep,
+                        reach * keep,
+                        coil * keep * (1.0 - reach * keep),
+                    )
+                }
+            });
             // Keep the rattle on the existing drive-to-idle blend; starting
             // a death during a lunge must not pop it back to full height.
             let stopped = 1.0 - ease(a.speed * 4.0);
@@ -4144,7 +4226,7 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
                         * shake;
                 }
             }
-            let gape = (0.02 + 0.90 * gather) * (1.0 - strike) * alive;
+            let gape = 0.90 * open * alive;
             if let Some(jaw) = rig.joint(J::Jaw) {
                 if let Ok(mut transform) = joints.get_mut(jaw) {
                     transform.rotation = bow(gape);
@@ -5495,6 +5577,59 @@ mod support_tests {
     }
 
     #[test]
+    fn phantom_sweep_loops_and_releases_the_arms_for_actions() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Phantom, 18));
+        let pose_at = |cycle: f32, action| {
+            let mut pose = Pose::new();
+            biped_pose(
+                &mut pose,
+                &rig,
+                1.,
+                cycle / biped_gait(rig.style).cadence,
+                0.,
+                action,
+                WalkingCarriage::Native,
+            );
+            pose.rot
+        };
+        let action = Some((Move::Strike, Move::Strike.impact()));
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+            let j = joint as usize;
+            let start = pose_at(0., None)[j];
+            assert!(start.angle_between(pose_at(PI, None)[j]) > 0.18);
+            assert!(start.angle_between(pose_at(TAU - 0.01, None)[j]) < 0.01);
+            assert_eq!(pose_at(PI, action)[j], pose_at(0., action)[j]);
+        }
+    }
+
+    #[test]
+    fn zombie_reach_follows_the_drag_and_yields_to_the_attack() {
+        let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Zombie, 18));
+        let pose_at = |cycle: f32, speed, action| {
+            let mut pose = Pose::new();
+            biped_pose(
+                &mut pose,
+                &rig,
+                speed,
+                cycle / biped_gait(rig.style).cadence,
+                0.,
+                action,
+                WalkingCarriage::Native,
+            );
+            pose.rot
+        };
+        let reach = pose_at(PI, 1., None);
+        let trail = pose_at(0., 1., None);
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::HandL] {
+            let j = joint as usize;
+            assert!(reach[j].angle_between(trail[j]) > 0.16);
+            assert!(pose_at(TAU - 0.01, 1., None)[j].angle_between(trail[j]) < 0.01);
+            let action = Some((Move::Strike, Move::Strike.impact()));
+            assert_eq!(pose_at(PI, 1., action)[j], pose_at(0., 0., action)[j]);
+        }
+    }
+
+    #[test]
     fn biped_attacks_reach_contact_without_snapping_through_rest() {
         let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Human, 7));
         let sample = |m, t| {
@@ -6226,7 +6361,7 @@ mod support_tests {
         let hit = ambush.impact();
         let sample = |motion, phase| {
             let mut p = Pose::new();
-            quad_pose(&mut p, &rig, 0.0, 0.0, 0.0, motion, phase, true);
+            quad_pose(&mut p, &rig, 0.0, 0.0, 0.0, motion, phase, true, 0.);
             p
         };
         let rest = sample(None, 0.0);
@@ -6273,7 +6408,17 @@ mod support_tests {
             // A stationary guarded action invokes the local solver at full
             // support weight; no walking-memory target can mask this path.
             let mut pose = Pose::new();
-            quad_pose(&mut pose, &rig, 0.0, 0.0, 0.0, Some(Move::Step), 0.4, true);
+            quad_pose(
+                &mut pose,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                Some(Move::Step),
+                0.4,
+                true,
+                0.,
+            );
             let mut checked = 0;
             for leg in walk_legs(&rig, &animation).into_iter().flatten() {
                 let actual = posed_ankle(&pose, &rig, leg);

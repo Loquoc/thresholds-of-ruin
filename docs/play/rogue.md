@@ -1,5 +1,8 @@
 # Play the Rogue starter slice
 
+For a guided first game in ASCII, try [The Way Back](../../scenarios/rogue-tutorial/README.md),
+a separate authored practice dungeon using standard Rogue rules.
+
 The [`rogue-exploration` package](../../scenarios/rogue-exploration/scenario.toml)
 authors Warrior and Mage presets, all 26 depth-selected foe species, equipped
 starting gear, and finite supplies on persistent generated floors, including

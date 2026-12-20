@@ -157,3 +157,153 @@ fn a_write_set_is_empty_exactly_when_the_games_are_equal() {
         assert_eq!(game.clone().write_set_since(&game), WriteSet::default());
     }
 }
+
+#[test]
+fn queued_work_writes_its_actors_region_and_only_a_changed_count_is_world_wide() {
+    use crate::intention::IntentionOrigin;
+    let (game, actors) = corridor(&[(2, 3), (4, 4)]);
+    let mut candidate = game.clone();
+    let recording = crate::read_set::Recording::start();
+    let id = candidate
+        .admit_intention(actors[1], Action::Wait, IntentionOrigin::Human)
+        .unwrap();
+    let reads = recording.finish();
+    assert!(crate::identity::IdentitySpace::born_in(id.0, RegionId(4)));
+    assert!(
+        reads.world.contains(&WorldState::IntentionCount),
+        "admission reads the queue's occupancy: {reads:?}"
+    );
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[4]), "{writes:?}");
+    assert_eq!(writes.world, BTreeSet::from([WorldState::IntentionCount]));
+
+    // Work admitted and run in one transaction leaves the count as it was:
+    // only the actor's region, which holds its namespace, is written.
+    let mut turn = game.clone();
+    let id = turn
+        .admit_intention(actors[0], Action::Wait, IntentionOrigin::Human)
+        .unwrap();
+    let executed = turn.execute_next_intention().unwrap();
+    assert_eq!(executed.intention.id, id);
+    executed.outcome.unwrap();
+    let writes = turn.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[2]), "{writes:?}");
+    assert!(
+        !writes.world.contains(&WorldState::IntentionCount),
+        "{writes:?}"
+    );
+}
+
+#[test]
+fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
+    use crate::read_set::Recording;
+    let (game, actors) = corridor(&[(2, 3), (4, 4)]);
+    // An empty index is read as its key alone: no scan, no region.
+    let recording = Recording::start();
+    assert!(!game.actors.has_guises());
+    assert!(!game.actors.has_contextual_recovery());
+    assert_eq!(game.actors.hallucination_clock_owners().count(), 0);
+    assert_eq!(game.items.fuel_candidates().count(), 0);
+    assert!(!game.items.has_ground_scares());
+    assert_eq!(game.actors.preparation_owners().count(), 0);
+    let reads = recording.finish();
+    assert!(!reads.scanned() && reads.regions.is_empty(), "{reads:?}");
+    assert_eq!(
+        reads.world,
+        BTreeSet::from([
+            WorldState::GuiseOwners,
+            WorldState::ContextualRecoveryOwners,
+            WorldState::HallucinationClockOwners,
+            WorldState::FuelledItems,
+            WorldState::GroundScares,
+            WorldState::PreparationOwners,
+        ])
+    );
+
+    // Gaining a member writes the index and the member's region.
+    let mut candidate = game.clone();
+    let clock =
+        crate::hallucination_clock::HallucinationCadence::new(1, NonZeroU64::new(3).unwrap());
+    candidate.actors.get_mut(&actors[1]).unwrap().hallucination = Some(clock);
+    let writes = candidate.write_set_since(&game);
+    assert_eq!(writes.regions, regions(&[4]), "{writes:?}");
+    assert_eq!(
+        writes.world,
+        BTreeSet::from([WorldState::HallucinationClockOwners])
+    );
+    // Its members are read where they are, and no other region.
+    let recording = Recording::start();
+    let owners: Vec<_> = candidate.actors.hallucination_clock_owners().collect();
+    let reads = recording.finish();
+    assert_eq!(owners, [actors[1]]);
+    assert_eq!(reads.regions, regions(&[4]));
+    // An edit that keeps every index's membership writes its region only.
+    let mut later = candidate.clone();
+    later.actors.get_mut(&actors[1]).unwrap().ready_at += 1;
+    assert!(later.write_set_since(&candidate).world.is_empty());
+
+    // Fuel follows the item, wherever it lies.
+    let mut lit = game.clone();
+    let token = lit
+        .place_item(at(5, 3), "item.test.token".parse().unwrap(), "token".into())
+        .unwrap();
+    let placed = lit.clone();
+    lit.items.edit(token, |item| {
+        item.fuel = Some(crate::portable_light::FuelState {
+            remaining: 10,
+            lit: true,
+        })
+    });
+    let writes = lit.write_set_since(&placed);
+    assert_eq!(writes.regions, regions(&[5]), "{writes:?}");
+    assert_eq!(writes.world, BTreeSet::from([WorldState::FuelledItems]));
+    let recording = Recording::start();
+    assert_eq!(lit.items.fuel_candidates().count(), 1);
+    assert_eq!(recording.finish().regions, regions(&[5]));
+
+    // A ground scare is active only while it lies on the ground.
+    let mut scared = placed.clone();
+    scared.items.edit(token, |item| {
+        let mut spec = (*item.spec).clone();
+        spec.ground_scare = Some(crate::control_scrolls::ScareSpec {
+            condition: crate::content_ids::ConditionId::new("fixture.scared").unwrap(),
+            duration: 10,
+        });
+        item.spec = tor_world::Shared::new(spec);
+    });
+    let writes = scared.write_set_since(&placed);
+    assert_eq!(writes.regions, regions(&[5]), "{writes:?}");
+    assert_eq!(writes.world, BTreeSet::from([WorldState::GroundScares]));
+    let mut lifted = scared.clone();
+    lifted.items.edit(token, |item| {
+        item.location = ItemLocation::Carried(actors[0])
+    });
+    assert_eq!(
+        lifted.write_set_since(&scared).world,
+        BTreeSet::from([WorldState::GroundScares])
+    );
+}
+
+#[test]
+fn only_world_state_with_recorded_readers_is_keyed() {
+    for state in [
+        WorldState::IntentionCount,
+        WorldState::ContextualRecoveryOwners,
+        WorldState::GuiseOwners,
+        WorldState::HallucinationClockOwners,
+        WorldState::FuelledItems,
+        WorldState::GroundScares,
+        WorldState::PreparationOwners,
+        WorldState::PreparationSettlement,
+    ] {
+        assert!(state.reads_recorded(), "{state:?}");
+    }
+    for state in [
+        WorldState::Geometry,
+        WorldState::Tick,
+        WorldState::Events,
+        WorldState::Content,
+    ] {
+        assert!(!state.reads_recorded(), "{state:?}");
+    }
+}

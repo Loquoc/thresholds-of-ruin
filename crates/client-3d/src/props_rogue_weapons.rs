@@ -3,15 +3,15 @@
 use super::*;
 
 /// Append a supported recipe. Unknown/generic weapons stay with the caller.
-pub(crate) fn append(kind: Kind, p: &mut Parts) -> bool {
+pub(crate) fn append(kind: Kind, p: &mut Parts, dye: Finish) -> bool {
     match kind {
-        Kind::LongSword => blade(p, false),
-        Kind::Dagger => blade(p, true),
-        Kind::Shortbow => shortbow(p),
-        Kind::Arrow => projectile(p, false),
-        Kind::Spear => spear(p),
-        Kind::Dart => projectile(p, true),
-        Kind::Shuriken => shuriken(p),
+        Kind::LongSword => blade(p, false, dye),
+        Kind::Dagger => blade(p, true, dye),
+        Kind::Shortbow => shortbow(p, dye),
+        Kind::Arrow => projectile(p, false, dye),
+        Kind::Spear => spear(p, dye),
+        Kind::Dart => projectile(p, true, dye),
+        Kind::Shuriken => shuriken(p, dye),
         _ => return false,
     }
     true
@@ -33,7 +33,7 @@ pub(crate) fn grip_frame(kind: Kind) -> Option<Transform> {
     Some(Transform::from_translation(at))
 }
 
-fn blade(p: &mut Parts, dagger: bool) {
+fn blade(p: &mut Parts, dagger: bool, dye: Finish) {
     let (guard, heel, shoulder, tip, width, pommel) = if dagger {
         (-0.09, -0.075, 0.13, 0.29, 0.038, -0.245)
     } else {
@@ -74,7 +74,7 @@ fn blade(p: &mut Parts, dagger: bool) {
         Vec3::new(guard, 0.036, 0.0),
         Vec3::new(0.016, 0.023, half_guard),
         Quat::IDENTITY,
-        IRON,
+        dye.metal(IRON),
     );
     for sign in [-1.0, 1.0] {
         p.steel.prism(
@@ -93,7 +93,7 @@ fn blade(p: &mut Parts, dagger: bool) {
         0.024,
         0.023,
         8,
-        LEATHER * 0.8,
+        dye.leather(LEATHER) * 0.8,
         0.0,
     );
     for i in 0..4 {
@@ -104,7 +104,7 @@ fn blade(p: &mut Parts, dagger: bool) {
             0.026,
             0.026,
             8,
-            WOOD_DARK,
+            dye.primary(WOOD_DARK),
             0.0,
         );
     }
@@ -114,12 +114,12 @@ fn blade(p: &mut Parts, dagger: bool) {
         0.032,
         0.03,
         8,
-        BRONZE,
+        dye.trim(BRONZE),
         0.0,
     );
 }
 
-fn shortbow(p: &mut Parts) {
+fn shortbow(p: &mut Parts, dye: Finish) {
     let limb = [
         Vec3::new(-0.08, 0.035, -0.43),
         Vec3::new(-0.005, 0.035, -0.35),
@@ -160,7 +160,7 @@ fn shortbow(p: &mut Parts) {
         0.032,
         0.032,
         8,
-        LEATHER * 0.7,
+        dye.primary(dye.leather(LEATHER * 0.7)),
         0.0,
     );
     for z in [-0.06, -0.03, 0.0, 0.03, 0.06] {
@@ -179,7 +179,7 @@ fn shortbow(p: &mut Parts) {
     }
 }
 
-fn projectile(p: &mut Parts, dart: bool) {
+fn projectile(p: &mut Parts, dart: bool, dye: Finish) {
     let (tail, head, point, radius, feather) = if dart {
         (-0.19, 0.10, 0.20, 0.011, 0.036)
     } else {
@@ -215,9 +215,14 @@ fn projectile(p: &mut Parts, dart: bool) {
         radius * 1.5,
         radius * 1.2,
         6,
-        IRON,
+        dye.metal(IRON),
         0.0,
     );
+    let feather_color = if dart {
+        Vec3::new(0.54, 0.25, 0.18)
+    } else {
+        Vec3::new(0.80, 0.75, 0.59)
+    };
     for sign in [-1.0, 1.0] {
         let fin = [
             Vec2::new(tail + 0.015, 0.0),
@@ -231,10 +236,10 @@ fn projectile(p: &mut Parts, dart: bool) {
             Vec3::X,
             Vec3::NEG_Z,
             0.004,
-            if dart {
-                Vec3::new(0.54, 0.25, 0.18)
+            if sign > 0. {
+                dye.primary(feather_color)
             } else {
-                Vec3::new(0.80, 0.75, 0.59)
+                dye.secondary(feather_color)
             },
         );
     }
@@ -244,12 +249,12 @@ fn projectile(p: &mut Parts, dart: bool) {
         radius * 1.35,
         radius * 1.35,
         6,
-        LEATHER,
+        dye.leather(LEATHER),
         0.0,
     );
 }
 
-fn spear(p: &mut Parts) {
+fn spear(p: &mut Parts, dye: Finish) {
     p.wood.prism(
         Vec3::new(-0.66, 0.035, 0.0),
         Vec3::new(0.43, 0.035, 0.0),
@@ -265,7 +270,7 @@ fn spear(p: &mut Parts) {
         0.024,
         0.020,
         8,
-        IRON,
+        dye.metal(IRON),
         0.0,
     );
     p.satin.prism(
@@ -274,7 +279,7 @@ fn spear(p: &mut Parts) {
         0.025,
         0.025,
         8,
-        LEATHER,
+        dye.leather(LEATHER),
         0.0,
     );
     for x in [-0.20, -0.15, -0.10, -0.05] {
@@ -284,7 +289,7 @@ fn spear(p: &mut Parts) {
             0.027,
             0.027,
             8,
-            WOOD_DARK,
+            dye.primary(WOOD_DARK),
             0.0,
         );
     }
@@ -294,7 +299,7 @@ fn spear(p: &mut Parts) {
         0.025,
         0.022,
         8,
-        IRON,
+        dye.trim(IRON),
         0.0,
     );
     p.steel.extrude(
@@ -321,7 +326,7 @@ fn spear(p: &mut Parts) {
     );
 }
 
-fn shuriken(p: &mut Parts) {
+fn shuriken(p: &mut Parts, dye: Finish) {
     let outline: Vec<_> = (0..8)
         .map(|i| {
             let angle = i as f32 * TAU / 8.0;
@@ -357,7 +362,7 @@ fn shuriken(p: &mut Parts) {
         0.005,
         10,
         4,
-        IRON,
+        dye.trim(dye.metal(IRON)),
     );
 }
 
@@ -379,7 +384,7 @@ mod tests {
         let mut signatures = Vec::new();
         for kind in KINDS {
             let mut p = Parts::default();
-            assert!(append(kind, &mut p));
+            assert!(append(kind, &mut p, Finish::default()));
             assert!(p.accent.is_none());
             assert!(p.glow.positions.is_empty());
             let points: Vec<_> = p
@@ -436,7 +441,7 @@ mod tests {
         }
         for kind in [Kind::LongSword, Kind::Dagger] {
             let mut parts = Parts::default();
-            assert!(append(kind, &mut parts));
+            assert!(append(kind, &mut parts, Finish::default()));
             let (low, high) = parts.matte.bounds();
             assert!(
                 ((low + high) * 0.5).distance(grip_frame(kind).unwrap().translation) < 0.00001,
@@ -444,6 +449,10 @@ mod tests {
             );
         }
         assert!(grip_frame(Kind::Potion).is_none());
-        assert!(!append(Kind::Potion, &mut Parts::default()));
+        assert!(!append(
+            Kind::Potion,
+            &mut Parts::default(),
+            Finish::default()
+        ));
     }
 }

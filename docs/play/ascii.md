@@ -5,6 +5,9 @@ NetHack's terminal interface. It renders only the server's disclosed
 observations and shares the same connection/state validation as the text
 client. Windows and Linux/X11 are tested.
 
+New to Rogue? Start with [The Way Back](../../scenarios/rogue-tutorial/README.md),
+a separate ASCII tutorial. Use a fresh tutorial save, not your campaign save.
+
 Wizard accounts can press F7 to enter an administrative command. Enter sends it
 and Esc cancels. `creature inspect 2` opens the private report for loaded actor 2;
 Up/Down and Page Up/Page Down scroll it. Tab opens **Strike sources**;
@@ -17,6 +20,9 @@ personal stats. Changed state, a snapshot reset or disconnect clears private
 strike navigation; reopen the report after a stale-source error. See [wizard tools](../development/wizard.md).
 
 ## Screen
+
+An authored objective, when present, appears on its own `Goal:` line below
+the normal status rows. It does not replace Health or the message area.
 
 - **Message area** (top, three rows). Everything that happened since your last
   command, composed by the client from disclosed changes. Messages stay until

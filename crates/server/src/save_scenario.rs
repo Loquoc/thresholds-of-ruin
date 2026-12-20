@@ -386,6 +386,34 @@ struct SpatialOwnedRun {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(remote = "source::liveries::Liveries", deny_unknown_fields)]
+struct Liveries {
+    #[serde(with = "mapped")]
+    presets: BTreeMap<String, source::liveries::Preset>,
+    assignments: BTreeMap<String, String>,
+    pool: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "source::liveries::Preset", deny_unknown_fields)]
+struct LiveryPreset {
+    #[serde(deserialize_with = "required_option")]
+    parent: Option<String>,
+    #[serde(deserialize_with = "required_option")]
+    primary: Option<tor_protocol::livery::Rgb>,
+    #[serde(deserialize_with = "required_option")]
+    secondary: Option<tor_protocol::livery::Rgb>,
+    #[serde(deserialize_with = "required_option")]
+    metal: Option<tor_protocol::livery::Metal>,
+    #[serde(deserialize_with = "required_option")]
+    trim: Option<tor_protocol::livery::Rgb>,
+    #[serde(deserialize_with = "required_option")]
+    leather: Option<tor_protocol::livery::Rgb>,
+    #[serde(deserialize_with = "required_option")]
+    emblem: Option<tor_protocol::livery::Emblem>,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(remote = "source::Manifest", deny_unknown_fields)]
 struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,6 +445,8 @@ struct Manifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "mapped")]
     stair_pairs: BTreeMap<String, source::StairPair>,
     factions: BTreeMap<String, BTreeSet<String>>,
+    #[serde(with = "mapped")]
+    liveries: Option<source::liveries::Liveries>,
     #[serde(with = "mapped")]
     ai_profiles: BTreeMap<String, source::AiProfile>,
     format: u32,
@@ -1991,8 +2021,8 @@ struct HeldLightSpec {
 #[serde(remote = "source::DeviceSpec", deny_unknown_fields)]
 struct DeviceSpec {
     ability: String,
-    #[serde(with = "mapped")]
     capacity: u16,
+    #[serde(with = "mapped")]
     initial_charges: source::ChargeRange,
     #[serde(with = "mapped")]
     discovery: source::ItemDiscovery,
@@ -4485,6 +4515,8 @@ remote!(
     Position => crate::journal::Position,
     Streaming => crate::Streaming,
     Manifest => source::Manifest,
+    Liveries => source::liveries::Liveries,
+    LiveryPreset => source::liveries::Preset,
     Protagonist => source::Protagonist,
     StairPair => source::StairPair,
     Zone => source::Zone,
@@ -4694,7 +4726,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 35;
+const CONTENT_PACKAGE_FORMAT: u32 = 37;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.

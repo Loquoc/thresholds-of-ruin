@@ -1770,6 +1770,12 @@ fn worn_gear_changes_do_not_snap_a_walking_body_to_its_goal() {
     assert_eq!(body.walk.at(1.5, 0), Pose::At(mid));
     world.get_mut::<Transform>(old).unwrap().translation = mid;
     {
+        let mut anim = world.get_mut::<Anim>(old).unwrap();
+        anim.yaw = 1.23;
+        anim.target_yaw = Some(2.34);
+        anim.action = Some((creatures::Move::Strike, 0.27));
+    }
+    {
         let mut fixture = world.resource_mut::<Fixture>();
         fixture.0.actors[0].position.x = 2;
         fixture.0.actors[0].wearing.body = Some(ItemModel::RingMail);
@@ -1782,6 +1788,10 @@ fn worn_gear_changes_do_not_snap_a_walking_body_to_its_goal() {
         fresh, old,
         "the disclosed outfit must still replace the rig"
     );
+    let anim = world.get::<Anim>(fresh).unwrap();
+    assert_eq!(anim.yaw, 1.23);
+    assert_eq!(anim.target_yaw, Some(2.34));
+    assert_eq!(anim.action, Some((creatures::Move::Strike, 0.27)));
     assert_eq!(world.get::<ActorBody>(fresh).unwrap().goal, goal);
     assert_eq!(
         world.get::<Transform>(fresh).unwrap().translation,
@@ -1802,6 +1812,40 @@ fn worn_gear_changes_do_not_snap_a_walking_body_to_its_goal() {
     assert_ne!(reset, fresh);
     assert_eq!(world.get::<Transform>(reset).unwrap().translation, goal);
     assert!(!world.get::<ActorBody>(reset).unwrap().walk.walking());
+}
+
+#[test]
+fn livery_swap_keeps_the_uniform_and_changes_the_held_shield() {
+    use tor_protocol::livery::Livery;
+    let mut app = app(CreatureModel::Sentinel);
+    let mut render = |shield| {
+        app.world_mut().resource_mut::<Fixture>().0.actors[0].wearing =
+            tor_client_3d_model::Wearing {
+                guard_livery: Some(Livery::ROYAL),
+                shield: Some(ItemModel::Shield),
+                shield_livery: Some(shield),
+                ..Default::default()
+            };
+        update(&mut app);
+        let entity = *app
+            .world()
+            .resource::<Game>()
+            .actors
+            .values()
+            .next()
+            .unwrap();
+        let body = app.world().get::<ActorBody>(entity).unwrap();
+        assert_eq!(body.appearance.livery, Some(Livery::ROYAL));
+        (entity, body.appearance_key.clone())
+    };
+    let issued = render(Livery::ROYAL);
+    let captured = render(Livery::CRIMSON);
+    assert_eq!(
+        issued.0, captured.0,
+        "changing shield paint must retain the live actor"
+    );
+    assert_ne!(issued.1, captured.1);
+    assert_eq!(captured, render(Livery::CRIMSON));
 }
 
 #[test]

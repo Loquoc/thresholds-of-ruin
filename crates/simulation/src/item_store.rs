@@ -87,6 +87,8 @@ pub(crate) struct ItemStore {
     locations: Locations,
     claimed: Shared<BTreeSet<ItemId>>,
     fuel: Shared<BTreeSet<ItemId>>,
+    /// Items for which [`is_ground_scare`] holds.
+    ground_scares: Shared<BTreeSet<ItemId>>,
     hunger_items: Shared<BTreeSet<ItemId>>,
     ward_count: usize,
     mutations: MutationLedger<ItemId, ItemMutation>,
@@ -157,6 +159,14 @@ impl ItemStore {
         self.entries.values()
     }
 
+    /// Every loaded item, in identity order, read as every loaded region.
+    pub(crate) fn loaded_iter(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> btree_map::Iter<'_, ItemId, Item> {
+        self.entries.iter()
+    }
+
     /// Items whose records differ from `base`'s, in identity order.
     pub(crate) fn changed_items(&self, base: &Self) -> Vec<ItemId> {
         if self.entries.shares_storage(&base.entries) {
@@ -186,6 +196,7 @@ impl ItemStore {
         let mut locations = Locations::default();
         let mut claimed = BTreeSet::new();
         let mut fuel = BTreeSet::new();
+        let mut ground_scares = BTreeSet::new();
         let mut ward_count = 0;
         let mut hunger_items = BTreeSet::new();
         for (&id, item) in &entries {
@@ -206,6 +217,9 @@ impl ItemStore {
             if item.fuel.is_some() {
                 fuel.insert(id);
             }
+            if is_ground_scare(item) {
+                ground_scares.insert(id);
+            }
             if !item.holds.is_empty() {
                 claimed.insert(id);
             }
@@ -215,6 +229,7 @@ impl ItemStore {
             locations,
             claimed: Shared::new(claimed),
             fuel: Shared::new(fuel),
+            ground_scares: Shared::new(ground_scares),
             hunger_items: Shared::new(hunger_items),
             ward_count,
             mutations,
@@ -222,10 +237,32 @@ impl ItemStore {
     }
 
     /// Derived candidates only; actor, equipment and residency eligibility stay live.
-    #[track_caller]
+    /// Reads the fuel index, then each fuelled item where it is.
     pub(crate) fn fuel_candidates(&self) -> impl Iterator<Item = (ItemId, &Item)> {
-        crate::read_set::scan();
-        self.fuel.iter().map(|id| (*id, &self.entries[id]))
+        crate::read_set::world(crate::WorldState::FuelledItems);
+        self.fuel.iter().map(|id| {
+            let item = &self.entries[id];
+            crate::read_set::item_at(item.location);
+            (*id, item)
+        })
+    }
+
+    /// Whether the fuel index differs from `base`'s.
+    pub(crate) fn fuel_changed(&self, base: &Self) -> bool {
+        !self.fuel.shares_storage(&base.fuel) && *self.fuel != *base.fuel
+    }
+
+    /// Whether an active ground scare lies anywhere, loaded or not. Reads the
+    /// scare index alone, so only a change in its membership conflicts.
+    pub(crate) fn has_ground_scares(&self) -> bool {
+        crate::read_set::world(crate::WorldState::GroundScares);
+        !self.ground_scares.is_empty()
+    }
+
+    /// Whether the ground-scare index differs from `base`'s.
+    pub(crate) fn ground_scares_changed(&self, base: &Self) -> bool {
+        !self.ground_scares.shares_storage(&base.ground_scares)
+            && *self.ground_scares != *base.ground_scares
     }
 
     #[track_caller]
@@ -305,9 +342,11 @@ impl ItemStore {
         }
     }
 
-    #[track_caller]
-    pub(crate) fn hunger_suspending_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
-        crate::read_set::scan();
+    /// Carriers of hunger-suspending items, read as every loaded region.
+    pub(crate) fn hunger_suspending_owners(
+        &self,
+        _: crate::read_set::Loaded,
+    ) -> impl Iterator<Item = ActorId> + '_ {
         self.hunger_items
             .iter()
             .filter_map(|id| match self.entries[id].location {
@@ -337,19 +376,10 @@ impl ItemStore {
 
     pub fn insert(&mut self, id: ItemId, item: Item) -> Option<Item> {
         self.ward_count += usize::from(item.ward.is_some());
-        if suspends_hunger(&item) {
-            self.hunger_items.insert(id);
-        } else if self.hunger_items.contains(&id) {
-            self.hunger_items.remove(&id);
-        }
+        set_membership(&mut self.hunger_items, id, suspends_hunger(&item));
+        set_membership(&mut self.fuel, id, item.fuel.is_some());
+        set_membership(&mut self.ground_scares, id, is_ground_scare(&item));
         let at = item.location;
-        if item.fuel.is_some() != self.fuel.contains(&id) {
-            if item.fuel.is_some() {
-                self.fuel.insert(id);
-            } else {
-                self.fuel.remove(&id);
-            }
-        }
         if item.holds.is_empty() {
             self.claimed.remove(&id);
         } else {
@@ -383,13 +413,17 @@ impl ItemStore {
         if item.fuel.is_some() {
             self.fuel.remove(id);
         }
+        let was_ground_scare = is_ground_scare(&item);
+        if was_ground_scare {
+            self.ground_scares.remove(id);
+        }
         self.locations.remove(item.location, *id);
         self.mutations.publish(
             *id,
             ItemMutation {
                 before: Some(item.location),
                 after: None,
-                was_ground_scare: is_ground_scare(&item),
+                was_ground_scare,
             },
             false,
         );
@@ -416,6 +450,7 @@ impl ItemStore {
             ward_count: &mut self.ward_count,
             hunger_items: &mut self.hunger_items,
             fuel: &mut self.fuel,
+            ground_scares: &mut self.ground_scares,
             item,
             locations: &mut self.locations,
             claimed: &mut self.claimed,
@@ -470,6 +505,18 @@ impl<'a> Iterator for PerceivedItems<'a> {
     }
 }
 
+/// Makes `id`'s membership of `index` match `member`, copying a shared index
+/// only when its membership changes.
+fn set_membership(index: &mut Shared<BTreeSet<ItemId>>, id: ItemId, member: bool) {
+    if index.contains(&id) != member {
+        if member {
+            index.insert(id);
+        } else {
+            index.remove(&id);
+        }
+    }
+}
+
 // Maintain indexes on early return and unwinding as well as ordinary edits.
 fn suspends_hunger(item: &Item) -> bool {
     item.spec.suspends_baseline_hunger && matches!(item.location, ItemLocation::Carried(_))
@@ -486,6 +533,7 @@ struct ItemEdit<'a> {
     before: ItemLocation,
     had_fuel: bool,
     fuel: &'a mut Shared<BTreeSet<ItemId>>,
+    ground_scares: &'a mut Shared<BTreeSet<ItemId>>,
     item: &'a mut Item,
     locations: &'a mut Locations,
     claimed: &'a mut BTreeSet<ItemId>,
@@ -513,18 +561,14 @@ impl Drop for ItemEdit<'_> {
         }
         let suspended = suspends_hunger(self.item);
         if self.suspended_hunger != suspended {
-            if suspended {
-                self.hunger_items.insert(self.id);
-            } else {
-                self.hunger_items.remove(&self.id);
-            }
+            set_membership(self.hunger_items, self.id, suspended);
         }
         if self.had_fuel != self.item.fuel.is_some() {
-            if self.item.fuel.is_some() {
-                self.fuel.insert(self.id);
-            } else {
-                self.fuel.remove(&self.id);
-            }
+            set_membership(self.fuel, self.id, self.item.fuel.is_some());
+        }
+        let ground_scare = is_ground_scare(self.item);
+        if self.was_ground_scare != ground_scare {
+            set_membership(self.ground_scares, self.id, ground_scare);
         }
         if self.item.holds.is_empty() {
             self.claimed.remove(&self.id);
@@ -770,7 +814,88 @@ mod tests {
                 expected
             );
         }
+        let scares: BTreeSet<_> = store
+            .iter()
+            .filter_map(|(&id, item)| is_ground_scare(item).then_some(id))
+            .collect();
+        assert_eq!(*store.ground_scares, scares);
         assert_eq!(store, &ItemStore::from_entries((**store).clone()));
+    }
+
+    fn scare(location: ItemLocation) -> Item {
+        let mut scare = item(location);
+        let mut spec = (*scare.spec).clone();
+        spec.ground_scare = Some(crate::control_scrolls::ScareSpec {
+            condition: crate::content_ids::ConditionId::new("fixture.scared").unwrap(),
+            duration: 10,
+        });
+        scare.spec = tor_world::Shared::new(spec);
+        scare
+    }
+
+    #[test]
+    fn ground_scare_index_tracks_restore_location_ward_unwind_and_clones() {
+        let ids = |s: &ItemStore| s.ground_scares.iter().copied().collect::<Vec<_>>();
+        let carried = ItemLocation::Carried(ActorId(1));
+        let mut store = ItemStore::from_entries(BTreeMap::from([
+            (ItemId(1), scare(ground(1, 0))),
+            (ItemId(2), item(ground(1, 1))),
+            (ItemId(3), scare(carried)),
+        ]));
+        assert_eq!(ids(&store), [ItemId(1)]);
+        let retained = store.clone();
+        // A scare is active on the ground only.
+        store.edit(ItemId(1), |item| item.location = carried);
+        store.edit(ItemId(3), |item| item.location = ground(2, 0));
+        check(&store);
+        assert_eq!(ids(&store), [ItemId(3)]);
+        assert_eq!(ids(&retained), [ItemId(1)]);
+        assert!(store.ground_scares_changed(&retained));
+        // An edit that keeps membership leaves the index shared.
+        let same_membership = store.clone();
+        store.edit(ItemId(3), |item| item.quantity = 2);
+        assert!(store
+            .ground_scares
+            .shares_storage(&same_membership.ground_scares));
+        assert!(!store.ground_scares_changed(&same_membership));
+        // A drop ward suppresses the scare until it lapses.
+        let warded = |item: &mut Item, ticks| {
+            let mut spec = (*item.spec).clone();
+            spec.drop_ward_ticks = std::num::NonZeroU32::new(ticks);
+            item.spec = tor_world::Shared::new(spec);
+        };
+        store.edit(ItemId(3), |item| warded(item, 5));
+        assert!(ids(&store).is_empty());
+        store.edit(ItemId(3), |item| warded(item, 0));
+        assert_eq!(ids(&store), [ItemId(3)]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.edit(ItemId(3), |item| {
+                item.location = carried;
+                panic!("edit unwinds");
+            });
+        }));
+        assert!(result.is_err());
+        assert!(ids(&store).is_empty());
+        store.insert(ItemId(2), scare(ground(1, 1)));
+        assert_eq!(ids(&store), [ItemId(2)]);
+        check(&store);
+        store.remove(&ItemId(2));
+        assert!(ids(&store).is_empty());
+        check(&store);
+    }
+
+    #[test]
+    fn ground_scare_presence_is_a_keyed_read() {
+        let store = ItemStore::from_entries(BTreeMap::from([(ItemId(1), scare(ground(3, 0)))]));
+        let recording = crate::read_set::Recording::start();
+        assert!(store.has_ground_scares());
+        let reads = recording.finish();
+        assert!(!reads.scanned() && reads.regions.is_empty(), "{reads:?}");
+        assert_eq!(
+            reads.world,
+            BTreeSet::from([crate::WorldState::GroundScares])
+        );
+        assert!(!ItemStore::default().has_ground_scares());
     }
 
     #[test]

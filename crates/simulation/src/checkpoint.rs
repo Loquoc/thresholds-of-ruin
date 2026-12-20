@@ -1737,9 +1737,11 @@ impl Game {
                                     .is_none_or(|latest| self.intention_issued(latest))
                                     && preparation.origin.is_none_or(|origin| {
                                         self.intention_issued(origin)
-                                            && preparation
-                                                .intention
-                                                .is_some_and(|latest| origin <= latest)
+                                            && preparation.intention.is_some_and(|latest| {
+                                                crate::intention::intention_not_before(
+                                                    origin, latest,
+                                                )
+                                            })
                                     });
                                 let funded = match plan.cost().filter(|_| !preparation.has_prefix())
                                 {

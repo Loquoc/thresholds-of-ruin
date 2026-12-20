@@ -1075,7 +1075,8 @@ fn ordered_strikes_maximum_plan_reuses_capture_and_never_clones_actor_tables_per
     assert_eq!(after.game_clones - before.game_clones, 0);
     assert_eq!(
         after.preparation_candidates - before.preparation_candidates,
-        2
+        1,
+        "only the owner with work is a candidate"
     );
     assert_eq!(after.strike_resolutions - before.strike_resolutions, 16);
     assert_eq!(after.rider_resolutions - before.rider_resolutions, 128);
@@ -1378,8 +1379,8 @@ fn ordered_strikes_fixed_actor_work_counts_do_not_scale_with_uninvolved_regions(
         assert_eq!(counts[0].1, 0, "no actor table copy per rider or resume");
         assert_eq!(counts[0].7, 0, "no full Game snapshot per rider or resume");
         assert_eq!(
-            counts[0].8, 6,
-            "two actors visited in each of three schedules"
+            counts[0].8, 3,
+            "only the owner with work is a candidate in each of three schedules"
         );
         assert_eq!((counts[0].9, counts[0].10), (3, 6));
     }
@@ -1802,8 +1803,8 @@ fn ordered_strikes_scheduler_counts_sparse_work_at_two_and_256_actor_density() {
             let after = crate::diagnostics::work_counts();
             assert_eq!(
                 after.preparation_candidates - before.preparation_candidates,
-                actor_count as usize * ticks.len(),
-                "the existing all-actor scan is measured honestly"
+                ticks.len(),
+                "a pass visits the one owner with work, not every actor"
             );
             assert_eq!(
                 after.strike_resolutions - before.strike_resolutions,
@@ -4523,4 +4524,28 @@ fn later_strike_is_unavailable_when_a_bystander_blocks_a_stationary_target() {
         visible_to_source(&recovered),
         "checkpoint lost the original reason"
     );
+}
+
+#[test]
+fn each_preparation_visit_is_a_unit_of_the_pass() {
+    let (mut game, _) = sequence_game(&[0, 10, 20]);
+    game.tick = 10;
+    let recording = crate::read_set::Recording::start();
+    game.resolve_preparations().unwrap();
+    let (reads, units) = recording.finish_units();
+    let kinds: Vec<_> = units.iter().map(|unit| unit.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            crate::read_set::UnitKind::Transition,
+            crate::read_set::UnitKind::Visit
+        ]
+    );
+    // The visit starts before the strike lands, and reads where it lands.
+    let start = units[1].start.as_ref().expect("a snapshot");
+    assert_eq!(start.health(crate::ActorId(2)).unwrap().0, 100);
+    assert_eq!(game.health(crate::ActorId(2)).unwrap().0, 97);
+    let target = game.actors[&crate::ActorId(2)].location.region;
+    assert!(units[1].reads.regions.contains(&target), "{units:?}");
+    assert!(reads.regions.is_superset(&units[1].reads.regions));
 }

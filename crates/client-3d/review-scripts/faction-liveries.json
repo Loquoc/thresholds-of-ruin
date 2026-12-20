@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1800, 720],
+  "actors": [
+    {"id": "crimson", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "crimson", "equipment": ["shield:crimson"], "position": [-6.975, -0.5, 0], "yaw": 0},
+    {"id": "royal", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "royal", "equipment": ["shield:royal"], "position": [-5.425, -0.5, 0], "yaw": 0},
+    {"id": "verdant", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "verdant", "equipment": ["shield:verdant"], "position": [-3.875, -0.5, 0], "yaw": 0},
+    {"id": "imperial", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "imperial", "equipment": ["shield:imperial"], "position": [-2.325, -0.5, 0], "yaw": 0},
+    {"id": "solar", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "solar", "equipment": ["shield:solar"], "position": [-0.775, -0.5, 0], "yaw": 0},
+    {"id": "argent", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "argent", "equipment": ["shield:argent"], "position": [0.775, -0.5, 0], "yaw": 0},
+    {"id": "obsidian", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "obsidian", "equipment": ["shield:obsidian"], "position": [2.325, -0.5, 0], "yaw": 0},
+    {"id": "ember", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "ember", "equipment": ["shield:ember"], "position": [3.875, -0.5, 0], "yaw": 0},
+    {"id": "earthen", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "earthen", "equipment": ["shield:earthen"], "position": [5.425, -0.5, 0], "yaw": 0},
+    {"id": "glacial", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "livery": "glacial", "equipment": ["shield:glacial"], "position": [6.975, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "first", "position": [-3.875, 1.15, 5.45], "target": [-3.875, 0.45, 0.1], "fov_degrees": 35},
+    {"id": "last", "position": [3.875, 1.15, 5.45], "target": [3.875, 0.45, 0.1], "fov_degrees": 35},
+    {"id": "play", "position": [0, 7.7, 6.4], "target": [0, 0.45, 0.1], "fov_degrees": 41},
+    {"id": "mixed", "position": [-5.425, 0.93, 3.4], "target": [-5.425, 0.45, 0.1], "fov_degrees": 37}
+  ],
+  "events": [
+    {"tick": 40, "actor": "royal", "operation": {"type": "equipment", "items": ["shield:crimson"]}},
+    {"tick": 58, "actor": "royal", "operation": {"type": "hit"}},
+    {"tick": 82, "actor": "royal", "operation": {"type": "equipment", "items": []}}
+  ],
+  "captures": [
+    {"tick": 36, "name": "first", "camera": "first"},
+    {"tick": 36, "name": "last", "camera": "last"},
+    {"tick": 36, "name": "gameplay", "camera": "play"},
+    {"tick": 36, "name": "issued", "camera": "mixed"},
+    {"tick": 54, "name": "captured", "camera": "mixed"},
+    {"tick": 64, "name": "brace", "camera": "mixed"},
+    {"tick": 100, "name": "removed", "camera": "mixed"}
+  ]
+}

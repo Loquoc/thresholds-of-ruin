@@ -103,6 +103,8 @@ pub(in crate::creatures) use fitting::*;
 mod torso;
 pub(in crate::creatures) use torso::*;
 mod biped;
+pub(crate) mod insignia;
+pub(crate) mod shield;
 use biped::*;
 mod bird;
 pub(in crate::creatures) use bird::*;
@@ -967,6 +969,11 @@ impl Kit<'_, '_, '_> {
         source: JointSource,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
+        let model = self.shared_model(source, build);
+        self.attach_joint(joint, parent, at, model)
+    }
+
+    fn shared_model(&mut self, source: JointSource, build: impl FnOnce(&mut Parts)) -> Model {
         debug_assert!(!self.ghost);
         let surfaces = self.library.surfaces.clone();
         let parts = || {
@@ -974,11 +981,10 @@ impl Kit<'_, '_, '_> {
             build(&mut parts);
             parts
         };
-        let model = match source {
+        match source {
             JointSource::Frequent(key) => self.library.get_shared(key, self.meshes, parts),
             JointSource::Ordinary(key) => self.library.get(key, self.meshes, parts),
-        };
-        self.attach_joint(joint, parent, at, model)
+        }
     }
 
     fn attach_joint(&mut self, j: J, parent: Entity, at: Vec3, model: Model) -> Entity {
@@ -1221,6 +1227,10 @@ impl Kit<'_, '_, '_> {
         build: impl FnOnce(&mut Parts),
     ) {
         let model = self.part(part, build);
+        self.attach_model(parent, at, part, model);
+    }
+
+    fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
         // Biped hands are attached beneath a separately scaled grip, not built
         // by joint(). Register the actual cached model at its real boundary.
         if self.study_hand_contacts {
@@ -1270,19 +1280,19 @@ fn model_key(look: &Look) -> String {
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
-    subsets: Vec<(Equipment, String)>,
+    subsets: Vec<(Equipment, Option<tor_protocol::livery::Livery>, String)>,
 }
 
 impl ModelKeys<'_> {
     fn for_part(&mut self, part: &str) -> &str {
         let gear = self.look.equipment;
-        if self.look.plan != Plan::Biped || gear.is_empty() {
+        if self.look.plan != Plan::Biped || (gear.is_empty() && self.look.livery.is_none()) {
             return &self.full;
         }
         // Retain the complete recipe for unknown parts and moving cloth.
         // Gloves meet forearm sleeves, boots meet knee armor, and the
         // torso collar can change with the head and back slots.
-        let selected = match part {
+        let mut selected = match part {
             "torso" | "hips" | "arml" | "armr" => Equipment {
                 hands: None,
                 feet: None,
@@ -1308,21 +1318,59 @@ impl ModelKeys<'_> {
             },
             _ => gear,
         };
-        if selected == gear {
+        // The shield is its own prop. Only the left hand changes shape to
+        // close around its grip, regardless of the paint on the shield.
+        selected.shield = if part == "handl" {
+            gear.shield.map(|_| Default::default())
+        } else {
+            None
+        };
+        selected.finishes = gear.finishes;
+        if matches!(
+            part,
+            "torso" | "hips" | "arml" | "armr" | "fore" | "forel" | "forer" | "peplum"
+        ) || part
+            .strip_prefix("template/")
+            .unwrap_or(part)
+            .strip_prefix("skirt")
+            .is_some_and(|index| index.bytes().all(|c| c.is_ascii_digit()))
+        {
+            selected.project_head_slot_for_body();
+        }
+        selected.retain_worn_finishes();
+        let dye = self.look.livery.and_then(|finish| {
+            if self.look.style == Style::Sentinel && self.look.outfit.is_none() {
+                // Light armor exposes the uniform sleeves. Preserve their
+                // pigment in the fallback keys for layered arm meshes.
+                if matches!(part, "arml" | "armr" | "fore" | "forel" | "forer")
+                    && gear.body.is_some_and(|armor| !armor.articulated_limbs())
+                {
+                    Some(finish)
+                } else {
+                    insignia::for_part(finish, part)
+                }
+            } else {
+                // Different styles put their fields and bindings on different
+                // parts (including sleeves, leggings and spectral ribbons).
+                Some(finish)
+            }
+        });
+        if selected == gear && dye == self.look.livery {
             return &self.full;
         }
         if let Some(i) = self
             .subsets
             .iter()
-            .position(|(items, _)| *items == selected)
+            .position(|(items, finish, _)| *items == selected && *finish == dye)
         {
-            return &self.subsets[i].1;
+            return &self.subsets[i].2;
         }
         let mut projected = self.look.clone();
         projected.equipment = selected;
+        projected.livery = dye;
         projected.refresh_clothing_key();
-        self.subsets.push((selected, model_key(&projected)));
-        &self.subsets.last().unwrap().1
+        self.subsets.push((selected, dye, model_key(&projected)));
+        &self.subsets.last().unwrap().2
     }
 }
 
@@ -1386,6 +1434,7 @@ pub(super) fn spawn_with_mount(
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: false,
+            shield: None,
             ankle_floor: 0.081,
             legs: 1.0,
             limb_roles: [LimbRole::Support; 4],

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [864, 540],
+  "actors": [
+    {"id": "left", "model": "Mage", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, 0, 0], "yaw": -20},
+    {"id": "right", "model": "Leprechaun", "seed": 42, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [0.76, 0, 0], "yaw": 20}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 1.32, 4.1], "target": [0, 0.74, 0.12], "fov_degrees": 34},
+    {"id": "play", "position": [0, 5.8, 4.52], "target": [0, 0.65, 0.12], "fov_degrees": 40}
+  ],
+  "events": [
+    {"tick": 6, "actor": "left", "operation": {"type": "action", "name": "spark_lance_fire", "spell_target": [-1.85, 1.2, 3]}},
+    {"tick": 6, "actor": "right", "operation": {"type": "action", "name": "falter", "spell_target": [1.85, 1.2, 3]}}
+  ],
+  "captures": [
+    {"tick": 18, "name": "windup", "camera": "front"},
+    {"tick": 18, "name": "windup-raised", "camera": "play"},
+    {"tick": 24, "name": "ready", "camera": "front"},
+    {"tick": 24, "name": "ready-raised", "camera": "play"},
+    {"tick": 25, "name": "cast", "camera": "front"},
+    {"tick": 25, "name": "cast-raised", "camera": "play"},
+    {"tick": 28, "name": "hex", "camera": "front"},
+    {"tick": 28, "name": "hex-raised", "camera": "play"},
+    {"tick": 31, "name": "flight", "camera": "front"},
+    {"tick": 31, "name": "flight-raised", "camera": "play"}
+  ]
+}

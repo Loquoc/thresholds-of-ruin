@@ -139,6 +139,40 @@ fn check_upper_arms(first: Look, second: Look, shared: bool) {
 }
 
 #[test]
+fn helmet_changes_share_body_meshes_without_losing_the_raised_hood() {
+    use tor_protocol::livery::Livery;
+    let wearer = |head: Option<(&str, Livery)>| {
+        let mut gear = Equipment::default();
+        gear.select_finished("hooded-cloak", Some(Livery::ROYAL))
+            .unwrap();
+        gear.select_finished("plate-mail", Some(Livery::CRIMSON))
+            .unwrap();
+        if let Some((item, dye)) = head {
+            gear.select_finished(item, Some(dye)).unwrap();
+        }
+        Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .liveried(Some(Livery::SOLAR))
+        .equipped(gear)
+    };
+    let helm = wearer(Some(("crested-helmet", Livery::ROYAL)));
+    let body = [J::Torso, J::Hips];
+    check_limbs(
+        helm.clone(),
+        wearer(Some(("fedora", Livery::VERDANT))),
+        body,
+        true,
+    );
+    check_limbs(helm, wearer(None), body, false);
+}
+
+#[test]
 fn trouser_thigh_reuse_preserves_cut_pigment_and_accessories() {
     let zombie = |hair, build, woman| {
         Look::with_choice(
@@ -210,4 +244,111 @@ fn bare_arms_share_only_with_matching_pigment_and_layers() {
     outfit.trimmings.armlets = Some(Vec3::ONE);
     dressed.outfit = Some(outfit);
     check_upper_arms(first, dressed, false);
+}
+
+#[test]
+fn cloak_changes_preserve_arm_meshes_but_cuffs_and_plate_stay_distinct() {
+    use tor_protocol::livery::Livery;
+    let wearer = |armor, cloak: Option<&str>, gloves| {
+        let mut gear = Equipment::default();
+        if let Some(dye) = armor {
+            gear.select_finished("plate-mail", Some(dye)).unwrap();
+        }
+        if let Some(item) = cloak {
+            gear.select_finished(item, Some(Livery::VERDANT)).unwrap();
+        }
+        if gloves {
+            gear.select("riding-gloves").unwrap();
+        }
+        Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .equipped(gear)
+    };
+    let fore = [J::ForeL, J::ForeR];
+    for armor in [None, Some(Livery::CRIMSON)] {
+        let plain = wearer(armor, None, false);
+        let cape = wearer(armor, Some("opera-cloak"), false);
+        let gloved = wearer(armor, Some("hooded-cloak"), true);
+        check_upper_arms(plain.clone(), cape.clone(), true);
+        check_limbs(plain.clone(), cape, fore, true);
+        check_upper_arms(plain.clone(), gloved.clone(), true);
+        check_limbs(plain, gloved, fore, false);
+    }
+    let red = wearer(Some(Livery::CRIMSON), None, false);
+    let blue = wearer(Some(Livery::ROYAL), None, false);
+    check_upper_arms(red.clone(), blue.clone(), false);
+    check_limbs(red, blue, fore, false);
+}
+
+#[test]
+fn matching_grips_and_boots_share_across_houses_but_keep_their_own_finish() {
+    use tor_protocol::livery::Livery;
+    let wearer = |house, finish| {
+        let mut gear = Equipment::default();
+        for item in ["riding-gloves", "riding-boots"] {
+            gear.select_finished(item, Some(finish)).unwrap();
+        }
+        Look::with_choice(
+            CreatureModel::Human,
+            17,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .liveried(Some(house))
+        .equipped(gear)
+    };
+    let original = wearer(Livery::ROYAL, Livery::CRIMSON);
+    let allied = wearer(Livery::VERDANT, Livery::CRIMSON);
+    let swapped = wearer(Livery::ROYAL, Livery::ROYAL);
+    for joints in [[J::HandL, J::HandR], [J::FootL, J::FootR]] {
+        check_limbs(original.clone(), allied.clone(), joints, true);
+        check_limbs(original.clone(), swapped.clone(), joints, false);
+    }
+}
+
+#[test]
+fn dressed_hero_has_no_spikes_behind_the_waist() {
+    use tor_protocol::livery::Livery;
+    for armor in [false, true] {
+        let mut gear = Equipment::default();
+        gear.select_finished("hooded-cloak", Some(Livery::ROYAL))
+            .unwrap();
+        if armor {
+            gear.select_finished("plate-mail", Some(Livery::CRIMSON))
+                .unwrap();
+        }
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .liveried(Some(Livery::SOLAR))
+        .equipped(gear);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let torso = rig.joint(J::Torso).unwrap();
+        let parts = joint_meshes(&world, &rig, &meshes, torso);
+        assert!(!parts.is_empty());
+        for part in parts {
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(vertices)) =
+                part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("expected torso positions")
+            };
+            for vertex in vertices {
+                let at = part.transform.transform_point3(Vec3::from_array(*vertex));
+                assert!(at.z.abs() < 0.48, "torso outlier {at:?}, plate={armor}");
+            }
+        }
+    }
 }

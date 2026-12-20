@@ -486,6 +486,8 @@ fn measure(steps: usize) -> Result<()> {
             },
         };
         let before = work_counts();
+        #[cfg(feature = "read-sets")]
+        host::access_log::engine_entered();
         let started = Instant::now();
         let (result, profile) = engine.command_profiled(
             "active-mobs",
@@ -518,6 +520,8 @@ fn measure(steps: usize) -> Result<()> {
                 "AI failed to yield to ordinary player input",
             )?;
             let before = work_counts();
+            #[cfg(feature = "read-sets")]
+            host::access_log::engine_entered();
             let started = Instant::now();
             let (result, profile) = engine.advance_ai_profiled(actor)?;
             let duration = ms(started.elapsed());

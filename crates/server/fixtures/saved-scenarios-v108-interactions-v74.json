@@ -546,6 +546,7 @@
         "floor_activation": null,
         "format": 39,
         "id": "ai-interactions",
+        "liveries": null,
         "ruleset": "rules.toml",
         "scripting": {
           "hooks": [
@@ -1419,6 +1420,7 @@
         "floor_activation": null,
         "format": 39,
         "id": "first-dungeon",
+        "liveries": null,
         "ruleset": "rules.toml",
         "scripting": {
           "hooks": [
@@ -1908,6 +1910,7 @@
         "floor_activation": null,
         "format": 39,
         "id": "interactions",
+        "liveries": null,
         "ruleset": "rules.toml",
         "scripting": {
           "hooks": [
@@ -2092,6 +2095,7 @@
         "floor_activation": null,
         "format": 39,
         "id": "items",
+        "liveries": null,
         "ruleset": "rules.toml",
         "spatial_scopes": {},
         "terrain": null,
@@ -2230,6 +2234,7 @@
         "floor_activation": null,
         "format": 39,
         "id": "two-room",
+        "liveries": null,
         "ruleset": "rules.toml",
         "spatial_scopes": {},
         "terrain": null,

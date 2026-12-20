@@ -36,10 +36,11 @@ pub(crate) struct CachedScene {
     // Preserve independent laziness/accounting for supply-membership queries.
     locations: OnceLock<BTreeSet<Location>>,
     projection: OnceLock<ProjectionIndexes>,
-    hearing: OnceLock<BTreeSet<Location>>,
+    hearing: OnceLock<Arc<BTreeSet<Location>>>,
     nearby_projectile_sight: OnceLock<BTreeSet<Location>>,
     streaming: OnceLock<(BTreeSet<RegionId>, Vec<RegionId>)>,
     footprint: OnceLock<Option<Arc<BTreeSet<RegionId>>>>,
+    seen_footprint: OnceLock<Arc<BTreeSet<RegionId>>>,
     contact: std::sync::Mutex<Option<SourceContactGeometry>>,
     classifications: std::sync::Mutex<Option<ClassifiedActors>>,
     raw_world: std::sync::Mutex<Option<Arc<RawWorldFacts>>>,
@@ -93,6 +94,7 @@ impl CachedScene {
             nearby_projectile_sight: OnceLock::new(),
             streaming: OnceLock::new(),
             footprint: OnceLock::new(),
+            seen_footprint: OnceLock::new(),
             contact: std::sync::Mutex::new(None),
             classifications: std::sync::Mutex::new(None),
             raw_world: std::sync::Mutex::new(None),
@@ -106,16 +108,7 @@ impl CachedScene {
         self.footprint
             .get_or_init(|| {
                 let actor = &self.witness.actor;
-                // The scene already merges eye sight and local awareness, but
-                // the merge keeps one cell per offset, so a sight or local
-                // cell naming another location there must still count.
-                let mut regions: BTreeSet<_> = self
-                    .cells
-                    .iter()
-                    .chain(self.sight.iter())
-                    .chain(&game.local_awareness_at(actor.location, actor.orientation, &actor.body))
-                    .map(|cell| cell.location.region)
-                    .collect();
+                let mut regions = (*self.seen_regions(game)).clone();
                 // Hearing uses the reference cell and frame; see hearing_locations.
                 regions.extend(game.world.eye_scene_regions(
                     actor.location,
@@ -123,6 +116,32 @@ impl CachedScene {
                     HEARING_RANGE,
                 )?);
                 Some(Arc::new(regions))
+            })
+            .clone()
+    }
+
+    /// Every region whose cells this scene's observer can see or sense by
+    /// local awareness: the eye scene and the physical contact it bounds,
+    /// without hearing. A subset of [`CachedScene::footprint_regions`].
+    pub(crate) fn seen_regions(&self, game: &Game) -> Arc<BTreeSet<RegionId>> {
+        self.seen_footprint
+            .get_or_init(|| {
+                let actor = &self.witness.actor;
+                // The scene already merges eye sight and local awareness, but
+                // the merge keeps one cell per offset, so a sight or local
+                // cell naming another location there must still count.
+                Arc::new(
+                    self.cells
+                        .iter()
+                        .chain(self.sight.iter())
+                        .chain(&game.local_awareness_at(
+                            actor.location,
+                            actor.orientation,
+                            &actor.body,
+                        ))
+                        .map(|cell| cell.location.region)
+                        .collect(),
+                )
             })
             .clone()
     }
@@ -342,6 +361,16 @@ impl CachedScene {
     }
 
     fn hearing_locations(&self, game: &Game) -> &BTreeSet<Location> {
+        self.heard_cells_ref(game)
+    }
+
+    /// The physical cells this scene's observer hears, shared rather than
+    /// copied: the cells an attack sound alert tests.
+    pub(crate) fn heard_cells(&self, game: &Game) -> Arc<BTreeSet<Location>> {
+        self.heard_cells_ref(game).clone()
+    }
+
+    fn heard_cells_ref(&self, game: &Game) -> &Arc<BTreeSet<Location>> {
         self.hearing.get_or_init(|| {
             let actor = &self.witness.actor;
             // Sound uses the reference position and frame, not the body's eye.
@@ -349,11 +378,13 @@ impl CachedScene {
                 .world
                 .eye_scene(actor.location, actor.orientation, HEARING_RANGE);
             crate::diagnostics::hearing_scene(scene.len());
-            scene
-                .into_iter()
-                .filter(|cell| cell.physical)
-                .map(|cell| cell.location)
-                .collect()
+            Arc::new(
+                scene
+                    .into_iter()
+                    .filter(|cell| cell.physical)
+                    .map(|cell| cell.location)
+                    .collect(),
+            )
         })
     }
 

@@ -1478,8 +1478,13 @@ impl Game {
 
     /// Set the asset clients draw an actor with.
     pub fn set_actor_asset(&mut self, id: ActorId, asset: Option<String>) -> Result<(), GameError> {
-        let mut actor = self.actors.get_mut(&id).ok_or(GameError::UnknownActor)?;
+        let mut edit = self.actors.get_mut(&id).ok_or(GameError::UnknownActor)?;
+        let actor: &mut Actor = &mut edit;
         actor.asset = asset;
+        if let Some(combat) = &actor.combat {
+            self.content
+                .dress_actor(self.seed, &combat.identity.faction, &mut actor.asset);
+        }
         Ok(())
     }
 
@@ -1730,6 +1735,14 @@ impl Game {
         self.next_scheduled_actor()
     }
 
+    /// When [`Game::next_actor`] is ready to decide. Like the identity, this
+    /// is a question about when work happens next, which the scheduler
+    /// answers in commit order, so it belongs to no transaction's read set.
+    pub(crate) fn next_decision_ready_at(&self) -> Option<u64> {
+        let id = self.next_actor()?;
+        Some(crate::read_set::schedule(|| self.actors[&id].ready_at))
+    }
+
     /// Read-only scheduler identity, including while an arena is paused.
     /// This grants no permission to execute work.
     pub fn next_scheduled_actor(&self) -> Option<ActorId> {
@@ -1758,17 +1771,45 @@ impl Game {
         }
         self.actors
             .iter()
-            .filter(|(id, a)| {
-                a.alive()
-                    && a.pending.as_ref().is_none_or(|p| !p.active)
-                    && !self.actor_frozen(**id)
-                    && a.natural_rest
-                        .as_ref()
-                        .is_none_or(|rest| !rest.phase.sleeping())
-                    && self.condition_allows_voluntary_input(**id)
-            })
+            .filter(|(id, actor)| self.schedulable(**id, actor))
             .min_by_key(|(id, actor)| (actor.ready_at, **id))
             .map(|(id, _)| *id)
+    }
+
+    /// Whether the scheduler may choose `actor` by its ready time.
+    fn schedulable(&self, id: ActorId, actor: &Actor) -> bool {
+        actor.alive()
+            && actor.pending.as_ref().is_none_or(|p| !p.active)
+            && !self.actor_frozen(id)
+            && actor
+                .natural_rest
+                .as_ref()
+                .is_none_or(|rest| !rest.phase.sleeping())
+            && self.condition_allows_voluntary_input(id)
+    }
+
+    /// The actors the scheduler would choose for the next `count` turns if
+    /// no turn changed anyone's readiness: [`Game::next_scheduled_actor`],
+    /// then the other schedulable actors by ready time and identity. For
+    /// measurement: a turn usually changes its own actor's readiness, and can
+    /// change others', so later entries are only a prediction.
+    pub fn predicted_turns(&self, count: usize) -> Vec<ActorId> {
+        crate::read_set::schedule(|| {
+            let Some(first) = self.next_scheduled_actor().filter(|_| count > 0) else {
+                return Vec::new();
+            };
+            let mut rest: Vec<(u64, ActorId)> = self
+                .actors
+                .iter()
+                .filter(|(id, actor)| **id != first && self.schedulable(**id, actor))
+                .map(|(id, actor)| (actor.ready_at, *id))
+                .collect();
+            rest.sort_unstable();
+            std::iter::once(first)
+                .chain(rest.into_iter().map(|(_, id)| id))
+                .take(count)
+                .collect()
+        })
     }
 
     fn occupied(&self, location: Location) -> bool {
@@ -1882,5 +1923,7 @@ mod behavior_tests;
 #[cfg(test)]
 mod discovery_time_tests;
 
+#[cfg(test)]
+mod livery_tests;
 #[cfg(test)]
 mod worn_view_tests;

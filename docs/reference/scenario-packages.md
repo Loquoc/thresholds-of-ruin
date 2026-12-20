@@ -338,7 +338,7 @@ The manifest declares the [current `format`](../status.md), `id`, `version`, `ru
 admission boundary for authored, compiled and saved package metadata. Current
 semantic hashes or validator evidence cannot bypass header validation.
 The optional fields include `themes`, `zones`, `archetypes`, `appearance_pools`,
-`creatures`, `factions`, `ai_profiles`, `arena`, `scripting`, `assets`, `terrain`,
+`creatures`, `factions`, `liveries`, `ai_profiles`, `arena`, `scripting`, `assets`, `terrain`,
 `generation_recipes`, `generation_groups`, `procedural_worlds`, `stair_pairs`,
 `capabilities`, `floor_activation` and `spatial_scopes`. These organize content,
 run policy and structural generation; unknown fields are rejected. This is a
@@ -1184,6 +1184,59 @@ certificate, saves and compiled artifacts, so editing a script requires
 revalidation. See [scenario scripting](scripting.md) for hooks, effects,
 budgets and determinism, and [`scenarios/tutorial`](../../scenarios/tutorial)
 for an example.
+
+## Faction liveries
+
+The [ten presets](../plans/faction-liveries.md) use lowercase names.
+Assign a preset to a declared faction or request a generated choice.
+An absent assignment leaves existing art intact. The example assumes
+three declared factions.
+
+```toml
+[liveries.assignments]
+coast = "port"
+fleet = "admiralty"
+watch = "generate"
+
+[liveries.presets.harbor]
+parent = "royal"
+primary = [12, 145, 187]
+
+[liveries.presets.port]
+parent = "harbor"
+secondary = [90, 104, 134]
+emblem = "oak-leaf"
+
+[liveries.presets.admiralty]
+parent = "harbor"
+trim = [227, 154, 87]
+```
+
+A preset may omit its parent. Unspecified slots then keep the model defaults.
+Use sRGB byte triples for `primary`, `secondary`, `leather` and `trim`.
+Metal finishes and emblems use the table names in lowercase with hyphens,
+including `polished-steel`, `oak-leaf` and `fleur-de-lis`. Every assigned
+faction needs a distinct emblem. Up to 64 extra recipes can share parents.
+Set `liveries.pool` to an ordered list of preset names to customize generated
+choices. The default pool contains all ten. Explicit marks are reserved
+first. A seeded rotation assigns the remaining marks in sorted faction
+order without consuming gameplay randomness. The saved scenario and seed
+reproduce this choice on reload.
+
+The native clothing of humanoids, goblins, trolls, centaurs, medusae,
+leprechauns, nymphs and clothed undead takes the assigned colors. Wildlife
+keeps its natural appearance. Use `creature.humanoid.sentinel` for a guard,
+`creature.humanoid.scout` for an outrider or `creature.humanoid.mage` for
+a caster. Give equipment its ordinary public asset, such as
+`item.armor.plate`, `item.armor.cloak.robe` or `item.weapon.sword.long`.
+
+Unconcealed equipment created in a character's inventory takes that
+character's faction colors once. An existing finish is preserved. A base
+asset too long for the decorated identifier to fit within 80 bytes keeps
+its authored appearance. Floor items start plain. Taking, equipping or dropping an item preserves
+its finish and physical properties. The asset palette includes every
+eligible public choice independent of current ownership or sight. A mark
+describes visible artwork and carries no allegiance or ownership claim.
 
 ## Assets
 

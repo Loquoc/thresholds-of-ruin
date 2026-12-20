@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [864, 540],
+  "actors": [
+    {"id": "left", "model": "Nymph", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, 0, 0], "yaw": 0},
+    {"id": "right", "model": "Leprechaun", "seed": 42, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [0.76, 0, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 1.32, 4.1], "target": [0, 0.74, 0.12], "fov_degrees": 34},
+    {"id": "play", "position": [0, 5.8, 4.52], "target": [0, 0.65, 0.12], "fov_degrees": 40}
+  ],
+  "events": [
+    {"tick": 6, "actor": "left", "operation": {"type": "action", "name": "filch_charm"}},
+    {"tick": 6, "actor": "right", "operation": {"type": "action", "name": "filch_gold"}}
+  ],
+  "captures": [
+    {"tick": 5, "name": "ready", "camera": "front"},
+    {"tick": 5, "name": "ready-raised", "camera": "play"},
+    {"tick": 13, "name": "feint", "camera": "front"},
+    {"tick": 13, "name": "feint-raised", "camera": "play"},
+    {"tick": 22, "name": "reach", "camera": "front"},
+    {"tick": 22, "name": "reach-raised", "camera": "play"},
+    {"tick": 27, "name": "pull", "camera": "front"},
+    {"tick": 27, "name": "pull-raised", "camera": "play"},
+    {"tick": 33, "name": "pocket", "camera": "front"},
+    {"tick": 33, "name": "pocket-raised", "camera": "play"},
+    {"tick": 46, "name": "rest", "camera": "front"},
+    {"tick": 46, "name": "rest-raised", "camera": "play"}
+  ]
+}

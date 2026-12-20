@@ -101,6 +101,13 @@ An audit can therefore check a recorded population birth, named spawn or
 retrieval item by its identity and placement alone: it must be in the
 placement region's namespace and after the generated block.
 
+Queued intentions take identities the same way, from the namespace of the
+region their actor is in when the work is issued: admission, and a readied
+reaction. Their generated block is never used. Identity order is therefore
+admission order only within one region. Checkpoint validation compares a
+preparation's origin and latest intention only when one region issued both,
+and work left by unavailable actors resolves in identity order.
+
 The scheduler still breaks readiness ties by actor identity. Setup actors
 therefore come first, then each region's actors in creation order, lowest
 region first. Creation in one region never reorders another region's actors.
@@ -651,7 +658,14 @@ thread. The actor and item stores report each read: an actor or ground item
 reads its region, a carried item its carrier's region, and a location lookup
 that location's region. Looking up a missing identity reads the region whose
 namespace would create it. Iterating every actor or item, or a world-wide
-index, is a scan, counted by call site. Recording exists only in tests and
+index, is a scan, counted by call site. A pass that must visit every loaded
+actor or item, as a clock advance does, reads each loaded region instead
+(`read_set::loaded`): loading or unloading a region changes geometry, so the
+set can't change unseen. A recording is divided into units at the
+transaction's own boundaries (`read_set::unit`): the host transaction's
+opening and closing, the action, each clock advance and each preparation
+visit. Each unit keeps its reads, its time and a snapshot of where it began,
+so its writes can be told apart. Recording exists only in tests and
 with the simulation crate's `read-sets` feature; otherwise the hooks compile
 to nothing. Reads of state outside the two stores, such as geometry, content
 and scripts, aren't recorded: that state is world-wide, and a write to it
@@ -760,15 +774,20 @@ deadline, so a new time input meets both. A test replaces either party's
 awareness, empty or populated, and requires every canonical answer to stay the
 same; it fails if the check starts reading awareness.
 
-A tick can run several preparation passes, and most owners are waiting on work
-that nothing has touched since the previous pass. At the end of a pass the game
-records the tick, the World allocation, a mutation-cursor change base and the
-owners whose visits changed nothing after the pass's last change. The next pass
-at the same tick and World skips such an owner when its target and both
-footprints are outside everything changed since that base, neither party has
-contextual health recovery, the owner is not displaced and the target is not
-frozen. The record holds cursors only, never the actor table, and is dropped at
-the next pass start, so it never makes a later write copy actors. Debug builds
+Passes run at every boundary, and most owners are waiting on work that nothing
+has touched since the previous pass. At the end of a pass the game records the
+tick, the World allocation, a mutation-cursor change base and the owners whose
+visits changed nothing, each with the tick its proof lasts until: when its work
+comes due or either party's creature projection may change. An owner noted
+before a later visit in the same pass changed something keeps its note when that
+pass's changes leave its proof intact; otherwise the next pass visits it. The
+next pass in the same World, at that tick or later, skips a noted owner before
+its bound when neither party changed, no change lies in a region the owner's
+footprint sees or senses by local awareness (hearing, which the check never
+reads, is left out), neither party has contextual health recovery, the owner is
+not displaced and the target is not frozen. The record holds cursors only, never
+the actor table, and is dropped at the next pass start, so it never makes a
+later write copy actors. Debug builds
 replay every skipped visit on a copy and assert that it changes nothing. In the
 `active-mobs` benchmark this skips 69% of owner visits and cuts the preparation
 pass's instructions by 16%.

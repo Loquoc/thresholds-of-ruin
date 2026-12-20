@@ -289,6 +289,8 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
         stamp,
         selected: false,
         regions: Arc::new(regions(ids)),
+        seen: Arc::new(regions(&ids[..1])),
+        heard: Arc::default(),
     };
     let mut index = FootprintIndex::default();
     index.insert(a, footprint(&[1, 2]));
@@ -307,11 +309,18 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
             stamp: renewed,
             selected: true,
             regions: Arc::new(regions(&[1, 2])),
+            seen: Arc::new(regions(&[2])),
+            heard: Arc::default(),
         },
     );
     index.assert_inverse();
     assert_eq!(index.entries[&a].stamp, renewed);
     assert!(index.entries[&a].selected);
+    assert_eq!(
+        *index.entries[&a].seen,
+        regions(&[2]),
+        "and the new seen regions"
+    );
     assert_eq!(index.touching(&regions(&[1])), vec![a]);
 
     // A refreshed footprint leaves its old regions and joins its new ones.
@@ -397,4 +406,32 @@ fn batched_exclusion_matches_each_check_in_any_candidate_order() {
     game.combat.selected = Some(actors[7]);
     expected.remove(&actors[7]);
     assert_eq!(check(&game, &actors), expected);
+}
+
+#[test]
+fn membership_since_a_base_names_births_and_removals_without_reads() {
+    let (base, actors) = corridor(&[(1, 2), (1, 6), (5, 6)]);
+    let mut game = base.clone();
+    assert_eq!(game.actor_membership_since(&base), (vec![], vec![]));
+    game.act(actors[0], Action::Move(Direction::East)).unwrap();
+    let born = game
+        .spawn_actor_in_region(
+            Location {
+                region: RegionId(3),
+                position: Position { x: 4, y: 1, z: 0 },
+            },
+            NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    game.actors.remove(&actors[2]);
+    let recording = crate::read_set::Recording::start();
+    let changes = game.actor_membership_since(&base);
+    let reads = recording.finish();
+    // The mover changed but stayed, so only the birth and the removal count.
+    assert_eq!(changes, (vec![born], vec![actors[2]]));
+    assert!(reads.regions.is_empty() && !reads.scanned(), "{reads:?}");
+    assert_eq!(
+        base.actor_membership_since(&game),
+        (vec![actors[2]], vec![born])
+    );
 }

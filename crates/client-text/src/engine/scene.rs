@@ -83,22 +83,24 @@ pub struct Referent {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ItemLabel {
     pub(crate) noun: String,
+    pub(crate) livery: Option<String>,
     pub(crate) charges: Option<ChargeLabel>,
 }
 
 impl ItemLabel {
     pub(crate) fn counted(&self, quantity: u64) -> String {
-        items::label_with_charges(
-            super::prose::ItemNoun(&self.noun).counted(quantity),
-            self.charges,
-        )
+        self.qualified(super::prose::ItemNoun(&self.noun).counted(quantity))
     }
 
     fn definite(&self, quantity: u64) -> String {
-        items::label_with_charges(
-            super::prose::ItemNoun(&self.noun).counted_definite(quantity),
-            self.charges,
-        )
+        self.qualified(super::prose::ItemNoun(&self.noun).counted_definite(quantity))
+    }
+
+    fn qualified(&self, mut phrase: String) -> String {
+        if let Some(mark) = &self.livery {
+            phrase.push_str(&format!(" ({mark})"));
+        }
+        items::label_with_charges(phrase, self.charges)
     }
 }
 
@@ -346,6 +348,7 @@ impl<'a> Scene<'a> {
         let mut referents = Vec::new();
         for item in &o.inventory {
             let mut r = thing(
+                palette,
                 item,
                 None,
                 items::carried_charge_label(o, item.id),
@@ -372,6 +375,7 @@ impl<'a> Scene<'a> {
         }
         for g in ground {
             referents.push(thing(
+                palette,
                 &g.item,
                 g.presentation.as_ref(),
                 items::ground_charges(o, g).map(ChargeLabel::LastKnown),
@@ -643,7 +647,21 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// Visible markings can disambiguate two otherwise identical shields or guards.
+fn add_markings(words: &mut Vec<String>, mark: tor_protocol::livery::Livery) {
+    for text in [
+        mark.primary.map(|c| c.description()),
+        mark.emblem.map(|e| e.name()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        words.extend(text.split_whitespace().map(str::to_owned));
+    }
+}
+
 fn thing(
+    palette: &Palette,
     item: &ItemView,
     presentation: Option<&ObjectPresentation>,
     charges: Option<ChargeLabel>,
@@ -672,7 +690,7 @@ fn thing(
     } else {
         &item.appearance
     };
-    let (words, heads) = naming(&name, Kind::Thing, visual_class);
+    let (mut words, heads) = naming(&name, Kind::Thing, visual_class);
     let noun = if presentation.is_some() {
         name.clone()
     } else {
@@ -683,8 +701,18 @@ fn thing(
             safe(&disclosed)
         }
     };
+    // Only the presented object can supply markings when the item is masked.
+    let asset = presentation.map_or(&item.asset, |visible| &visible.asset);
+    let livery = palette.livery(asset.as_deref()).map(|mark| {
+        add_markings(&mut words, mark);
+        mark.description()
+    });
     Referent {
-        item_label: Some(ItemLabel { noun, charges }),
+        item_label: Some(ItemLabel {
+            noun,
+            charges,
+            livery,
+        }),
         key: Key::Item(item.id),
         kind: Kind::Thing,
         identity: format!("thing:{name}|{}|{}|{carried}", description, appearance),
@@ -753,7 +781,10 @@ fn figures(o: &Observation, palette: &Palette) -> Vec<Referent> {
             let reachable = cells.iter().any(|a| {
                 a.position.x.abs() <= 1 && a.position.y.abs() <= 1 && a.position.z.abs() <= 1
             });
-            let (words, heads) = naming(&name, Kind::Figure, None);
+            let (mut words, heads) = naming(&name, Kind::Figure, None);
+            if let Some(mark) = palette.livery(base.asset.as_deref()) {
+                add_markings(&mut words, mark);
+            }
             let hostile = o
                 .combat
                 .as_ref()

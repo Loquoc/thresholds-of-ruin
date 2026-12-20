@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [864, 540],
+  "actors": [
+    {"id": "left", "model": "Human", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, 0, 0], "yaw": 0},
+    {"id": "right", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [0.76, 0, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 1.16, 3.7], "target": [0, 0.85, 0.12], "fov_degrees": 34},
+    {"id": "play", "position": [0, 5.8, 4.52], "target": [0, 0.65, 0.12], "fov_degrees": 40}
+  ],
+  "events": [
+    {"tick": 100, "actor": "left", "operation": {"type": "hit"}},
+    {"tick": 100, "actor": "right", "operation": {"type": "hit"}},
+    {"tick": 140, "actor": "left", "operation": {"type": "dodge"}},
+    {"tick": 140, "actor": "right", "operation": {"type": "dodge"}}
+  ],
+  "captures": [
+    {"tick": 1, "name": "stand", "camera": "front"},
+    {"tick": 50, "name": "breathe", "camera": "front"},
+    {"tick": 100, "name": "ready", "camera": "front"},
+    {"tick": 101, "name": "impact-1", "camera": "front"},
+    {"tick": 102, "name": "impact-2", "camera": "front"},
+    {"tick": 103, "name": "impact-3", "camera": "front"},
+    {"tick": 104, "name": "hit", "camera": "front"},
+    {"tick": 105, "name": "brace", "camera": "front"},
+    {"tick": 106, "name": "hit-raised", "camera": "play"},
+    {"tick": 110, "name": "catch", "camera": "front"},
+    {"tick": 120, "name": "settle", "camera": "front"},
+    {"tick": 140, "name": "guard", "camera": "front"},
+    {"tick": 144, "name": "push", "camera": "front"},
+    {"tick": 150, "name": "dodge", "camera": "front"},
+    {"tick": 150, "name": "dodge-raised", "camera": "play"},
+    {"tick": 157, "name": "return", "camera": "front"},
+    {"tick": 164, "name": "rest", "camera": "front"}
+  ]
+}

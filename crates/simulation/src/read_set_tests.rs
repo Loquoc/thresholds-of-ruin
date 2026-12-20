@@ -195,6 +195,7 @@ fn scheduler_queries_are_not_reads_of_the_transaction() {
     let (game, actors) = corridor(&[(1, 2), (3, 4)]);
     let reads = record(|| {
         let _ = game.next_actor();
+        let _ = game.next_decision_ready_at();
         let _ = game.next_creature_event_tick();
         let _ = game.next_attack_tick();
         // Recording resumes after each query.
@@ -205,18 +206,117 @@ fn scheduler_queries_are_not_reads_of_the_transaction() {
 }
 
 #[test]
-fn a_clock_advance_reads_every_region() {
+fn settling_at_a_ready_actor_reads_no_other_region() {
+    // The scheduler's next actor stands in region 1. Settling finds it ready
+    // at the current tick without reading its record into the transaction.
+    let (mut game, actors) = corridor(&[(1, 2), (3, 4)]);
+    let next = game.next_actor().expect("a scheduled actor");
+    assert_eq!(game.actors[&next].location.region, RegionId(1));
+    let ready_at = game.actors[&next].ready_at;
+    game.tick = ready_at;
+    // Before the first commit the hunger pass reads every loaded region.
+    game.commit_settled();
+    let reads = record(|| {
+        game.advance_to_next_decision().unwrap();
+        let _ = game.actors.get(&actors[1]);
+    });
+    assert_eq!(game.tick, ready_at, "the ready actor decides now");
+    assert!(!reads.regions.contains(&RegionId(1)), "{reads:?}");
+    assert!(!reads.scanned(), "{reads:?}");
+}
+
+#[test]
+fn a_clock_advance_reads_every_loaded_region_without_scanning() {
+    // Without gravity the advance only settles due work; with it, every
+    // loaded actor and item is integrated each tick.
+    for gravity in [false, true] {
+        let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
+        if gravity {
+            for region in 1..=5 {
+                game.set_gravity(RegionId(region), [0, 0, -1]).unwrap();
+            }
+        }
+        let start = game.tick();
+        let reads = record(|| {
+            assert_eq!(game.advance_physics(start).unwrap(), start);
+        });
+        assert_eq!(
+            reads.clock_advances, 0,
+            "staying at the same tick is a query: {reads:?}"
+        );
+        let reads = record(|| {
+            assert!(game.advance_physics(start + 50).unwrap() > start);
+        });
+        assert_eq!(reads.clock_advances, 1, "{reads:?}");
+        assert!(!reads.scanned(), "gravity {gravity}: {:?}", reads.scans);
+        assert_eq!(reads.regions, regions(&[1, 2, 3, 4, 5]), "{reads:?}");
+    }
+}
+
+#[test]
+fn a_clock_advance_is_its_own_unit_of_the_transition() {
     let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
-    let start = game.tick();
-    let reads = record(|| {
-        assert_eq!(game.advance_physics(start).unwrap(), start);
-    });
-    assert!(
-        !reads.scans.contains_key(CLOCK_ADVANCE),
-        "staying at the same tick is a query: {reads:?}"
+    // Both are ready at the start; once one has waited, the other's wait
+    // leaves nobody ready, so the clock moves.
+    let first = game.next_actor().expect("a scheduled actor");
+    game.act(first, Action::Wait).unwrap();
+    let second = game.next_actor().expect("the other actor");
+    assert_ne!(first, second);
+    let before = game.tick();
+    let recording = Recording::start();
+    game.act(second, Action::Wait).unwrap();
+    let (reads, units) = recording.finish_units();
+    assert!(game.tick() > before, "the wait moves the clock");
+    let kinds: Vec<UnitKind> = units.iter().map(|unit| unit.kind).collect();
+    assert_eq!(kinds, [UnitKind::Transition, UnitKind::Clock]);
+    // The first unit starts at the base; the clock unit at the game the
+    // action left, before the clock moved.
+    assert!(units[0].start.is_none());
+    let clock = units[1].start.as_ref().expect("a snapshot");
+    assert_eq!(clock.tick(), before);
+    // Every read belongs to some unit, and no unit reads beyond the whole.
+    let mut union = ReadSet::default();
+    for unit in &units {
+        union.regions.extend(unit.reads.regions.iter().copied());
+        union.clock_advances += unit.reads.clock_advances;
+        for (site, count) in &unit.reads.scans {
+            *union.scans.entry(site.clone()).or_default() += count;
+        }
+    }
+    assert_eq!(union.regions, reads.regions);
+    assert_eq!(union.scans, reads.scans);
+    assert_eq!(
+        (units[0].reads.clock_advances, units[1].reads.clock_advances),
+        (0, 1)
     );
-    let reads = record(|| {
-        assert!(game.advance_physics(start + 50).unwrap() > start);
-    });
-    assert_eq!(reads.scans.get(CLOCK_ADVANCE), Some(&1), "{reads:?}");
+}
+
+#[test]
+fn without_a_recording_a_unit_boundary_keeps_nothing() {
+    let (game, _) = corridor(&[(1, 2)]);
+    unit(UnitKind::Clock, &game);
+    let recording = Recording::start();
+    let (_, units) = recording.finish_units();
+    assert_eq!(units.len(), 1, "only the transition itself");
+    assert_eq!(units[0].kind, UnitKind::Transition);
+}
+
+#[test]
+fn a_host_transactions_opening_and_closing_are_units_of_their_own() {
+    let (mut game, _) = corridor(&[(1, 2), (3, 4)]);
+    let actor = game.next_actor().expect("a scheduled actor");
+    let recording = Recording::start();
+    game.act_for_host(actor, Action::Wait).unwrap();
+    let (_, units) = recording.finish_units();
+    let kinds: Vec<UnitKind> = units.iter().map(|unit| unit.kind).collect();
+    assert_eq!(
+        kinds,
+        [UnitKind::Framing, UnitKind::Transition, UnitKind::Framing]
+    );
+    // The action runs with the transaction open, and the closing unit
+    // starts before it closes.
+    let action = units[1].start.as_ref().expect("a snapshot");
+    let closing = units[2].start.as_ref().expect("a snapshot");
+    assert!(action.host_region_continuation && closing.host_region_continuation);
+    assert!(!game.host_region_continuation);
 }

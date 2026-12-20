@@ -1342,8 +1342,8 @@ impl Game {
             if self.run_outcome().terminal || !self.arena_execution_enabled() {
                 break;
             }
-            let decision = self.next_actor().map(|id| self.actors[&id].ready_at);
-            let next_tick = decision
+            let next_tick = self
+                .next_decision_ready_at()
                 .into_iter()
                 .chain(self.next_attack_tick())
                 .chain(self.next_creature_event_tick())
@@ -1352,6 +1352,9 @@ impl Game {
                 .min()
                 .unwrap_or(self.tick);
             let previous_tick = self.tick;
+            if next_tick != previous_tick {
+                crate::read_set::unit(crate::read_set::UnitKind::Clock, self);
+            }
             self.tick = self.advance_physics(next_tick)?;
             if self.region_transition_pending() {
                 break;
@@ -1367,7 +1370,7 @@ impl Game {
                 self.settle_script_hooks()?;
                 self.check_run_policy()?;
             }
-            if self.next_actor().map_or_else(
+            if self.next_decision_ready_at().map_or_else(
                 // Timer wakes do not create a controller decision. When
                 // everyone is preparing, continue to the next completion.
                 || {
@@ -1375,7 +1378,7 @@ impl Game {
                         && self.next_creature_event_tick().is_none()
                         && self.next_script_timer_tick().is_none()
                 },
-                |id| self.actors[&id].ready_at <= self.tick,
+                |ready_at| ready_at <= self.tick,
             ) {
                 break;
             }

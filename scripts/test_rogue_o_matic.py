@@ -5812,6 +5812,20 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn),
                          (Move(Direction.EAST), "seek_stairs"))
 
+    def test_small_floor_checks_unreachable_frontier_only_once_before_interior(self):
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        turn = player_turn([tile(0, 0), tile(1, 0), tile(2, 0, wall=True),
+                            tile(1, -1, wall=True), tile(1, 1, wall=True), tile(4, 0)])
+        player.observe(turn)
+        memory = player.maps[1]
+        self.assertEqual(memory.frontier, {"4,0"})
+
+        with patch.object(memory, "toward", wraps=memory.toward) as toward:
+            action = player._toward_useful_unexplored(turn, memory)
+        self.assertEqual(action, Move(Direction.EAST))
+        self.assertEqual([call.args[1] for call in toward.call_args_list],
+                         [{"4,0"}, {"1,0", "4,0"}])
+
     def test_exposes_new_terrain_before_visiting_known_interior(self):
         def wall(key, x, y):
             value = cell(key, x)

@@ -324,7 +324,8 @@ fn initially_blocked_step_is_atomic_and_does_not_allocate_identity() {
             crate::IntentionOrigin::Human
         )
         .unwrap(),
-        crate::IntentionId(1)
+        crate::IntentionId(crate::identity::runtime(1, 1)),
+        "the refusal issued nothing in the actor's region"
     );
 }
 

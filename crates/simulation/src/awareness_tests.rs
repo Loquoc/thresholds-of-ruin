@@ -815,6 +815,68 @@ fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact(
 }
 
 #[test]
+fn attack_capture_skips_a_listener_that_hears_only_other_cells_of_the_region() {
+    // A dark corridor: a listener near the west end of the second region
+    // hears the east end of the first through the link, but in the dark sees
+    // none of it. The attack is at the first region's west end.
+    let mut game = Game::region_corridor(42, 3, crate::test_creatures::content());
+    game.combat
+        .hostility
+        .insert("neutral".into(), ["neutral".into()].into());
+    for region in 1..=3 {
+        game.set_region_light(tor_world::RegionId(region), false)
+            .unwrap();
+    }
+    let listener = corridor_actor(&mut game, 2, 3, true);
+    let source = corridor_actor(&mut game, 1, 3, false);
+    let target = corridor_actor(&mut game, 1, 4, false);
+    game.lifecycle.awareness_contexts = Default::default();
+    game.reconcile_awareness().unwrap();
+    let (source_at, target_at) = (game.actors[&source].location, game.actors[&target].location);
+    let region = tor_world::RegionId(1);
+    let scene = game.scene_snapshot_shared(listener).unwrap();
+    let heard = scene.heard_cells(&game);
+    assert!(
+        heard.iter().any(|at| at.region == region),
+        "positive fixture: the listener hears part of the first region"
+    );
+    assert!(!heard.contains(&source_at) && !heard.contains(&target_at));
+    assert!(
+        !scene.seen_regions(&game).contains(&region),
+        "positive fixture: the listener sees none of it"
+    );
+    assert_eq!(
+        game.attack_sound_alert(listener, source_at, Some(target_at))
+            .unwrap(),
+        None
+    );
+    let stamp = game.actors.mutation_stamp(&listener).unwrap();
+    assert!(
+        !game.footprint_view().unaffected(
+            listener,
+            stamp,
+            &std::collections::BTreeSet::from([region])
+        ),
+        "a region-level proof would read the listener"
+    );
+    let before = crate::diagnostics::work_counts();
+    let recording = crate::read_set::Recording::start();
+    let witness = game.capture_attack_awareness(source, target).unwrap();
+    let reads = recording.finish();
+    let after = crate::diagnostics::work_counts();
+    assert!(witness.cues.is_empty());
+    assert_eq!(
+        after.attack_listeners_unaffected - before.attack_listeners_unaffected,
+        1,
+        "the listener's heard cells miss the attack"
+    );
+    assert!(
+        !reads.regions.contains(&tor_world::RegionId(2)),
+        "the unreached listener is not read: {reads:?}"
+    );
+}
+
+#[test]
 fn attack_capture_builds_reference_views_only_for_cued_listeners() {
     // No footprints are recorded, so every listener is reached: one hears the
     // attacker, one sees it from beyond hearing, and one has no cue at all.
@@ -947,4 +1009,146 @@ fn an_observer_thawed_without_a_payload_change_is_reconciled() {
         .copied()
         .expect("the subject is still a contact");
     assert_eq!(contact.source_at, game.actors[&SUBJECT].location);
+}
+
+/// A seven-region corridor of mutually hostile creatures: an observer in the
+/// first region and one in the seventh, and a bystander beside the first.
+fn settled_corridor() -> (Game, ActorId, ActorId, ActorId) {
+    let mut game = Game::region_corridor(42, 7, crate::test_creatures::content());
+    game.combat
+        .hostility
+        .insert("neutral".into(), ["neutral".into()].into());
+    let near = corridor_actor(&mut game, 1, 5, true);
+    let distant = corridor_actor(&mut game, 7, 6, true);
+    let bystander = corridor_actor(&mut game, 1, 3, false);
+    game.lifecycle.awareness_contexts = Default::default();
+    game.reconcile_awareness().unwrap();
+    assert_eq!(game.awareness_settled(), Some(true));
+    (game, near, distant, bystander)
+}
+
+#[test]
+fn a_settled_reconciliation_reads_only_the_observers_its_changes_reach() {
+    let (mut game, near, distant, bystander) = settled_corridor();
+    game.actors.get_mut(&bystander).unwrap().location.position.x -= 1;
+    assert_eq!(game.awareness_settled(), Some(false));
+    let mut canonical = game.clone();
+    canonical.lifecycle.awareness_contexts = Default::default();
+    let recording = crate::read_set::Recording::start();
+    game.reconcile_awareness().unwrap();
+    let reads = recording.finish();
+    canonical.reconcile_awareness().unwrap();
+    assert_eq!(game, canonical);
+    assert!(!reads.scanned(), "{:?}", reads.scans);
+    assert!(reads
+        .world
+        .contains(&crate::WorldState::AwarenessSettlement));
+    assert!(reads.regions.contains(&game.actors[&near].location.region));
+    assert!(
+        !reads
+            .regions
+            .contains(&game.actors[&distant].location.region),
+        "the distant observer's footprint misses the move: {reads:?}"
+    );
+    assert_eq!(game.awareness_settled(), Some(true));
+}
+
+#[test]
+fn reconciliation_skips_an_observer_that_only_hears_the_change() {
+    // Mutually hostile creatures in a three-region corridor: an observer at
+    // the east end of the first region, behind a full-height wall across its
+    // link, so it hears into the second region but cannot see it, and a
+    // bystander there.
+    let mut game = Game::region_corridor(42, 3, crate::test_creatures::content());
+    game.combat
+        .hostility
+        .insert("neutral".into(), ["neutral".into()].into());
+    for y in 0..3 {
+        let wall = Location {
+            region: tor_world::RegionId(1),
+            position: tor_world::Position { x: 11, y, z: 0 },
+        };
+        game.world.set_wall(wall, true).unwrap();
+    }
+    let observer = corridor_actor(&mut game, 1, 9, true);
+    let bystander = corridor_actor(&mut game, 2, 2, false);
+    game.lifecycle.awareness_contexts = Default::default();
+    game.reconcile_awareness().unwrap();
+    assert_eq!(game.awareness_settled(), Some(true));
+    let scene = game.scene_snapshot_shared(observer).unwrap();
+    let region = tor_world::RegionId(2);
+    assert!(
+        scene.footprint_regions(&game).unwrap().contains(&region),
+        "positive fixture: the observer hears the bystander's region"
+    );
+    assert!(
+        !scene.seen_regions(&game).contains(&region),
+        "positive fixture: the observer cannot see it"
+    );
+    game.actors.get_mut(&bystander).unwrap().location.position.x += 1;
+    assert_eq!(game.awareness_settled(), Some(false));
+    let mut canonical = game.clone();
+    canonical.lifecycle.awareness_contexts = Default::default();
+    let before = crate::diagnostics::work_counts();
+    let recording = crate::read_set::Recording::start();
+    game.reconcile_awareness().unwrap();
+    let reads = recording.finish();
+    let after = crate::diagnostics::work_counts();
+    canonical.reconcile_awareness().unwrap();
+    assert_eq!(game, canonical);
+    assert_eq!(
+        after.awareness_observers_unaffected - before.awareness_observers_unaffected,
+        1,
+        "the observer's seen regions miss the move"
+    );
+    assert!(
+        !reads.regions.contains(&tor_world::RegionId(1)),
+        "the skipped observer is not read: {reads:?}"
+    );
+    // A change the observer can see is still reconciled.
+    corridor_actor(&mut game, 1, 5, false);
+    let before = crate::diagnostics::work_counts();
+    game.reconcile_awareness().unwrap();
+    let after = crate::diagnostics::work_counts();
+    assert_eq!(
+        after.awareness_observers_unaffected,
+        before.awareness_observers_unaffected
+    );
+}
+
+#[test]
+fn only_transitions_that_unsettle_a_current_reconciliation_write_its_settlement() {
+    use crate::WorldState::AwarenessSettlement;
+    let written = |after: &Game, before: &Game| {
+        after
+            .write_set_since(before)
+            .world
+            .contains(&AwarenessSettlement)
+    };
+    let (settled, _, _, bystander) = settled_corridor();
+    let mut edited = settled.clone();
+    edited
+        .actors
+        .get_mut(&bystander)
+        .unwrap()
+        .location
+        .position
+        .x -= 1;
+    assert!(written(&edited, &settled), "the edit unsettles the record");
+    let mut further = edited.clone();
+    further.actors.get_mut(&bystander).unwrap().ready_at += 1;
+    assert!(written(&further, &edited), "an edit while unsettled");
+    let mut resettled = further.clone();
+    resettled.reconcile_awareness().unwrap();
+    assert_eq!(resettled.awareness_settled(), Some(true));
+    assert!(written(&resettled, &further), "settling it again");
+    let mut again = resettled.clone();
+    again.reconcile_awareness().unwrap();
+    assert!(!written(&again, &resettled), "nothing to reconcile");
+    let mut later = settled.clone();
+    later.tick += 1;
+    assert_eq!(later.awareness_settled(), None);
+    let base = later.clone();
+    later.actors.get_mut(&bystander).unwrap().ready_at += 1;
+    assert!(!written(&later, &base), "no record at this tick");
 }

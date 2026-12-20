@@ -881,7 +881,8 @@ fn retained_queues_share_complete_intentions_at_the_supported_capacity() {
                 crate::intention::IntentionOrigin::Human,
             )
             .unwrap();
-        assert_eq!(next.0, count as u64 + 1);
+        // Every queued actor is in region 1, which issued each identity.
+        assert_eq!(next.0, crate::identity::runtime(1, count as u64 + 1));
     }
 }
 
