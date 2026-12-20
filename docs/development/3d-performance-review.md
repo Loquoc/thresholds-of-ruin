@@ -39,6 +39,23 @@ For reproducible counts, enable `TOR_3D_PROFILE_BUILD=1` and sum the generated
 creature `3d_mesh_finish` corner counts (three corners per triangle); do not
 treat the diagnostic timings as an Android or frame-rate benchmark.
 
+### Local animal eye geometry
+
+Non-emissive animal eyes use one continuous satin globe per socket, with
+sample rings placed at the pupil and iris pigment boundaries. The former
+four overlapping lobes generated 1,344 triangles per pair, including 1,008
+satin triangles. The finished Snake and Rattlesnake skull tests verify 672
+satin triangles per pair, separate from the chitin skull and matte brow.
+The smaller source mesh preserves the pupil's silhouette and avoids protruding
+pupil and catchlight geometry. Emissive eyes retain their distinct glow
+material.
+
+Matched local scripted scenes cover the bright and dark irises, side and
+front views, and animation. The scripted renderer does not enable the
+gameplay mesh-detail selector. The snake eye pair is below the compact rigid
+clustering threshold of 768 triangles; these counts do not measure draw calls,
+runtime level selection, or frame rate.
+
 ## Priorities
 
 1. **Trace presentation and startup independently.** Correlate frame IDs across simulation, extraction, GPU submission and Windows presentation events. Compare the jump in a running session with a cold lineup. Capture the first controllable frame, first advancing pose, p95 and p99 intervals, longest consecutive run above budget, and actual presented and discarded frames. Keep the fixed pose script as a repeatable geometry check. Investigate first-use pipeline work and asset publication before extending startup holds.
