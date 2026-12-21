@@ -1135,6 +1135,8 @@ impl Kit<'_, '_, '_> {
     ) -> Entity {
         let model = self.part(part, build);
         let e = self.commands.spawn((at, Visibility::default())).id();
+        #[cfg(test)]
+        self.commands.entity(e).insert(Name::new(part.to_owned()));
         self.commands
             .entity(e)
             .with_children(|p| model.attach_scaled(p, proportion));
@@ -1180,6 +1182,10 @@ impl Kit<'_, '_, '_> {
             .commands
             .spawn((Transform::IDENTITY, Visibility::default()))
             .id();
+        #[cfg(test)]
+        self.commands
+            .entity(entity)
+            .insert(Name::new(part.to_owned()));
         self.commands.entity(entity).with_children(|p| {
             for part in &model.parts {
                 p.spawn((

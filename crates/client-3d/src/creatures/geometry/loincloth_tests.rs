@@ -78,6 +78,49 @@ fn depth([a, b, c]: [Vec3; 3], xy: Vec2) -> Option<f32> {
         .then_some(a.z + u * (b.z - a.z) + t * (c.z - a.z))
 }
 
+/// Identify actual drape ownership without assuming that a rendered mesh
+/// is the cache template. Animated layers deliberately use private copies.
+struct DrapePart<'a> {
+    role: &'a str,
+    entity: Entity,
+    mesh: &'a Handle<Mesh>,
+    material: &'a Handle<StandardMaterial>,
+}
+
+fn drape_parts<'a>(world: &'a World, rig: &Rig) -> Vec<DrapePart<'a>> {
+    let mut parts = Vec::new();
+    for (entity, _) in &rig.drapes {
+        let Some(role) = world.get::<Name>(*entity).map(Name::as_str) else {
+            continue;
+        };
+        for child in world.get::<Children>(*entity).unwrap().iter() {
+            let Some(mesh) = world.get::<Mesh3d>(child) else {
+                continue;
+            };
+            let material = world
+                .get::<MeshMaterial3d<StandardMaterial>>(child)
+                .expect("rendered drape material");
+            parts.push(DrapePart {
+                role,
+                entity: child,
+                mesh: &mesh.0,
+                material: &material.0,
+            });
+        }
+    }
+    parts
+}
+
+fn garment_triangles(
+    world: &World,
+    meshes: &Assets<Mesh>,
+    inverse: Affine3A,
+    entity: Entity,
+    handle: &Handle<Mesh>,
+) -> Vec<[Vec3; 3]> {
+    mesh_triangles(meshes.get(handle).unwrap(), inverse * frame(world, entity))
+}
+
 #[test]
 fn native_orc_standing_loincloth_clears_actual_hips_thighs_and_lower_garments() {
     check_native_orc_loincloth(ClothCheck::Clearance);
@@ -121,21 +164,16 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                 .iter()
                 .find(|(key, _)| key.ends_with("/loincloth"))
                 .expect("native Orc cached loincloth");
-            let loin_ids: HashSet<_> = loin.1.parts.iter().map(|part| part.mesh.id()).collect();
             let drape = rig
                 .drapes
                 .iter()
                 .map(|(entity, _)| *entity)
                 .find(|entity| {
-                    world.get::<Children>(*entity).is_some_and(|children| {
-                        children.iter().any(|child| {
-                            world
-                                .get::<Mesh3d>(child)
-                                .is_some_and(|m| loin_ids.contains(&m.0.id()))
-                        })
-                    })
+                    world
+                        .get::<Name>(*entity)
+                        .is_some_and(|name| name.as_str() == "loincloth")
                 })
-                .expect("actual cached loincloth attached as a drape");
+                .expect("actual loincloth attached as a drape");
             let hips = rig.joint(J::Hips).unwrap();
             assert_eq!(world.get::<ChildOf>(drape).unwrap().parent(), hips);
             assert_eq!(
@@ -154,13 +192,10 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                     meshes.get(&handle.0).unwrap(),
                     inverse * frame(&world, child),
                 );
-                let material = &loin
-                    .1
-                    .parts
-                    .iter()
-                    .find(|part| part.mesh.id() == handle.0.id())
-                    .unwrap()
-                    .material;
+                let material = &world
+                    .get::<MeshMaterial3d<StandardMaterial>>(child)
+                    .expect("rendered loincloth material")
+                    .0;
                 if material == library.materials.metal() {
                     ring.extend(triangles);
                 } else {
@@ -204,35 +239,16 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                 assert!(belt.len() > 20, "actual waist mounting surface is present");
                 // Test visibility against actual lower garments as well as the
                 // corrected panel and the unchanged waist mounting surface.
-                let mut lower_occluders = Vec::new();
-                for (entity, _) in &rig.drapes {
-                    if *entity == drape {
-                        continue;
-                    }
-                    let Some(children) = world.get::<Children>(*entity) else {
-                        continue;
-                    };
-                    for child in children.iter() {
-                        let Some(handle) = world.get::<Mesh3d>(child) else {
-                            continue;
-                        };
-                        let Some((key, _)) = models.iter().find(|(_, model)| {
-                            model
-                                .parts
-                                .iter()
-                                .any(|part| part.mesh.id() == handle.0.id())
-                        }) else {
-                            continue;
-                        };
-                        let part = key.rsplit('/').next().unwrap();
-                        if part.starts_with("skirt") || part == "peplum" {
-                            lower_occluders.extend(mesh_triangles(
-                                meshes.get(&handle.0).unwrap(),
-                                inverse * frame(&world, child),
-                            ));
-                        }
-                    }
-                }
+                let lower = drape_parts(&world, &rig);
+                assert!(lower.iter().any(|p| p.role.starts_with("skirt")));
+                assert!(lower.iter().any(|p| p.role == "peplum"));
+                let lower_occluders: Vec<_> = lower
+                    .iter()
+                    .filter(|part| part.role.starts_with("skirt") || part.role == "peplum")
+                    .flat_map(|part| {
+                        garment_triangles(&world, &meshes, inverse, part.entity, part.mesh)
+                    })
+                    .collect();
                 assert!(
                     !lower_occluders.is_empty(),
                     "actual native lower garments occlude the ring"
@@ -343,43 +359,17 @@ fn check_native_orc_loincloth(mode: ClothCheck) {
                 assert!(triangles.len() > 50, "actual {joint:?} geometry is present");
                 supports.push((format!("{joint:?}"), triangles));
             }
-            for (entity, _) in &rig.drapes {
-                if *entity == drape {
-                    continue;
-                }
-                let Some(children) = world.get::<Children>(*entity) else {
-                    continue;
-                };
-                for child in children.iter() {
-                    let Some(handle) = world.get::<Mesh3d>(child) else {
-                        continue;
-                    };
-                    let Some((key, _)) = models.iter().find(|(_, model)| {
-                        model
-                            .parts
-                            .iter()
-                            .any(|part| part.mesh.id() == handle.0.id())
-                    }) else {
-                        continue;
-                    };
-                    let part = key.rsplit('/').next().unwrap();
-                    if part.starts_with("skirt") || part == "peplum" {
-                        supports.push((
-                            part.to_owned(),
-                            mesh_triangles(
-                                meshes.get(&handle.0).unwrap(),
-                                inverse * frame(&world, child),
-                            ),
-                        ));
-                    }
+            let lower = drape_parts(&world, &rig);
+            assert!(lower.iter().any(|p| p.role.starts_with("skirt")));
+            assert!(lower.iter().any(|p| p.role == "peplum"));
+            for part in lower {
+                if part.role.starts_with("skirt") || part.role == "peplum" {
+                    supports.push((
+                        part.role.to_owned(),
+                        garment_triangles(&world, &meshes, inverse, part.entity, part.mesh),
+                    ));
                 }
             }
-            assert!(
-                supports
-                    .iter()
-                    .any(|(name, _)| name.starts_with("skirt") || name == "peplum"),
-                "native lower garment must participate, including its waistband"
-            );
             for (name, support) in &supports {
                 let hits: Vec<_> = cloth
                     .iter()
@@ -886,38 +876,33 @@ fn native_troll_apron_clears_actual_lower_garments() {
             look.outfit = Some(crate::creatures::outfit::Outfit::native(&donor));
         }
         let (world, rig, library, meshes) = super::super::rogue_tests::spawn_one(&look);
-        let used: HashSet<_> = meshes.iter().map(|(id, _)| id).collect();
-        let models = library.prepared_models(&used);
         let inverse = frame(&world, rig.joint(J::Hips).unwrap()).inverse();
+        let parts = drape_parts(&world, &rig);
+        assert!(
+            parts.iter().any(|p| p.role.starts_with("skirt")),
+            "actual skirt"
+        );
+        assert!(
+            parts
+                .iter()
+                .any(|p| p.role == "rags" && *p.material == library.materials.satin()),
+            "actual apron"
+        );
+        assert!(
+            parts
+                .iter()
+                .any(|p| p.role == "rags" && *p.material != library.materials.satin()),
+            "actual tatters"
+        );
         let mut apron = Vec::new();
         let mut support = Vec::new();
-        for (entity, _) in &rig.drapes {
-            for child in world.get::<Children>(*entity).unwrap().iter() {
-                let Some(handle) = world.get::<Mesh3d>(child) else {
-                    continue;
-                };
-                let Some((key, model)) = models
-                    .iter()
-                    .find(|(_, m)| m.parts.iter().any(|part| part.mesh.id() == handle.0.id()))
-                else {
-                    continue;
-                };
-                let material = &model
-                    .parts
-                    .iter()
-                    .find(|part| part.mesh.id() == handle.0.id())
-                    .unwrap()
-                    .material;
-                let part = key.rsplit('/').next().unwrap();
-                let triangles = mesh_triangles(
-                    meshes.get(&handle.0).unwrap(),
-                    inverse * frame(&world, child),
-                );
-                if part == "rags" && *material == library.materials.satin() {
-                    apron.extend(triangles);
-                } else if part.starts_with("skirt") || part == "peplum" || part == "rags" {
-                    support.extend(triangles);
-                }
+        for part in parts {
+            let triangles = garment_triangles(&world, &meshes, inverse, part.entity, part.mesh);
+            if part.role == "rags" && *part.material == library.materials.satin() {
+                apron.extend(triangles);
+            } else if part.role.starts_with("skirt") || part.role == "peplum" || part.role == "rags"
+            {
+                support.extend(triangles);
             }
         }
         assert!(
@@ -979,34 +964,34 @@ fn fitted_troll_apron_keeps_lower_layer_clearance_during_motion() {
                 }),
             );
             let (mut world, rig, library, meshes) = super::super::rogue_tests::spawn_one(&look);
-            let used: HashSet<_> = meshes.iter().map(|(id, _)| id).collect();
-            let models = library.prepared_models(&used);
+            let parts = drape_parts(&world, &rig);
+            assert!(
+                parts.iter().any(|p| p.role.starts_with("skirt")),
+                "actual skirt"
+            );
+            assert!(
+                parts
+                    .iter()
+                    .any(|p| p.role == "rags" && *p.material == library.materials.satin()),
+                "actual apron"
+            );
+            assert!(
+                parts
+                    .iter()
+                    .any(|p| p.role == "rags" && *p.material != library.materials.satin()),
+                "actual tatters"
+            );
             let mut apron = Vec::new();
             let mut support = Vec::new();
-            for (entity, _) in &rig.drapes {
-                for child in world.get::<Children>(*entity).unwrap().iter() {
-                    let Some(handle) = world.get::<Mesh3d>(child) else {
-                        continue;
-                    };
-                    let Some((key, model)) = models
-                        .iter()
-                        .find(|(_, m)| m.parts.iter().any(|part| part.mesh.id() == handle.0.id()))
-                    else {
-                        continue;
-                    };
-                    let material = &model
-                        .parts
-                        .iter()
-                        .find(|part| part.mesh.id() == handle.0.id())
-                        .unwrap()
-                        .material;
-                    let part = key.rsplit('/').next().unwrap();
-                    let entry = (child, handle.0.clone());
-                    if part == "rags" && *material == library.materials.satin() {
-                        apron.push(entry);
-                    } else if part.starts_with("skirt") || part == "peplum" || part == "rags" {
-                        support.push(entry);
-                    }
+            for part in parts {
+                let entry = (part.entity, part.mesh.clone());
+                if part.role == "rags" && *part.material == library.materials.satin() {
+                    apron.push(entry);
+                } else if part.role.starts_with("skirt")
+                    || part.role == "peplum"
+                    || part.role == "rags"
+                {
+                    support.push(entry);
                 }
             }
             assert!(
@@ -1059,6 +1044,121 @@ fn fitted_troll_apron_keeps_lower_layer_clearance_during_motion() {
                 if hits > 0 {
                     failures.push(format!("{woman}/{build}/tick{tick}: {hits} crossings"));
                 }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// For a ray through the interior of the covered upper thigh, the garment
+/// must still be present and sit in front of the posed leg. A missing ray is
+/// not evidence of clearance: an excessively raised hem can hide the defect.
+#[test]
+fn supported_short_skirts_cover_the_posed_upper_thighs() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Troll, CreatureModel::Orc] {
+        for (woman, build) in [(true, 0), (false, 2)] {
+            let look = Look::with_choice(
+                model,
+                42,
+                Some(Variant {
+                    woman,
+                    build,
+                    ..default()
+                }),
+            );
+            let (mut app, root) = super::super::rogue_tests::animate_look(look, 1, |_| Vec3::ZERO);
+            let sample = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let assets = world.resource::<Assets<Mesh>>();
+                let inverse = frame(world, rig.joint(J::Hips).unwrap()).inverse();
+                let skirt: Vec<_> = drape_parts(world, rig)
+                    .into_iter()
+                    .filter(|part| part.role.starts_with("skirt"))
+                    .flat_map(|part| {
+                        garment_triangles(world, assets, inverse, part.entity, part.mesh)
+                    })
+                    .collect();
+                let legs: Vec<_> = [J::LegL, J::LegR]
+                    .into_iter()
+                    .flat_map(|joint| {
+                        let entity = rig.joint(joint).unwrap();
+                        world
+                            .get::<Children>(entity)
+                            .unwrap()
+                            .iter()
+                            .filter_map(move |child| {
+                                let mesh = world.get::<Mesh3d>(child)?;
+                                Some(garment_triangles(world, assets, inverse, child, &mesh.0))
+                            })
+                            .flatten()
+                    })
+                    .collect();
+                assert!(
+                    !skirt.is_empty() && !legs.is_empty(),
+                    "actual skirt and upper legs"
+                );
+                (skirt, legs)
+            };
+            let front = |faces: &[[Vec3; 3]], xy: Vec2| {
+                faces.iter().filter_map(|t| depth(*t, xy)).reduce(f32::max)
+            };
+            let (rest, rest_legs) = sample(app.world());
+            // Only neutral samples with both cloth and thigh present, and with
+            // cloth at either side of the point, are interior witnesses.
+            let mut stations = Vec::new();
+            for x in [-0.14, -0.10, -0.07, 0.07, 0.10, 0.14] {
+                for y in [-0.08, -0.105, -0.13] {
+                    let xy = Vec2::new(x, y);
+                    if front(&rest_legs, xy).is_some_and(|z| z > 0.0)
+                        && [
+                            Vec2::ZERO,
+                            Vec2::X * 0.012,
+                            Vec2::NEG_X * 0.012,
+                            Vec2::Y * 0.012,
+                            Vec2::NEG_Y * 0.012,
+                        ]
+                        .iter()
+                        .all(|offset| front(&rest, xy + *offset).is_some_and(|z| z > 0.0))
+                    {
+                        stations.push(xy);
+                    }
+                }
+            }
+            assert!(
+                stations.len() >= 4,
+                "{model:?}/{woman}/{build}: neutral upper-thigh witnesses"
+            );
+            let mut checked = 0;
+            let mut missing = 0;
+            let mut penetration = 0.0_f32;
+            for tick in 0..72 {
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation = Vec3::Z * (tick.min(48) as f32 * 0.018);
+                app.update();
+                if tick < 8 || tick % 6 != 0 {
+                    continue;
+                }
+                let (fabric, legs) = sample(app.world());
+                for &xy in &stations {
+                    let Some(leg) = front(&legs, xy).filter(|z| *z > 0.0) else {
+                        continue;
+                    };
+                    checked += 1;
+                    match front(&fabric, xy).filter(|z| *z > 0.0) {
+                        Some(cloth) => penetration = penetration.max(leg - cloth),
+                        None => missing += 1,
+                    }
+                }
+            }
+            assert!(
+                checked > 30,
+                "{model:?}/{woman}/{build}: actual moving thigh witnesses"
+            );
+            if missing > 0 || penetration > 0.008 {
+                failures.push(format!("{model:?}/{woman}/{build}: missing={missing}, maximum penetration={penetration:.4} m"));
             }
         }
     }
