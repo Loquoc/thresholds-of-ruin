@@ -165,6 +165,9 @@ pub(super) struct Actor {
     /// A presentation control, not a body, outfit or mechanical-class selector.
     #[serde(default)]
     pub carriage: WalkingCarriage,
+    /// Explicit local antic study, independent of the live boredom clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antic: Option<u32>,
     pub outfit: String,
     pub equipment: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,6 +356,7 @@ impl Actor {
     pub fn animation(&self, position: Vec3, yaw: f32) -> Anim {
         let mut anim = Anim::new(self.seed, position);
         anim.carriage = self.carriage;
+        anim.antic = self.antic;
         anim.yaw = yaw.to_radians();
         anim.target_yaw = Some(anim.yaw);
         anim
@@ -550,6 +554,14 @@ impl Script {
             }
             if !vector(actor.position) || !actor.yaw.is_finite() || actor.yaw.abs() > 360.0 {
                 return Err("invalid actor placement".into());
+            }
+            if let Some(antic) = actor.antic {
+                if timeline == Timeline::Live {
+                    return Err("explicit antic review is capture-only".into());
+                }
+                if antic > 3 {
+                    return Err("antic must be 0..3".into());
+                }
             }
             let b = actor.body;
             if b.build > 2

@@ -1933,6 +1933,16 @@ pub struct Anim {
 }
 
 impl Anim {
+    /// Explicit studies select a local antic without changing other actors'
+    /// boredom clock or the ordinary gameplay cadence.
+    fn antic_strength(&self, boredom: f32) -> f32 {
+        if self.antic.is_some() {
+            1.0
+        } else {
+            boredom
+        }
+    }
+
     fn free_grip(&self, rig: &Rig, side: GripSide) -> bool {
         !self.held_props[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
     }

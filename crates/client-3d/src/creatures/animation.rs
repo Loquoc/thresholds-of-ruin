@@ -454,6 +454,7 @@ pub fn animate(
         }
         // Resolve actual attachments once for all idle gesture decisions.
         anim.held_props = held.sample(&rig);
+        let fun = anim.antic_strength(fun);
         // Clothing and loose hair share a close-up boundary. A portrait
         // shows this same rig at full size regardless of world distance.
         let distance = if portrait == Some(entity) {
@@ -787,6 +788,7 @@ pub(crate) fn refresh_pose(
     let fun = bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
     for (entity, mut rig, mut anim) in &mut rigs {
         anim.held_props = held.sample(&rig);
+        let fun = anim.antic_strength(fun);
         // A replacement rig cannot inherit another rig's foot ownership.
         if anim.contacts.rig != rig.joint(J::Lift) {
             anim.contacts = WalkContacts::default();
@@ -6176,6 +6178,48 @@ mod support_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn explicit_antic_is_local_to_its_actor_without_global_boredom() {
+        use crate::creatures::rogue_tests::animate_look;
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            7,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (mut app, root) = animate_look(look, 1, |_| Vec3::ZERO);
+        let forearm = app
+            .world()
+            .get::<Rig>(root)
+            .unwrap()
+            .joint(J::ForeL)
+            .unwrap();
+        let sample = |app: &mut App, antic| {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.antic = antic;
+            anim.time = 1.0 + 0.5 * 7.0 - 0.016;
+            app.update();
+            app.world().get::<Transform>(forearm).unwrap().rotation
+        };
+        let ordinary = sample(&mut app, None);
+        let forced = sample(&mut app, Some(2));
+        assert!(
+            forced.angle_between(ordinary) > 0.5,
+            "explicit studio antic never started"
+        );
+        assert!(app.world().get_resource::<Boredom>().is_none());
+        // An authored scene reset discards the outgoing antic frame, just
+        // like a teleport replacing the animation clock.
+        app.world_mut().get_mut::<Anim>(root).unwrap().trick = None;
+        let restored = sample(&mut app, None);
+        assert!(
+            restored.angle_between(ordinary) < 0.15,
+            "ordinary idle was altered"
+        );
     }
 
     #[test]

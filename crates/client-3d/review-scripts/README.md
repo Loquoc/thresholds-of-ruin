@@ -228,6 +228,14 @@ For centaurs the `CentaurSpear` entry in `joints` reports the cosmetic's
 animation even when the replacement hides it. The [rig comparison](held-rigs.json)
 exercises both transforms during motion and recovery.
 
+Set an actor's optional `"antic": 0` through `3` to select the
+corresponding prolonged-idle study, with the actor's own animation clock
+starting at zero. Explicit selection gives that actor full study strength
+without advancing the boredom clock or enabling antics on other actors.
+The normal start, release, movement, action and equipment eligibility
+rules still apply. This is capture-only; live playback rejects the field.
+Omit it for ordinary scripted idle, action and movement studies.
+
 Each camera specifies position, target and perspective field of view in degrees.
 World Y is up. Actor yaw is in degrees. The default flat stage has a neutral
 floor at world Y = -0.5 and directional/ambient lighting. The renderer uses the

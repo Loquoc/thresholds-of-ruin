@@ -102,6 +102,27 @@ fn spell_target_is_limited_to_explicit_cast_and_hex_captures() {
 }
 
 #[test]
+fn explicit_antic_selection_is_bounded_and_capture_only() {
+    let mut v = fixture();
+    let ordinary = parse(v.clone()).unwrap();
+    assert!(ordinary.actors[0]
+        .animation(Vec3::ZERO, 0.0)
+        .antic
+        .is_none());
+    assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap()).is_ok());
+    for id in 0..=3 {
+        v["actors"][0]["antic"] = json!(id);
+        let script = parse(v.clone()).unwrap();
+        assert_eq!(script.actors[0].animation(Vec3::ZERO, 0.0).antic, Some(id));
+        assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap())
+            .unwrap_err()
+            .contains("capture-only"));
+    }
+    v["actors"][0]["antic"] = json!(4);
+    assert!(parse(v).unwrap_err().contains("0..3"));
+}
+
+#[test]
 fn script_resolves_exact_compositions_and_rejects_fallbacks() {
     let script = parse(fixture()).unwrap();
     assert!(script.actors[0].look().unwrap().woman());
