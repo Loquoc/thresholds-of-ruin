@@ -3128,6 +3128,47 @@ improved, though the workload rounds still overlap (base 4.90–5.27 s, change
 4.75–5.14 s). These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Propagated sound, December 21, 2026
+
+Step 1 of the [AI behavior plan](../plans/ai-behavior.md) floods each attack's
+sound from the attacker's cell and the impact cell, and each door, footstep and
+shout from its cell (see [sound](../reference/ai.md#sound)). Its acceptance
+budget was AI command p50 within +5% of the step 0 head.
+
+The first version failed that budget in its tail. AI command p95 rose 21.5%,
+the player cycle 23.5% and the workload 19.4%. In this workload every attack
+floods two sound fields of about 95 cells, about 16,000 floods a run. Before,
+listener-side hearing built 324 scenes a run. Two changes followed:
+
+- **Flood reuse.** The world caches a sound field by source cell and reach
+  beside its sight scenes. A cached field is valid while the topology and every
+  region the flood read (cells, walls and doors) keep their versions, so reuse
+  never changes a result. Monsters attacking from the same cell reuse one flood.
+- **Listener reach.** A footprint keeps its observer's own region. A sound
+  reaches a listener only where it stands or through the attacker's body
+  regions it sees, not because it sees into a region where the sound is heard.
+  In this workload this selects the same listeners. It matters where lit
+  regions overlook a fight's neighbors, which two awareness tests cover.
+
+`scripts/perf_compare.py e85eb3e4 --case active-mobs --rounds 5 --order balanced`
+on December 21, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.269 / 0.672 ms | 0.256 / 0.658 ms (−4.9% / −2.0%) |
+| Player command | 320 | 1.113 / 5.299 ms | 1.026 / 5.807 ms (−7.8% / +9.6%) |
+| Player cycle | 320 | 82.1 / 98.6 ms | 79.5 / 101.9 ms (−3.1% / +3.4%) |
+| Workload | 5 | 5,236 / 5,504 ms | 5,150 / 5,523 ms (−1.6% / +0.3%) |
+
+Behavior changed, so the work counts differ. Sound produced 244 emitted sounds
+and 240 heeded alerts, and the attack and engagement counts matched. Smaller
+footprints without hearing cut recorded observer event receipts from 246,664
+to 111,331. Attack listeners proven unaffected fell from 575,460 to 538,270,
+because propagated sound reaches listeners that radius hearing missed. Those
+listeners now read actor references (91,260 rows, up from 80,280). The AI
+command median is within budget and faster; the workload rounds overlap (base
+5.05–5.50 s, change 4.78–5.52 s). Not in the ledger, for the same reason.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

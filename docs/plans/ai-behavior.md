@@ -595,3 +595,32 @@ defaults. The remaining open decisions take the proposed values:
   (`tor-arena-run-v7`) and `active_mob_bench` carry the behavior counts described
   in the [AI reference](../reference/ai.md#behavior-counts). The first tactical
   fixture runs three foes in a one-cell corridor against a hero in a room.
+- **Step 1, sound and alarms:** implemented and on by default
+  ([sound](../reference/ai.md#sound)). Attacks, doors, footsteps and shouts
+  propagate as proposed. Passive creatures investigate, and a creature with
+  `alarm` shouts to wake and alert its allies. Its `active-mobs` AI command
+  median is 4.9% faster than step 0
+  ([performance](../development/performance.md#propagated-sound-december-21-2026)).
+  The Rogue encounter study over seeds 0–15 judged 130 ratios on both step 0
+  and step 1, with 109 within ±35% on each. Only the eight naturally resting
+  species measured differently. Two wraith ratios crossed the band edge in
+  opposite directions: damage per action moved in (0.735 to 0.747) and level
+  drain per action moved out (1.347 to 1.523). The step 0 base already falls
+  short of the 128 in-band ratios that [Rogue tuning](rogue-tuning.md)
+  recorded, so that gap predates this step.
+  Departures from the proposal:
+  - Footsteps have a fixed loudness of 3. Fliers, hovering, stationary and
+    continually stealthy creatures make none; body size and Stealth rank do not
+    yet change loudness.
+  - A shout is a free event at the moment a decision first installs an
+    engagement, not a timed action. It sounds once per engagement, which
+    replaces the cooldown. No ability `sound` field and no item-breaking sound
+    exist yet. Script door effects are silent.
+  - Hearing an ally's shout requires the same nonempty faction, standing in for
+    area 2's ally relation.
+  - Characters get no hearing messages yet, so the protocol is unchanged.
+  - Flood results are cached by the world like sight scenes rather than in a
+    per-region sound graph.
+  - Compatibility: save format 109 and ContentPackage 38 record the new
+    behavior fields. The scenario format stays 39, because its strict parser
+    already refuses the fields in older builds, and the ruleset is unchanged.
