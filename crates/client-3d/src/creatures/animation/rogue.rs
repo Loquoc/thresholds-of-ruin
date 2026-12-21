@@ -858,10 +858,52 @@ pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
 // Idle fidgets: true when this replaces the shared idle; people add their
 // fidget on top of it.
 
+/// Fit a hand target in the torso frame using the actual two-bone lengths.
+/// The elbow hint selects the plane of the bend; the palm orientation is
+/// independent of the arm's reach. Blend over the incoming pose.
+fn reach_hand(
+    p: &mut Pose,
+    rig: &Rig,
+    side: GripSide,
+    wrist: Vec3,
+    elbow_hint: Vec3,
+    hand: Quat,
+    weight: f32,
+) {
+    let [arm_joint, fore_joint, hand_joint] = side.arm_chain();
+    let upper = rig.rest[fore_joint as usize];
+    let lower = rig.rest[hand_joint as usize];
+    let shoulder = rig.rest[arm_joint as usize] + p.off[arm_joint as usize];
+    let reach = wrist - shoulder;
+    let a = upper.length();
+    let b = lower.length();
+    if a.min(b) <= 0.001 || reach.length_squared() <= 1e-8 {
+        return;
+    }
+    let axis = reach.normalize();
+    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
+    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
+    let bend = elbow_hint - axis * elbow_hint.dot(axis);
+    if bend.length_squared() <= 1e-8 {
+        return;
+    }
+    let elbow = axis * along + bend.normalize() * (a * a - along * along).max(0.0).sqrt();
+    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
+    let fore = arm.inverse()
+        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
+    for (joint, target) in [
+        (arm_joint, arm),
+        (fore_joint, fore),
+        (hand_joint, (arm * fore).inverse() * hand),
+    ] {
+        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
+    }
+}
+
 /// Reach the crown with the open, non-equipment hand. Solve in the torso
 /// frame so the claws follow the actual tilted head and each build's arm
 /// lengths rather than describing a fixed arc below the chin.
-pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+fn troll_scratch(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
     // Both the scalp and the expressive hand must be available in this
     // composed rig. A held prop or shield should remain in its resting pose.
     if !rig.scalp_exposed || !anim.free_palm(rig, GripSide::Left) {
@@ -883,31 +925,64 @@ pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, cal
         + head * Vec3::new(0.135, 0.282 + 0.018 * scratch, 0.023 - 0.012 * scratch);
     let fingers = head * Vec3::new(-0.76, -0.64, -0.10).normalize();
     let wrist = nail - fingers * (0.123 * body.build);
-    let upper = rig.rest[J::ForeL as usize];
-    let lower = rig.rest[J::HandL as usize];
-    let shoulder = rig.rest[J::ArmL as usize] + p.off[J::ArmL as usize];
-    let reach = wrist - shoulder;
-    let axis = reach.normalize();
-    let a = upper.length();
-    let b = lower.length();
-    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
-    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
-    let outward = Vec3::new(1.0, 0.0, 0.38);
-    let bend = (outward - axis * outward.dot(axis)).normalize();
-    let elbow = axis * along + bend * (a * a - along * along).max(0.0).sqrt();
-    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
-    let fore = arm.inverse()
-        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
-
     let up = -fingers;
     let right = (Vec3::X - up * up.x).normalize();
     let hand = Quat::from_mat3(&Mat3::from_cols(right, up, right.cross(up)));
-    for (joint, target) in [
-        (J::ArmL, arm),
-        (J::ForeL, fore),
-        (J::HandL, (arm * fore).inverse() * hand),
-    ] {
-        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
+    reach_hand(
+        p,
+        rig,
+        GripSide::Left,
+        wrist,
+        Vec3::new(1.0, 0.0, 0.38),
+        hand,
+        weight,
+    );
+}
+
+/// The Orc closes its hands at the sternum rather than raising disconnected
+/// fists. Use the composed palms' distal supports, so a wider build, an
+/// expressive palm or a fitted glove does not need a different angle recipe.
+fn orc_knuckles(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    if !anim.both_grips_free(rig) || rig.palm_reach.iter().any(|&reach| reach <= 0.0) {
+        return;
+    }
+    let weight = every(time, 7.0, 4.0, 6.0) * calm;
+    if weight <= 0.0 {
+        return;
+    }
+    let Some(body) = rig.humanoid else {
+        return;
+    };
+    let chest = super::super::anatomy::TorsoCoreProfile::biped(body).chest;
+    let y = chest.ribs.0.y;
+    let z = chest.front(0.0, y) + 0.18 * body.build;
+    let gap = (0.012 + 0.006 * (time * 11.0).sin()) * body.build;
+    for side in GripSide::ALL {
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        let wrist = Vec3::new(sign * (rig.palm_reach[side.index()] + gap * 0.5), y, z);
+        // The distal fingers point inward. Twist around that line while
+        // keeping the fitted contact plane at the centre of the chest.
+        let hand = roll(-sign * FRAC_PI_2) * turn(sign * 0.35);
+        reach_hand(
+            p,
+            rig,
+            side,
+            wrist,
+            Vec3::new(sign, -0.35, 0.38),
+            hand,
+            weight,
+        );
+    }
+    p.r(J::Head, bow(0.12 * weight));
+}
+
+/// Hand-contact fidgets run after the ordinary biped pose. They solve against
+/// the composed rig instead of having another rest-pose rotation applied on top.
+pub(super) fn contact_fidget(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    match rig.style {
+        Style::Troll => troll_scratch(p, rig, anim, time, calm),
+        Style::Orc => orc_knuckles(p, rig, anim, time, calm),
+        _ => {}
     }
 }
 
@@ -915,20 +990,6 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, anim: &Anim, k: f32) -> b
     let seed = anim.seed;
     let look = (time * 0.37).sin() * 0.3 + (time * 0.13).sin() * 0.2;
     match rig.style {
-        Style::Orc => {
-            // Cracks its knuckles only if both grips are available.
-            if !anim.both_grips_free(rig) {
-                return false;
-            }
-            let f = every(time, 7.0, 4.0, 6.0) * k;
-            let crack = (time * 11.0).sin() * 0.06 * f;
-            p.r(J::ArmL, fwd(0.95 * f) * roll(-0.35 * f));
-            p.r(J::ArmR, fwd(0.95 * f) * roll(0.35 * f));
-            p.r(J::ForeL, fwd((1.4 + crack) * f));
-            p.r(J::ForeR, fwd((1.4 - crack) * f));
-            p.r(J::Head, bow(0.12 * f));
-            false
-        }
         Style::Troll => {
             p.r(J::Lift, roll((time * 0.5).sin() * 0.05 * k));
             false

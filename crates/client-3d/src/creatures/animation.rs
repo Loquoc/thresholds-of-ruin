@@ -1316,9 +1316,15 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             * bow(-0.12 - 0.06 * breath);
         p.rot[hand] = p.rot[hand].slerp(guard, weight);
     }
-    if rig.style == Style::Troll && !a.quiet {
+    if matches!(rig.style, Style::Troll | Style::Orc) && !a.quiet {
         let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
-        rogue::troll_scratch(&mut p, rig, a, a.time + a.seed * 3.7, calm * uninterrupted);
+        rogue::contact_fidget(
+            &mut p,
+            rig,
+            a,
+            a.time + a.seed * 3.7,
+            calm * uninterrupted * (1.0 - trick),
+        );
     }
     if a.dead.is_some() || a.fallen > 0.0 {
         rogue::release_winged_display(&mut p, rig, a);
@@ -6442,6 +6448,127 @@ mod support_tests {
     }
 
     #[test]
+    fn explicit_antics_keep_ownership_over_fitted_idle_contacts() {
+        for (model, time) in [(CreatureModel::Orc, 5.0), (CreatureModel::Troll, 6.25)] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(
+                model,
+                42,
+                Some(Variant {
+                    woman: false,
+                    ..default()
+                }),
+            ));
+            let mut a = Anim::new(42, Vec3::ZERO);
+            a.seed = 0.0;
+            a.time = time;
+            a.antic = Some(0);
+            let p = pose(&rig, &mut a, 1.0, 0.016, false, false);
+            let local = |j: J| {
+                Affine3A::from_rotation_translation(
+                    p.rot[j as usize],
+                    rig.rest[j as usize] + p.off[j as usize],
+                )
+            };
+            let [right, left] = [[J::ArmR, J::ForeR, J::HandR], [J::ArmL, J::ForeL, J::HandL]].map(
+                |[arm, fore, hand]| {
+                    Vec3::from((local(arm) * local(fore) * local(hand)).translation)
+                },
+            );
+            if model == CreatureModel::Orc {
+                assert!(
+                    left.distance(right) > 0.24,
+                    "knuckle contact overrides the flex antic"
+                );
+            } else {
+                assert!(
+                    left.y < rig.rest[J::Head as usize].y,
+                    "scalp scratch overrides the belly-drum antic"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn orc_knuckle_crack_brings_emitted_hands_together() {
+        use crate::creatures::rogue_tests::points_under;
+        for (woman, build, geared) in [
+            (false, 0, false),
+            (false, 1, false),
+            (false, 2, false),
+            (true, 0, false),
+            (true, 1, false),
+            (true, 2, false),
+            (false, 2, true),
+            (true, 1, true),
+        ] {
+            let mut look = Look::with_choice(
+                CreatureModel::Orc,
+                42,
+                Some(Variant {
+                    woman,
+                    build,
+                    ..default()
+                }),
+            );
+            if geared {
+                let mut equipment = Equipment::default();
+                equipment.select("plate-mail").unwrap();
+                equipment.select("riding-gloves").unwrap();
+                look = look.equipped(equipment);
+            }
+            let (world, rig, _, meshes) = spawn_one(&look);
+            let scale = rig.humanoid.unwrap().build;
+            let sample = |time: f32| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.seed = 0.0;
+                a.time = time;
+                let p = pose(&rig, &mut a, 0.0, 0.016, false, false);
+                let local = |j: J| {
+                    Affine3A::from_rotation_translation(
+                        p.rot[j as usize],
+                        rig.rest[j as usize] + p.off[j as usize],
+                    )
+                };
+                [
+                    ([J::ArmR, J::ForeR, J::HandR], GripSide::Right),
+                    ([J::ArmL, J::ForeL, J::HandL], GripSide::Left),
+                ]
+                .map(|([arm, fore, hand], side)| {
+                    let grip = rig.joint(hand).unwrap();
+                    let at = local(arm) * local(fore) * local(hand);
+                    let mesh_scale = world.get::<Transform>(grip).unwrap().scale;
+                    let mut inner = if side == GripSide::Right {
+                        f32::NEG_INFINITY
+                    } else {
+                        f32::INFINITY
+                    };
+                    for q in points_under(&world, &meshes, grip) {
+                        let x = at.transform_point3(q * mesh_scale).x;
+                        inner = if side == GripSide::Right {
+                            inner.max(x)
+                        } else {
+                            inner.min(x)
+                        };
+                    }
+                    (Vec3::from(at.translation), inner)
+                })
+            };
+            let [right, left] = sample(5.0);
+            let gap = left.1 - right.1;
+            assert!(
+                (-0.015 * scale..0.045 * scale).contains(&gap),
+                "Orc woman={woman} build={build} geared={geared}: emitted hand gap {gap:.3}"
+            );
+            assert!((right.0.y - left.0.y).abs() < 0.05 * scale);
+            assert!((right.0.z - left.0.z).abs() < 0.05 * scale);
+            for time in [3.8, 6.2] {
+                let [right, left] = sample(time);
+                assert!(left.1 - right.1 > 0.16 * scale, "the hands must release");
+            }
+        }
+    }
+
+    #[test]
     fn orc_knuckle_crack_yields_to_either_attached_prop() {
         use crate::creatures::rogue_tests::animate_look;
 
@@ -6535,6 +6662,7 @@ mod support_tests {
                 if !rogue::idle(&mut p, &rig, time, &a, 1.0) {
                     idle(&mut p, &rig, time, 0.0, 1.0, &a);
                 }
+                rogue::contact_fidget(&mut p, &rig, &a, time, 1.0);
                 p
             };
             let empty = sample([false, false]);

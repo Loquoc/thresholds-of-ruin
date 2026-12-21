@@ -2461,7 +2461,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         let grip = kit
             .commands
             .spawn((
-                Transform::from_translation(body.hand).with_scale(Vec3::splat(1.22)),
+                Transform::from_translation(body.hand)
+                    .with_scale(Vec3::splat(super::super::anatomy::HAND_SCALE)),
                 Visibility::default(),
             ))
             .id();

@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "hz": 30,
+  "viewport": [
+    900,
+    650
+  ],
+  "actors": [
+    {
+      "id": "plate-woman",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [
+        "plate-mail",
+        "riding-gloves"
+      ],
+      "position": [
+        -0.7,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "plate-sturdy",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [
+        "plate-mail",
+        "riding-gloves"
+      ],
+      "position": [
+        0.7,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.75,
+        3.9
+      ],
+      "target": [
+        0,
+        0.34,
+        0
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.5,
+        0.8,
+        3.4
+      ],
+      "target": [
+        0,
+        0.34,
+        0
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 8,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 47,
+      "name": "02-knuckles",
+      "camera": "front"
+    },
+    {
+      "tick": 47,
+      "name": "03-knuckles-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 85,
+      "name": "04-recovered",
+      "camera": "front"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

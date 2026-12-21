@@ -153,6 +153,8 @@ impl EquineBody {
 pub(super) const HIP_SCALE: Vec3 = Vec3::new(1.10, 1.0, 1.08);
 pub(super) const LIMB_SCALE: Vec3 = Vec3::new(1.12, 1.0, 1.12);
 pub(super) const FOOT_SCALE: Vec3 = Vec3::new(1.22, 1.0, 1.22);
+/// Storybook scale of the visible biped grip, shared with contact targets.
+pub(super) const HAND_SCALE: f32 = 1.22;
 
 /// Correlated silhouette changes around the unchanged average build. These
 /// ratios describe one existing build choice, not independent random knobs.

@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "hz": 30,
+  "viewport": [
+    1080,
+    650
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.3,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "woman",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.3,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.7,
+        4.7
+      ],
+      "target": [
+        0,
+        0.34,
+        0
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.8,
+        0.8,
+        4.4
+      ],
+      "target": [
+        0,
+        0.34,
+        0
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 8,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 47,
+      "name": "02-knuckles",
+      "camera": "front"
+    },
+    {
+      "tick": 47,
+      "name": "03-knuckles-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 85,
+      "name": "04-recovered",
+      "camera": "front"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

@@ -67,6 +67,12 @@ empty hands, a primary weapon, two weapons, and a shield.
 Leprechaun's coin-flip gesture with and without a weapon in the gesturing
 hand. The ordinary breathing, stance and other free-hand motions should
 remain while equipment keeps its normal carriage.
+[Orc knuckle fit](orc-knuckles-fit.json) and
+[Orc armored knuckle fit](orc-knuckles-geared.json) compare unarmed
+slender, average and sturdy wearers, including the plate and gloves
+loadout. At the idle peak the rendered hands should approach one
+another just ahead of the chest, then return to rest. The shared arm
+reach uses the fitted hand bounds rather than fixed elbow angles.
 
 [Held flirt](held-flirt.json) independently selects the prolonged-idle
 gesture for three matching actors beside an ordinary-idle control. The

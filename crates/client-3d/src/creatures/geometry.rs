@@ -1236,25 +1236,33 @@ impl Kit<'_, '_, '_> {
 
     fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
         // Biped hands are attached beneath a separately scaled grip, not built
-        // by joint(). Register the actual cached model at its real boundary.
-        if self.study_hand_contacts {
-            let hand = match part {
-                "handl" => Some((J::HandL, J::ArmL, J::ForeL)),
-                "handr" => Some((J::HandR, J::ArmR, J::ForeR)),
-                _ => None,
-            };
-            if let Some((hand, arm, fore)) = hand {
-                if self.rig.joints[hand as usize] == Some(parent) {
-                    self.rig
-                        .visual_contacts
-                        .push(super::visual_contact::Part::from_model(
-                            vec![arm, fore, hand],
-                            &model,
-                            self.meshes,
-                            Vec3::ONE,
-                            self.study_hand_contacts,
-                        ));
-                }
+        // by joint(). The cached mesh bounds survive GPU extraction, so fit
+        // contact targets to the actual palm/glove, without retaining vertices.
+        let side = match part {
+            "handl" => Some(GripSide::Left),
+            "handr" => Some(GripSide::Right),
+            _ => None,
+        };
+        if let Some(side) = side.filter(|side| self.rig.joint(side.joint()) == Some(parent)) {
+            if self.rig.plan == Plan::Biped {
+                self.rig.palm_reach[side.index()] = model
+                    .parts
+                    .iter()
+                    .filter_map(|part| part.bounds.as_ref())
+                    .map(|b| b.half_extents.y - b.center.y)
+                    .fold(0.0, f32::max)
+                    * super::anatomy::HAND_SCALE;
+            }
+            if self.study_hand_contacts {
+                self.rig
+                    .visual_contacts
+                    .push(super::visual_contact::Part::from_model(
+                        side.arm_chain().to_vec(),
+                        &model,
+                        self.meshes,
+                        Vec3::ONE,
+                        self.study_hand_contacts,
+                    ));
             }
         }
 
@@ -1477,6 +1485,7 @@ pub(super) fn spawn_with_mount(
             cloth_head_contacts: Vec::new(),
             scalp_exposed: false,
             open_palms: look.open_palms(),
+            palm_reach: [0.0; 2],
             shield: None,
             ankle_floor: 0.081,
             legs: 1.0,

@@ -840,6 +840,17 @@ dance uses the same
 availability rule. Matched studio views illustrate weapon carriage; they
 do not qualify every prop or action combination.
 
+Once the occupied-hand guard was in place, the unarmed Orc still
+raised two disconnected fists (first-red slender hand gap 0.318 in
+torso units). Fit the shared arm-reach solve to the cached emitted hand
+bounds, including gloves, and measure the opposing mesh supports at
+the contact beat in the torso frame across six native and two armored
+builds. The hands must approach and separate again without the arms
+crossing sides. The fitted contact layer yields to a playing antic,
+action or reaction. Matched front and oblique native/armored views
+confirm the pose; separate held-prop and scalp-scratch controls
+preserve the ordinary equipment and Troll gesture.
+
 The extended idle review exposed a sword drawn across the chest by the
 right hip pose and a mace lifted toward the hair and mouth by the left
 flirt gesture. The isolated antic regression first failed on the right
