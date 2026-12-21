@@ -1121,7 +1121,7 @@ fn bat_head(p: &mut Parts, l: &Look) {
         Vec3::new(-0.11, -0.06, -0.1),
         Vec3::new(0.11, 0.14, 0.17),
         0.005,
-        &|at, _| if at.z > 0.11 { fur * 0.7 } else { fur },
+        &|at, _| fur.lerp(fur * 0.7, pigment_edge(at.z, 0.11, 0.016)),
     );
     p.matte.blob(
         Vec3::new(0.0, 0.025, 0.15),
@@ -1157,6 +1157,44 @@ fn bat_head(p: &mut Parts, l: &Look) {
     }
 }
 
+fn kestrel_face_pigment(cap: Vec3, cheek: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    let crown = pigment_edge(normal.y, 0.25, 0.19).max(pigment_edge(-at.z, 0.03, 0.017));
+    // The moustache tapers down and back from the eye on each cheek.
+    // Weight it by lateral exposure so it never crosses the throat.
+    let from_center = at.y - 0.030;
+    let height = from_center / 0.034;
+    let width = 0.016 + 0.006 * height.clamp(-1.0, 1.0);
+    let stripe = Vec2::new((at.z - 0.043 - from_center * 0.46) / width, height);
+    let moustache = (1.0 - pigment_edge(stripe.length_squared(), 0.86, 0.38))
+        * pigment_edge(at.x.abs(), 0.035, 0.010);
+    cheek.lerp(cap, crown).lerp(DARK * 2.5, moustache)
+}
+
+#[cfg(test)]
+#[test]
+fn kestrel_moustache_tapers_on_each_cheek_and_stays_off_the_throat() {
+    let cap = Vec3::new(0.37, 0.46, 0.55);
+    let cheek = Vec3::ONE;
+    for side in [-1.0, 1.0] {
+        let shade = |y, z| kestrel_face_pigment(cap, cheek, Vec3::new(side * 0.06, y, z), Vec3::X);
+        assert_eq!(shade(0.024, 0.040), DARK * 2.5);
+        assert_eq!(shade(-0.033, 0.025), cheek);
+        let border = shade(0.060, 0.057);
+        assert!(
+            (0.1..0.8).contains(&border.x),
+            "must retain a graded stripe rim: {border}"
+        );
+    }
+    assert_eq!(
+        kestrel_face_pigment(cap, cheek, Vec3::new(0.0, 0.010, 0.025), Vec3::Z),
+        cheek
+    );
+    assert_eq!(
+        kestrel_face_pigment(cap, cheek, Vec3::new(0.0, 0.090, 0.025), Vec3::Y),
+        cap
+    );
+}
+
 fn kestrel_head(p: &mut Parts, l: &Look) {
     let mut skull = Sculpt::default();
     skull.add(
@@ -1176,17 +1214,7 @@ fn kestrel_head(p: &mut Parts, l: &Look) {
         Vec3::new(-0.1, -0.05, -0.1),
         Vec3::new(0.1, 0.13, 0.11),
         0.0045,
-        &|at, normal| {
-            // A grey cap, pale cheeks and a dark moustache stripe below the eye.
-            let stripe = at.x.abs() > 0.035 && at.y < 0.035 && at.y > -0.015 && at.z > 0.0;
-            if stripe {
-                DARK * 2.5
-            } else if normal.y > 0.25 || at.z < -0.03 {
-                cap
-            } else {
-                cheek
-            }
-        },
+        &|at, normal| kestrel_face_pigment(cap, cheek, at, normal),
     );
     p.matte.blob(
         Vec3::new(0.0, 0.04, 0.075),
