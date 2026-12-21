@@ -1951,6 +1951,14 @@ fn supported_spines(
     }
 }
 
+/// A dorsal attachment sits in its own emitted skin, not in a nominal
+/// skeleton line or a previously composited unrelated mesh.
+fn dorsal_root(support: &Builder, at: Vec3, embed: f32) -> Option<Vec3> {
+    support
+        .outer_surface(at - Vec3::Y, Vec3::Y)
+        .map(|hit| hit - Vec3::Y * embed)
+}
+
 /// Reptile skin and ventral bands share the same soft pigment transition on
 /// each anatomical surface. Keep the pigment coordinate independent of
 /// whether the part is horizontal (tail) or upright (breast/neck).
@@ -2127,21 +2135,24 @@ fn dragon_body(p: &mut Parts, l: &Look) {
             );
     }
     let (red, belly) = (l.skin, l.cloth);
+    let mut support = p.chitin.empty_like();
     torso.mesh(
-        &mut p.chitin,
+        &mut support,
         Vec3::new(-0.43, -0.37, -0.68),
         Vec3::new(0.43, 0.36, 0.59),
         0.012,
         &|at, normal| scaled(red, belly, at, normal),
     );
-    spines(
+    supported_spines(
         &mut p.stone,
         Vec3::new(0.0, 0.27, 0.40),
         Vec3::new(0.0, 0.25, -0.55),
         9,
         0.1,
         l.cloth * 0.9,
+        &|at| dorsal_root(&support, at, 0.008),
     );
+    p.chitin.absorb(support);
 }
 
 fn jabberwock_body(p: &mut Parts, l: &Look) {
@@ -2184,22 +2195,27 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
             );
     }
     let (green, belly) = (l.skin, l.cloth);
+    let mut support = p.matte.empty_like();
     torso.mesh(
-        &mut p.matte,
+        &mut support,
         Vec3::new(-0.39, -0.29, -0.62),
         Vec3::new(0.39, 0.72, 0.49),
         0.012,
         &|at, normal| jabberwock_breast(green, belly, at, normal),
     );
     // Orange frills along the spine, and scale-feathers at the shoulders.
-    spines(
-        &mut p.matte,
+    let mut crest = p.matte.empty_like();
+    supported_spines(
+        &mut crest,
         Vec3::new(0.0, 0.64, 0.12),
         Vec3::new(0.0, 0.2, -0.5),
         10,
         0.12,
         l.trim,
+        &|at| dorsal_root(&support, at, 0.008),
     );
+    p.matte.absorb(support);
+    p.matte.absorb(crest);
     for side in [-1.0f32, 1.0] {
         for k in 0..5 {
             let root = Vec3::new(side * 0.27, 0.51 - k as f32 * 0.05, 0.18 - k as f32 * 0.04);
@@ -2936,11 +2952,7 @@ fn beast_tail(p: &mut Parts, l: &Look) {
                     3,
                     0.08,
                     crest,
-                    &|at| {
-                        support
-                            .outer_surface(at - Vec3::Y, Vec3::Y)
-                            .map(|hit| hit - Vec3::Y * 0.002)
-                    },
+                    &|at| dorsal_root(&support, at, 0.002),
                 );
             }
             p.matte.absorb(support);
@@ -3317,6 +3329,102 @@ mod limb_parts_tests {
                     minimum <= 0.001,
                     "{model:?} spine {index} floats above actual tail: {minimum}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn reptile_torso_spines_overlap_the_actual_dorsal_surface() {
+        let mut failures = Vec::new();
+        for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
+            let look = Look::of(model, 42);
+            let mut parts = Parts::default();
+            let mut sample = Builder::default();
+            let count = if model == CreatureModel::Dragon {
+                dragon_body(&mut parts, &look);
+                9
+            } else {
+                jabberwock_body(&mut parts, &look);
+                10
+            };
+            spines(&mut sample, Vec3::ZERO, Vec3::NEG_Z, 1, 0.10, Vec3::ONE);
+            let spine_count = sample.surface_triangles().count();
+            let (support, crest): (Builder, Vec<_>) = if model == CreatureModel::Dragon {
+                (parts.chitin, parts.stone.surface_triangles().collect())
+            } else {
+                // The authored torso prefix precedes its ten crest spines
+                // and ten shoulder leaves, all in the same material.
+                let mut leaf_mesh = Builder::default();
+                leaf(
+                    &mut leaf_mesh,
+                    Vec3::ZERO,
+                    Vec3::new(0.6, -0.3, -0.7),
+                    0.1,
+                    0.04,
+                    Vec3::ONE,
+                );
+                let leaf_count = leaf_mesh.surface_triangles().count();
+                let faces: Vec<_> = parts.matte.surface_triangles().collect();
+                let prefix = faces.len() - (count * spine_count + 10 * leaf_count);
+                let mut support = Builder::default();
+                for &face in &faces[..prefix] {
+                    support.tri(face, Vec3::ONE);
+                }
+                (
+                    support,
+                    faces[prefix..prefix + count * spine_count].to_vec(),
+                )
+            };
+            assert_eq!(crest.len(), count * spine_count);
+            for (index, spine) in crest.chunks_exact(spine_count).enumerate() {
+                let mut minimum = f32::INFINITY;
+                let mut maximum = f32::NEG_INFINITY;
+                for &at in spine.iter().flatten() {
+                    if let Some(hit) = support.outer_surface(Vec3::new(at.x, -2.0, at.z), Vec3::Y) {
+                        minimum = minimum.min(at.y - hit.y);
+                        maximum = maximum.max(at.y - hit.y);
+                    }
+                }
+                if !(maximum > 0.02 && minimum <= 0.001) {
+                    failures.push(format!(
+                        "{model:?} spine {index}: gap {minimum:.4}, exposure {maximum:.4}"
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn torso_crest_support_ignores_unrelated_meshes() {
+        for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
+            let look = Look::of(model, 42);
+            let emit = |parts: &mut Parts| {
+                if model == CreatureModel::Dragon {
+                    dragon_body(parts, &look);
+                } else {
+                    jabberwock_body(parts, &look);
+                }
+            };
+            let mut clean = Parts::default();
+            emit(&mut clean);
+            let mut composed = Parts::default();
+            for builder in [
+                &mut composed.matte,
+                &mut composed.chitin,
+                &mut composed.stone,
+            ] {
+                builder.blob(Vec3::new(0.0, 0.8, -0.2), Vec3::ONE, 2, 0.0, Vec3::X);
+            }
+            let prefixes = [&composed.matte, &composed.chitin, &composed.stone]
+                .map(|builder| builder.surface_triangles().count());
+            emit(&mut composed);
+            for ((actual, expected), prefix) in [&composed.matte, &composed.chitin, &composed.stone]
+                .into_iter()
+                .zip([&clean.matte, &clean.chitin, &clean.stone])
+                .zip(prefixes)
+            {
+                actual.assert_same_recipe_after(prefix, expected);
             }
         }
     }

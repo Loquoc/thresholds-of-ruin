@@ -96,7 +96,9 @@ hair-twirl, kiss and release without changing the global boredom clock.
 
 [Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
 from two angles, claw contact, and recovery. The mouth should still read as
-open just before the rake, then close as both claws turn down at contact.
+open just before the rake, then close as both claws turn down at contact. The
+dorsal crest should remain seated in the actual curved torso, as on the
+Dragon, without floating spines behind the shoulders.
 
 [Emu combat peck](emu-peck.json) compares the beak's direction at windup,
 contact, and recovery. The side view shows the forward reach and the front
