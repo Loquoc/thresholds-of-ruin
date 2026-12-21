@@ -1,9 +1,10 @@
 # Creature AI: senses, teamwork, judgment and life
 
-**Status: proposal, December 21, 2026.** Nothing here is implemented or
-authorized. Each step changes gameplay and needs the maintainer's explicit
-approval before work starts, including any ruleset, save, scenario or protocol
-identity change. The [AI reference](../reference/ai.md) owns current behavior.
+**Status: approved for implementation, December 21, 2026.** The maintainer
+approved implementing every area and decided that **the new behaviors are the
+defaults**, Rogue included; content can switch a behavior off. Each step lands as
+its own pull request with tests and measurements. The
+[AI reference](../reference/ai.md) owns current behavior.
 
 This plan covers six areas, in the order the maintainer asked for them:
 
@@ -14,7 +15,8 @@ This plan covers six areas, in the order the maintainer asked for them:
 5. [Authoring and scripting controls](#5-authoring-and-scripting-controls)
 6. [Measuring behavior and keeping it fast](#6-measuring-behavior-and-keeping-it-fast)
 
-A suggested [delivery order](#delivery-order-and-gates) follows the six areas.
+A suggested [delivery order](#delivery-order-and-gates) follows the six areas,
+then the [decisions taken](#decisions-taken) when implementation was approved.
 
 ## Principles every area keeps
 
@@ -29,10 +31,11 @@ A suggested [delivery order](#delivery-order-and-gates) follows the six areas.
   costs, random draws and saved state commit through the existing candidate.
 - **Determinism.** Every new draw comes from the deciding actor's own stream.
   Ties break by stable identity. Replays and checkpoints reproduce every choice.
-- **Opt-in by content.** New behavior is enabled by species defaults, AI profiles
-  or scripts. The Rogue package keeps its pinned-edition behavior (for example,
-  monsters that never flee) unless the maintainer decides otherwise for a
-  specific item below.
+- **On by default.** New behavior applies to every creature unless content
+  switches it off through species defaults, AI profiles or scripts. Rogue's
+  existing package choices (for example, monsters that never flee) remain
+  authored settings. When a step changes Rogue monsters, its pull request reruns
+  the Rogue roster study and reports the bands.
 - **Measured cost.** Each step reports `active-mobs` timings and work counts
   against its base, as the recent optimizations did.
 
@@ -569,3 +572,26 @@ measurements.
 
 Fields from area 5a arrive with the step that uses them. Step 0 comes first so
 that every later step can show its effect on behavior as well as on timing.
+
+## Decisions taken
+
+When approving implementation, the maintainer made the new behaviors the
+defaults. The remaining open decisions take the proposed values:
+
+| Decision | Value |
+| --- | --- |
+| A. Alert location | The exact source cell |
+| B, C, E. Rogue adoption | Rogue gets the new defaults; its authored settings, such as never fleeing, still apply |
+| D. Visible-ally cap | 16 |
+| F. Surrender | Flee only for now |
+| G. First ecology package | Decided with step 5 |
+| H. `ctx:engage` | Only a target the actor currently perceives |
+| I. Home-floor knowledge | Not adopted; creatures keep personal navigation |
+| J. Cost budget | AI command p50 within +5% per step |
+
+## Progress
+
+- **Step 0, behavior metrics and tactical fixtures:** implemented. Arena reports
+  (`tor-arena-run-v7`) and `active_mob_bench` carry the behavior counts described
+  in the [AI reference](../reference/ai.md#behavior-counts). The first tactical
+  fixture runs three foes in a one-cell corridor against a hero in a room.

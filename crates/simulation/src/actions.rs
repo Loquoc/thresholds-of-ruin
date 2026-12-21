@@ -255,9 +255,11 @@ impl Game {
             plan,
             numeric_budget_refusal,
             enter_lair_sleep,
+            blocked,
         } = self
             .choose_executable_ai(id)?
             .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
+        let committed = self.classify_ai_decision(id, &action, &ai, &behavior, blocked);
         if self.chosen_ai_escape(id, &action, Some(&ai)) {
             let Action::Move(direction) = action else {
                 unreachable!("chosen escape")
@@ -269,10 +271,10 @@ impl Game {
             crate::diagnostics::ai_precommit_ordinary_scenes(
                 crate::diagnostics::work_counts().ordinary_scenes - ordinary_scenes,
             );
-            return Ok((
-                action,
-                self.cancel_preparation_with_step(id, old, direction, None, Some((ai, behavior)))?,
-            ));
+            let outcome =
+                self.cancel_preparation_with_step(id, old, direction, None, Some((ai, behavior)))?;
+            crate::diagnostics::ai_committed(committed);
+            return Ok((action, outcome));
         }
         let mut prepared = self.prepare_action(id, action.clone(), plan, ActionEntry::Fresh)?;
         self.bind_preparation_owner(&mut prepared, Some(intention))?;
@@ -281,7 +283,42 @@ impl Game {
         );
         let outcome = self.commit_action(prepared, Some((ai, behavior)), enter_lair_sleep)?;
         self.record_projectile_numeric_refusal(id, numeric_budget_refusal);
+        crate::diagnostics::ai_committed(committed);
         Ok((action, outcome))
+    }
+
+    /// Classify a chosen decision for the behavior counts, comparing the
+    /// proposed state with the actor's current one. Nothing here is a
+    /// decision input.
+    fn classify_ai_decision(
+        &self,
+        id: ActorId,
+        action: &Action,
+        ai: &crate::ai::Ai,
+        behavior: &crate::behavior::Behavior,
+        blocked: bool,
+    ) -> crate::diagnostics::AiCommitted {
+        use crate::ai::State;
+        let was_flee = self
+            .combat
+            .ai
+            .get(&id)
+            .is_some_and(|current| current.state == State::Flee);
+        let was_engaged = self
+            .actors
+            .get(&id)
+            .and_then(|actor| actor.engagement_at(self.actor_clock(id)))
+            .is_some();
+        crate::diagnostics::AiCommitted {
+            attack: ai.state == State::Attack,
+            flee: ai.state == State::Flee,
+            ability: matches!(action, Action::UseAbility { .. }),
+            moved: matches!(action, Action::Move(_)),
+            waited: matches!(action, Action::Wait),
+            blocked,
+            escaped: was_flee && ai.state != State::Flee,
+            engagement_started: !was_engaged && behavior.engagement.is_some(),
+        }
     }
 
     /// Execution-only contention gate. The public decision preview sees physical

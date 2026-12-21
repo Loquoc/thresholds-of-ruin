@@ -399,6 +399,19 @@ retains the original source-only finding and its subsequent confirmation.
   independent Gold policy permits it. A distant Gold detour still requires the
   appropriate movement policy and remembered route.
 
+## Behavior counts
+
+Each committed autonomous decision adds to thread-local behavior counters in
+[diagnostics](../../crates/simulation/src/diagnostics.rs). They count decisions
+by proposed state (Attack or Flee) and by outcome (ability, move or wait),
+Waits where another creature blocked the pursuit and no detour was found,
+decisions that left the Flee state, and engagements started where none was
+live. Counting happens after the execution gate, so a condition-blocked Wait
+counts as a Wait. No decision reads these counters, and they are never saved.
+Arena reports attribute them to participants as `behavior`; `active_mob_bench`
+reports their totals. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
+judge small maps by them.
+
 ## Verification map
 
 Source/test witnesses are static evidence here, not newly executed results.

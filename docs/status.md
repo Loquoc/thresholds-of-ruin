@@ -36,7 +36,7 @@ For other older saves, see [earlier compatibility cutovers](compatibility-histor
 Independent compiled inputs are RulesInput **27**, ContentPackage **37** and
 RegionInput **10**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
-**`tor-arena-run-v6`**. Other guides link here instead of duplicating version lists.
+**`tor-arena-run-v7`**. Other guides link here instead of duplicating version lists.
 
 ## Implemented scope
 

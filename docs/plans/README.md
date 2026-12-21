@@ -19,7 +19,7 @@ delivery promise.
 | Rogue-o-matic | **Paused.** The save-backpressure recovery is shipped. If experiments resume, pin a current server, client and policy, measure acquisition separately from verified escape, and use paired development evidence to choose policy or reusable API changes. Use a separate, untouched cohort for [qualification](../development/rogue-o-matic-parity.md#fresh-campaign-qualification). |
 | Opt-in leaderboard | **Deferred**, not part of local scoring or the bot API. Revisit [#140](https://github.com/Loquoc/thresholds-of-ruin/issues/140) after its prerequisite run measurements are freshly verified and the feature is explicitly prioritized. Keep local results available independently of any public service. |
 | Presentation, 3D and tablet | Maintain the existing [semantic presentation boundary](presentation.md), [3D client](../../crates/client-3d/README.md) and [experimental Android build](../../crates/client-3d/android/README.md). Next fitting/animation work should name a visible defect and use local matched scenes; tablet performance claims need matched on-device measurements. Debug frame-delivery measurements are not release qualification or evidence of the 100+ creature target. |
-| [Creature AI](ai-behavior.md) | **Proposal, not authorized.** Sound and alarms, group tactics, judgment, dungeon life, authoring controls and behavior measurement. Each delivery step needs explicit approval; step 0 (behavior metrics) changes no gameplay. |
+| [Creature AI](ai-behavior.md) | **Approved; in progress.** New behaviors are the defaults. Step 0 (behavior counts and tactical fixtures) is implemented; sound and alarms, group tactics, judgment, script inputs and dungeon life follow as separate pull requests. |
 | Shared extensions | [Carrying, portable saved-game export and distribution](requirements.md), further [script hooks](scripting.md), temporary forms, and remote/multiplayer policy remain separately scoped. Each needs a defined contract, evidence and explicit scope before starting; do not infer them from a client, prototype or content feature that already ships. |
 
 ## Design and evidence index
@@ -32,7 +32,7 @@ delivery promise.
 | [Action compositor](action-compositor.md) | Implemented beat/timeline plan and disclosure amendments; sequence follow-through is defined but not yet emitted |
 | [Parallel regions](parallel-regions.md) | Partially shipped foundations and instrumentation; speculative workers and scaling qualification remain open |
 | [Forwarding runtime](forwarding-runtime.md) | Design note for speculative AI-turn workers; not planned and probably not worth building, with gates before any implementation |
-| [Creature AI](ai-behavior.md) | Proposed senses, teamwork, judgment and ecology for creatures, with knowledge limits, compatibility and measurement per step |
+| [Creature AI](ai-behavior.md) | Approved senses, teamwork, judgment and ecology for creatures, with knowledge limits, compatibility, measurement and progress per step |
 | [Rogue adaptation](rogue.md) | Accepted adaptation decisions and remaining full-run/calibration work |
 | [Python bot API and Rogue-O-Matic](python-bot-api.md) | Historical implementation sequence and API goals; qualification and pause are tracked above |
 | [Rogue tuning](rogue-tuning.md) | Shipped Rogue-only tuning and bounded historical acceptance; deep-run balance remains unqualified |

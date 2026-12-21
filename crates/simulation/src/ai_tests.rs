@@ -1055,6 +1055,127 @@ fn pursuit_detours_around_the_blocked_next_step_toward_the_original_lead() {
 }
 
 #[test]
+fn only_a_pursuit_blocked_by_a_creature_marks_its_wait_as_blocked() {
+    let pursuer = ActorId(2);
+    for goal_occupied in [false, true] {
+        let (game, blocker, _) = blocked_pursuit_fixture(goal_occupied, true);
+        let blocked = game.choose_ai(pursuer).unwrap();
+        assert_eq!(
+            (blocked.action.clone(), blocked.blocked),
+            (Action::Wait, true)
+        );
+        let mut cleared = game.clone();
+        cleared.teleport(blocker, at(2, 3, 2)).unwrap();
+        let retry = cleared.choose_ai(pursuer).unwrap();
+        assert_eq!(
+            (retry.action, retry.blocked),
+            (Action::Move(Direction::West), false)
+        );
+    }
+    let (game, _, _) = blocked_pursuit_fixture(false, false);
+    let detour = game.choose_ai(pursuer).unwrap();
+    assert!(matches!(detour.action, Action::Move(_)) && !detour.blocked);
+    // An ordinary Wait with nothing to pursue is not blocked.
+    let mut idle = fixture();
+    idle.teleport(ActorId(1), at(2, 4, 2)).unwrap();
+    idle.set_region_light(RegionId(2), false).unwrap();
+    let waiting = idle.choose_ai(pursuer).unwrap();
+    assert!(!waiting.blocked);
+}
+
+/// Execute actor 2's admitted AI turn and return the behavior-count change.
+fn committed_counts(game: &mut Game) -> crate::diagnostics::WorkCounts {
+    use crate::diagnostics::work_counts;
+    let others: Vec<_> = game
+        .actors
+        .keys()
+        .copied()
+        .filter(|id| *id != ActorId(2))
+        .collect();
+    for id in others {
+        game.actors.get_mut(&id).unwrap().ready_at = game.tick + 1000;
+    }
+    let origin = game.admit_ai_intention(ActorId(2)).unwrap();
+    let before = work_counts();
+    let execution = game.execute_next_intention().unwrap();
+    let after = work_counts();
+    assert_eq!(execution.intention.id, origin);
+    execution.outcome.unwrap();
+    let mut delta = crate::diagnostics::WorkCounts::default();
+    macro_rules! diff { ($($field:ident),+) => { $(delta.$field = after.$field - before.$field;)+ }; }
+    diff!(
+        ai_decisions,
+        ai_attack_decisions,
+        ai_attack_abilities,
+        ai_attack_moves,
+        ai_attack_waits,
+        ai_blocked_waits,
+        ai_flee_decisions,
+        ai_flee_moves,
+        ai_escapes,
+        ai_engagements_started
+    );
+    delta
+}
+
+fn behavior_counts(delta: &crate::diagnostics::WorkCounts) -> [usize; 10] {
+    [
+        delta.ai_decisions,
+        delta.ai_attack_decisions,
+        delta.ai_attack_abilities,
+        delta.ai_attack_moves,
+        delta.ai_attack_waits,
+        delta.ai_blocked_waits,
+        delta.ai_flee_decisions,
+        delta.ai_flee_moves,
+        delta.ai_escapes,
+        delta.ai_engagements_started,
+    ]
+}
+
+#[test]
+fn committed_ai_turns_count_their_state_outcome_and_transitions() {
+    // decisions, attack, ability, move, wait, blocked, flee, flee move, escape, engaged
+    let mut attack = fixture();
+    assert!(attack.actors[&ActorId(2)].behavior.engagement.is_none());
+    assert_eq!(
+        behavior_counts(&committed_counts(&mut attack)),
+        [1, 1, 1, 0, 0, 0, 0, 0, 0, 1]
+    );
+    // An engagement that is already live does not start again.
+    let mut engaged = fixture();
+    let preview = engaged.choose_ai(ActorId(2)).unwrap();
+    engaged
+        .install_behavior(ActorId(2), preview.behavior)
+        .unwrap();
+    assert_eq!(
+        behavior_counts(&committed_counts(&mut engaged)),
+        [1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
+    );
+
+    let mut wounded = fixture();
+    injury(&mut wounded, ActorId(2), 25);
+    assert_eq!(
+        behavior_counts(&committed_counts(&mut wounded)),
+        [1, 0, 0, 0, 0, 0, 1, 1, 0, 1]
+    );
+
+    // A creature that was fleeing and is no longer frightened has escaped.
+    let mut recovered = fixture();
+    recovered.combat.ai.get_mut(&ActorId(2)).unwrap().state = State::Flee;
+    assert_eq!(
+        behavior_counts(&committed_counts(&mut recovered)),
+        [1, 1, 1, 0, 0, 0, 0, 0, 1, 1]
+    );
+
+    let (mut blocked, _, _) = blocked_pursuit_fixture(false, true);
+    assert_eq!(
+        behavior_counts(&committed_counts(&mut blocked)),
+        [1, 1, 0, 0, 1, 1, 0, 0, 0, 0]
+    );
+}
+
+#[test]
 fn wounded_ai_flees_and_a_cornered_ai_fights() {
     let mut game = fixture();
     injury(&mut game, ActorId(2), 25);

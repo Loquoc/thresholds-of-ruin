@@ -235,6 +235,28 @@ work_counters! {
     ai_defense_source_scans => ai_defense_source_scan(),
     /// Visit entries copied when an idle decision changes its shared region bucket.
     ai_visit_entries_copied => ai_visit_entries_copied(count),
+
+    /// Committed autonomous decisions. These behavior counts describe what
+    /// creatures did, for arena reports and benches; no decision reads them.
+    ai_decisions,
+    /// Decisions in the Attack state: a licensed threat and not frightened.
+    ai_attack_decisions,
+    /// Attack-state decisions that used an ability, such as a strike.
+    ai_attack_abilities,
+    /// Attack-state decisions that moved.
+    ai_attack_moves,
+    /// Attack-state decisions that waited, including blocked ones.
+    ai_attack_waits,
+    /// Waits because another creature blocked the pursuit and no detour was found.
+    ai_blocked_waits,
+    /// Decisions in the Flee state.
+    ai_flee_decisions,
+    /// Flee-state decisions that moved.
+    ai_flee_moves,
+    /// Decisions that left the Flee state: the threat was lost or fear ended.
+    ai_escapes,
+    /// Decisions that started an engagement where none was live.
+    ai_engagements_started,
 }
 
 fn add(counter: impl FnOnce(&Counters) -> &Cell<usize>, amount: usize) {
@@ -256,6 +278,45 @@ pub(crate) fn uncounted<T>(verify: impl FnOnce() -> T) -> T {
     let result = verify();
     COUNTERS.with(|counters| counters.restore(saved));
     result
+}
+
+/// One committed autonomous decision, classified for the behavior counts.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AiCommitted {
+    pub attack: bool,
+    pub flee: bool,
+    pub ability: bool,
+    pub moved: bool,
+    pub waited: bool,
+    pub blocked: bool,
+    pub escaped: bool,
+    pub engagement_started: bool,
+}
+
+pub(crate) fn ai_committed(decision: AiCommitted) {
+    let AiCommitted {
+        attack,
+        flee,
+        ability,
+        moved,
+        waited,
+        blocked,
+        escaped,
+        engagement_started,
+    } = decision;
+    add(|c| &c.ai_decisions, 1);
+    add(|c| &c.ai_attack_decisions, usize::from(attack));
+    add(|c| &c.ai_attack_abilities, usize::from(attack && ability));
+    add(|c| &c.ai_attack_moves, usize::from(attack && moved));
+    add(|c| &c.ai_attack_waits, usize::from(attack && waited));
+    add(|c| &c.ai_blocked_waits, usize::from(blocked && waited));
+    add(|c| &c.ai_flee_decisions, usize::from(flee));
+    add(|c| &c.ai_flee_moves, usize::from(flee && moved));
+    add(|c| &c.ai_escapes, usize::from(escaped));
+    add(
+        |c| &c.ai_engagements_started,
+        usize::from(engagement_started),
+    );
 }
 
 pub(crate) fn item_view(concealed: bool) {

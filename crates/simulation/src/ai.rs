@@ -149,6 +149,9 @@ pub(crate) struct AiDecision {
     pub plan: Option<crate::abilities::Plan>,
     pub numeric_budget_refusal: bool,
     pub enter_lair_sleep: bool,
+    /// A Wait because another creature blocked the pursuit. Only the behavior
+    /// counts read this; it never changes the action.
+    pub blocked: bool,
 }
 impl AiDecision {
     fn action(action: Action, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -159,6 +162,7 @@ impl AiDecision {
             plan: None,
             numeric_budget_refusal: false,
             enter_lair_sleep: false,
+            blocked: false,
         }
     }
     fn ability(plan: crate::abilities::Plan, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -169,6 +173,7 @@ impl AiDecision {
             plan: Some(plan),
             numeric_budget_refusal: false,
             enter_lair_sleep: false,
+            blocked: false,
         }
     }
 }
@@ -179,6 +184,8 @@ impl AiDecision {
 enum AiChoice {
     Frozen(crate::abilities::Plan),
     Request(Action),
+    /// A Wait because another creature blocks the pursuit.
+    Blocked,
 }
 impl From<crate::abilities::Plan> for AiChoice {
     fn from(plan: crate::abilities::Plan) -> Self {
@@ -190,6 +197,10 @@ impl AiChoice {
         match self {
             Self::Frozen(plan) => AiDecision::ability(plan, ai, behavior),
             Self::Request(action) => AiDecision::action(action, ai, behavior),
+            Self::Blocked => AiDecision {
+                blocked: true,
+                ..AiDecision::action(Action::Wait, ai, behavior)
+            },
         }
     }
 }
@@ -796,6 +807,10 @@ mod flee_tests;
 #[cfg(test)]
 #[path = "ai_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ai_tactics_tests.rs"]
+mod tactics_tests;
 
 #[cfg(test)]
 #[path = "ai_defense_tests.rs"]

@@ -237,7 +237,7 @@ impl Game {
                         && row.disclosure == crate::perception::ActorDisclosure::Creature
                 });
                 if goal_blocked {
-                    return Some(AiChoice::Request(Action::Wait));
+                    return Some(AiChoice::Blocked);
                 }
                 if let Some(step) = search
                     .as_mut()
@@ -254,7 +254,9 @@ impl Game {
                         // undisclosed occupant. Do not inspect occupancy further ahead.
                         occupied.insert(step.destination);
                         let next = self.pursuit_detour(id, at, &occupied);
-                        return Some(AiChoice::Request(next.map_or(Action::Wait, Action::Move)));
+                        return Some(next.map_or(AiChoice::Blocked, |direction| {
+                            AiChoice::Request(Action::Move(direction))
+                        }));
                     }
                 }
                 ai.state = State::Search;

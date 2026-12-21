@@ -51,6 +51,7 @@ fn select(game: &Game, mode: AttackSelectionMode) -> Option<crate::Action> {
         .map(|choice| match choice {
             AiChoice::Frozen(plan) => plan.work().action(),
             AiChoice::Request(action) => action,
+            AiChoice::Blocked => crate::Action::Wait,
         })
 }
 
