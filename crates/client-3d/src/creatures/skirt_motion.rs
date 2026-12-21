@@ -73,7 +73,7 @@ pub(super) struct Panel {
     last: Option<[Affine3A; 4]>,
     relief_last: Option<ReliefLegs>,
     pub leg_relief: Option<LegRelief>,
-    pub(super) depth_shear: Option<DepthShear>,
+    pub(super) depth_shear: bool,
     belt: Option<BeltBounds>,
     thighs: [Option<LegBounds>; 2],
     front_swing: Option<Vec<f32>>,
@@ -122,7 +122,7 @@ impl Panel {
             last: None,
             relief_last: None,
             leg_relief: None,
-            depth_shear: None,
+            depth_shear: false,
             belt: None,
             thighs,
             front_swing: None,
@@ -224,6 +224,11 @@ impl Panel {
             return self.relief_last.is_none();
         }
         let legs_changed = [left, right] != legs;
+        if legs_changed && self.depth_shear {
+            // The rigid-leg bound does not enclose the slice derivative.
+            // Use the exact mesh position comparison for this profile.
+            return false;
+        }
         if legs_changed
             && self.front_swing.is_some()
             && [left, right, legs[0], legs[1]]
@@ -236,17 +241,9 @@ impl Panel {
         // raised knee therefore contributes no motion to the panel.
         let mut change = 0.0_f32;
         if legs_changed {
-            if self.depth_shear.is_some() {
-                let old = DepthShear::slopes([left, right]);
-                let new = DepthShear::slopes(legs);
-                // The two nonnegative weights sum to at most the panel's
-                // rest depth, hence the rest radius bounds their lever arm.
-                change = self.rest_radius * (old[0] - new[0]).abs().max((old[1] - new[1]).abs());
-            } else {
-                for (i, old) in [left, right].into_iter().enumerate() {
-                    if let Some(bounds) = self.thighs[i] {
-                        change = change.max(bounds.displacement(roots[i], old, legs[i]));
-                    }
+            for (i, old) in [left, right].into_iter().enumerate() {
+                if let Some(bounds) = self.thighs[i] {
+                    change = change.max(bounds.displacement(roots[i], old, legs[i]));
                 }
             }
         }
@@ -320,47 +317,26 @@ fn follow(point: Vec3, roots: [Vec3; 2], legs: [Affine3A; 2]) -> Vec3 {
 /// Fitted short stacks share a continuous, piecewise-affine depth shear.
 /// X and Y are retained; after a common three-plane partition, translating
 /// every depth on a given ray by the same amount preserves layer ordering.
-#[derive(Clone, Copy)]
-pub(super) struct DepthShear {
-    pin: f32,
-}
+pub(super) struct DepthShear;
 impl DepthShear {
     const BLEND: f32 = 1.5;
     const MAX_SLOPE: f32 = 0.85;
-    const RELEASE: f32 = 0.045;
-
-    pub(super) fn for_body(body: anatomy::HumanoidBody) -> Self {
-        // Match the skirt cut's anatomical hip station, not the joint
-        // origin. Keep the pelvis seated until the free thigh starts.
-        Self {
-            pin: -(body.leg_root(1.0).y - 0.015),
-        }
-    }
 
     /// A tilted circular thigh has a deeper horizontal section. This ease
-    /// is applied to the cut's cloth below the fixed waist.
+    /// is applied to the cut's anatomical support, not an inflated runtime
+    /// silhouette. The fit still resolves the actual sculpt and waist.
     pub(super) fn depth_ease() -> f32 {
         (1.0 + Self::MAX_SLOPE * Self::MAX_SLOPE).sqrt()
     }
 
-    fn full_depth(self) -> f32 {
-        self.pin + Self::RELEASE
-    }
-
-    /// All break planes, including the pinned pelvis, linear release, and
-    /// widening blend between thighs. Coordinates use actual hip space.
-    pub(super) fn partition(self, parts: &mut Parts, scale: Vec3) {
-        let ramp = self.full_depth() / Self::RELEASE;
-        let planes = [
-            Vec4::new(0.0, 1.0, 0.0, self.pin),
-            Vec4::new(0.0, 1.0, 0.0, self.full_depth()),
-            Vec4::new(Self::BLEND, ramp * 0.5, 0.0, self.pin * ramp * 0.5),
-            Vec4::new(Self::BLEND, -ramp * 0.5, 0.0, -self.pin * ramp * 0.5),
-            Vec4::new(Self::BLEND, 0.5, 0.0, 0.0),
-            Vec4::new(Self::BLEND, -0.5, 0.0, 0.0),
-        ]
-        .map(|p| (p.truncate() * scale).extend(p.w));
-        parts.partition_for_fit(&planes, |tri| tri.iter().any(|p| p.y * scale.y < -self.pin));
+    pub(super) fn partition(parts: &mut Parts, scale: Vec3) {
+        let normals = [
+            Vec3::Y,
+            Vec3::new(Self::BLEND, 0.5, 0.0),
+            Vec3::new(Self::BLEND, -0.5, 0.0),
+        ];
+        let planes = normals.map(|n| (n * scale).extend(0.0));
+        parts.partition_for_fit(&planes, |tri| tri.iter().any(|p| p.y < 0.0));
     }
 
     fn slopes(legs: [Affine3A; 2]) -> [f32; 2] {
@@ -370,11 +346,8 @@ impl DepthShear {
         })
     }
 
-    fn follow(self, point: Vec3, slopes: [f32; 2]) -> Vec3 {
-        let depth = (-point.y).max(0.0);
-        // Zero displacement on the seated pelvis, then join the original
-        // full-depth shear below the attachment without a jump.
-        let t = ((depth - self.pin) * self.full_depth() / Self::RELEASE).clamp(0.0, depth);
+    fn follow(point: Vec3, slopes: [f32; 2]) -> Vec3 {
+        let t = (-point.y).max(0.0);
         let w = (point.x * Self::BLEND + t * 0.5).clamp(0.0, t);
         point + Vec3::Z * (slopes[1] * (t - w) + slopes[0] * w)
     }
@@ -556,9 +529,7 @@ pub(super) fn place(
                 animation::ease((forward - 0.04) / 0.43)
             })
         });
-        let shear_slopes = panel
-            .depth_shear
-            .map(|profile| (profile, DepthShear::slopes(legs)));
+        let shear_slopes = panel.depth_shear.then(|| DepthShear::slopes(legs));
         let swing_weights = panel
             .front_swing
             .as_ref()
@@ -574,8 +545,8 @@ pub(super) fn place(
                         return p.to_array();
                     };
                     profile.clearance(transform.transform_point3(rest), relief)
-                } else if let Some((profile, slopes)) = shear_slopes {
-                    profile.follow(rest, slopes)
+                } else if let Some(slopes) = shear_slopes {
+                    DepthShear::follow(rest, slopes)
                 } else {
                     follow(rest, roots, legs)
                 };
@@ -686,9 +657,8 @@ mod tests {
         }
         let raw_inner: Vec<_> = inner.matte.surface_triangles().collect();
         let raw_outer: Vec<_> = outer.matte.surface_triangles().collect();
-        let profile = DepthShear { pin: 0.035 };
-        profile.partition(&mut inner, Vec3::ONE);
-        profile.partition(&mut outer, Vec3::ONE);
+        DepthShear::partition(&mut inner, Vec3::ONE);
+        DepthShear::partition(&mut outer, Vec3::ONE);
         let depth = |tri: [Vec3; 3], xy: Vec2| {
             let [a, b, c] = tri;
             let u = (b - a).truncate();
@@ -705,10 +675,10 @@ mod tests {
         };
         let mut raw_crossed = false;
         for slopes in [[-0.8, 0.7], [0.7, -0.8]] {
-            let warp = |tri: [Vec3; 3]| tri.map(|p| profile.follow(p, slopes));
+            let warp = |tri: [Vec3; 3]| tri.map(|p| DepthShear::follow(p, slopes));
             let fit_inner: Vec<_> = inner.matte.surface_triangles().map(warp).collect();
             let fit_outer: Vec<_> = outer.matte.surface_triangles().map(warp).collect();
-            assert!(fit_inner.len() <= 60 && fit_outer.len() <= 60);
+            assert!(fit_inner.len() <= 18 && fit_outer.len() <= 18);
             let raw_i: Vec<_> = raw_inner.iter().copied().map(warp).collect();
             let raw_o: Vec<_> = raw_outer.iter().copied().map(warp).collect();
             let front = |faces: &[[Vec3; 3]], xy: Vec2| {
@@ -729,33 +699,12 @@ mod tests {
                     raw_crossed |= front(&raw_o, xy) < front(&raw_i, xy);
                 }
             }
-            assert_eq!(profile.follow(corners[0], slopes), corners[0]);
+            assert_eq!(DepthShear::follow(corners[0], slopes), corners[0]);
         }
         assert!(
             raw_crossed,
             "negative control requires the common affine partition"
         );
-    }
-
-    #[test]
-    fn depth_shear_pins_pelvis_and_bounds_slope_changes() {
-        let profile = DepthShear { pin: 0.035 };
-        let before = [-0.65_f32, 0.71];
-        let after = [-0.62, 0.66];
-        let delta = (before[0] - after[0])
-            .abs()
-            .max((before[1] - after[1]).abs());
-        for xi in -20..=20 {
-            for yi in -35..=8 {
-                let p = Vec3::new(xi as f32 * 0.01, yi as f32 * 0.01, 0.17);
-                let a = profile.follow(p, before);
-                let b = profile.follow(p, after);
-                if p.y >= -profile.pin {
-                    assert_eq!(a, p);
-                }
-                assert!(a.distance(b) <= delta * p.length() + 1e-6);
-            }
-        }
     }
 
     #[test]
@@ -1134,7 +1083,7 @@ mod tests {
             let owners: std::collections::HashSet<_> = rig
                 .hip_garments
                 .iter()
-                .filter(|panel| panel.depth_shear.is_some())
+                .filter(|panel| panel.depth_shear)
                 .map(|panel| panel.entity)
                 .collect();
             assert_eq!(

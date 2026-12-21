@@ -5,21 +5,17 @@ use crate::creatures::outfit::{GarmentDetails, HipDecoration};
 
 const LOINCLOTH_LENGTH: f32 = 0.4;
 const RAGGED_APRON_LENGTH: f32 = 0.3;
-const TATTER_ROOT: f32 = 0.16;
-const TATTER_LENGTH: f32 = 0.14;
 
 #[derive(Default)]
 pub(super) struct DetailSupport {
     pub panels: Vec<PanelSupport>,
-    pub shear: Option<skirt_motion::DepthShear>,
+    pub shear: bool,
 }
 
 pub(super) fn support_extent(detail: Option<HipDecoration>) -> Option<f32> {
     match detail {
         Some(HipDecoration::Loincloth { .. }) => Some(LOINCLOTH_LENGTH),
-        Some(HipDecoration::RaggedApron { .. }) => {
-            Some(RAGGED_APRON_LENGTH.max(TATTER_ROOT + TATTER_LENGTH * 1.15))
-        }
+        Some(HipDecoration::RaggedApron { .. }) => Some(RAGGED_APRON_LENGTH),
         _ => None,
     }
 }
@@ -494,12 +490,11 @@ fn fitted_detail(
     hips: Entity,
     length: f32,
     name: &str,
-    shear: Option<skirt_motion::DepthShear>,
+    shear: bool,
     build: impl FnOnce(&mut Parts),
 ) {
-    if let Some(profile) = shear {
-        let entity =
-            kit.sheared_garment(hips, Drape::Skirt(length), name, Vec3::ONE, profile, build);
+    if shear {
+        let entity = kit.sheared_garment(hips, Drape::Skirt(length), name, Vec3::ONE, build);
         kit.rig.skirt_layers.push(entity);
     } else {
         kit.drape(hips, Transform::IDENTITY, Drape::Skirt(length), name, build);
@@ -554,10 +549,10 @@ pub(super) fn spawn(
             fitted_detail(kit, hips, RAGGED_APRON_LENGTH, "rags", shear, |p| {
                 tatters(
                     &mut p.matte,
-                    Vec3::Y * -TATTER_ROOT,
+                    Vec3::Y * -0.16,
                     Vec2::new(pelvis.x * 1.15, pelvis.z * 1.15),
                     16,
-                    TATTER_LENGTH,
+                    0.14,
                     0.03,
                     kilt,
                     11,

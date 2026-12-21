@@ -1097,26 +1097,31 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                         garment_triangles(world, assets, inverse, part.entity, part.mesh)
                     })
                     .collect();
-                let legs: Vec<_> = [J::Hips, J::LegL, J::LegR]
-                    .into_iter()
-                    .flat_map(|joint| {
-                        let entity = rig.joint(joint).unwrap();
-                        world
-                            .get::<Children>(entity)
-                            .unwrap()
-                            .iter()
-                            .filter_map(move |child| {
-                                let mesh = world.get::<Mesh3d>(child)?;
-                                Some(garment_triangles(world, assets, inverse, child, &mesh.0))
-                            })
-                            .flatten()
-                    })
-                    .collect();
+                let body_faces = |joints: &[J]| {
+                    joints
+                        .iter()
+                        .copied()
+                        .flat_map(|joint| {
+                            let entity = rig.joint(joint).unwrap();
+                            world
+                                .get::<Children>(entity)
+                                .unwrap()
+                                .iter()
+                                .filter_map(move |child| {
+                                    let mesh = world.get::<Mesh3d>(child)?;
+                                    Some(garment_triangles(world, assets, inverse, child, &mesh.0))
+                                })
+                                .flatten()
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let legs = body_faces(&[J::LegL, J::LegR]);
+                let hips = body_faces(&[J::Hips]);
                 assert!(
-                    !skirt.is_empty() && !legs.is_empty(),
-                    "actual skirt and upper legs"
+                    !skirt.is_empty() && !legs.is_empty() && !hips.is_empty(),
+                    "actual skirt and upper legs/pelvis"
                 );
-                (skirt, legs)
+                (skirt, legs, hips)
             };
             let front = |faces: &[[Vec3; 3]], xy: Vec2| {
                 faces.iter().filter_map(|t| depth(*t, xy)).reduce(f32::max)
@@ -1124,7 +1129,8 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             let back = |faces: &[[Vec3; 3]], xy: Vec2| {
                 faces.iter().filter_map(|t| depth(*t, xy)).reduce(f32::min)
             };
-            let (rest, rest_legs) = sample(app.world());
+            let (rest, mut rest_legs, rest_hips) = sample(app.world());
+            rest_legs.extend(rest_hips);
             // Only neutral samples with both cloth and thigh present, and with
             // cloth at either side of the point, are interior witnesses.
             let mut stations = Vec::new();
@@ -1158,6 +1164,7 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             let mut rear_penetration = 0.0_f32;
             let mut rear_checked = 0;
             let mut rear_missing = 0;
+            let mut by_role = [(0.0_f32, Vec2::ZERO, 0usize); 4];
             for tick in 0..72 {
                 app.world_mut()
                     .get_mut::<Transform>(root)
@@ -1167,12 +1174,34 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                 if tick < 8 || tick % 6 != 0 {
                     continue;
                 }
-                let (fabric, legs) = sample(app.world());
+                let (fabric, thighs, hips) = sample(app.world());
                 for &xy in &stations {
-                    let Some(leg_front) = front(&legs, xy) else {
+                    for (index, body) in [&thighs, &hips].into_iter().enumerate() {
+                        if let (Some(a), Some(b)) = (front(body, xy), front(&fabric, xy)) {
+                            let p = a - b;
+                            if p > by_role[index * 2].0 {
+                                by_role[index * 2] = (p, xy, tick);
+                            }
+                        }
+                        if let (Some(a), Some(b)) = (back(body, xy), back(&fabric, xy)) {
+                            let p = b - a;
+                            if p > by_role[index * 2 + 1].0 {
+                                by_role[index * 2 + 1] = (p, xy, tick);
+                            }
+                        }
+                    }
+                    let Some(leg_front) = front(&thighs, xy)
+                        .into_iter()
+                        .chain(front(&hips, xy))
+                        .reduce(f32::max)
+                    else {
                         continue;
                     };
-                    let leg_back = back(&legs, xy).unwrap();
+                    let leg_back = back(&thighs, xy)
+                        .into_iter()
+                        .chain(back(&hips, xy))
+                        .reduce(f32::min)
+                        .unwrap();
                     if leg_front > 0.0 {
                         checked += 1;
                         match front(&fabric, xy).filter(|z| *z > 0.0) {
@@ -1201,6 +1230,7 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                 rear_checked > 10,
                 "{model:?}/{woman}/{build}: actual moving rear thigh witnesses"
             );
+            println!("{model:?}/{woman}/{build} by role thigh-front/thigh-rear/hip-front/hip-rear {by_role:?}");
             if missing > 0 || penetration > 0.008 || rear_missing > 0 || rear_penetration > 0.008 {
                 failures.push(format!("{model:?}/{woman}/{build}: front missing={missing}, penetration={penetration:.4} m; rear missing={rear_missing}, penetration={rear_penetration:.4} m"));
             }
