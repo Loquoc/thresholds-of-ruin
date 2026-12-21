@@ -637,12 +637,40 @@ pub(super) fn surface_stroke(
     surface: &dyn Fn(Vec2) -> (Vec3, Vec3),
     color: Vec3,
 ) {
+    let _ = fitted_stroke(b, path, half_width, &|at| Some(surface(at)), color, true);
+}
+
+/// An opaque, thin graphic on the surface itself rather than a raised closed
+/// ornament. Fit the whole path before emitting it; missing support leaves
+/// no detached fragment. Both variants use the same edge projection.
+pub(super) fn try_surface_mark(
+    b: &mut Builder,
+    path: &[Vec2],
+    half_width: f32,
+    surface: &dyn Fn(Vec2) -> Option<(Vec3, Vec3)>,
+    color: Vec3,
+) -> bool {
+    fitted_stroke(b, path, half_width, surface, color, false)
+}
+
+fn fitted_stroke(
+    b: &mut Builder,
+    path: &[Vec2],
+    half_width: f32,
+    surface: &dyn Fn(Vec2) -> Option<(Vec3, Vec3)>,
+    color: Vec3,
+    closed: bool,
+) -> bool {
     if path.len() < 2 {
-        return;
+        return false;
     }
     // Wide accents, such as a slack open mouth, need samples across the lip
     // bulge as well as along the expression curve. Narrow seams stay one cell.
-    let across_steps = ((2.0 * half_width / 0.004).ceil() as usize).clamp(1, 5);
+    let across_steps = if closed {
+        ((2.0 * half_width / 0.004).ceil() as usize).clamp(1, 5)
+    } else {
+        1
+    };
     let stride = across_steps + 1;
     let mut grid = Vec::with_capacity(path.len() * stride);
     for (i, &at) in path.iter().enumerate() {
@@ -653,9 +681,11 @@ pub(super) fn surface_stroke(
         let width = half_width * (1.0 - u * u).max(0.0).sqrt().max(0.08);
         for j in 0..=across_steps {
             let v = j as f32 / across_steps as f32 * 2.0 - 1.0;
-            let (point, normal) = surface(at + across * (width * v));
-            // Face surface nets average crossings inside a convex lip. The
-            // normal clearance also covers their small local chord error.
+            let Some((point, normal)) = surface(at + across * (width * v)) else {
+                return false;
+            };
+            // The small normal clearance covers local chord error on a
+            // curved or coarsely sampled underlying surface.
             grid.push([point + normal * 0.0018, point + normal * (0.0018 + 0.0007)]);
         }
     }
@@ -676,6 +706,9 @@ pub(super) fn surface_stroke(
             // Use the actual surface normal for front/back winding even if
             // the four fitted corners are not perfectly coplanar.
             b.quad_out(q.map(|pair| pair[1]), center - outward * 0.01, color);
+            if !closed {
+                continue;
+            }
             b.quad_out(q.map(|pair| pair[0]), center + outward * 0.01, color);
             if j == 0 {
                 b.quad_out([q[0][0], q[1][0], q[1][1], q[0][1]], center, color);
@@ -691,6 +724,7 @@ pub(super) fn surface_stroke(
             }
         }
     }
+    true
 }
 
 /// The authored globe follows the local socket plane. All visible pigments

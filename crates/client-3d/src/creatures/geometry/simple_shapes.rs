@@ -1,20 +1,196 @@
 use super::*;
 
-/// A weathered stone slab: softly bevelled, its tone drifting across the
-/// face, with moss settled on the upper surfaces.
+/// A weathered stone slab: softly bevelled mineral layers, weathering
+/// and moss that settles on upward-facing surfaces.
 pub(super) fn stone(b: &mut Builder, center: Vec3, half: Vec3, color: Vec3, key: u64) {
-    let moss = Vec3::new(0.38, 0.56, 0.17);
-    let seed = key as f32 * 1.7;
-    b.slab(center, half, Quat::IDENTITY, key, 0.06, &|dir, at| {
-        let n = (at.x * 23.0 + seed).sin() * (at.z * 19.0 - seed).cos()
-            + (at.y * 29.0 + at.x * 7.0).sin() * 0.6;
-        let tone = color * (0.9 + 0.1 * (at.y * 9.0 + at.x * 5.0 + seed).sin());
-        if (dir.y > 0.3 && n > 0.55) || (dir.y > -0.3 && n > 1.05) {
-            moss
-        } else {
-            tone
+    let paint = |dir, at| stone_finish(color, key, dir, at);
+    // Broad blocks can carry legible old fractures. Smaller joints retain
+    // only the shared stone finish, not dense hairline decoration.
+    if half.x < 0.14 || half.y < 0.12 {
+        b.slab(center, half, Quat::IDENTITY, key, 0.06, &paint);
+        return;
+    }
+    let mut slab = b.empty_like();
+    slab.slab(center, half, Quat::IDENTITY, key, 0.06, &paint);
+    // Preserve the original slab triangles and fit the accent separately:
+    // no self-support, and no extra allocation for undecorated small blocks.
+    let mut wear = b.empty_like();
+    let side = if key % 2 == 0 { 1.0 } else { -1.0 };
+    stone_fracture(
+        &mut wear,
+        &slab,
+        center,
+        Vec3::X,
+        Vec3::Z,
+        Vec2::new(half.x, half.y),
+        side,
+        color,
+        key,
+    );
+    if half.z >= 0.12 {
+        stone_fracture(
+            &mut wear,
+            &slab,
+            center,
+            Vec3::Z,
+            Vec3::X * side,
+            Vec2::new(half.z, half.y),
+            -side,
+            color,
+            key + 17,
+        );
+    }
+    b.absorb(slab);
+    b.absorb(wear);
+}
+
+/// Follow a jagged branching seam along a real slab face, in that face's
+/// local horizontal/vertical frame. Resample its long chords so the fitted
+/// ribbon remains seated on the irregular stone instead of spanning dents.
+#[allow(clippy::too_many_arguments)]
+fn stone_fracture(
+    b: &mut Builder,
+    support: &Builder,
+    center: Vec3,
+    right: Vec3,
+    outward: Vec3,
+    half: Vec2,
+    side: f32,
+    color: Vec3,
+    key: u64,
+) {
+    let shift = (rand(key, 17) - 0.5) * 0.12;
+    let at = |x: f32, y: f32| Vec2::new(side * (x + shift), y) * half;
+    let root = at(0.76, 0.58);
+    let split = at(0.57, 0.14);
+    let main = [
+        root,
+        at(0.63, 0.41),
+        split,
+        at(0.70, -0.06),
+        at(0.47, -0.25),
+        at(0.39, -0.61),
+    ];
+    let branch = [split, at(0.81, -0.08), at(0.73, -0.35)];
+    let surface = |uv: Vec2| {
+        support
+            .outer_surface(center + right * uv.x + Vec3::Y * uv.y, outward)
+            .map(|point| (point, outward))
+    };
+    let sample = |path: &[Vec2]| {
+        let mut points = vec![path[0]];
+        for edge in path.windows(2) {
+            let steps = (edge[0].distance(edge[1]) / 0.018).ceil().max(1.0) as usize;
+            points.extend((1..=steps).map(|i| edge[0].lerp(edge[1], i as f32 / steps as f32)));
         }
-    });
+        points
+    };
+    let width = (half.min_element() * 0.021).clamp(0.002, 0.0045);
+    let pigment = color * Vec3::new(0.40, 0.44, 0.47);
+    if super::face::try_surface_mark(b, &sample(&main), width, &surface, pigment) {
+        super::face::try_surface_mark(b, &sample(&branch), width * 0.63, &surface, pigment);
+    }
+}
+
+/// Continuous, keyed surface pigment. The slab's existing vertices carry
+/// the mineral bands and moss together without a discontinuity. The same
+/// weathering applies to large cracked blocks and small undecorated joints.
+fn stone_finish(color: Vec3, key: u64, dir: Vec3, at: Vec3) -> Vec3 {
+    use super::surface::pigment_edge;
+    let seed = key as f32 * 1.7;
+    let mineral = (at.x * 12.0 + at.z * 7.0 + seed).sin() * (at.y * 17.0 - at.z * 5.0 - seed).cos();
+    let grain = (at.x * 23.0 + seed).sin() * (at.z * 19.0 - seed).cos()
+        + (at.y * 29.0 + at.x * 7.0).sin() * 0.6;
+    // Broad mottling and a crooked darker seam; keep the same block
+    // silhouette and smooth the bands over the existing stone facets.
+    let tone = color * (0.91 + 0.10 * mineral + 0.04 * grain);
+    let strata = (at.y * 19.0 + at.x * 5.0 + at.z * 3.0 + 0.7 * mineral + seed).sin();
+    let seam = 1.0 - pigment_edge(strata.abs(), 0.17, 0.14);
+    let stone = tone.lerp(tone * Vec3::new(0.58, 0.65, 0.69), 0.65 * seam);
+    let moss = Vec3::new(0.29, 0.43, 0.18) * (0.93 + 0.1 * mineral);
+    let upper = pigment_edge(dir.y, 0.26, 0.25) * pigment_edge(grain, 0.48, 0.24);
+    let sheltered = 0.65 * pigment_edge(dir.y, -0.25, 0.20) * pigment_edge(grain, 1.02, 0.22);
+    stone.lerp(moss, upper.max(sheltered))
+}
+
+#[cfg(test)]
+mod stone_tests {
+    use super::*;
+
+    #[test]
+    fn shared_stone_finish_changes_smoothly_without_changing_slab_geometry() {
+        let color = Vec3::new(0.62, 0.58, 0.49);
+        let mut dark = false;
+        let mut mossy = false;
+        for key in 1..=13 {
+            for ix in -4..=4 {
+                for iy in -4..=4 {
+                    let at = Vec3::new(ix as f32 * 0.032, iy as f32 * 0.041, 0.12);
+                    for dir in [Vec3::Y, Vec3::Z, Vec3::new(0.0, 0.5, 0.866)] {
+                        let pigment = stone_finish(color, key, dir, at);
+                        assert!(pigment.is_finite() && pigment.min_element() >= 0.0);
+                        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                            let nearby = stone_finish(color, key, dir, at + axis * 0.0001);
+                            assert!(pigment.distance(nearby) < 0.025);
+                        }
+                        dark |= pigment.length() < color.length() * 0.8;
+                        mossy |= pigment.y > pigment.x + 0.06;
+                    }
+                }
+            }
+        }
+        assert!(dark && mossy, "stone must retain weathering and moss");
+        let (center, half) = (Vec3::Y * 0.3, Vec3::new(0.27, 0.27, 0.17));
+        let mut base = Builder::default();
+        base.slab(center, half, Quat::IDENTITY, 2, 0.06, &|_, _| color);
+        let mut weathered = Builder::default();
+        stone(&mut weathered, center, half, color, 2);
+        let base_count = base.surface_triangles().count();
+        assert!(base
+            .surface_triangles()
+            .eq(weathered.surface_triangles().take(base_count)));
+        let total = weathered.surface_triangles().count();
+        assert!((base_count + 12..base_count + 200).contains(&total));
+        // Thin shoulder bands and small joints cannot carry a legible
+        // fracture at play scale: their retained slab is paint-only.
+        let mut trim_base = Builder::default();
+        let mut trim_weathered = Builder::default();
+        let trim_half = Vec3::new(0.32, 0.10, 0.19);
+        trim_base.slab(center, trim_half, Quat::IDENTITY, 3, 0.06, &|_, _| color);
+        stone(&mut trim_weathered, center, trim_half, color, 3);
+        assert!(trim_base
+            .surface_triangles()
+            .eq(trim_weathered.surface_triangles()));
+        // The front seam is fitted to actual emitted stone, not a nominal slab.
+        let mut seam = Builder::default();
+        stone_fracture(
+            &mut seam,
+            &base,
+            center,
+            Vec3::X,
+            Vec3::Z,
+            Vec2::new(half.x, half.y),
+            1.0,
+            color,
+            2,
+        );
+        assert!(seam.surface_triangles().count() > 12);
+        for point in seam.surface_triangles().flatten() {
+            let support = base
+                .outer_surface(Vec3::new(point.x, point.y, center.z), Vec3::Z)
+                .unwrap();
+            assert!((0.001..0.0035).contains(&(point.z - support.z)));
+        }
+        let mut missing = Builder::default();
+        assert!(!super::super::face::try_surface_mark(
+            &mut missing,
+            &[Vec2::ZERO, Vec2::X],
+            0.003,
+            &|_| None,
+            color,
+        ));
+        assert!(missing.surface_triangles().next().is_none());
+    }
 }
 
 /// A fist: a palm, four fingers curled under at the knuckles, and a thumb
