@@ -2452,6 +2452,17 @@ fn griffin_beak() -> super::raptor_parts::HookedBeak {
     }
 }
 
+fn griffin_head_pigment(cream: Vec3, crown: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    // Let the crown follow the skull into the crest, with a shorter brow
+    // on the beak side. The cere remains a distinct patch at the beak root.
+    let crown_edge = 0.61 + 0.13 * pigment_edge(at.z, 0.04, 0.075);
+    let cap = pigment_edge(normal.y, crown_edge, 0.19);
+    let cere = pigment_edge(at.z, 0.13, 0.012) * pigment_edge(-at.y, -0.125, 0.012);
+    cream
+        .lerp(crown, cap)
+        .lerp(Vec3::new(0.93, 0.67, 0.18), cere)
+}
+
 fn griffin_head(p: &mut Parts, l: &Look) {
     let mut skull = Sculpt::default();
     skull
@@ -2479,21 +2490,12 @@ fn griffin_head(p: &mut Parts, l: &Look) {
         Vec3::new(0.78, 0.16, 0.62),
     );
     let (cream, crown) = (l.cloth, l.skin);
-    let cere = Vec3::new(0.93, 0.67, 0.18);
     skull.mesh(
         &mut p.matte,
         Vec3::new(-0.20, -0.115, -0.19),
         Vec3::new(0.20, 0.24, 0.215),
         0.007,
-        &|at, normal| {
-            if at.z > 0.13 && at.y < 0.125 {
-                cere
-            } else if normal.y > 0.65 {
-                crown
-            } else {
-                cream
-            }
-        },
+        &|at, normal| griffin_head_pigment(cream, crown, at, normal),
     );
     griffin_beak().emit_upper(&mut p.matte, Vec3::new(0.14, 0.12, 0.10));
     animal_eyes(p, frames, 0.028, Vec3::new(0.85, 0.55, 0.12), cream, None);
@@ -2515,6 +2517,40 @@ fn griffin_head(p: &mut Parts, l: &Look) {
             Vec3::new(1.0, -u * 0.4, 0.0),
             crown * (0.9 + 0.1 * rand(107, k)),
             None,
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn griffin_crown_and_cere_feather_without_losing_their_core_colors() {
+    let cream = Vec3::new(0.87, 0.80, 0.65);
+    let crown = Vec3::new(0.66, 0.38, 0.17);
+    let cere = Vec3::new(0.93, 0.67, 0.18);
+    assert_eq!(
+        griffin_head_pigment(cream, crown, Vec3::ZERO, Vec3::X),
+        cream
+    );
+    assert_eq!(
+        griffin_head_pigment(cream, crown, Vec3::ZERO, Vec3::Y),
+        crown
+    );
+    assert_eq!(
+        griffin_head_pigment(cream, crown, Vec3::new(0.0, 0.08, 0.17), Vec3::Z),
+        cere
+    );
+    let crown_border = |y: f32| {
+        let n = Vec3::new((1.0 - y * y).sqrt(), y, 0.0);
+        griffin_head_pigment(cream, crown, Vec3::ZERO, n)
+    };
+    let cere_border = |z| griffin_head_pigment(cream, crown, Vec3::new(0.0, 0.08, z), Vec3::Z);
+    for (a, b) in [
+        (crown_border(0.64), crown_border(0.66)),
+        (cere_border(0.129), cere_border(0.131)),
+    ] {
+        assert!(
+            (0.01..0.09).contains(&a.distance(b)),
+            "abrupt or flat border: {a}/{b}"
         );
     }
 }
