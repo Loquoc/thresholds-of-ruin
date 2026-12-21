@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [
+    900,
+    650
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Troll",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.68,
+        -0.5,
+        -0.45
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Troll",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.68,
+        -0.5,
+        -0.45
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.72,
+        3.45
+      ],
+      "target": [
+        0,
+        0.24,
+        0.05
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.7,
+        0.75,
+        2.7
+      ],
+      "target": [
+        0,
+        0.24,
+        0.05
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        0.75,
+        -3.4
+      ],
+      "target": [
+        0,
+        0.24,
+        0.05
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "events": [
+    {
+      "tick": 20,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.1
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.1
+        ]
+      }
+    },
+    {
+      "tick": 76,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.55,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 76,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.55,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 86,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 86,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 114,
+      "actor": "slender",
+      "operation": {
+        "type": "teleport",
+        "position": [
+          -0.68,
+          -0.5,
+          -0.45
+        ],
+        "yaw": 0
+      }
+    },
+    {
+      "tick": 114,
+      "actor": "sturdy",
+      "operation": {
+        "type": "teleport",
+        "position": [
+          0.68,
+          -0.5,
+          -0.45
+        ],
+        "yaw": 0
+      }
+    },
+    {
+      "tick": 116,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "leather"
+        ]
+      }
+    },
+    {
+      "tick": 116,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "leather"
+        ]
+      }
+    },
+    {
+      "tick": 137,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.1
+        ]
+      }
+    },
+    {
+      "tick": 137,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.1
+        ]
+      }
+    },
+    {
+      "tick": 189,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 189,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 18,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 39,
+      "name": "02-walk-front-a",
+      "camera": "front"
+    },
+    {
+      "tick": 49,
+      "name": "03-walk-front-b",
+      "camera": "front"
+    },
+    {
+      "tick": 49,
+      "name": "04-walk-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 49,
+      "name": "05-walk-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 82,
+      "name": "06-turn",
+      "camera": "oblique"
+    },
+    {
+      "tick": 111,
+      "name": "07-stop",
+      "camera": "front"
+    },
+    {
+      "tick": 135,
+      "name": "08-armored",
+      "camera": "front"
+    },
+    {
+      "tick": 156,
+      "name": "09-armored-walk",
+      "camera": "front"
+    },
+    {
+      "tick": 166,
+      "name": "10-armored-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 217,
+      "name": "11-armored-stop",
+      "camera": "front"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}
