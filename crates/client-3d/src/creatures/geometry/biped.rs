@@ -2470,8 +2470,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         kit.rig.rest[hand as usize] = body.hand;
         if !blocky {
             let part = if side > 0.0 { "handl" } else { "handr" };
-            // Equipment presentation attaches props to HandR. The free
-            // left hand can express the role without opening a held grip.
+            // Resolve the palm for the actual visual grip. Animation uses
+            // the same capability rather than guessing from the creature style.
             let clawed = matches!(
                 style,
                 Style::Zombie
@@ -2481,14 +2481,13 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     | Style::Phantom
                     | Style::Wraith
             );
-            // A woman's free hand is open and relaxed, ready to gesture.
-            let occupied = l.grip_pose[if side > 0.0 { 1 } else { 0 }];
-            let open = !occupied
-                && !(side > 0. && l.equipment.shield.is_some())
-                && (clawed
-                    || body.bust.is_some()
-                    || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph));
-            let relaxed = side > 0.0 && open;
+            let grip_side = if side > 0.0 {
+                GripSide::Left
+            } else {
+                GripSide::Right
+            };
+            let open_palm = kit.rig.open_palms[grip_side.index()];
+            let relaxed = grip_side == GripSide::Left && open_palm;
             let build = |p: &mut Parts| {
                 if let Some(gloves) = l.equipment.hands {
                     equipment_gloves::emit_hand(
@@ -2500,7 +2499,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         relaxed,
                         clawed,
                     );
-                } else if (style.trailing_ghost() && !occupied) || relaxed {
+                } else if open_palm {
                     open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
                     fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);

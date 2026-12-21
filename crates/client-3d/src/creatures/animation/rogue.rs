@@ -787,10 +787,23 @@ pub(super) fn fallen_quadruped_tail(p: &mut Pose, style: Style, d: f32, side: f3
 // ---------------------------------------------------------------------------
 // Humanoid moves that only Rogue monsters use.
 
-/// The vampire and wraith have an open left hand and a right equipment grip.
-/// Reach with the open hand and draw it back toward the chest without
-/// asking the grip's fixed fist to mime an open-palmed grasp.
-pub(super) fn drain_with_free_hand(p: &mut Pose, reach: f32, draw: f32) {
+/// Reach and draw with the expressive palm when the composed rig has one.
+/// With two fixed grips, use a low, outward invocation instead of pulling
+/// a prop (or shield) toward the face. Both use the same action envelopes.
+pub(super) fn drain_gesture(p: &mut Pose, rig: &Rig, reach: f32, draw: f32) {
+    if !rig.open_palms[GripSide::Left.index()] {
+        p.r(
+            J::ArmL,
+            fwd(0.45 * reach + 0.28 * draw) * roll(0.45 * reach + 0.38 * draw),
+        );
+        p.r(J::ForeL, fwd(0.20 * reach + 0.30 * draw));
+        p.r(
+            J::ArmR,
+            fwd(0.20 * reach + 0.16 * draw) * roll(-0.15 * reach - 0.10 * draw),
+        );
+        p.r(J::ForeR, fwd(0.20 * draw));
+        return;
+    }
     p.r(
         J::ArmL,
         fwd(1.48 * reach + 0.65 * draw) * roll(0.16 * reach - 0.10 * draw),

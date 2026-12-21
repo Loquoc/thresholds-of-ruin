@@ -1476,6 +1476,7 @@ pub(super) fn spawn_with_mount(
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: false,
+            open_palms: look.open_palms(),
             shield: None,
             ankle_floor: 0.081,
             legs: 1.0,

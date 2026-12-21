@@ -171,7 +171,7 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
         return;
     }
     if rig.style == Style::Wraith {
-        wraith_fall(p, anim.death_motion, phase);
+        wraith_fall(p, rig, anim.death_motion, phase);
         return;
     }
     let side = if anim.seed > 5.0 { 1.0 } else { -1.0 };
@@ -349,10 +349,10 @@ fn quadruped_brace(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, side: f32) 
     }
 }
 
-/// Echo the Wraith's free-hand drain before the fall takes its arms.
+/// Echo the Wraith's resolved drain gesture before the fall takes its arms.
 /// Keep hips, knees, ankles and lift on the normal grounded curve: the
 /// moving shroud still needs the leg pressures already transferred to it.
-fn wraith_fall(p: &mut Pose, motion: DeathMotion, phase: f32) {
+fn wraith_fall(p: &mut Pose, rig: &Rig, motion: DeathMotion, phase: f32) {
     let (brace, flourish) = motion.beats(phase);
     let (reach, draw) = match motion {
         DeathMotion::Collapse => (0.46 * envelope(phase, 0.0, 0.24, 0.38, 0.72), 0.0),
@@ -362,7 +362,7 @@ fn wraith_fall(p: &mut Pose, motion: DeathMotion, phase: f32) {
     if reach == 0.0 && draw == 0.0 && flourish == 0.0 {
         return;
     }
-    rogue::drain_with_free_hand(p, reach, draw);
+    rogue::drain_gesture(p, rig, reach, draw);
     p.r(J::Head, bow(0.28 * reach + 0.16 * draw - 0.22 * flourish));
     if flourish > 0.0 {
         p.r(

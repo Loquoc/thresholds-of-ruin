@@ -3466,7 +3466,7 @@ fn biped_pose(
             let reach = drain_reach(t);
             let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
             if matches!(rig.style, Style::Vampire | Style::Wraith) {
-                rogue::drain_with_free_hand(p, reach, draw);
+                rogue::drain_gesture(p, rig, reach, draw);
             } else {
                 p.r(
                     J::ArmR,

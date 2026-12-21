@@ -396,13 +396,19 @@ pub(crate) fn request_with_generics(
     model: CreatureModel,
     look: &Look,
 ) -> Rig {
-    let rig = generics
+    let mut rig = generics
         .and_then(|generics| generics.instantiate(commands, parent, model, look.scale))
         .unwrap_or_else(|| {
             let mut egg = Look::of(CreatureModel::Placeholder, 0);
             egg.scale = look.scale;
             spawn(commands, library, meshes, parent, &egg)
         });
+    // The generic mesh may be unarmed even though its live sockets already
+    // carry the requested equipment. Neither the stand-in's shape nor the
+    // individualized look may ask a closed or occupied palm to gesture.
+    for (open, requested) in rig.open_palms.iter_mut().zip(look.open_palms()) {
+        *open &= requested;
+    }
     commands.entity(parent).insert(PendingModel {
         look: look.clone(),
         egg: rig.joint(J::Lift).expect("stand-in root"),

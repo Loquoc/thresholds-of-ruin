@@ -497,9 +497,9 @@ impl Look {
         self
     }
 
-    /// Native right fists need no refit; trailing ghosts and expressive left
-    /// palms need a closed version when they carry an item.
-    pub(crate) fn resolved_grip_pose(&self, occupied: [bool; 2]) -> [bool; 2] {
+    /// Palms that have an expressive open shape in the unoccupied recipe.
+    /// A native right fist does not become open just because it holds no prop.
+    fn expressive_palms(&self) -> [bool; 2] {
         if self.plan != Plan::Biped || matches!(self.style, Style::Guardian | Style::Yeti) {
             return [false; 2];
         }
@@ -517,10 +517,23 @@ impl Look {
                     | Style::Leprechaun
                     | Style::Nymph
             );
-        [
-            self.style.trailing_ghost() && occupied[0],
-            expressive_left && occupied[1],
-        ]
+        [self.style.trailing_ghost(), expressive_left]
+    }
+
+    /// Only occupancy that changes a palm mesh participates in the shape key.
+    pub(crate) fn resolved_grip_pose(&self, occupied: [bool; 2]) -> [bool; 2] {
+        let expressive = self.expressive_palms();
+        GripSide::ALL.map(|side| expressive[side.index()] && occupied[side.index()])
+    }
+
+    /// The composed palm shape is shared by the mesh, gestures and stand-ins.
+    fn open_palms(&self) -> [bool; 2] {
+        let expressive = self.expressive_palms();
+        GripSide::ALL.map(|side| {
+            expressive[side.index()]
+                && !self.grip_pose[side.index()]
+                && !(side == GripSide::Left && self.equipment.shield.is_some())
+        })
     }
 
     pub(crate) fn with_grip_occupancy(mut self, occupied: [bool; 2]) -> Self {
@@ -1337,6 +1350,8 @@ pub struct Rig {
     cloth_head_contacts: Vec<visual_contact::Part>,
     /// The biped has no crown covering that would obstruct a scalp scratch.
     scalp_exposed: bool,
+    /// Resolved palm meshes that can perform open-hand gestures, in grip order.
+    open_palms: [bool; 2],
     shield: Option<Entity>,
     stride: f32,
     hunch: f32,
@@ -1537,6 +1552,7 @@ impl Rig {
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: self.scalp_exposed,
+            open_palms: self.open_palms,
             shield: self.shield.map(&entity),
             stride: self.stride,
             hunch: self.hunch,

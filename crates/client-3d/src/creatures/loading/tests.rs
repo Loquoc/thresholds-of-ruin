@@ -1731,6 +1731,69 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
 }
 
 #[test]
+fn warmed_gesturing_standins_respect_the_requested_grip_until_ready() {
+    let mut world = world();
+    let model = CreatureModel::Vampire;
+    let mut generics = GenericStandIns::default();
+    generics.set_palette(&[model]);
+    world.insert_resource(generics);
+    finish(&mut world);
+    assert!(world.resource::<GenericStandIns>().has(model));
+
+    let native = Look::of(model, 42);
+    let shield = Equipment {
+        shield: Some(tor_protocol::livery::Livery::ROYAL),
+        ..default()
+    };
+    let mut actors = Vec::new();
+    for (look, left_open) in [
+        (native.clone().with_grip_occupancy([true, true]), false),
+        (native.clone().equipped(shield), false),
+        (native.with_grip_occupancy([true, false]), true),
+    ] {
+        let parent = world.spawn_empty().id();
+        {
+            let mut state = SystemState::<(
+                Commands,
+                ResMut<PropLibrary>,
+                ResMut<Assets<Mesh>>,
+                ResMut<GenericStandIns>,
+            )>::new(&mut world);
+            let (mut commands, mut library, mut meshes, mut generics) =
+                state.get_mut(&mut world).unwrap();
+            let rig = request_with_generics(
+                &mut commands,
+                &mut library,
+                &mut meshes,
+                Some(&mut generics),
+                parent,
+                model,
+                &look,
+            );
+            commands.entity(parent).insert(rig);
+            state.apply(&mut world);
+        }
+        let rig = world.get::<Rig>(parent).unwrap();
+        assert_eq!(rig.plan, Plan::Biped, "must exercise a warmed stand-in");
+        assert!(!rig.open_palms[GripSide::Right.index()]);
+        assert_eq!(
+            rig.open_palms[GripSide::Left.index()],
+            left_open,
+            "stand-in must respect the requested grip while pending"
+        );
+        assert!(world.get::<PendingModel>(parent).is_some());
+        actors.push((parent, left_open));
+    }
+    finish(&mut world);
+    for (parent, left_open) in actors {
+        let rig = world.get::<Rig>(parent).unwrap();
+        assert_eq!(rig.open_palms, [false, left_open], "ready rig disagrees");
+        assert!(world.get::<PendingModel>(parent).is_none());
+        world.despawn(parent);
+    }
+}
+
+#[test]
 fn generic_prewarm_stops_at_watermark_and_evicts_off_palette_first() {
     let mut generics = GenericStandIns::default();
     generics.set_palette(&[CreatureModel::Orc, CreatureModel::Bat]);

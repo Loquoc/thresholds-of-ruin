@@ -2417,6 +2417,18 @@ a separate positive witness for the wearer's fitted hairline under bare and
 covered appearances. Fit the scalp extension to the actual face and cap;
 the native close views confirm the silhouette, not all headgear or poses.
 
+The occupied-drain regression first failed when a Vampire's closed left
+grip rose to neck height during the draw. It now covers both Vampire and
+Wraith with a second prop or shield, checks the wrist remains below the
+neck and the gesture returns to rest, and retains the free-hand controls.
+The shared palm recipe drives the grip shape and animation capability.
+An additional regression first failed when a warmed, unarmed Vampire
+stand-in exposed an open palm for a requested occupied grip; the pending
+rig now intersects its own palm capability with that of the requested
+look until the individualized mesh arrives. The local held-drain scenes
+compare the action at rest, contact, draw and recovery; they do not prove
+clearance for every prop or live effect.
+
 The headwear fit audit reproduced raised-cloak fabric clipping the Medusa's
 serpent crown and the Nymph's earrings. The composition regression first
 failed because the permanent crown still received a raised hood. It now

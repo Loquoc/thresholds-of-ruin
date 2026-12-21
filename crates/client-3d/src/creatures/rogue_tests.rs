@@ -7446,6 +7446,71 @@ fn vampire_and_wraith_drain_with_their_free_hand() {
 }
 
 #[test]
+fn equipped_drain_keeps_the_occupied_hand_below_the_neck() {
+    for model in [CreatureModel::Vampire, CreatureModel::Wraith] {
+        let native = Look::of(model, 42);
+        let shield = Equipment {
+            shield: Some(tor_protocol::livery::Livery::ROYAL),
+            ..default()
+        };
+        for (label, look) in [
+            (
+                "second grip",
+                native.clone().with_grip_occupancy([true, true]),
+            ),
+            ("shield", native.clone().equipped(shield)),
+        ] {
+            let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+            let rig = app.world().get::<Rig>(root).unwrap();
+            assert!(
+                !rig.open_palms[GripSide::Left.index()],
+                "{model:?} {label}: not a closed grip"
+            );
+            let sample = |app: &App| {
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let transform_of = |joint| {
+                    let mut e = rig.joint(joint).unwrap();
+                    let mut path = Affine3A::IDENTITY;
+                    while e != root {
+                        path = world.get::<Transform>(e).unwrap().compute_affine() * path;
+                        e = world.get::<ChildOf>(e).unwrap().parent();
+                    }
+                    path
+                };
+                let in_torso = transform_of(J::Torso).inverse();
+                [J::HandL, J::Head]
+                    .map(|j| in_torso.transform_point3(transform_of(j).translation.into()))
+            };
+            let idle = sample(&app);
+            let mut at = |phase| {
+                app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                    Some((Move::Drain, phase - 0.016 / Move::Drain.duration()));
+                app.update();
+                sample(&app)
+            };
+            let contact = at(Move::Drain.impact());
+            assert!(
+                contact[0].distance(idle[0]) > 0.04,
+                "{model:?} {label}: static gesture"
+            );
+            for phase in [0.61, 0.72, 0.83] {
+                let [hand, head] = at(phase);
+                assert!(
+                    head.y - hand.y > 0.12,
+                    "{model:?} {label}, draw {phase}: occupied hand near neck: {hand:?}, head {head:?}"
+                );
+            }
+            let end = at(0.995);
+            assert!(
+                (end[0] - idle[0]).length() < 0.075,
+                "{model:?} {label}: no release"
+            );
+        }
+    }
+}
+
+#[test]
 fn jabberwock_holds_its_snarl_until_the_claw_rake() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);
     // Isolate the action from the independent idle jaw fidget.

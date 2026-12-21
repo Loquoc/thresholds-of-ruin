@@ -48,6 +48,13 @@ short canines follow the resolved lip and remain visible from the oblique
 view. [Vampire drain](vampire-drain.json) and
 [Vampire walk](vampire-walk.json) show the same action, stride, turn and cloak
 carriage at play scale.
+[Vampire held drain](vampire-held-drain.json) and
+[Wraith held drain](wraith-held-drain.json) compare an empty grip, a right
+weapon or shielded guard, and two held weapons. The open palm reaches and
+draws as before, but a closed left hand takes a low, outward gesture
+instead of lifting the prop toward the face. Compare the oblique contact
+and draw views and verify that all lanes recover their original stance.
+These are staged motion reviews, not live combat effects.
 
 [Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
 from two angles, claw contact, and recovery. The mouth should still read as
