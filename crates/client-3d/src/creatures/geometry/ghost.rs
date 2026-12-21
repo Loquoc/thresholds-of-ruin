@@ -230,18 +230,29 @@ pub(super) fn train(kit: &mut Kit, hips: Entity, body: HumanoidBody, look: &Look
             // reads as a trailing shroud, not two hems hanging like legs.
             const HEMS: [f32; 7] = [0.37, 0.45, 0.69, 0.88, 0.93, 0.71, 0.53];
             let bias = bias_direction(body);
-            for (k, end) in HEMS.into_iter().enumerate() {
-                let a = bias * k as f32 * TAU / HEMS.len() as f32;
-                let start = if k % 2 == 0 { 0.02 } else { 0.19 };
-                let at = |u: f32, across: f32| {
-                    let t = start + u * (end - start);
-                    let angle = a + bias * t * (1.25 + 0.28 * (k as f32).sin());
-                    let away = Vec3::new(angle.sin(), 0.11, angle.cos());
-                    let w = 0.115 * (1.0 - u).powf(0.76);
-                    surface(angle + across * w * 5.0, t)
-                        + away * (0.016 + (PI * u * 0.83).sin() * (0.12 + 0.06 * (a * 2.0).sin()))
-                };
-                emit_train_strip(&mut p.matte, look.cloth, look.trim, at);
+            let fringe = |mesh: &mut Builder| {
+                for (k, end) in HEMS.into_iter().enumerate() {
+                    let a = bias * k as f32 * TAU / HEMS.len() as f32;
+                    let start = if k % 2 == 0 { 0.02 } else { 0.19 };
+                    let at = |u: f32, across: f32| {
+                        let t = start + u * (end - start);
+                        let angle = a + bias * t * (1.25 + 0.28 * (k as f32).sin());
+                        let away = Vec3::new(angle.sin(), 0.11, angle.cos());
+                        let w = 0.115 * (1.0 - u).powf(0.76);
+                        surface(angle + across * w * 5.0, t)
+                            + away
+                                * (0.016 + (PI * u * 0.83).sin() * (0.12 + 0.06 * (a * 2.0).sin()))
+                    };
+                    emit_train_strip(mesh, look.cloth, look.trim, at);
+                }
+            };
+            if look.style == Style::Ghost {
+                // The wispy fringe overlaps the coherent central train.
+                // Its lower optical density preserves visible folds without
+                // stacking equally opaque spectral layers.
+                p.matte.with_opacity(0.58, fringe);
+            } else {
+                fringe(&mut p.matte);
             }
         },
         |mesh| {
@@ -262,7 +273,9 @@ pub(super) fn train(kit: &mut Kit, hips: Entity, body: HumanoidBody, look: &Look
                 mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
             {
                 for (c, a) in colors.iter_mut().zip(fade) {
-                    c[3] = a;
+                    // Retain individually authored layer density and apply
+                    // the continuous vertical fade to all spectral fabric.
+                    c[3] *= a;
                 }
             }
         },
@@ -740,6 +753,24 @@ mod tests {
                         .iter()
                         .zip(colors)
                         .any(|(p, c)| p[2] < -0.57 && c[3] < 0.25));
+                    // Authored fringe and core both retain the vertical
+                    // fade, but the overlapping fringe has a lower optical
+                    // density instead of doubling the core's opacity.
+                    let mut samples = [0; 2];
+                    for (p, c) in points.iter().zip(colors) {
+                        let fade = 0.16 + 0.84 * ease((p[1] + 0.75) / 0.70);
+                        let density = c[3] / fade;
+                        if (density - 1.0).abs() < 0.001 {
+                            samples[0] += 1;
+                        } else {
+                            assert!((0.45..=0.70).contains(&density));
+                            samples[1] += 1;
+                        }
+                    }
+                    assert!(
+                        samples.iter().all(|&n| n > 100),
+                        "spectral train must have coherent core and lower-density fringe: {samples:?}"
+                    );
                 } else {
                     assert!(colors.iter().all(|c| c[3] == 1.0));
                 }

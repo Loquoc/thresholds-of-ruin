@@ -214,6 +214,12 @@ motion and keeps its edge above the floor. [Bridal veil equipment](bride-veil-eq
 adds a cloak and replaces the decorative crown with a helm mid-walk, then
 removes the helm so the veil returns without losing the equipped cloak.
 
+[Ghost optical forms](ghost-optics.json) compares masculine and feminine
+translucent and solid ghosts with the same seed at rest, gliding, striking,
+and recovering. The spectral fringe is less dense than the coherent train;
+the solid cloth retains the same geometry and its ordinary opacity. Use
+`"lighting": "shade"` to review the wraithlike silhouette in low light.
+
 [Phantom walk](phantom-walk.json) pairs a Phantom with a Wraith. Follow
 the space between the Phantom's arms and waist as the hands sweep back.
 The Wraith keeps its arms close under the cloak. Check the blue cuff in
