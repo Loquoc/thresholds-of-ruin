@@ -220,6 +220,10 @@ and the tongue staying behind the bite.
 serpent recipe. Both lower jaws continue the skin pigment around the
 side-facing scales, retain the pale ventral strip underneath, and preserve
 their red palate when open; the bite and raised head poses are unchanged.
+[Serpent nostrils](serpent-nostrils.json) compares the paired inset
+openings on each fitted skull from the frontal, raised camera. They use
+the same sculpt contact and cavity pigment as the equine noses, rather
+than separate protruding dots.
 
 [Griffin roar](griffin-roar.json) shows the head lift ahead of the call.
 The wings should begin folded, fan out as the beak opens, and fold again

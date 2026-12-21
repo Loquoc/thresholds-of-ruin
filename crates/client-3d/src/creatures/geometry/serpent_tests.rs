@@ -99,6 +99,52 @@ fn serpent_skulls_remain_substantial_beside_the_supporting_neck() {
 }
 
 #[test]
+fn serpent_nostrils_are_recessed_in_the_emitted_skull() {
+    use super::test_support::{front_ray_depth, joint_meshes};
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let look = Look::of(model, 42);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let scale = super::super::anatomy::SerpentHead::resolve(look.style).scale;
+        let mut triangles = Vec::new();
+        for part in joint_meshes(&world, &rig, &meshes, rig.segments[0]) {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("skull positions");
+            };
+            let indices: Vec<_> = part.mesh.indices().unwrap().iter().collect();
+            for face in indices.chunks_exact(3) {
+                triangles.push(
+                    [face[0], face[1], face[2]].map(|i| {
+                        part.transform.transform_point3(Vec3::from_array(points[i])) / scale
+                    }),
+                );
+            }
+        }
+        let front = |x: f32, y: f32| {
+            triangles
+                .iter()
+                .filter_map(|&triangle| front_ray_depth(triangle, Vec2::new(x, y)))
+                .max_by(f32::total_cmp)
+                .expect("the snout covers the nostril region")
+        };
+        for side in [-1.0, 1.0] {
+            let x = side * 0.032;
+            let at = front(x, 0.014);
+            // Interpolate the adjoining skin across the curved snout. An
+            // outward-facing snout slope can put one edge behind even a
+            // recessed nostril, so don't use the lower of the two depths.
+            let edges = [front(x - 0.013, 0.014), front(x + 0.013, 0.014)];
+            let skin = (edges[0] + edges[1]) * 0.5;
+            assert!(
+                skin - at > 0.004,
+                "{model:?}/{side}: nostril must be inset from the adjoining skin: center={at:.4}, sides={edges:?}, skin={skin:.4}"
+            );
+        }
+    }
+}
+
+#[test]
 fn serpent_lower_jaws_are_separate_full_length_mouth_surfaces() {
     for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
         let (world, rig, _, meshes) = spawn_one(&Look::of(model, 42));

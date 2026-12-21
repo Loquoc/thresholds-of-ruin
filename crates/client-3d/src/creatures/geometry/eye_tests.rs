@@ -218,23 +218,8 @@ fn signature(tris: &[Triangle]) -> BTreeMap<[[i32; 3]; 4], usize> {
     result
 }
 
-// A front ray through the actual projected triangle; no analytic eye surface.
 fn ray(tri: Triangle, at: Vec2) -> Option<f32> {
-    let [a, b, c] = tri.p.map(Vec3::truncate);
-    if at.cmplt(a.min(b).min(c) - Vec2::splat(1e-7)).any()
-        || at.cmpgt(a.max(b).max(c) + Vec2::splat(1e-7)).any()
-    {
-        return None;
-    }
-    let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
-    let d = cross(b - a, c - a);
-    if d.abs() < 1e-12 {
-        return None;
-    }
-    let v = cross(at - a, c - a) / d;
-    let w = cross(b - a, at - a) / d;
-    (v >= -1e-5 && w >= -1e-5 && v + w <= 1.00001)
-        .then_some(tri.p[0].z * (1.0 - v - w) + tri.p[1].z * v + tri.p[2].z * w)
+    super::test_support::front_ray_depth(tri.p, at)
 }
 
 fn front(tris: &[Triangle], at: Vec2) -> Option<f32> {

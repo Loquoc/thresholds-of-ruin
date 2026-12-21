@@ -228,6 +228,12 @@ pub(super) fn serpent_skull(p: &mut Parts, l: &Look) {
         0.022,
         Vec3::new(0.84, 0.10, 0.54),
     );
+    let nostrils = super::muzzle_parts::NostrilPair::seat(
+        &mut skull,
+        Vec3::new(0.0, 0.014, 0.26),
+        0.032,
+        Vec3::new(0.009, 0.0075, 0.012),
+    );
     skull.mesh(
         &mut p.chitin,
         Vec3::new(-0.13, -0.022, -0.13),
@@ -245,7 +251,9 @@ pub(super) fn serpent_skull(p: &mut Parts, l: &Look) {
             let mask = ease((x - 0.045) / 0.024) * taper;
             let dark = l.skin * Vec3::new(0.34, 0.26, 0.24);
             let edge = l.skin.lerp(l.trim, mask * ease((0.032 - stripe) / 0.009));
-            let cheek = edge.lerp(dark, mask * ease((0.019 - stripe) / 0.008));
+            let cheek = edge
+                .lerp(dark, mask * ease((0.019 - stripe) / 0.008))
+                .lerp(DARK, nostrils.coverage(at));
             if l.style != Style::Rattlesnake || at.y <= 0.035 {
                 return cheek;
             }
@@ -257,15 +265,6 @@ pub(super) fn serpent_skull(p: &mut Parts, l: &Look) {
         },
     );
     animal_eyes(p, eyes, 0.022, Vec3::new(0.86, 0.57, 0.1), l.skin, None);
-    for side in [-1.0f32, 1.0] {
-        p.matte.blob(
-            Vec3::new(side * 0.032, 0.014, 0.208),
-            Vec3::new(0.005, 0.0035, 0.003),
-            0,
-            0.0,
-            DARK,
-        );
-    }
     let frame =
         Transform::from_xyz(0.0, -0.016, 0.055).with_rotation(Quat::from_rotation_x(FRAC_PI_2));
     beast_parts::FangArc {
