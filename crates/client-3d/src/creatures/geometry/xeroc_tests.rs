@@ -192,3 +192,76 @@ fn xeroc_forehead_scute_rims_follow_the_curved_skull_instead_of_floating() {
         "front scute rim floats {gap:.3} above the skull"
     );
 }
+
+#[test]
+fn xeroc_mouth_pigment_follows_the_carved_interior_not_the_outer_cheeks() {
+    let look = Look::of(CreatureModel::Xeroc, 42);
+    let (world, rig, _, meshes) = spawn_one(&look);
+    let head = rig.joint(J::Head).unwrap();
+    let proportion = storybook_part(Plan::Quadruped, J::Head);
+    // Independent witness of the authored exterior and cavity. The outer
+    // cheek samples deliberately exclude the smooth lip junction.
+    let exterior = Ellipsoid(Vec3::new(0.0, 0.07, 0.0), Vec3::new(0.265, 0.21, 0.205));
+    let cavity = Ellipsoid(Vec3::new(0.0, -0.015, 0.16), Vec3::new(0.215, 0.185, 0.19));
+    let pigment = |rgb: Vec3| {
+        let linear = Color::srgb(rgb.x, rgb.y, rgb.z).to_linear();
+        Vec3::new(linear.red, linear.green, linear.blue).normalize_or_zero()
+    };
+    let skin = pigment(look.skin);
+    let mouth = pigment(look.trim);
+    let mut samples = [0; 2];
+    let mut painted_mouth = [0; 2];
+    for child in world.get::<Children>(head).unwrap().iter() {
+        let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("head points")
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("head pigments")
+        };
+        let transform = world.get::<Transform>(child).unwrap().compute_affine();
+        for (&point, &color) in points.iter().zip(colors) {
+            let p = transform.transform_point3(Vec3::from_array(point)) / proportion;
+            let color = Vec3::new(color[0], color[1], color[2]).normalize_or_zero();
+            let ds = color.distance(skin);
+            let dm = color.distance(mouth);
+            if ds.min(dm) > 0.08 {
+                continue; // Separate eyes, teeth and scute geometry.
+            }
+            let outer = exterior.distance(p);
+            let inner = cavity.distance(p);
+            let band = if outer.abs() < 0.012
+                && inner > 0.018
+                && p.x.abs() > 0.14
+                && p.z > 0.0
+                && p.y < 0.16
+            {
+                0
+            } else if outer < -0.035 && inner.abs() < 0.013 {
+                1
+            } else {
+                continue;
+            };
+            samples[band] += 1;
+            painted_mouth[band] += usize::from(dm < ds);
+        }
+    }
+    assert!(
+        samples.iter().all(|&n| n > 20),
+        "insufficient emitted cheek/cavity samples: {samples:?}"
+    );
+    eprintln!("shell/cavity samples={samples:?}, red={painted_mouth:?}");
+    assert_eq!(
+        painted_mouth[0], 0,
+        "mouth pigment leaks onto the exterior cheek"
+    );
+    assert!(
+        painted_mouth[1] * 4 >= samples[1] * 3,
+        "deep mouth must retain its inner color"
+    );
+}

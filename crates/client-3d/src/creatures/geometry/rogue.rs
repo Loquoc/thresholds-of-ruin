@@ -2679,16 +2679,11 @@ fn aquator_head(p: &mut Parts, l: &Look) {
 fn xeroc_head(p: &mut Parts, l: &Look) {
     // A hooded maw: substantial cheeks around a deep open mouth, with eyes
     // seated on the upper corners instead of a small turtle face.
+    let exterior = Ellipsoid(Vec3::new(0.0, 0.07, 0.0), Vec3::new(0.265, 0.21, 0.205));
+    let cavity = Ellipsoid(Vec3::new(0.0, -0.015, 0.16), Vec3::new(0.215, 0.185, 0.19));
+    let lip_feather = 0.015;
     let mut skull = Sculpt::default();
-    skull
-        .add(
-            Ellipsoid(Vec3::new(0.0, 0.07, 0.0), Vec3::new(0.265, 0.21, 0.205)),
-            0.0,
-        )
-        .carve(
-            Ellipsoid(Vec3::new(0.0, -0.015, 0.16), Vec3::new(0.215, 0.185, 0.19)),
-            0.015,
-        );
+    skull.add(exterior, 0.0).carve(cavity, lip_feather);
     let frames = animal_eye_sockets(
         &mut skull,
         Vec3::new(0.0, 0.185, 0.09),
@@ -2702,12 +2697,15 @@ fn xeroc_head(p: &mut Parts, l: &Look) {
         Vec3::new(-0.29, -0.16, -0.22),
         Vec3::new(0.29, 0.3, 0.23),
         0.008,
-        &|at, normal| {
-            if normal.z > 0.1 && at.z < 0.13 && at.y < 0.18 {
-                mouth
-            } else {
-                plate
-            }
+        &|at, _| {
+            plate.lerp(
+                mouth,
+                super::surface::carved_surface_weight(
+                    exterior.distance(at),
+                    cavity.distance(at),
+                    lip_feather,
+                ),
+            )
         },
     );
     FangArc {

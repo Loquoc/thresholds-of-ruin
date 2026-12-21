@@ -261,7 +261,9 @@ before returning to their resting sway. This plays the motion, not the effect.
 [Xeroc ambush interrupted by a fall](xeroc-ambush-fall.json) captures the
 extended muzzle from two views before and immediately after a death cue.
 The fangs should stay out briefly rather than snapping back into the shell;
-the ordinary fall owns the pose once the lunge has released.
+the ordinary fall owns the pose once the lunge has released. The mouth
+pigment follows the carved interior, keeping the outer cheeks in their
+original shell color through all seven views.
 
 The [held equipment audit](../held-equipment-audit.md) explains how to compare
 [interrupted actions](held-interrupt.json), [prop silhouettes](held-lineup.json)
