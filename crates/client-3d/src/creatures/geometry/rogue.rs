@@ -2550,16 +2550,21 @@ fn reptile_skull(p: &mut Parts, l: &Look, length: f32) -> Sculpt {
         0.019,
         Vec3::new(0.85, 0.2, 0.48),
     );
+    let nostrils = super::muzzle_parts::NostrilPair::seat_above(
+        &mut skull,
+        Vec3::new(0.0, 0.20, 0.245 * length),
+        0.025,
+        Vec3::new(0.011, 0.014, 0.015),
+    );
     let (skin, belly) = (l.skin, l.cloth);
     skull.mesh(
         &mut p.matte,
         Vec3::new(-0.14, -0.06, -0.14),
         Vec3::new(0.14, 0.17, 0.3 * length + 0.04),
         0.005,
-        &|at, normal| scaled(skin, belly, at, normal),
+        &|at, normal| scaled(skin, belly, at, normal).lerp(DARK, nostrils.coverage(at)),
     );
     for side in [-1.0f32, 1.0] {
-        reptile_nostril(&mut p.matte, side, length, &skull);
         // Teeth along the upper jaw.
         for k in 0..4 {
             let z = 0.08 + k as f32 * 0.045 * length;
@@ -2576,13 +2581,6 @@ fn reptile_skull(p: &mut Parts, l: &Look, length: f32) -> Sculpt {
     }
     animal_eyes(p, frames, 0.019, Vec3::new(0.95, 0.7, 0.12), skin, None);
     skull
-}
-
-// Each nostril is a separate small skull detail, not an eye or tooth.
-fn reptile_nostril(b: &mut Builder, side: f32, length: f32, skull: &Sculpt) {
-    // The muzzle length selects the site; the shared skull supplies its height.
-    let mount = skull.onto(Vec3::new(side * 0.025, 0.2, 0.27 * length), Vec3::NEG_Y);
-    b.blob(mount, Vec3::new(0.008, 0.006, 0.006), 0, 0.0, DARK);
 }
 
 fn dragon_head(p: &mut Parts, l: &Look) {
@@ -3481,26 +3479,35 @@ mod limb_parts_tests {
     }
 
     #[test]
-    fn reptile_nostrils_touch_the_actual_snout_and_remain_visible() {
+    fn reptile_nostrils_are_recessed_in_the_actual_snout() {
         for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
             let look = Look::of(model, 42);
             let length = ReptileHead::resolve(look.style).muzzle;
-            let skull = reptile_skull(&mut Parts::default(), &look, length);
+            let mut parts = Parts::default();
+            let skull = reptile_skull(&mut parts, &look, length);
             for side in [-1.0, 1.0] {
-                let mut nose = Builder::default();
-                reptile_nostril(&mut nose, side, length, &skull);
-                let gaps: Vec<_> = nose
-                    .surface_triangles()
-                    .flatten()
-                    .map(|p| skull.distance(p))
-                    .collect();
-                let minimum = gaps.iter().copied().fold(f32::INFINITY, f32::min);
-                let maximum = gaps.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                // The tapering nose has room for a complete rim just
+                // behind its tip; avoid shooting a ray beyond the snout.
+                let at = Vec3::new(side * 0.025, 0.2, 0.245 * length);
+                // The local muzzle's shoulder provides independent rim
+                // witnesses; a raised pigment blob cannot count as a hole.
+                let field_height = |dx: f32| skull.onto(at + Vec3::X * dx, Vec3::NEG_Y).y;
+                let mesh_height = |dx: f32| {
+                    parts
+                        .matte
+                        .outer_surface(Vec3::new(at.x + dx, -0.2, at.z), Vec3::Y)
+                        .expect("actual muzzle surface")
+                        .y
+                };
+                let recess = |height: &dyn Fn(f32) -> f32| {
+                    (height(-0.015) + height(0.015)) * 0.5 - height(0.0)
+                };
                 assert!(
-                    minimum < 0.001,
-                    "{model:?} nostril {side} floats {minimum} above actual snout"
+                    recess(&field_height) > 0.004 && recess(&mesh_height) > 0.002,
+                    "{model:?} nostril {side} is not recessed in field and mesh: {}/{}",
+                    recess(&field_height),
+                    recess(&mesh_height)
                 );
-                assert!(maximum > 0.001, "{model:?} nostril {side} is buried");
             }
         }
     }
