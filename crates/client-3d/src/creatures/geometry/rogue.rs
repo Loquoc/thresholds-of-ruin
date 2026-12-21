@@ -2296,7 +2296,7 @@ fn xeroc_body(p: &mut Parts, l: &Look) {
         let z = 0.2 - row as f32 * 0.22;
         let length = (z + 0.02) / 0.4;
         let cross = (1.0 - length * length).sqrt();
-        for angle in [-0.86f32, 0.0, 0.86] {
+        for (column, angle) in [-0.86f32, 0.0, 0.86].into_iter().enumerate() {
             ShellPlate::on_ellipsoid(
                 Vec3::new(0.0, 0.08, -0.02),
                 Vec3::new(0.34, 0.2, 0.4),
@@ -2305,7 +2305,7 @@ fn xeroc_body(p: &mut Parts, l: &Look) {
                 0.035,
                 0.018,
             )
-            .emit(&mut p.matte, plate * 1.08);
+            .emit(&mut p.matte, plate * 1.08, row as u64 * 3 + column as u64);
         }
     }
     p.matte.blob(

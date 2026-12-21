@@ -2737,7 +2737,8 @@ impl Builder {
         self.tri_colors(p, [color; 3]);
     }
 
-    fn tri_colors(&mut self, p: [Vec3; 3], colors: [Vec3; 3]) {
+    /// A flat triangle with independently authored vertex pigments.
+    pub(crate) fn tri_colors(&mut self, p: [Vec3; 3], colors: [Vec3; 3]) {
         let p = p.map(|v| self.xf.transform_point3(v));
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
         if n == Vec3::ZERO {

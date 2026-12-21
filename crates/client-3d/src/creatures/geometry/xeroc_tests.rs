@@ -16,14 +16,9 @@ fn bounds(points: &[Vec3]) -> (Vec3, Vec3) {
 
 // Only the joint's directly attached mesh children: a head's lower jaw remains
 // an independent articulated part, and the body query excludes its limbs.
-fn painted_faces(
-    world: &World,
-    meshes: &Assets<Mesh>,
-    joint: Entity,
-    pigment: Vec3,
-) -> Vec<[Vec3; 3]> {
-    let c = Color::srgb(pigment.x, pigment.y, pigment.z).to_linear();
-    let target = Vec3::new(c.red, c.green, c.blue);
+type PaintedFace = ([Vec3; 3], [Vec3; 3]);
+
+fn direct_faces(world: &World, meshes: &Assets<Mesh>, joint: Entity) -> Vec<PaintedFace> {
     let mut faces = Vec::new();
     for child in world.get::<Children>(joint).unwrap().iter() {
         let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
@@ -41,14 +36,32 @@ fn painted_faces(
         let transform = world.get::<Transform>(child).unwrap().compute_affine();
         let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
         for tri in indices.as_chunks::<3>().0 {
-            if tri.iter().all(|i| {
-                Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2]).distance(target) < 1e-5
-            }) {
-                faces.push(tri.map(|i| transform.transform_point3(Vec3::from_array(points[i]))));
-            }
+            faces.push((
+                tri.map(|i| transform.transform_point3(Vec3::from_array(points[i]))),
+                tri.map(|i| Vec3::from_array(colors[i][..3].try_into().unwrap())),
+            ));
         }
     }
     faces
+}
+
+fn painted_faces(
+    world: &World,
+    meshes: &Assets<Mesh>,
+    joint: Entity,
+    pigment: Vec3,
+) -> Vec<[Vec3; 3]> {
+    let c = Color::srgb(pigment.x, pigment.y, pigment.z).to_linear();
+    let target = Vec3::new(c.red, c.green, c.blue);
+    direct_faces(world, meshes, joint)
+        .into_iter()
+        .filter_map(|(face, pigments)| {
+            pigments
+                .iter()
+                .all(|c| c.distance(target) < 1e-5)
+                .then_some(face)
+        })
+        .collect()
 }
 
 #[test]
@@ -113,19 +126,16 @@ fn xeroc_lower_fangs_emerge_above_the_mouth_pad_across_the_lip() {
 fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
     let look = Look::of(CreatureModel::Xeroc, 42);
     let (world, rig, _, meshes) = spawn_one(&look);
-    let faces = painted_faces(
-        &world,
-        &meshes,
-        rig.joint(J::Body).unwrap(),
-        look.skin * 1.08,
-    );
+    // Identify physical scutes by connected geometry, not by a single
+    // exact pigment; a painted dome still cannot satisfy this contract.
+    let faces = direct_faces(&world, &meshes, rig.joint(J::Body).unwrap());
     assert!(
         !faces.is_empty(),
         "Xeroc needs physical shell plates, not painted seams"
     );
     let key = |p: Vec3| p.to_array().map(|v| (v * 100_000.0).round() as i32);
     let mut at_vertex: BTreeMap<[i32; 3], Vec<usize>> = BTreeMap::new();
-    for (i, tri) in faces.iter().enumerate() {
+    for (i, (tri, _)) in faces.iter().enumerate() {
         for p in tri {
             at_vertex.entry(key(*p)).or_default().push(i);
         }
@@ -134,15 +144,22 @@ fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
     let mut broad = 0;
     let mut left = 0;
     let mut right = 0;
+    let mut graded = 0;
     for start in 0..faces.len() {
         if !seen.insert(start) {
             continue;
         }
         let mut pending = vec![start];
         let mut points = Vec::new();
+        let mut brightness = (f32::INFINITY, 0.0_f32);
         while let Some(i) = pending.pop() {
-            points.extend(faces[i]);
-            for p in faces[i] {
+            points.extend(faces[i].0);
+            for c in faces[i].1 {
+                let value = c.length();
+                brightness.0 = brightness.0.min(value);
+                brightness.1 = brightness.1.max(value);
+            }
+            for p in faces[i].0 {
                 for next in &at_vertex[&key(p)] {
                     if seen.insert(*next) {
                         pending.push(*next);
@@ -152,14 +169,25 @@ fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
         }
         let (low, high) = bounds(&points);
         let size = high - low;
-        if size.x.max(size.z) >= 0.12 && size.y >= 0.012 {
+        // Exclude the much larger connected shell support and underside.
+        // Each scute remains a low raised, broad armor mass.
+        if size.x.max(size.z) >= 0.12
+            && size.x.max(size.z) < 0.50
+            && size.y >= 0.012
+            && (low.y + high.y) * 0.5 > 0.025
+        {
             broad += 1;
+            graded += usize::from(brightness.1 - brightness.0 > 0.025);
             left += usize::from((low.x + high.x) * 0.5 < -0.03);
             right += usize::from((low.x + high.x) * 0.5 > 0.03);
         }
     }
     assert!(broad >= 5 && left >= 2 && right >= 2,
         "shell plates must cover both shoulders and flanks: broad={broad}, left/right={left}/{right}");
+    assert_eq!(
+        graded, broad,
+        "raised scutes need a visible rim-to-crown pigment gradient"
+    );
 }
 
 #[test]

@@ -263,7 +263,8 @@ extended muzzle from two views before and immediately after a death cue.
 The fangs should stay out briefly rather than snapping back into the shell;
 the ordinary fall owns the pose once the lunge has released. The mouth
 pigment follows the carved interior, keeping the outer cheeks in their
-original shell color through all seven views.
+original shell color through all seven views. Individual dorsal scutes
+retain their raised geometry and use their own shaded rims and crowns.
 
 The [held equipment audit](../held-equipment-audit.md) explains how to compare
 [interrupted actions](held-interrupt.json), [prop silhouettes](held-lineup.json)
