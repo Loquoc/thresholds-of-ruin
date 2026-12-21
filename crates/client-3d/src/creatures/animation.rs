@@ -3140,6 +3140,37 @@ fn attack_phases(m: Move, t: f32, ready: f32, hold: f32) -> (f32, f32) {
     (windup, drive * (1.0 - ease((t - hold) / (1.0 - hold))))
 }
 
+/// Keep bandaging separate from the props that occupy its hands. A kneeling
+/// wearer holds those props low and outward, rather than pointing them down
+/// into the floor or lifting them across the face.
+fn mend_hands(p: &mut Pose, hands: HandAvailability, kneel: f32, wrap: f32) {
+    let both_free = GripSide::ALL.into_iter().all(|side| hands.free_grip(side));
+    for side in GripSide::ALL {
+        let [arm, fore, hand] = side.arm_chain();
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        if !hands.free_grip(side) {
+            p.r(
+                arm,
+                fwd(0.20 * kneel) * Quat::from_rotation_z(sign * 0.30 * kneel),
+            );
+            p.r(fore, fwd(0.50 * kneel));
+            p.r(hand, Quat::from_rotation_y(sign * 0.48 * kneel));
+        } else if both_free && side == GripSide::Left {
+            // The exposed left forearm is the authored two-hand wrap target.
+            p.r(arm, fwd(0.9 * kneel) * Quat::from_rotation_z(-0.35 * kneel));
+            p.r(fore, fwd(1.1 * kneel));
+        } else {
+            // Either free hand can tend the wound on its own.
+            p.r(
+                arm,
+                fwd((0.9 + 0.15 * wrap) * kneel)
+                    * Quat::from_rotation_z(-sign * (0.5 + 0.2 * wrap) * kneel),
+            );
+            p.r(fore, fwd(1.3 * kneel));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn biped_pose(
     p: &mut Pose,
@@ -3599,17 +3630,7 @@ fn biped_pose(
                 p.r(J::LegR, fwd(-0.15 * kneel));
                 p.r(J::ShinR, fwd(-1.5 * kneel));
             }
-            p.r(
-                J::ArmL,
-                fwd(0.9 * kneel) * Quat::from_rotation_z(-0.35 * kneel),
-            );
-            p.r(J::ForeL, fwd(1.1 * kneel));
-            p.r(
-                J::ArmR,
-                fwd((0.9 + 0.15 * wrap) * kneel)
-                    * Quat::from_rotation_z((0.5 + 0.2 * wrap) * kneel),
-            );
-            p.r(J::ForeR, fwd(1.3 * kneel));
+            mend_hands(p, hands, kneel, wrap);
             p.r(J::Torso, bow((if upright { 0.12 } else { 0.3 }) * kneel));
             p.r(J::Head, bow((if upright { 0.24 } else { 0.45 }) * kneel));
         }
@@ -6525,6 +6546,92 @@ mod support_tests {
                     left.y < rig.rest[J::Head as usize].y,
                     "scalp scratch overrides the belly-drum antic"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn mend_uses_free_hands_and_keeps_occupied_props_outward() {
+        use crate::creatures::rogue_tests::{animate_look, attach_test_props};
+
+        for (model, woman, build) in [
+            (CreatureModel::Human, false, 1),
+            (CreatureModel::Human, true, 2),
+            (CreatureModel::Mage, true, 0),
+        ] {
+            for (occupied, shield) in [
+                ([false, false], false),
+                ([true, false], false),
+                ([false, true], false),
+                ([true, true], false),
+                ([false, false], true),
+                ([true, false], true),
+            ] {
+                let mut equipment = Equipment::default();
+                if model == CreatureModel::Human {
+                    equipment.select("leather").unwrap();
+                }
+                if shield {
+                    equipment.shield = Some(tor_protocol::livery::Livery::ROYAL);
+                }
+                let look = Look::with_choice(
+                    model,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                )
+                .equipped(equipment)
+                .with_grip_occupancy(occupied);
+                let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+                let mut materials = Assets::<StandardMaterial>::default();
+                let mut library =
+                    PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                attach_test_props(&mut app, root, &mut library, occupied);
+                let mut sample = |phase: Option<f32>| {
+                    let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    anim.quiet = true;
+                    anim.yaw = 0.0;
+                    anim.action = phase.map(|t| (Move::Mend, t - 0.016 / Move::Mend.duration()));
+                    app.update();
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    assert_eq!(world.get::<Anim>(root).unwrap().held_props, occupied);
+                    let local = |j| *world.get::<Transform>(rig.joint(j).unwrap()).unwrap();
+                    GripSide::ALL.map(|side| {
+                        let [arm, fore, hand] = side.arm_chain().map(local);
+                        let wrist = arm.translation
+                            + arm.rotation * (fore.translation + fore.rotation * hand.translation);
+                        let shaft = arm.rotation * fore.rotation * hand.rotation * Vec3::Z;
+                        (wrist, shaft)
+                    })
+                };
+                let rest = sample(None);
+                for phase in [0.32, 0.56, 0.77] {
+                    let action = sample(Some(phase));
+                    for side in GripSide::ALL {
+                        let i = side.index();
+                        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+                        let (wrist, shaft) = action[i];
+                        if occupied[i] {
+                            assert!(
+                                wrist.x * sign > 0.10 && shaft.x * sign > 0.12 && shaft.y > 0.08,
+                                "{model:?}/{occupied:?}/shield={shield}/{phase}/{side:?}: occupied grip aims into body or floor: {wrist:?}, {shaft:?}"
+                            );
+                        } else if !(shield && side == GripSide::Left) {
+                            assert!(
+                                wrist.z - rest[i].0.z > 0.06,
+                                "{model:?}/{occupied:?}/shield={shield}/{phase}/{side:?}: no free hand tending gesture"
+                            );
+                        }
+                    }
+                }
+                let recovered = sample(Some(0.995));
+                for i in 0..2 {
+                    assert!(recovered[i].0.distance(rest[i].0) < 0.05);
+                }
             }
         }
     }

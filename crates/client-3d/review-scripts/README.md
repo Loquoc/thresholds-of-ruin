@@ -176,6 +176,12 @@ carriage. With no free hand, the head and torso still indicate the feint and
 withdrawal. These are presentation choices, not changes to the server's
 ability or equipment rules.
 
+[Held Bind Wounds](bind-wounds-held.json) and the [upright Mage variation](mage-bind-wounds-held.json)
+show the ordinary two-hand bandage, either free hand tending the wound,
+and both weapons held low and outward. Compare the bandaging and recovery
+from the front and raised cameras. The hands adapt to the actual props while
+the kneeling contact path or upright robe pose stays unchanged.
+
 [Medusa crown](medusa-crown.json) captures the scalp attachments from
 front, side and rear at rest, then the serpent heads as the gaze develops
 and settles. The body and gaze timing should remain unchanged while the
