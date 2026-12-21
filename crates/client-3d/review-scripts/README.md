@@ -168,6 +168,13 @@ shows how the two gestures read as the bolts depart.
 with the left hand and stealing with the right. Watch the empty hand travel
 from full reach at tick 22 to the belt at tick 33 in both views. The elbow
 should fold back smoothly without another forward jab or a step.
+[Held Nymph theft](fey-held-filch.json) and
+[held Leprechaun theft](leprechaun-held-filch.json) compare empty grips, a
+primary sword, an offhand mace or shield, and both weapons. The reaching
+hand should switch sides when necessary; occupied hands retain normal
+carriage. With no free hand, the head and torso still indicate the feint and
+withdrawal. These are presentation choices, not changes to the server's
+ability or equipment rules.
 
 [Medusa crown](medusa-crown.json) captures the scalp attachments from
 front, side and rear at rest, then the serpent heads as the gaze develops

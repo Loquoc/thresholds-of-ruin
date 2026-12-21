@@ -157,6 +157,7 @@ mod tests {
             0.0,
             None,
             WalkingCarriage::Grounded,
+            HandAvailability::new(&rig, [false; 2]),
         );
         biped_pose(
             &mut poised,
@@ -166,6 +167,7 @@ mod tests {
             0.0,
             None,
             WalkingCarriage::Poised,
+            HandAvailability::new(&rig, [false; 2]),
         );
         assert_ne!(grounded.rot[J::Hips as usize], poised.rot[J::Hips as usize]);
         assert_eq!(

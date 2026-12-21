@@ -7487,19 +7487,39 @@ fn equipped_drain_keeps_the_occupied_hand_below_the_neck() {
             shield: Some(tor_protocol::livery::Livery::ROYAL),
             ..default()
         };
-        for (label, look) in [
+        for (label, look, occupied, open_mesh) in [
             (
                 "second grip",
                 native.clone().with_grip_occupancy([true, true]),
+                [true, true],
+                false,
             ),
-            ("shield", native.clone().equipped(shield)),
+            // The prop may arrive while the previous (open-palm) rig remains
+            // visible. Attachment availability must still govern the pose.
+            (
+                "attachment before refit",
+                native.clone(),
+                [false, true],
+                true,
+            ),
+            (
+                "shield",
+                native.clone().equipped(shield),
+                [false, false],
+                false,
+            ),
         ] {
             let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
             let rig = app.world().get::<Rig>(root).unwrap();
-            assert!(
-                !rig.open_palms[GripSide::Left.index()],
-                "{model:?} {label}: not a closed grip"
+            assert_eq!(
+                rig.open_palms[GripSide::Left.index()],
+                open_mesh,
+                "{model:?} {label}: unexpected palm shape"
             );
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            attach_test_props(&mut app, root, &mut library, occupied);
+            app.update();
             let sample = |app: &App| {
                 let world = app.world();
                 let rig = world.get::<Rig>(root).unwrap();
@@ -7821,6 +7841,82 @@ fn fey_filch_feints_reaches_and_withdraws_without_a_step() {
 }
 
 #[test]
+fn fey_filch_uses_the_free_hand_and_keeps_occupied_grips_in_carry() {
+    for model in [CreatureModel::Nymph, CreatureModel::Leprechaun] {
+        for (occupied, shield) in [
+            ([false, false], false),
+            ([true, false], false),
+            ([false, true], false),
+            ([true, true], false),
+            ([false, false], true),
+            ([true, false], true),
+        ] {
+            let mut look = Look::of(model, 42).with_grip_occupancy(occupied);
+            if shield {
+                look = look.equipped(Equipment {
+                    shield: Some(tor_protocol::livery::Livery::ROYAL),
+                    ..default()
+                });
+            }
+            let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            attach_test_props(&mut app, root, &mut library, occupied);
+            let mut sample = |phase: Option<f32>| {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.quiet = true;
+                anim.yaw = 0.0;
+                anim.action = phase.map(|t| (Move::Filch, t - 0.016 / Move::Filch.duration()));
+                app.update();
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let anim = world.get::<Anim>(root).unwrap();
+                assert_eq!(anim.held_props, occupied);
+                let local = |j| *world.get::<Transform>(rig.joint(j).unwrap()).unwrap();
+                GripSide::ALL.map(|side| {
+                    let [arm, fore, hand] = side.arm_chain().map(local);
+                    let pos = arm.translation
+                        + arm.rotation * (fore.translation + fore.rotation * hand.translation);
+                    ([arm.rotation, fore.rotation, hand.rotation], pos)
+                })
+            };
+            let rest = sample(None);
+            let contact = sample(Some(Move::Filch.impact()));
+            let tucked = sample(Some(0.70));
+            let free = [!occupied[0], !occupied[1] && !shield];
+            for side in GripSide::ALL {
+                let i = side.index();
+                if !free[i] {
+                    for phase in [0.20, Move::Filch.impact(), 0.70, 0.92] {
+                        let got = sample(Some(phase));
+                        for (actual, baseline) in got[i].0.into_iter().zip(rest[i].0) {
+                            assert!(
+                                actual.angle_between(baseline) < 0.06,
+                                "{model:?}/{occupied:?}/shield={shield}/{side:?}/{phase}: a prop is gesturing"
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(i) = free.into_iter().position(|free| free) {
+                assert!(
+                    contact[i].1.z - rest[i].1.z > 0.10,
+                    "{model:?}/{occupied:?}/shield={shield}: no free-hand reach"
+                );
+                assert!(
+                    contact[i].1.z - tucked[i].1.z > 0.13,
+                    "{model:?}/{occupied:?}/shield={shield}: free hand did not withdraw"
+                );
+            }
+            let recovered = sample(Some(0.995));
+            for i in 0..2 {
+                assert!(recovered[i].1.distance(rest[i].1) < 0.05);
+            }
+        }
+    }
+}
+
+#[test]
 fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
     let arms = [J::ArmL, J::ForeL, J::HandL, J::ArmR, J::ForeR, J::HandR];
     let lower = [J::Lift, J::Hips, J::LegL, J::LegR, J::FootL, J::FootR];
@@ -7830,10 +7926,18 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
         *world.get::<Transform>(entity).unwrap()
     };
 
-    for model in [CreatureModel::Nymph, CreatureModel::Leprechaun] {
-        let look = Look::of(model, 42);
-        // The reach moves both wrists; the tuck chiefly moves the right wrist.
-        for (phase, witnesses) in [(0.40, &[J::HandL, J::ArmR][..]), (0.70, &[J::HandR][..])] {
+    for (model, occupied) in [CreatureModel::Nymph, CreatureModel::Leprechaun]
+        .into_iter()
+        .flat_map(|model| [[false, false], [true, false]].map(|occupied| (model, occupied)))
+    {
+        let look = Look::of(model, 42).with_grip_occupancy(occupied);
+        // Test the authored reach and its mirrored replacement with a real prop.
+        let phases = if occupied[0] {
+            [(0.40, &[J::ArmL][..]), (0.70, &[J::HandL][..])]
+        } else {
+            [(0.40, &[J::HandL, J::ArmR][..]), (0.70, &[J::HandR][..])]
+        };
+        for (phase, witnesses) in phases {
             for death in [
                 DeathMotion::Collapse,
                 DeathMotion::Stagger,
@@ -7842,6 +7946,10 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                 let (mut action, root) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
                 let (mut ordinary, other) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
                 for (app, id) in [(&mut action, root), (&mut ordinary, other)] {
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    attach_test_props(app, id, &mut library, occupied);
                     app.world_mut().get_mut::<Anim>(id).unwrap().quiet = true;
                 }
                 action.world_mut().get_mut::<Anim>(root).unwrap().action =
@@ -7854,7 +7962,7 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                         .angle_between(sample(&ordinary, other, joint).rotation);
                     assert!(
                         travel > 0.25,
-                        "{model:?}/{phase}: fixture must pose {joint:?}"
+                        "{model:?}/{occupied:?}/{phase}: fixture must pose {joint:?}"
                     );
                 }
                 let starting = arms.map(|joint| sample(&action, root, joint).rotation);
@@ -7877,7 +7985,7 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                     if frame == 0 {
                         for (joint, prior) in arms.into_iter().zip(starting) {
                             let travel = sample(&action, root, joint).rotation.angle_between(prior);
-                            assert!(travel < 0.16, "{model:?}/{phase}/{death:?}: {joint:?} snapped {travel:.3} radians");
+                            assert!(travel < 0.16, "{model:?}/{occupied:?}/{phase}/{death:?}: {joint:?} snapped {travel:.3} radians");
                         }
                     }
                 }
@@ -7886,7 +7994,7 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                         sample(&action, root, joint)
                             .rotation
                             .abs_diff_eq(sample(&ordinary, other, joint).rotation, 1e-5),
-                        "{model:?}/{phase}/{death:?}: {joint:?} never settled back into its fall"
+                        "{model:?}/{occupied:?}/{phase}/{death:?}: {joint:?} never settled back into its fall"
                     );
                 }
             }

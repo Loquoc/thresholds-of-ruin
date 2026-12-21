@@ -1249,12 +1249,30 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     let resting = standing * (1. - trick);
     match rig.plan {
         Plan::Biped if rig.style.trailing_ghost() => {
-            biped_pose(&mut p, rig, 0.0, w, breath, m.map(|m| (m, t)), a.carriage);
+            biped_pose(
+                &mut p,
+                rig,
+                0.0,
+                w,
+                breath,
+                m.map(|m| (m, t)),
+                a.carriage,
+                a.hands(rig),
+            );
             if a.dead.is_none() {
                 ghost_hover(&mut p, a.time, a.seed, s, a.ghost_bank, ghost_arms_free(m));
             }
         }
-        Plan::Biped => biped_pose(&mut p, rig, s, w, breath, m.map(|m| (m, t)), a.carriage),
+        Plan::Biped => biped_pose(
+            &mut p,
+            rig,
+            s,
+            w,
+            breath,
+            m.map(|m| (m, t)),
+            a.carriage,
+            a.hands(rig),
+        ),
         Plan::Bird if rig.style.flies() => {
             if a.dead.is_none() {
                 rogue::flier_pose(&mut p, rig.style, a.time, a.seed, s, a.action);
@@ -3131,6 +3149,7 @@ fn biped_pose(
     breath: f32,
     action: Option<(Move, f32)>,
     selection: WalkingCarriage,
+    hands: HandAvailability,
 ) {
     let (m, t) = action.map_or((None, 0.0), |(m, t)| (Some(m), t));
     let zombie = rig.style == Style::Zombie;
@@ -3460,7 +3479,7 @@ fn biped_pose(
             p.r(J::ShinL, fwd(-0.7 * load - 0.3 * drive));
             p.r(J::LegR, fwd(-0.6 * drive));
         }
-        Move::Filch => rogue::filch(p, t),
+        Move::Filch => rogue::filch(p, hands, t, busy),
         Move::Gesture => {
             let k = envelope(t, 0.0, 0.25, 0.7, 1.0);
             p.r(J::ArmR, fwd(0.6 * k));
@@ -3510,7 +3529,7 @@ fn biped_pose(
             let reach = drain_reach(t);
             let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
             if matches!(rig.style, Style::Vampire | Style::Wraith) {
-                rogue::drain_gesture(p, rig, reach, draw);
+                rogue::drain_gesture(p, hands, reach, draw);
             } else {
                 p.r(
                     J::ArmR,
@@ -4829,6 +4848,7 @@ mod support_tests {
                     0.0,
                     None,
                     WalkingCarriage::Native,
+                    HandAvailability::new(&rig, [false; 2]),
                 );
                 let elbow = rig.rest[arm] + pose.rot[arm] * rig.rest[fore];
                 let lower = pose.rot[arm] * pose.rot[fore];
@@ -5100,6 +5120,7 @@ mod support_tests {
                     0.0,
                     Some((m, t)),
                     WalkingCarriage::Native,
+                    HandAvailability::new(&rig, [false; 2]),
                 );
                 grounded_action(&mut p, &rig, &anim, m, t);
                 [0, 1].map(|i| posed_ankle(&p, &rig, legs[i].unwrap()))
@@ -5625,6 +5646,7 @@ mod support_tests {
                     0.0,
                     phase.map(|t| (Move::Jump, t)),
                     WalkingCarriage::Native,
+                    HandAvailability::new(&rig, [false; 2]),
                 );
                 if let Some(t) = phase {
                     grounded_action(&mut p, &rig, &anim, Move::Jump, t);
@@ -5694,6 +5716,7 @@ mod support_tests {
                 0.,
                 action,
                 WalkingCarriage::Native,
+                HandAvailability::new(&rig, [false; 2]),
             );
             pose.rot
         };
@@ -5720,6 +5743,7 @@ mod support_tests {
                 0.,
                 action,
                 WalkingCarriage::Native,
+                HandAvailability::new(&rig, [false; 2]),
             );
             pose.rot
         };
@@ -5747,6 +5771,7 @@ mod support_tests {
                 0.0,
                 Some((m, t)),
                 WalkingCarriage::Native,
+                HandAvailability::new(&rig, [false; 2]),
             );
             p
         };
@@ -5817,6 +5842,7 @@ mod support_tests {
                 0.,
                 Some((m, t)),
                 WalkingCarriage::Native,
+                HandAvailability::new(&rig, [false; 2]),
             );
             grounded_action(&mut p, &rig, &a, m, t);
             let mut hand = Vec3::ZERO;
@@ -5884,6 +5910,7 @@ mod support_tests {
                 0.0,
                 Some((Move::Strike, t)),
                 WalkingCarriage::Native,
+                HandAvailability::new(&rig, [false; 2]),
             );
             p
         };
@@ -5941,6 +5968,7 @@ mod support_tests {
                         0.0,
                         action,
                         WalkingCarriage::Poised,
+                        HandAvailability::new(&rig, [false; 2]),
                     );
                     p
                 };
@@ -5992,6 +6020,7 @@ mod support_tests {
                 0.0,
                 Some((Move::Jump, t)),
                 WalkingCarriage::Native,
+                HandAvailability::new(&rig, [false; 2]),
             );
             [J::ArmL, J::ArmR, J::ForeL, J::ForeR].map(|j| p.rot[j as usize])
         };
@@ -6040,7 +6069,16 @@ mod support_tests {
             let legs = walk_legs(&rig, &a);
             let sample = |action: Option<(Move, f32)>| {
                 let mut p = Pose::new();
-                biped_pose(&mut p, &rig, 0.0, 0.0, 0.0, action, WalkingCarriage::Native);
+                biped_pose(
+                    &mut p,
+                    &rig,
+                    0.0,
+                    0.0,
+                    0.0,
+                    action,
+                    WalkingCarriage::Native,
+                    HandAvailability::new(&rig, [false; 2]),
+                );
                 if let Some((m, t)) = action {
                     grounded_action(&mut p, &rig, &a, m, t);
                 }
@@ -6120,6 +6158,7 @@ mod support_tests {
                     0.0,
                     None,
                     WalkingCarriage::Native,
+                    HandAvailability::new(&rig, [false; 2]),
                 );
                 for phase in [0.27, 0.5, 0.78] {
                     let mut p = Pose::new();
@@ -6131,6 +6170,7 @@ mod support_tests {
                         0.0,
                         Some((Move::Focus, phase)),
                         WalkingCarriage::Native,
+                        HandAvailability::new(&rig, [false; 2]),
                     );
                     grounded_action(&mut p, &rig, &anim, Move::Focus, phase);
                     for ((leg, shin, foot), target) in
@@ -6163,6 +6203,7 @@ mod support_tests {
                     0.0,
                     Some((Move::Focus, 0.5)),
                     WalkingCarriage::Native,
+                    HandAvailability::new(&unrobed, [false; 2]),
                 );
                 assert_eq!(p.off[J::Lift as usize].y, -0.08);
             }

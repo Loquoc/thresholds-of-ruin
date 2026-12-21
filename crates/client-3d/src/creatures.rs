@@ -1879,6 +1879,34 @@ struct WalkContacts {
     strike_entry: Option<StrikeEntry>,
 }
 
+/// Presentation capabilities of the fitted hands and their actual attachments.
+/// Keep open-palm gestures distinct from gestures that only need a free grip.
+#[derive(Clone, Copy)]
+struct HandAvailability {
+    free: [bool; 2],
+    palms: [bool; 2],
+}
+
+impl HandAvailability {
+    fn new(rig: &Rig, occupied: [bool; 2]) -> Self {
+        let free = GripSide::ALL.map(|side| {
+            !occupied[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
+        });
+        Self {
+            free,
+            palms: GripSide::ALL.map(|side| rig.open_palms[side.index()] && free[side.index()]),
+        }
+    }
+
+    fn free_grip(self, side: GripSide) -> bool {
+        self.free[side.index()]
+    }
+
+    fn free_palm(self, side: GripSide) -> bool {
+        self.palms[side.index()]
+    }
+}
+
 /// The last live clock, speed and action that can contribute to a fall.
 #[derive(Clone, Copy)]
 struct DeathEntry {
@@ -1953,18 +1981,20 @@ impl Anim {
         }
     }
 
+    fn hands(&self, rig: &Rig) -> HandAvailability {
+        HandAvailability::new(rig, self.held_props)
+    }
+
     fn free_grip(&self, rig: &Rig, side: GripSide) -> bool {
-        !self.held_props[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
+        self.hands(rig).free_grip(side)
     }
 
     fn both_grips_free(&self, rig: &Rig) -> bool {
-        GripSide::ALL
-            .into_iter()
-            .all(|side| self.free_grip(rig, side))
+        self.hands(rig).free.into_iter().all(|free| free)
     }
 
     fn free_palm(&self, rig: &Rig, side: GripSide) -> bool {
-        rig.open_palms[side.index()] && self.free_grip(rig, side)
+        self.hands(rig).free_palm(side)
     }
 
     /// Move the wearer's clocks and reactions to a replacement rig. The

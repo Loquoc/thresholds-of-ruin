@@ -137,6 +137,7 @@ fn ghost_descent(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, fall: f32) {
                 breath,
                 entry.action,
                 anim.carriage,
+                anim.hands(rig),
             );
             ghost_hover(
                 &mut live,
@@ -171,7 +172,7 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
         return;
     }
     if rig.style == Style::Wraith {
-        wraith_fall(p, rig, anim.death_motion, phase);
+        wraith_fall(p, anim.hands(rig), anim.death_motion, phase);
         return;
     }
     let side = if anim.seed > 5.0 { 1.0 } else { -1.0 };
@@ -352,7 +353,7 @@ fn quadruped_brace(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, side: f32) 
 /// Echo the Wraith's resolved drain gesture before the fall takes its arms.
 /// Keep hips, knees, ankles and lift on the normal grounded curve: the
 /// moving shroud still needs the leg pressures already transferred to it.
-fn wraith_fall(p: &mut Pose, rig: &Rig, motion: DeathMotion, phase: f32) {
+fn wraith_fall(p: &mut Pose, hands: HandAvailability, motion: DeathMotion, phase: f32) {
     let (brace, flourish) = motion.beats(phase);
     let (reach, draw) = match motion {
         DeathMotion::Collapse => (0.46 * envelope(phase, 0.0, 0.24, 0.38, 0.72), 0.0),
@@ -362,7 +363,7 @@ fn wraith_fall(p: &mut Pose, rig: &Rig, motion: DeathMotion, phase: f32) {
     if reach == 0.0 && draw == 0.0 && flourish == 0.0 {
         return;
     }
-    rogue::drain_gesture(p, rig, reach, draw);
+    rogue::drain_gesture(p, hands, reach, draw);
     p.r(J::Head, bow(0.28 * reach + 0.16 * draw - 0.22 * flourish));
     if flourish > 0.0 {
         p.r(
@@ -563,7 +564,16 @@ mod tests {
                         anim.preview_death(DeathMotion::Collapse);
                         anim.dead = Some(phase);
                         let mut ordinary = Pose::new();
-                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        biped_pose(
+                            &mut ordinary,
+                            &rig,
+                            0.0,
+                            0.0,
+                            0.0,
+                            None,
+                            anim.carriage,
+                            anim.hands(&rig),
+                        );
                         death_pose(&mut ordinary, &rig, ease(phase), seed);
                         let shaped = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                         if model == CreatureModel::Orc || phase == 0.0 || phase >= 0.9 {
@@ -686,7 +696,16 @@ mod tests {
                     for phase in [-0.2, 0.0, midway, 1.0] {
                         anim.dead = Some(phase);
                         let mut ordinary = Pose::new();
-                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        biped_pose(
+                            &mut ordinary,
+                            &rig,
+                            0.0,
+                            0.0,
+                            0.0,
+                            None,
+                            anim.carriage,
+                            anim.hands(&rig),
+                        );
                         death_pose(&mut ordinary, &rig, ease(motion.fall(phase)), seed);
                         let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                         if phase == midway && model == CreatureModel::Phantom {
@@ -726,7 +745,16 @@ mod tests {
         for remaining in [1.0, 0.85, 0.5, 0.15] {
             anim.fallen = remaining;
             let mut expected = Pose::new();
-            biped_pose(&mut expected, &rig, 0.0, 0.0, breath, None, anim.carriage);
+            biped_pose(
+                &mut expected,
+                &rig,
+                0.0,
+                0.0,
+                breath,
+                None,
+                anim.carriage,
+                anim.hands(&rig),
+            );
             death_pose(&mut expected, &rig, ease(remaining), anim.seed);
             let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
             assert_eq!(actual.off, expected.off, "ordinary recovery at {remaining}");
@@ -761,7 +789,16 @@ mod tests {
                     for phase in [-0.2, phase, 1.0] {
                         anim.dead = Some(phase);
                         let mut ordinary = Pose::new();
-                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        biped_pose(
+                            &mut ordinary,
+                            &rig,
+                            0.0,
+                            0.0,
+                            0.0,
+                            None,
+                            anim.carriage,
+                            anim.hands(&rig),
+                        );
                         death_pose(&mut ordinary, &rig, ease(motion.fall(phase)), seed);
                         let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                         for joint in [

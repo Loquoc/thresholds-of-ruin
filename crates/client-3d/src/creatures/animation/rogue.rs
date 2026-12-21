@@ -54,7 +54,7 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
 
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
-pub(super) fn filch(p: &mut Pose, phase: f32) {
+pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32) {
     let feint = envelope(phase, 0.0, 0.20, 0.34, 0.64);
     // Crossfade directly from contact to the tucked elbow. Letting the
     // shoulder fall before the elbow folds makes the hand bounce back out.
@@ -62,25 +62,52 @@ pub(super) fn filch(p: &mut Pose, phase: f32) {
     let pull = ease((phase - contact) / (0.74 - contact));
     let reach = ease((phase - 0.16) / (contact - 0.16)) * (1.0 - pull);
     let pocket = pull * (1.0 - ease((phase - 0.76) / 0.24));
-    p.r(J::ArmL, roll(0.48 * feint) * fwd(0.72 * feint));
-    p.r(J::ForeL, fwd(0.86 * feint));
-    p.r(J::HandL, fwd(-0.38 * feint));
-    p.r(
-        J::ArmR,
-        fwd(0.18 * feint + 1.29 * reach - 0.30 * pocket) * roll(-0.13 * reach + 0.13 * pocket),
-    );
-    p.r(J::ForeR, fwd(0.08 * reach + 1.22 * pocket));
-    p.r(
-        J::HandR,
-        fwd(-0.22 * reach + 0.19 * pocket) * turn(-0.50 * pocket),
-    );
+
+    // Prefer the authored right reach, but let the other free hand perform
+    // it when the right grip is occupied. Never use a held prop as a hand.
+    let reaching = GripSide::ALL
+        .into_iter()
+        .find(|&side| hands.free_grip(side));
+    let sign = if reaching == Some(GripSide::Left) {
+        -1.0
+    } else {
+        1.0
+    };
+    for side in GripSide::ALL {
+        let [arm, fore, hand] = side.arm_chain();
+        if !hands.free_grip(side) {
+            // The ordinary right-hand carry fades out for actions. Restore
+            // it on this gesture's unused grip rather than lifting a blade.
+            if side == GripSide::Right {
+                p.r(hand, fwd(-0.8 * busy));
+            }
+            continue;
+        }
+        if Some(side) == reaching {
+            p.r(
+                arm,
+                fwd(0.18 * feint + 1.29 * reach - 0.30 * pocket)
+                    * roll(sign * (-0.13 * reach + 0.13 * pocket)),
+            );
+            p.r(fore, fwd(0.08 * reach + 1.22 * pocket));
+            p.r(
+                hand,
+                fwd(-0.22 * reach + 0.19 * pocket) * turn(sign * -0.50 * pocket),
+            );
+        } else {
+            p.r(arm, roll(sign * 0.48 * feint) * fwd(0.72 * feint));
+            p.r(fore, fwd(0.86 * feint));
+            p.r(hand, fwd(-0.38 * feint));
+        }
+    }
+    // Keep the distraction and withdrawal readable even with no free hand.
     p.r(
         J::Torso,
-        turn(-0.22 * feint + 0.22 * reach - 0.18 * pocket) * bow(0.20 * reach),
+        turn(sign * (-0.22 * feint + 0.22 * reach - 0.18 * pocket)) * bow(0.20 * reach),
     );
     p.r(
         J::Head,
-        turn(0.23 * feint - 0.28 * pocket) * bow(0.08 * reach),
+        turn(sign * (0.23 * feint - 0.28 * pocket)) * bow(0.08 * reach),
     );
 }
 
@@ -260,6 +287,7 @@ pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
         (entry.started_at * 1.8 + a.seed).sin(),
         Some((motion, phase)),
         a.carriage,
+        a.hands(rig),
     );
     for joint in [J::Torso, J::Head, J::ArmL, J::ArmR, J::ForeL, J::ForeR]
         .into_iter()
@@ -790,8 +818,8 @@ pub(super) fn fallen_quadruped_tail(p: &mut Pose, style: Style, d: f32, side: f3
 /// Reach and draw with the expressive palm when the composed rig has one.
 /// With two fixed grips, use a low, outward invocation instead of pulling
 /// a prop (or shield) toward the face. Both use the same action envelopes.
-pub(super) fn drain_gesture(p: &mut Pose, rig: &Rig, reach: f32, draw: f32) {
-    if !rig.open_palms[GripSide::Left.index()] {
+pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, draw: f32) {
+    if !hands.free_palm(GripSide::Left) {
         p.r(
             J::ArmL,
             fwd(0.45 * reach + 0.28 * draw) * roll(0.45 * reach + 0.38 * draw),
