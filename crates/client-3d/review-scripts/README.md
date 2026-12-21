@@ -259,7 +259,9 @@ The oblique angle shows the tail while the front angle shows both feet.
 
 [Ice freezing touch](ice-freezing-touch.json) shows the guard fan opening
 in the windup. The other fan still leads at contact, and both settle
-after the reach. The script plays the motion without a live cold effect.
+after the reach. The script plays the motion without a live cold effect. Each
+crystal keeps its faceted exterior and glowing tip, with matching rings
+across the solid and emissive portions.
 
 [Wisp motion](wisp-motion.json) compares two idle beats, attack, recovery,
 and extinguishing. The three independent flame tongues reuse one cached

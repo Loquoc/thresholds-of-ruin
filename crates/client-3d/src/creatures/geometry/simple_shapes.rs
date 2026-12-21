@@ -928,3 +928,98 @@ mod tube_radii_tests {
         }
     }
 }
+
+/// A faceted crystal with a narrow luminous tip. All three sections share
+/// the same axis and station rings; only the exterior root needs a closing
+/// cap. A material boundary is not a second physical surface.
+pub(super) fn ice_shard(p: &mut Parts, root: Vec3, tip: Vec3, width: f32, color: Vec3) {
+    let axis = (tip - root).normalize_or_zero();
+    if axis == Vec3::ZERO || !width.is_finite() || width <= 0.0 {
+        return;
+    }
+    const SIDES: usize = 6;
+    let (across, forward) = crate::props::basis(axis);
+    let ring = |center: Vec3, radius: f32| -> [Vec3; SIDES] {
+        std::array::from_fn(|k| {
+            let angle = k as f32 * TAU / SIDES as f32;
+            let (sin, cos) = angle.sin_cos();
+            center + (across * cos + forward * sin) * radius
+        })
+    };
+    let shoulder = root.lerp(tip, 0.68);
+    let cap = root.lerp(tip, 0.90);
+    let low = ring(root, width * 0.55);
+    let middle = ring(shoulder, width);
+    let high = ring(cap, width * 0.30);
+    let lower_inside = (root + shoulder) * 0.5;
+    let upper_inside = (shoulder + cap) * 0.5;
+    let cap_inside = (cap + tip) * 0.5;
+    for k in 0..SIDES {
+        let next = (k + 1) % SIDES;
+        p.satin.quad_out(
+            [low[k], low[next], middle[next], middle[k]],
+            lower_inside,
+            color,
+        );
+        p.satin
+            .tri_out([root, low[k], low[next]], lower_inside, color);
+    }
+    for k in 0..SIDES {
+        let next = (k + 1) % SIDES;
+        p.satin.quad_out(
+            [middle[k], middle[next], high[next], high[k]],
+            upper_inside,
+            color * 1.15,
+        );
+    }
+    for k in 0..SIDES {
+        let next = (k + 1) % SIDES;
+        p.glow
+            .tri_out([high[k], high[next], tip], cap_inside, Vec3::ONE);
+    }
+}
+
+#[cfg(test)]
+mod crystal_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn glowing_crystal_has_one_closed_skin_without_internal_caps() {
+        for direction in [Vec3::Y, Vec3::X, Vec3::new(0.2, 0.7, -0.5).normalize()] {
+            let mut parts = Parts::default();
+            let root = Vec3::new(0.2, -0.1, 0.04);
+            let tip = root + direction * 0.4;
+            ice_shard(&mut parts, root, tip, 0.06, Vec3::new(0.2, 0.5, 0.7));
+            let body = parts.satin.surface_triangles();
+            let cap = parts.glow.surface_triangles();
+            let triangles: Vec<_> = body.chain(cap).collect();
+            // Six facets across two frusta, one pointed cap, one root cap.
+            // Internal coplanar closure triangles never face the viewer.
+            assert_eq!(
+                triangles.len(),
+                36,
+                "a crystal retains only its outer surface"
+            );
+            let key = |v: Vec3| v.to_array().map(|x| (x * 100_000.0).round() as i32);
+            let mut edges = BTreeMap::new();
+            let mut volume = 0.0;
+            for face in triangles {
+                assert!(face.into_iter().all(Vec3::is_finite));
+                volume += face[0].dot(face[1].cross(face[2])) / 6.0;
+                let [a, b, c] = face.map(key);
+                for (a, b) in [(a, b), (b, c), (c, a)] {
+                    let (pair, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                    let v = edges.entry(pair).or_insert((0, 0));
+                    v.0 += 1;
+                    v.1 += sign;
+                }
+            }
+            assert!(volume > 0.0);
+            assert!(
+                edges.values().all(|v| *v == (2, 0)),
+                "one closed skin across both materials"
+            );
+        }
+    }
+}

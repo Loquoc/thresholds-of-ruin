@@ -426,15 +426,3 @@ fn snake_rest_pose(style: Style) -> [Transform; SNAKE] {
             .with_rotation(Quat::from_rotation_arc(Vec3::Z, direction))
     })
 }
-
-/// A crystal has broad shaded faces and a sharply terminating cap. Emission
-/// belongs at the tip; a completely glowing cone loses all of its volume.
-pub(super) fn ice_shard(p: &mut Parts, root: Vec3, tip: Vec3, width: f32, color: Vec3) {
-    let shoulder = root.lerp(tip, 0.68);
-    let cap = root.lerp(tip, 0.9);
-    p.satin
-        .prism(root, shoulder, width * 0.55, width, 6, color, 0.0);
-    p.satin
-        .prism(shoulder, cap, width, width * 0.3, 6, color * 1.15, 0.0);
-    p.glow.prism(cap, tip, width * 0.3, 0.0, 6, Vec3::ONE, 0.0);
-}
