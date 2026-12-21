@@ -140,6 +140,12 @@ fn snake_hide(l: &Look, spine: f32, across: f32, up: f32) -> Vec3 {
             pigment_edge(up, 0.35, 0.12) * (1.0 - pigment_edge(diamond, 1.0, 0.15)),
         )
     };
+    snake_underside(l, dorsal, up)
+}
+
+/// Continue the pale ventral strip across independently hinged pieces.
+/// Side-facing scales retain their dorsal pigment rather than forming a lip.
+fn snake_underside(l: &Look, dorsal: Vec3, up: f32) -> Vec3 {
     dorsal.lerp(l.trim, pigment_edge(-up, 0.25, 0.12))
 }
 
@@ -172,8 +178,7 @@ mod skin_tests {
             let dorsal = snake_hide(&look, 0.0, 0.0, 1.0);
             assert!(dorsal.distance(look.skin) > 0.05);
             assert!(
-                snake_hide(&look, 0.0, 0.2, -0.249)
-                    .distance(snake_hide(&look, 0.0, 0.2, -0.251))
+                snake_hide(&look, 0.0, 0.2, -0.249).distance(snake_hide(&look, 0.0, 0.2, -0.251))
                     < 0.05
             );
         }
@@ -300,7 +305,7 @@ pub(super) fn serpent_jaw(p: &mut Parts, l: &Look) {
         0.005,
         &|at, normal| {
             let inner = ease((at.y + 0.024) / 0.008) * ease((normal.y - 0.3) / 0.6);
-            l.trim.lerp(Vec3::new(0.48, 0.10, 0.14), inner)
+            snake_underside(l, l.skin, normal.y).lerp(Vec3::new(0.48, 0.10, 0.14), inner)
         },
     );
 }

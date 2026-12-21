@@ -216,6 +216,10 @@ recovery. Compare the raised views at ticks 27 and 34. The spine should
 straighten as the head moves forward and the rattle should stay near its
 starting point. In profile, look for the fangs folding as the jaws close
 and the tongue staying behind the bite.
+[Common snake bite](snake-bite.json) repeats the close views for the other
+serpent recipe. Both lower jaws continue the skin pigment around the
+side-facing scales, retain the pale ventral strip underneath, and preserve
+their red palate when open; the bite and raised head poses are unchanged.
 
 [Griffin roar](griffin-roar.json) shows the head lift ahead of the call.
 The wings should begin folded, fan out as the beak opens, and fold again

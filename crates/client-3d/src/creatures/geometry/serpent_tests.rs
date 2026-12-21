@@ -119,6 +119,63 @@ fn serpent_lower_jaws_are_separate_full_length_mouth_surfaces() {
 }
 
 #[test]
+fn serpent_jaw_continues_the_skin_and_ventral_strip_without_losing_the_palate() {
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let look = Look::of(model, 42);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let jaw = rig.joint(J::Jaw).unwrap();
+        let mut samples = [0; 3];
+        // The mesh stores linearized pigments with a scalar occlusion shade.
+        // Compare their normalized linear color, not the authored sRGB values.
+        let pigment = |rgb: Vec3| {
+            let linear = Color::srgb(rgb.x, rgb.y, rgb.z).to_linear();
+            Vec3::new(linear.red, linear.green, linear.blue).normalize_or_zero()
+        };
+        let skin = pigment(look.skin);
+        let trim = pigment(look.trim);
+        let palate = pigment(Vec3::new(0.48, 0.10, 0.14));
+        for child in world.get::<Children>(jaw).unwrap().iter() {
+            let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x3(normals)) =
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!("jaw normals");
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("jaw colors");
+            };
+            for (normal, color) in normals.iter().zip(colors) {
+                let up = normal[1];
+                let color = Vec3::new(color[0], color[1], color[2]).normalize_or_zero();
+                if up.abs() < 0.10 {
+                    samples[0] += 1;
+                    assert!(
+                        color.distance(skin) < color.distance(trim),
+                        "{model:?}: pale band remains on the side-facing jaw"
+                    );
+                } else if up < -0.85 {
+                    samples[1] += 1;
+                    assert!(
+                        color.distance(trim) < 0.03,
+                        "{model:?}: pale ventral scales lost under jaw"
+                    );
+                } else if up > 0.97 && color.distance(palate) < 0.03 {
+                    samples[2] += 1;
+                }
+            }
+        }
+        assert!(
+            samples.into_iter().all(|count| count > 10),
+            "{model:?}: insufficient emitted side, ventral or palate witnesses: {samples:?}"
+        );
+    }
+}
+
+#[test]
 fn serpent_bites_gape_in_preparation_close_at_impact_and_keep_the_root() {
     for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
         let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
