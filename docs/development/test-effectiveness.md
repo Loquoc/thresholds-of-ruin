@@ -840,6 +840,15 @@ dance uses the same
 availability rule. Matched studio views illustrate weapon carriage; they
 do not qualify every prop or action combination.
 
+The extended idle review exposed a sword drawn across the chest by the
+right hip pose and a mace lifted toward the hair and mouth by the left
+flirt gesture. The isolated antic regression first failed on the right
+weapon at the hair-twirl beat. It samples hair-twirl, kiss and blow with
+right, left and both props, a closed palm and a shield. The occupied
+hand must retain its incoming pose, while the opposite free gesture and
+the hip, torso and leg beats remain the same. The unarmed flirt tests
+and ordinary-idle lane prevent suppressing unrelated motion.
+
 The Flytrap's death pose kept its roots planted but put the lower lobe
 through the ground. Measure both emitted lobes, including their teeth, along
 the entire fall for both lean directions and all three death timings. Checking

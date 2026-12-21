@@ -68,6 +68,13 @@ Leprechaun's coin-flip gesture with and without a weapon in the gesturing
 hand. The ordinary breathing, stance and other free-hand motions should
 remain while equipment keeps its normal carriage.
 
+[Held flirt](held-flirt.json) independently selects the prolonged-idle
+gesture for three matching actors beside an ordinary-idle control. The
+primary sword retains its ordinary arm carriage while the free left
+palm twirls and blows a kiss; the left mace keeps its ordinary grip while
+the free right hand and body keep the rest of the gesture. The bounded views cover rest,
+hair-twirl, kiss and release without changing the global boredom clock.
+
 [Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
 from two angles, claw contact, and recovery. The mouth should still read as
 open just before the rake, then close as both claws turn down at contact.

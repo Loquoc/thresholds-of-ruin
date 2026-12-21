@@ -2463,8 +2463,10 @@ fn antic(a: &Anim, rig: &Rig) -> (f32, u32, f32) {
 /// A woman's flirt, over `progress` 0 to 1: a hip popped with her hand
 /// on it while she twirls a lock of hair, a kiss blown to whoever is
 /// watching, then a shimmy of the shoulders and a swish of the hips.
-fn flirt(p: &mut Pose, time: f32, progress: f32, k: f32) {
-    let t = progress;
+fn flirt(p: &mut Pose, rig: &Rig, anim: &Anim, frame: &AnticFrame) {
+    let time = frame.time;
+    let t = frame.progress;
+    let k = frame.weight();
     let pose = envelope(t, 0.0, 0.08, 0.92, 1.0) * k;
     let twirl = envelope(t, 0.02, 0.1, 0.34, 0.42) * k;
     let kiss = envelope(t, 0.38, 0.46, 0.56, 0.6) * k;
@@ -2486,26 +2488,33 @@ fn flirt(p: &mut Pose, time: f32, progress: f32, k: f32) {
     let reach = |p: &mut Pose, j: J, target: Quat, w: f32| {
         p.rot[j as usize] = p.rot[j as usize].slerp(target, w.clamp(0.0, 1.0));
     };
-    reach(
-        p,
-        J::ArmR,
-        Quat::from_rotation_z(-0.52) * fwd(-0.32) * Quat::from_rotation_y(1.25),
-        pose,
-    );
-    reach(p, J::ForeR, fwd(1.75), pose);
-    // Her left hand up at the side of her head, winding a lock of hair.
-    let wind = (time * 7.0).sin();
-    // Raised forward first, then out to her side, so it rises beside
-    // her head rather than across her face.
-    reach(p, J::ArmL, fwd(2.1) * Quat::from_rotation_z(0.65), twirl);
-    reach(p, J::ForeL, fwd(2.0), twirl);
-    reach(p, J::HandL, Quat::from_rotation_x(0.45 * wind), twirl);
-    // The kiss: fingers to her lips, then swept out toward the watcher.
-    reach(p, J::ArmL, fwd(1.05) * Quat::from_rotation_z(-0.5), kiss);
-    reach(p, J::ForeL, fwd(2.2), kiss);
-    reach(p, J::ArmL, fwd(1.5) * Quat::from_rotation_z(0.4), blow);
-    reach(p, J::ForeL, fwd(0.25), blow);
-    p.r(J::Head, bow(0.08 * kiss - 0.06 * blow));
+    // Each hand owns only its part of the gesture. An occupied socket
+    // keeps the incoming equipment pose rather than bringing a prop to
+    // the belt, hair or lips.
+    if anim.free_grip(rig, GripSide::Right) {
+        reach(
+            p,
+            J::ArmR,
+            Quat::from_rotation_z(-0.52) * fwd(-0.32) * Quat::from_rotation_y(1.25),
+            pose,
+        );
+        reach(p, J::ForeR, fwd(1.75), pose);
+    }
+    if anim.free_palm(rig, GripSide::Left) {
+        // Her left hand up at the side of her head, winding a lock of hair.
+        let wind = (time * 7.0).sin();
+        // Raised forward first, then out to her side, so it rises beside
+        // her head rather than across her face.
+        reach(p, J::ArmL, fwd(2.1) * Quat::from_rotation_z(0.65), twirl);
+        reach(p, J::ForeL, fwd(2.0), twirl);
+        reach(p, J::HandL, Quat::from_rotation_x(0.45 * wind), twirl);
+        // The kiss: fingers to her lips, then swept out toward the watcher.
+        reach(p, J::ArmL, fwd(1.05) * Quat::from_rotation_z(-0.5), kiss);
+        reach(p, J::ForeL, fwd(2.2), kiss);
+        reach(p, J::ArmL, fwd(1.5) * Quat::from_rotation_z(0.4), blow);
+        reach(p, J::ForeL, fwd(0.25), blow);
+        p.r(J::Head, bow(0.08 * kiss - 0.06 * blow));
+    }
     // A shimmy of the shoulders over a swish of the hips.
     p.r(
         J::Torso,
@@ -6220,6 +6229,93 @@ mod support_tests {
             restored.angle_between(ordinary) < 0.15,
             "ordinary idle was altered"
         );
+    }
+
+    #[test]
+    fn flirt_preserves_occupied_grips_and_other_gesture_beats() {
+        let base = Look::with_choice(
+            CreatureModel::Human,
+            7,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (_, bare, _, _) = spawn_one(&base);
+        let (_, shielded, _, _) = spawn_one(&base.clone().equipped(Equipment {
+            shield: Some(tor_protocol::livery::Livery::ROYAL),
+            ..default()
+        }));
+        let (_, closed, _, _) = spawn_one(&base.with_grip_occupancy([false, true]));
+        let initial = || {
+            let mut p = Pose::new();
+            for (arm, fore, hand) in [(J::ArmR, J::ForeR, J::HandR), (J::ArmL, J::ForeL, J::HandL)]
+            {
+                p.r(arm, fwd(0.12));
+                p.r(fore, fwd(0.25));
+                p.r(hand, bow(0.05));
+            }
+            p
+        };
+        let arm = |p: &Pose, side| {
+            let joints = if side == GripSide::Left {
+                [J::ArmL, J::ForeL, J::HandL]
+            } else {
+                [J::ArmR, J::ForeR, J::HandR]
+            };
+            joints.map(|j| (p.rot[j as usize], p.off[j as usize]))
+        };
+        let sample = |rig: &Rig, props, phase: f32| {
+            let mut a = Anim::new(7, Vec3::ZERO);
+            a.antic = Some(2);
+            a.held_props = props;
+            a.time = 1.0 + 7.0 * phase;
+            let mut p = initial();
+            antic_frame::apply(&mut p, rig, &mut a, 1.0, 1.0, false, 0.016);
+            p
+        };
+        for phase in [0.2, 0.5, 0.65] {
+            let free = sample(&bare, [false, false], phase);
+            let rest = initial();
+            for side in GripSide::ALL {
+                assert_ne!(
+                    arm(&free, side),
+                    arm(&rest, side),
+                    "{phase}: free gesture should move {side:?}"
+                );
+            }
+            for (label, rig, props, unavailable) in [
+                ("right weapon", &bare, [true, false], [true, false]),
+                ("left weapon", &bare, [false, true], [false, true]),
+                ("both weapons", &bare, [true, true], [true, true]),
+                ("closed mesh", &closed, [false, false], [false, true]),
+                ("shield", &shielded, [false, false], [false, true]),
+            ] {
+                let guarded = sample(rig, props, phase);
+                for side in GripSide::ALL {
+                    let expected = if unavailable[side.index()] {
+                        &rest
+                    } else {
+                        &free
+                    };
+                    assert_eq!(
+                        arm(&guarded, side),
+                        arm(expected, side),
+                        "{label} {side:?} at {phase}"
+                    );
+                }
+                for j in [J::Lift, J::Hips, J::Torso, J::LegL, J::ShinL] {
+                    assert_eq!(
+                        guarded.rot[j as usize], free.rot[j as usize],
+                        "{label}: body gesture"
+                    );
+                    assert_eq!(
+                        guarded.off[j as usize], free.off[j as usize],
+                        "{label}: body gesture"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
