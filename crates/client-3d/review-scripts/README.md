@@ -206,6 +206,11 @@ the space between the Phantom's arms and waist as the hands sweep back.
 The Wraith keeps its arms close under the cloak. Check the blue cuff in
 profile at tick 25 when the hair covers the front binding.
 
+[Wraith walk into a fall](wraith-walk-fall.json) pairs sturdy masculine and
+feminine Wraiths. Their shrouds release just below the belt as the thighs
+advance, then settle with the same attached tattered layers when a fall
+interrupts the stride. Boots can remain visible below the torn hem.
+
 [Zombie walk](zombie-walk.json) pairs two native Zombies. Compare the reach
 at tick 25 with the step at tick 50 from both cameras. The left hand should
 rise as the right foot drags, with a loose wrist and a trailing right arm.

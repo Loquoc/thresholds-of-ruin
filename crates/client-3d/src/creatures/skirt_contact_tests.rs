@@ -686,3 +686,76 @@ fn leprechaun_cutaway_clears_thighs_behind_the_opening() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn native_wraith_shroud_covers_upper_leg_during_travel() {
+    for (woman, build) in [false, true]
+        .into_iter()
+        .flat_map(|woman| [0, 1, 2].map(|build| (woman, build)))
+    {
+        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+            v.woman = woman;
+            v.hair = 2;
+            v.build = build;
+        });
+        let (mut world, root) = spawn_fixture(&look, 42);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut peaks = [0.0_f32; 2];
+        let mut samples = [0; 2];
+        let mut worst = [(0, 0.0, 0.0); 2];
+        for tick in 0..=50 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if tick > 1 {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.85 / 50.0;
+            }
+            advance.run(&mut world);
+            if ![0, 10, 14, 20, 25, 32, 38, 45, 50].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let inverse = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let body: Vec<_> = [J::LegL, J::LegR, J::ShinL, J::ShinR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                .collect();
+            let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+            assert!(body.len() > 100 && cloth.len() > 100);
+            // Sample only below the waist and above the torn hem, across each
+            // front thigh. Measure the emitted geometry in hip coordinates.
+            for xi in [-16, -13, -10, -7, 7, 10, 13, 16] {
+                for yi in [-5, -8, -12, -16, -20, -24, -28, -32, -36] {
+                    let x = xi as f32 * 0.01 + 0.0003;
+                    let y = yi as f32 * 0.01 + 0.0004;
+                    let Some(leg) = front_depth(&body, x, y) else {
+                        continue;
+                    };
+                    let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
+                        continue;
+                    };
+                    let band = usize::from(yi < -16);
+                    samples[band] += 1;
+                    if leg - skirt > peaks[band] {
+                        peaks[band] = leg - skirt;
+                        worst[band] = (tick, x, y);
+                    }
+                }
+            }
+        }
+        assert!(samples.iter().all(|&n| n > 50));
+        // The original shroud lets the thigh protrude by 0.023–0.033
+        // scene units just under the belt. Limit both bands independently,
+        // without requiring a particular cloth silhouette or pixel match.
+        assert!(
+            peaks.iter().all(|&peak| peak <= 0.015),
+            "woman={woman} build={build} peaks={peaks:?} worst={worst:?} samples={samples:?}"
+        );
+    }
+}

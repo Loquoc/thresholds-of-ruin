@@ -349,11 +349,14 @@ pub(super) struct LegRelief {
 }
 
 impl LegRelief {
+    // A shroud hangs from its high waist but must also release the
+    // upper thigh: a stiff yoke below the waistband cuts through a
+    // forward leg before the knee has reached the free hem.
     pub const SHROUD: Self = Self {
-        seam: 0.035,
-        upper_span: 0.135,
-        upper_gain: 1.06,
-        lower_gain: 0.92,
+        seam: -0.020,
+        upper_span: 0.120,
+        upper_gain: 1.10,
+        lower_gain: 1.04,
         follow_at_rest: false,
     };
     pub const FITTED: Self = Self {
