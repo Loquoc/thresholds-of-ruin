@@ -16,39 +16,93 @@ struct Lock {
     sides: usize,
     colors: [Vec3; 2],
 }
+/// Trim can keep its deliberately crisp edge. Body locks blend from
+/// root to tip with a shared normal field and no additional triangles.
+#[derive(Clone, Copy)]
+enum LockShading {
+    Faceted,
+    Combed,
+}
+
 impl Lock {
+    const LOW: usize = 1;
+    const MID: usize = 9;
+    const TIP: usize = 17;
+
     fn emit(&self, b: &mut Builder) {
-        self.emit_shaped(b, |point| point);
+        self.emit_shaped(b, |point| point, LockShading::Faceted);
     }
 
-    fn emit_shaped(&self, b: &mut Builder, shape: impl Fn(Vec3) -> Vec3) {
+    /// The same closed topology feeds both shading modes. Shape the unique
+    /// corners once (including the shoulder sweep), rather than per face.
+    fn vertices(&self, shape: impl Fn(Vec3) -> Vec3) -> [Vec3; 18] {
         let direction = (self.path[2] - self.path[0]).normalize();
         let across = direction.cross(self.normal).normalize();
         let normal = across.cross(direction);
-        let ring = |at: Vec3, width: f32| {
-            std::array::from_fn::<_, 8, _>(|i| {
-                if i >= self.sides {
-                    return Vec3::ZERO;
-                }
-                let angle = i as f32 * TAU / self.sides as f32;
-                at + across * angle.cos() * width + normal * angle.sin() * width * self.depth
-            })
+        let ring = |at: Vec3, width: f32, i: usize| {
+            let angle = i as f32 * TAU / self.sides as f32;
+            at + across * angle.cos() * width + normal * angle.sin() * width * self.depth
         };
         let [root, middle, tip] = self.path;
-        let low = ring(root, self.widths.x);
-        let middle = ring(middle, self.widths.y);
+        let mut vertices = [Vec3::ZERO; 18];
+        vertices[0] = shape(root);
+        vertices[Self::TIP] = shape(tip);
         for i in 0..self.sides {
+            vertices[Self::LOW + i] = shape(ring(root, self.widths.x, i));
+            vertices[Self::MID + i] = shape(ring(middle, self.widths.y, i));
+        }
+        vertices
+    }
+
+    fn faces(&self) -> impl Iterator<Item = ([usize; 3], bool)> + '_ {
+        (0..self.sides).flat_map(|i| {
             let next = (i + 1) % self.sides;
-            b.tri([root, low[i], low[next]].map(&shape), self.colors[0]);
-            b.tri(
-                [low[i], middle[next], low[next]].map(&shape),
-                self.colors[0],
-            );
-            b.tri(
-                [low[i], middle[i], middle[next]].map(&shape),
-                self.colors[0],
-            );
-            b.tri([middle[i], tip, middle[next]].map(&shape), self.colors[1]);
+            let (low, low_next) = (Self::LOW + i, Self::LOW + next);
+            let (middle, middle_next) = (Self::MID + i, Self::MID + next);
+            [
+                ([0, low, low_next], false),
+                ([low, middle_next, low_next], false),
+                ([low, middle, middle_next], false),
+                ([middle, Self::TIP, middle_next], true),
+            ]
+        })
+    }
+
+    fn emit_shaped(&self, b: &mut Builder, shape: impl Fn(Vec3) -> Vec3, shading: LockShading) {
+        let vertices = self.vertices(shape);
+        let points = |face: [usize; 3]| face.map(|i| vertices[i]);
+        match shading {
+            LockShading::Faceted => {
+                for (face, tip) in self.faces() {
+                    b.tri(points(face), self.colors[usize::from(tip)]);
+                }
+            }
+            LockShading::Combed => {
+                // Area-weighted normals on the actual shaped vertices give
+                // each closed lock one continuous illumination field. This
+                // adds neither topology nor per-lock heap allocations.
+                let mut normals = [Vec3::ZERO; 18];
+                for (face, _) in self.faces() {
+                    let [p, q, r] = points(face);
+                    let n = (q - p).cross(r - p);
+                    for i in face {
+                        normals[i] += n;
+                    }
+                }
+                let normals = normals.map(|n| n.normalize_or(self.normal));
+                let pigment = |i| match i {
+                    Self::TIP => self.colors[1],
+                    Self::MID..Self::TIP => self.colors[0].lerp(self.colors[1], 0.5),
+                    _ => self.colors[0],
+                };
+                for (face, _) in self.faces() {
+                    let [p, q, r] = points(face);
+                    if (q - p).cross(r - p).length_squared() == 0.0 {
+                        continue;
+                    }
+                    b.tri_smooth([p, q, r], face.map(|i| normals[i]), face.map(pigment));
+                }
+            }
         }
     }
 }
@@ -198,7 +252,7 @@ impl Coat {
             });
         p.matte.res = resolution;
         for lock in self.locks() {
-            lock.emit_shaped(&mut p.matte, &shape);
+            lock.emit_shaped(&mut p.matte, &shape, LockShading::Combed);
         }
     }
 }
@@ -309,6 +363,94 @@ pub(super) fn cap(p: &mut Parts, fringe: Fringe, center: Vec3, radii: Vec2, scal
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_coat_shades_join_continuously_at_each_lock_ring() {
+        use bevy::mesh::VertexAttributeValues;
+        let coat = Coat {
+            center: Vec3::new(0.4, -0.2, 0.7),
+            radii: Vec3::new(0.24, 0.30, 0.19),
+            length: 0.1,
+            flow: Vec3::NEG_Y,
+            color: Vec3::new(0.88, 0.92, 0.96),
+            seed: 17,
+        };
+        let lock = coat.locks().next().unwrap();
+        let mut witness = Parts::default();
+        lock.emit(&mut witness.matte);
+        // The upper ring is shared by the lock's body and taper triangles.
+        let point = witness.matte.surface_triangles().nth(2).unwrap()[1];
+        let mut parts = Parts::creature(None);
+        coat.emit(&mut parts);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let model = parts.finish(
+            &mut meshes,
+            &crate::props::PropMaterials::new(&mut materials),
+        );
+        let mut corners = Vec::new();
+        for part in &model.parts {
+            let mesh = meshes.get(&part.mesh).unwrap();
+            let VertexAttributeValues::Float32x3(positions) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+            else {
+                panic!("positions")
+            };
+            let VertexAttributeValues::Float32x3(normals) =
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap()
+            else {
+                panic!("normals")
+            };
+            let VertexAttributeValues::Float32x4(colors) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+            else {
+                panic!("colors")
+            };
+            for ((p, n), color) in positions.iter().zip(normals).zip(colors) {
+                if Vec3::from(*p).distance(point) < 1e-6 {
+                    corners.push((Vec3::from(*n), *color));
+                }
+            }
+        }
+        assert!(!corners.is_empty(), "the emitted lock ring must be present");
+        let (normal, color) = corners[0];
+        for (other, pigment) in corners {
+            assert_eq!(
+                pigment, color,
+                "a ring vertex changes pigment across a face boundary"
+            );
+            assert!(
+                normal.dot(other) > 0.99,
+                "a ring vertex changes illumination across a face boundary"
+            );
+        }
+    }
+
+    #[test]
+    fn combed_lock_shading_preserves_exact_closed_geometry() {
+        let coat = Coat {
+            center: Vec3::new(0.4, -0.2, 0.7),
+            radii: Vec3::new(0.24, 0.30, 0.19),
+            length: 0.1,
+            flow: Vec3::NEG_Y,
+            color: Vec3::ONE,
+            seed: 17,
+        };
+        for lock in coat.locks().take(12) {
+            // A nonuniform surface sweep must still preserve triangle order.
+            let shape = |p: Vec3| p * Vec3::new(1.17, 1.0, 0.86) + Vec3::Z * p.y * 0.08;
+            let mut flat = Parts::default();
+            lock.emit_shaped(&mut flat.matte, shape, LockShading::Faceted);
+            let mut soft = Parts::default();
+            lock.emit_shaped(&mut soft.matte, shape, LockShading::Combed);
+            assert!(flat
+                .matte
+                .surface_triangles()
+                .eq(soft.matte.surface_triangles()));
+            assert!(!flat.matte.same_pigments(&soft.matte));
+            assert_closed(soft);
+        }
+    }
 
     #[test]
     fn surface_coats_embed_roots_and_comb_tips_over_every_side() {
