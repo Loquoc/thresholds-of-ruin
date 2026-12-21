@@ -193,46 +193,87 @@ fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
     let mut failures = Vec::new();
     for chain in [false, true] {
         let (mut world, root) = fixture(chain);
-        let mut advance = crate::review_script::animation_schedule();
-        let mut refresh = Schedule::default();
-        refresh.add_systems(
-            (
-                refresh_pose,
-                bevy::transform::systems::mark_dirty_trees,
-                bevy::transform::systems::sync_simple_transforms,
-                bevy::transform::systems::propagate_parent_transforms,
-            )
-                .chain(),
-        );
+        // Independent live control: identical creature, motion and inputs,
+        // but no hip-panel solver. This tests pose ownership without freezing
+        // historical animation or engine matrices.
+        let (mut control, control_root) = fixture(chain);
+        assert!(!world.get::<Rig>(root).unwrap().hip_garments.is_empty());
+        let mut control_rig = control.get_mut::<Rig>(control_root).unwrap();
+        assert!(!control_rig.hip_garments.is_empty());
+        control_rig.hip_garments.clear();
+        let mut advance = [
+            crate::review_script::animation_schedule(),
+            crate::review_script::animation_schedule(),
+        ];
+        let mut refresh = std::array::from_fn::<_, 2, _>(|_| {
+            let mut schedule = Schedule::default();
+            schedule.add_systems(
+                (
+                    refresh_pose,
+                    bevy::transform::systems::mark_dirty_trees,
+                    bevy::transform::systems::sync_simple_transforms,
+                    bevy::transform::systems::propagate_parent_transforms,
+                )
+                    .chain(),
+            );
+            schedule
+        });
         let mut velocity = Vec3::ZERO;
+        let mut resting_leg = None;
         for tick in 0..=53 {
-            world.resource_mut::<Time>().advance_by(if tick == 0 {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(20)
-            });
-            if tick > 0 {
-                world.get_mut::<Transform>(root).unwrap().translation += velocity / 50.0;
+            for (i, (w, actor)) in [(&mut world, root), (&mut control, control_root)]
+                .into_iter()
+                .enumerate()
+            {
+                w.resource_mut::<Time>().advance_by(if tick == 0 {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(20)
+                });
+                if tick > 0 {
+                    w.get_mut::<Transform>(actor).unwrap().translation += velocity / 50.0;
+                }
+                advance[i].run(w);
+                if tick == 45 {
+                    w.get_mut::<Anim>(actor).unwrap().act(Move::Strike);
+                    w.entity_mut(actor).insert(PoseRefresh);
+                }
+                refresh[i].run(w);
             }
-            advance.run(&mut world);
             match tick {
                 1 => velocity = Vec3::Z * 0.5,
                 21 => velocity = Vec3::ZERO,
-                45 => {
-                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
-                    world.entity_mut(root).insert(PoseRefresh);
-                }
                 _ => {}
             }
-            refresh.run(&mut world);
-            let Some(pose_index) = [0, 20, 53].iter().position(|&t| t == tick) else {
+            if ![0, 20, 53].contains(&tick) {
                 continue;
-            };
+            }
             let rig = world.get::<Rig>(root).unwrap();
-            for (j, expected) in [J::Hips, J::LegL, J::LegR]
-                .into_iter()
-                .zip(EXPECTED[usize::from(chain)][pose_index])
-            {
+            let control_rig = control.get::<Rig>(control_root).unwrap();
+            let leg = control
+                .get::<GlobalTransform>(control_rig.joint(J::LegL).unwrap())
+                .unwrap()
+                .to_matrix()
+                .to_cols_array();
+            if tick == 0 {
+                resting_leg = Some(leg);
+            } else if tick == 20 {
+                // Inherited hip/leg rotations count as motion too; exclude
+                // translation, which our fixture advances even without gait.
+                assert!(
+                    leg[..12]
+                        .iter()
+                        .zip(&resting_leg.unwrap()[..12])
+                        .any(|(a, b)| (a - b).abs() > 0.001),
+                    "the control must actually change its leg orientation"
+                );
+            }
+            for j in [J::Hips, J::LegL, J::LegR] {
+                let expected = control
+                    .get::<GlobalTransform>(control_rig.joint(j).unwrap())
+                    .unwrap()
+                    .to_matrix()
+                    .to_cols_array();
                 let matrix = world
                     .get::<GlobalTransform>(rig.joint(j).unwrap())
                     .unwrap()
@@ -242,7 +283,7 @@ fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
                     matrix
                         .iter()
                         .zip(expected)
-                        .all(|(a, b)| (*a - f32::from_bits(b)).abs() < 1e-5),
+                        .all(|(a, b)| (*a - b).abs() < 1e-5),
                     "native pose parity chain={chain} tick={tick} joint={j:?} actual={matrix:?}"
                 );
             }
@@ -344,106 +385,6 @@ fn paired_gown_lining_clears_sturdy_bare_thighs_at_rest() {
         }
     }
 }
-
-// Exact captured matrices from armor-join-audit/{plain,chain-only} at0/20/53.
-const EXPECTED: [[[[u32; 16]; 3]; 3]; 2] = [
-    [
-        [
-            [
-                1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 1042404880, 0,
-                1065353216,
-            ],
-            [
-                1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 0, 0, 1060197192, 0, 1032604474,
-                1041475185, 0, 1065353216,
-            ],
-            [
-                1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 0, 0, 1060197192, 0, 3180088122,
-                1041475185, 0, 1065353216,
-            ],
-        ],
-        [
-            [
-                1060194748, 3142570258, 3160597572, 0, 998435183, 1060176158, 1026152121, 0,
-                1012883190, 3173654869, 1060174025, 0, 0, 1038088640, 1044549469, 1065353216,
-            ],
-            [
-                1060194250, 1006589755, 3160222979, 0, 3153968586, 1060196386, 992536976, 0,
-                1012769457, 3139369648, 1060194904, 0, 1032591817, 1036190524, 1044401908,
-                1065353216,
-            ],
-            [
-                1060194749, 3145736802, 3160390344, 0, 3146113136, 1058356008, 3200224740, 0,
-                1012851501, 1052741154, 1058353565, 0, 3180096913, 1036274706, 1044585725,
-                1065353216,
-            ],
-        ],
-        [
-            [
-                1060193979, 1015377373, 0, 0, 3162845286, 1060173072, 1026171219, 0, 981468128,
-                3173651783, 1060176280, 0, 997726192, 1041971488, 1043108711, 1065353216,
-            ],
-            [
-                1060196573, 1004834765, 986414195, 0, 3149923361, 1059322667, 3196514475, 0,
-                3146121754, 1049029914, 1059323085, 0, 1033153670, 1041151820, 1043052963,
-                1065353216,
-            ],
-            [
-                1060196922, 3146948976, 986073770, 0, 999926023, 1059952520, 3188765648, 0,
-                3121933469, 1041282466, 1059952763, 0, 3179533842, 1040935624, 1043052963,
-                1065353216,
-            ],
-        ],
-    ],
-    [
-        [
-            [
-                1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 1042404880, 0,
-                1065353216,
-            ],
-            [
-                1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 0, 0, 1060197192, 0, 1032604474,
-                1041475185, 0, 1065353216,
-            ],
-            [
-                1060197192, 0, 0, 0, 0, 1060197192, 0, 0, 0, 0, 1060197192, 0, 3180088122,
-                1041475185, 0, 1065353216,
-            ],
-        ],
-        [
-            [
-                1060194748, 3142570258, 3160597572, 0, 998435183, 1060176158, 1026152121, 0,
-                1012883190, 3173654869, 1060174025, 0, 0, 1038088640, 1044549469, 1065353216,
-            ],
-            [
-                1060194250, 1006589755, 3160222979, 0, 3153968586, 1060196386, 992536976, 0,
-                1012769457, 3139369648, 1060194904, 0, 1032591817, 1036190524, 1044401908,
-                1065353216,
-            ],
-            [
-                1060194749, 3145736802, 3160390344, 0, 3146113136, 1058356008, 3200224740, 0,
-                1012851501, 1052741154, 1058353565, 0, 3180096913, 1036274706, 1044585725,
-                1065353216,
-            ],
-        ],
-        [
-            [
-                1060193979, 1015377373, 0, 0, 3162845286, 1060173072, 1026171219, 0, 981468128,
-                3173651783, 1060176280, 0, 997726192, 1041971488, 1043108711, 1065353216,
-            ],
-            [
-                1060196573, 1004834765, 986414195, 0, 3149923361, 1059322667, 3196514475, 0,
-                3146121754, 1049029914, 1059323085, 0, 1033153670, 1041151820, 1043052963,
-                1065353216,
-            ],
-            [
-                1060196922, 3146948976, 986073770, 0, 999926023, 1059952520, 3188765648, 0,
-                3121933469, 1041282466, 1059952763, 0, 3179533842, 1040935624, 1043052963,
-                1065353216,
-            ],
-        ],
-    ],
-];
 
 #[test]
 fn composed_rogue_garter_clears_the_resting_skirt() {
