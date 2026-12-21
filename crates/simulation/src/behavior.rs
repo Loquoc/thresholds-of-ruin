@@ -52,6 +52,11 @@ pub struct BehaviorPolicy {
     pub loot: bool,
     pub gold: bool,
     pub flee_percent: u32,
+    /// Heed heard sounds by walking over to look, whatever the disposition.
+    /// Mean creatures always do.
+    pub investigate: bool,
+    /// Shout an alarm to allies on first engaging a foe.
+    pub alarm: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -67,6 +72,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             loot: bool,
             gold: bool,
             flee_percent: u32,
+            investigate: bool,
+            alarm: bool,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         let policy = Self {
@@ -79,6 +86,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             loot: fields.loot,
             gold: fields.gold,
             flee_percent: fields.flee_percent,
+            investigate: fields.investigate,
+            alarm: fields.alarm,
         };
         if !policy.valid() {
             return Err(serde::de::Error::custom("invalid behavior policy"));
@@ -98,6 +107,8 @@ impl Default for BehaviorPolicy {
             loot: false,
             gold: false,
             flee_percent: 25,
+            investigate: true,
+            alarm: true,
         }
     }
 }

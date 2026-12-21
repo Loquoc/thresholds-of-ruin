@@ -2102,6 +2102,8 @@ struct BehaviorPolicy {
     gold: bool,
     #[serde(deserialize_with = "stored_flee")]
     flee_percent: u32,
+    investigate: bool,
+    alarm: bool,
 }
 
 fn stored_flee<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -4726,7 +4728,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 37;
+const CONTENT_PACKAGE_FORMAT: u32 = 38;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.
@@ -4879,7 +4881,7 @@ mod ordered_strike_save_tests {
             tor_simulation::limits::NUMERIC as u64 + 1,
             u64::MAX,
         ] {
-            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25});
+            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true});
             assert_eq!(
                 crate::storage::codec::strict::<Owned<crate::creature_authoring::BehaviorPolicy>>(
                     &serde_json::to_vec(&value).unwrap()

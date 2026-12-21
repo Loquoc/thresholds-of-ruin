@@ -39,6 +39,7 @@ free equipment path or a reaction selected after inspecting a private result.
 | Input/state | Meaning and limit |
 | --- | --- |
 | Species disposition and memory | Passive/Mean acquisition and actor-active engagement expiry; an AI profile does not replace these |
+| Species `investigate` and `alarm` | Whether heard sounds install alerts whatever the disposition, and whether first engagement shouts an alarm; both default on. See [sound](#sound) |
 | Resolved profile | Independent idle, doors, care, equipment, useful loot, Gold and flee permissions; birth stock does not grant tactics |
 | Disclosed decision snapshot | Current visible actors/cells, owned inventory, permitted contacts/interactions; not hidden positions or defenses |
 | Personal navigation | Learned directed links, orientation and terrain, not unseen current topology |
@@ -398,6 +399,48 @@ retains the original source-only finding and its subsequent confirmation.
 - Gold under an actor can be useful while idle roaming is disabled, if the
   independent Gold policy permits it. A distant Gold detour still requires the
   appropriate movement policy and remembered route.
+
+## Sound
+
+Creatures hear fights, footsteps, doors and alarm shouts
+([sound.rs](../../crates/simulation/src/sound.rs)). A sound carries from one
+cell by axis steps over physical geometry, through portals and rotated links
+but not abstract stairs ([`World::sound_field`](../../crates/world/src/sound.rs)).
+Walls stop it, a closed door costs four steps and an open door one. A listener
+hears a sound when its own cell is within the sound's loudness, plus one step for
+effective Awareness 5 to 8 or two from 9:
+
+| Sound | Loudness | Made by | Heeded by |
+| --- | ---: | --- | --- |
+| Attack | 6 | A hostile ability, from the attacker's cell and, if it reaches, the impact cell | Every eligible listener, as before |
+| Door | 5 | An actor opening or closing a door; script door effects are silent | Listeners hostile to the actor that moved it |
+| Footsteps | 3 | A committed move, unless the mover flies, hovers, is stationary or has continual Stealth | Listeners hostile to the mover |
+| Shout | 10 | An AI actor with `alarm` when it first engages a foe | The shouter's allies: same faction, neither hostile to the other |
+
+A heeding listener that is awake installs an anonymous alert at the sound's
+cell; for an attack it prefers the attacker's cell to the impact. A listener
+never learns who made a sound, only where. The hostility and alliance filters
+stand for a creature knowing its own kind's tread; they convey no identity.
+
+A naturally sleeping listener rolls its own hearing check for a heard attack or
+door and, if it passes, wakes with the alert. A shout wakes allies without a
+check. Footsteps never wake a sleeper.
+
+Alerts go to mean creatures and to any creature whose species keeps the
+default `investigate`, so passive creatures walk over to look; they still
+acquire no target unless their disposition allows it. Content switches either
+behavior off in the species behavior record:
+
+```toml
+behavior = { disposition = "passive", investigate = false, alarm = false }
+```
+
+A shout costs no time. It is emitted when the actor's committed decision
+installs an engagement where none was live, so a creature shouts once per
+engagement. Listener discovery uses the observer footprints: a listener whose
+footprint (what it sees, and its own cell's region) misses every region a sound
+reaches is proven out of earshot without reading it. Characters do not yet
+receive messages for what they hear.
 
 ## Behavior counts
 

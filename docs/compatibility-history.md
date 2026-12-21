@@ -4,6 +4,9 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 108 separates future item recipes from realized stacks. Finish
+existing format-107 games with the [format-107 build](https://github.com/Loquoc/thresholds-of-ruin/blob/1aa48cbf9b380bbf47eccf8d6d5eb0b588e5b8b1/README.md#play-from-source).
+
 Save format 107 issues queued-intention identities from the region of
 the actor that queued them and records each region's counter. Finish existing
 format-106 games with the [format-106 build](https://github.com/Loquoc/thresholds-of-ruin/blob/2e2f6004150dcb0c4f2ee97de4aaff825ad5cd3d/README.md#play-from-source).

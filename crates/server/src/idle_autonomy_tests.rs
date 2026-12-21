@@ -229,6 +229,8 @@ fn all_fifteen_rogue_species_compile_exact_defaults_and_only_named_flee_override
             let mut expected_behavior = expected_profile(idle, tools, 25);
             expected_behavior["disposition"] = json!(disposition);
             expected_behavior["memory_ticks"] = json!(1000);
+            expected_behavior["investigate"] = json!(true);
+            expected_behavior["alarm"] = json!(true);
             assert_eq!(
                 serde_json::to_value(package.manifest.creatures.species[&species].behavior)
                     .unwrap(),

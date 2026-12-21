@@ -453,15 +453,23 @@ impl Game {
         }
         let mut additional_outcomes = Vec::with_capacity(additional.len());
         candidate.apply_action_effect(&prepared, additional, &mut additional_outcomes)?;
+        let mut shout = false;
         if let Some((ai, behavior)) = ai {
+            let engaged = candidate.engaged(id);
             candidate.combat.ai.insert(id, ai);
             candidate.install_behavior(id, behavior)?;
             candidate.reconcile_recovery_contexts()?;
+            shout = !engaged
+                && candidate.engaged(id)
+                && candidate.actors[&id]
+                    .behavior_policy()
+                    .is_some_and(|policy| policy.alarm);
         }
         if enter_lair_sleep {
             candidate.commit_lair_sleep(id)?;
         }
         candidate.sync_actor_lifecycle(id)?;
+        candidate.emit_action_sounds(id, &prepared.kind, shout)?;
         let outcome = candidate.finish_action(prepared, &additional_outcomes)?;
         candidate.reconcile_passive_discovery()?;
         candidate.reconcile_awareness()?;
@@ -472,6 +480,45 @@ impl Game {
         candidate.commit_settled();
         *self = candidate;
         Ok((outcome, additional_outcomes))
+    }
+
+    /// Whether `id` holds an engagement at its own clock.
+    fn engaged(&self, id: ActorId) -> bool {
+        self.actors
+            .get(&id)
+            .is_some_and(|actor| actor.engagement_at(self.actor_clock(id)).is_some())
+    }
+
+    /// The sounds a committed action makes: an alarm shout when the actor
+    /// first engaged a foe, footsteps into the cell it moved to, and a door
+    /// it opened or closed. Attacks make their sound as they resolve.
+    fn emit_action_sounds(
+        &mut self,
+        id: ActorId,
+        kind: &OutcomeKind,
+        shout: bool,
+    ) -> Result<(), GameError> {
+        let Some(actor) = self.actors.get(&id).filter(|actor| actor.alive()) else {
+            return Ok(());
+        };
+        let at = actor.location;
+        let silent = actor.moves_silently();
+        if shout {
+            self.emit_sound(id, at, crate::sound::Sound::Shout)?;
+        }
+        match *kind {
+            OutcomeKind::Moved { to, .. } if to == at && !silent => {
+                self.emit_sound(id, to, crate::sound::Sound::Footsteps)
+            }
+            OutcomeKind::DoorChanged { door, .. } => {
+                let door_at = self
+                    .world
+                    .door_location(door)
+                    .ok_or(GameError::DoorUnavailable)?;
+                self.emit_sound(id, door_at, crate::sound::Sound::Door)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn select_stair_landing(&mut self, prepared: &mut PreparedAction) {

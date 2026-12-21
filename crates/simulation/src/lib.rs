@@ -110,6 +110,7 @@ mod lifecycle;
 pub mod linked_hold;
 mod linked_regions;
 mod mapping_chart;
+mod sound;
 pub use mapping_chart::{MappingPlayerPosition, MappingPresentation};
 mod mapping_history;
 mod natural_rest;

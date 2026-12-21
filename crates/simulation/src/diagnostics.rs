@@ -79,8 +79,17 @@ work_counters! {
     /// reconciliation reaches their footprint.
     awareness_observers_unaffected => awareness_observers_unaffected(),
     /// Attack listeners skipped because neither the attacker's body nor the
-    /// impact point lies in their footprint.
+    /// attack's sound reaches their footprint.
     attack_listeners_unaffected => attack_listeners_unaffected(),
+    /// Attack listeners read but dismissed without scene work: they hear
+    /// nothing and their footprint misses the attacker's body.
+    attack_listeners_unheard => attack_listener_unheard(),
+    /// Footsteps, doors and shouts that looked for listeners.
+    sounds_emitted => sound_emitted(),
+    /// AI actors those sounds' fields could reach, before hearing range.
+    sound_listeners => sound_listener_candidates(listeners),
+    /// Listeners that heard such a sound and heeded its kind.
+    sounds_heeded => sound_heeded(),
     /// Actors whose map disclosure inputs were compared after a transition.
     map_disclosure_examinations => map_disclosure_examination(),
     /// Preparation owners whose visit was skipped because nothing their
@@ -169,10 +178,10 @@ work_counters! {
     raw_world_fact_builds,
     /// Distinct (location, frame) occurrences visited by those raw World-fact builds.
     raw_world_fact_cells,
-    /// Physical range-six hearing scenes actually resolved, excluding cached reuse.
-    hearing_scene_builds,
-    /// Returned sight-cell occurrences used to build those hearing geometries.
-    hearing_scene_cells,
+    /// Sound fields flooded, for attacks and other sounds.
+    sound_fields,
+    /// Cells those sound fields reached.
+    sound_field_cells,
     /// Actor payloads cloned by table mutation or owned removal/replacement.
     /// Historical field name; this is not the number of whole-table detaches.
     actor_table_copies => actor_table_copy(count),
@@ -329,9 +338,9 @@ pub(crate) fn projection_location_index(cells: usize) {
     add(|c| &c.projection_location_cells, cells);
 }
 
-pub(crate) fn hearing_scene(cells: usize) {
-    add(|c| &c.hearing_scene_builds, 1);
-    add(|c| &c.hearing_scene_cells, cells);
+pub(crate) fn sound_field(cells: usize) {
+    add(|c| &c.sound_fields, 1);
+    add(|c| &c.sound_field_cells, cells);
 }
 
 pub(crate) fn raw_world_facts(cells: usize) {

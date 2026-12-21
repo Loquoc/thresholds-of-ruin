@@ -494,8 +494,8 @@ centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms, wraiths, and
 yetis. Orc behavior and the xeroc's hidden ambush are unchanged.
 
 A naturally sleeping creature wakes on expiry, a successful perception check
-against a hostile, a successful check when hearing combat, or a direct attack
-even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
+against a hostile, a successful check on hearing a loud sound such as combat or
+a door, an allied alarm shout, or a direct attack even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
 awake interval of 1,200–2,400 ticks. While awake, even a passive resident can
 engage a perceived hostile on its ordinary turn without being attacked first.
 After that interval, an idle creature may
@@ -1473,9 +1473,10 @@ these fields configure permissions, not a separate combat engine.
 
 A species may author a `behavior` record. Its resolved policy contains
 `disposition`, `idle`, `memory_ticks`, `doors`, `care`, `equipment`, `loot`,
-`gold` and `flee_percent`. Omitting behavior gives conservative passive acquisition with
+`gold`, `flee_percent`, `investigate` and `alarm`. Omitting behavior gives conservative passive acquisition with
 exploration, a 1,000-tick memory, no door use, care, equipment, looting or Gold
-interest, and a 25% Health flee threshold. Disposition and the actor-active memory bound remain species-owned
+interest, a 25% Health flee threshold, and investigation of heard sounds and
+alarm shouts left on. Omitted `investigate` and `alarm` fields default to on. Disposition and the actor-active memory bound remain species-owned
 through controller changes; see
 [behavior and provocation](creature-rules.md#creature-behavior-and-provocation).
 
@@ -1498,6 +1499,8 @@ Unknown names and invalid values are rejected.
 | `loot` | Permit bounded pickup of personally known, useful equipment and supplies |
 | `gold` | Permit pursuit and pickup of personally known reachable Gold after self-preservation and retaliation, before idle exploration |
 | `flee_percent` | Low-Health flee threshold from 0 through 100 inclusive; 0 disables that threshold |
+| `investigate` | Heed heard sounds by installing an alert even when not `mean`; default on. See [sound](ai.md#sound) |
+| `alarm` | Shout to allies on first engaging a foe, waking them; default on |
 
 `wait` still permits useful care, equipment changes, pickup underfoot and
 opening reachable doors when the corresponding policies allow them. It does not suppress hostile acquisition,

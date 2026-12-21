@@ -68,7 +68,6 @@ impl FootprintIndex {
         // change, and the region index is already right.
         if let Some(old) = self.entries.get_mut(&observer) {
             if old.regions == footprint.regions {
-                // `seen` is not indexed, so it needs no index change.
                 *old = footprint;
                 return;
             }
@@ -152,14 +151,10 @@ struct Generation {
 struct Footprint {
     stamp: MutationStamp,
     selected: bool,
-    /// Regions the observer can see, sense or hear: what its projection reads.
+    /// Regions the observer can see or sense by local awareness, and its own
+    /// cell's region: what its projection, eye scene and physical contact
+    /// read, and where a sound must reach for it to hear.
     regions: Arc<BTreeSet<RegionId>>,
-    /// The subset it can see or sense by local awareness, without hearing:
-    /// what its eye scene and physical contact read.
-    seen: Arc<BTreeSet<RegionId>>,
-    /// The cells it hears, which an attack sound alert tests one by one.
-    /// Every one lies in `regions`.
-    heard: Arc<BTreeSet<tor_world::Location>>,
 }
 
 impl Footprint {
@@ -171,12 +166,7 @@ impl Footprint {
 
     /// See [`FootprintView::unseen`].
     fn unseen(&self, regions: &BTreeSet<RegionId>) -> bool {
-        disjoint(&self.seen, regions)
-    }
-
-    /// See [`AscendingFootprints::unreached`].
-    fn unreached(&self, bodies: &BTreeSet<RegionId>, sounds: &[tor_world::Location]) -> bool {
-        disjoint(&self.seen, bodies) && sounds.iter().all(|at| !self.heard.contains(at))
+        disjoint(&self.regions, regions)
     }
 }
 
@@ -286,28 +276,10 @@ impl FootprintView<'_> {
         Excluded(excluded)
     }
 
-    /// Whether `observer`'s whole recorded footprint, hearing included,
-    /// misses `regions`: the region-level proof the narrower ones below
-    /// refine, kept for tests that contrast them.
-    #[cfg(test)]
-    pub(crate) fn unaffected(
-        &self,
-        observer: ActorId,
-        stamp: MutationStamp,
-        regions: &BTreeSet<RegionId>,
-    ) -> bool {
-        self.current
-            && self.index.entries.get(&observer).is_some_and(|entry| {
-                entry.stamp == stamp
-                    && entry.selected == (self.game.combat.selected == Some(observer))
-                    && entry.regions.is_disjoint(regions)
-            })
-    }
-
     /// Whether `observer`'s recorded footprint, noted when its record bore
     /// `stamp`, proves that nothing in `regions` can reach its eye scene or
-    /// physical contact. Hearing is left out, so it serves only checks that
-    /// never read what the observer hears. Reads no actor: the caller
+    /// physical contact, nor a sound whose regions are `regions` reach its
+    /// cell. Reads no actor: the caller
     /// establishes that the record still bears `stamp`. False whenever that
     /// is unproven: without a current entry, for a hallucinating observer,
     /// whose projection follows its clock and so has no entry, and across
@@ -320,20 +292,6 @@ impl FootprintView<'_> {
     ) -> bool {
         self.noted(observer, stamp, self.index.entries.get(&observer))
             .is_some_and(|entry| entry.unseen(regions))
-    }
-
-    /// The canonical per-observer check behind
-    /// [`AscendingFootprints::unreached`].
-    #[cfg(any(test, debug_assertions))]
-    pub(crate) fn unreached(
-        &self,
-        observer: ActorId,
-        stamp: MutationStamp,
-        bodies: &BTreeSet<RegionId>,
-        sounds: &[tor_world::Location],
-    ) -> bool {
-        self.noted(observer, stamp, self.index.entries.get(&observer))
-            .is_some_and(|entry| entry.unreached(bodies, sounds))
     }
 
     /// `entry`, if it is `observer`'s current footprint noted at `stamp`.
@@ -391,23 +349,6 @@ impl AscendingFootprints<'_, '_> {
             .noted(observer, stamp, self.entries.get(observer))
             .is_some_and(|entry| entry.unseen(regions))
     }
-
-    /// Whether `observer`'s recorded footprint, noted when its record bore
-    /// `stamp`, proves that it can see no body standing in `bodies` and hear
-    /// none of `sounds`: an attack's source body regions and the cells its
-    /// sound comes from. Reads no actor, like [`FootprintView::unseen`].
-    /// `observer` must not precede the last one asked about.
-    pub(crate) fn unreached(
-        &mut self,
-        observer: ActorId,
-        stamp: MutationStamp,
-        bodies: &BTreeSet<RegionId>,
-        sounds: &[tor_world::Location],
-    ) -> bool {
-        self.view
-            .noted(observer, stamp, self.entries.get(observer))
-            .is_some_and(|entry| entry.unreached(bodies, sounds))
-    }
 }
 
 impl Game {
@@ -451,10 +392,7 @@ impl Game {
                 continue;
             }
             let scene = self.scene_snapshot_shared(observer)?;
-            let regions = scene
-                .footprint_regions(self)
-                .map(|regions| (regions, scene.seen_regions(self), scene.heard_cells(self)));
-            noted.push((observer, stamp, regions));
+            noted.push((observer, stamp, Some(scene.seen_regions(self))));
         }
         let mut index = self.lifecycle.footprints.lock();
         if index.generation.as_ref() != Some(&generation) {
@@ -462,26 +400,16 @@ impl Game {
             index.generation = Some(generation);
         }
         for (observer, stamp, regions) in noted {
-            let Some((regions, seen, heard)) = regions else {
+            let Some(regions) = regions else {
                 index.remove(observer);
                 continue;
             };
-            debug_assert!(
-                seen.is_subset(&regions),
-                "seen regions are footprint regions"
-            );
-            debug_assert!(
-                heard.iter().all(|at| regions.contains(&at.region)),
-                "heard cells are in footprint regions"
-            );
             index.insert(
                 observer,
                 Footprint {
                     stamp,
                     selected: self.combat.selected == Some(observer),
                     regions,
-                    seen,
-                    heard,
                 },
             );
         }

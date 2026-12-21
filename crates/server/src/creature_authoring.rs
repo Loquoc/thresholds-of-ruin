@@ -479,6 +479,8 @@ pub struct BehaviorPolicy {
     pub loot: bool,
     pub gold: bool,
     pub flee_percent: u32,
+    pub investigate: bool,
+    pub alarm: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -503,6 +505,10 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             gold: bool,
             #[serde(default = "default_flee")]
             flee_percent: u32,
+            #[serde(default = "default_true")]
+            investigate: bool,
+            #[serde(default = "default_true")]
+            alarm: bool,
         }
         let fields: Fields = named_map(d)?;
         if fields.memory_ticks > s::limits::NUMERIC as u64 || fields.flee_percent > 100 {
@@ -520,8 +526,13 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             loot: fields.loot,
             gold: fields.gold,
             flee_percent: fields.flee_percent,
+            investigate: fields.investigate,
+            alarm: fields.alarm,
         })
     }
+}
+fn default_true() -> bool {
+    true
 }
 fn default_disposition() -> Disposition {
     Disposition::Passive
@@ -547,6 +558,8 @@ impl Default for BehaviorPolicy {
             loot: false,
             gold: false,
             flee_percent: default_flee(),
+            investigate: true,
+            alarm: true,
         }
     }
 }
@@ -569,6 +582,8 @@ impl BehaviorPolicy {
             loot: self.loot,
             gold: self.gold,
             flee_percent: self.flee_percent,
+            investigate: self.investigate,
+            alarm: self.alarm,
         }
     }
 }
@@ -1887,6 +1902,37 @@ mod awareness_authoring_tests {
             .unwrap();
             assert!(authored.compile().is_err());
         }
+    }
+
+    #[test]
+    fn sound_behavior_defaults_on_and_compiles_authored_opt_outs() {
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source).unwrap();
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            (policy.investigate, policy.alarm)
+        };
+        assert_eq!(compiled(None), (true, true), "omitted fields default on");
+        assert_eq!(
+            compiled(Some(json!({"disposition":"mean","investigate":false}))),
+            (false, true)
+        );
+        assert_eq!(
+            compiled(Some(json!({"disposition":"mean","alarm":false}))),
+            (true, false)
+        );
+        let toml: BehaviorPolicy =
+            toml::from_str("disposition = 'passive'\ninvestigate = false\nalarm = false\n")
+                .unwrap();
+        assert_eq!((toml.investigate, toml.alarm), (false, false));
+        assert!(toml::from_str::<BehaviorPolicy>("investigate = 'yes'\n").is_err());
     }
 }
 
