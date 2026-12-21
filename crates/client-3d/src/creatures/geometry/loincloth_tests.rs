@@ -770,7 +770,7 @@ fn loincloth_no_support_preserves_exact_original_recipe() {
 }
 
 #[test]
-fn native_orc_warm_loincloth_reuses_shared_meshes_without_mutation() {
+fn native_orc_warm_loincloth_reuses_template_without_shared_animated_meshes() {
     let look = Look::with_choice(
         CreatureModel::Orc,
         17,
@@ -779,7 +779,8 @@ fn native_orc_warm_loincloth_reuses_shared_meshes_without_mutation() {
             ..default()
         }),
     );
-    let (mut world, _, mut library, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+    let (mut world, first_rig, mut library, mut meshes) =
+        super::super::rogue_tests::spawn_one(&look);
     let used = meshes.iter().map(|(id, _)| id).collect();
     let models = library.prepared_models(&used);
     let (_, model) = models
@@ -797,7 +798,20 @@ fn native_orc_warm_loincloth_reuses_shared_meshes_without_mutation() {
             )
         })
         .collect();
-    let count = meshes.len();
+    let actual = |world: &World, rig: &Rig| -> HashSet<_> {
+        drape_parts(world, rig)
+            .into_iter()
+            .filter(|part| part.role == "loincloth")
+            .map(|part| part.mesh.id())
+            .collect()
+    };
+    let first = actual(&world, &first_rig);
+    assert_eq!(first.len(), handles.len());
+    assert!(
+        first.is_disjoint(&handles),
+        "CPU templates must not be rendered directly"
+    );
+    let before_cache = meshes.len();
     let parent = world.spawn(Transform::default()).id();
     let mut queue = bevy::ecs::world::CommandQueue::default();
     let rig = super::super::spawn(
@@ -808,27 +822,31 @@ fn native_orc_warm_loincloth_reuses_shared_meshes_without_mutation() {
         &look,
     );
     queue.apply(&mut world);
-    let attached: HashSet<_> = rig
-        .drapes
-        .iter()
-        .flat_map(|(entity, _)| {
-            world
-                .get::<Children>(*entity)
-                .into_iter()
-                .flat_map(|children| children.iter())
-        })
-        .filter_map(|child| world.get::<Mesh3d>(child).map(|mesh| mesh.0.id()))
-        .filter(|id| handles.contains(id))
-        .collect();
-    assert_eq!(
-        attached, handles,
-        "warm wearer attaches the same cached cloth and hardware handles"
+    let attached = actual(&world, &rig);
+    assert_eq!(attached.len(), handles.len());
+    assert!(
+        first.is_disjoint(&attached) && handles.is_disjoint(&attached),
+        "each wearer has its own animated cloth, with one immutable shared template"
     );
     assert_eq!(
-        meshes.len(),
-        count,
-        "static fit allocates no per-wearer meshes"
+        meshes.len() - before_cache,
+        rig.hip_garments.len(),
+        "warm native wearer allocates only its fitted copies"
     );
+    for source in &snapshot {
+        let template = meshes.get(&source.0).unwrap();
+        for actual in [&first, &attached] {
+            assert!(
+                actual.iter().any(|id| {
+                    let mesh = meshes.get(*id).unwrap();
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                        == template.attribute(Mesh::ATTRIBUTE_POSITION)
+                        && mesh.indices() == template.indices()
+                }),
+                "private copy keeps the authored topology and points"
+            );
+        }
+    }
     for (handle, before) in snapshot {
         assert_eq!(
             format!("{:?}", meshes.get(&handle).unwrap()),
@@ -1103,6 +1121,9 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             let front = |faces: &[[Vec3; 3]], xy: Vec2| {
                 faces.iter().filter_map(|t| depth(*t, xy)).reduce(f32::max)
             };
+            let back = |faces: &[[Vec3; 3]], xy: Vec2| {
+                faces.iter().filter_map(|t| depth(*t, xy)).reduce(f32::min)
+            };
             let (rest, rest_legs) = sample(app.world());
             // Only neutral samples with both cloth and thigh present, and with
             // cloth at either side of the point, are interior witnesses.
@@ -1132,6 +1153,14 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             let mut checked = 0;
             let mut missing = 0;
             let mut penetration = 0.0_f32;
+            let mut rear_penetration = 0.0_f32;
+            let mut rear_checked = 0;
+            let mut rear_missing = 0;
+            let mut closed = 0;
+            let mut impossible = 0;
+            let mut largest_empty = 0.0_f32;
+            let mut outside_shear = 0;
+            let mut shear_error = 0.0_f32;
             for tick in 0..72 {
                 app.world_mut()
                     .get_mut::<Transform>(root)
@@ -1142,14 +1171,57 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                     continue;
                 }
                 let (fabric, legs) = sample(app.world());
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let inverse = frame(world, rig.joint(J::Hips).unwrap()).inverse();
+                let slopes = [J::LegL, J::LegR].map(|joint| {
+                    let down = (inverse * frame(world, rig.joint(joint).unwrap()))
+                        .transform_vector3(Vec3::NEG_Y)
+                        .normalize_or_zero();
+                    (down.z / (-down.y).max(0.55)).clamp(-0.85, 0.85)
+                });
                 for &xy in &stations {
-                    let Some(leg) = front(&legs, xy).filter(|z| *z > 0.0) else {
+                    let Some(leg_front) = front(&legs, xy) else {
                         continue;
                     };
-                    checked += 1;
-                    match front(&fabric, xy).filter(|z| *z > 0.0) {
-                        Some(cloth) => penetration = penetration.max(leg - cloth),
-                        None => missing += 1,
+                    let leg_back = back(&legs, xy).unwrap();
+                    if leg_front > 0.0 {
+                        checked += 1;
+                        match front(&fabric, xy).filter(|z| *z > 0.0) {
+                            Some(cloth) => penetration = penetration.max(leg_front - cloth),
+                            None => missing += 1,
+                        }
+                    }
+                    let rest_front = front(&rest, xy).unwrap();
+                    // Use the outermost faces, a generous zero-margin interval.
+                    // If even this interval is empty, a common z translation
+                    // cannot fit the leg without changing the local cut/depth.
+                    if let Some(rest_back) = back(&rest, xy).filter(|z| *z < 0.0) {
+                        if leg_back < 0.0 {
+                            rear_checked += 1;
+                            match back(&fabric, xy).filter(|z| *z < 0.0) {
+                                Some(cloth) => {
+                                    rear_penetration = rear_penetration.max(cloth - leg_back)
+                                }
+                                None => rear_missing += 1,
+                            }
+                        }
+                        closed += 1;
+                        let low = leg_front - rest_front;
+                        let high = leg_back - rest_back;
+                        if low > high {
+                            impossible += 1;
+                            largest_empty = largest_empty.max(low - high);
+                        } else {
+                            let t = (-xy.y).max(0.0);
+                            let w = (xy.x * 1.5 + t * 0.5).clamp(0.0, t);
+                            let shift = slopes[1] * (t - w) + slopes[0] * w;
+                            let error = (low - shift).max(shift - high).max(0.0);
+                            if error > 0.008 {
+                                outside_shear += 1;
+                            }
+                            shear_error = shear_error.max(error);
+                        }
                     }
                 }
             }
@@ -1157,8 +1229,13 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                 checked > 30,
                 "{model:?}/{woman}/{build}: actual moving thigh witnesses"
             );
-            if missing > 0 || penetration > 0.008 {
-                failures.push(format!("{model:?}/{woman}/{build}: missing={missing}, maximum penetration={penetration:.4} m"));
+            assert!(
+                rear_checked > 10,
+                "{model:?}/{woman}/{build}: actual moving rear thigh witnesses"
+            );
+            println!("{model:?}/{woman}/{build}: closed={closed}, impossible={impossible}, max-empty={largest_empty:.4} m, outside-shear={outside_shear}, max-shear-error={shear_error:.4} m");
+            if missing > 0 || penetration > 0.008 || rear_missing > 0 || rear_penetration > 0.008 {
+                failures.push(format!("{model:?}/{woman}/{build}: front missing={missing}, penetration={penetration:.4} m; rear missing={rear_missing}, penetration={rear_penetration:.4} m"));
             }
         }
     }

@@ -473,7 +473,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     });
     let detail_support = if trailing {
         ghost::train(kit, hips, body, &figure.look);
-        Vec::new()
+        garment_details::DetailSupport::default()
     } else {
         skirts(kit, &figure, hips)
     };
@@ -1718,8 +1718,8 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
 
 /// The head, face, hair and headwear.
 /// Skirts, a jerkin's peplum and a fitted robe, layered over the hips.
-fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::PanelSupport> {
-    let mut detail_support = Vec::new();
+fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::DetailSupport {
+    let mut detail_support = garment_details::DetailSupport::default();
     let fit_details = matches!(
         figure.outfit.details.hip,
         Some(
@@ -1743,6 +1743,39 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         ref waist_support,
         ..
     } = figure;
+    let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
+    // Use one shared fit only when every lower support has a short,
+    // independently fitted pattern. Full robes and equipment aprons keep
+    // their own contact ownership.
+    let short_recipe =
+        |skirt: Skirt| skirt.length <= body.thigh.length && skirt.leg_relief.is_none();
+    let shear = fit_details
+        && !blocky
+        && !furry
+        && outfit.robe.is_none()
+        && l.equipment
+            .outerwear()
+            .and_then(equipment_outerwear::lower_length)
+            .is_none()
+        && garment_details::support_extent(outfit.details.hip)
+            .is_some_and(|n| n <= body.thigh.length)
+        && outfit.skirt.is_none_or(|skirt| {
+            short_recipe(skirt)
+                && skirt
+                    .layers
+                    .into_iter()
+                    .flatten()
+                    .all(|layer| short_recipe(layer.resolve(skirt)))
+        })
+        && armor_panel.is_none_or(short_recipe)
+        && match outfit.outer {
+            Some(Outer::Shell {
+                peplum: Some(peplum),
+                ..
+            }) => peplum.length <= body.thigh.length,
+            _ => true,
+        };
+    detail_support.shear = shear;
     // Resolve the lower layer once so the tunic emitter and outer fit share
     // its cut, folds, phase and placement.
     let skirt_surface = |skirt: Skirt, layer: u8| {
@@ -1753,7 +1786,18 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         } * skirt.fullness
             * (1.0 - 0.025 * f32::from(layer));
         let length = skirt.length;
-        let cut = skirt_cut(body, flare, length, trousered, skirt.cutaway);
+        let cut = if shear {
+            skirt_cut_with_depth_ease(
+                body,
+                flare,
+                length,
+                trousered,
+                skirt.cutaway,
+                skirt_motion::DepthShear::depth_ease(),
+            )
+        } else {
+            skirt_cut(body, flare, length, trousered, skirt.cutaway)
+        };
         let mut surface = ClothSurface::new(
             cut,
             length,
@@ -1781,7 +1825,6 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         // raised gowns. A waist ring and thigh clearance miss the belly.
         surface.fit_pelvis(body)
     };
-    let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
     let outfit_base = u8::from(armor_panel.is_some());
     let mut skirt_stack = Vec::new();
     if let Some(skirt) = outfit.skirt.filter(|_| !blocky && !furry) {
@@ -1828,7 +1871,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     // A shared thigh deformation only applies while every layer ends above
     // the knee. Aprons and robes already have separate contact ownership.
     let thigh_following = outfit.robe.is_none()
-        && !fit_details
+        && (!fit_details || shear)
         && l.equipment.outerwear() != Some(outfit::outerwear::OuterwearAppearance::Apron)
         && skirt_stack
             .iter()
@@ -1838,6 +1881,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             .and_then(equipment_outerwear::lower_length)
             .is_none_or(|length| length <= body.thigh.length);
     let belted = thigh_following
+        && !fit_details
         && outfit.belt
         && !figure.fitted_robe
         && (figure.belted_tunic()
@@ -2000,11 +2044,13 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             }
         }
         if fit_details {
-            detail_support.push(garment_details::PanelSupport::Skirt {
-                surface: surface.clone(),
-                skirt: Box::new(skirt),
-                scale: skirt_scale,
-            });
+            detail_support
+                .panels
+                .push(garment_details::PanelSupport::Skirt {
+                    surface: surface.clone(),
+                    skirt: Box::new(skirt),
+                    scale: skirt_scale,
+                });
         }
         let build = |p: &mut Parts| {
             let b = if skirt.sheer {
@@ -2044,6 +2090,8 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 relief,
                 build,
             )
+        } else if shear {
+            kit.sheared_garment(hips, Drape::Skirt(skirt.length), &name, skirt_scale, build)
         } else if thigh_following {
             kit.short_garment(
                 hips,
@@ -2112,20 +2160,36 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             );
         }
         if fit_details {
-            detail_support.push(garment_details::PanelSupport::Peplum {
-                surface: surface.clone(),
-                color: peplum.color,
-                trim: peplum.trim,
-                offset,
-            });
+            detail_support
+                .panels
+                .push(garment_details::PanelSupport::Peplum {
+                    surface: surface.clone(),
+                    color: peplum.color,
+                    trim: peplum.trim,
+                    offset,
+                });
         }
-        kit.drape(
-            hips,
-            Transform::from_translation(offset),
-            Drape::Skirt(peplum.length),
-            "peplum",
-            |p| draped_cloth(&mut p.satin, surface, peplum.color, peplum.trim),
-        );
+        if shear {
+            let entity = kit.sheared_garment(
+                hips,
+                Drape::Skirt(peplum.length),
+                "peplum",
+                Vec3::ONE,
+                |p| {
+                    p.set_transform(Affine3A::from_translation(offset));
+                    draped_cloth(&mut p.satin, surface, peplum.color, peplum.trim);
+                },
+            );
+            kit.rig.skirt_layers.push(entity);
+        } else {
+            kit.drape(
+                hips,
+                Transform::from_translation(offset),
+                Drape::Skirt(peplum.length),
+                "peplum",
+                |p| draped_cloth(&mut p.satin, surface, peplum.color, peplum.trim),
+            );
+        }
     }
     if let Some(robe) = outfit.robe {
         let sashes = [(0.05f32, 0.32f32), (0.085, 0.26)].map(|(dx, end)| super::robe::SashTail {

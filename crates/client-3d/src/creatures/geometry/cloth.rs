@@ -1146,6 +1146,18 @@ pub(in crate::creatures) fn skirt_cut(
     trousered: bool,
     cutaway: bool,
 ) -> SkirtCut {
+    skirt_cut_with_depth_ease(body, flare, length, trousered, cutaway, 1.0)
+}
+
+/// Resolve swept depth into the anatomical envelope before fitting layers.
+pub(super) fn skirt_cut_with_depth_ease(
+    body: HumanoidBody,
+    flare: f32,
+    length: f32,
+    trousered: bool,
+    cutaway: bool,
+    depth_ease: f32,
+) -> SkirtCut {
     use super::anatomy::{HIP_SCALE, LIMB_SCALE};
     let b = body.build;
     let thigh = body.thigh;
@@ -1164,7 +1176,7 @@ pub(in crate::creatures) fn skirt_cut(
                 let hit = form.onto(Vec3::new(0.0, along, 0.0) + out * 0.25, -out);
                 (form.distance(hit).abs() < 0.002).then(|| {
                     let worn = hit * LIMB_SCALE + out * (ease_room + CLEARANCE);
-                    Vec2::new(root.x + worn.x, worn.z)
+                    Vec2::new(root.x + worn.x, worn.z * depth_ease)
                 })
             })
             .collect()

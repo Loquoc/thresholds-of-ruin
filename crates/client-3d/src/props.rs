@@ -647,6 +647,18 @@ impl Parts {
         }
     }
 
+    /// Split fitted material surfaces at shared deformation boundaries.
+    pub(crate) fn partition_for_fit(
+        &mut self,
+        planes: &[Vec4],
+        selected: impl Fn([Vec3; 3]) -> bool,
+    ) {
+        for builder in self.all_builders_mut() {
+            let empty = builder.empty_like();
+            *builder = std::mem::replace(builder, empty).partition_for_fit(planes, &selected);
+        }
+    }
+
     /// Move every opaque surface into the translucent spectral layer; glowing
     /// eyes and accents stay solid so they still read through the body.
     pub(crate) fn ghostify(&mut self) {
@@ -2603,6 +2615,88 @@ impl Builder {
                     pending.push(([tri[a], middle, tri[c]], depth + 1));
                 } else {
                     for v in tri {
+                        result.positions.push(v.at.to_array());
+                        result.normals.push(v.normal.to_array());
+                        result.colors.push(v.color.to_array());
+                        result.shades.push(v.shade);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// Partition triangles on affine fit boundaries before applying a
+    /// piecewise-affine deformation. Preserve every source attribute.
+    pub(crate) fn partition_for_fit(
+        self,
+        planes: &[Vec4],
+        selected: impl Fn([Vec3; 3]) -> bool,
+    ) -> Self {
+        #[derive(Clone, Copy)]
+        struct Vertex {
+            at: Vec3,
+            normal: Vec3,
+            color: Vec4,
+            shade: f32,
+        }
+        impl Vertex {
+            fn between(self, other: Self, t: f32) -> Self {
+                Self {
+                    at: self.at.lerp(other.at, t),
+                    normal: self.normal.lerp(other.normal, t).normalize_or(self.normal),
+                    color: self.color.lerp(other.color, t),
+                    shade: self.shade + (other.shade - self.shade) * t,
+                }
+            }
+        }
+        let mut result = self.empty_like();
+        for offset in (0..self.positions.len()).step_by(3) {
+            let tri: [Vertex; 3] = std::array::from_fn(|i| Vertex {
+                at: Vec3::from_array(self.positions[offset + i]),
+                normal: Vec3::from_array(self.normals[offset + i]),
+                color: Vec4::from_array(self.colors[offset + i]),
+                shade: self.shades[offset + i],
+            });
+            let mut polygons = vec![tri.to_vec()];
+            if selected(tri.map(|v| v.at)) {
+                for &plane in planes {
+                    let mut partition = Vec::new();
+                    let distance = |v: Vertex| plane.truncate().dot(v.at) + plane.w;
+                    for polygon in polygons {
+                        if !polygon.iter().any(|v| distance(*v) < 0.0)
+                            || !polygon.iter().any(|v| distance(*v) > 0.0)
+                        {
+                            partition.push(polygon);
+                            continue;
+                        }
+                        let mut sides = [Vec::new(), Vec::new()];
+                        for (&a, &b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
+                            let (da, db) = (distance(a), distance(b));
+                            if da <= 0.0 {
+                                sides[0].push(a);
+                            }
+                            if da >= 0.0 {
+                                sides[1].push(a);
+                            }
+                            if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+                                let middle = a.between(b, da / (da - db));
+                                sides[0].push(middle);
+                                sides[1].push(middle);
+                            }
+                        }
+                        partition.extend(sides.into_iter().filter(|side| side.len() >= 3));
+                    }
+                    polygons = partition;
+                }
+            }
+            for polygon in polygons {
+                for i in 1..polygon.len() - 1 {
+                    let [a, b, c] = [polygon[0], polygon[i], polygon[i + 1]];
+                    if (b.at - a.at).cross(c.at - a.at).length_squared() == 0.0 {
+                        continue;
+                    }
+                    for v in [a, b, c] {
                         result.positions.push(v.at.to_array());
                         result.normals.push(v.normal.to_array());
                         result.colors.push(v.color.to_array());

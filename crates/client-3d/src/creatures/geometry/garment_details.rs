@@ -3,6 +3,23 @@ use super::ornament_parts::leaf;
 use super::*;
 use crate::creatures::outfit::{GarmentDetails, HipDecoration};
 
+const LOINCLOTH_LENGTH: f32 = 0.4;
+const RAGGED_APRON_LENGTH: f32 = 0.3;
+
+#[derive(Default)]
+pub(super) struct DetailSupport {
+    pub panels: Vec<PanelSupport>,
+    pub shear: bool,
+}
+
+pub(super) fn support_extent(detail: Option<HipDecoration>) -> Option<f32> {
+    match detail {
+        Some(HipDecoration::Loincloth { .. }) => Some(LOINCLOTH_LENGTH),
+        Some(HipDecoration::RaggedApron { .. }) => Some(RAGGED_APRON_LENGTH),
+        _ => None,
+    }
+}
+
 /// Resolved emission recipes, retained only until the accessory cache lookup.
 /// Re-emitting on a cold miss preserves real slits, trim and mesh diagonals.
 pub(super) enum PanelSupport {
@@ -468,14 +485,34 @@ pub(super) fn emit_belt_static(
     }
 }
 
+fn fitted_detail(
+    kit: &mut Kit,
+    hips: Entity,
+    length: f32,
+    name: &str,
+    shear: bool,
+    build: impl FnOnce(&mut Parts),
+) {
+    if shear {
+        let entity = kit.sheared_garment(hips, Drape::Skirt(length), name, Vec3::ONE, build);
+        kit.rig.skirt_layers.push(entity);
+    } else {
+        kit.drape(hips, Transform::IDENTITY, Drape::Skirt(length), name, build);
+    }
+}
+
 pub(super) fn spawn(
     kit: &mut Kit,
     details: GarmentDetails,
     body: HumanoidBody,
     hips: Entity,
     waist_support: &crate::sdf::Sculpt,
-    support: Vec<PanelSupport>,
+    support: DetailSupport,
 ) {
+    let DetailSupport {
+        panels: support,
+        shear,
+    } = support;
     let b = body.build;
     let pelvis = body.pelvis_radii();
     match details.hip {
@@ -485,39 +522,31 @@ pub(super) fn spawn(
             ring,
         }) => {
             // Support reconstruction and fitting run only on this cached mesh's miss.
-            kit.drape(
-                hips,
-                Transform::IDENTITY,
-                Drape::Skirt(0.4),
-                "loincloth",
-                |p| {
-                    let support: Vec<_> = support
-                        .into_iter()
-                        .flat_map(PanelSupport::triangles)
-                        .collect();
-                    let folds = [1.0, -1.0].map(|front| panel_fold(&support, body, front));
-                    for (front, fold) in [1.0, -1.0].into_iter().zip(&folds) {
-                        fitted_panel(&mut p.matte, body, front, fold, red, edge);
-                    }
-                    let original_lower = original_ring_contact(body);
-                    let down = Vec3::new(0.0, 1.0, -0.12).normalize();
-                    let station =
-                        -(original_lower - Vec3::new(0.0, 0.04, pelvis.z + 0.03)).dot(down);
-                    let lower = original_lower + Vec3::Z * fold_shift(&folds[0], station);
-                    if let Some((center, normal)) = loincloth_ring_mount(body, waist_support, lower)
-                    {
-                        p.metal.torus(center, normal, 0.035, 0.01, 14, 4, ring);
-                    } else {
-                        // A failed fit is visible and diagnosable, never a floating substitute.
-                        warn!("Loincloth ring fit rejected for build {b}, lower={lower:?}");
-                    }
-                },
-            );
+            fitted_detail(kit, hips, LOINCLOTH_LENGTH, "loincloth", shear, |p| {
+                let support: Vec<_> = support
+                    .into_iter()
+                    .flat_map(PanelSupport::triangles)
+                    .collect();
+                let folds = [1.0, -1.0].map(|front| panel_fold(&support, body, front));
+                for (front, fold) in [1.0, -1.0].into_iter().zip(&folds) {
+                    fitted_panel(&mut p.matte, body, front, fold, red, edge);
+                }
+                let original_lower = original_ring_contact(body);
+                let down = Vec3::new(0.0, 1.0, -0.12).normalize();
+                let station = -(original_lower - Vec3::new(0.0, 0.04, pelvis.z + 0.03)).dot(down);
+                let lower = original_lower + Vec3::Z * fold_shift(&folds[0], station);
+                if let Some((center, normal)) = loincloth_ring_mount(body, waist_support, lower) {
+                    p.metal.torus(center, normal, 0.035, 0.01, 14, 4, ring);
+                } else {
+                    // A failed fit is visible and diagnosable, never a floating substitute.
+                    warn!("Loincloth ring fit rejected for build {b}, lower={lower:?}");
+                }
+            });
         }
 
         Some(HipDecoration::RaggedApron { cloth: kilt, apron }) => {
             // Ragged strips of the kilt and a hanging leather apron.
-            kit.drape(hips, Transform::IDENTITY, Drape::Skirt(0.3), "rags", |p| {
+            fitted_detail(kit, hips, RAGGED_APRON_LENGTH, "rags", shear, |p| {
                 tatters(
                     &mut p.matte,
                     Vec3::Y * -0.16,

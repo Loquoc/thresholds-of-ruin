@@ -1212,6 +1212,27 @@ impl Kit<'_, '_, '_> {
         entity
     }
 
+    /// Fitted layers use the same coordinate frame and affine partitions,
+    /// including their unsupported hems and supported decorative details.
+    fn sheared_garment(
+        &mut self,
+        parent: Entity,
+        kind: Drape,
+        part: &str,
+        scale: Vec3,
+        build: impl FnOnce(&mut Parts),
+    ) -> Entity {
+        let first = self.rig.hip_garments.len();
+        let entity = self.short_garment(parent, kind, part, scale, false, 0.0, |p| {
+            build(p);
+            skirt_motion::DepthShear::partition(p, scale);
+        });
+        for panel in &mut self.rig.hip_garments[first..] {
+            panel.depth_shear = true;
+        }
+        entity
+    }
+
     fn leg_relief_panel(
         &mut self,
         parent: Entity,

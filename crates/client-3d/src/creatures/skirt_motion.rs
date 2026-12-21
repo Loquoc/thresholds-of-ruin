@@ -73,6 +73,7 @@ pub(super) struct Panel {
     last: Option<[Affine3A; 4]>,
     relief_last: Option<ReliefLegs>,
     pub leg_relief: Option<LegRelief>,
+    pub(super) depth_shear: bool,
     belt: Option<BeltBounds>,
     thighs: [Option<LegBounds>; 2],
     front_swing: Option<Vec<f32>>,
@@ -121,6 +122,7 @@ impl Panel {
             last: None,
             relief_last: None,
             leg_relief: None,
+            depth_shear: false,
             belt: None,
             thighs,
             front_swing: None,
@@ -222,6 +224,11 @@ impl Panel {
             return self.relief_last.is_none();
         }
         let legs_changed = [left, right] != legs;
+        if legs_changed && self.depth_shear {
+            // The rigid-leg bound does not enclose the slice derivative.
+            // Use the exact mesh position comparison for this profile.
+            return false;
+        }
         if legs_changed
             && self.front_swing.is_some()
             && [left, right, legs[0], legs[1]]
@@ -305,6 +312,45 @@ fn follow(point: Vec3, roots: [Vec3; 2], legs: [Affine3A; 2]) -> Vec3 {
         moved.y = point.y + (moved.y - point.y) * animation::ease((-0.04 - point.y) / 0.08);
     }
     moved
+}
+
+/// Fitted short stacks share a continuous, piecewise-affine depth shear.
+/// X and Y are retained; after a common three-plane partition, translating
+/// every depth on a given ray by the same amount preserves layer ordering.
+pub(super) struct DepthShear;
+impl DepthShear {
+    const BLEND: f32 = 1.5;
+    const MAX_SLOPE: f32 = 0.85;
+
+    /// A tilted circular thigh has a deeper horizontal section. This ease
+    /// is applied to the cut's anatomical support, not an inflated runtime
+    /// silhouette. The fit still resolves the actual sculpt and waist.
+    pub(super) fn depth_ease() -> f32 {
+        (1.0 + Self::MAX_SLOPE * Self::MAX_SLOPE).sqrt()
+    }
+
+    pub(super) fn partition(parts: &mut Parts, scale: Vec3) {
+        let normals = [
+            Vec3::Y,
+            Vec3::new(Self::BLEND, 0.5, 0.0),
+            Vec3::new(Self::BLEND, -0.5, 0.0),
+        ];
+        let planes = normals.map(|n| (n * scale).extend(0.0));
+        parts.partition_for_fit(&planes, |tri| tri.iter().any(|p| p.y < 0.0));
+    }
+
+    fn slopes(legs: [Affine3A; 2]) -> [f32; 2] {
+        legs.map(|leg| {
+            let down = leg.transform_vector3(Vec3::NEG_Y).normalize_or_zero();
+            (down.z / (-down.y).max(0.55)).clamp(-Self::MAX_SLOPE, Self::MAX_SLOPE)
+        })
+    }
+
+    fn follow(point: Vec3, slopes: [f32; 2]) -> Vec3 {
+        let t = (-point.y).max(0.0);
+        let w = (point.x * Self::BLEND + t * 0.5).clamp(0.0, t);
+        point + Vec3::Z * (slopes[1] * (t - w) + slopes[0] * w)
+    }
 }
 
 /// Leg landmarks in hip coordinates; rows between knee and ankle follow
@@ -483,6 +529,7 @@ pub(super) fn place(
                 animation::ease((forward - 0.04) / 0.43)
             })
         });
+        let shear_slopes = panel.depth_shear.then(|| DepthShear::slopes(legs));
         let swing_weights = panel
             .front_swing
             .as_ref()
@@ -498,6 +545,8 @@ pub(super) fn place(
                         return p.to_array();
                     };
                     profile.clearance(transform.transform_point3(rest), relief)
+                } else if let Some(slopes) = shear_slopes {
+                    DepthShear::follow(rest, slopes)
                 } else {
                     follow(rest, roots, legs)
                 };
@@ -587,6 +636,76 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_shear_preserves_order_across_independent_triangle_diagonals() {
+        let corners = [
+            Vec3::new(-0.16, 0.04, 0.16),
+            Vec3::new(0.16, 0.04, 0.16),
+            Vec3::new(0.16, -0.33, 0.16),
+            Vec3::new(-0.16, -0.33, 0.16),
+        ];
+        let mut inner = Parts::default();
+        let mut outer = Parts::default();
+        for ids in [[0, 1, 2], [0, 2, 3]] {
+            inner.matte.tri(ids.map(|i| corners[i]), Vec3::ONE);
+        }
+        for ids in [[0, 1, 3], [1, 2, 3]] {
+            outer
+                .matte
+                .tri(ids.map(|i| corners[i] + Vec3::Z * 0.001), Vec3::ONE);
+        }
+        let raw_inner: Vec<_> = inner.matte.surface_triangles().collect();
+        let raw_outer: Vec<_> = outer.matte.surface_triangles().collect();
+        DepthShear::partition(&mut inner, Vec3::ONE);
+        DepthShear::partition(&mut outer, Vec3::ONE);
+        let depth = |tri: [Vec3; 3], xy: Vec2| {
+            let [a, b, c] = tri;
+            let u = (b - a).truncate();
+            let v = (c - a).truncate();
+            let q = xy - a.truncate();
+            let det = u.perp_dot(v);
+            if det.abs() < 1e-10 {
+                return None;
+            }
+            let s = q.perp_dot(v) / det;
+            let t = u.perp_dot(q) / det;
+            (s >= -1e-5 && t >= -1e-5 && s + t <= 1.00001)
+                .then_some(a.z + (b.z - a.z) * s + (c.z - a.z) * t)
+        };
+        let mut raw_crossed = false;
+        for slopes in [[-0.8, 0.7], [0.7, -0.8]] {
+            let warp = |tri: [Vec3; 3]| tri.map(|p| DepthShear::follow(p, slopes));
+            let fit_inner: Vec<_> = inner.matte.surface_triangles().map(warp).collect();
+            let fit_outer: Vec<_> = outer.matte.surface_triangles().map(warp).collect();
+            assert!(fit_inner.len() <= 18 && fit_outer.len() <= 18);
+            let raw_i: Vec<_> = raw_inner.iter().copied().map(warp).collect();
+            let raw_o: Vec<_> = raw_outer.iter().copied().map(warp).collect();
+            let front = |faces: &[[Vec3; 3]], xy: Vec2| {
+                faces
+                    .iter()
+                    .filter_map(|t| depth(*t, xy))
+                    .reduce(f32::max)
+                    .unwrap()
+            };
+            for x in 1..20 {
+                for y in 1..20 {
+                    let xy = Vec2::new(
+                        -0.16 + 0.32 * x as f32 / 20.0,
+                        -0.33 + 0.37 * y as f32 / 20.0,
+                    );
+                    let gap = front(&fit_outer, xy) - front(&fit_inner, xy);
+                    assert!((gap - 0.001).abs() < 0.00005, "gap {gap}");
+                    raw_crossed |= front(&raw_o, xy) < front(&raw_i, xy);
+                }
+            }
+            assert_eq!(DepthShear::follow(corners[0], slopes), corners[0]);
+        }
+        assert!(
+            raw_crossed,
+            "negative control requires the common affine partition"
+        );
+    }
 
     #[test]
     fn painted_crease_fits_each_rest_point_once_and_preserves_split_vertices() {
@@ -961,9 +1080,21 @@ mod tests {
                 Look::preview_adjusted(model, 22, |v| v.woman = true).dressed(Wardrobe::Native);
             let (_, rig, _, _) = rogue_tests::spawn_one(&look);
             assert!(!rig.skirt_layers.is_empty());
+            let owners: std::collections::HashSet<_> = rig
+                .hip_garments
+                .iter()
+                .filter(|panel| panel.depth_shear)
+                .map(|panel| panel.entity)
+                .collect();
+            assert_eq!(
+                owners.len(),
+                if model == CreatureModel::Orc { 3 } else { 2 }
+            );
             assert!(
-                rig.hip_garments.is_empty(),
-                "{model:?} hip decorations still use their original retained surface"
+                rig.skirt_layers
+                    .iter()
+                    .all(|entity| owners.contains(entity)),
+                "{model:?} fitted layers must share the same shear"
             );
         }
     }
