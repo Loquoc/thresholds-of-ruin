@@ -3,13 +3,13 @@
   "hz": 50,
   "viewport": [1120, 420],
   "actors": [
-    {"id": "Quagga", "model": "Quagga", "seed": 18, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [-3.9, 0, 0], "yaw": 0.18},
-    {"id": "Griffin", "model": "Griffin", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [-1.3, 0, 0], "yaw": 0.18},
-    {"id": "Aquator", "model": "Aquator", "seed": 18, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [1.3, 0, 0], "yaw": 0.18},
-    {"id": "Jabberwock", "model": "Jabberwock", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [3.9, 0, 0], "yaw": 0.18}
+    {"id": "Quagga", "model": "Quagga", "seed": 18, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [-3.9, -0.5, 0], "yaw": 0.18},
+    {"id": "Griffin", "model": "Griffin", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [-1.3, -0.5, 0], "yaw": 0.18},
+    {"id": "Aquator", "model": "Aquator", "seed": 18, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [1.3, -0.5, 0], "yaw": 0.18},
+    {"id": "Jabberwock", "model": "Jabberwock", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [3.9, -0.5, 0], "yaw": 0.18}
   ],
   "cameras": [
-    {"id": "front", "position": [0, 3.2, 8.0], "target": [0, 0.9, 0.12], "fov_degrees": 31}
+    {"id": "front", "position": [0, 2.7, 8.0], "target": [0, 0.4, 0.12], "fov_degrees": 31}
   ],
   "events": [
     {"tick": 50, "actor": "Quagga", "operation": {"type": "hit"}},
