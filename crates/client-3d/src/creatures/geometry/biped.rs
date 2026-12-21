@@ -1775,6 +1775,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
             }) => peplum.length <= body.thigh.length,
             _ => true,
         };
+    let shear = shear.then(|| skirt_motion::DepthShear::for_body(body));
     detail_support.shear = shear;
     // Resolve the lower layer once so the tunic emitter and outer fit share
     // its cut, folds, phase and placement.
@@ -1799,7 +1800,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
             u64::from(l.v.shade) + u64::from(layer) * 31,
         )
         .with_hem(skirt.hem);
-        if shear {
+        if shear.is_some() {
             surface = surface.with_swept_depth(skirt_motion::DepthShear::depth_ease());
         }
         surface.paired = skirt.center_panel.is_some();
@@ -1863,7 +1864,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
     // A shared thigh deformation only applies while every layer ends above
     // the knee. Aprons and robes already have separate contact ownership.
     let thigh_following = outfit.robe.is_none()
-        && (!fit_details || shear)
+        && (!fit_details || shear.is_some())
         && l.equipment.outerwear() != Some(outfit::outerwear::OuterwearAppearance::Apron)
         && skirt_stack
             .iter()
@@ -2082,8 +2083,15 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
                 relief,
                 build,
             )
-        } else if shear {
-            kit.sheared_garment(hips, Drape::Skirt(skirt.length), &name, skirt_scale, build)
+        } else if let Some(profile) = shear {
+            kit.sheared_garment(
+                hips,
+                Drape::Skirt(skirt.length),
+                &name,
+                skirt_scale,
+                profile,
+                build,
+            )
         } else if thigh_following {
             kit.short_garment(
                 hips,
@@ -2161,12 +2169,13 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
                     offset,
                 });
         }
-        if shear {
+        if let Some(profile) = shear {
             let entity = kit.sheared_garment(
                 hips,
                 Drape::Skirt(peplum.length),
                 "peplum",
                 Vec3::ONE,
+                profile,
                 |p| {
                     p.set_transform(Affine3A::from_translation(offset));
                     draped_cloth(&mut p.satin, surface, peplum.color, peplum.trim);

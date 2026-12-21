@@ -1097,7 +1097,7 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                         garment_triangles(world, assets, inverse, part.entity, part.mesh)
                     })
                     .collect();
-                let legs: Vec<_> = [J::LegL, J::LegR]
+                let legs: Vec<_> = [J::Hips, J::LegL, J::LegR]
                     .into_iter()
                     .flat_map(|joint| {
                         let entity = rig.joint(joint).unwrap();
@@ -1129,7 +1129,9 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             // cloth at either side of the point, are interior witnesses.
             let mut stations = Vec::new();
             for x in [-0.14, -0.10, -0.07, 0.07, 0.10, 0.14] {
-                for y in [-0.08, -0.105, -0.13, -0.155, -0.18, -0.205] {
+                for y in [
+                    -0.04, -0.055, -0.07, -0.08, -0.105, -0.13, -0.155, -0.18, -0.205,
+                ] {
                     let xy = Vec2::new(x, y);
                     if front(&rest_legs, xy).is_some_and(|z| z > 0.0)
                         && [
@@ -1156,11 +1158,6 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             let mut rear_penetration = 0.0_f32;
             let mut rear_checked = 0;
             let mut rear_missing = 0;
-            let mut closed = 0;
-            let mut impossible = 0;
-            let mut largest_empty = 0.0_f32;
-            let mut outside_shear = 0;
-            let mut shear_error = 0.0_f32;
             for tick in 0..72 {
                 app.world_mut()
                     .get_mut::<Transform>(root)
@@ -1171,15 +1168,6 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                     continue;
                 }
                 let (fabric, legs) = sample(app.world());
-                let world = app.world();
-                let rig = world.get::<Rig>(root).unwrap();
-                let inverse = frame(world, rig.joint(J::Hips).unwrap()).inverse();
-                let slopes = [J::LegL, J::LegR].map(|joint| {
-                    let down = (inverse * frame(world, rig.joint(joint).unwrap()))
-                        .transform_vector3(Vec3::NEG_Y)
-                        .normalize_or_zero();
-                    (down.z / (-down.y).max(0.55)).clamp(-0.85, 0.85)
-                });
                 for &xy in &stations {
                     let Some(leg_front) = front(&legs, xy) else {
                         continue;
@@ -1192,11 +1180,7 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                             None => missing += 1,
                         }
                     }
-                    let rest_front = front(&rest, xy).unwrap();
-                    // Use the outermost faces, a generous zero-margin interval.
-                    // If even this interval is empty, a common z translation
-                    // cannot fit the leg without changing the local cut/depth.
-                    if let Some(rest_back) = back(&rest, xy).filter(|z| *z < 0.0) {
+                    if back(&rest, xy).is_some_and(|z| z < 0.0) {
                         if leg_back < 0.0 {
                             rear_checked += 1;
                             match back(&fabric, xy).filter(|z| *z < 0.0) {
@@ -1205,22 +1189,6 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                                 }
                                 None => rear_missing += 1,
                             }
-                        }
-                        closed += 1;
-                        let low = leg_front - rest_front;
-                        let high = leg_back - rest_back;
-                        if low > high {
-                            impossible += 1;
-                            largest_empty = largest_empty.max(low - high);
-                        } else {
-                            let t = (-xy.y).max(0.0);
-                            let w = (xy.x * 1.5 + t * 0.5).clamp(0.0, t);
-                            let shift = slopes[1] * (t - w) + slopes[0] * w;
-                            let error = (low - shift).max(shift - high).max(0.0);
-                            if error > 0.008 {
-                                outside_shear += 1;
-                            }
-                            shear_error = shear_error.max(error);
                         }
                     }
                 }
@@ -1233,7 +1201,6 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
                 rear_checked > 10,
                 "{model:?}/{woman}/{build}: actual moving rear thigh witnesses"
             );
-            println!("{model:?}/{woman}/{build}: closed={closed}, impossible={impossible}, max-empty={largest_empty:.4} m, outside-shear={outside_shear}, max-shear-error={shear_error:.4} m");
             if missing > 0 || penetration > 0.008 || rear_missing > 0 || rear_penetration > 0.008 {
                 failures.push(format!("{model:?}/{woman}/{build}: front missing={missing}, penetration={penetration:.4} m; rear missing={rear_missing}, penetration={rear_penetration:.4} m"));
             }

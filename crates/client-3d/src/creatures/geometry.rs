@@ -1220,15 +1220,16 @@ impl Kit<'_, '_, '_> {
         kind: Drape,
         part: &str,
         scale: Vec3,
+        profile: skirt_motion::DepthShear,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         let first = self.rig.hip_garments.len();
         let entity = self.short_garment(parent, kind, part, scale, false, 0.0, |p| {
             build(p);
-            skirt_motion::DepthShear::partition(p, scale);
+            profile.partition(p, scale);
         });
         for panel in &mut self.rig.hip_garments[first..] {
-            panel.depth_shear = true;
+            panel.depth_shear = Some(profile);
         }
         entity
     }
