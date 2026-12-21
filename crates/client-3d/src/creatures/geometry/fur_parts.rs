@@ -21,7 +21,7 @@ struct Lock {
 #[derive(Clone, Copy)]
 enum LockShading {
     Faceted,
-    Combed,
+    Combed { center: Vec3, radii: Vec3 },
 }
 
 impl Lock {
@@ -69,7 +69,7 @@ impl Lock {
     }
 
     fn emit_shaped(&self, b: &mut Builder, shape: impl Fn(Vec3) -> Vec3, shading: LockShading) {
-        let vertices = self.vertices(shape);
+        let vertices = self.vertices(&shape);
         let points = |face: [usize; 3]| face.map(|i| vertices[i]);
         match shading {
             LockShading::Faceted => {
@@ -77,10 +77,24 @@ impl Lock {
                     b.tri(points(face), self.colors[usize::from(tip)]);
                 }
             }
-            LockShading::Combed => {
+            LockShading::Combed { center, radii } => {
+                // Fur shares the lighting of its supporting surface. Pure
+                // geometric normals emphasize the bevel of each flattened
+                // lock like a shingle; bias toward the curved canopy while
+                // retaining a little local relief.
+                let epsilon = (self.widths.y * 0.02).max(0.0001);
+                let support = self.path.map(|at| {
+                    let n = ((at - center) / (radii * radii)).normalize_or(self.normal);
+                    let u = n.any_orthonormal_vector();
+                    let v = n.cross(u);
+                    let root = shape(at);
+                    let du = shape(at + u * epsilon) - root;
+                    let dv = shape(at + v * epsilon) - root;
+                    du.cross(dv).normalize_or(n)
+                });
                 // Area-weighted normals on the actual shaped vertices give
-                // each closed lock one continuous illumination field. This
-                // adds neither topology nor per-lock heap allocations.
+                // consistent local relief across shared faces, without more
+                // triangles or per-lock heap allocations.
                 let mut normals = [Vec3::ZERO; 18];
                 for (face, _) in self.faces() {
                     let [p, q, r] = points(face);
@@ -89,7 +103,15 @@ impl Lock {
                         normals[i] += n;
                     }
                 }
-                let normals = normals.map(|n| n.normalize_or(self.normal));
+                let station = |i| match i {
+                    Self::TIP => 2,
+                    Self::MID..Self::TIP => 1,
+                    _ => 0,
+                };
+                let normals: [Vec3; 18] = std::array::from_fn(|i| {
+                    let n = support[station(i)];
+                    n.lerp(normals[i].normalize_or(n), 0.18).normalize_or(n)
+                });
                 let pigment = |i| match i {
                     Self::TIP => self.colors[1],
                     Self::MID..Self::TIP => self.colors[0].lerp(self.colors[1], 0.5),
@@ -252,7 +274,14 @@ impl Coat {
             });
         p.matte.res = resolution;
         for lock in self.locks() {
-            lock.emit_shaped(&mut p.matte, &shape, LockShading::Combed);
+            lock.emit_shaped(
+                &mut p.matte,
+                &shape,
+                LockShading::Combed {
+                    center: self.center,
+                    radii: self.radii,
+                },
+            );
         }
     }
 }
@@ -414,6 +443,11 @@ mod tests {
         }
         assert!(!corners.is_empty(), "the emitted lock ring must be present");
         let (normal, color) = corners[0];
+        let canopy = ((point - coat.center) / (coat.radii * coat.radii)).normalize();
+        assert!(
+            normal.dot(canopy) > 0.8,
+            "body lock shades like a separate hard plate"
+        );
         for (other, pigment) in corners {
             assert_eq!(
                 pigment, color,
@@ -442,7 +476,14 @@ mod tests {
             let mut flat = Parts::default();
             lock.emit_shaped(&mut flat.matte, shape, LockShading::Faceted);
             let mut soft = Parts::default();
-            lock.emit_shaped(&mut soft.matte, shape, LockShading::Combed);
+            lock.emit_shaped(
+                &mut soft.matte,
+                shape,
+                LockShading::Combed {
+                    center: coat.center,
+                    radii: coat.radii,
+                },
+            );
             assert!(flat
                 .matte
                 .surface_triangles()
