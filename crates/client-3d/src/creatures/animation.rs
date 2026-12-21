@@ -228,11 +228,31 @@ pub struct AnimationClock<'w> {
     bored: Option<Res<'w, Boredom>>,
 }
 
+/// Observe props at their actual animated sockets in live and studio rigs.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct HeldSockets<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    held: Query<'w, 's, (), With<crate::scene::HeldItemProp>>,
+}
+
+impl HeldSockets<'_, '_> {
+    fn sample(&self, rig: &Rig) -> [bool; 2] {
+        if rig.plan != Plan::Biped {
+            return [false; 2];
+        }
+        GripSide::ALL.map(|side| {
+            rig.joint(side.joint())
+                .and_then(|hand| self.children.get(hand).ok())
+                .is_some_and(|children| children.iter().any(|child| self.held.contains(child)))
+        })
+    }
+}
+
 /// Advance all timers, but only pose creatures in the current presentation.
 pub fn animate(
     clock: AnimationClock,
     mut profile: Option<ResMut<MotionProfile>>,
-    game: Option<Res<crate::Game>>,
+    held: HeldSockets,
     mut rigs: Query<AnimatedRig<'_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut joints: Query<&mut Transform, Without<Rig>>,
@@ -290,14 +310,6 @@ pub fn animate(
     *scheduling.idle_slot = (slot + 1) % 3;
     let mut parked_jobs = 0;
     for (entity, mut rig, mut anim, root, body, parked) in &mut rigs {
-        if fun > 0.0 {
-            anim.holding_prop = game.as_ref().is_some_and(|game| {
-                GripSide::ALL
-                    .into_iter()
-                    .filter_map(|side| rig.joint(side.joint()))
-                    .any(|hand| game.held.contains_key(&hand))
-            });
-        }
         // Actor roots are unparented. Their current Transform already includes
         // this Update's interpolation; GlobalTransform still describes last frame.
         let at = root.translation;
@@ -440,6 +452,8 @@ pub fn animate(
             }
             continue;
         }
+        // Resolve actual attachments once for all idle gesture decisions.
+        anim.held_props = held.sample(&rig);
         // Clothing and loose hair share a close-up boundary. A portrait
         // shows this same rig at full size regardless of world distance.
         let distance = if portrait == Some(entity) {
@@ -765,12 +779,14 @@ pub(crate) struct PoseRefresh;
 pub(crate) fn refresh_pose(
     mut commands: Commands,
     bored: Option<Res<Boredom>>,
+    held: HeldSockets,
     mut rigs: Query<(Entity, &mut Rig, &mut Anim), With<PoseRefresh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut joints: Query<&mut Transform, Without<Rig>>,
 ) {
     let fun = bored.map_or(0.0, |b| ease((b.0 - BORED_AFTER) / 3.0));
     for (entity, mut rig, mut anim) in &mut rigs {
+        anim.held_props = held.sample(&rig);
         // A replacement rig cannot inherit another rig's foot ownership.
         if anim.contacts.rig != rig.joint(J::Lift) {
             anim.contacts = WalkContacts::default();
@@ -1217,11 +1233,11 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
         let time = a.time + a.seed * 3.7;
         let gesture = calm - standing * reaction.gesture_release();
-        if !rogue::idle(&mut p, rig, time, a.seed, gesture) {
+        if !rogue::idle(&mut p, rig, time, a, gesture) {
             if rig.plan == Plan::Bird {
                 bird_plant = idle_ground_bird(&mut p, time, gesture);
             } else {
-                idle(&mut p, rig, time, a.seed, gesture);
+                idle(&mut p, rig, time, a.seed, gesture, a);
             }
         }
     }
@@ -1300,7 +1316,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     if rig.style == Style::Troll && !a.quiet {
         let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
-        rogue::troll_scratch(&mut p, rig, a.time + a.seed * 3.7, calm * uninterrupted);
+        rogue::troll_scratch(&mut p, rig, a, a.time + a.seed * 3.7, calm * uninterrupted);
     }
     if a.dead.is_some() || a.fallen > 0.0 {
         rogue::release_winged_display(&mut p, rig, a);
@@ -2793,7 +2809,8 @@ fn every(time: f32, period: f32, start: f32, end: f32) -> f32 {
 
 /// Idle behaviour: breathing, weight shifts and looking about, with a
 /// signature fidget every few seconds that fits the creature.
-fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
+fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32, anim: &Anim) {
+    let free_left_palm = anim.free_palm(rig, GripSide::Left);
     let look = (time * 0.37).sin() * 0.3 + (time * 0.13).sin() * 0.2;
     let sway = (time * 0.6).sin();
     match rig.plan {
@@ -2824,7 +2841,11 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                 // Now and then, with her weight on her left leg, her free
                 // left hand comes to rest on that hip.
                 let mood = ease(((time * 0.045 + seed * 1.7).sin() - 0.1) / 0.4);
-                let hand = side.max(0.0) * mood * k;
+                let hand = if free_left_palm {
+                    side.max(0.0) * mood * k
+                } else {
+                    0.0
+                };
                 // Let the elbow travel outward. The forearm already has a
                 // resting bend from biped_pose, so leave room for the hand
                 // to wrap forward over the belt instead of through the ribs.
@@ -2863,7 +2884,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                     p.r(J::HandR, fwd(0.9 * f) * Quat::from_rotation_z(0.6 * f));
                     p.r(J::Head, Quat::from_rotation_y(-0.35 * f) * bow(0.15 * f));
                 }
-                Style::Caster => {
+                Style::Caster if free_left_palm => {
                     // Raises a palm to the orb, which it studies.
                     let f = every(time, 7.0, 3.5, 6.3) * k;
                     p.r(J::ArmL, fwd(1.1 * f) * Quat::from_rotation_z(0.2 * f));
@@ -2945,14 +2966,20 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) {
                         Quat::from_rotation_z((time * 0.3).sin() * 0.12 * k),
                     );
                     p.o(J::Lift, Vec3::Y * ((time * 0.9).sin() * 0.012 * k));
-                    let f = every(time, 9.0, 5.0, 8.0) * k;
-                    p.r(J::ArmL, fwd(0.9 * f) * Quat::from_rotation_z(-0.5 * f));
-                    p.r(J::ForeL, fwd(1.3 * f));
+                    if free_left_palm {
+                        let f = every(time, 9.0, 5.0, 8.0) * k;
+                        p.r(J::ArmL, fwd(0.9 * f) * Quat::from_rotation_z(-0.5 * f));
+                        p.r(J::ForeL, fwd(1.3 * f));
+                    }
                 }
                 Style::Yeti => {
                     // Heavy breaths, and now and then beats its chest.
                     p.r(J::Torso, bow((time * 1.2).sin() * 0.05 * k));
-                    let f = every(time, 9.0, 5.5, 7.5) * k;
+                    let f = if anim.both_grips_free(rig) {
+                        every(time, 9.0, 5.5, 7.5) * k
+                    } else {
+                        0.0
+                    };
                     let beat = (time * 12.0).sin();
                     for (side, arm, fore, hand) in [
                         (1.0, J::ArmL, J::ForeL, J::HandL),
@@ -4769,7 +4796,14 @@ mod support_tests {
             for frame in 0..=20 {
                 let mut pose = Pose::new();
                 // Full leftward weight shift and hand gesture at this phase.
-                idle(&mut pose, &rig, 0.0, 1.0, frame as f32 / 20.0);
+                idle(
+                    &mut pose,
+                    &rig,
+                    0.0,
+                    1.0,
+                    frame as f32 / 20.0,
+                    &Anim::new(0, Vec3::ZERO),
+                );
                 biped_pose(
                     &mut pose,
                     &rig,
@@ -4799,7 +4833,7 @@ mod support_tests {
         let (_, rig, _, _) = spawn_one(&Look::of(CreatureModel::Yeti, 17));
         let at = |time, weight| {
             let mut p = Pose::new();
-            idle(&mut p, &rig, time, 0.0, weight);
+            idle(&mut p, &rig, time, 0.0, weight, &Anim::new(0, Vec3::ZERO));
             p
         };
         let wrist = |p: &Pose, arm: J, fore: J, hand: J| {
@@ -4843,7 +4877,7 @@ mod support_tests {
         let rest = Pose::new();
         let at = |time, weight| {
             let mut p = Pose::new();
-            idle(&mut p, &rig, time, 0.0, weight);
+            idle(&mut p, &rig, time, 0.0, weight, &Anim::new(0, Vec3::ZERO));
             p
         };
         let right = J::HandR as usize;
@@ -4873,7 +4907,7 @@ mod support_tests {
         // still be resting on a hip because of the shared idle stance.
         rig.style = Style::Common;
         let mut common = Pose::new();
-        idle(&mut common, &rig, 3.6, 0.0, 1.0);
+        idle(&mut common, &rig, 3.6, 0.0, 1.0, &Anim::new(0, Vec3::ZERO));
         assert_eq!(active.rot[J::HandL as usize], common.rot[J::HandL as usize]);
     }
 
@@ -6179,7 +6213,9 @@ mod support_tests {
 
     #[test]
     fn hobgoblin_idle_leaves_held_items_at_rest() {
-        assert_hobgoblin_fidget_keeps_right_grip(|p, rig| idle(p, rig, 3.75, 0.0, 1.0));
+        assert_hobgoblin_fidget_keeps_right_grip(|p, rig| {
+            idle(p, rig, 3.75, 0.0, 1.0, &Anim::new(0, Vec3::ZERO));
+        });
     }
 
     #[test]
@@ -6262,6 +6298,180 @@ mod support_tests {
                 p.rot[J::Head as usize].angle_between(Quat::IDENTITY) > 0.12,
                 "the Hobgoblin still has a legible head gesture"
             );
+        }
+    }
+
+    #[test]
+    fn orc_knuckle_crack_yields_to_either_attached_prop() {
+        use crate::creatures::rogue_tests::animate_look;
+
+        // Match the male review scene; a woman's independent free-left hip
+        // gesture is allowed to continue when only her primary grip is busy.
+        let look = Look::with_choice(
+            CreatureModel::Orc,
+            42,
+            Some(Variant {
+                woman: false,
+                build: 1,
+                ..default()
+            }),
+        );
+        let (mut app, root) = animate_look(look, 1, |_| Vec3::ZERO);
+        let sample = |app: &mut App, quiet: bool| {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.seed = 0.0;
+            anim.time = 5.0 - 0.016;
+            anim.quiet = quiet;
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            [J::ArmR, J::ForeR, J::HandR, J::ArmL, J::ForeL, J::HandL].map(|j| {
+                world
+                    .get::<Transform>(rig.joint(j).unwrap())
+                    .unwrap()
+                    .rotation
+            })
+        };
+        let empty = sample(&mut app, false);
+        let quiet = sample(&mut app, true);
+        assert!(
+            empty[0].angle_between(quiet[0]) > 0.4,
+            "the free-hand fidget must be active"
+        );
+
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        for occupied in [[true, false], [false, true], [true, true]] {
+            let attached = crate::creatures::rogue_tests::attach_test_props(
+                &mut app,
+                root,
+                &mut library,
+                occupied,
+            );
+            let armed = sample(&mut app, false);
+            assert_eq!(app.world().get::<Anim>(root).unwrap().held_props, occupied);
+            let quiet = sample(&mut app, true);
+            // The full renderer retains small stance and contact motion.
+            // Isolate the authored gesture exactly in the pose-level test.
+            for (i, (actual, reference)) in armed.into_iter().zip(quiet).enumerate() {
+                let angle = actual.angle_between(reference);
+                assert!(
+                    angle < 0.15,
+                    "{occupied:?}: joint {i} carries a prop through a knuckle crack ({angle:.3} rad)"
+                );
+            }
+            for prop in attached {
+                app.world_mut().despawn(prop);
+            }
+        }
+        let restored = sample(&mut app, false);
+        let quiet = sample(&mut app, true);
+        assert_eq!(
+            app.world().get::<Anim>(root).unwrap().held_props,
+            [false; 2]
+        );
+        assert!(
+            restored[0].angle_between(quiet[0]) > 0.4,
+            "removing props restores the fidget"
+        );
+    }
+
+    #[test]
+    fn idle_two_grip_gestures_yield_to_either_busy_hand() {
+        for (model, time) in [(CreatureModel::Orc, 5.0), (CreatureModel::Yeti, 6.5)] {
+            let look = Look::with_choice(
+                model,
+                42,
+                Some(Variant {
+                    woman: false,
+                    ..default()
+                }),
+            );
+            let (_, rig, _, _) = spawn_one(&look);
+            let sample = |props| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.held_props = props;
+                let mut p = Pose::new();
+                if !rogue::idle(&mut p, &rig, time, &a, 1.0) {
+                    idle(&mut p, &rig, time, 0.0, 1.0, &a);
+                }
+                p
+            };
+            let empty = sample([false, false]);
+            for arm in [J::ArmR, J::ArmL] {
+                assert!(
+                    empty.rot[arm as usize].angle_between(Quat::IDENTITY) > 0.08,
+                    "{model:?}: empty grip must participate"
+                );
+            }
+            for props in [[true, false], [false, true], [true, true]] {
+                let blocked = sample(props);
+                for j in [J::ArmR, J::ForeR, J::HandR, J::ArmL, J::ForeL, J::HandL] {
+                    assert_eq!(
+                        blocked.rot[j as usize],
+                        Quat::IDENTITY,
+                        "{model:?} {props:?} {j:?}"
+                    );
+                }
+                // Breathing and stance should not be removed with the fidget.
+                assert_eq!(blocked.rot[J::Torso as usize], empty.rot[J::Torso as usize]);
+            }
+        }
+    }
+
+    #[test]
+    fn idle_hand_gestures_respect_their_required_side() {
+        for (model, side, time) in [
+            (CreatureModel::Leprechaun, GripSide::Right, 3.8),
+            (CreatureModel::Nymph, GripSide::Right, 5.5),
+            (CreatureModel::Medusa, GripSide::Left, 5.0),
+            (CreatureModel::Wraith, GripSide::Left, 6.5),
+            (CreatureModel::Vampire, GripSide::Left, 6.5),
+            (CreatureModel::Mage, GripSide::Left, 4.9),
+        ] {
+            let look = Look::with_choice(
+                model,
+                42,
+                Some(Variant {
+                    woman: false,
+                    ..default()
+                }),
+            );
+            let (_, rig, _, _) = spawn_one(&look);
+            let arm = if side == GripSide::Left {
+                J::ArmL
+            } else {
+                J::ArmR
+            };
+            let sample = |props| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.held_props = props;
+                let mut p = Pose::new();
+                if !rogue::idle(&mut p, &rig, time, &a, 1.0) {
+                    idle(&mut p, &rig, time, 0.0, 1.0, &a);
+                }
+                p
+            };
+            let free = sample([false, false]);
+            assert!(
+                free.rot[arm as usize].angle_between(Quat::IDENTITY) > 0.2,
+                "{model:?} free fidget"
+            );
+            let mut other_busy = [false; 2];
+            other_busy[1 - side.index()] = true;
+            assert_eq!(
+                sample(other_busy).rot,
+                free.rot,
+                "{model:?} opposite grip is irrelevant"
+            );
+            let mut busy = [false; 2];
+            busy[side.index()] = true;
+            let blocked = sample(busy);
+            assert!(
+                blocked.rot[arm as usize].angle_between(Quat::IDENTITY) < 0.01,
+                "{model:?} occupied gesture"
+            );
+            assert_eq!(blocked.off[J::Lift as usize], free.off[J::Lift as usize]);
         }
     }
 
@@ -6418,7 +6628,7 @@ mod support_tests {
         let at_beat = |beat: f32| (beat - (seed * 0.37f32).fract()).rem_euclid(1.0) * 11.0;
         let head = |time: f32| {
             let mut pose = Pose::new();
-            idle(&mut pose, &rig, time, seed, 1.0);
+            idle(&mut pose, &rig, time, seed, 1.0, &Anim::new(0, Vec3::ZERO));
             pose.rot[J::Head as usize]
         };
         let tossed = head(at_beat(0.035));

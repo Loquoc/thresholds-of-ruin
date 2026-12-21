@@ -861,10 +861,10 @@ pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
 /// Reach the crown with the open, non-equipment hand. Solve in the torso
 /// frame so the claws follow the actual tilted head and each build's arm
 /// lengths rather than describing a fixed arc below the chin.
-pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, time: f32, calm: f32) {
+pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
     // Both the scalp and the expressive hand must be available in this
     // composed rig. A held prop or shield should remain in its resting pose.
-    if !rig.scalp_exposed || !rig.open_palms[GripSide::Left.index()] {
+    if !rig.scalp_exposed || !anim.free_palm(rig, GripSide::Left) {
         return;
     }
     let t = time.rem_euclid(9.0);
@@ -911,11 +911,15 @@ pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, time: f32, calm: f32) {
     }
 }
 
-pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> bool {
+pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, anim: &Anim, k: f32) -> bool {
+    let seed = anim.seed;
     let look = (time * 0.37).sin() * 0.3 + (time * 0.13).sin() * 0.2;
     match rig.style {
         Style::Orc => {
-            // Cracks its knuckles.
+            // Cracks its knuckles only if both grips are available.
+            if !anim.both_grips_free(rig) {
+                return false;
+            }
             let f = every(time, 7.0, 4.0, 6.0) * k;
             let crack = (time * 11.0).sin() * 0.06 * f;
             p.r(J::ArmL, fwd(0.95 * f) * roll(-0.35 * f));
@@ -932,6 +936,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
         Style::Leprechaun => {
             // Bounces on its toes and flips a coin.
             p.o(J::Lift, Vec3::Y * (time * 3.0).sin().abs() * 0.018 * k);
+            if !anim.free_grip(rig, GripSide::Right) {
+                return false;
+            }
             let f = every(time, 6.0, 3.0, 4.6) * k;
             p.r(J::ArmR, fwd(0.6 * f));
             p.r(J::ForeR, fwd(0.9 * f));
@@ -947,6 +954,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
         Style::Nymph => {
             // Sways gracefully and opens a hand in welcome.
             p.r(J::Torso, roll((time * 0.8).sin() * 0.05 * k));
+            if !anim.free_grip(rig, GripSide::Right) {
+                return false;
+            }
             let f = every(time, 8.0, 4.0, 7.0) * k;
             p.r(J::ArmR, roll(-0.9 * f) * fwd(0.45 * f));
             p.r(J::ForeR, fwd(0.25 * f));
@@ -957,6 +967,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
             // Hips sway; now and then she flexes her claws.
             p.r(J::Hips, roll((time * 0.7).sin() * 0.06 * k));
             p.r(J::Head, roll((time * 0.4).sin() * 0.1 * k));
+            if !anim.free_palm(rig, GripSide::Left) {
+                return false;
+            }
             let f = every(time, 7.5, 4.0, 6.0) * k;
             p.r(J::ArmL, fwd(0.7 * f) * roll(0.3 * f));
             p.r(J::ForeL, fwd((1.0 + (time * 8.0).sin() * 0.12) * f));
@@ -972,6 +985,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
         Style::Wraith => {
             // Hunched and watchful; a slow reach of one claw.
             p.r(J::Torso, bow(0.08 * k));
+            if !anim.free_palm(rig, GripSide::Left) {
+                return false;
+            }
             let f = every(time, 9.0, 5.0, 8.0) * k;
             p.r(J::ArmL, fwd(1.2 * f) * roll(0.2 * f));
             p.r(J::ForeL, fwd(0.15 * f));

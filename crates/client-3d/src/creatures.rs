@@ -1928,11 +1928,25 @@ pub struct Anim {
     /// Play this antic from the start of the clock, for studies.
     pub antic: Option<u32>,
     trick: Option<animation::AnticFrame>,
-    // Refreshed during client inactivity for gestures needing both hands.
-    holding_prop: bool,
+    /// Actual attached props, in grip order (not part of the shape key).
+    held_props: [bool; 2],
 }
 
 impl Anim {
+    fn free_grip(&self, rig: &Rig, side: GripSide) -> bool {
+        !self.held_props[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
+    }
+
+    fn both_grips_free(&self, rig: &Rig) -> bool {
+        GripSide::ALL
+            .into_iter()
+            .all(|side| self.free_grip(rig, side))
+    }
+
+    fn free_palm(&self, rig: &Rig, side: GripSide) -> bool {
+        rig.open_palms[side.index()] && self.free_grip(rig, side)
+    }
+
     /// Move the wearer's clocks and reactions to a replacement rig. The
     /// previous joint samples and garment fit belong to the outgoing rig.
     pub(crate) fn take_for_refit(&mut self) -> Self {
@@ -1989,7 +2003,7 @@ impl Anim {
             carriage: WalkingCarriage::Native,
             antic: None,
             trick: None,
-            holding_prop: false,
+            held_props: [false; 2],
         }
     }
 

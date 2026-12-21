@@ -61,6 +61,13 @@ with a free left palm, a second weapon and a shield. The free palm
 reaches the uncovered scalp, but the occupied grips stay in their
 ordinary equipment poses. Compare the front and oblique scratch frames.
 
+[Orc held idle](orc-held-idle.json) compares a two-handed idle fidget with
+empty hands, a primary weapon, two weapons, and a shield.
+[One-hand idle](one-hand-idle.json) compares a Wraith's reaching palm and
+Leprechaun's coin-flip gesture with and without a weapon in the gesturing
+hand. The ordinary breathing, stance and other free-hand motions should
+remain while equipment keeps its normal carriage.
+
 [Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
 from two angles, claw contact, and recovery. The mouth should still read as
 open just before the rake, then close as both claws turn down at contact.

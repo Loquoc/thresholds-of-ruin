@@ -826,6 +826,20 @@ palm capability. Check left-only, dual and shielded grips against their
 ordinary idle poses, and keep the right-weapon-only pose identical to
 the unarmed pose.
 
+An Orc's idle knuckle crack also raised its held weapons. This requires
+actual grip availability, not just a mesh shape: its native fists stay
+closed even when empty. Attach real held-item roots in the native test
+without a fake game-state map, and verify that removing them restores
+the fidget. Isolate the authored motion from small ordinary stance
+differences in the full renderer. The shared socket query also runs during
+explicit pose refresh and covers studio attachments; the availability
+rule also treats a mounted shield as occupied. Two-handed fidgets require
+both grips; one-handed gestures require their own free grip or open palm
+and leave the opposite grip and independent body motion alone. The idle
+dance uses the same
+availability rule. Matched studio views illustrate weapon carriage; they
+do not qualify every prop or action combination.
+
 The Flytrap's death pose kept its roots planted but put the lower lobe
 through the ground. Measure both emitted lobes, including their teeth, along
 the entire fall for both lean directions and all three death timings. Checking

@@ -664,6 +664,40 @@ pub(super) fn animate_look(
     (app, root)
 }
 
+/// Attach the real renderer's held-item roots to a native test rig. This
+/// deliberately does not install a Game resource or fake its item map.
+pub(super) fn attach_test_props(
+    app: &mut App,
+    root: Entity,
+    library: &mut PropLibrary,
+    occupied: [bool; 2],
+) -> Vec<Entity> {
+    app.world_mut()
+        .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+            let hands = GripSide::ALL
+                .map(|side| world.get::<Rig>(root).unwrap().joint(side.joint()).unwrap());
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, world);
+            let props = GripSide::ALL
+                .into_iter()
+                .filter(|side| occupied[side.index()])
+                .map(|side| {
+                    crate::scene::spawn_held_item(
+                        &mut commands,
+                        library,
+                        &mut meshes,
+                        hands[side.index()],
+                        side,
+                        crate::ItemModel::Dagger,
+                        tor_client_3d_model::ItemSurface::Neutral,
+                    )
+                })
+                .collect();
+            queue.apply(world);
+            props
+        })
+}
+
 #[test]
 fn freezing_touch_reaches_with_one_ice_fan_and_returns_it() {
     let touch = Move::for_ability("rogue.freezing_touch", None);

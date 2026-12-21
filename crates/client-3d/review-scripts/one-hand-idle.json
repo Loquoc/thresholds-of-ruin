@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "hz": 30,
+  "viewport": [
+    1320,
+    650
+  ],
+  "actors": [
+    {
+      "id": "wraith-free",
+      "model": "Wraith",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.7249999999999999,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "wraith-held",
+      "model": "Wraith",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.575,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        {
+          "model": "Mace"
+        }
+      ]
+    },
+    {
+      "id": "leprechaun-free",
+      "model": "Leprechaun",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.575,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "leprechaun-held",
+      "model": "Leprechaun",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.7249999999999999,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        {
+          "model": "ShortSword"
+        },
+        null
+      ]
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.8,
+        5.8
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "oblique",
+      "position": [
+        3.0,
+        0.8,
+        5.3
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 10,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 62,
+      "name": "02-wraith-reach",
+      "camera": "front"
+    },
+    {
+      "tick": 71,
+      "name": "03-coin-flip",
+      "camera": "oblique"
+    },
+    {
+      "tick": 100,
+      "name": "04-recovered",
+      "camera": "front"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}
