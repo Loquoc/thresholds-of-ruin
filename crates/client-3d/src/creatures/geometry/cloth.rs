@@ -268,6 +268,8 @@ pub(super) struct ClothSurface {
     pub(super) length: f32,
     pub(super) folds: u32,
     pub(super) split: f32,
+    /// Additional front/back ease for a tilted short thigh, below its fixed waist.
+    pub(super) swept_depth: f32,
     pub(super) phase: f32,
     /// How the hem is cut round the garment.
     pub(super) hem: Hem,
@@ -284,6 +286,7 @@ impl ClothSurface {
             length,
             folds,
             split,
+            swept_depth: 1.0,
             phase: rand(seed + 73, 0) * 0.4,
             hem: Hem::Even,
             fit: None,
@@ -295,6 +298,13 @@ impl ClothSurface {
 
     pub(super) fn with_hem(self, hem: Hem) -> Self {
         Self { hem, ..self }
+    }
+
+    pub(super) fn with_swept_depth(self, factor: f32) -> Self {
+        Self {
+            swept_depth: factor,
+            ..self
+        }
     }
 
     /// An equipment panel's top edge is buried inside a fitted belt. Apply
@@ -328,6 +338,13 @@ impl ClothSurface {
             angle,
             inner,
         );
+        // Preserve the complete waist and the cloth thickness. Grade the
+        // front/back allowance into the free part of the cut, rather than
+        // enlarging the hip ring and displacing fitted hardware.
+        if self.swept_depth != 1.0 {
+            let release = ease((-point.y - 0.015) / 0.055);
+            point.z += angle.cos() * self.cut.radius(t).y * (self.swept_depth - 1.0) * release;
+        }
         if let Hem::Train { extension, .. } = self.hem {
             let rear = (-angle.cos()).max(0.0).powi(2);
             point.z -= extension * rear * ease((t - 0.45) / 0.55);
@@ -1146,18 +1163,6 @@ pub(in crate::creatures) fn skirt_cut(
     trousered: bool,
     cutaway: bool,
 ) -> SkirtCut {
-    skirt_cut_with_depth_ease(body, flare, length, trousered, cutaway, 1.0)
-}
-
-/// Resolve swept depth into the anatomical envelope before fitting layers.
-pub(super) fn skirt_cut_with_depth_ease(
-    body: HumanoidBody,
-    flare: f32,
-    length: f32,
-    trousered: bool,
-    cutaway: bool,
-    depth_ease: f32,
-) -> SkirtCut {
     use super::anatomy::{HIP_SCALE, LIMB_SCALE};
     let b = body.build;
     let thigh = body.thigh;
@@ -1176,7 +1181,7 @@ pub(super) fn skirt_cut_with_depth_ease(
                 let hit = form.onto(Vec3::new(0.0, along, 0.0) + out * 0.25, -out);
                 (form.distance(hit).abs() < 0.002).then(|| {
                     let worn = hit * LIMB_SCALE + out * (ease_room + CLEARANCE);
-                    Vec2::new(root.x + worn.x, worn.z * depth_ease)
+                    Vec2::new(root.x + worn.x, worn.z)
                 })
             })
             .collect()

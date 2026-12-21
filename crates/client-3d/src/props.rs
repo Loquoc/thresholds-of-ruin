@@ -2644,8 +2644,13 @@ impl Builder {
             fn between(self, other: Self, t: f32) -> Self {
                 Self {
                     at: self.at.lerp(other.at, t),
-                    normal: self.normal.lerp(other.normal, t).normalize_or(self.normal),
-                    color: self.color.lerp(other.color, t),
+                    normal: if self.normal == other.normal {
+                        self.normal
+                    } else {
+                        self.normal.lerp(other.normal, t).normalize_or(self.normal)
+                    },
+                    // Delta interpolation preserves a flat pigment bit-for-bit.
+                    color: self.color + (other.color - self.color) * t,
                     shade: self.shade + (other.shade - self.shade) * t,
                 }
             }
@@ -2658,8 +2663,22 @@ impl Builder {
                 color: Vec4::from_array(self.colors[offset + i]),
                 shade: self.shades[offset + i],
             });
+            let needs_partition = selected(tri.map(|v| v.at))
+                && planes.iter().any(|plane| {
+                    let distances = tri.map(|v| plane.truncate().dot(v.at) + plane.w);
+                    distances.iter().any(|d| *d < 0.0) && distances.iter().any(|d| *d > 0.0)
+                });
+            if !needs_partition {
+                for v in tri {
+                    result.positions.push(v.at.to_array());
+                    result.normals.push(v.normal.to_array());
+                    result.colors.push(v.color.to_array());
+                    result.shades.push(v.shade);
+                }
+                continue;
+            }
             let mut polygons = vec![tri.to_vec()];
-            if selected(tri.map(|v| v.at)) {
+            {
                 for &plane in planes {
                     let mut partition = Vec::new();
                     let distance = |v: Vertex| plane.truncate().dot(v.at) + plane.w;
@@ -3491,6 +3510,34 @@ mod scoped_opacity_tests {
 #[cfg(test)]
 mod fitted_builder_contract_tests {
     use super::*;
+
+    #[test]
+    fn common_fit_partition_preserves_constant_pigment_and_normals() {
+        let mut builder = Builder::default();
+        builder.tri(
+            [
+                Vec3::new(-0.13, 0.04, 0.19),
+                Vec3::new(0.17, -0.03, 0.19),
+                Vec3::new(0.06, -0.23, 0.19),
+            ],
+            Vec3::new(0.271, 0.493, 0.717),
+        );
+        let colors = builder.colors[0].map(f32::to_bits);
+        let normal = builder.normals[0].map(f32::to_bits);
+        let shade = builder.shades[0].to_bits();
+        let partition =
+            builder.partition_for_fit(&[Vec4::new(1.5, 0.5, 0.0, 0.0), Vec4::Y], |_| true);
+        assert!(partition.positions.len() > 3);
+        assert!(partition
+            .colors
+            .iter()
+            .all(|p| p.map(f32::to_bits) == colors));
+        assert!(partition
+            .normals
+            .iter()
+            .all(|p| p.map(f32::to_bits) == normal));
+        assert!(partition.shades.iter().all(|p| p.to_bits() == shade));
+    }
 
     #[test]
     fn fit_refinement_preserves_source_surface_and_vertex_attributes() {

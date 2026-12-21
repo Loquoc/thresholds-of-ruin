@@ -1129,7 +1129,7 @@ fn supported_short_skirts_cover_the_posed_upper_thighs() {
             // cloth at either side of the point, are interior witnesses.
             let mut stations = Vec::new();
             for x in [-0.14, -0.10, -0.07, 0.07, 0.10, 0.14] {
-                for y in [-0.08, -0.105, -0.13] {
+                for y in [-0.08, -0.105, -0.13, -0.155, -0.18, -0.205] {
                     let xy = Vec2::new(x, y);
                     if front(&rest_legs, xy).is_some_and(|z| z > 0.0)
                         && [

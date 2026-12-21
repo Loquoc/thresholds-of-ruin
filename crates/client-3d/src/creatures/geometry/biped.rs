@@ -1786,18 +1786,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
         } * skirt.fullness
             * (1.0 - 0.025 * f32::from(layer));
         let length = skirt.length;
-        let cut = if shear {
-            skirt_cut_with_depth_ease(
-                body,
-                flare,
-                length,
-                trousered,
-                skirt.cutaway,
-                skirt_motion::DepthShear::depth_ease(),
-            )
-        } else {
-            skirt_cut(body, flare, length, trousered, skirt.cutaway)
-        };
+        let cut = skirt_cut(body, flare, length, trousered, skirt.cutaway);
         let mut surface = ClothSurface::new(
             cut,
             length,
@@ -1810,6 +1799,9 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> garment_details::Deta
             u64::from(l.v.shade) + u64::from(layer) * 31,
         )
         .with_hem(skirt.hem);
+        if shear {
+            surface = surface.with_swept_depth(skirt_motion::DepthShear::depth_ease());
+        }
         surface.paired = skirt.center_panel.is_some();
         if surface.paired || skirt.waistline.is_some() {
             let seam = (0..=64)
