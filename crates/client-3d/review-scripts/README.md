@@ -46,6 +46,13 @@ pinnae have a physical cup and warm lining; the swept centerline
 accommodates the open brim while preserving the folded-ear fit inside
 closed headwear.
 
+[Pointed ears and equipment](pointed-ears-equipment.json) compares
+Orc, Troll, Leprechaun and Nymph at rest, then equips open and closed
+headwear and restores the native looks. The compact cupped ears reuse
+the same closed skin and lining as the larger pinnae. Check that the
+original covered silhouette stays intact and the exposed ears return
+when the headwear is removed.
+
 [Vampire hairline](vampire-hairline.json) compares two native faces with
 different hair pigments, then equips a closed helm and a hood and restores
 the native hair. The widow's peak is part of the fitted scalp hair rather

@@ -68,18 +68,28 @@ impl Pinna {
     }
 
     pub(super) fn emit(self, b: &mut Builder, outer: Vec3, inner: Vec3) {
+        self.emit_grid(b, outer, inner, ROWS, COLS);
+    }
+
+    /// Smaller exposed ears use the same supported skin at a lower sampling
+    /// density, retaining its cup and closed rim without hidden inserts.
+    pub(super) fn emit_compact(self, b: &mut Builder, outer: Vec3, inner: Vec3) {
+        self.emit_grid(b, outer, inner, 6, 6);
+    }
+
+    fn emit_grid(self, b: &mut Builder, outer: Vec3, inner: Vec3, rows: usize, cols: usize) {
         debug_assert!(self.root.is_finite() && self.tip.is_finite());
         debug_assert!(self.half_width > 0.002 && self.thickness > 0.0 && self.depth >= 0.0);
         let sample = |row: usize, col: usize, front| {
             (
-                row as f32 / ROWS as f32,
-                2.0 * col as f32 / COLS as f32 - 1.0,
+                row as f32 / rows as f32,
+                2.0 * col as f32 / cols as f32 - 1.0,
                 front,
             )
         };
         for front in [true, false] {
-            for row in 0..ROWS {
-                for col in 0..COLS {
+            for row in 0..rows {
+                for col in 0..cols {
                     let q = [
                         sample(row, col, front),
                         sample(row, col + 1, front),
@@ -104,11 +114,11 @@ impl Pinna {
         }
         // Close the single shell around its perimeter. Interior pigment and
         // rim share the same vertices; no coincident ear-insert surfaces.
-        let boundary: Vec<_> = (0..=COLS)
+        let boundary: Vec<_> = (0..=cols)
             .map(|col| (0, col))
-            .chain((1..=ROWS).map(|row| (row, COLS)))
-            .chain((0..COLS).rev().map(|col| (ROWS, col)))
-            .chain((1..ROWS).rev().map(|row| (row, 0)))
+            .chain((1..=rows).map(|row| (row, cols)))
+            .chain((0..cols).rev().map(|col| (rows, col)))
+            .chain((1..rows).rev().map(|row| (row, 0)))
             .collect();
         for k in 0..boundary.len() {
             let (r1, c1) = boundary[k];
@@ -190,9 +200,18 @@ mod tests {
             );
             assert_eq!(right.color(0.5, 1.0, true, fur, lining), fur);
             assert!(right.color(0.5, 0.0, true, fur, lining).distance(fur) > 0.2);
-            for pinna in [right, left] {
+            for (pinna, compact) in [right, left]
+                .into_iter()
+                .flat_map(|pinna| [false, true].map(|compact| (pinna, compact)))
+            {
                 let mut parts = Parts::default();
-                pinna.emit(&mut parts.matte, fur, lining);
+                if compact {
+                    pinna.emit_compact(&mut parts.matte, fur, lining);
+                    assert_eq!(parts.matte.surface_triangles().count(), 192);
+                } else {
+                    pinna.emit(&mut parts.matte, fur, lining);
+                    assert_eq!(parts.matte.surface_triangles().count(), 320);
+                }
                 let mut meshes = Assets::<Mesh>::default();
                 let mut materials = Assets::<StandardMaterial>::default();
                 let model = parts.finish(

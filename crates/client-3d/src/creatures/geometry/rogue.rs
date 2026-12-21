@@ -281,10 +281,27 @@ pub(in crate::creatures) fn ear_tip(l: &Look, tip: Vec3) -> Vec3 {
 /// helm shell (about 0.128 across at the brim).
 pub(in crate::creatures) const EAR_UNDER_COVER: f32 = 0.112;
 
-/// A pointed ear from the side of the head, flat and swept back.
-fn pointed_ear(p: &mut Parts, side: f32, tip: Vec3, width: f32, color: Vec3) {
+/// A pointed ear rooted in the same lobe as the base skull. Exposed ears
+/// share the compact cupped skin; the covered fit remains folded.
+fn pointed_ear(p: &mut Parts, look: &Look, side: f32, tip: Vec3, width: f32) {
+    let color = look.skin;
     let root = EarAnatomy::default().pointed_root(side);
+    let tip = ear_tip(look, tip);
     let tip = Vec3::new(side * tip.x, tip.y, tip.z);
+    if !super::hooded(look) {
+        super::ear_parts::Pinna {
+            root,
+            tip,
+            bend: Vec3::Y * 0.010,
+            outward: Vec3::Z,
+            half_width: width,
+            depth: width * 0.42,
+            thickness: 0.010,
+        }
+        .emit_compact(&mut p.matte, color, color * Vec3::new(0.91, 0.67, 0.61));
+        return;
+    }
+    // Keep the previously fitted shape inside closed headwear.
     let mid = root.lerp(tip, 0.45) + Vec3::Y * 0.01;
     let across = (tip - root).cross(Vec3::Z).normalize_or(Vec3::Y);
     let radii = [
@@ -307,6 +324,50 @@ fn pointed_ear(p: &mut Parts, side: f32, tip: Vec3, width: f32, color: Vec3) {
     ];
     p.matte
         .tube_framed(&inner, &radii, 6, &|_, _, _| color * 0.72, Some(across));
+}
+
+#[cfg(test)]
+mod pointed_ear_tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn pointed_ears_are_single_connected_skins_not_separate_inserts() {
+        for (tip, width) in [
+            (Vec3::new(0.17, 0.215, -0.06), 0.026),
+            (Vec3::new(0.24, 0.2, -0.08), 0.030),
+            (Vec3::new(0.15, 0.24, -0.05), 0.020),
+        ] {
+            for side in [-1.0, 1.0] {
+                let mut parts = Parts::default();
+                let look = Look::of(CreatureModel::Orc, 42);
+                pointed_ear(&mut parts, &look, side, tip, width);
+                let key = |p: Vec3| p.to_array().map(|v| (v * 100_000.0).round() as i32);
+                let faces: Vec<_> = parts.matte.surface_triangles().collect();
+                assert!(faces.len() > 40);
+                let mut neighbors = BTreeMap::<[i32; 3], Vec<usize>>::new();
+                for (index, face) in faces.iter().enumerate() {
+                    for &point in face {
+                        neighbors.entry(key(point)).or_default().push(index);
+                    }
+                }
+                let mut seen = BTreeSet::new();
+                let mut pending = vec![0];
+                while let Some(index) = pending.pop() {
+                    if seen.insert(index) {
+                        for point in faces[index] {
+                            pending.extend(neighbors[&key(point)].iter().copied());
+                        }
+                    }
+                }
+                assert_eq!(
+                    seen.len(),
+                    faces.len(),
+                    "pointed ear skin contains a separate interior insert: {tip:?}, side {side}"
+                );
+            }
+        }
+    }
 }
 
 /// A tusk curving up from the lower jaw.
@@ -409,13 +470,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
     match l.style {
         Style::Orc => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.17, 0.215, -0.06)),
-                    0.026,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.17, 0.215, -0.06), 0.026);
                 tusk(p, side, if fem { 0.035 } else { 0.05 }, 0.011);
             }
             if hair_shows(l) {
@@ -424,13 +479,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         Style::Troll => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.24, 0.2, -0.08)),
-                    0.03,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.24, 0.2, -0.08), 0.03);
                 tusk(p, side, 0.04, 0.012);
             }
             // A big ruddy nose.
@@ -447,13 +496,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         Style::Leprechaun => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.16, 0.235, -0.04)),
-                    0.022,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.16, 0.235, -0.04), 0.022);
                 // Rosy cheeks.
                 p.matte.blob(
                     Vec3::new(side * 0.06, 0.125, 0.085),
@@ -466,24 +509,12 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         Style::Nymph => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.15, 0.24, -0.05)),
-                    0.02,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.15, 0.24, -0.05), 0.02);
             }
         }
         Style::Medusa => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.14, 0.21, -0.04)),
-                    0.02,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.14, 0.21, -0.04), 0.02);
                 // Scales over the temples and down the cheeks.
                 for k in 0..6 {
                     let y = 0.2 - k as f32 * 0.018;
