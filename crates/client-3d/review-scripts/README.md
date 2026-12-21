@@ -102,6 +102,13 @@ a separate pink insert.
 sustained open jaw from matched side and oblique views. Watch the skull tip
 from looking up during the inhale to facing forward while the neck extends.
 This plays the Dragon's motion, not a live breath effect.
+
+[Flytrap strike](flytrap-strike.json) shows the rooted warning, wide-open
+trap, snap and recovery. [Flytrap hinge](flytrap-hinge.json) inspects the
+open lobes from side, oblique and back: the upper lobe provides more of the
+opening so the lower bowl stays forward of its supporting stalk. The
+relative gape and closed strike pose are unchanged. [Flytrap deaths](flytrap-deaths.json)
+compares the three planted wilt performances and settled corpses.
 [Wing membrane falls](wing-membrane-death.json) interrupts a Bat bite with
 collapse and a Dragon breath with a dramatic fall, showing how both skins
 remain connected as the wings fold and the bodies settle.

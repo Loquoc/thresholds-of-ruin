@@ -196,6 +196,45 @@ fn flytrap_thrusts_its_mouth_forward_without_biting_the_floor() {
 }
 
 #[test]
+fn flytrap_keeps_the_stalk_outside_the_open_lower_trap() {
+    let (mut app, root) = animate_look(Look::of(CreatureModel::Flytrap, 42), 12, |_| Vec3::ZERO);
+    let rig = app.world().get::<Rig>(root).unwrap();
+    let [stalk, head, jaw] = [J::Torso, J::Head, J::Jaw].map(|j| rig.joint(j).unwrap());
+    let points = direct_points(
+        app.world(),
+        app.world().resource::<Assets<Mesh>>(),
+        stalk,
+        true,
+    );
+    let strike = Move::Strike;
+    for phase in [None, Some(0.20), Some(0.24), Some(0.30), Some(0.35)] {
+        app.world_mut().get_mut::<Anim>(root).unwrap().action =
+            phase.map(|t| (strike, t - 0.016 / strike.duration()));
+        app.update();
+        let world = app.world();
+        let local = |joint| world.get::<Transform>(joint).unwrap().compute_affine();
+        let jaw_from_stalk = (local(head) * local(jaw)).inverse();
+        // Allow the rear hinge to meet the terminal stalk, but not the
+        // supporting stalk emerging through the bowl's hollow red interior.
+        let deepest = points
+            .iter()
+            .map(|p| jaw_from_stalk.transform_point3(*p))
+            .filter(|p| {
+                p.y < 0.0
+                    && ((*p - Vec3::new(0.0, 0.005, 0.25)) / Vec3::new(0.245, 0.135, 0.235))
+                        .length_squared()
+                        < 1.0
+            })
+            .map(|p| p.z)
+            .fold(0.0, f32::max);
+        assert!(
+            deepest < 0.10,
+            "phase {phase:?}: stalk jutting {deepest:.3} into the lower lobe past its hinge"
+        );
+    }
+}
+
+#[test]
 fn flytrap_stalk_does_not_flare_at_the_bending_joint() {
     let look = Look::of(CreatureModel::Flytrap, 42);
     let (world, rig, _, meshes) = spawn_one(&look);

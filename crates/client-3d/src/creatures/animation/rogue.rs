@@ -395,7 +395,10 @@ pub(super) fn rooted_pose(p: &mut Pose, clock: f32, seed: f32, action: Option<(M
         }
     }
     let gape = gape.clamp(0.0, 1.0);
-    p.r(J::Head, bow(-0.55 * gape));
+    // Open chiefly at the upper lobe: the lower bowl shares the terminal
+    // stalk's hinge and must not swing back through that support. The full
+    // relative gape and the strike's closed contact pose remain unchanged.
+    p.r(J::Head, bow(-1.25 * gape));
     p.r(J::Jaw, bow(1.5 * gape));
 }
 
