@@ -1,5 +1,5 @@
 use super::anatomy::{BirdBody, FOOT_SCALE, HIP_SCALE};
-use super::geometry::{floater_mote, FLOATER_HOVER};
+use super::geometry::{floater_mote, wisp_flame_pose, FLOATER_HOVER};
 use super::geometry::{
     snake_fang_rotation, snake_ground_height, snake_link, SnakeLivePath, BIRD_ANKLE, SNAKE,
     SNAKE_WARNING_LIFT,
@@ -4487,6 +4487,13 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
                             * Vec3::new(side * 0.42, (0.025 - fallen.y) / 0.65, 0.06);
                         transform.translation = (rig.rest[j as usize] + offset).lerp(ground_at, d);
                         transform.rotation = live_rotation.slerp(ground_rotation, d);
+                    }
+                }
+            }
+            if let Some(flames) = &rig.wisp_flames {
+                for (i, &flame) in flames.iter().enumerate() {
+                    if let Ok(mut transform) = joints.get_mut(flame) {
+                        *transform = wisp_flame_pose(phase, i, alive, flare);
                     }
                 }
             }

@@ -118,7 +118,7 @@ mod serpent;
 pub(in crate::creatures) use serpent::*;
 mod floater;
 use floater::floater;
-pub(in crate::creatures) use floater::{floater_mote, FLOATER_HOVER};
+pub(in crate::creatures) use floater::{floater_mote, wisp_flame_pose, FLOATER_HOVER};
 
 #[cfg(test)]
 mod serpent_tests;
@@ -1469,6 +1469,7 @@ pub(super) fn spawn_with_mount(
             joints: [None; JOINTS],
             rest: [Vec3::ZERO; JOINTS],
             segments: Vec::new(),
+            wisp_flames: None,
             stride: look.stride,
             hunch: look.hunch,
             style: look.style,
@@ -1579,6 +1580,9 @@ pub(super) fn spawn_with_mount(
     let mut frames: Vec<_> = kit.rig.joints.iter().flatten().copied().collect();
     if look.plan == Plan::Serpent {
         frames.extend(&kit.rig.segments);
+    }
+    if let Some(flames) = &kit.rig.wisp_flames {
+        frames.extend(flames.iter().copied());
     }
     kit.commands.queue(move |world: &mut World| {
         for frame in frames {

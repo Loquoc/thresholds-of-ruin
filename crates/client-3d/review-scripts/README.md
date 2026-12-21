@@ -237,6 +237,12 @@ The oblique angle shows the tail while the front angle shows both feet.
 in the windup. The other fan still leads at contact, and both settle
 after the reach. The script plays the motion without a live cold effect.
 
+[Wisp motion](wisp-motion.json) compares two idle beats, attack, recovery,
+and extinguishing. The three independent flame tongues reuse one cached
+mesh, changing their tip silhouette while remaining rooted in the heart.
+Their motion diminishes with the existing fall; the ember aura and core
+path retain their original timing.
+
 [Aquator corrosion](aquator-corrosion.json) shows both tendrils reaching
 at contact. Look at their orange tips in the recovery frame: they curl back
 before returning to their resting sway. This plays the motion, not the effect.

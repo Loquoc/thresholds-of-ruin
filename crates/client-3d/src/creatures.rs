@@ -1340,6 +1340,8 @@ pub struct Rig {
     rest: [Vec3; JOINTS],
     /// Serpent segments or floater motes, posed directly.
     segments: Vec<Entity>,
+    /// Rooted glow tongues of a Wisp, sharing one cached mesh but independently posed.
+    wisp_flames: Option<Box<[Entity; 3]>>,
     /// Continuous caster garment with an owned mesh and shared material.
     robe: Option<robe::RobeRig>,
     aprons: Vec<apron::Panel>,
@@ -1470,6 +1472,11 @@ impl Rig {
         for segment in &mut self.segments {
             *segment = entity(*segment);
         }
+        if let Some(flames) = &mut self.wisp_flames {
+            for flame in flames.iter_mut() {
+                *flame = entity(*flame);
+            }
+        }
         for (drape, _) in &mut self.drapes {
             *drape = entity(*drape);
         }
@@ -1547,6 +1554,10 @@ impl Rig {
             joints: self.joints.map(|j| j.map(&entity)),
             rest: self.rest,
             segments: self.segments.iter().copied().map(&entity).collect(),
+            wisp_flames: self
+                .wisp_flames
+                .as_ref()
+                .map(|flames| Box::new((**flames).map(&entity))),
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),

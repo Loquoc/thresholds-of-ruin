@@ -1731,6 +1731,92 @@ fn palette_idle_prewarm_populates_generic_standin_and_replaces_egg_on_request() 
 }
 
 #[test]
+fn wisp_flames_keep_their_frames_in_compact_rigid_batches() {
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Wisp, 42);
+    let root = world.spawn_empty().id();
+    let rig = generator
+        .prepare_with_detail(&look, Detail::CompactBatched)
+        .install(&mut world, root, &mut generator.sources);
+    let core = rig.joint(J::Core).unwrap();
+    let flames = rig.wisp_flames.as_ref().unwrap();
+    let skin_joints: Vec<_> = world
+        .query::<&SkinnedMesh>()
+        .iter(&world)
+        .flat_map(|skin| skin.joints.iter().copied())
+        .collect();
+    for &flame in flames.iter() {
+        assert_eq!(world.get::<ChildOf>(flame).unwrap().parent(), core);
+        assert!(
+            world.get::<Children>(flame).unwrap().iter().any(|child| {
+                world.get::<Mesh3d>(child).is_some() || skin_joints.contains(&child)
+            }),
+            "compact render must still inherit each flame's own animated frame"
+        );
+    }
+}
+
+#[test]
+fn warmed_wisp_flames_belong_to_the_live_core_before_and_after_refit() {
+    let mut world = world();
+    let model = CreatureModel::Wisp;
+    let mut generics = GenericStandIns::default();
+    generics.set_palette(&[model]);
+    world.insert_resource(generics);
+    finish(&mut world);
+    assert!(world.resource::<GenericStandIns>().has(model));
+
+    let frames = |world: &World, root| {
+        let rig = world.get::<Rig>(root).unwrap();
+        let core = rig.joint(J::Core).unwrap();
+        let flames = **rig.wisp_flames.as_ref().expect("animated flame frames");
+        for flame in flames {
+            assert_eq!(world.get::<ChildOf>(flame).unwrap().parent(), core);
+            assert!(world.get::<Transform>(flame).is_some());
+        }
+        flames
+    };
+    let mut actors = Vec::new();
+    for seed in [42, 43] {
+        let root = world.spawn_empty().id();
+        let look = Look::of(model, seed);
+        {
+            let mut state = SystemState::<(
+                Commands,
+                ResMut<PropLibrary>,
+                ResMut<Assets<Mesh>>,
+                ResMut<GenericStandIns>,
+            )>::new(&mut world);
+            let (mut commands, mut library, mut meshes, mut generics) =
+                state.get_mut(&mut world).unwrap();
+            let rig = request_with_generics(
+                &mut commands,
+                &mut library,
+                &mut meshes,
+                Some(&mut generics),
+                root,
+                model,
+                &look,
+            );
+            commands.entity(root).insert(rig);
+            state.apply(&mut world);
+        }
+        assert!(world.get::<PendingModel>(root).is_some());
+        actors.push((root, frames(&world, root)));
+    }
+    assert!(actors[0].1.iter().all(|e| !actors[1].1.contains(e)));
+    finish(&mut world);
+    for (root, old) in actors {
+        assert!(world.get::<PendingModel>(root).is_none());
+        let new = frames(&world, root);
+        assert!(new.iter().all(|e| !old.contains(e)));
+        assert!(old.iter().all(|&e| world.get_entity(e).is_err()));
+        world.despawn(root);
+    }
+}
+
+#[test]
 fn warmed_gesturing_standins_respect_the_requested_grip_until_ready() {
     let mut world = world();
     let model = CreatureModel::Vampire;
