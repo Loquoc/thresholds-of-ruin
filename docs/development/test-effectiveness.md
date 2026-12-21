@@ -818,7 +818,13 @@ different body builds, not the arm's angle alone. A shoulder lift can test
 green while the gesture remains unreadable. The geometric reach check does
 not establish clearance by itself; inspect matched approach, contact and
 release from the front and the moving-hand side, including glove coverage.
-Keep separate controls for headwear and active strikes.
+Keep separate controls for headwear and active strikes. The later
+occupied-grip regression first failed with a closed left grip at the
+scratch peak: a mace swung up and the shield obscured the Troll's face.
+The scratch now requires both the composed scalp exposure and open left
+palm capability. Check left-only, dual and shielded grips against their
+ordinary idle poses, and keep the right-weapon-only pose identical to
+the unarmed pose.
 
 The Flytrap's death pose kept its roots planted but put the lower lobe
 through the ground. Measure both emitted lobes, including their teeth, along

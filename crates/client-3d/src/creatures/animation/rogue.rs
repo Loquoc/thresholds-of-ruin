@@ -862,6 +862,11 @@ pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
 /// frame so the claws follow the actual tilted head and each build's arm
 /// lengths rather than describing a fixed arc below the chin.
 pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, time: f32, calm: f32) {
+    // Both the scalp and the expressive hand must be available in this
+    // composed rig. A held prop or shield should remain in its resting pose.
+    if !rig.scalp_exposed || !rig.open_palms[GripSide::Left.index()] {
+        return;
+    }
     let t = time.rem_euclid(9.0);
     let weight = envelope(t, 5.0, 5.86, 6.64, 7.5) * calm;
     if weight <= 0.0 {

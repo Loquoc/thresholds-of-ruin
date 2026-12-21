@@ -1298,7 +1298,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             * bow(-0.12 - 0.06 * breath);
         p.rot[hand] = p.rot[hand].slerp(guard, weight);
     }
-    if rig.style == Style::Troll && rig.scalp_exposed && !a.quiet {
+    if rig.style == Style::Troll && !a.quiet {
         let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
         rogue::troll_scratch(&mut p, rig, a.time + a.seed * 3.7, calm * uninterrupted);
     }
@@ -6354,6 +6354,52 @@ mod support_tests {
                 assert!(active.rot[j as usize].angle_between(reference.rot[j as usize]) < 0.01);
             }
         }
+    }
+
+    #[test]
+    fn troll_scratch_yields_to_an_occupied_left_grip() {
+        let base = Look::of(CreatureModel::Troll, 42);
+        let shield = Equipment {
+            shield: Some(tor_protocol::livery::Livery::ROYAL),
+            ..default()
+        };
+        for (label, look) in [
+            ("left only", base.clone().with_grip_occupancy([false, true])),
+            ("two grips", base.clone().with_grip_occupancy([true, true])),
+            ("shield", base.clone().equipped(shield)),
+        ] {
+            let (_, rig, _, _) = spawn_one(&look);
+            assert!(!rig.open_palms[GripSide::Left.index()]);
+            assert!(rig.scalp_exposed);
+            let frame = |quiet| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.seed = 0.0;
+                a.time = 6.25;
+                a.quiet = quiet;
+                pose(&rig, &mut a, 0.0, 0.016, false, false)
+            };
+            let active = frame(false);
+            let reference = frame(true);
+            for j in [J::ArmL, J::ForeL, J::HandL] {
+                let difference = active.rot[j as usize].angle_between(reference.rot[j as usize]);
+                assert!(
+                    difference < 0.01,
+                    "{label}: {j:?} still reaches for the scalp ({difference:.3} rad)"
+                );
+            }
+        }
+
+        // The primary grip does not participate in this free-left gesture.
+        let (_, bare, _, _) = spawn_one(&base);
+        let (_, armed, _, _) = spawn_one(&base.with_grip_occupancy([true, false]));
+        let frame = |rig: &Rig| {
+            let mut a = Anim::new(42, Vec3::ZERO);
+            a.seed = 0.0;
+            a.time = 6.25;
+            pose(rig, &mut a, 0.0, 0.016, false, false)
+        };
+        assert!(armed.open_palms[GripSide::Left.index()]);
+        assert_eq!(frame(&bare).rot, frame(&armed).rot);
     }
 
     #[test]

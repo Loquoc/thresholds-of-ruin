@@ -56,6 +56,11 @@ instead of lifting the prop toward the face. Compare the oblique contact
 and draw views and verify that all lanes recover their original stance.
 These are staged motion reviews, not live combat effects.
 
+[Troll held scratch](troll-held-scratch.json) captures the same idle beat
+with a free left palm, a second weapon and a shield. The free palm
+reaches the uncovered scalp, but the occupied grips stay in their
+ordinary equipment poses. Compare the front and oblique scratch frames.
+
 [Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
 from two angles, claw contact, and recovery. The mouth should still read as
 open just before the rake, then close as both claws turn down at contact.
