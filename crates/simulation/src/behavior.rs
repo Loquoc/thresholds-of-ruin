@@ -57,6 +57,10 @@ pub struct BehaviorPolicy {
     pub investigate: bool,
     /// Shout an alarm to allies on first engaging a foe.
     pub alarm: bool,
+    /// Coordinate with visible allies: approach a free side of a target,
+    /// hold back when allies have them all, step clear of an ally blocking a
+    /// ray, and retreat toward allies.
+    pub group_tactics: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -74,6 +78,7 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             flee_percent: u32,
             investigate: bool,
             alarm: bool,
+            group_tactics: bool,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         let policy = Self {
@@ -88,6 +93,7 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             flee_percent: fields.flee_percent,
             investigate: fields.investigate,
             alarm: fields.alarm,
+            group_tactics: fields.group_tactics,
         };
         if !policy.valid() {
             return Err(serde::de::Error::custom("invalid behavior policy"));
@@ -109,6 +115,7 @@ impl Default for BehaviorPolicy {
             flee_percent: 25,
             investigate: true,
             alarm: true,
+            group_tactics: true,
         }
     }
 }

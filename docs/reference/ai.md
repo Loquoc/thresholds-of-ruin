@@ -40,6 +40,7 @@ free equipment path or a reaction selected after inspecting a private result.
 | --- | --- |
 | Species disposition and memory | Passive/Mean acquisition and actor-active engagement expiry; an AI profile does not replace these |
 | Species `investigate` and `alarm` | Whether heard sounds install alerts whatever the disposition, and whether first engagement shouts an alarm; both default on. See [sound](#sound) |
+| Species `group_tactics` | Whether the creature coordinates with visible allies; default on. See [group tactics](#group-tactics) |
 | Resolved profile | Independent idle, doors, care, equipment, useful loot, Gold and flee permissions; birth stock does not grant tactics |
 | Disclosed decision snapshot | Current visible actors/cells, owned inventory, permitted contacts/interactions; not hidden positions or defenses |
 | Personal navigation | Learned directed links, orientation and terrain, not unseen current topology |
@@ -125,11 +126,11 @@ because they might appear tactically better to an observer with hidden knowledge
 | 5 | Additional known-item care | No retained work; supported safe effects with a recorded useful outcome, using an ordinary Drink/Read plan |
 | 6 | Food care | Search, no visible hostile exposure, required nutrition not Nourished, no retained work and known carried food |
 | 7 | Erratic movement | No retained work and movement allowed: copied actor RNG selects only among disclosed legal translations |
-| 8 | Flee | Select a legal disclosed retreat using the current heuristic. Without a committed prefix, a qualifying step ability may implement it; otherwise ordinary Move owns abandonment/debt |
+| 8 | Flee | Select a legal disclosed retreat using the current heuristic, preferring visible allies among equal steps. Without a committed prefix, a qualifying step ability may implement it; otherwise ordinary Move owns abandonment/debt |
 | 9 | Resume committed paused prefix when no retreat chosen | Do not replace it with new gear/healing/attacks or repeat its first strike |
 | 10 | Proactive self-defense | Requires a current sensed engaged target and a narrowly recognized useful self-condition plan |
-| 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee, basic attacks only when cornered in Flee |
-| 12 | Remembered pursuit | Outside Flee, take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. At a lost target’s last sighting, or if its route becomes impassable, mobile pursuers search nearby until memory expires. |
+| 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee, then a sidestep that clears a ray's line past an ally; basic attacks only when cornered in Flee |
+| 12 | Remembered pursuit | Outside Flee, with the target in sight, head for its own free side or hold back when allies have them all. Otherwise take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. At a lost target’s last sighting, or if its route becomes impassable, mobile pursuers search nearby until memory expires. |
 | 13 | Anonymous-alert investigation | Outside Flee and without engagement, route to licensed alert location; do not invent a target attack |
 | 14 | Safe Search items | Equipment improvement, then useful nearby loot, then known Gold; each has policy and visible-hostile gates |
 | 15 | Doors | Search plus door permission and voluntary input: first disclosed reachable closed door |
@@ -359,7 +360,9 @@ regions do not forbid ordinary local steps; a disclosed fold back into the
 actor’s region does. It is a local heuristic, not a proof about undisclosed paths. A partial map never causes per-candidate metric
 switching.
 
-Only a strictly greater score qualifies; existing direction order resolves ties.
+Only a strictly greater score qualifies. Among the farthest steps, the one
+nearest a visible ally wins, then existing direction order; see
+[group tactics](#group-tactics).
 If neither metric is available, retained commitment, visible self-defense/basic
 attack and eventual Wait retain their ordinary priority. First-step collision
 and disclosure checks still apply; no reverse link or hidden topology is invented.
@@ -447,6 +450,56 @@ own cell. The world reuses a flood from the same cell while the geometry and
 doors it read are unchanged. Characters do not yet receive messages for what
 they hear.
 
+## Group tactics
+
+Allies cooperate without communicating. Each creature works out its share of a
+fight from what it perceives itself, so allies that see the same scene agree,
+and nothing new is shared or saved. Allies are visible creatures of the same
+nonempty faction, neither hostile to the other, as for alarm shouts. Every
+behavior here needs the species' `group_tactics`, which defaults on:
+
+```toml
+behavior = { disposition = "mean", group_tactics = false }
+```
+
+**Free sides.** While pursuing a target it can see, a single-cell mobile
+creature heads for a free side of the target instead of the target's own cell.
+A side is a disclosed open cell that touches a disclosed body cell of the
+target; it is free when no disclosed body stands there. The creature, and up
+to 16 visible allies not yet beside the target (nearest first), each take the
+nearest free side left, nearest pair first. Rooted allies, and allies it can
+see are asleep, claim no side, since they will not come. Distance is king moves, then
+squared straight-line distance, between disclosed positions; remaining ties go
+by identity and then side. The route search toward the assigned side is the
+same single search ordinary pursuit uses. An occupied first step takes the
+ordinary bounded detour or waits. A side with no known route falls back to
+ordinary pursuit, so allies that see different scenes can still meet, as they
+did before.
+
+**Holding back.** When allies have every free side, or stand on them all, a
+creature within four king moves of the target holds back. If it stands in a
+passage that others may need (open floor between disclosed walls on opposite
+sides, or the cell at the mouth of one), it steps aside to open floor that is
+neither, still within four moves but not beside the target, touching no
+disclosed hostile, and with a line to the target through disclosed open floor,
+so it can still watch the fight. Otherwise it waits. Farther away, it keeps
+approaching. When a side frees, it takes it.
+
+**Clear lines.** When a disclosed ally, and no wall, blocks every bearing a
+creature's funded hostile ray could take toward a target it sees, it takes one
+legal step that gives a clear line. The new line is proven through cells the
+creature has disclosed now, from a disclosed open cell in its region that no
+disclosed body holds and that touches no disclosed hostile. Only upright
+single-cell creatures, in an unfolded chart, do this.
+
+**Retreating together.** Among equally good retreat steps, a fleeing creature
+takes the one nearest a visible ally in its region.
+
+A creature that spans several cells, or is rooted, keeps ordinary pursuit.
+These choices read only disclosed rows and cells, never an undisclosed body,
+position or wall. The one fact read about a visible ally beyond its row is
+whether it is rooted or asleep.
+
 ## Behavior counts
 
 Each committed autonomous decision adds to thread-local behavior counters in
@@ -457,7 +510,9 @@ decisions that left the Flee state, and engagements started where none was
 live. Counting happens after the execution gate, so a condition-blocked Wait
 counts as a Wait. No decision reads these counters, and they are never saved.
 Arena reports attribute them to participants as `behavior`; `active_mob_bench`
-reports their totals. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
+reports their totals. The bench also counts the decisions each
+[group tactic](#group-tactics) made: `ai_side_approaches`, `ai_hold_backs`,
+`ai_line_sidesteps` and `ai_ally_retreats`. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
 judge small maps by them.
 
 ## Verification map
@@ -468,6 +523,7 @@ Source/test witnesses are static evidence here, not newly executed results.
 | --- | --- |
 | Pure choice and stable priorities | [ai.rs](../../crates/simulation/src/ai.rs), [decision tests](../../crates/simulation/src/ai.rs) |
 | Retained attack matching, explicit selection modes and fresh fallback | [attack selection](../../crates/simulation/src/ai_attack_selection.rs), [direct probe tests](../../crates/simulation/src/ai_attack_selection_tests.rs) |
+| Free sides, holding back, clear lines and retreat toward allies | [group tactics](../../crates/simulation/src/ai_group_tactics.rs), [group tactics tests](../../crates/simulation/src/ai_group_tactics_tests.rs) |
 | Retreat metric/frame boundaries and distinct ranged spacing | [tactical movement](../../crates/simulation/src/ai_tactical_movement.rs), [frame tests](../../crates/simulation/src/ai_tactical_movement_tests.rs), [flee contracts](../../crates/simulation/src/ai_flee_tests.rs) |
 | Idle visits, routes and permissions | [idle tests](../../crates/simulation/src/ai_idle_tests.rs), [hobgoblin host tests](../../crates/server/src/hobgoblin_roaming_tests.rs) |
 | Retained exploration interests and save/replay | [exploration tests](../../crates/simulation/src/ai_exploration_tests.rs), [checkpoint tests](../../crates/simulation/src/checkpoint.rs), [streaming tests](../../crates/simulation/src/streaming.rs), [ordinary process tests](../../scripts/test_ai_interactions_process.py) |

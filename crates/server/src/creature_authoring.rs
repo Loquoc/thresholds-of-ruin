@@ -481,6 +481,7 @@ pub struct BehaviorPolicy {
     pub flee_percent: u32,
     pub investigate: bool,
     pub alarm: bool,
+    pub group_tactics: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -509,6 +510,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             investigate: bool,
             #[serde(default = "default_true")]
             alarm: bool,
+            #[serde(default = "default_true")]
+            group_tactics: bool,
         }
         let fields: Fields = named_map(d)?;
         if fields.memory_ticks > s::limits::NUMERIC as u64 || fields.flee_percent > 100 {
@@ -528,6 +531,7 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             flee_percent: fields.flee_percent,
             investigate: fields.investigate,
             alarm: fields.alarm,
+            group_tactics: fields.group_tactics,
         })
     }
 }
@@ -560,6 +564,7 @@ impl Default for BehaviorPolicy {
             flee_percent: default_flee(),
             investigate: true,
             alarm: true,
+            group_tactics: true,
         }
     }
 }
@@ -584,6 +589,7 @@ impl BehaviorPolicy {
             flee_percent: self.flee_percent,
             investigate: self.investigate,
             alarm: self.alarm,
+            group_tactics: self.group_tactics,
         }
     }
 }
@@ -1905,7 +1911,7 @@ mod awareness_authoring_tests {
     }
 
     #[test]
-    fn sound_behavior_defaults_on_and_compiles_authored_opt_outs() {
+    fn sound_and_tactics_behavior_defaults_on_and_compiles_authored_opt_outs() {
         let compiled = |behavior: Option<serde_json::Value>| {
             let mut source = super::ordered_strike_authoring_tests::source();
             if let Some(behavior) = behavior {
@@ -1917,21 +1923,34 @@ mod awareness_authoring_tests {
                 .compile(super::ordered_strike_authoring_tests::rules())
                 .unwrap();
             let policy = catalog.content.catalog().species[&id].behavior;
-            (policy.investigate, policy.alarm)
+            (policy.investigate, policy.alarm, policy.group_tactics)
         };
-        assert_eq!(compiled(None), (true, true), "omitted fields default on");
+        assert_eq!(
+            compiled(None),
+            (true, true, true),
+            "omitted fields default on"
+        );
         assert_eq!(
             compiled(Some(json!({"disposition":"mean","investigate":false}))),
-            (false, true)
+            (false, true, true)
         );
         assert_eq!(
             compiled(Some(json!({"disposition":"mean","alarm":false}))),
-            (true, false)
+            (true, false, true)
         );
-        let toml: BehaviorPolicy =
-            toml::from_str("disposition = 'passive'\ninvestigate = false\nalarm = false\n")
-                .unwrap();
-        assert_eq!((toml.investigate, toml.alarm), (false, false));
+        assert_eq!(
+            compiled(Some(json!({"disposition":"mean","group_tactics":false}))),
+            (true, true, false)
+        );
+        let toml: BehaviorPolicy = toml::from_str(
+            "disposition = 'passive'\ninvestigate = false\nalarm = false\ngroup_tactics = false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (toml.investigate, toml.alarm, toml.group_tactics),
+            (false, false, false)
+        );
+        assert!(toml::from_str::<BehaviorPolicy>("group_tactics = 1\n").is_err());
         assert!(toml::from_str::<BehaviorPolicy>("investigate = 'yes'\n").is_err());
     }
 }

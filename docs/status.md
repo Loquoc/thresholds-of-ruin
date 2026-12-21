@@ -24,17 +24,18 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **109**, scenario format **39**,
+**Current formats:** protocol **96**, save format **110**, scenario format **39**,
 ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
-Unsupported identities are rejected rather than migrated. Save format 109
-records each species' `investigate` and `alarm` behavior. Scenario format 39
-supports named item recipes and accepts both behavior fields, which default to
-on. Protocol 96 is unchanged. Finish existing format-108 games with the
-[format-108 build](https://github.com/Loquoc/thresholds-of-ruin/blob/ae6dcecc814d405e8212f5dbe302e5648dee2548/README.md#play-from-source).
+Unsupported identities are rejected rather than migrated. Save format 110
+records each species' `group_tactics` behavior. Scenario format 39 supports
+named item recipes and accepts the `investigate`, `alarm` and `group_tactics`
+behavior fields, which default to on. Protocol 96 is unchanged. Finish existing
+format-109 games with the
+[format-109 build](https://github.com/Loquoc/thresholds-of-ruin/blob/9b7713c51ff2fdf1fa8e6c0b8ed1de11c93ea3e9/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **27**, ContentPackage **38** and
+Independent compiled inputs are RulesInput **27**, ContentPackage **39** and
 RegionInput **10**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v7`**. Other guides link here instead of duplicating version lists.

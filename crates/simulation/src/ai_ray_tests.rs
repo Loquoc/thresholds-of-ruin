@@ -8,6 +8,11 @@ use crate::rules::{
 use tor_world::{Position, RegionId, SightCell};
 
 fn fixture() -> Game {
+    fixture_with(true)
+}
+
+/// The ray fixture, with the caster's species group tactics as given.
+pub(super) fn fixture_with(group_tactics: bool) -> Game {
     let mut definition = crate::test_creatures::mana_ray();
     definition.invocation = InvocationKind::DirectionalRay;
     definition.cost = None;
@@ -31,6 +36,7 @@ fn fixture() -> Game {
     strike.on_failure = std::mem::take(&mut strike.on_success);
     let mut document = crate::test_creatures::ruleset().document().clone();
     let mut foe = crate::test_creatures::species();
+    foe.behavior.group_tactics = group_tactics;
     foe.modifiers.push(Modifier {
         cancellable: false,
         scope: Scope::Always,
@@ -291,7 +297,15 @@ fn arbitrary_flight_aim_uses_only_disclosed_physical_target_occurrences() {
     );
 }
 fn disclosed_blocker_fixture(nonanchor: bool, faction: &str) -> (Game, ActorId, Location) {
-    let mut game = fixture();
+    disclosed_blocker_fixture_with(nonanchor, faction, true)
+}
+
+pub(super) fn disclosed_blocker_fixture_with(
+    nonanchor: bool,
+    faction: &str,
+    group_tactics: bool,
+) -> (Game, ActorId, Location) {
+    let mut game = fixture_with(group_tactics);
     let anchor = Location {
         region: RegionId(1),
         position: Position {

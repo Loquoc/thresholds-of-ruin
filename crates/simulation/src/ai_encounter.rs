@@ -2,6 +2,7 @@
 //! Inputs borrow the decision's one snapshot. Only copied Ai/Behavior drafts may
 //! change here; actions are proposals, never executed work or persistent caches.
 use super::decision_stages::GoldChoiceCache;
+use super::group_tactics::SidePlan;
 use super::{low_health, Ai, AiChoice, State, TRANSITIONS};
 use crate::behavior::{Behavior, BehaviorPolicy};
 use crate::observation::DecisionSnapshot;
@@ -215,6 +216,14 @@ impl Game {
                 ) {
                     return Some(ability);
                 }
+                if let Some(direction) =
+                    self.ai_line_clearing_step(id, target, &snapshot.sight, view)
+                {
+                    return Some(AiChoice::Tactic(
+                        Action::Move(direction),
+                        crate::diagnostics::Tactic::LineSidestep,
+                    ));
+                }
             }
             if ai.state == State::Flee && sensed_target == Some(target) {
                 if let Some(ability) = self.choose_ai_ability(
@@ -225,6 +234,18 @@ impl Game {
                     super::AttackSelectionMode::CorneredBasic,
                 ) {
                     return Some(ability);
+                }
+            }
+            if ai.state != State::Flee && sensed_target == Some(target) {
+                let choice = match self.side_plan(id, target, view) {
+                    Some(SidePlan::Take(side)) => {
+                        self.approach_side(id, ai, view, side, search.as_deref_mut())
+                    }
+                    Some(SidePlan::HoldBack) => self.hold_back(id, target, view),
+                    None => None,
+                };
+                if choice.is_some() {
+                    return choice;
                 }
             }
             if ai.state != State::Flee {

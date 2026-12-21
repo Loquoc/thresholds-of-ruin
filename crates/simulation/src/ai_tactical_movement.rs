@@ -91,6 +91,8 @@ impl LocalRetreatFrame<'_> {
 }
 
 impl Game {
+    /// A retreat step, and whether a visible ally decided it among equally
+    /// good ones.
     pub(super) fn ai_retreat_direction(
         &self,
         actor: ActorId,
@@ -98,7 +100,7 @@ impl Game {
         current_route: Option<usize>,
         view: &crate::Observation,
         scene: &[tor_world::SightCell],
-    ) -> Option<Direction> {
+    ) -> Option<(Direction, bool)> {
         let actor_state = self.actors.get(&actor)?;
         let frame = LocalRetreatFrame {
             origin: view.location,
@@ -124,8 +126,36 @@ impl Game {
             None => return None,
         };
         let current = metric.current();
+        // Among equally distant retreats, prefer the one nearest a visible
+        // ally in this region, by king moves between disclosed positions.
+        let tactics = self.uses_group_tactics(actor);
+        let allies: Vec<Location> = view
+            .visible_actors
+            .iter()
+            .filter(|row| {
+                tactics
+                    && row.id != actor
+                    && row.disclosure == crate::perception::ActorDisclosure::Creature
+                    && row.location.region == view.location.region
+                    && self.allied(actor, row.id)
+            })
+            .map(|row| row.location)
+            .collect();
+        let near_ally = |at: Location| {
+            allies
+                .iter()
+                .filter(|ally| ally.position.z == at.position.z)
+                .map(|ally| {
+                    ally.position
+                        .x
+                        .abs_diff(at.position.x)
+                        .max(ally.position.y.abs_diff(at.position.y))
+                })
+                .min()
+                .unwrap_or(u32::MAX)
+        };
         let mut plateau = Vec::new();
-        let direct = Direction::HORIZONTAL
+        let candidates: Vec<(u128, u32, Direction)> = Direction::HORIZONTAL
             .into_iter()
             .chain([Direction::Up, Direction::Down])
             .filter_map(|direction| {
@@ -160,10 +190,19 @@ impl Game {
                 if distance == current {
                     plateau.push((direction, at, orientation));
                 }
-                (distance > current).then_some((distance, direction))
+                (distance > current).then_some((distance, near_ally(at), direction))
             })
-            .max_by_key(|(distance, _)| *distance)
-            .map(|(_, direction)| direction);
+            .collect();
+        // Without allies every key ties on the second field, so the choice is
+        // the last farthest step, as before.
+        let farthest = candidates
+            .iter()
+            .max_by_key(|(distance, _, _)| *distance)
+            .map(|(_, _, direction)| *direction);
+        let direct = candidates
+            .iter()
+            .max_by_key(|(distance, ally, _)| (*distance, std::cmp::Reverse(*ally)))
+            .map(|(_, _, direction)| (*direction, Some(*direction) != farthest));
         if direct.is_some()
             || !metric.uses_remembered_routes()
             || actor_state.body.cells != [[0, 0, 0]]
@@ -198,7 +237,7 @@ impl Game {
                         .ok()
                 });
                 if distance.is_some_and(|distance: u128| distance > current) {
-                    return Some(first);
+                    return Some((first, false));
                 }
             }
         }

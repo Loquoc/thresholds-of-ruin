@@ -256,10 +256,11 @@ impl Game {
             numeric_budget_refusal,
             enter_lair_sleep,
             blocked,
+            tactic,
         } = self
             .choose_executable_ai(id)?
             .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
-        let committed = self.classify_ai_decision(id, &action, &ai, &behavior, blocked);
+        let committed = self.classify_ai_decision(id, &action, &ai, &behavior, blocked, tactic);
         if self.chosen_ai_escape(id, &action, Some(&ai)) {
             let Action::Move(direction) = action else {
                 unreachable!("chosen escape")
@@ -297,6 +298,7 @@ impl Game {
         ai: &crate::ai::Ai,
         behavior: &crate::behavior::Behavior,
         blocked: bool,
+        tactic: Option<crate::diagnostics::Tactic>,
     ) -> crate::diagnostics::AiCommitted {
         use crate::ai::State;
         let was_flee = self
@@ -318,6 +320,7 @@ impl Game {
             blocked,
             escaped: was_flee && ai.state != State::Flee,
             engagement_started: !was_engaged && behavior.engagement.is_some(),
+            tactic,
         }
     }
 

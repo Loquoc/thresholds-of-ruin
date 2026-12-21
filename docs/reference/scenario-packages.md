@@ -1473,10 +1473,11 @@ these fields configure permissions, not a separate combat engine.
 
 A species may author a `behavior` record. Its resolved policy contains
 `disposition`, `idle`, `memory_ticks`, `doors`, `care`, `equipment`, `loot`,
-`gold`, `flee_percent`, `investigate` and `alarm`. Omitting behavior gives conservative passive acquisition with
+`gold`, `flee_percent`, `investigate`, `alarm` and `group_tactics`. Omitting behavior gives conservative passive acquisition with
 exploration, a 1,000-tick memory, no door use, care, equipment, looting or Gold
-interest, a 25% Health flee threshold, and investigation of heard sounds and
-alarm shouts left on. Omitted `investigate` and `alarm` fields default to on. Disposition and the actor-active memory bound remain species-owned
+interest, a 25% Health flee threshold, and investigation of heard sounds, alarm
+shouts and group tactics left on. Omitted `investigate`, `alarm` and
+`group_tactics` fields default to on. Disposition and the actor-active memory bound remain species-owned
 through controller changes; see
 [behavior and provocation](creature-rules.md#creature-behavior-and-provocation).
 
@@ -1501,6 +1502,7 @@ Unknown names and invalid values are rejected.
 | `flee_percent` | Low-Health flee threshold from 0 through 100 inclusive; 0 disables that threshold |
 | `investigate` | Heed heard sounds by installing an alert even when not `mean`; default on. See [sound](ai.md#sound) |
 | `alarm` | Shout to allies on first engaging a foe, waking them; default on |
+| `group_tactics` | Coordinate with visible allies: approach free sides of a target, hold back when allies have them all, step clear of an ally blocking a ray, retreat toward allies; default on. See [group tactics](ai.md#group-tactics) |
 
 `wait` still permits useful care, equipment changes, pickup underfoot and
 opening reachable doors when the corresponding policies allow them. It does not suppress hostile acquisition,

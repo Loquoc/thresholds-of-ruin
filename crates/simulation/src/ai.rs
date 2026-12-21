@@ -152,6 +152,9 @@ pub(crate) struct AiDecision {
     /// A Wait because another creature blocked the pursuit. Only the behavior
     /// counts read this; it never changes the action.
     pub blocked: bool,
+    /// The group tactic that chose the action, if one did. Only the behavior
+    /// counts read this.
+    pub tactic: Option<crate::diagnostics::Tactic>,
 }
 impl AiDecision {
     fn action(action: Action, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -163,6 +166,7 @@ impl AiDecision {
             numeric_budget_refusal: false,
             enter_lair_sleep: false,
             blocked: false,
+            tactic: None,
         }
     }
     fn ability(plan: crate::abilities::Plan, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -174,6 +178,7 @@ impl AiDecision {
             numeric_budget_refusal: false,
             enter_lair_sleep: false,
             blocked: false,
+            tactic: None,
         }
     }
 }
@@ -186,6 +191,8 @@ enum AiChoice {
     Request(Action),
     /// A Wait because another creature blocks the pursuit.
     Blocked,
+    /// An action a group tactic chose.
+    Tactic(Action, crate::diagnostics::Tactic),
 }
 impl From<crate::abilities::Plan> for AiChoice {
     fn from(plan: crate::abilities::Plan) -> Self {
@@ -200,6 +207,10 @@ impl AiChoice {
             Self::Blocked => AiDecision {
                 blocked: true,
                 ..AiDecision::action(Action::Wait, ai, behavior)
+            },
+            Self::Tactic(action, tactic) => AiDecision {
+                tactic: Some(tactic),
+                ..AiDecision::action(action, ai, behavior)
             },
         }
     }
@@ -217,6 +228,8 @@ mod decision_stages;
 mod exploration;
 #[path = "ai_flight_safety.rs"]
 mod flight_safety;
+#[path = "ai_group_tactics.rs"]
+mod group_tactics;
 #[path = "ai_projectiles.rs"]
 mod projectiles;
 #[path = "ai_search.rs"]
@@ -457,7 +470,7 @@ impl Game {
         }
         if ai.state == State::Flee {
             let threat = threat.expect("flee has a disclosed or remembered threat");
-            if let Some(direction) = self.ai_retreat_direction(
+            if let Some((direction, toward_ally)) = self.ai_retreat_direction(
                 id,
                 threat,
                 route(threat).map(|route| route.len()),
@@ -473,7 +486,10 @@ impl Game {
                         return Some(AiDecision::ability(plan, ai, behavior));
                     }
                 }
-                return Some(AiDecision::action(Action::Move(direction), ai, behavior));
+                return Some(AiDecision {
+                    tactic: toward_ally.then_some(crate::diagnostics::Tactic::AllyRetreat),
+                    ..AiDecision::action(Action::Move(direction), ai, behavior)
+                });
             }
         }
         // No admissible retreat: finish the frozen commitment rather than

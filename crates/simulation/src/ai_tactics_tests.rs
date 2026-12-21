@@ -83,7 +83,8 @@ fn run_turns(game: &mut Game, hero: ActorId, turns: usize) -> WorkCounts {
         ai_attack_abilities,
         ai_attack_waits,
         ai_blocked_waits,
-        ai_engagements_started
+        ai_engagements_started,
+        ai_side_approaches
     );
     delta
 }
@@ -96,9 +97,10 @@ fn a_corridor_of_foes_engages_the_hero_and_the_rear_queues() {
     assert!(counts.ai_decisions > 0);
     assert_eq!(counts.ai_engagements_started, foes.len());
     assert!(counts.ai_attack_abilities > 0, "the front foe must strike");
-    // Baseline: in a one-cell corridor the rear foes wait behind the front
-    // one. Group tactics may move a foe out of the corridor mouth, but a foe
-    // still inside a one-cell corridor has nowhere else to go.
+    // In a one-cell corridor the rear foes wait behind the front one: a foe
+    // still inside it has nowhere else to go. Once out, each foe heads for
+    // its own free side of the hero rather than the hero's cell.
     assert!(counts.ai_blocked_waits > 0);
     assert!(counts.ai_blocked_waits <= counts.ai_attack_waits);
+    assert!(counts.ai_side_approaches > 0);
 }

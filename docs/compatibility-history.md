@@ -4,6 +4,9 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 109 records each species' `investigate` and `alarm` behavior.
+Finish existing format-108 games with the [format-108 build](https://github.com/Loquoc/thresholds-of-ruin/blob/ae6dcecc814d405e8212f5dbe302e5648dee2548/README.md#play-from-source).
+
 Save format 108 separates future item recipes from realized stacks. Finish
 existing format-107 games with the [format-107 build](https://github.com/Loquoc/thresholds-of-ruin/blob/1aa48cbf9b380bbf47eccf8d6d5eb0b588e5b8b1/README.md#play-from-source).
 

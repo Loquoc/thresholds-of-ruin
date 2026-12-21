@@ -231,6 +231,7 @@ fn all_fifteen_rogue_species_compile_exact_defaults_and_only_named_flee_override
             expected_behavior["memory_ticks"] = json!(1000);
             expected_behavior["investigate"] = json!(true);
             expected_behavior["alarm"] = json!(true);
+            expected_behavior["group_tactics"] = json!(true);
             assert_eq!(
                 serde_json::to_value(package.manifest.creatures.species[&species].behavior)
                     .unwrap(),

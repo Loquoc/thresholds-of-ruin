@@ -266,6 +266,25 @@ work_counters! {
     ai_escapes,
     /// Decisions that started an engagement where none was live.
     ai_engagements_started,
+    /// Pursuit steps toward a free side of the target that the pursuer's
+    /// allies left to it, instead of toward the target itself.
+    ai_side_approaches,
+    /// Decisions that held back because allies had every side of the target:
+    /// a step out of a doorway or corridor, or a wait.
+    ai_hold_backs,
+    /// Sidesteps that clear a ray's line past a disclosed ally.
+    ai_line_sidesteps,
+    /// Retreat steps that a visible ally decided among equally good ones.
+    ai_ally_retreats,
+}
+
+/// Which group tactic chose a committed decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tactic {
+    SideApproach,
+    HoldBack,
+    LineSidestep,
+    AllyRetreat,
 }
 
 fn add(counter: impl FnOnce(&Counters) -> &Cell<usize>, amount: usize) {
@@ -300,6 +319,7 @@ pub(crate) struct AiCommitted {
     pub blocked: bool,
     pub escaped: bool,
     pub engagement_started: bool,
+    pub tactic: Option<Tactic>,
 }
 
 pub(crate) fn ai_committed(decision: AiCommitted) {
@@ -312,6 +332,7 @@ pub(crate) fn ai_committed(decision: AiCommitted) {
         blocked,
         escaped,
         engagement_started,
+        tactic,
     } = decision;
     add(|c| &c.ai_decisions, 1);
     add(|c| &c.ai_attack_decisions, usize::from(attack));
@@ -326,6 +347,13 @@ pub(crate) fn ai_committed(decision: AiCommitted) {
         |c| &c.ai_engagements_started,
         usize::from(engagement_started),
     );
+    match tactic {
+        None => {}
+        Some(Tactic::SideApproach) => add(|c| &c.ai_side_approaches, 1),
+        Some(Tactic::HoldBack) => add(|c| &c.ai_hold_backs, 1),
+        Some(Tactic::LineSidestep) => add(|c| &c.ai_line_sidesteps, 1),
+        Some(Tactic::AllyRetreat) => add(|c| &c.ai_ally_retreats, 1),
+    }
 }
 
 pub(crate) fn item_view(concealed: bool) {

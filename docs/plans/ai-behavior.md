@@ -621,6 +621,6 @@ defaults. The remaining open decisions take the proposed values:
   - Characters get no hearing messages yet, so the protocol is unchanged.
   - Flood results are cached by the world like sight scenes rather than in a
     per-region sound graph.
-  - Compatibility: save format 109 and ContentPackage 38 record the new
-    behavior fields. The scenario format stays 39, because its strict parser
+  - Compatibility: the save and ContentPackage formats gained the new
+    behavior fields ([history](../compatibility-history.md)). The scenario format stays 39, because its strict parser
     already refuses the fields in older builds, and the ruleset is unchanged.

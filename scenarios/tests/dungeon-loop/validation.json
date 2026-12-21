@@ -13,6 +13,6 @@
     "scripts/outcome.luau": "758d8a0d042fe2c7273a4fb7a9b8189ee1dc41fb14703ee778212cdf1c453863"
   },
   "regions": 1,
-  "model_hash": "02efc215b6f3b012f65cd84fd8ebf1e5c2d1500ea0df05c0d9d3df9bedbfe737",
+  "model_hash": "4ad0baf7b9cbe0c8b4656a3f346eb70a8d3f132b1bb3826f74b377e09e64f729",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

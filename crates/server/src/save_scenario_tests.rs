@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (109, 39, "interactions-v74", 27, 10, 38, "tor-arena-run-v7")
+        (110, 39, "interactions-v74", 27, 10, 39, "tor-arena-run-v7")
     );
 }
 
@@ -560,7 +560,7 @@ fn phase5_stored_supply_definition_requires_a_named_object() {
 fn stored_behavior_names_every_disposition_and_compiles_it() {
     use tor_simulation::behavior::Disposition;
     let decode = |name: &str| {
-        let value = serde_json::json!({"disposition":name,"idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":true,"flee_percent":25,"investigate":true,"alarm":true});
+        let value = serde_json::json!({"disposition":name,"idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":true,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true});
         serde_json::from_slice::<super::Owned<crate::creature_authoring::BehaviorPolicy>>(
             &serde_json::to_vec(&value).unwrap(),
         )
@@ -579,7 +579,7 @@ fn stored_behavior_names_every_disposition_and_compiles_it() {
 
 #[test]
 fn stored_behavior_and_interaction_have_independent_required_shapes() {
-    let behavior = serde_json::json!({"disposition":"passive","idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":false,"flee_percent":25,"investigate":true,"alarm":true});
+    let behavior = serde_json::json!({"disposition":"passive","idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":false,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true});
     let decode = |value: &serde_json::Value| {
         serde_json::from_slice::<super::Owned<crate::creature_authoring::BehaviorPolicy>>(
             &serde_json::to_vec(value).unwrap(),
@@ -603,6 +603,7 @@ fn stored_behavior_and_interaction_have_independent_required_shapes() {
         "flee_percent",
         "investigate",
         "alarm",
+        "group_tactics",
     ] {
         let mut missing = behavior.clone();
         missing.as_object_mut().unwrap().remove(field);
@@ -1831,6 +1832,7 @@ fn scenario_species_gender_preserves_legacy_absence_and_new_authored_choices() {
         assert!(behavior.get("investigate").is_none());
         behavior["investigate"] = Value::Bool(true);
         behavior["alarm"] = Value::Bool(true);
+        behavior["group_tactics"] = Value::Bool(true);
     }
     let Owned(old) =
         strict::<Owned<crate::Scenario>>(&serde_json::to_vec(&legacy).unwrap()).unwrap();
