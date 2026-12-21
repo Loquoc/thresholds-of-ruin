@@ -56,7 +56,7 @@ pub(crate) struct AttackSound {
 impl AttackSound {
     /// Every region the sound reaches.
     pub(crate) fn regions(&self) -> BTreeSet<RegionId> {
-        let mut regions = self.source_field.regions();
+        let mut regions = self.source_field.regions().clone();
         if let Some((_, field)) = &self.impact {
             regions.extend(field.regions());
         }
@@ -161,8 +161,8 @@ impl Game {
         }
         let loudness = sound.loudness();
         let field = self.sound_field(at, loudness);
-        let regions: BTreeSet<RegionId> = field.regions();
-        let listeners = self.sound_listeners(&regions);
+        let listeners =
+            self.sound_listeners(crate::affected_observers::Reach::heard(field.regions()));
         crate::diagnostics::sound_emitted();
         crate::diagnostics::sound_listener_candidates(
             listeners.iter().filter(|(_, unreached)| !unreached).count(),

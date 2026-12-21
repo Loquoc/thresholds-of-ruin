@@ -1,5 +1,6 @@
 //! Sound propagation: the steps a sound takes around walls, through doors,
 //! portals and rotated links, and never up an abstract stair.
+use std::collections::BTreeSet;
 use tor_world::{Direction, Extent, Location, Passage, Position, Region, RegionId, World};
 
 fn cell(region: u64, x: i32, y: i32) -> Location {
@@ -66,6 +67,27 @@ fn a_closed_door_costs_three_extra_steps_and_an_open_one_none() {
 }
 
 #[test]
+fn a_flood_is_reused_until_the_geometry_it_read_changes() {
+    let mut world = walled_hall();
+    let first = world.sound_field(cell(1, 2, 0), 10);
+    assert_eq!(first.steps(cell(1, 0, 4)), Some(6));
+    assert!(world.sound_field(cell(1, 2, 0), 10).shares_cells(&first));
+    assert!(world
+        .clone()
+        .sound_field(cell(1, 2, 0), 10)
+        .shares_cells(&first));
+    assert!(
+        !world.sound_field(cell(1, 2, 0), 9).shares_cells(&first),
+        "the reach is part of the key"
+    );
+    world.set_wall(cell(1, 0, 4), true).unwrap();
+    let rebuilt = world.sound_field(cell(1, 2, 0), 10);
+    assert!(!rebuilt.shares_cells(&first));
+    assert_eq!(rebuilt.steps(cell(1, 0, 4)), None);
+    assert_eq!(rebuilt.steps(cell(1, 4, 0)), Some(10));
+}
+
+#[test]
 fn sound_crosses_a_portal_and_a_rotated_link_into_their_regions() {
     // Region 2 is entered from region 1's east edge; region 3 from region 1's
     // north (low y) edge, a quarter turn around the vertical axis.
@@ -96,7 +118,7 @@ fn sound_crosses_a_portal_and_a_rotated_link_into_their_regions() {
     assert_eq!(field.steps(cell(3, 0, 1)), Some(2));
     assert_eq!(
         field.regions(),
-        [RegionId(1), RegionId(2), RegionId(3)].into()
+        &BTreeSet::from([RegionId(1), RegionId(2), RegionId(3)])
     );
 }
 
@@ -110,7 +132,7 @@ fn an_abstract_stair_carries_no_sound() {
     let world = World::new(vec![hall(1, 3, 3), hall(2, 3, 3)], vec![stair]).unwrap();
     assert!(world.is_stair(cell(1, 1, 1), Direction::Down));
     let field = world.sound_field(cell(1, 1, 1), 10);
-    assert_eq!(field.regions(), [RegionId(1)].into());
+    assert_eq!(field.regions(), &BTreeSet::from([RegionId(1)]));
 }
 
 #[test]

@@ -855,7 +855,8 @@ fn changes_the_owner_only_hears_keep_the_skip() {
     let scene = game.scene_snapshot_shared(OWNER).unwrap();
     let heard = game
         .sound_field(game.actors[&OWNER].location, crate::sound::ATTACK_LOUDNESS)
-        .regions();
+        .regions()
+        .clone();
     let seen = scene.seen_regions(&game);
     assert!(heard.contains(&RegionId(2)), "the owner hears region 2");
     assert!(
@@ -864,7 +865,7 @@ fn changes_the_owner_only_hears_keep_the_skip() {
     );
     let region = std::collections::BTreeSet::from([RegionId(2)]);
     let stamp = game.actors.mutation_stamp(&OWNER).unwrap();
-    assert!(game.footprint_view().unseen(OWNER, stamp, &region));
+    assert!(game.footprint_view().unreached(OWNER, stamp, &region));
     game.spawn_actor(at(2, 2, 1), std::num::NonZeroU64::new(100).unwrap())
         .unwrap();
     assert_eq!(pass(&mut game), (0, 1));

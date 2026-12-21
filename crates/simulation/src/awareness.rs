@@ -1,5 +1,6 @@
 //! Committed sensory events own awareness contests. Queries only read receipts.
 //! Location alerts are snapshots, never actor references or identification.
+use crate::affected_observers::Reach;
 use crate::mutation::MutationStamp;
 use crate::{ActorId, Game, GameError};
 use serde::{Deserialize, Serialize};
@@ -436,7 +437,7 @@ impl Game {
                 old,
                 changes,
                 ai_changed,
-                &changes.regions,
+                (&changes.regions).into(),
                 Pass::Reconciliation,
             ),
             None => self.combat.ai.keys().map(|id| (*id, None)).collect(),
@@ -536,16 +537,13 @@ impl Game {
     /// proves that it is unreached: it sees no body in `regions` and its own
     /// cell is in none of them. `regions` are the regions of a sound's field
     /// and, for an attack, the attacker's body.
-    pub(crate) fn sound_listeners(
-        &self,
-        regions: &BTreeSet<tor_world::RegionId>,
-    ) -> Vec<(ActorId, bool)> {
+    pub(crate) fn sound_listeners(&self, reach: Reach<'_>) -> Vec<(ActorId, bool)> {
         let previous = self.lifecycle.awareness_contexts.0.clone();
         if let Some(old) = self.awareness_record(&previous) {
             if let Some(changes) = self.changes_since_base(&old.base, []) {
                 let ai_changed = self.combat.ai.changed_keys(&old.ai);
                 return self
-                    .awareness_candidates(old, &changes, &ai_changed, regions, Pass::Listeners)
+                    .awareness_candidates(old, &changes, &ai_changed, reach, Pass::Listeners)
                     .into_iter()
                     .map(|(id, proof)| (id, proof.is_some()))
                     .collect();
@@ -554,7 +552,7 @@ impl Game {
         // Without a record, the batched region exclusion.
         let unreached = self
             .footprint_view()
-            .excluded(self.combat.ai.keys().copied(), regions);
+            .excluded(self.combat.ai.keys().copied(), reach);
         self.combat
             .ai
             .keys()
@@ -573,7 +571,7 @@ impl Game {
 
     /// The AI actors a pass at the record's tick considers, ascending, each
     /// with the footprint stamp that proves it unaffected, if one does: it was
-    /// eligible then, with a current footprint that `regions` don't reach.
+    /// eligible then, with a current footprint that `reach` misses.
     /// Eligibility and personal engagement follow the record and the clock,
     /// and the frozen bit is checked live, so an unchanged observer stays
     /// eligible as it was; every other AI actor was ineligible then and still
@@ -582,20 +580,20 @@ impl Game {
     /// then, or had no footprint: it must still be eligible, and for a
     /// reconciliation keep its engagement. No other actor is read.
     ///
-    /// A reconciliation reads each observer's contacts from its eye scene,
-    /// and a sound's listener is reached by seeing a body in `regions` or
-    /// standing in one, so both test the footprint's regions.
+    /// A reconciliation reads each observer's contacts from its eye scene, so
+    /// it is reached by what it sees; a sound's listener is reached by
+    /// standing where the sound is heard or seeing the bodies that made it.
     fn awareness_candidates(
         &self,
         old: &AwarenessWitness,
         changes: &crate::affected_observers::ChangeScope,
         ai_changed: &[ActorId],
-        regions: &BTreeSet<tor_world::RegionId>,
+        reach: Reach<'_>,
         pass: Pass,
     ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let view = self.footprint_view();
         let mut footprints = view.ascending();
-        let mut unaffected = |observer, stamp| footprints.unseen(observer, stamp, regions);
+        let mut unaffected = |observer, stamp| footprints.unreached(observer, stamp, reach);
         let personal = pass == Pass::Reconciliation;
         let mut read: Vec<ActorId> = changes
             .observers
@@ -660,7 +658,7 @@ impl Game {
                 assert_eq!(
                     candidates,
                     self.awareness_candidates_canonical(
-                        &view, old, changes, ai_changed, regions, pass
+                        &view, old, changes, ai_changed, reach, pass
                     ),
                     "merged awareness candidates are canonical"
                 );
@@ -678,11 +676,11 @@ impl Game {
         old: &AwarenessWitness,
         changes: &crate::affected_observers::ChangeScope,
         ai_changed: &[ActorId],
-        regions: &BTreeSet<tor_world::RegionId>,
+        reach: Reach<'_>,
         pass: Pass,
     ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let personal = pass == Pass::Reconciliation;
-        let unaffected = |observer, stamp| view.unseen(observer, stamp, regions);
+        let unaffected = |observer, stamp| view.unreached(observer, stamp, reach);
         let mut candidates: std::collections::BTreeMap<_, _> = changes
             .observers
             .iter()
@@ -1080,10 +1078,9 @@ impl Game {
         let sound = self.attack_sound(source_at, impact_at);
         let mut bodies = BTreeSet::new();
         self.extend_body_regions(source, &mut bodies);
-        let mut regions = sound.regions();
-        regions.extend(bodies.iter().copied());
+        let heard = sound.regions();
         let mut cues = Vec::new();
-        for (listener, unreached) in self.sound_listeners(&regions) {
+        for (listener, unreached) in self.sound_listeners(Reach::sound(&heard, &bodies)) {
             if listener == source || self.actor_frozen(listener) {
                 continue;
             }
@@ -1119,7 +1116,7 @@ impl Game {
                 && self
                     .actors
                     .mutation_stamp(&listener)
-                    .is_some_and(|stamp| self.footprint_view().unseen(listener, stamp, &bodies))
+                    .is_some_and(|stamp| self.footprint_view().unreached(listener, stamp, &bodies))
             {
                 #[cfg(debug_assertions)]
                 crate::read_set::unrecorded(|| {

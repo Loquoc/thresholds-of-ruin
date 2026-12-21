@@ -437,10 +437,15 @@ behavior = { disposition = "passive", investigate = false, alarm = false }
 
 A shout costs no time. It is emitted when the actor's committed decision
 installs an engagement where none was live, so a creature shouts once per
-engagement. Listener discovery uses the observer footprints: a listener whose
-footprint (what it sees, and its own cell's region) misses every region a sound
-reaches is proven out of earshot without reading it. Characters do not yet
-receive messages for what they hear.
+engagement.
+
+Listener discovery uses the observer footprints. A listener that stands outside
+every region a sound reaches, and for an attack sees none of the attacker's body
+regions, is proven unaffected without reading it. Seeing into a region where the
+sound is heard does not count, because hearing depends only on the listener's
+own cell. The world reuses a flood from the same cell while the geometry and
+doors it read are unchanged. Characters do not yet receive messages for what
+they hear.
 
 ## Behavior counts
 

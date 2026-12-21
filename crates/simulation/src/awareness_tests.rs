@@ -780,14 +780,9 @@ fn corridor_actor(game: &mut Game, region: u64, x: i32, listener: bool) -> Actor
 
 #[test]
 fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact() {
-    // Seven dark 12-cell regions in a row: the attacker in the first, its
-    // target in the fifth, a listener beside each and one more in the
-    // seventh, which in the dark sees no region the sound reaches.
+    // Seven 12-cell regions in a row: the attacker in the first, its target
+    // in the fifth, a listener beside each and one more in the seventh.
     let mut game = Game::region_corridor(42, 7, crate::test_creatures::content());
-    for region in 1..=7 {
-        game.set_region_light(tor_world::RegionId(region), false)
-            .unwrap();
-    }
     let source = corridor_actor(&mut game, 1, 3, false);
     let near_source = corridor_actor(&mut game, 1, 5, true);
     let target = corridor_actor(&mut game, 5, 6, false);
@@ -924,13 +919,7 @@ fn attack_capture_builds_reference_views_only_for_cued_listeners() {
 
 #[test]
 fn skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalent() {
-    // Dark, so the far listener sees no region the attack's sound reaches.
     let mut optimized = Game::region_corridor(42, 7, crate::test_creatures::content());
-    for region in 1..=7 {
-        optimized
-            .set_region_light(tor_world::RegionId(region), false)
-            .unwrap();
-    }
     let source = corridor_actor(&mut optimized, 1, 3, false);
     let near = corridor_actor(&mut optimized, 1, 5, true);
     let target = corridor_actor(&mut optimized, 5, 6, false);
@@ -1186,7 +1175,7 @@ fn a_read_observer_keeps_its_proof_only_while_its_settled_engagement_holds() {
             old,
             &changes,
             &ai_changed,
-            &changes.regions,
+            (&changes.regions).into(),
             Pass::Reconciliation,
         );
         let (_, proof) = candidates

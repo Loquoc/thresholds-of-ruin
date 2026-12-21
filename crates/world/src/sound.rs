@@ -1,7 +1,10 @@
 //! How far a sound carries: the cells a sound from one cell reaches through
 //! open space, each with the steps it took. Creature hearing and alarms use
 //! it; see `docs/reference/ai.md#sound`.
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use crate::{Direction, Location, RegionId, World};
 
@@ -20,10 +23,11 @@ const AXES: [Direction; 6] = [
 pub const CLOSED_DOOR_STEPS: u8 = 4;
 
 /// The cells a sound reached, each with the fewest steps it took. Built by
-/// [`World::sound_field`].
+/// [`World::sound_field`]; clones share their cells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SoundField {
-    cells: BTreeMap<Location, u8>,
+    cells: Arc<BTreeMap<Location, u8>>,
+    regions: Arc<BTreeSet<RegionId>>,
 }
 
 impl SoundField {
@@ -33,8 +37,14 @@ impl SoundField {
     }
 
     /// Every region holding a reached cell.
-    pub fn regions(&self) -> BTreeSet<RegionId> {
-        self.cells.keys().map(|at| at.region).collect()
+    pub fn regions(&self) -> &BTreeSet<RegionId> {
+        &self.regions
+    }
+
+    /// Whether `self` and `other` share one set of cells, as a field and its
+    /// clone, or two lookups of one cached flood, do.
+    pub fn shares_cells(&self, other: &SoundField) -> bool {
+        Arc::ptr_eq(&self.cells, &other.cells)
     }
 
     /// How many cells the sound reached, its source included.
@@ -56,11 +66,18 @@ impl World {
     /// stairs. Solid cells stop it. Entering a closed door's cell costs
     /// [`CLOSED_DOOR_STEPS`]; an open door costs one step like any open
     /// cell. The source is reached in zero steps when it is in the world.
+    /// A flood is reused while the geometry and doors it read are unchanged.
     pub fn sound_field(&self, source: Location, reach: u8) -> SoundField {
-        let mut cells = BTreeMap::new();
         if !self.contains(source) {
-            return SoundField { cells };
+            return SoundField::default();
         }
+        if let Some(field) = self.sight.sound(source, reach) {
+            return field;
+        }
+        let mut cells = BTreeMap::new();
+        // Every region whose cells, walls or doors the flood looked at: a
+        // change in any of them may change the field.
+        let mut read = BTreeSet::from([source.region]);
         // Step costs are small, so a bucket per step count orders the search
         // without a heap: every cell is final when its bucket is drained.
         let mut buckets: Vec<Vec<Location>> = vec![Vec::new(); usize::from(reach) + 1];
@@ -76,6 +93,7 @@ impl World {
                     let Some((to, _)) = self.physical_geometry_neighbor(at, direction) else {
                         continue;
                     };
+                    read.insert(to.region);
                     if self.is_wall(to) {
                         continue;
                     }
@@ -94,6 +112,12 @@ impl World {
                 }
             }
         }
-        SoundField { cells }
+        let regions = cells.keys().map(|at| at.region).collect();
+        let field = SoundField {
+            cells: Arc::new(cells),
+            regions: Arc::new(regions),
+        };
+        self.sight.insert_sound(source, reach, read, field.clone());
+        field
     }
 }

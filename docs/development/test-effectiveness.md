@@ -3430,3 +3430,39 @@ ten-step and impossible nine-step) to distinguish the two constraints.
 One production defect and one newly failing regression method. A separate local
 seeded exact-step oracle checks constrained minimum costs. Matched campaign
 replays are a compatibility control, not evidence of a higher win rate.
+
+## Propagated sound and fixtures that assumed radius hearing
+
+Step 1 of the [AI behavior plan](../plans/ai-behavior.md) replaced radius-6
+listener hearing with sound that spreads from its source around walls and through
+doors, and took hearing out of observer footprints. Four simulation methods
+failed on the first run:
+
+- **Stale fixture geometry (two methods).**
+  `abilities::preparation_validity_tests::changes_the_owner_only_hears_keep_the_skip`
+  and
+  `awareness::tests::reconciliation_skips_an_observer_that_only_hears_the_change`
+  relied on a full wall that radius hearing could not cross, which the new sound
+  goes around. Each now muffles the sound with a closed door and checks the
+  same skip against the same independent replay.
+- **Over-broad listener selection, caught in development (two methods).**
+  `awareness::tests::attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact`
+  and
+  `awareness::tests::skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalent`
+  showed that the first implementation read every listener whose footprint saw
+  into a region the sound reached, although hearing depends only on the
+  listener's own cell. Darkening their corridors made them pass, but that hid
+  the defect rather than fixing it. Timing exposed it: AI command p95 grew
+  21%. The fix keeps each footprint's own region and selects a listener only
+  when it stands where the sound is heard or sees the bodies that made it. Both
+  tests are back on their original lit corridors and pass. Lesson: when a skip
+  test fails after a contract change, first ask whether the implementation
+  lost precision before changing the fixture.
+
+Four server methods expected the behavior policy without `investigate` and
+`alarm`: two stored-shape tests, the Rogue species-defaults test and the legacy
+gender fixture. These are stale tests; the legacy fixture now adds both
+required fields, so it still isolates gender. Two documentation tests also
+caught a stale ContentPackage number and a historical save-format mention:
+documentation defects, not stale tests. Each failing method ran once before its
+fix.

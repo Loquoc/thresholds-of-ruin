@@ -84,6 +84,15 @@ struct FieldEntry {
     field: ExitField,
 }
 
+/// A sound's source cell and reach.
+type SoundKey = (Location, u8);
+
+struct SoundEntry {
+    topology: u64,
+    regions: Vec<(RegionId, u64)>,
+    field: crate::SoundField,
+}
+
 /// Version tokens and the scene cache. Tokens are unique within the process:
 /// every edit draws a new one, so two worlds holding the same token for a
 /// region (a world and its rewound clone, say) hold the same content there.
@@ -107,6 +116,8 @@ pub(crate) struct SightCache {
     reaches: Arc<Mutex<BTreeMap<ReachKey, ReachEntry>>>,
     /// Exit distance fields, likewise.
     fields: Arc<Mutex<BTreeMap<FieldKey, FieldEntry>>>,
+    /// Sound fields, likewise.
+    sounds: Arc<Mutex<BTreeMap<SoundKey, SoundEntry>>>,
 }
 
 impl Default for SightCache {
@@ -119,6 +130,7 @@ impl Default for SightCache {
             availability: Shared::default(),
             reaches: Arc::default(),
             fields: Arc::default(),
+            sounds: Arc::default(),
         }
     }
 }
@@ -228,6 +240,37 @@ impl SightCache {
             fields.clear();
         }
         fields.insert((region, steps), entry);
+    }
+
+    /// A still-valid cached sound field.
+    pub(crate) fn sound(&self, source: Location, reach: u8) -> Option<crate::SoundField> {
+        let sounds = self.sounds.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = sounds.get(&(source, reach))?;
+        self.current(entry.topology, &entry.regions)
+            .then(|| entry.field.clone())
+    }
+
+    /// `read` must name every region whose geometry the flood read.
+    pub(crate) fn insert_sound(
+        &self,
+        source: Location,
+        reach: u8,
+        read: impl IntoIterator<Item = RegionId>,
+        field: crate::SoundField,
+    ) {
+        let entry = SoundEntry {
+            topology: self.topology,
+            regions: read
+                .into_iter()
+                .map(|region| (region, self.version(region)))
+                .collect(),
+            field,
+        };
+        let mut sounds = self.sounds.lock().unwrap_or_else(|e| e.into_inner());
+        if sounds.len() >= CAPACITY && !sounds.contains_key(&(source, reach)) {
+            sounds.clear();
+        }
+        sounds.insert((source, reach), entry);
     }
 
     /// `read` must name every region whose geometry the search read.
