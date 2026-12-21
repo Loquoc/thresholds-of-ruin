@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "hz": 60,
+  "viewport": [
+    900,
+    650
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [
+        "leather"
+      ],
+      "position": [
+        -0.68,
+        -0.5,
+        -0.45
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [
+        "leather"
+      ],
+      "position": [
+        0.68,
+        -0.5,
+        -0.45
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.72,
+        3.45
+      ],
+      "target": [
+        0,
+        0.24,
+        0.05
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.7,
+        0.75,
+        2.7
+      ],
+      "target": [
+        0,
+        0.24,
+        0.05
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        0.75,
+        -3.4
+      ],
+      "target": [
+        0,
+        0.24,
+        0.05
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "events": [
+    {
+      "tick": 20,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.1
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.1
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 18,
+      "name": "armored",
+      "camera": "front"
+    },
+    {
+      "tick": 39,
+      "name": "armored-walk",
+      "camera": "front"
+    },
+    {
+      "tick": 49,
+      "name": "armored-oblique",
+      "camera": "oblique"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

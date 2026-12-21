@@ -157,100 +157,6 @@
           0
         ]
       }
-    },
-    {
-      "tick": 114,
-      "actor": "slender",
-      "operation": {
-        "type": "teleport",
-        "position": [
-          -0.68,
-          -0.5,
-          -0.45
-        ],
-        "yaw": 0
-      }
-    },
-    {
-      "tick": 114,
-      "actor": "sturdy",
-      "operation": {
-        "type": "teleport",
-        "position": [
-          0.68,
-          -0.5,
-          -0.45
-        ],
-        "yaw": 0
-      }
-    },
-    {
-      "tick": 116,
-      "actor": "slender",
-      "operation": {
-        "type": "equipment",
-        "items": [
-          "leather"
-        ]
-      }
-    },
-    {
-      "tick": 116,
-      "actor": "sturdy",
-      "operation": {
-        "type": "equipment",
-        "items": [
-          "leather"
-        ]
-      }
-    },
-    {
-      "tick": 137,
-      "actor": "slender",
-      "operation": {
-        "type": "velocity",
-        "value": [
-          0,
-          0,
-          1.1
-        ]
-      }
-    },
-    {
-      "tick": 137,
-      "actor": "sturdy",
-      "operation": {
-        "type": "velocity",
-        "value": [
-          0,
-          0,
-          1.1
-        ]
-      }
-    },
-    {
-      "tick": 189,
-      "actor": "slender",
-      "operation": {
-        "type": "velocity",
-        "value": [
-          0,
-          0,
-          0
-        ]
-      }
-    },
-    {
-      "tick": 189,
-      "actor": "sturdy",
-      "operation": {
-        "type": "velocity",
-        "value": [
-          0,
-          0,
-          0
-        ]
-      }
     }
   ],
   "captures": [
@@ -287,26 +193,6 @@
     {
       "tick": 111,
       "name": "07-stop",
-      "camera": "front"
-    },
-    {
-      "tick": 135,
-      "name": "08-armored",
-      "camera": "front"
-    },
-    {
-      "tick": 156,
-      "name": "09-armored-walk",
-      "camera": "front"
-    },
-    {
-      "tick": 166,
-      "name": "10-armored-oblique",
-      "camera": "oblique"
-    },
-    {
-      "tick": 217,
-      "name": "11-armored-stop",
       "camera": "front"
     }
   ],
