@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    900,
+    650
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Vampire",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.67,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Vampire",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.67,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.7,
+        3.3
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.6,
+        0.8,
+        2.6
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        0.8,
+        -3.3
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 37
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "slender",
+      "operation": {
+        "type": "action",
+        "name": "rogue.drain_vitality"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "sturdy",
+      "operation": {
+        "type": "action",
+        "name": "rogue.drain_vitality"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 5,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 15,
+      "name": "02-anticipation",
+      "camera": "front"
+    },
+    {
+      "tick": 28,
+      "name": "03-contact",
+      "camera": "front"
+    },
+    {
+      "tick": 28,
+      "name": "04-contact-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 42,
+      "name": "05-withdraw",
+      "camera": "oblique"
+    },
+    {
+      "tick": 66,
+      "name": "06-recovered",
+      "camera": "front"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

@@ -2409,6 +2409,14 @@ negative oracle checks the covered head, since the uncovered Troll rightly
 has its own crest. Positive witnesses retain that uncovered crest and require
 Human braid and Human/Wraith lock geometry in the appropriate regions.
 
+A Vampire's independently emitted forehead cone survived a covered scalp and
+retained a dark color even with silver hair. The broad dark-pigment oracle
+also counted legitimate female eyelash faces. Isolate the former cone's
+transformed tip, with the old primitive as a sensitivity control, and retain
+a separate positive witness for the wearer's fitted hairline under bare and
+covered appearances. Fit the scalp extension to the actual face and cap;
+the native close views confirm the silhouette, not all headgear or poses.
+
 The headwear fit audit reproduced raised-cloak fabric clipping the Medusa's
 serpent crown and the Nymph's earrings. The composition regression first
 failed because the permanent crown still received a raised hood. It now

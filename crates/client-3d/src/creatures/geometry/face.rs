@@ -338,6 +338,35 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     }
 }
 
+/// Exposed upper canines follow the actual wearer’s lip and lower facial
+/// surface. A narrow, short root-to-tip taper reads as a fang rather than
+/// an oversized tusk or a point floating through the chin.
+fn fitted_upper_canines(
+    builder: &mut Builder,
+    head: &crate::sdf::Sculpt,
+    mouth_width: f32,
+    mouth_height: impl Fn(f32) -> f32,
+) {
+    for side in [-1.0_f32, 1.0] {
+        let x = side * mouth_width * 0.55;
+        let y = mouth_height(x);
+        let at = |height: f32, lift: f32| {
+            let (point, normal) = torso_surface_frame(head, Vec2::new(x, height), true);
+            point + normal * lift
+        };
+        tube(
+            builder,
+            &[
+                at(y + 0.001, -0.002),
+                at(y - 0.009, 0.003),
+                at(y - 0.020, 0.003),
+            ],
+            &[(0.004, 0.0035), (0.0027, 0.0025), (0.0005, 0.0005)],
+            BONE.lerp(Vec3::ONE, 0.24),
+        );
+    }
+}
+
 pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     let fem = l.v.woman;
     let face = l.skin;
@@ -450,19 +479,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         if slack { DARK * 2.0 } else { lips * 0.6 },
     );
     if l.style == Style::Vampire {
-        for side in [-1.0f32, 1.0] {
-            let x = side * 0.018;
-            let (root, normal) = torso_surface_frame(&head, Vec2::new(x, mouth_height(x)), true);
-            p.matte.prism(
-                root - normal * 0.002,
-                Vec3::new(x, 0.06, 0.1),
-                0.006,
-                0.0,
-                3,
-                BONE,
-                0.0,
-            );
-        }
+        fitted_upper_canines(&mut p.matte, &head, mouth_width, mouth_height);
     }
     let iris = [
         Vec3::new(0.36, 0.22, 0.11),
@@ -1072,6 +1089,71 @@ mod hobgoblin_portrait_tests {
                     assert!(
                         (minimum..=0.139).contains(&surface.z),
                         "sculpted bridge/tip must project through the face but not beyond the visor: {surface:?}/{woman}/{build}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod fitted_canine_tests {
+    use super::*;
+
+    #[test]
+    fn upper_canines_remain_short_and_seated_across_vampire_faces() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Vampire,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let shape = face_shape(&look, true);
+                let mouth = |x: f32| {
+                    let span = (x.abs() / shape.mouth_width).min(1.0);
+                    0.091
+                        + (0.001 + shape.smile) * span.powi(2)
+                        + shape.smirk * (x / shape.mouth_width).clamp(0.0, 1.0)
+                };
+                let mut teeth = Builder::default();
+                fitted_upper_canines(&mut teeth, &shape.form, shape.mouth_width, mouth);
+                let tris: Vec<_> = teeth.surface_triangles().collect();
+                assert!((20..=500).contains(&tris.len()));
+                for side in [-1.0_f32, 1.0] {
+                    let vertices: Vec<_> = tris
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .filter(|v| v.x * side > 0.0)
+                        .collect();
+                    assert!(!vertices.is_empty());
+                    let min = vertices
+                        .iter()
+                        .fold(Vec3::splat(f32::INFINITY), |a, p| a.min(*p));
+                    let max = vertices
+                        .iter()
+                        .fold(Vec3::splat(f32::NEG_INFINITY), |a, p| a.max(*p));
+                    assert!(
+                        (0.017..0.028).contains(&(max.y - min.y)),
+                        "{woman}/{build}: canine height {}",
+                        max.y - min.y
+                    );
+                    assert!(
+                        vertices.iter().any(|v| shape.form.distance(*v) < 0.0),
+                        "root not seated"
+                    );
+                    assert!(
+                        vertices.iter().any(|v| shape.form.distance(*v) > 0.001),
+                        "fang wholly hidden"
+                    );
+                    assert!(
+                        vertices.iter().all(|v| shape.form.distance(*v) < 0.010),
+                        "floating tooth"
                     );
                 }
             }

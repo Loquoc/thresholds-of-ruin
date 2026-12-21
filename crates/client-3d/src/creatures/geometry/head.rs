@@ -543,17 +543,7 @@ impl Recipe {
                             Vec3::new(0.35, 0.12, 0.1),
                         );
                     }
-                    Style::Vampire => {
-                        p.matte.prism(
-                            Vec3::new(0.0, 0.25, 0.07),
-                            Vec3::new(0.0, 0.18, 0.11),
-                            0.03,
-                            0.0,
-                            4,
-                            DARK,
-                            0.0,
-                        );
-                    }
+                    Style::Vampire => {} // The widow’s peak belongs to scalp hair.
                     _ if !fit_face_before_headwear => rogue::head_details(p, l),
                     _ => {}
                 }
@@ -887,6 +877,75 @@ mod wearer_hair_tests {
             let equipped = hair_faces(model, true, Some(item), |_| true);
             assert_eq!(equipped, 0, "{model:?}/{item}");
         }
+    }
+
+    #[test]
+    fn vampire_fitted_hairline_follows_the_wearers_scalp_cover() {
+        for woman in [false, true] {
+            let peak = |cover| {
+                head_faces(
+                    CreatureModel::Vampire,
+                    woman,
+                    cover,
+                    |wearer| hair_color(wearer) * 0.9,
+                    |tri| {
+                        tri.iter().all(|p| {
+                            p.x.abs() < 0.045 && (0.205..0.26).contains(&p.y) && p.z > 0.06
+                        })
+                    },
+                )
+            };
+            assert!(peak(None) > 0, "native forehead hairline: {woman}");
+            for cover in ["helm", "hooded-cloak"] {
+                assert_eq!(peak(Some(cover)), 0, "covered hairline: {woman}/{cover}");
+            }
+        }
+    }
+
+    #[test]
+    fn vampire_forehead_detail_does_not_survive_closed_scalp_coverage() {
+        let mut offenders = Vec::new();
+        for woman in [false, true] {
+            // Isolate the removed cone from other dark face details, such as
+            // the female eyelash. The old needle's tip is an exact vertex.
+            let size = if woman { 1.1 } else { 1.14 };
+            let pivot = Vec3::Y * 0.08;
+            let tip = pivot + (Vec3::new(0.0, 0.18, 0.11) - pivot) * size;
+            let has_tip = |tri: [Vec3; 3]| tri.iter().any(|p| p.distance(tip) < 1e-5);
+            // Sensitivity control using the former primitive and the same
+            // head transform. Without the tip the broad pigment test also
+            // counted legitimate dark eyelash geometry.
+            let mut reference = Parts::default();
+            reference.set_transform(
+                Affine3A::from_translation(pivot)
+                    * Affine3A::from_scale(Vec3::splat(size))
+                    * Affine3A::from_translation(-pivot),
+            );
+            reference.matte.prism(
+                Vec3::new(0.0, 0.25, 0.07),
+                Vec3::new(0.0, 0.18, 0.11),
+                0.03,
+                0.0,
+                4,
+                DARK,
+                0.0,
+            );
+            // surface_triangles exposes the current recipe frame; return to
+            // identity to compare the actual scaled vertex with head_faces.
+            reference.set_transform(Affine3A::IDENTITY);
+            assert!(reference.matte.surface_triangles().any(has_tip));
+            for item in ["helm", "hooded-cloak"] {
+                let count =
+                    head_faces(CreatureModel::Vampire, woman, Some(item), |_| DARK, has_tip);
+                if count != 0 {
+                    offenders.push((woman, item, count));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "covered forehead retains legacy scalp peak: {offenders:?}"
+        );
     }
 
     #[test]

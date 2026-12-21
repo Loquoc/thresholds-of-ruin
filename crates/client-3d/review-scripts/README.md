@@ -40,6 +40,15 @@ use the idle and stationary lanes to distinguish an intentional change of
 stance from a foot snapping as walking resumes. This is a visual review scene,
 not a combat simulation.
 
+[Vampire hairline](vampire-hairline.json) compares two native faces with
+different hair pigments, then equips a closed helm and a hood and restores
+the native hair. The widow's peak is part of the fitted scalp hair rather
+than a separate dark cone; the covered forehead must not retain it. The
+short canines follow the resolved lip and remain visible from the oblique
+view. [Vampire drain](vampire-drain.json) and
+[Vampire walk](vampire-walk.json) show the same action, stride, turn and cloak
+carriage at play scale.
+
 [Jabberwock rake](jabberwock-rake.json) shows the windup, the late warning
 from two angles, claw contact, and recovery. The mouth should still read as
 open just before the rake, then close as both claws turn down at contact.
