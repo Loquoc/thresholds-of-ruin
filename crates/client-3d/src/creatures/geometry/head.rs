@@ -578,48 +578,31 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
             );
             continue;
         }
-        // A rounded lobe grows from the skull, sweeps back and then lifts
-        // at the tip. Warm the front hollow without adding a floating shell.
+        // The same continuous cupped pinna used by other creatures can
+        // follow the curved side opening of a hat. Its midpoint preserves
+        // the original sweep beneath the brim; folded ears stay unchanged.
         let root = Vec3::new(0.081, 0.174, -0.002);
-        let path = if under_hat {
-            // Keep the lobe rooted and the pointed silhouette wide. The
-            // covered sweep follows the opening beneath the brim and ahead
-            // of rear side flaps, instead of reaching up through their cloth.
-            [
-                root,
-                Vec3::new(0.117, 0.166, 0.014),
+        let (midpoint, tip) = if under_hat {
+            (
                 Vec3::new(0.153, 0.166, 0.012),
-                Vec3::new(0.194, 0.176, 0.002),
                 Vec3::new(0.228, 0.188, -0.010),
-            ]
+            )
         } else {
-            [
-                root,
-                Vec3::new(0.117, 0.177, -0.005),
+            (
                 Vec3::new(0.153, 0.193, -0.016),
-                Vec3::new(0.194, 0.219, -0.034),
                 Vec3::new(0.228, 0.236, -0.046),
-            ]
+            )
+        };
+        super::ear_parts::Pinna {
+            root: to_side(root),
+            tip: to_side(tip),
+            bend: to_side(midpoint - root.lerp(tip, 0.5)),
+            outward: Vec3::Z,
+            half_width: 0.032,
+            depth: 0.013,
+            thickness: 0.014,
         }
-        .map(to_side);
-        let profile = [
-            Vec2::new(0.028, 0.020),
-            Vec2::new(0.031, 0.018),
-            Vec2::new(0.022, 0.014),
-            Vec2::new(0.012, 0.008),
-            Vec2::splat(0.0015),
-        ];
-        p.matte.tube_framed(
-            &path,
-            &profile,
-            12,
-            &|_, normal, along| {
-                let inward = ((normal.z - 0.12) / 0.8).clamp(0.0, 1.0);
-                let hollow = (1.0 - ((along - 0.44) / 0.45).powi(2)).max(0.0);
-                skin.lerp(skin * Vec3::new(0.91, 0.67, 0.61), inward * hollow * 0.78)
-            },
-            Some(Vec3::Y),
-        );
+        .emit(&mut p.matte, skin, skin * Vec3::new(0.91, 0.67, 0.61));
     }
 }
 
@@ -1025,6 +1008,38 @@ mod wearer_hair_tests {
                     "{item} must leave the ear silhouette exposed (woman={woman})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn uncovered_hobgoblin_ears_have_a_real_cupped_front() {
+        let look = Look::with_choice(CreatureModel::Hobgoblin, 17, None);
+        let mut bare = Parts::default();
+        hobgoblin_ears(&mut bare, &look, Headwear::Bare);
+        for side in [-1.0, 1.0] {
+            let root = Vec3::new(side * 0.081, 0.174, -0.002);
+            let tip = Vec3::new(side * 0.228, 0.236, -0.046);
+            let axis = (tip - root).normalize();
+            let across = axis.cross(Vec3::Z).normalize();
+            let front = across.cross(axis).normalize();
+            let center = root.lerp(tip, 0.5);
+            // Scan the whole cross-section so a swept centerline is not
+            // mistaken for a missing surface. Start behind the ear, then
+            // take the front-most hit at each lateral sample.
+            let heights: Vec<_> = (-24..=24)
+                .filter_map(|i| {
+                    bare.matte
+                        .outer_surface(center + across * (i as f32 * 0.0015) - front * 0.12, front)
+                        .map(|point| point.dot(front))
+                })
+                .collect();
+            let n = heights.len();
+            assert!(n > 15, "actual ear section must be broad enough");
+            let recess = (heights[n / 4] + heights[n * 3 / 4]) * 0.5 - heights[n / 2];
+            assert!(
+                recess > 0.001,
+                "the exposed pinna is convex or flat rather than cupped: {side}, {recess}"
+            );
         }
     }
 

@@ -733,6 +733,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 super::ear_parts::Pinna {
                     root: base,
                     tip: base + Vec3::new(side * 0.02, 0.14, -0.03),
+                    bend: Vec3::ZERO,
                     outward: Vec3::Z,
                     half_width: 0.036,
                     depth: 0.012,

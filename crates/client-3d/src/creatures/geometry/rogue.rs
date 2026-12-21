@@ -1106,6 +1106,7 @@ fn bat_head(p: &mut Parts, l: &Look) {
         super::ear_parts::Pinna {
             root,
             tip: Vec3::new(side * 0.12, 0.29, -0.04),
+            bend: Vec3::ZERO,
             outward: Vec3::Z,
             half_width: 0.068,
             depth: 0.024,

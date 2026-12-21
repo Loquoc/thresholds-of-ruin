@@ -40,6 +40,12 @@ use the idle and stationary lanes to distinguish an intentional change of
 stance from a foot snapping as walking resumes. This is a visual review scene,
 not a combat simulation.
 
+[Hobgoblin ear fit](hobgoblin-ear-fit.json) compares bare ears, an open
+fedora, and a closed helm at rest and through a strike. The uncovered
+pinnae have a physical cup and warm lining; the swept centerline
+accommodates the open brim while preserving the folded-ear fit inside
+closed headwear.
+
 [Vampire hairline](vampire-hairline.json) compares two native faces with
 different hair pigments, then equips a closed helm and a hood and restores
 the native hair. The widow's peak is part of the fitted scalp hair rather

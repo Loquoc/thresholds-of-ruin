@@ -1,4 +1,4 @@
-//! A cupped animal pinna, with the inner pigment on its actual skin instead of
+//! A cupped pinna, with the inner pigment on its actual skin instead of
 //! an independent insert. This shared profile can be fitted to differently
 //! proportioned skulls without a separate shape or material algorithm.
 use super::surface::pigment_edge;
@@ -11,6 +11,9 @@ const COLS: usize = 8;
 pub(super) struct Pinna {
     pub root: Vec3,
     pub tip: Vec3,
+    /// Offset of the swept centerline at its midpoint; the sewn root and tip
+    /// stay fixed. A zero offset retains the straight animal-ear profile.
+    pub bend: Vec3,
     pub outward: Vec3,
     pub half_width: f32,
     pub depth: f32,
@@ -31,9 +34,13 @@ impl Pinna {
         let width = 0.002 + (self.half_width - 0.002) * envelope;
         let depth = self.depth * (PI * t).sin().max(0.0).powf(0.7) * (1.0 - u * u);
         let side = if front { 0.5 } else { -0.5 };
-        self.root.lerp(self.tip, t)
-            + across * (width * u)
-            + outward * (self.thickness * side - depth)
+        let center = self.root.lerp(self.tip, t);
+        let center = if self.bend == Vec3::ZERO {
+            center
+        } else {
+            center + self.bend * (4.0 * t * (1.0 - t))
+        };
+        center + across * (width * u) + outward * (self.thickness * side - depth)
     }
 
     fn normal(self, t: f32, u: f32, front: bool) -> Vec3 {
@@ -131,6 +138,7 @@ mod tests {
         Pinna {
             root,
             tip: root + Vec3::new(side * 0.07, height, -0.03),
+            bend: Vec3::ZERO,
             outward: Vec3::Z,
             half_width: width,
             depth: width * 0.35,
@@ -142,9 +150,26 @@ mod tests {
     fn cup_and_pigment_share_a_mirrored_closed_surface() {
         let fur = Vec3::new(0.62, 0.29, 0.14);
         let lining = Vec3::new(0.94, 0.52, 0.41);
-        for (height, width) in [(0.20, 0.068), (0.14, 0.036)] {
-            let right = example(1.0, height, width);
-            let left = example(-1.0, height, width);
+        for (height, width, bend) in [
+            (0.20, 0.068, Vec3::ZERO),
+            (0.14, 0.036, Vec3::ZERO),
+            (0.14, 0.036, Vec3::new(0.004, -0.010, 0.012)),
+        ] {
+            let straight = example(1.0, height, width);
+            let right = Pinna { bend, ..straight };
+            let left = Pinna {
+                bend: bend * Vec3::new(-1.0, 1.0, 1.0),
+                ..example(-1.0, height, width)
+            };
+            for t in [0.0, 1.0] {
+                for u in [-1.0, 0.0, 1.0] {
+                    assert_eq!(right.point(t, u, true), straight.point(t, u, true));
+                }
+            }
+            assert!(
+                (right.point(0.5, 0.0, true) - straight.point(0.5, 0.0, true)).distance(bend)
+                    < 1e-6
+            );
             for front in [false, true] {
                 for row in 0..=ROWS {
                     for col in 0..=COLS {
