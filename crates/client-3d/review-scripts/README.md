@@ -53,6 +53,12 @@ the same closed skin and lining as the larger pinnae. Check that the
 original covered silhouette stays intact and the exposed ears return
 when the headwear is removed.
 
+[Face pigments](face-pigments.json) compares native and skull-cap portraits
+of a male and female Leprechaun, Medusa and a Nymph control. The rosy
+cheeks and staggered temple scales are pigment on the emitted skin rather
+than raised cosmetic pieces; compare front and oblique views for continuity
+across the face and the retained headwear fit.
+
 [Vampire hairline](vampire-hairline.json) compares two native faces with
 different hair pigments, then equips a closed helm and a hood and restores
 the native hair. The widow's peak is part of the fitted scalp hair rather

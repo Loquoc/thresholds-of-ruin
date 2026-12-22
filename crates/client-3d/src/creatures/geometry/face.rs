@@ -367,13 +367,48 @@ fn fitted_upper_canines(
     }
 }
 
+/// A feathered mark in the head's face plane. The mesh supplies the actual
+/// skin surface; the recipe describes only the pigment's location, shape
+/// and tilt. This avoids floating pieces on different jaw or cheek builds.
+fn face_patch(at: Vec2, center: Vec2, radii: Vec2, shear: f32) -> f32 {
+    let d = at - center;
+    let span = Vec2::new(d.x - shear * d.y, d.y) / radii;
+    1.0 - super::surface::pigment_edge(span.length_squared(), 0.85, 0.40)
+}
+
 fn weathered_brow(at: Vec3, normal: Vec3) -> f32 {
     use super::surface::pigment_edge;
     // A thin angled mark on the same forehead surface as the rest of the
     // skin. Facing limits the pigment to the temple rather than the scalp.
-    let y = at.y - 0.199;
-    let span = Vec2::new((at.x + 0.058 - 0.50 * y) / 0.015, y / 0.029);
-    (1.0 - pigment_edge(span.length_squared(), 0.85, 0.40)) * pigment_edge(normal.z, 0.23, 0.17)
+    face_patch(
+        at.truncate(),
+        Vec2::new(-0.058, 0.199),
+        Vec2::new(0.015, 0.029),
+        0.50,
+    ) * pigment_edge(normal.z, 0.23, 0.17)
+}
+
+fn leprechaun_blush(at: Vec3, normal: Vec3) -> f32 {
+    let face = Vec2::new(at.x.abs(), at.y);
+    face_patch(face, Vec2::new(0.060, 0.125), Vec2::new(0.023, 0.018), 0.20)
+        * super::surface::pigment_edge(normal.z, 0.23, 0.17)
+}
+
+fn medusa_scale_markings(at: Vec3, normal: Vec3) -> f32 {
+    use super::surface::pigment_edge;
+    let face = Vec2::new(at.x.abs(), at.y);
+    // Short staggered scales taper down the temple, with a softer edge
+    // than a separate flat piece. Side-facing cheek skin is included,
+    // but not the back of the head or the ear's rear surface.
+    let pattern = (0..6).fold(0.0f32, |mask, k| {
+        mask.max(face_patch(
+            face,
+            Vec2::new(0.074 + 0.006 * (k % 2) as f32, 0.202 - 0.018 * k as f32),
+            Vec2::new(0.010, 0.0075),
+            -0.22,
+        ))
+    });
+    pattern * pigment_edge(at.z, 0.025, 0.02) * pigment_edge(normal.z, 0.05, 0.20)
 }
 
 #[cfg(test)]
@@ -388,6 +423,25 @@ fn zombie_brow_mark_is_angled_local_and_front_facing() {
             > weathered_brow(center + Vec3::new(-0.010, 0.020, 0.0), Vec3::Z)
     );
     assert!((0.1..0.9).contains(&weathered_brow(center + Vec3::X * 0.014, Vec3::Z)));
+}
+
+#[cfg(test)]
+#[test]
+fn facial_pigment_marks_follow_the_front_surface_without_back_bleed() {
+    for side in [-1.0f32, 1.0] {
+        let cheek = Vec3::new(side * 0.060, 0.125, 0.085);
+        let temple = Vec3::new(side * 0.074, 0.202, 0.055);
+        assert_eq!(leprechaun_blush(cheek, Vec3::Z), 1.0);
+        assert_eq!(leprechaun_blush(cheek, -Vec3::Z), 0.0);
+        assert!((0.1..0.9).contains(&leprechaun_blush(cheek + Vec3::X * side * 0.021, Vec3::Z,)));
+        assert_eq!(leprechaun_blush(Vec3::new(0.0, 0.125, 0.085), Vec3::Z), 0.0);
+        assert!(medusa_scale_markings(temple, Vec3::Z) > 0.9);
+        assert_eq!(medusa_scale_markings(temple.with_z(-0.055), -Vec3::Z), 0.0);
+        assert_eq!(
+            medusa_scale_markings(Vec3::new(0.0, 0.202, 0.085), Vec3::Z),
+            0.0
+        );
+    }
 }
 
 pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
@@ -457,13 +511,20 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                     * 0.6,
             );
             let base = face.lerp(flush, cheek.max(warm * 0.6)).lerp(lips, lip);
-            let base = if l.style == Style::Zombie {
-                base.lerp(
+            let base = match l.style {
+                Style::Zombie => base.lerp(
                     Vec3::new(0.32, 0.15, 0.12),
                     weathered_brow(at, normal) * 0.78,
-                )
-            } else {
-                base
+                ),
+                Style::Leprechaun => base.lerp(
+                    face.lerp(Vec3::new(0.85, 0.42, 0.38), 0.58),
+                    leprechaun_blush(at, normal),
+                ),
+                Style::Medusa => base.lerp(
+                    face * Vec3::new(0.70, 0.79, 0.65),
+                    medusa_scale_markings(at, normal) * 0.86,
+                ),
+                _ => base,
             };
             base * mottle
         },

@@ -515,14 +515,6 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         Style::Leprechaun => {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.16, 0.235, -0.04), 0.022);
-                // Rosy cheeks.
-                p.matte.blob(
-                    Vec3::new(side * 0.06, 0.125, 0.085),
-                    Vec3::new(0.018, 0.012, 0.008),
-                    0,
-                    0.0,
-                    l.skin.lerp(Vec3::new(0.85, 0.42, 0.38), 0.45),
-                );
             }
         }
         Style::Nymph => {
@@ -533,19 +525,6 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         Style::Medusa => {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.14, 0.21, -0.04), 0.02);
-                // Scales over the temples and down the cheeks.
-                for k in 0..6 {
-                    let y = 0.2 - k as f32 * 0.018;
-                    let x = side * (0.075 + 0.006 * (k % 2) as f32);
-                    // Flat scales lying in the skin, not raised bumps.
-                    p.matte.blob(
-                        Vec3::new(x, y, 0.052 - k as f32 * 0.004),
-                        Vec3::new(0.007, 0.005, 0.0015),
-                        0,
-                        0.0,
-                        l.skin * 0.82,
-                    );
-                }
             }
             // A dark scaled scalp from which the serpents grow.
             p.matte.blob(
