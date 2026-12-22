@@ -4,6 +4,9 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 112 records a fright that a script gave a creature. Finish
+existing format-111 games with the [format-111 build](https://github.com/Loquoc/thresholds-of-ruin/blob/4b1ba7913ddbde18941b4474fe6a8c3746ba6977/README.md#play-from-source).
+
 Save format 111 records each species' `threat_targeting`, `bravery`,
 `danger_percent`, `use_ground`, `ambush` and `ranged_style` behavior, and each
 creature's morale and memory of foes that struck it. Finish existing

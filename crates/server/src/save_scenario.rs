@@ -445,6 +445,11 @@ struct Manifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "mapped")]
     stair_pairs: BTreeMap<String, source::StairPair>,
     factions: BTreeMap<String, BTreeSet<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "tor_simulation::combat::FactionRelations::is_empty"
+    )]
+    relations: tor_simulation::combat::FactionRelations,
     #[serde(with = "mapped")]
     liveries: Option<source::liveries::Liveries>,
     #[serde(with = "mapped")]
@@ -2123,8 +2128,18 @@ struct BehaviorPolicy {
     ambush: bool,
     #[serde(with = "mapped")]
     ranged_style: crate::creature_authoring::RangedStyle,
+    #[serde(deserialize_with = "stored_home_range")]
+    home_range: u32,
+    pack: bool,
 }
 
+fn stored_home_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if value > tor_simulation::behavior::MAX_HOME_RANGE {
+        return Err(serde::de::Error::custom("stored home range is too wide"));
+    }
+    Ok(value)
+}
 fn stored_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let value = u32::deserialize(d)?;
     if value > 100 {
@@ -2994,6 +3009,16 @@ struct Actor {
     turn_ticks: Option<u64>,
     controller: String,
     ai: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pack: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home: Option<[i32; 3]>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "bounded_plain::<_, [i32; 3], 16>"
+    )]
+    patrol: Vec<[i32; 3]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -4719,7 +4744,7 @@ struct RegionInput {
     #[serde(with = "mapped")]
     region: source::RegionDef,
 }
-const REGION_INPUT_FORMAT: u32 = 10;
+const REGION_INPUT_FORMAT: u32 = 11;
 pub(crate) fn encode_region_input(region: &source::RegionDef) -> Result<String, crate::Failure> {
     #[derive(Serialize)]
     struct Input<'a> {
@@ -4755,7 +4780,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 41;
+const CONTENT_PACKAGE_FORMAT: u32 = 42;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.
@@ -4908,7 +4933,7 @@ mod ordered_strike_save_tests {
             tor_simulation::limits::NUMERIC as u64 + 1,
             u64::MAX,
         ] {
-            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true, "threat_targeting":true, "bravery":50, "danger_percent":30, "use_ground":true, "ambush":false, "ranged_style":"keep_distance"});
+            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true, "threat_targeting":true, "bravery":50, "danger_percent":30, "use_ground":true, "ambush":false, "ranged_style":"keep_distance", "home_range":12, "pack":true});
             assert_eq!(
                 crate::storage::codec::strict::<Owned<crate::creature_authoring::BehaviorPolicy>>(
                     &serde_json::to_vec(&value).unwrap()

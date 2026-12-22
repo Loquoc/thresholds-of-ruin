@@ -32,6 +32,8 @@ const PACK_COURAGE: i64 = 15;
 const DANGEROUS_FEAR: i64 = 15;
 /// Courage from standing in its own lair.
 const LAIR_COURAGE: i64 = 10;
+/// Courage from standing near its pack's leader.
+pub(super) const PACK_LEADER_COURAGE: i64 = 10;
 /// How near, in king moves, an outnumbered creature waits in a passage for
 /// its target rather than approaching.
 const CHOKE_RANGE: u32 = 6;
@@ -141,8 +143,9 @@ impl Game {
     }
 
     /// The authored flee threshold moved by morale: fear left from witnessed
-    /// deaths and sudden wounds, the odds in view, a dangerous foe, and its own
-    /// lair, all scaled by how far the creature falls short of fearless.
+    /// deaths and sudden wounds, the odds in view, a dangerous foe, its own
+    /// lair and its pack's leader, all scaled by how far the creature falls
+    /// short of fearless.
     pub(super) fn flee_threshold(
         &self,
         actor: ActorId,
@@ -167,6 +170,9 @@ impl Game {
             .is_some_and(|rest| self.in_original_lair(view.location, rest))
         {
             raise -= LAIR_COURAGE;
+        }
+        if self.near_pack_leader(actor, policy, behavior, view) {
+            raise -= PACK_LEADER_COURAGE;
         }
         let scaled = raise * i64::from(100 - policy.bravery.min(100)) / 100;
         (i64::from(base) + scaled).clamp(0, 100) as u32
@@ -272,6 +278,9 @@ impl Game {
     }
 }
 
+#[cfg(test)]
+#[path = "ai_haunt_tests.rs"]
+mod haunt_tests;
 #[cfg(test)]
 #[path = "ai_script_tests.rs"]
 mod script_tests;

@@ -185,6 +185,8 @@ handler returns.
 | `ctx:calm(actor)` | A creature forgets its foes, fear, fright, provocation and alert |
 | `ctx:frighten(actor, duration, { from? })` | A creature flees from `from`, or from where it stands, for `duration` ticks of its own time (1 to 100,000), whatever its health or settings |
 | `ctx:set_profile(actor, profile)` | Switch a creature to one of the package's [AI profiles](scenario-packages.md#behavior-defaults-and-ai-overrides), resolved against its species |
+| `ctx:set_home(actor, cell)` | Move a creature's [home](ai.md#home-packs-and-patrols), the cell its idle wandering keeps about |
+| `ctx:set_patrol(actor, cells)` | Give a creature a patrol of up to 16 cells, walked in a loop from the first; an empty list or `nil` ends it |
 
 `{control:<id>}` in a message names a control by meaning. Each client shows
 its own key or command for it. The ids are `move`, `wait`, `search`,

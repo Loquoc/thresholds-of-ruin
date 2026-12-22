@@ -318,6 +318,7 @@ fn behavior_records_require_named_fields_and_licensed_location() {
         morale: None,
         foes: Vec::new(),
         fright: None,
+        haunt: Default::default(),
         engagement: Some(Engagement {
             reference: crate::perception::ActorReferenceKind::Creature,
             target: ActorId(1),
@@ -1043,6 +1044,7 @@ fn species_policy_changes_settle_old_memory_and_never_reset_rng_or_resurrect_eng
         morale: None,
         foes: Vec::new(),
         fright: None,
+        haunt: Default::default(),
         engagement: Some(Engagement {
             reference: crate::perception::ActorReferenceKind::Creature,
             target: ActorId(1),
@@ -1070,6 +1072,7 @@ fn species_policy_changes_settle_old_memory_and_never_reset_rng_or_resurrect_eng
             morale: None,
             foes: Vec::new(),
             fright: None,
+            haunt: Default::default(),
         }
     );
     let clock = game.creature(ActorId(2)).unwrap().health_recovery();
@@ -1084,6 +1087,7 @@ fn species_policy_changes_settle_old_memory_and_never_reset_rng_or_resurrect_eng
             morale: None,
             foes: Vec::new(),
             fright: None,
+            haunt: Default::default(),
         }
     );
     for id in [ActorId(1), ActorId(2)] {

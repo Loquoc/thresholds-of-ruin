@@ -42,6 +42,9 @@ free equipment path or a reaction selected after inspecting a private result.
 | Species `investigate` and `alarm` | Whether heard sounds install alerts whatever the disposition, and whether first engagement shouts an alarm; both default on. See [sound](#sound) |
 | Species `group_tactics` | Whether the creature coordinates with visible allies; default on. See [group tactics](#group-tactics) |
 | Species `threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush` and `ranged_style` | Target choice, morale, dangerous-foe memory, door and passage use, waiting in ambush and keeping range. See [judgment](#judgment) |
+| Species `home_range` and `pack` | How far idle wandering strays from home, and whether a creature follows its pack's leader. See [home, packs and patrols](#home-packs-and-patrols) |
+| Home, pack and patrol | Saved per creature: the home cell (where it was spawned unless content or a script names another), an authored pack number, and an optional patrol loop with the point it is making for |
+| Faction relations | The run's declared allies and wariness between factions. See [ecology](#ecology) |
 | Morale and foe memory | Saved fear that fades over actor-active time, and up to four foes that struck the creature, with the bout's damage. See [judgment](#judgment) |
 | Resolved profile | Independent idle, doors, care, equipment, useful loot, Gold and flee permissions; birth stock does not grant tactics |
 | Disclosed decision snapshot | Current visible actors/cells, owned inventory, permitted contacts/interactions; not hidden positions or defenses |
@@ -81,7 +84,8 @@ or Flee for the remaining priority branches:
 | No | Yes | Attack |
 | Either | No | Search |
 
-Frightened means a forced-flee objective or
+Frightened means a forced-flee objective (a control scroll, a script's fright,
+or a fright from a near member of a faction it is wary of) or
 `current Health × 100 <= maximum Health × flee_percent`, using wide arithmetic.
 Threat location prefers forced flee, then engagement; retained-work handling can
 use an eligible visible candidate, followed by an anonymous awareness alert.
@@ -136,8 +140,9 @@ because they might appear tactically better to an observer with hidden knowledge
 | 13 | Anonymous-alert investigation | Outside Flee and without engagement, an ambusher waits beside a door on the sound's side; otherwise route to licensed alert location; do not invent a target attack |
 | 14 | Safe Search items | Equipment improvement, then useful nearby loot, then known Gold; each has policy and visible-hostile gates |
 | 15 | Doors | Search plus door permission and voluntary input: first disclosed reachable closed door |
-| 16 | Idle exploration | Search + Explore + voluntary input: increment proposed current-cell visits, continue a short remembered destination or pause once on arrival, otherwise select a disclosed destination; fall back to the established least-visited neighbor policy |
-| 17 | Fallback | Wait through ordinary action execution |
+| 16 | Patrol, pack and home | Search, no threat, alert, engagement or retained work, and voluntary input: walk the patrol, pausing a turn at each point; with Explore, walk toward a pack leader more than 3 steps away, or walk home from beyond the home range. Otherwise pass the area to keep to on to exploration |
+| 17 | Idle exploration | Search + Explore + voluntary input: increment proposed current-cell visits, continue a short remembered destination or pause once on arrival, otherwise select a disclosed destination; fall back to the established least-visited neighbor policy |
+| 18 | Fallback | Wait through ordinary action execution |
 
 Stable location ordering defines the candidate list, not a preferred compass direction.
 A unique first-tier destination or local neighbor needs no tie draw. Within the
@@ -535,12 +540,14 @@ Facing a dangerous foe, it keeps its distance whatever its `ranged_style`, and
 its morale suffers.
 
 **Morale.** The authored flee threshold is the base. Fear raises it: 40 points
-for seeing an ally die (its cell in the creature's own view) and 20 for one
+for seeing an ally die (its cell in the creature's own view), 20 more when
+that ally was a pack-mate it would [follow](#home-packs-and-patrols), and 20 for one
 strike that takes a quarter or more of its maximum health. Fear fades one point
 per 50 ticks of the creature's own time and never exceeds 100. At decision
 time the odds in view add 15 points per visible foe beyond even odds, at most
 30, or take away up to 15 when allies outnumber foes; a dangerous foe adds 15
-and standing in its own lair takes away 10. The sum is scaled by
+and standing in its own lair or within 3 king moves of the pack leader it
+follows each take away 10. The sum is scaled by
 `(100 - bravery) / 100` (default bravery 50) and added to the base, within 0
 and 100. Bravery 100, a base of 0 and scenarios without low-health flight, such
 as Rogue, keep the authored threshold unchanged and gain no fear. Morale only
@@ -578,6 +585,54 @@ closing in is shot. `"default"` keeps the single step out of melee.
 behavior = { disposition = "mean", bravery = 100, ambush = true, ranged_style = "default" }
 ```
 
+## Home, packs and patrols
+
+Idle creatures keep to where they belong. Each input is the creature's own
+saved state or a creature it sees now.
+
+**Home.** A creature records the cell it was spawned on as its home; a region
+actor's `home` or a script's `ctx:set_home` names another. While idle and
+exploring, it wanders only among cells within its species' `home_range`
+(default 12, at most 256) of home. On home's own region and level the range
+is king moves. Beyond a portal or stairs no geometry relates the two cells,
+so the creature measures its own distance home by its remembered route, and a
+cell there counts when that distance plus its route to the cell fits the
+range, a bound that never admits a farther cell. Beyond its range, as after a
+chase, it walks home by its remembered route; with no known route it wanders
+as if unbounded. A `home_range` of 0 lets it wander anywhere.
+
+**Packs.** Creatures with the same authored `pack` number form a pack. An idle
+exploring member follows the lowest-numbered pack-mate it can see whose number
+is below its own, if that one is alive and allied: farther than 3 steps,
+measured as for home, it walks toward it, and nearer it wanders within 3 of
+it. One that sees no such pack-mate leads and keeps about its home.
+No leader is saved, so when a leader dies or is lost from sight the pack
+re-forms around the next. Species with `pack = false` ignore their pack.
+
+**Patrols.** A creature with a patrol walks its points in order and loops,
+waiting a turn on each. It patrols whatever its idle setting. Fighting,
+fleeing, care, alerts, items and doors come first; when it returns to its
+patrol after any other decision, it resumes at its nearest point. A point it
+cannot reach right now is skipped for the turn, and one another creature
+stands on counts as reached from beside it.
+
+## Ecology
+
+A package's `relations` declare allies and wariness between its factions,
+beside the hostility `factions` gives.
+
+- An **ally** faction is treated as the creature's own: its members answer one
+  another's alarms, share the sides of a foe and grieve one another's deaths.
+  Alliance is declared one way; declare it both ways for a mutual alliance.
+- A **wary** creature seeing a living member of a faction it is wary of within
+  4 king moves is frightened of it for 200 of its own ticks, and flees as from
+  a script's fright. Like a fright, this flight is not counted as morale
+  flight, and it needs no hostility, so predators and prey can share a level
+  without fighting until the predator hunts.
+
+Rivals are factions hostile to each other in `factions`; their creatures fight
+on sight as they would fight the player.
+
 ## Script inputs and hooks
 
 Scenario [scripts](scripting.md#effects) can change what a creature knows or
@@ -599,6 +654,9 @@ reads through the stages above.
   its next decision.
 - `ctx:set_profile(actor, name)` switches its AI profile to one of the
   package's `ai_profiles`, resolved against its species' behavior as at spawn.
+- `ctx:set_home(actor, cell)` moves its [home](#home-packs-and-patrols).
+- `ctx:set_patrol(actor, cells)` gives it a patrol of up to 16 cells, starting
+  at the first; an empty list or `nil` ends its patrol.
 
 The `alerted`, `engaged`, `fled`, `lost_target` and `heard`
 [hooks](scripting.md#hook-kinds) report the matching moments: a new alert, a
@@ -637,6 +695,7 @@ Source/test witnesses are static evidence here, not newly executed results.
 | Free sides, holding back, clear lines and retreat toward allies | [group tactics](../../crates/simulation/src/ai_group_tactics.rs), [group tactics tests](../../crates/simulation/src/ai_group_tactics_tests.rs) |
 | Threat targeting, morale, foe memory, doors, passages, ambush and keeping range | [judgment](../../crates/simulation/src/ai_judgment.rs), [strike and death hooks](../../crates/simulation/src/behavior.rs), [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) |
 | Retreat metric/frame boundaries and distinct ranged spacing | [tactical movement](../../crates/simulation/src/ai_tactical_movement.rs), [frame tests](../../crates/simulation/src/ai_tactical_movement_tests.rs), [flee contracts](../../crates/simulation/src/ai_flee_tests.rs) |
+| Home range, packs, patrols, wariness and declared allies | [haunt](../../crates/simulation/src/ai_haunt.rs), [haunt tests](../../crates/simulation/src/ai_haunt_tests.rs), [package tests](../../crates/server/src/scenario_package_tests.rs) |
 | Idle visits, routes and permissions | [idle tests](../../crates/simulation/src/ai_idle_tests.rs), [hobgoblin host tests](../../crates/server/src/hobgoblin_roaming_tests.rs) |
 | Retained exploration interests and save/replay | [exploration tests](../../crates/simulation/src/ai_exploration_tests.rs), [checkpoint tests](../../crates/simulation/src/checkpoint.rs), [streaming tests](../../crates/simulation/src/streaming.rs), [ordinary process tests](../../scripts/test_ai_interactions_process.py) |
 | Awareness, normal contact and Stealth | [awareness](../../crates/simulation/src/awareness.rs) |

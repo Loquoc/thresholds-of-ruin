@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (112, 39, "interactions-v74", 27, 10, 41, "tor-arena-run-v7")
+        (113, 39, "interactions-v74", 27, 11, 42, "tor-arena-run-v7")
     );
 }
 
@@ -439,7 +439,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
 fn discovery_formats_preserve_physical_envelopes() {
     assert_eq!(tor_protocol::PROTOCOL_VERSION, 97);
     assert_eq!(super::RULES_INPUT_FORMAT, 27);
-    assert_eq!(super::REGION_INPUT_FORMAT, 10);
+    assert_eq!(super::REGION_INPUT_FORMAT, 11);
     // Physical framing uses unified Frame Format 8 across base, journal, and region rows.
     let base = crate::storage::codec::encode_base(&serde_json::json!({})).unwrap();
     assert_eq!(&base[..6], b"TORB\x08\x00");
@@ -560,7 +560,7 @@ fn phase5_stored_supply_definition_requires_a_named_object() {
 fn stored_behavior_names_every_disposition_and_compiles_it() {
     use tor_simulation::behavior::Disposition;
     let decode = |name: &str| {
-        let value = serde_json::json!({"disposition":name,"idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":true,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance"});
+        let value = serde_json::json!({"disposition":name,"idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":true,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance","home_range":12,"pack":true});
         serde_json::from_slice::<super::Owned<crate::creature_authoring::BehaviorPolicy>>(
             &serde_json::to_vec(&value).unwrap(),
         )
@@ -579,7 +579,7 @@ fn stored_behavior_names_every_disposition_and_compiles_it() {
 
 #[test]
 fn stored_behavior_and_interaction_have_independent_required_shapes() {
-    let behavior = serde_json::json!({"disposition":"passive","idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":false,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance"});
+    let behavior = serde_json::json!({"disposition":"passive","idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":false,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance","home_range":12,"pack":true});
     let decode = |value: &serde_json::Value| {
         serde_json::from_slice::<super::Owned<crate::creature_authoring::BehaviorPolicy>>(
             &serde_json::to_vec(value).unwrap(),
@@ -590,6 +590,11 @@ fn stored_behavior_and_interaction_have_independent_required_shapes() {
         let mut threshold = behavior.clone();
         threshold["flee_percent"] = serde_json::json!(percent);
         assert_eq!(decode(&threshold).is_ok(), percent <= 100);
+    }
+    for range in [0, 256, 257, u32::MAX] {
+        let mut wide = behavior.clone();
+        wide["home_range"] = serde_json::json!(range);
+        assert_eq!(decode(&wide).is_ok(), range <= 256);
     }
     for field in [
         "disposition",
@@ -610,6 +615,8 @@ fn stored_behavior_and_interaction_have_independent_required_shapes() {
         "use_ground",
         "ambush",
         "ranged_style",
+        "home_range",
+        "pack",
     ] {
         let mut missing = behavior.clone();
         missing.as_object_mut().unwrap().remove(field);
@@ -1240,8 +1247,8 @@ fn compiled_region_round_trip_rejects_unknown_duplicate_and_missing_fields() {
         .unwrap()
         .remove("lighting");
     assert!(decode_region_input(&serde_json::to_string(&missing).unwrap()).is_err());
-    assert_eq!(value["format"], 10);
-    let header = "\"format\":10";
+    assert_eq!(value["format"], 11);
+    let header = "\"format\":11";
     for replacement in ["\"format\":0".to_owned(), format!("{header},{header}")] {
         let invalid = input.replacen(header, &replacement, 1);
         assert_ne!(
@@ -1394,7 +1401,7 @@ fn current_region_input_pins_supply_placement_bytes() {
     }))
     .unwrap();
     let expected = concat!(
-            "{\"format\":10,\"region\":{\"trapdoor_destination\":null,\"lit\":true,\"lighting\":[],\"id\":1,",
+            "{\"format\":11,\"region\":{\"trapdoor_destination\":null,\"lit\":true,\"lighting\":[],\"id\":1,",
             "\"name\":\"Supply room\",\"size\":[4,4,1],\"chamber\":false,\"zone\":null,",
             "\"gravity\":null,\"gravity_overrides\":[],\"anchors\":{},\"walls\":[],",
             "\"openings\":[],\"places\":[],\"portals\":[],\"doors\":[],\"traps\":[],\"items\":[{",
@@ -1418,7 +1425,7 @@ fn current_region_recipe_requires_growth_and_nutrition_with_current_header() {
         })).unwrap();
     let encoded = encode_region_input(&region).unwrap();
     let value: Value = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(value["format"], 10);
+    assert_eq!(value["format"], 11);
     assert_eq!(
         value["region"]["actors"][0]["creature"]["future_growth"],
         serde_json::json!({"kind":"selected","source":{"kind":"racial"}})
@@ -1846,6 +1853,8 @@ fn scenario_species_gender_preserves_legacy_absence_and_new_authored_choices() {
         behavior["use_ground"] = Value::Bool(true);
         behavior["ambush"] = Value::Bool(false);
         behavior["ranged_style"] = serde_json::json!("keep_distance");
+        behavior["home_range"] = serde_json::json!(12);
+        behavior["pack"] = Value::Bool(true);
     }
     let Owned(old) =
         strict::<Owned<crate::Scenario>>(&serde_json::to_vec(&legacy).unwrap()).unwrap();

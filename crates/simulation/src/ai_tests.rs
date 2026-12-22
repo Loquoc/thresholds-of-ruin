@@ -62,7 +62,8 @@ fn explore_local_fallback_unique_neighbor_and_idle_wait_do_not_draw() {
     let mut behavior = game.actors[&ActorId(2)].behavior.clone();
     // This is the local fallback contract, now below the destination stage.
     // Missing remembered routing cannot make the unique local choice random.
-    let action = game.choose_exploration(ActorId(2), &mut ai, &mut behavior, false, &view, None);
+    let action =
+        game.choose_exploration(ActorId(2), &mut ai, &mut behavior, false, &view, None, None);
     assert_eq!(action, Some(Action::Move(preferred.1)));
     assert_eq!(behavior.rng, rng);
     assert_eq!(game, before);

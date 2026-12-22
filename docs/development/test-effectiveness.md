@@ -3498,3 +3498,62 @@ profiles as the compiler does, and the method passes with that change alone.
 This is a stale test, not a production defect; the
 [profile plumbing test](../../crates/server/src/script_ai_hook_tests.rs) owns
 the new contract. The method ran once before its fix.
+
+## A home range measured only within one region
+
+Step 5 of the [AI behavior plan](../plans/ai-behavior.md) bounds idle wandering
+to a range of home. The first version measured that range in king moves and
+counted every cell in another region as out of range. In packages whose
+regions are single rooms joined by portals, that would have shut every idle
+creature in its spawn room. An existing method caught it during development,
+before anything was published:
+`ai::tests::explore_equal_neighbors_use_actor_rng_without_mutating_preview`
+draws exploration over 26 seeds in a two-room fixture and requires at least
+three different moves. With destinations beyond the portal filtered out, it
+saw only one. This is a production defect caught during development. The
+range is now king moves on home's own region and level, and beyond a portal or
+stairs the creature's route distance home plus its route to a cell, a bound
+that never admits a farther cell. The original method passes unchanged, and
+`ai::judgment::haunt_tests::beyond_a_portal_the_home_range_is_measured_by_the_route`
+owns the measure. The method failed once before the fix.
+
+In the same change, three new haunt tests and one new package test failed
+first because their expected values or fixtures were wrong, not the code: two
+pack expectations named the wrong anchor cell, a turn helper made an AI
+creature wait by hand, and a package test built from an edited manifest whose
+pinned hash no longer matched. These are new-test mistakes, not stale tests or
+defects, and are not counted.
+
+### A walkthrough seed that relied on a roaming monster
+
+After home ranges became the default, one process method failed:
+`test_rogue_playable_process.RoguePlayableProcesses.test_ordinary_first_floor_foes_earn_second_hd_and_ground_supplies_are_finite`.
+On seed 1 its fixed initial population put a passive bat in a room behind an
+undiscovered secret entrance. Before step 5 that bat drifted across the floor
+and met the walkthrough after about 55,000 ticks of searching, shortly before
+hunger forced the walkthrough to eat the ration it keeps for its respec. With a
+home range the bat stays in its room. Giving every species an unlimited range
+in a diagnostic copy made seed 1 pass again, which confirmed the cause. This is
+a stale test, not a defect: the walkthrough's sample depended on behavior the
+approved plan removes. Like the keyed-draws re-anchoring above, the unchanged
+method was run over seeds 2 to 11 and moved to seed 2, the lowest seed that
+passed. The method failed once before the change.
+
+### Two server defects found by re-anchoring that seed
+
+The same seed scan exposed two production defects in published code.
+Neither came from step 5's own changes, and both now have first-red
+regressions; the [server bug register](server-bugs.md) has the details. On
+seed 9 a save written after a monster's step on a floor being released could
+not reload: the step's record had no resolution.
+`immediate_start_resolves_when_its_record_detaches_the_actor` failed with no
+derived end before the fix. On seed 8 the residency shortcut missed the floor
+under a trapdoor in a region the player's view had just reached.
+`a_view_reaching_a_loaded_only_trapdoor_region_may_grow_residency` failed
+before the fix with the shortcut reporting nothing to grow. Each new method
+failed once before its fix. Seeds 3, 4 and 5 failed the walkthrough's own
+fixed-sample conditions (a second ration stack, the respec ration, an
+exhausted search sweep). After both fixes, seeds 8 and 11 still fail one way:
+a step the server executed as asked reached a different cell key than the
+walkthrough's recorded floor graph expected. That is unresolved, and it is
+not counted as a defect.

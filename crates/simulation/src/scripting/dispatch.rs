@@ -1051,6 +1051,8 @@ impl Game {
             ScriptEffect::SetAiProfile { actor, profile } => {
                 self.script_set_ai_profile(*actor, profile)?
             }
+            ScriptEffect::SetHome { actor, at } => self.script_set_home(*actor, *at)?,
+            ScriptEffect::SetPatrol { actor, points } => self.script_set_patrol(*actor, points)?,
         }
         Ok(())
     }

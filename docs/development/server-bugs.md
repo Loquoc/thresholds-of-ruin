@@ -565,6 +565,55 @@ before the fix, which loaded only regions 1 and 2. Proposing the observer's
 region loads region 3 as well. A control step that changes no pin still
 takes the shortcut, and the shortcut agrees with the full plan.
 
+### A save could not reload after a step whose record detached its actor
+
+Found on the AI step 5 branch while re-anchoring the Rogue fixed-population
+walkthrough. On seed 9 the server restarted at a transport checkpoint and
+refused its own save with `InvalidArchive` ("Unsupported or inconsistent
+game journal") during replay. The rejected record was an AI monster's
+ordinary one-step move on floor 2 at tick 15,992, written while the player
+revisited floor 1. The same record released floor 2, so the monster was
+detached by the time the record was finished.
+
+Recovery requires every immediate (unprepared) start to carry a `Resolved`
+end. The live derivation skipped ends for an actor that the record left
+detached, because a detached actor's held work resumes when its region
+returns. That skip also covered work that had already finished: the
+immediate step that started and resolved in the same record. The record was
+written without its end, and recovery rejected it. Step 5 didn't change this
+code; its home ranges and patrols only made such a step more likely. The
+rule dates to the region-keyed intentions of #241.
+
+The derivation, and the independent test oracle that mirrors it, now exempt
+an immediate start from the detached skip. Only held work waits for its
+region. `immediate_start_resolves_when_its_record_detaches_the_actor` moves an
+actor and detaches its region in one record. Before the fix it derived no
+end, as the live server wrote. The seed-9 walkthrough then passes its
+checkpoint restarts.
+
+### The residency shortcut missed a trapdoor's floor in a newly seen region
+
+Found in the same re-anchoring scan. On seed 8 the debug server's residency
+check panicked 12 seconds into the first floor: the shortcut found no
+changed pin, but settling would load floor 2 (regions 10 to 18). A teleport
+trap kept all of floor 1 loaded but unpinned. When the player's view moved
+onto a floor-1 region holding an unopened trapdoor, that region became
+pinned, and a pinned region roots its traps' destinations. The shortcut
+accepted the pin because the region was already loaded, so it never asked
+for the trapdoor's floor. Release builds would have left floor 2 unloaded
+until something else made residency grow. This is the same class as
+[issue #245](https://github.com/Loquoc/thresholds-of-ruin/issues/245):
+the shortcut trusted a region's residency without the regions it implies.
+
+The shortcut now counts a pinned region as resident only when every region
+its traps need is loaded too. The rule is shared with the closure through
+one `trap_destination` helper.
+`a_view_reaching_a_loaded_only_trapdoor_region_may_grow_residency` keeps an
+observer's next regions active and loaded, then moves it so that its view
+reaches the trapdoor's region. Before the fix the full settle needed the
+trapdoor's region 13 while the shortcut reported nothing to grow. The seed-8
+walkthrough then runs without the assertion.
+
 ## Investigated reports
 
 ### Starting and found arrows stay separate

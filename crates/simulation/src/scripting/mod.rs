@@ -583,6 +583,16 @@ pub enum ScriptEffect {
         actor: ActorId,
         profile: String,
     },
+    /// Give a creature a new home cell to wander about.
+    SetHome {
+        actor: ActorId,
+        at: Location,
+    },
+    /// Give a creature a patrol loop, starting at its first point, or none.
+    SetPatrol {
+        actor: ActorId,
+        points: Vec<Location>,
+    },
 }
 
 /// A character's current goal, declared by scripts.
@@ -622,7 +632,9 @@ impl ScriptEffect {
             | Self::Engage { .. }
             | Self::Calm { .. }
             | Self::Frighten { .. }
-            | Self::SetAiProfile { .. } => true,
+            | Self::SetAiProfile { .. }
+            | Self::SetHome { .. }
+            | Self::SetPatrol { .. } => true,
         }
     }
 }

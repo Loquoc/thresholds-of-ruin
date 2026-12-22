@@ -260,6 +260,8 @@ mod exploration;
 mod flight_safety;
 #[path = "ai_group_tactics.rs"]
 mod group_tactics;
+#[path = "ai_haunt.rs"]
+pub(crate) mod haunt;
 #[path = "ai_judgment.rs"]
 mod judgment;
 #[path = "ai_projectiles.rs"]
@@ -393,6 +395,13 @@ impl Game {
         let policy = actor.behavior_policy()?;
         let mut behavior = actor.behavior.clone();
         behavior.engagement = actor.engagement_at(self.actor_clock(id));
+        // A patrol resumes at its nearest point unless the last decision
+        // walked it; only a patrol step this time keeps it walking.
+        let resume_patrol = behavior
+            .haunt
+            .patrol
+            .as_mut()
+            .is_some_and(|patrol| !std::mem::take(&mut patrol.walking));
         let snapshot = self.decision_snapshot(id).ok()?;
         let view = &snapshot.view;
         let retained = self.preparation(id).filter(|preparation| {
@@ -611,6 +620,29 @@ impl Game {
                 }
             }
         }
+        let mut bounds = None;
+        if ai.state == State::Search
+            && threat.is_none()
+            && alert.is_none()
+            && behavior.engagement.is_none()
+            && retained.is_none()
+            && self.condition_allows_voluntary_input(id)
+        {
+            match self.choose_haunt(
+                id,
+                &mut ai,
+                &mut behavior,
+                &policy,
+                resume_patrol,
+                view,
+                search.as_mut(),
+            ) {
+                haunt::Haunting::Act(action) => {
+                    return Some(AiDecision::action(action, ai, behavior));
+                }
+                haunt::Haunting::Wander(area) => bounds = area,
+            }
+        }
         if let Some(action) = self.choose_exploration(
             id,
             &mut ai,
@@ -618,6 +650,7 @@ impl Game {
             retained.is_some(),
             view,
             search.as_mut(),
+            bounds,
         ) {
             return Some(AiDecision::action(action, ai, behavior));
         }

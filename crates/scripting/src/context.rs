@@ -634,6 +634,30 @@ fn register_effects<'scope>(
         }
         b.effect(ScriptEffect::SetAiProfile { actor, profile })
     });
+    method!(ctx, scope, "set_home", |_lua, a| {
+        b.effect(ScriptEffect::SetHome {
+            actor: values::actor(&arg(&a, 0))?,
+            at: values::parse_cell(&arg(&a, 1))?,
+        })
+    });
+    method!(ctx, scope, "set_patrol", |_lua, a| {
+        let actor = values::actor(&arg(&a, 0))?;
+        let points = match arg(&a, 1) {
+            LuaValue::Nil => Vec::new(),
+            LuaValue::Table(cells) => cells
+                .sequence_values::<LuaValue>()
+                .map(|cell| values::parse_cell(&cell?))
+                .collect::<mlua::Result<Vec<_>>>()?,
+            _ => return Err(mlua::Error::runtime("a patrol is a list of cells")),
+        };
+        if points.len() > tor_simulation::behavior::MAX_PATROL_POINTS {
+            return Err(mlua::Error::runtime(format!(
+                "a patrol has at most {} points",
+                tor_simulation::behavior::MAX_PATROL_POINTS
+            )));
+        }
+        b.effect(ScriptEffect::SetPatrol { actor, points })
+    });
     method!(ctx, scope, "win", |_lua, a| {
         let actor = optional_actor(&arg(&a, 0))?;
         let continuing = match arg(&a, 1) {

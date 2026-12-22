@@ -504,6 +504,8 @@ pub struct BehaviorPolicy {
     pub use_ground: bool,
     pub ambush: bool,
     pub ranged_style: RangedStyle,
+    pub home_range: u32,
+    pub pack: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -546,6 +548,10 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             ambush: bool,
             #[serde(default = "default_ranged_style")]
             ranged_style: RangedStyle,
+            #[serde(default = "default_home_range")]
+            home_range: u32,
+            #[serde(default = "default_true")]
+            pack: bool,
         }
         let fields: Fields = named_map(d)?;
         if fields.memory_ticks > s::limits::NUMERIC as u64 || fields.flee_percent > 100 {
@@ -556,6 +562,11 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
         if fields.bravery > 100 || fields.danger_percent > 100 {
             return Err(serde::de::Error::custom(
                 "behavior bravery and danger_percent are percentages",
+            ));
+        }
+        if fields.home_range > s::behavior::MAX_HOME_RANGE {
+            return Err(serde::de::Error::custom(
+                "behavior home_range is at most 256",
             ));
         }
         Ok(Self {
@@ -577,6 +588,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             use_ground: fields.use_ground,
             ambush: fields.ambush,
             ranged_style: fields.ranged_style,
+            home_range: fields.home_range,
+            pack: fields.pack,
         })
     }
 }
@@ -604,6 +617,9 @@ fn default_danger() -> u32 {
 fn default_ranged_style() -> RangedStyle {
     RangedStyle::KeepDistance
 }
+fn default_home_range() -> u32 {
+    s::behavior::DEFAULT_HOME_RANGE
+}
 impl Default for BehaviorPolicy {
     fn default() -> Self {
         Self {
@@ -625,6 +641,8 @@ impl Default for BehaviorPolicy {
             use_ground: true,
             ambush: false,
             ranged_style: default_ranged_style(),
+            home_range: default_home_range(),
+            pack: true,
         }
     }
 }
@@ -659,6 +677,8 @@ impl BehaviorPolicy {
                 RangedStyle::Default => s::behavior::RangedStyle::Default,
                 RangedStyle::KeepDistance => s::behavior::RangedStyle::KeepDistance,
             },
+            home_range: self.home_range,
+            pack: self.pack,
         }
     }
 }
@@ -2033,6 +2053,33 @@ mod awareness_authoring_tests {
     }
 
     #[test]
+    fn home_behavior_defaults_on_and_compiles_authored_opt_outs() {
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source)?;
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            Ok::<_, serde_json::Error>((policy.home_range, policy.pack))
+        };
+        assert_eq!(compiled(None).unwrap(), (12, true));
+        assert_eq!(
+            compiled(Some(json!({ "home_range": 0, "pack": false }))).unwrap(),
+            (0, false)
+        );
+        assert_eq!(
+            compiled(Some(json!({ "home_range": 256 }))).unwrap(),
+            (256, true)
+        );
+        assert!(compiled(Some(json!({ "home_range": 257 }))).is_err());
+    }
+
+    #[test]
     fn judgment_behavior_defaults_on_and_compiles_authored_opt_outs() {
         use tor_simulation::behavior::RangedStyle as Compiled;
         let compiled = |behavior: Option<serde_json::Value>| {
@@ -2072,6 +2119,8 @@ mod awareness_authoring_tests {
             (false, 100, 0, false, true, Compiled::Default)
         );
         for rejected in [
+            "home_range = 257\n",
+            "pack = 1\n",
             "bravery = 101\n",
             "danger_percent = 101\n",
             "ranged_style = 'kite'\n",

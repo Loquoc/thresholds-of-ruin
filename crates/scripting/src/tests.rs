@@ -363,6 +363,14 @@ fn ai_calls_check_their_arguments_in_the_script() {
         r#"return { f = function(ctx) ctx:frighten("actor:1", 100001) end }"#,
         r#"return { f = function(ctx) ctx:frighten("actor:1", 10, 3) end }"#,
         r#"return { f = function(ctx) ctx:set_profile("actor:1", "coward") end }"#,
+        r#"return { f = function(ctx) ctx:set_home("actor:1", "goal") end }"#,
+        r#"return { f = function(ctx) ctx:set_patrol("actor:1", 3) end }"#,
+        r#"return { f = function(ctx) ctx:set_patrol("actor:1", { 3 }) end }"#,
+        r#"return { f = function(ctx)
+            local cells = {}
+            for i = 1, 17 do cells[i] = ctx:anchor("goal") end
+            ctx:set_patrol("actor:1", cells)
+        end }"#,
         r#"return { f = function(ctx) ctx:engage("actor:1", "item:1") end }"#,
         r#"return { f = function(ctx) ctx:alert("actor:1", "goal") end }"#,
         r#"return { f = function(ctx) ctx:bind({ on = "heard", handler = "lesson.f" }) end }"#,
@@ -389,6 +397,9 @@ fn ai_calls_reach_the_simulation_as_effects() {
         r#"ctx:engage(fact.actor, fact.actor)"#,
         r#"ctx:calm(fact.actor)"#,
         r#"ctx:frighten(fact.actor, 300, { from = ctx:anchor("goal") })"#,
+        r#"ctx:set_home(fact.actor, ctx:anchor("goal"))"#,
+        r#"ctx:set_patrol(fact.actor, { ctx:anchor("goal"), ctx:anchor("goal") })"#,
+        r#"ctx:set_patrol(fact.actor)"#,
     ] {
         let script =
             format!("return {{ f = function(ctx, facts) local fact = facts[1] {call} end }}");

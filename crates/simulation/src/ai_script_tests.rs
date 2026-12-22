@@ -622,7 +622,7 @@ fn heard_takes_only_cell_filters() {
 }
 
 /// A game through a checkpoint's serialized form.
-fn restore(game: &Game) -> Game {
+pub(super) fn restore(game: &Game) -> Game {
     let mut shared = crate::checkpoint::SharedState::default();
     let checkpoint =
         serde_json::from_slice(&serde_json::to_vec(&game.checkpoint(&mut shared)).unwrap())
@@ -686,4 +686,104 @@ fn a_saved_fright_must_be_bounded_and_flee_from_a_known_cell() {
     assert!(with(clock + MAX_FRIGHT_TICKS, at(3, 3)));
     assert!(!with(clock + MAX_FRIGHT_TICKS + 1, at(3, 3)));
     assert!(!with(clock + 10, unknown));
+}
+
+#[test]
+fn a_script_moves_a_creatures_home_and_sets_and_ends_its_patrol() {
+    let Arena { mut game, foes, .. } = arena(
+        test_creatures::species(),
+        &[(7, 0), (7, 1), (8, 1)],
+        &[],
+        &[(8, 0)],
+        &[(1, 3)],
+    );
+    let host = scripted(&mut game, vec![]);
+    let creature = foes[0];
+    let before = untouched_turn(&game, creature);
+    assert!(apply(
+        &mut game,
+        &host,
+        vec![
+            ScriptEffect::SetHome {
+                actor: creature,
+                at: at(6, 5),
+            },
+            ScriptEffect::SetPatrol {
+                actor: creature,
+                points: vec![at(1, 3), at(1, 5)],
+            },
+        ]
+    )
+    .is_empty());
+    // Like the other AI effects, these change what it wants, not its turn.
+    assert_eq!(untouched_turn(&game, creature), before);
+    let haunt = &game.actors[&creature].behavior.haunt;
+    assert_eq!(haunt.home, Some(at(6, 5)));
+    let patrol = haunt.patrol.as_ref().unwrap();
+    assert_eq!(
+        (patrol.points.clone(), patrol.next),
+        (vec![at(1, 3), at(1, 5)], 0)
+    );
+    // It stands on its first point: it pauses there, then walks south.
+    ai_turn(&mut game, creature);
+    assert_eq!(game.actors[&creature].location, at(1, 3));
+    ai_turn(&mut game, creature);
+    assert_eq!(game.actors[&creature].location, at(1, 4));
+    // No cells end the patrol.
+    assert!(apply(
+        &mut game,
+        &host,
+        vec![ScriptEffect::SetPatrol {
+            actor: creature,
+            points: vec![],
+        }]
+    )
+    .is_empty());
+    assert_eq!(game.actors[&creature].behavior.haunt.patrol, None);
+}
+
+#[test]
+fn home_and_patrol_effects_need_a_creature_and_known_cells() {
+    let Arena {
+        mut game,
+        heroes,
+        foes,
+    } = arena(test_creatures::species(), &[], &[], &[(1, 3)], &[(7, 3)]);
+    let host = scripted(&mut game, vec![]);
+    let creature = foes[0];
+    let home = |actor, at| ScriptEffect::SetHome { actor, at };
+    let patrol = |actor, points| ScriptEffect::SetPatrol { actor, points };
+    assert_eq!(
+        apply(&mut game, &host, vec![home(heroes[0], at(2, 2))]),
+        rejected("actor has no AI")
+    );
+    assert_eq!(
+        apply(&mut game, &host, vec![home(creature, at(40, 1))]),
+        rejected("unknown cell")
+    );
+    assert_eq!(
+        apply(
+            &mut game,
+            &host,
+            vec![patrol(creature, vec![at(2, 2), at(40, 1)])]
+        ),
+        rejected("unknown cell")
+    );
+    assert_eq!(
+        apply(
+            &mut game,
+            &host,
+            vec![patrol(
+                creature,
+                vec![at(2, 2); crate::behavior::MAX_PATROL_POINTS + 1]
+            )]
+        ),
+        rejected("too many patrol points")
+    );
+    assert_eq!(
+        apply(&mut game, &host, vec![patrol(heroes[0], vec![])]),
+        rejected("actor has no AI")
+    );
+    let haunt = &game.actors[&creature].behavior.haunt;
+    assert_eq!((haunt.home, haunt.patrol.clone()), (Some(at(7, 3)), None));
 }

@@ -190,11 +190,20 @@ impl Game {
                 }
             }
         }
-        // A control scroll's forced flight comes first, then a script's
-        // fright while it lasts; a spent fright is dropped.
+        // A control scroll's forced flight comes first, then a fright while
+        // it lasts; a spent fright is dropped. Seeing a member of a faction
+        // it is wary of near frightens a creature for a short while, unless
+        // a fright already drives it.
         let clock = self.actor_clock(id);
         if behavior.fright.is_some() && behavior.fright_at(clock).is_none() {
             behavior.fright = None;
+        }
+        if behavior.fright.is_none() {
+            if let Some(from) = self.wary_source(id, view) {
+                behavior.fright = clock
+                    .checked_add(super::haunt::WARY_FRIGHT_TICKS)
+                    .map(|until| crate::behavior::Fright { until, from });
+            }
         }
         let forced_flee = self
             .forced_flee_location(id)

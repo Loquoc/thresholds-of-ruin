@@ -726,3 +726,41 @@ defaults. The remaining open decisions take the proposed values:
     format carries the package's AI profiles for `ctx:set_profile`. The scenario
     format stays 39: older builds' strict parsers already refuse the new hook
     names. The ruleset and protocol are unchanged.
+- **Step 5, packs, home range, patrols and ecology (2f, 4a–4c):** implemented
+  and on by default ([home, packs and patrols](../reference/ai.md#home-packs-and-patrols),
+  [ecology](../reference/ai.md#ecology)). Every creature keeps within 12 king
+  moves of where it was spawned while idle and walks back after a chase;
+  authored packs follow their leader; patrols loop through authored or
+  script-set cells; and `relations` declare allied and wary factions. On
+  `active-mobs` the AI command median is PERF_RESULT
+  ([performance](../development/performance.md#homes-packs-and-patrols-december-22-2026)).
+  ROGUE_RESULT
+  Departures from the proposal:
+  - Home range applies to Rogue too, since the maintainer made the new
+    behaviors the defaults; Rogue keeps its single faction, so packs and
+    relations change nothing there until content uses them.
+  - Home is the spawn cell, which is also an ordinary lair's anchor, unless a
+    region actor or script names another. Ranges are king moves on home's
+    region and level, and remembered route steps beyond a portal or stairs,
+    so a home range does not shut a creature in a one-room region. A creature
+    that cannot route home wanders as before rather than standing still.
+  - No leader is saved. A member follows the lowest-numbered pack-mate it can
+    see that is numbered below it, so a pack re-forms whenever its leader dies
+    or is lost from sight, and a straggler leads until it rejoins.
+  - Morale gains the two pack terms step 3 left: seeing a pack-mate it would
+    follow die adds 20 fear to the 40 of any witnessed death, and standing
+    within 3 of its leader takes away 10, like its lair. A leader's flight
+    adds nothing yet.
+  - Patrol points are cells, not anchors, so region actors write them as
+    coordinates like `at`. A patrol runs whatever the idle setting, pauses one
+    turn per point, and resumes at the nearest point after any other
+    decision.
+  - Wariness is a 200-tick fright from a living, visible member of a wary-of
+    faction within 4 king moves, so it reuses the fright flight and is not
+    counted as morale flight. It needs no hostility.
+  - Alliance is declared one way, like hostility.
+  - Compatibility: the save and ContentPackage formats record the species'
+    `home_range` and `pack`, each creature's home, pack and patrol, and the
+    run's relations; RegionInput records the region actor fields. The scenario
+    format stays 39 and the ruleset is unchanged, as in the earlier steps:
+    older builds' strict parsers already refuse the new fields.

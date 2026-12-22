@@ -420,6 +420,9 @@ pub(crate) fn materialize(
                 turn_ticks: None,
                 controller: "ai".into(),
                 ai: Some(pool.ai.clone()),
+                pack: None,
+                home: None,
+                patrol: Vec::new(),
             });
         }
     }

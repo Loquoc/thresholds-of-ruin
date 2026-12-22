@@ -1256,7 +1256,7 @@ impl Game {
                 guise: perception::GuiseState::default(),
                 readied_ambush: readied_ambush::ReadiedAmbush::default(),
                 holds: linked_hold::HoldBook::default(),
-                behavior: behavior::Behavior::new(self.seed, id),
+                behavior: behavior::Behavior::at_home(self.seed, id, location),
                 active_since: self.tick,
                 anatomy: interactions::Anatomy::default(),
                 equipment: BTreeMap::new(),

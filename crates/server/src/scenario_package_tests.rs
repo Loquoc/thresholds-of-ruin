@@ -2984,6 +2984,9 @@ fn compiled_instances_preserve_inheritance_and_explicit_overrides() {
             controller: "ai".into(),
             ai: Some("careful".into()),
             velocity: None,
+            pack: None,
+            home: None,
+            patrol: Vec::new(),
         },
         Actor {
             creature: Some(override_creature.clone()),
@@ -2997,6 +3000,9 @@ fn compiled_instances_preserve_inheritance_and_explicit_overrides() {
             controller: "external".into(),
             ai: None,
             velocity: Some([1, 0, 0]),
+            pack: None,
+            home: None,
+            patrol: Vec::new(),
         },
     ]);
     regions[0].items.extend([
@@ -3518,4 +3524,130 @@ fn rogue_scoring_requires_a_scripted_adventure_and_a_declared_dungeon_family() {
         .unwrap_err()
         .message
         .contains("scripted, single-character adventure"));
+}
+
+#[test]
+fn region_actors_carry_their_pack_home_and_patrol() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/first-dungeon");
+    let template = read_package(&root).unwrap();
+    let build = |edit: &dyn Fn(&mut Actor)| {
+        let mut regions = template.region_defs().unwrap();
+        let region = regions.iter_mut().find(|region| region.id == 2).unwrap();
+        edit(&mut region.actors[0]);
+        Package::from_parts_scripted(
+            template.manifest.clone(),
+            regions,
+            &template.rules_source,
+            template.scripts.clone(),
+        )
+        .unwrap()
+        .build(42, true)
+    };
+    let haunt = |game: &tor_simulation::Game| {
+        let mut shared = tor_simulation::checkpoint::SharedState::default();
+        let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+        let shared = serde_json::to_value(shared).unwrap();
+        crate::checkpoint_fixture::actor(
+            &shared,
+            snapshot["actors"].as_u64().unwrap() as usize,
+            "3",
+        )["behavior"]["haunt"]
+            .clone()
+    };
+    let cell = |x: i32| serde_json::to_value(super::loc(2, [x, 2, 0])).unwrap();
+    // Unauthored, a creature's home is where it starts.
+    let plain = build(&|_| {}).unwrap();
+    assert_eq!(haunt(&plain), serde_json::json!({ "home": cell(4) }));
+    let authored = build(&|actor| {
+        actor.pack = Some(2);
+        actor.home = Some([2, 2, 0]);
+        actor.patrol = vec![[1, 2, 0], [5, 2, 0]];
+    })
+    .unwrap();
+    assert_eq!(
+        haunt(&authored),
+        serde_json::json!({
+            "home": cell(2),
+            "pack": 2,
+            "patrol": { "points": [cell(1), cell(5)], "next": 0 },
+        })
+    );
+    for edit in [
+        &(|actor: &mut Actor| actor.home = Some([40, 2, 0])) as &dyn Fn(&mut Actor),
+        &|actor: &mut Actor| actor.patrol = vec![[1, 2, 0], [1, 2, 9]],
+        &|actor: &mut Actor| actor.patrol = vec![[1, 2, 0]; 17],
+    ] {
+        let failure = build(edit).unwrap_err();
+        assert!(
+            failure
+                .message
+                .contains("home and patrol must be cells of its region"),
+            "{}",
+            failure.message
+        );
+    }
+}
+
+#[test]
+fn faction_relations_name_other_declared_factions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/first-dungeon");
+    let mut package = read_package(&root).unwrap();
+    let relations = |allies: &[(&str, &str)], wary: &[(&str, &str)]| {
+        let table = |pairs: &[(&str, &str)]| {
+            let mut table = BTreeMap::<String, BTreeSet<String>>::new();
+            for (from, to) in pairs {
+                table
+                    .entry((*from).into())
+                    .or_default()
+                    .insert((*to).into());
+            }
+            table
+        };
+        tor_simulation::combat::FactionRelations {
+            allies: table(allies),
+            wary: table(wary),
+        }
+    };
+    for (allies, wary, message) in [
+        (
+            &[("ruin", "monsters")][..],
+            &[][..],
+            "Faction relations: allies of ruin must name other declared factions",
+        ),
+        (
+            &[][..],
+            &[("beasts", "ruin")][..],
+            "Faction relations: wary of beasts must name other declared factions",
+        ),
+        (
+            &[][..],
+            &[("neutral", "neutral")][..],
+            "Faction relations: wary of neutral must name other declared factions",
+        ),
+    ] {
+        package.manifest.relations = relations(allies, wary);
+        let failure = package.supported().unwrap_err();
+        assert_eq!(failure.message, message);
+    }
+    package.manifest.relations = relations(&[("neutral", "ruin")], &[("neutral", "delvers")]);
+    package.supported().unwrap();
+    // The manifest's relations reach the run.
+    let game = Package::from_parts_scripted(
+        package.manifest.clone(),
+        package.region_defs().unwrap(),
+        &package.rules_source,
+        package.scripts.clone(),
+    )
+    .unwrap()
+    .build(42, true)
+    .unwrap();
+    let mut shared = tor_simulation::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+    assert_eq!(
+        snapshot["combat"]["relations"],
+        serde_json::json!({
+            "allies": { "neutral": ["ruin"] },
+            "wary": { "neutral": ["delvers"] },
+        })
+    );
 }

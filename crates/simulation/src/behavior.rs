@@ -98,6 +98,11 @@ pub struct BehaviorPolicy {
     /// on the sound's side instead of walking into the open.
     pub ambush: bool,
     pub ranged_style: RangedStyle,
+    /// How far, in king moves, idle wandering strays from home. A creature
+    /// farther away walks back. 0 lets it wander anywhere.
+    pub home_range: u32,
+    /// When idle, keep near the pack's leader, if it belongs to a pack.
+    pub pack: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -122,6 +127,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             use_ground: bool,
             ambush: bool,
             ranged_style: RangedStyle,
+            home_range: u32,
+            pack: bool,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         let policy = Self {
@@ -143,6 +150,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             use_ground: fields.use_ground,
             ambush: fields.ambush,
             ranged_style: fields.ranged_style,
+            home_range: fields.home_range,
+            pack: fields.pack,
         };
         if !policy.valid() {
             return Err(serde::de::Error::custom("invalid behavior policy"));
@@ -171,6 +180,8 @@ impl Default for BehaviorPolicy {
             use_ground: true,
             ambush: false,
             ranged_style: RangedStyle::KeepDistance,
+            home_range: DEFAULT_HOME_RANGE,
+            pack: true,
         }
     }
 }
@@ -180,8 +191,14 @@ impl BehaviorPolicy {
             && self.flee_percent <= 100
             && self.bravery <= 100
             && self.danger_percent <= 100
+            && self.home_range <= MAX_HOME_RANGE
     }
 }
+
+/// The idle wandering range a species gets unless it authors one.
+pub const DEFAULT_HOME_RANGE: u32 = 12;
+/// The widest authored home range, in king moves.
+pub const MAX_HOME_RANGE: u32 = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Engagement {
@@ -226,6 +243,8 @@ pub(crate) const SUDDEN_WOUND_PERCENT: u32 = 25;
 pub(crate) const SUDDEN_WOUND_FEAR: u32 = 20;
 /// Fear from seeing an ally die.
 pub(crate) const WITNESSED_DEATH_FEAR: u32 = 40;
+/// Further fear from seeing a pack-mate it would follow die.
+pub(crate) const LEADER_DEATH_FEAR: u32 = 20;
 
 /// Whether `part` is at least `percent` of `whole`, exactly.
 pub(crate) fn share_at_least(part: u64, whole: u64, percent: u32) -> bool {
@@ -284,6 +303,111 @@ impl<'de> Deserialize<'de> for Fright {
     }
 }
 
+/// The most points a patrol may have.
+pub const MAX_PATROL_POINTS: usize = 16;
+
+/// Where a creature belongs and how it spends idle time: its home, its pack
+/// and its patrol. These are authored or set by scripts; the AI never
+/// chooses them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Haunt {
+    /// Idle wandering keeps within the species' `home_range` of this cell.
+    /// A creature records where it was spawned unless content names another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<Location>,
+    /// Creatures with the same pack follow the lowest-numbered member they
+    /// can see that is numbered below them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patrol: Option<Patrol>,
+}
+impl Haunt {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+impl<'de> Deserialize<'de> for Haunt {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            #[serde(default, deserialize_with = "read_optional_location")]
+            home: Option<Location>,
+            #[serde(default)]
+            pack: Option<u32>,
+            #[serde(default)]
+            patrol: Option<Patrol>,
+        }
+        let fields: Fields = crate::bounded::named_map(d)?;
+        Ok(Self {
+            home: fields.home,
+            pack: fields.pack,
+            patrol: fields.patrol,
+        })
+    }
+}
+
+/// A loop of cells walked in order while idle. `next` is the point being
+/// walked to. `walking` says the creature's last decision was a patrol step,
+/// so a creature whose patrol was interrupted resumes at its nearest point.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Patrol {
+    pub points: Vec<Location>,
+    pub next: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub walking: bool,
+}
+impl Patrol {
+    pub(crate) fn new(points: Vec<Location>) -> Option<Self> {
+        (!points.is_empty() && points.len() <= MAX_PATROL_POINTS).then_some(Self {
+            points,
+            next: 0,
+            walking: false,
+        })
+    }
+}
+impl<'de> Deserialize<'de> for Patrol {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Point(Location);
+        impl<'de> Deserialize<'de> for Point {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                crate::public_plan::read_location(d).map(Self)
+            }
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            points: Vec<Point>,
+            next: u32,
+            #[serde(default)]
+            walking: bool,
+        }
+        let fields: Fields = crate::bounded::named_map(d)?;
+        let mut patrol = Self::new(fields.points.into_iter().map(|point| point.0).collect())
+            .ok_or_else(|| serde::de::Error::custom("a patrol has 1 to 16 points"))?;
+        if fields.next as usize >= patrol.points.len() {
+            return Err(serde::de::Error::custom("patrol point out of range"));
+        }
+        patrol.next = fields.next;
+        patrol.walking = fields.walking;
+        Ok(patrol)
+    }
+}
+fn read_optional_location<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Location>, D::Error> {
+    struct Cell(Location);
+    impl<'de> Deserialize<'de> for Cell {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            crate::public_plan::read_location(d).map(Self)
+        }
+    }
+    Option::<Cell>::deserialize(d).map(|cell| cell.map(|cell| cell.0))
+}
+
 /// A foe that struck the creature: who, through which disclosed reference,
 /// how much health it took in the current bout, and when it last struck.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -328,6 +452,8 @@ pub(crate) struct Behavior {
     pub foes: Vec<FoeMemory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fright: Option<Fright>,
+    #[serde(default, skip_serializing_if = "Haunt::is_empty")]
+    pub haunt: Haunt,
 }
 impl<'de> Deserialize<'de> for Behavior {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -345,6 +471,8 @@ impl<'de> Deserialize<'de> for Behavior {
             foes: Vec<FoeMemory>,
             #[serde(default)]
             fright: Option<Fright>,
+            #[serde(default)]
+            haunt: Haunt,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         if fields.foes.len() > FOE_MEMORY
@@ -361,6 +489,7 @@ impl<'de> Deserialize<'de> for Behavior {
             morale: fields.morale,
             foes: fields.foes,
             fright: fields.fright,
+            haunt: fields.haunt,
         })
     }
 }
@@ -373,7 +502,14 @@ impl Behavior {
             morale: None,
             foes: Vec::new(),
             fright: None,
+            haunt: Haunt::default(),
         }
+    }
+    /// A newly spawned creature's behavior: its spawn cell is its home.
+    pub(crate) fn at_home(seed: u64, actor: ActorId, home: Location) -> Self {
+        let mut behavior = Self::new(seed, actor);
+        behavior.haunt.home = Some(home);
+        behavior
     }
     /// Where a script's fright still drives the creature away from, if it
     /// has not run out by `clock`.
@@ -541,6 +677,16 @@ impl Game {
                 self.world.knows(fright.from)
                     && fright.until <= clock.saturating_add(MAX_FRIGHT_TICKS)
             })
+            && actor
+                .behavior
+                .haunt
+                .home
+                .is_none_or(|home| self.world.knows(home))
+            && actor.behavior.haunt.patrol.as_ref().is_none_or(|patrol| {
+                (1..=MAX_PATROL_POINTS).contains(&patrol.points.len())
+                    && (patrol.next as usize) < patrol.points.len()
+                    && patrol.points.iter().all(|point| self.world.knows(*point))
+            })
             && actor.behavior.morale.is_none_or(|morale| {
                 morale.fear > 0 && morale.fear <= MAX_FEAR && morale.since <= clock
             })
@@ -585,9 +731,28 @@ impl Game {
             let clock = self.actor_clock(witness);
             let mut settled = self.settled_actor_outcome(witness)?;
             settled.state.behavior.add_fear(clock, WITNESSED_DEATH_FEAR);
+            if self.led_by(witness, dead) {
+                settled.state.behavior.add_fear(clock, LEADER_DEATH_FEAR);
+            }
             self.apply_outcome(settled)?;
         }
         Ok(())
+    }
+
+    /// Whether `leader` is a pack-mate numbered below `member`, one it would
+    /// follow, in a species that keeps to its pack.
+    fn led_by(&self, member: ActorId, leader: ActorId) -> bool {
+        let pack = |id| {
+            self.actors
+                .get(&id)
+                .and_then(|actor| actor.behavior.haunt.pack)
+        };
+        leader < member
+            && pack(member).is_some()
+            && pack(member) == pack(leader)
+            && self.actors[&member]
+                .behavior_policy()
+                .is_some_and(|policy| policy.pack)
     }
 
     /// Whether morale can move this creature at all: fearless creatures,

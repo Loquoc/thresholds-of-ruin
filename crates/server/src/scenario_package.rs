@@ -180,6 +180,13 @@ pub struct Manifest {
     pub stair_pairs: BTreeMap<String, StairPair>,
     #[serde(default)]
     pub factions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Allies and wariness between the declared factions, beside the
+    /// hostility `factions` gives.
+    #[serde(
+        default,
+        skip_serializing_if = "tor_simulation::combat::FactionRelations::is_empty"
+    )]
+    pub relations: tor_simulation::combat::FactionRelations,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liveries: Option<liveries::Liveries>,
     #[serde(default)]
@@ -848,6 +855,15 @@ pub struct Actor {
     #[serde(default = "external")]
     pub controller: String,
     pub ai: Option<String>,
+    /// Creatures sharing a pack number follow their pack's leader while idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<u32>,
+    /// A cell of this region to wander about instead of where it starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<[i32; 3]>,
+    /// Cells of this region to walk in a loop while idle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patrol: Vec<[i32; 3]>,
 }
 fn external() -> String {
     "external".into()
@@ -3248,6 +3264,22 @@ impl Package {
                 )?;
             }
         }
+        for (kind, table) in [
+            ("allies", &self.manifest.relations.allies),
+            ("wary", &self.manifest.relations.wary),
+        ] {
+            for (faction, others) in table {
+                require(
+                    self.manifest.factions.contains_key(faction)
+                        && others.iter().all(|other| {
+                            other != faction && self.manifest.factions.contains_key(other)
+                        }),
+                    format!(
+                        "Faction relations: {kind} of {faction} must name other declared factions"
+                    ),
+                )?;
+            }
+        }
         for (faction, enemies) in &self.manifest.factions {
             let origin = Origin::Faction(faction);
             require(label(faction), "Invalid faction relationship")
@@ -5367,6 +5399,19 @@ impl Package {
                     // construction failure or add work to successful installs.
                     self.region_text(r.id).ok()
                 })?;
+                if a.pack.is_some() || a.home.is_some() || !a.patrol.is_empty() {
+                    game.configure_haunt(
+                        tor_simulation::ActorId(a.id),
+                        a.home.map(|at| loc(r.id, at)),
+                        a.pack,
+                        a.patrol.iter().map(|at| loc(r.id, *at)).collect(),
+                    )
+                    .map_err(|_| {
+                        origin.context(fail(
+                            "An actor's home and patrol must be cells of its region, with at most 16 patrol points, and it must be an AI creature",
+                        ))
+                    })?;
+                }
             }
         }
         let appearances = &index.appearances;
@@ -5524,6 +5569,8 @@ impl Package {
                 self.manifest.factions.clone(),
             )
             .map_err(|_| fail("Invalid run configuration"))?;
+            game.configure_faction_relations(self.manifest.relations.clone())
+                .map_err(|_| fail("Invalid faction relations"))?;
             if let Some(scoring) = &self.manifest.rogue_scoring {
                 let family = self
                     .manifest
@@ -5574,6 +5621,8 @@ impl Package {
             arena.limits(),
         )
         .map_err(|_| fail("Invalid arena run configuration"))?;
+        game.configure_faction_relations(self.manifest.relations.clone())
+            .map_err(|_| fail("Invalid faction relations"))?;
         if arena.start_paused {
             game.control_arena(true, 0)
                 .map_err(|_| fail("Invalid initial arena control"))?;

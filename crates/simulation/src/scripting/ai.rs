@@ -163,4 +163,36 @@ impl Game {
         ai.profile = profile;
         Ok(())
     }
+
+    /// `ctx:set_home`: the cell a creature's idle wandering keeps about.
+    pub(super) fn script_set_home(
+        &mut self,
+        actor: ActorId,
+        at: Location,
+    ) -> Result<(), &'static str> {
+        self.scripted_creature(actor)?;
+        if !self.world.knows(at) {
+            return Err("unknown cell");
+        }
+        self.replace_behavior(actor, |behavior| behavior.haunt.home = Some(at))
+    }
+
+    /// `ctx:set_patrol`: a loop of cells to walk while idle, starting at the
+    /// first; no cells ends the patrol.
+    pub(super) fn script_set_patrol(
+        &mut self,
+        actor: ActorId,
+        points: &[Location],
+    ) -> Result<(), &'static str> {
+        self.scripted_creature(actor)?;
+        let patrol = if points.is_empty() {
+            None
+        } else {
+            if !points.iter().all(|point| self.world.knows(*point)) {
+                return Err("unknown cell");
+            }
+            Some(crate::behavior::Patrol::new(points.to_vec()).ok_or("too many patrol points")?)
+        };
+        self.replace_behavior(actor, |behavior| behavior.haunt.patrol = patrol)
+    }
 }

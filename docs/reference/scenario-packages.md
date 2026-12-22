@@ -338,7 +338,7 @@ The manifest declares the [current `format`](../status.md), `id`, `version`, `ru
 admission boundary for authored, compiled and saved package metadata. Current
 semantic hashes or validator evidence cannot bypass header validation.
 The optional fields include `themes`, `zones`, `archetypes`, `appearance_pools`,
-`creatures`, `factions`, `liveries`, `ai_profiles`, `arena`, `scripting`, `assets`, `terrain`,
+`creatures`, `factions`, `relations`, `liveries`, `ai_profiles`, `arena`, `scripting`, `assets`, `terrain`,
 `generation_recipes`, `generation_groups`, `procedural_worlds`, `stair_pairs`,
 `capabilities`, `floor_activation` and `spatial_scopes`. These organize content,
 run policy and structural generation; unknown fields are rejected. This is a
@@ -1047,6 +1047,17 @@ its supplied fields. Without a named profile, an explicitly enrolled actor uses
 its species' defaults. A profile does not silently enroll an external actor;
 population-stage enrollment is the separate `ai` rule described above. See
 [behavior defaults and AI overrides](#behavior-defaults-and-ai-overrides).
+An AI region actor may also name a `pack` number, a `home` cell and a `patrol`
+of up to 16 cells, all cells of its own region, as
+[home, packs and patrols](ai.md#home-packs-and-patrols) describes:
+
+```toml
+actors = [{ id = 3, at = [4,2,0], archetype = "dungeon.scout", controller = "ai", pack = 1, patrol = [[4,2,0], [1,2,0]] }]
+```
+
+Without a `home`, its home is where it starts. A cell outside the region, or a
+`home`, `pack` or `patrol` on an actor without AI, is rejected when the package
+is built.
 
 Region gravity vectors/sparse overrides, body declarations, initial velocity,
 and full portal rotations are implemented; see [physics](../architecture/geometry.md).
@@ -1447,6 +1458,15 @@ the arena. These actors have no separate flat combat path.
 
 
 The manifest declares `factions` as faction names mapped to hostile faction names.
+Optional `relations` declare `allies` and `wary` the same way, from a faction
+to other declared factions; see [ecology](ai.md#ecology):
+
+```toml
+factions = { delvers = ["wolves"], wolves = ["delvers"], deer = [] }
+relations = { allies = { wolves = ["ravens"] }, wary = { deer = ["wolves"] } }
+```
+
+A relation naming an undeclared faction, or a faction itself, is rejected.
 [Behavior defaults and AI overrides](#behavior-defaults-and-ai-overrides) select
 autonomous policy independently of those relationships.
 Characters and actors declare combat through owned `creature` builds; an actor
@@ -1474,12 +1494,13 @@ these fields configure permissions, not a separate combat engine.
 A species may author a `behavior` record. Its resolved policy contains
 `disposition`, `idle`, `memory_ticks`, `doors`, `care`, `equipment`, `loot`,
 `gold`, `flee_percent`, `investigate`, `alarm`, `group_tactics`,
-`threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush` and
-`ranged_style`. Omitting behavior gives conservative passive acquisition with
+`threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush`,
+`ranged_style`, `home_range` and `pack`. Omitting behavior gives conservative passive acquisition with
 exploration, a 1,000-tick memory, no door use, care, equipment, looting or Gold
 interest, a 25% Health flee threshold, and investigation of heard sounds, alarm
 shouts, group tactics, threat targeting and ground use left on, bravery 50,
-dangerous foes at 30% and keep-distance ranged positioning. Omitted
+dangerous foes at 30%, keep-distance ranged positioning, a home range of 12
+and packs followed. Omitted
 `investigate`, `alarm`, `group_tactics`, `threat_targeting` and `use_ground`
 fields default to on, and an omitted `ambush` to off. Disposition and the actor-active memory bound remain species-owned
 through controller changes; see
@@ -1515,6 +1536,8 @@ same way.
 | `danger_percent` | 0 through 100; a foe taking this share of maximum Health in one bout is remembered as dangerous, and 0 remembers none; default 30 |
 | `use_ground` | Close a door behind it when fleeing, if `doors` allows, and hold a doorway or corridor cell when outnumbered; default on |
 | `ambush` | On an alert with no foe in view, wait beside a door on the sound's side instead of investigating; default off |
+| `home_range` | 0 through 256; idle wandering keeps within this many king moves of home, and a creature farther away walks back; 0 wanders anywhere; default 12. See [home, packs and patrols](ai.md#home-packs-and-patrols) |
+| `pack` | While idle, follow the pack's leader if the creature belongs to a pack; default on |
 | `ranged_style` | `keep_distance` steps back from a target closing in while a ray keeps it in range; `default` steps out of melee once; default `keep_distance` |
 
 `wait` still permits useful care, equipment changes, pickup underfoot and
