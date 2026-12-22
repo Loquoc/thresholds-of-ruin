@@ -613,13 +613,12 @@ pub(super) fn spawn(
                 );
             };
             if kit.rig.style == Style::Wraith {
-                let tatters = kit.leg_relief_panel(
+                let tatters = kit.hip_garment(
                     hips,
                     Drape::Skirt(length),
                     "tatters",
                     Vec3::ONE,
-                    skirt_motion::LegRelief::SHROUD,
-                    false,
+                    skirt_motion::PanelFit::relief(skirt_motion::LegRelief::SHROUD, false),
                     build,
                 );
                 kit.rig.skirt_layers.push(tatters);

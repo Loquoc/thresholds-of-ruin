@@ -956,7 +956,7 @@ fn present_pose(
         let pressure = rig
             .hip_garments
             .iter()
-            .filter_map(|panel| panel.leg_relief)
+            .filter_map(skirt_motion::Panel::leg_relief)
             .map(|profile| profile.pose_weight(cloth_travel))
             .fold(0.0_f32, f32::max);
         let relief = (anim.dead.is_none() && pressure > 0.0).then(|| {

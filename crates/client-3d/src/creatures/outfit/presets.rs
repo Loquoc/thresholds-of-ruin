@@ -294,6 +294,9 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 skirt: Some(Skirt {
                     color: gown,
                     length: if fem { 0.72 } else { 0.6 },
+                    // A long fitted skirt meets the leggings even in its
+                    // idle stance; use the shared close-cut knee relief.
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE),
                     split: 0.05,
                     trim: Some(l.trim),
                     cutaway: false,

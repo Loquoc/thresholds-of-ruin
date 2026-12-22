@@ -1173,16 +1173,15 @@ impl Kit<'_, '_, '_> {
         model
     }
 
-    /// Mutable short garments own meshes, while their materials stay cached.
-    #[allow(clippy::too_many_arguments)]
-    fn short_garment(
+    /// Moving hip cloth owns its meshes, while materials and authored
+    /// templates stay cached. Attachment and lower drape motion are separate.
+    fn hip_garment(
         &mut self,
         parent: Entity,
         kind: Drape,
         part: &str,
         proportion: Vec3,
-        follow_belt: bool,
-        swing_ease: f32,
+        fit: skirt_motion::PanelFit,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         let model = self.private_garment(part, build);
@@ -1208,30 +1207,12 @@ impl Kit<'_, '_, '_> {
         for part in &model.parts {
             self.rig.hip_garments.push(
                 super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
-                    .with_belt_anchor(follow_belt)
-                    .with_front_swing(kind, swing_ease),
+                    .with_motion(fit.motion)
+                    .with_belt_anchor(fit.belt)
+                    .with_front_swing(kind, fit.swing_ease),
             );
         }
         self.rig.drapes.push((entity, kind));
-        entity
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn leg_relief_panel(
-        &mut self,
-        parent: Entity,
-        kind: Drape,
-        part: &str,
-        proportion: Vec3,
-        relief: skirt_motion::LegRelief,
-        follow_belt: bool,
-        build: impl FnOnce(&mut Parts),
-    ) -> Entity {
-        let first = self.rig.hip_garments.len();
-        let entity = self.short_garment(parent, kind, part, proportion, follow_belt, 0.0, build);
-        for panel in &mut self.rig.hip_garments[first..] {
-            panel.leg_relief = Some(relief);
-        }
         entity
     }
 

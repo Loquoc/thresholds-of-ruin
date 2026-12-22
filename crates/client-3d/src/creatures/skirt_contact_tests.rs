@@ -106,13 +106,77 @@ fn crossing(a: [Vec3; 3], b: [Vec3; 3]) -> Option<Vec3> {
         edge_hit(a[i], a[(i + 1) % 3], b).or_else(|| edge_hit(b[i], b[(i + 1) % 3], a))
     })
 }
-fn front_depth(mesh: &[[Vec3; 3]], x: f32, y: f32) -> Option<f32> {
+pub(super) fn front_depth(mesh: &[[Vec3; 3]], x: f32, y: f32) -> Option<f32> {
     mesh.iter()
         .filter_map(|&tri| {
             let hit = edge_hit(Vec3::new(x, y, -1.0), Vec3::new(x, y, 1.0), tri)?;
             Some(hit.z)
         })
         .reduce(f32::max)
+}
+
+fn long_skirt_knee_sweep(
+    look: &Look,
+    seed: u64,
+    ticks: &[usize],
+    heights: &[i32],
+) -> (f32, (usize, f32, f32), usize) {
+    let (mut world, root) = spawn_fixture(look, seed);
+    let mut advance = crate::review_script::animation_schedule();
+    let mut velocity = Vec3::ZERO;
+    let mut peak = 0.0_f32;
+    let mut sampled_body = 0;
+    let mut worst = (0, 0.0, 0.0);
+    for tick in 0..=27 {
+        world.resource_mut::<Time>().advance_by(if tick == 0 {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(20)
+        });
+        world.get_mut::<Transform>(root).unwrap().translation += velocity / 50.0;
+        advance.run(&mut world);
+        match tick {
+            2 => velocity = Vec3::Z * 1.15,
+            18 => velocity = Vec3::new(0.95, 0.0, 0.3),
+            _ => {}
+        }
+        if !ticks.contains(&tick) {
+            continue;
+        }
+        let rig = world.get::<Rig>(root).unwrap();
+        let inverse = world
+            .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+            .unwrap()
+            .affine()
+            .inverse();
+        let body: Vec<_> = [J::LegL, J::LegR, J::ShinL, J::ShinR]
+            .into_iter()
+            .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+            .collect();
+        let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+        assert!(body.len() > 100);
+        assert!(cloth.len() > 100);
+        // Do not sample the deliberate center split or the boots below
+        // the hem. Measure the forward leg against the actual front panel.
+        for xi in [-15, -12, -9, 9, 12, 15] {
+            for &yi in heights {
+                let x = xi as f32 * 0.01 + 0.0003;
+                let y = yi as f32 * 0.01 + 0.0004;
+                let Some(leg) = front_depth(&body, x, y) else {
+                    continue;
+                };
+                let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
+                    continue; // Some opening is authored at the seam.
+                };
+                sampled_body += 1;
+                if leg - skirt > peak {
+                    peak = leg - skirt;
+                    worst = (tick, x, y);
+                }
+            }
+        }
+    }
+    (peak, worst, sampled_body)
 }
 
 #[test]
@@ -123,13 +187,75 @@ fn native_medusa_skirt_clears_the_knee_sweep() {
             v.woman = true;
             v.build = build;
         });
-        let (mut world, root) = spawn_fixture(&look, 7);
+        let (peak, worst, sampled_body) =
+            long_skirt_knee_sweep(&look, 7, &[12, 16, 18, 22, 27], &[-38, -33, -28, -23]);
+        assert!(sampled_body >= 65, "no useful body and cloth samples");
+        if peak > 0.045 {
+            failures.push(format!(
+                "build={build} knee penetration {peak:.3} at {worst:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn courtier_close_skirt_covers_upper_legs_at_rest_and_through_a_step() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in [0, 2] {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman,
+                    build,
+                    ..default()
+                }),
+            )
+            .dressed(Wardrobe::Courtier);
+            let (peak, worst, sampled_body) = long_skirt_knee_sweep(
+                &look,
+                42,
+                &[0, 2, 12, 16, 18, 22, 27],
+                &[-38, -33, -28, -23, -18, -13, -8],
+            );
+            assert!(sampled_body >= 80, "exercise rest and walking upper legs");
+            if peak > 0.03 {
+                failures.push(format!(
+                    "Courtier woman={woman} build={build}: leg penetration {peak:.3} at {worst:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn long_relief_skirt_clears_its_independent_tassets_during_a_step() {
+    for (model, wardrobe) in [
+        (CreatureModel::Human, Wardrobe::Courtier),
+        (CreatureModel::Medusa, Wardrobe::Native),
+    ] {
+        let mut equipment = Equipment::default();
+        equipment.select("plate-mail").unwrap();
+        let look = Look::with_choice(
+            model,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .dressed(wardrobe)
+        .equipped(equipment);
+        let (mut world, root) = spawn_fixture(&look, 42);
         let mut advance = crate::review_script::animation_schedule();
         let mut velocity = Vec3::ZERO;
+        let mut samples = 0;
         let mut peak = 0.0_f32;
-        let mut sampled_body = 0;
         let mut worst = (0, 0.0, 0.0);
-        for tick in 0..=27 {
+        for tick in 0..=117 {
             world.resource_mut::<Time>().advance_by(if tick == 0 {
                 Duration::ZERO
             } else {
@@ -140,52 +266,48 @@ fn native_medusa_skirt_clears_the_knee_sweep() {
             match tick {
                 2 => velocity = Vec3::Z * 1.15,
                 18 => velocity = Vec3::new(0.95, 0.0, 0.3),
+                32 => velocity = Vec3::ZERO,
+                58 => world
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .preview_death(DeathMotion::Dramatic),
                 _ => {}
             }
-            if ![12, 16, 18, 22, 27].contains(&tick) {
+            if ![0, 8, 12, 16, 22, 27, 48, 117].contains(&tick) {
                 continue;
             }
             let rig = world.get::<Rig>(root).unwrap();
+            assert!(rig.skirt_layers.len() >= 2);
             let inverse = world
                 .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
                 .unwrap()
                 .affine()
                 .inverse();
-            let body: Vec<_> = [J::LegL, J::LegR, J::ShinL, J::ShinR]
-                .into_iter()
-                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
-                .collect();
-            let cloth = triangles(&world, rig.skirt_layers[0], inverse);
-            assert!(body.len() > 100);
-            assert!(cloth.len() > 100);
-            // Do not sample the deliberate center split or the boots below
-            // the hem. Measure the forward leg against the actual front panel.
+            let outside = triangles(&world, rig.skirt_layers[0], inverse);
+            let inside = triangles(&world, rig.skirt_layers[1], inverse);
             for xi in [-15, -12, -9, 9, 12, 15] {
-                for yi in [-38, -33, -28, -23] {
+                for yi in [-16, -12, -8, -4] {
                     let x = xi as f32 * 0.01 + 0.0003;
                     let y = yi as f32 * 0.01 + 0.0004;
-                    let Some(leg) = front_depth(&body, x, y) else {
-                        continue;
-                    };
-                    let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
-                        continue; // Some opening is authored at the seam.
-                    };
-                    sampled_body += 1;
-                    if leg - skirt > peak {
-                        peak = leg - skirt;
-                        worst = (tick, x, y);
+                    if let (Some(outer), Some(inner)) = (
+                        front_depth(&outside, x, y).filter(|z| *z > 0.0),
+                        front_depth(&inside, x, y).filter(|z| *z > 0.0),
+                    ) {
+                        samples += 1;
+                        if inner - outer > peak {
+                            peak = inner - outer;
+                            worst = (tick, x, y);
+                        }
                     }
                 }
             }
         }
-        assert!(sampled_body >= 65, "no useful body and cloth samples");
-        if peak > 0.045 {
-            failures.push(format!(
-                "build={build} knee penetration {peak:.3} at {worst:?}"
-            ));
-        }
+        assert!(samples >= 60, "{model:?}: exercise actual overlap");
+        assert!(
+            peak < 0.015,
+            "{model:?}: inner skirt stands through armour {peak:.3} at {worst:?}"
+        );
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Compare the actual captured walk/strike poses against an independent rig

@@ -61,6 +61,48 @@ fn motion_points(points: &[[f32; 3]]) -> (Vec<Vec3>, Option<Box<[u32]>>) {
     }
 }
 
+/// Which part of the wearer's pose owns the cloth below its attachment.
+/// A waist-only drape has no thigh pressure, even if another layer does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PanelMotion {
+    Thigh,
+    FreeDrape,
+    Relief(LegRelief),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PanelFit {
+    pub motion: PanelMotion,
+    pub belt: bool,
+    pub swing_ease: f32,
+}
+
+impl PanelFit {
+    pub fn thigh(belt: bool, swing_ease: f32) -> Self {
+        Self {
+            motion: PanelMotion::Thigh,
+            belt,
+            swing_ease,
+        }
+    }
+
+    pub fn relief(profile: LegRelief, belt: bool) -> Self {
+        Self {
+            motion: PanelMotion::Relief(profile),
+            belt,
+            swing_ease: 0.0,
+        }
+    }
+
+    pub fn belt_drape() -> Self {
+        Self {
+            motion: PanelMotion::FreeDrape,
+            belt: true,
+            swing_ease: 0.0,
+        }
+    }
+}
+
 pub(super) struct Panel {
     entity: Entity,
     mesh: Handle<Mesh>,
@@ -72,7 +114,7 @@ pub(super) struct Panel {
     normals: Vec<[f32; 3]>,
     last: Option<[Affine3A; 4]>,
     relief_last: Option<ReliefLegs>,
-    pub leg_relief: Option<LegRelief>,
+    motion: PanelMotion,
     belt: Option<BeltBounds>,
     thighs: [Option<LegBounds>; 2],
     front_swing: Option<Vec<f32>>,
@@ -120,7 +162,7 @@ impl Panel {
             normals: normals.clone(),
             last: None,
             relief_last: None,
-            leg_relief: None,
+            motion: PanelMotion::Thigh,
             belt: None,
             thighs,
             front_swing: None,
@@ -159,6 +201,18 @@ impl Panel {
         match &self.corners {
             Some(corners) => corners.iter().map(|&i| points[i as usize]).collect(),
             None => points,
+        }
+    }
+
+    pub fn with_motion(mut self, motion: PanelMotion) -> Self {
+        self.motion = motion;
+        self
+    }
+
+    pub fn leg_relief(&self) -> Option<LegRelief> {
+        match self.motion {
+            PanelMotion::Relief(profile) => Some(profile),
+            _ => None,
         }
     }
 
@@ -218,7 +272,7 @@ impl Panel {
         let Some([old_frame, left, right, anchor]) = self.last else {
             return false;
         };
-        if self.leg_relief.is_some() {
+        if self.motion != PanelMotion::Thigh {
             if self.relief_last.is_some() {
                 return false;
             }
@@ -484,8 +538,8 @@ pub(super) fn place(
         } else {
             Affine3A::IDENTITY
         };
-        let relief = relief.filter(|_| panel.leg_relief.is_some());
-        let key = if panel.leg_relief.is_some() {
+        let relief = relief.filter(|_| panel.leg_relief().is_some());
+        let key = if panel.motion != PanelMotion::Thigh {
             // A free relief panel restores its authored geometry after
             // travel. An anchored one also tracks its drape and torso frame.
             let frame = if relief.is_some() || panel.belt.is_some() {
@@ -517,16 +571,13 @@ pub(super) fn place(
             .enumerate()
             .map(|(i, p)| {
                 let rest = *p * panel.scale;
-                let mut worn = if let Some(profile) = panel.leg_relief {
-                    if let Some(relief) = relief {
+                let mut worn = match (panel.motion, relief) {
+                    (PanelMotion::Thigh, _) => follow(rest, roots, legs),
+                    (PanelMotion::Relief(profile), Some(relief)) => {
                         profile.clearance(transform.transform_point3(rest), relief)
-                    } else if panel.belt.is_some() {
-                        transform.transform_point3(rest)
-                    } else {
-                        return p.to_array();
                     }
-                } else {
-                    follow(rest, roots, legs)
+                    _ if panel.belt.is_some() => transform.transform_point3(rest),
+                    _ => return p.to_array(),
                 };
                 if let Some(weights) = swing_weights {
                     let side = thigh_blend(rest.x);
@@ -772,7 +823,7 @@ mod tests {
             let handle = meshes.add(mesh);
             let mut panel = Panel::new(Entity::PLACEHOLDER, handle.clone(), Vec3::ONE, &meshes)
                 .with_belt_anchor(anchored);
-            panel.leg_relief = Some(LegRelief::FITTED);
+            panel.motion = PanelMotion::Relief(LegRelief::FITTED);
             let fit = |panel: &mut Panel, meshes: &mut Assets<Mesh>, shift, relief, tolerance| {
                 place(
                     std::slice::from_mut(panel),
@@ -825,6 +876,130 @@ mod tests {
     }
 
     #[test]
+    fn free_drape_follows_its_belt_without_borrowing_other_layers_knee_pressure() {
+        let original = vec![[0.1, 0.057, 0.12], [-0.1, 0.057, 0.12], [0.0, -0.5, 0.17]];
+        let mut meshes = Assets::<Mesh>::default();
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, original.clone())
+            .with_inserted_indices(bevy::mesh::Indices::U16(vec![0, 1, 2]));
+        mesh.compute_area_weighted_normals();
+        let handle = meshes.add(mesh);
+        let mut panel = Panel::new(Entity::PLACEHOLDER, handle.clone(), Vec3::ONE, &meshes)
+            .with_motion(PanelMotion::FreeDrape)
+            .with_belt_anchor(true);
+        let still = Affine3A::IDENTITY;
+        let pressure = ReliefLegs {
+            knee_y: -0.35,
+            ankle_y: -0.68,
+            knee: [Vec3::Z * 0.2; 2],
+            ankle: [Vec3::Z * 0.12; 2],
+        };
+        let fit = |panel: &mut Panel, meshes: &mut Assets<Mesh>, shift, relief, tolerance| {
+            place(
+                std::slice::from_mut(panel),
+                [Vec3::ZERO; 2],
+                [Affine3A::from_rotation_x(0.5); 2],
+                Affine3A::from_translation(Vec3::X * shift),
+                relief,
+                |_| Some(still),
+                meshes,
+                tolerance,
+            )
+        };
+        assert!(matches!(
+            fit(&mut panel, &mut meshes, 0.0, None, 0.0),
+            Fit::Published
+        ));
+        assert_eq!(positions(&meshes, &handle), original);
+        assert!(matches!(
+            fit(&mut panel, &mut meshes, 0.0003, None, 0.0015),
+            Fit::Bounded
+        ));
+        assert!(matches!(
+            fit(&mut panel, &mut meshes, 0.02, Some(pressure), 0.0015),
+            Fit::Published
+        ));
+        let points = positions(&meshes, &handle);
+        assert!((points[0][0] - 0.12).abs() < 1e-6);
+        assert_eq!(
+            points[2], original[2],
+            "other relief must not move the free hem"
+        );
+        assert!(panel.last_relief().is_none());
+        fit(&mut panel, &mut meshes, 0.0, None, 0.0015);
+        assert_eq!(positions(&meshes, &handle), original);
+    }
+
+    #[test]
+    fn ordinary_skirts_can_follow_belts_independent_of_lower_motion() {
+        for (wardrobe, motion) in [
+            (Wardrobe::Commoner, PanelMotion::Thigh),
+            (Wardrobe::Courtier, PanelMotion::Relief(LegRelief::CLOSE)),
+            (Wardrobe::Maiden, PanelMotion::FreeDrape),
+        ] {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(wardrobe);
+            let (_, rig, _, _) = rogue_tests::spawn_one(&look);
+            assert!(
+                rig.hip_garments
+                    .iter()
+                    .any(|panel| { panel.motion == motion && panel.belt.is_some() }),
+                "{wardrobe:?} needs {motion:?} under its fitted belt"
+            );
+        }
+    }
+
+    #[test]
+    fn independent_tassets_share_the_pressure_of_the_retained_long_skirt() {
+        for (model, wardrobe, profile) in [
+            (CreatureModel::Human, Wardrobe::Courtier, LegRelief::CLOSE),
+            (CreatureModel::Medusa, Wardrobe::Native, LegRelief::FITTED),
+        ] {
+            let mut equipment = Equipment::default();
+            equipment.select("plate-mail").unwrap();
+            let look = Look::with_choice(
+                model,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(wardrobe)
+            .equipped(equipment);
+            let (_, rig, _, _) = rogue_tests::spawn_one(&look);
+            assert!(
+                rig.skirt_layers.len() >= 2,
+                "preserve the original skirt under armour"
+            );
+            for (index, &layer) in rig.skirt_layers[..2].iter().enumerate() {
+                let panel = rig
+                    .hip_garments
+                    .iter()
+                    .find(|panel| panel.entity == layer)
+                    .expect("moving layer");
+                assert_eq!(
+                    panel.motion,
+                    PanelMotion::Relief(profile),
+                    "{model:?}: every directly stacked layer must follow the same relief"
+                );
+                assert_eq!(
+                    panel.belt.is_some(),
+                    index == 0,
+                    "{model:?}: the tasset owns its belt, not the retained skirt"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_relief_skirts_can_follow_belts_without_reanchoring_custom_seams() {
         for woman in [false, true] {
             let variant = Variant { woman, ..default() };
@@ -836,7 +1011,7 @@ mod tests {
             let fitted: Vec<_> = ordinary
                 .hip_garments
                 .iter()
-                .filter(|panel| panel.leg_relief.is_some())
+                .filter(|panel| panel.leg_relief().is_some())
                 .collect();
             assert!(!fitted.is_empty());
             assert!(fitted.iter().all(|panel| panel.belt.is_some()));
@@ -857,7 +1032,7 @@ mod tests {
             let panels: Vec<_> = custom
                 .hip_garments
                 .iter()
-                .filter(|panel| panel.leg_relief.is_some())
+                .filter(|panel| panel.leg_relief().is_some())
                 .collect();
             assert!(!panels.is_empty());
             assert!(panels.iter().all(|panel| panel.belt.is_none()));
@@ -973,7 +1148,7 @@ mod tests {
             let owners = rig
                 .hip_garments
                 .iter()
-                .filter(|panel| panel.leg_relief.is_some())
+                .filter(|panel| panel.leg_relief().is_some())
                 .map(|panel| panel.entity)
                 .collect::<std::collections::HashSet<_>>();
             if model == CreatureModel::Wraith {
@@ -1132,50 +1307,56 @@ mod tests {
         check_panels(distance, None, distance > 10.);
     }
 
-    fn check_panels(distance: f32, viewport_height: Option<u32>, stagger: bool) {
+    fn paced_actor(
+        look: Look,
+        distance: f32,
+        viewport_height: Option<u32>,
+        pace: bool,
+    ) -> (App, Entity, Entity) {
         use crate::render_profile::RenderProfile;
-        let setup = |pace| {
-            let (mut app, root) = rogue_tests::animate_look(look(), 2, |_| Vec3::ZERO);
-            app.init_resource::<animation::MotionProfile>();
-            app.insert_resource(RenderProfile {
-                pace_hips: pace,
-                ..RenderProfile::full()
+        let (mut app, root) = rogue_tests::animate_look(look, 2, |_| Vec3::ZERO);
+        app.init_resource::<animation::MotionProfile>();
+        app.insert_resource(RenderProfile {
+            pace_hips: pace,
+            ..RenderProfile::full()
+        });
+        let world = app.world_mut();
+        let mut view = Camera::default();
+        if let Some(height) = viewport_height {
+            view.viewport = Some(bevy::camera::Viewport {
+                physical_size: UVec2::new(16 * height / 9, height),
+                ..default()
             });
-            let world = app.world_mut();
-            let mut view = Camera::default();
-            if let Some(height) = viewport_height {
-                view.viewport = Some(bevy::camera::Viewport {
-                    physical_size: UVec2::new(16 * height / 9, height),
-                    ..default()
-                });
-                view.computed.clip_from_view = Projection::default().get_clip_from_view();
-            }
-            let camera = world
-                .spawn((
-                    Camera3d::default(),
-                    view,
-                    GlobalTransform::from_xyz(0., 0., distance),
-                ))
-                .id();
-            let label = world.spawn_empty().id();
-            let ring = world.spawn_empty().id();
-            world.entity_mut(root).insert(crate::ActorBody {
-                appearance: crate::creatures::BodyAppearance::new(CreatureModel::Human, None, None),
-                appearance_key: String::new(),
-                wearing: default(),
-                hostile: false,
-                goal: Vec3::ZERO,
-                walk: default(),
-                own: false,
-                label,
-                ring,
-                name: String::new(),
-                height: 1.8,
-            });
-            (app, root, camera)
-        };
-        let (mut paced, actor, camera) = setup(true);
-        let (mut reference, other, _) = setup(false);
+            view.computed.clip_from_view = Projection::default().get_clip_from_view();
+        }
+        let camera = world
+            .spawn((
+                Camera3d::default(),
+                view,
+                GlobalTransform::from_xyz(0., 0., distance),
+            ))
+            .id();
+        let label = world.spawn_empty().id();
+        let ring = world.spawn_empty().id();
+        world.entity_mut(root).insert(crate::ActorBody {
+            appearance: crate::creatures::BodyAppearance::new(CreatureModel::Human, None, None),
+            appearance_key: String::new(),
+            wearing: default(),
+            hostile: false,
+            goal: Vec3::ZERO,
+            walk: default(),
+            own: false,
+            label,
+            ring,
+            name: String::new(),
+            height: 1.8,
+        });
+        (app, root, camera)
+    }
+
+    fn check_panels(distance: f32, viewport_height: Option<u32>, stagger: bool) {
+        let (mut paced, actor, camera) = paced_actor(look(), distance, viewport_height, true);
+        let (mut reference, other, _) = paced_actor(look(), distance, viewport_height, false);
         // Evaluate every original vertex independently in the full-rate
         // reference, including both sides of painted and hard-normal seams.
         for panel in &mut reference
@@ -1306,6 +1487,101 @@ mod tests {
             assert!(skipped > 40, "only skipped {skipped} idle frames");
         }
         assert!(peak < 0.01, "idle panel drift {peak}");
+    }
+
+    #[test]
+    fn paced_armored_skirts_keep_layer_order_and_catch_up_near_the_player() {
+        use crate::creatures::skirt_contact_tests::front_depth;
+        let mut equipment = Equipment::default();
+        equipment.select("plate-mail").unwrap();
+        let look = Look::with_choice(
+            CreatureModel::Human,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .dressed(Wardrobe::Courtier)
+        .equipped(equipment);
+        let (mut paced, actor, camera) = paced_actor(look.clone(), 34.0, None, true);
+        let (mut full, other, _) = paced_actor(look, 34.0, None, false);
+        let shapes =
+            |app: &App, root: Entity| {
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let mut layers = [Vec::new(), Vec::new()];
+                for (index, &entity) in rig.skirt_layers[..2].iter().enumerate() {
+                    let at = world.get::<Transform>(entity).unwrap().compute_affine();
+                    for panel in rig.hip_garments.iter().filter(|p| p.entity == entity) {
+                        let frame = at * Affine3A::from_scale(panel.scale);
+                        let mesh = meshes.get(&panel.mesh).unwrap();
+                        let points = positions(meshes, &panel.mesh);
+                        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+                        layers[index].extend(
+                            indices.as_chunks::<3>().0.iter().map(|tri| {
+                                tri.map(|i| frame.transform_point3(Vec3::from(points[i])))
+                            }),
+                        );
+                    }
+                    assert!(!layers[index].is_empty());
+                }
+                layers
+            };
+        let mut deferred = 0;
+        let mut samples = 0;
+        for step in 0..80 {
+            if step == 62 {
+                *paced
+                    .world_mut()
+                    .get_mut::<GlobalTransform>(camera)
+                    .unwrap() = GlobalTransform::IDENTITY;
+            }
+            for (app, id) in [(&mut paced, actor), (&mut full, other)] {
+                if !(30..70).contains(&step) {
+                    app.world_mut()
+                        .get_mut::<Transform>(id)
+                        .unwrap()
+                        .translation
+                        .z += 0.022;
+                }
+                app.update();
+            }
+            let profile = paced.world().resource::<animation::MotionProfile>();
+            deferred += usize::from(profile.hip_fits == 0);
+            if ![8, 16, 29, 42, 60, 63, 72, 79].contains(&step) {
+                continue;
+            }
+            let shown = shapes(&paced, actor);
+            let reference = shapes(&full, other);
+            for xi in [-15, -12, -9, 9, 12, 15] {
+                for yi in [-16, -12, -8, -4] {
+                    let x = xi as f32 * 0.01 + 0.0003;
+                    let y = yi as f32 * 0.01 + 0.0004;
+                    let depth = |layers: &[Vec<[Vec3; 3]>; 2]| {
+                        let outside = front_depth(&layers[0], x, y).filter(|z| *z > 0.0)?;
+                        let inside = front_depth(&layers[1], x, y).filter(|z| *z > 0.0)?;
+                        Some(outside - inside)
+                    };
+                    if let (Some(shown), Some(full)) = (depth(&shown), depth(&reference)) {
+                        samples += 1;
+                        assert!(
+                            shown >= -0.015,
+                            "paced inner panel crosses armour at {step}/{x}/{y}: {shown:.3}"
+                        );
+                        if step >= 62 {
+                            assert!(
+                                (shown - full).abs() < 0.004,
+                                "nearby layered gap must catch up to full rate at {step}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(deferred > 0, "exercise distant idle deferral");
+        assert!(samples >= 60, "exercise real overlapping faces");
     }
 
     #[test]
