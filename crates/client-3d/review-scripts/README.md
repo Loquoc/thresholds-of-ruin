@@ -66,6 +66,14 @@ retains its scalp/rim insertion and lower tuft, including the Valkyrie's
 winged helm. Inspect the visible strands against the cloak rather than
 assuming a rigid hair surface solves every cloth contact.
 
+[Gathered hair fit](gathered-hair-fit.json) compares retained ponytails,
+bun, braid and tied-back hair with a loose-hair control under a skull cap
+and crested helm. Follow the exposed rear scalp from the actual rim to
+the same gathered insertion used by the hairstyle. [Braid and cloak
+cycle](braid-cloak-cycle.json) equips and removes a skull cap while
+retaining the same equipped cloak; the native braid returns without
+losing the cloak.
+
 [Vampire hairline](vampire-hairline.json) compares two native faces with
 different hair pigments, then equips a closed helm and a hood and restores
 the native hair. The widow's peak is part of the fitted scalp hair rather

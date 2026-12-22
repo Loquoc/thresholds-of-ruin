@@ -1033,73 +1033,108 @@ pub(super) fn equipment_hair(p: &mut Parts, l: &Look, kind: equipment_headwear::
         at + normal * thickness * 0.75
     };
     let color = hair_color(l);
+    // Resolve the actual gathered insertion once. The scalp prefix and the
+    // visible style must use this same anchor: a nominal nape endpoint can
+    // leave a shaved strip or a floating fringe above the gathered hair.
+    #[derive(Clone, Copy)]
+    enum RearHair {
+        Pony { top: Vec3, width: f32 },
+        Bun { at: Vec3, radius: f32 },
+        Braid { top: Vec3 },
+        Locks { long: bool },
+    }
+    let pony = |width| RearHair::Pony {
+        top: root(0.0, edge - 0.032, width * 0.4),
+        width,
+    };
+    let rear = if !l.v.woman {
+        pony(0.032)
+    } else {
+        match style {
+            1 => pony(0.050),
+            2 => {
+                let radius = 0.040;
+                RearHair::Bun {
+                    at: root(0.0, (edge - radius - 0.006).min(0.15), radius),
+                    radius,
+                }
+            }
+            3 => RearHair::Braid {
+                top: root(0.0, (edge - 0.036).min(0.13), BRAID_ROOT_RADIUS),
+            },
+            _ => RearHair::Locks { long: style == 0 },
+        }
+    };
+    let gathered = match rear {
+        RearHair::Pony { top, .. } | RearHair::Braid { top } => Some(top),
+        RearHair::Bun { at, .. } => Some(at),
+        RearHair::Locks { .. } => None,
+    };
     // A thin scalp-following prefix runs inside the rear cavity. Only the
     // bulky style is below the opening: hiding the entire prefix would leave
     // an artificial shaved strip between the rear band and retained hair.
     for k in -4..=4 {
         let x = k as f32 * 0.014;
-        let bottom_x = x * if l.v.woman && matches!(style, 0 | 4) {
-            1.0
-        } else {
-            0.25
-        };
         let scalp = |x, y| {
             let (at, normal) = torso_surface_frame(&face.form, Vec2::new(x, y), false);
             at + normal * 0.003
         };
-        lock(
-            &mut p.matte,
-            &[
-                scalp(x, edge + 0.008),
-                scalp(x, edge - 0.018),
-                scalp(bottom_x, 0.115),
-            ],
-            0.014,
-            0.003,
-            color * (0.94 + 0.015 * (k + 4) as f32),
-        );
+        let pigment = color * (0.94 + 0.015 * (k + 4) as f32);
+        if let Some(anchor) = gathered {
+            let middle_y = (edge - 0.018 + anchor.y) * 0.5;
+            lock(
+                &mut p.matte,
+                &[
+                    scalp(x, edge + 0.008),
+                    scalp(x, edge - 0.018),
+                    scalp(x * 0.25, middle_y),
+                    anchor + Vec3::X * x * 0.12,
+                ],
+                0.014,
+                0.003,
+                pigment,
+            );
+        } else {
+            lock(
+                &mut p.matte,
+                &[
+                    scalp(x, edge + 0.008),
+                    scalp(x, edge - 0.018),
+                    scalp(x, 0.115),
+                ],
+                0.014,
+                0.003,
+                pigment,
+            );
+        }
     }
-    let pony = |p: &mut Parts, width: f32| {
-        let top = root(0.0, edge - 0.032, width * 0.4);
-        p.matte
-            .torus(top, Vec3::NEG_Z, width * 0.30, 0.005, 10, 4, color * 0.6);
-        lock(
-            &mut p.matte,
-            &[
-                top,
-                top + Vec3::new(0.0, -0.045, -0.04),
-                Vec3::new(0.0, 0.025, top.z - 0.045),
-                Vec3::new(0.0, -0.07, top.z - 0.01),
-            ],
-            width,
-            width * 0.7,
-            color,
-        );
-    };
-    if !l.v.woman {
-        pony(p, 0.032);
-        return;
-    }
-    match style {
-        1 => pony(p, 0.050),
-        2 => {
-            // A low bun instead of replacing the selected style with a braid.
-            let radius = 0.040;
-            let at = root(0.0, (edge - radius - 0.006).min(0.15), radius);
+    match rear {
+        RearHair::Pony { top, width } => {
+            p.matte
+                .torus(top, Vec3::NEG_Z, width * 0.30, 0.005, 10, 4, color * 0.6);
+            lock(
+                &mut p.matte,
+                &[
+                    top,
+                    top + Vec3::new(0.0, -0.045, -0.04),
+                    Vec3::new(0.0, 0.025, top.z - 0.045),
+                    Vec3::new(0.0, -0.07, top.z - 0.01),
+                ],
+                width,
+                width * 0.7,
+                color,
+            );
+        }
+        RearHair::Bun { at, radius } => {
             p.matte
                 .blob(at, Vec3::new(0.047, radius, radius), 2, 0.0, color);
             p.matte
                 .torus(at, Vec3::NEG_Z, 0.036, 0.006, 12, 4, color * 0.75);
         }
-        3 => {
-            // Preserve the ordinary plait's anatomical length and rhythm.
-            let top = root(0.0, (edge - 0.036).min(0.13), 0.032);
-            braid(p, top, color);
-        }
-        _ => {
+        RearHair::Braid { top } => braid(p, top, color),
+        RearHair::Locks { long } => {
             // Bob and loose hair emerge as broad, separate rear locks. Roots
             // follow the actual skull, while their full widths clear the rim.
-            let long = style == 0;
             for k in 0..7 {
                 let x = (k as f32 - 3.0) * 0.018;
                 let y = edge - 0.026;
@@ -1504,6 +1539,48 @@ mod equipment_hair_tests {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gathered_hair_covers_the_rear_skin_between_rim_and_insertion() {
+        use equipment_headwear::HeadwearKind;
+        for kind in [HeadwearKind::IronSkullCap, HeadwearKind::Crested] {
+            for style in [1, 2, 3] {
+                let look = Look::with_choice(
+                    CreatureModel::Human,
+                    42,
+                    Some(Variant {
+                        woman: true,
+                        hair: style,
+                        ..default()
+                    }),
+                );
+                let edge = equipment_headwear::rear_hair_edge(kind);
+                let insertion_y = match style {
+                    1 => edge - 0.032,
+                    2 => (edge - 0.046).min(0.15),
+                    _ => (edge - 0.036).min(0.13),
+                };
+                let mut hair = Parts::default();
+                equipment_hair(&mut hair, &look, kind);
+                let head = face_shape(&look, true).form;
+                for i in 0..=8 {
+                    let t = i as f32 / 8.0;
+                    let lo = (insertion_y + 0.010).min(edge - 0.027);
+                    let y = lo + (edge - 0.020 - lo) * t;
+                    let origin = Vec3::new(0.0, y, 0.0);
+                    let (skin, _) = torso_surface_frame(&head, origin.truncate(), false);
+                    let strand = hair
+                        .matte
+                        .outer_surface(origin, Vec3::NEG_Z)
+                        .expect("gathered style must cover the rear path");
+                    assert!(
+                        strand.z < skin.z - 0.0005,
+                        "{kind:?}/{style} {y:.3}: hair is buried below rear skin"
+                    );
                 }
             }
         }
