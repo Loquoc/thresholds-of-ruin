@@ -125,9 +125,59 @@ fn centaur_waist_belt(b: &mut Builder, support: &crate::sdf::Sculpt) {
     centaur_waist_belt_dyed(b, support, LEATHER);
 }
 
+const CENTAUR_BELT_HEIGHTS: Vec2 = Vec2::new(0.015, 0.055);
+
+fn centaur_harness_path(core: super::anatomy::TorsoCoreProfile) -> [(Vec2, f32); 4] {
+    let waist = core.waist_anchor(-0.7);
+    [
+        (Vec2::new(waist.x, CENTAUR_BELT_HEIGHTS.y - 0.009), 0.026),
+        (core.chest_anchor(-0.275) - Vec2::Y * 0.06, 0.026),
+        (core.chest_anchor(0.2) + Vec2::Y * 0.07, 0.026),
+        (
+            Vec2::new(core.chest.upper.1.x * 0.75, core.shoulder.y),
+            0.025,
+        ),
+    ]
+}
+
+#[cfg(test)]
+#[test]
+fn centaur_harness_joins_the_shoulder_and_reaches_the_belt_across_builds() {
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Centaur,
+                17,
+                Some(Variant {
+                    woman,
+                    build,
+                    ..default()
+                }),
+            );
+            let path = centaur_harness_path(super::anatomy::TorsoCoreProfile::centaur(&look));
+            let support = centaur_torso_support(&look);
+            let harness = fitting::FittedShoulderStrap::fit(&support, &path, 0.01);
+            let bridge = harness.bridge.as_ref().unwrap_or_else(|| {
+                panic!("no supported shoulder turn for woman={woman} build={build}")
+            });
+            let end = |strap: &FittedStrap| strap.strips.last().unwrap().last().unwrap().clone();
+            assert_eq!(&end(&harness.front), bridge.first().unwrap());
+            assert_eq!(&end(&harness.back), bridge.last().unwrap());
+            for strap in [&harness.front, &harness.back] {
+                let belt = strap
+                    .at_height(path[0].0.y + 0.003)
+                    .expect("strap reaches the belt");
+                assert!(
+                    (CENTAUR_BELT_HEIGHTS.x..=CENTAUR_BELT_HEIGHTS.y).contains(&belt.position.y)
+                );
+            }
+        }
+    }
+}
+
 fn centaur_waist_belt_dyed(b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
     radial_parts::RadialBandProfile {
-        heights: Vec2::new(0.015, 0.055),
+        heights: CENTAUR_BELT_HEIGHTS,
         support_to_output_y: 0.0,
         tilt: 0.0,
         clearance: 0.004,
@@ -403,36 +453,18 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             if let Some((wrap, _)) = wrap {
                 wrap.emit_binding(&mut p.matte, &body_shape, dye.trim(GILT));
             }
-            // Body-specific knots and clasp style, shared fitted attachment path.
-            let path = [
-                (core.waist_anchor(-0.7), 0.026),
-                (core.chest_anchor(-0.275) - Vec2::Y * 0.06, 0.026),
-                (core.chest_anchor(0.2) + Vec2::Y * 0.07, 0.026),
-                (
-                    Vec2::new(core.chest.upper.1.x * 0.75, core.shoulder.y),
-                    0.025,
-                ),
-            ];
-            for front in [false, true] {
-                let strap = FittedStrap::fit(
-                    &body_shape,
-                    &path,
-                    front,
-                    0.01,
-                    StrapEdgePolicy::EndUnsupportedRows,
+            let path = centaur_harness_path(core);
+            let harness = fitting::FittedShoulderStrap::fit(&body_shape, &path, 0.01);
+            harness.emit(&mut p.satin, dye.primary(LEATHER * 0.72));
+            // The clasp rides on the same fitted leather as the shoulder turn.
+            if let Some(mount) = harness.front.at_height(path[2].0.y) {
+                p.metal.blob(
+                    mount.position + mount.normal * 0.008,
+                    Vec3::splat(0.018),
+                    0,
+                    0.0,
+                    dye.trim(Vec3::new(0.74, 0.5, 0.26)),
                 );
-                strap.emit(&mut p.satin, dye.primary(LEATHER * 0.72), true);
-                if front {
-                    if let Some(mount) = strap.at_height(path[2].0.y) {
-                        p.metal.blob(
-                            mount.position + mount.normal * 0.008,
-                            Vec3::splat(0.018),
-                            0,
-                            0.0,
-                            dye.trim(Vec3::new(0.74, 0.5, 0.26)),
-                        );
-                    }
-                }
             }
             centaur_waist_belt_dyed(&mut p.satin, &body_shape, dye.leather(LEATHER));
         });
