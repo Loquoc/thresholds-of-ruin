@@ -3223,6 +3223,33 @@ resume and cold-activation timings spread widely in both builds (save p95 is
 one 218 ms round). The AI command change is within the round-to-round spread.
 Not in the ledger, since it is a behavior change rather than an optimization.
 
+### Script AI hooks, December 22, 2026
+
+Step 4 of the [AI behavior plan](../plans/ai-behavior.md) lets scripts steer
+creatures and hear what they do (see
+[script inputs](../reference/ai.md#script-inputs-and-hooks)). Without a binding,
+each new hook costs one bit test where it would be noted, and a fright costs
+one empty check per decision.
+
+`scripts/perf_compare.py 4b1ba791 --case active-mobs --rounds 5 --order balanced`
+on December 22, 2026 in a Linux cloud container (`r20-ai100-s64`). The container
+was slower than for step 3, so compare only within this table:
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.408 / 0.984 ms | 0.396 / 0.996 ms (−3.0% / +1.2%) |
+| Player command | 320 | 1.546 / 8.975 ms | 1.520 / 8.885 ms (−1.7% / −1.0%) |
+| Player cycle | 320 | 123.9 / 149.0 ms | 121.2 / 150.3 ms (−2.2% / +0.9%) |
+| Workload | 5 | 7,992 / 8,619 ms | 7,853 / 8,091 ms (−1.7% / −6.1%) |
+
+All 114 behavior and work counts matched the base. The AI command change is
+within the round-to-round spread. Saved bytes were 577,536 in every round but
+one, which had one more 4 KiB SQLite page. The checkpoint's size
+varies by tens of bytes between rounds in every build back to step 2, while
+the work counts stay identical, so its file occasionally crosses a page
+boundary. Step 3's head showed the same extra page in one round.
+Not in the ledger, since it is a behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

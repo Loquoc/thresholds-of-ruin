@@ -698,8 +698,12 @@ defaults. The remaining open decisions take the proposed values:
   alert, engage, calm, frighten and switch the profile of a creature, read its
   engagement and state, and bind the `alerted`, `engaged`, `fled`,
   `lost_target` and `heard` hooks. Each is opt-in: content without scripts
-  plays as before. TIMING_PLACEHOLDER
-  STUDY_PLACEHOLDER
+  plays as before. On `active-mobs` the AI command median is 3.0% faster than
+  step 3, within the round spread, with identical work counts
+  ([performance](../development/performance.md#script-ai-hooks-december-22-2026)).
+  The Rogue encounter study over seeds 0–15 again judged 130 ratios with 109
+  within ±35%, and no species measured differently. That run also covers step
+  3's later change to score visible archers, which the step 3 study preceded.
   Departures from the proposal:
   - `ctx:engage` accepts only a target the creature perceives right now
     (Decision H, as proposed).
