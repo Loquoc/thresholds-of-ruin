@@ -618,11 +618,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 Vec2::splat(0.012),
             ];
             p.matte.tube(&path, &radii, 8, &|dir, _, _| {
-                if dir.y < -0.4 {
-                    belly
-                } else {
-                    skin
-                }
+                medusa_serpent_pigment(skin, belly, dir)
             });
             // A gilt band near the root.
             p.metal.torus(
@@ -634,7 +630,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 3,
                 gold,
             );
-            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin);
+            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin, belly);
             p.accent = Some(Accent::Amber);
         });
         let e = kit
@@ -647,9 +643,15 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
     }
 }
 
+/// Carry the same pale underside through the curling neck and skull,
+/// using the anatomical down direction rather than each part's local axis.
+fn medusa_serpent_pigment(skin: Vec3, belly: Vec3, normal: Vec3) -> Vec3 {
+    skin.lerp(belly, ventral_pigment(normal))
+}
+
 /// Fit the terminal skull in its own forward/up frame, rather than attaching
 /// an axis-aligned ball and independent mouth to a curling neck.
-fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
+fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3, belly: Vec3) {
     let across = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
     let up = ahead.cross(across);
     let frame = Mat3::from_cols(across, up, ahead);
@@ -667,7 +669,8 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
         Vec3::new(0.028, 0.028, 0.060),
         0.0055,
         &|at, normal| {
-            let shade = skin * (0.92 + 0.08 * normal.y);
+            let shade =
+                medusa_serpent_pigment(skin, belly, frame * normal) * (0.92 + 0.08 * normal.y);
             shade.lerp(
                 Vec3::new(0.55, 0.19, 0.25),
                 super::surface::carved_surface_weight(
@@ -695,6 +698,23 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
 #[cfg(test)]
 mod medusa_scalp_tests {
     use super::*;
+
+    #[test]
+    fn miniature_serpents_have_a_soft_connected_ventral_pigment() {
+        let skin = Vec3::new(0.22, 0.42, 0.24);
+        let belly = Vec3::new(0.78, 0.74, 0.5);
+        let paint = |normal| medusa_serpent_pigment(skin, belly, normal);
+        assert_eq!(paint(Vec3::Y), skin);
+        assert_eq!(paint(Vec3::X), skin);
+        assert!(paint(Vec3::NEG_Y).distance(belly) < 1e-6);
+        let at_edge = paint(Vec3::new(0.0, -0.35, 0.93675).normalize());
+        assert!(at_edge.distance(skin) > 0.1 && at_edge.distance(belly) > 0.1);
+        for i in 0..100 {
+            let angle = i as f32 * PI / 100.0;
+            let direction = |a: f32| Vec3::new(0.0, a.cos(), a.sin());
+            assert!(paint(direction(angle)).distance(paint(direction(angle + 0.001))) < 0.01);
+        }
+    }
     use crate::creatures::rogue_tests::spawn_one;
 
     #[test]
@@ -705,7 +725,13 @@ mod medusa_scalp_tests {
             let up = ahead.cross(across);
             let mut p = Parts::default();
             p.soften();
-            medusa_serpent_head(&mut p, root, ahead, Vec3::new(0.22, 0.42, 0.24));
+            medusa_serpent_head(
+                &mut p,
+                root,
+                ahead,
+                Vec3::new(0.22, 0.42, 0.24),
+                Vec3::new(0.78, 0.74, 0.5),
+            );
             for side in [-1.0, 1.0] {
                 let outward = across * side;
                 let origin = root + up * 0.012 + ahead * 0.026 - outward * 0.060;
