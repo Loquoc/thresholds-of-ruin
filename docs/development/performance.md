@@ -3169,6 +3169,33 @@ listeners now read actor references (91,260 rows, up from 80,280). The AI
 command median is within budget and faster; the workload rounds overlap (base
 5.05–5.50 s, change 4.78–5.52 s). Not in the ledger, for the same reason.
 
+### Group tactics, December 22, 2026
+
+Step 2 of the [AI behavior plan](../plans/ai-behavior.md) has a pursuer head for
+its own free side of a target it sees, assigned among visible allies, and adds
+holding back, clear-line sidesteps and retreat toward allies (see
+[group tactics](../reference/ai.md#group-tactics)). The assignment is computed
+from the creature's observation, and the route search toward the assigned side
+replaces the search toward the target, so there is still one search a turn.
+
+`scripts/perf_compare.py 9b7713c5 --case active-mobs --rounds 5 --order balanced`
+on December 22, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.215 / 0.539 ms | 0.218 / 0.546 ms (+1.2% / +1.4%) |
+| Player command | 320 | 0.884 / 4.896 ms | 0.878 / 4.855 ms (−0.7% / −0.8%) |
+| Player cycle | 320 | 68.1 / 77.3 ms | 69.5 / 78.7 ms (+2.1% / +1.9%) |
+| Workload | 5 | 4,359 / 4,429 ms | 4,373 / 4,549 ms (+0.3% / +2.7%) |
+
+Every work count matched the base, including 12,700 route searches, except the
+new tactic counts. All 80 Attack-state moves were side approaches, which here
+took the same steps the base took toward the target; no creature held back,
+sidestepped or retreated toward an ally in this workload. The added cost is the
+assignment's scan of the observation, about 1% of an AI command. The machine
+ran faster than for step 1, so compare only within one table. Not in the
+ledger, since it is a behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

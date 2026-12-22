@@ -622,5 +622,37 @@ defaults. The remaining open decisions take the proposed values:
   - Flood results are cached by the world like sight scenes rather than in a
     per-region sound graph.
   - Compatibility: the save and ContentPackage formats gained the new
-    behavior fields ([history](../compatibility-history.md)). The scenario format stays 39, because its strict parser
+    behavior fields ([history](../compatibility-history.md)).
+- **Step 2, group tactics (2a–2e):** implemented and on by default
+  ([group tactics](../reference/ai.md#group-tactics)), Rogue included per
+  Decision C, with the proposed 16-ally cap (Decision D). Content switches it
+  off with the species `group_tactics` field. On `active-mobs` the AI command
+  median is 1.2% slower than step 1, with identical work counts and one route
+  search a turn
+  ([performance](../development/performance.md#group-tactics-december-22-2026)).
+  The Rogue encounter study over seeds 0–15 again judged 130 ratios with 109
+  within ±35%. Only the bat measured differently, by one attack check, and no
+  ratio crossed a band edge: the study fights one monster at a time, so the
+  tactics seldom apply.
+  Departures from the proposal:
+  - Assignment orders pairs by king moves, then squared straight-line
+    distance, between disclosed positions, not by route length. Route lengths
+    from each ally's position would need a search per ally.
+  - The creature routes to its single assigned side rather than running a
+    multi-goal search; that search replaces the one toward the target. A side
+    with no known route falls back to ordinary pursuit.
+  - Holding back applies within four king moves of the target. A creature
+    steps aside only from a passage cell (disclosed walls on opposite sides) or
+    the cell at its mouth, and only to a cell with a disclosed line to the
+    target, so it does not walk out of sight and back.
+  - Allies that are rooted or visibly asleep claim no side.
+  - Melee sides use physical touch around the target's disclosed body cells;
+    sides for ranged reach are not assigned.
+  - The ranged sidestep proves its new line through the existing disclosed
+    flight chart and takes the first qualifying step in direction order.
+  - Allies are the same nonempty faction, as in step 1, until step 5's
+    `allies` relation.
+  - Compatibility: save format 110 and ContentPackage 39 record
+    `group_tactics`; the scenario format and ruleset are unchanged, as in
+    step 1. The scenario format stays 39, because its strict parser
     already refuses the fields in older builds, and the ruleset is unchanged.
