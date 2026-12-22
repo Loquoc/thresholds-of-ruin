@@ -19,6 +19,9 @@ pub(super) const SWITCH_MARGIN: u64 = 4;
 const STEP_SCORE: u64 = 2;
 /// Score for a foe that has not struck the creature in the current bout.
 const UNPROVOKED_SCORE: u64 = 8;
+/// Added for a foe that visibly holds no weapon that shoots: one that does
+/// can strike from where it stands, so it is worth two steps of approach.
+const MELEE_ONLY_SCORE: u64 = 4;
 /// Fear per foe beyond even odds among visible creatures.
 const ODDS_FEAR: i64 = 15;
 /// The most that bad odds add to fear.
@@ -64,7 +67,8 @@ impl Game {
 
     /// How threatening a visible foe is; lower is more pressing. Route steps
     /// count most, then whether it struck the creature in the current bout,
-    /// then how hurt it looks, weaker first.
+    /// then whether it visibly holds a weapon that shoots, then how hurt it
+    /// looks, weaker first.
     pub(super) fn threat_score(
         &self,
         behavior: &Behavior,
@@ -89,10 +93,12 @@ impl Game {
             .reference()
             .and_then(|reference| behavior.foe(other.id, reference, clock))
             .is_some_and(|foe| clock < foe.last_struck.saturating_add(RECENT_STRIKE_TICKS));
+        let shoots = other.worn.iter().any(|piece| piece.ranged);
         steps
             .saturating_mul(STEP_SCORE)
             .saturating_add(injury)
             .saturating_add(if struck { 0 } else { UNPROVOKED_SCORE })
+            .saturating_add(if shoots { 0 } else { MELEE_ONLY_SCORE })
     }
 
     pub(super) fn odds(&self, actor: ActorId, view: &Observation) -> Odds {

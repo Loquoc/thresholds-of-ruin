@@ -239,7 +239,7 @@ fn without_threat_targeting_a_strike_from_afar_changes_nothing_at_decision() {
 }
 
 #[test]
-fn a_threat_score_reads_only_disclosed_injury() {
+fn a_threat_score_reads_only_disclosed_injury_and_weapons() {
     let Arena {
         mut game,
         heroes,
@@ -254,10 +254,31 @@ fn a_threat_score_reads_only_disclosed_injury() {
         .unwrap();
     let behavior = &game.actors[&foes[0]].behavior;
     let clock = game.actor_clock(foes[0]);
-    // Near death scores 0 for injury: 4 * 2 + 0 + 8.
-    assert_eq!(game.threat_score(behavior, clock, &view, row, Some(4)), 16);
+    // Near death scores 0 for injury: 4 * 2 + 0 + 8 + 4 for holding nothing
+    // that shoots.
+    assert_eq!(game.threat_score(behavior, clock, &view, row, Some(4)), 20);
+    // A bow in its hands makes it as pressing as a foe two steps nearer.
+    let mut archer = row.clone();
+    archer.worn.push(crate::WornView {
+        slot: crate::content_ids::EquipmentSlot::new("weapon").unwrap(),
+        occurrence: 0,
+        class: crate::ItemClass::Weapon,
+        appearance: "curved stave".into(),
+        asset: None,
+        ranged: true,
+    });
+    assert_eq!(
+        game.threat_score(behavior, clock, &view, &archer, Some(4)),
+        16
+    );
+    // A weapon that does not shoot earns nothing.
+    archer.worn[0].ranged = false;
+    assert_eq!(
+        game.threat_score(behavior, clock, &view, &archer, Some(4)),
+        20
+    );
     // Without its disclosed injury row the hero counts as healthy, whatever
-    // its real health: 4 * 2 + 3 + 8.
+    // its real health: 4 * 2 + 3 + 8 + 4.
     let mut hidden = view.clone();
     hidden
         .combat
@@ -267,7 +288,7 @@ fn a_threat_score_reads_only_disclosed_injury() {
         .retain(|row| row.0 != heroes[0]);
     assert_eq!(
         game.threat_score(behavior, clock, &hidden, row, Some(4)),
-        19
+        23
     );
 }
 

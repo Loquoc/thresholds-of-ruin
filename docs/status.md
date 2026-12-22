@@ -24,14 +24,15 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **111**, scenario format **39**,
+**Current formats:** protocol **97**, save format **111**, scenario format **39**,
 ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
 Unsupported identities are rejected rather than migrated. Save format 111
 records each species' `threat_targeting`, `bravery`, `danger_percent`,
 `use_ground`, `ambush` and `ranged_style` behavior, and each creature's morale
 and memory of foes that struck it. Scenario format 39 supports named item
 recipes and accepts the `investigate`, `alarm`, `group_tactics` and judgment
-behavior fields, each with a default. Protocol 96 is unchanged. Finish existing
+behavior fields, each with a default. Protocol 97 marks visibly worn weapons
+that shoot. Finish existing
 format-110 games with the
 [format-110 build](https://github.com/Loquoc/thresholds-of-ruin/blob/f1320f949a2b6b426eec56aba7a520761d1c17f8/README.md#play-from-source).
 

@@ -77,6 +77,7 @@ fn upper_body_and_portal_images_do_not_replace_the_players_known_foot_position()
             class: ItemClass::Armor,
             appearance: "ring mail".into(),
             asset: None,
+            ranged: false,
         }],
     });
     let mut upper = observed.visible_actors[0].clone();

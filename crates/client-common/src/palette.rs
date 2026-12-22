@@ -266,6 +266,7 @@ mod tests {
             class: ItemClass::Armor,
             appearance: "shield".into(),
             asset: finish.asset("item.armor.shield"),
+            ranged: false,
         };
         let mut view = crate::test_support::observation();
         view.visible_actors[0].worn = vec![shield(Livery::CRIMSON)];

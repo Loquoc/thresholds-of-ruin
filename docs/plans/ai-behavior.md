@@ -668,10 +668,12 @@ defaults. The remaining open decisions take the proposed values:
   within ±35%, and no species measured differently: Rogue disables flight,
   and each study fight is one monster against one hero in the open.
   Departures from the proposal:
-  - Target scores weigh route steps, the injury band and a strike in the
-    current bout, with fixed weights rather than authored ones. Adjacency is
-    the one-step case of route length. Appearance discloses no ranged weapon,
-    so that term is absent.
+  - Target scores weigh route steps, a strike in the current bout, a visibly
+    held weapon that shoots and the injury band, with fixed weights rather
+    than authored ones. Adjacency is the one-step case of route length. The
+    worn row gained a `ranged` mark for the weapon term, which clients also
+    use to draw an unfamiliar ranged weapon as a bow; that bumps the protocol
+    to 97.
   - A strike makes the striker the creature's foe, as before, unless the
     creature is fighting a visible foe that struck it in this bout.
   - Morale has no pack-leader term until step 5's packs. The lair stands in
@@ -687,5 +689,6 @@ defaults. The remaining open decisions take the proposed values:
   - Ambush defaults off. As a default it would undo step 1's investigation.
   - The lookahead (3e) stays in step 6, as the delivery order has it.
   - Compatibility: the save and ContentPackage formats record the six new
-    species fields and the per-creature morale and foe memory. The scenario
-    format and ruleset are unchanged, as in steps 1 and 2.
+    species fields and the per-creature morale and foe memory, and protocol
+    97 carries the `ranged` mark. The scenario format and ruleset are
+    unchanged, as in steps 1 and 2.

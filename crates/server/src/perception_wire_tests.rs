@@ -1555,6 +1555,7 @@ fn disclosed_worn_equipment_reaches_actor_and_self_records_in_canonical_form() {
         class: s::ItemClass::Armor,
         appearance: "ring mail".into(),
         asset: Some("item.armor.mail.ring".into()),
+        ranged: false,
     };
     let offhand = s::WornView {
         slot: s::EquipmentSlot::new("weapon").unwrap(),
@@ -1562,9 +1563,18 @@ fn disclosed_worn_equipment_reaches_actor_and_self_records_in_canonical_form() {
         class: s::ItemClass::Weapon,
         appearance: "dagger".into(),
         asset: None,
+        ranged: false,
+    };
+    let bow = s::WornView {
+        slot: s::EquipmentSlot::new("weapon").unwrap(),
+        occurrence: 0,
+        class: s::ItemClass::Weapon,
+        appearance: "curved stave".into(),
+        asset: None,
+        ranged: true,
     };
     contact(&mut view, ActorDisclosure::Creature);
-    view.visible_actors[0].worn = vec![mail.clone(), offhand];
+    view.visible_actors[0].worn = vec![mail.clone(), bow, offhand];
     view.worn = vec![mail];
     let wire = projected(view, scene, &scope);
     let subject = &wire["visible_actors"][0];
@@ -1573,9 +1583,10 @@ fn disclosed_worn_equipment_reaches_actor_and_self_records_in_canonical_form() {
         json!([
             {"slot": "body_armor", "class": "armor", "appearance": "ring mail",
              "asset": "item.armor.mail.ring"},
+            {"slot": "weapon", "class": "weapon", "appearance": "curved stave", "ranged": true},
             {"slot": "weapon", "occurrence": 1, "class": "weapon", "appearance": "dagger"}
         ]),
-        "zero occurrences and absent assets are omitted"
+        "zero occurrences, absent assets and weapons that do not shoot omit those fields"
     );
     assert_eq!(
         wire["self_appearance"]["worn"],

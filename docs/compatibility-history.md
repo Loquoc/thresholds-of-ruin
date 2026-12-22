@@ -18,19 +18,19 @@ the actor that queued them and records each region's counter. Finish existing
 format-106 games with the [format-106 build](https://github.com/Loquoc/thresholds-of-ruin/blob/2e2f6004150dcb0c4f2ee97de4aaff825ad5cd3d/README.md#play-from-source).
 
 Save format 106
-retains scenario livery recipes and assignments. Protocol 96 carries the visible
-finishes through ordinary asset names. Finish existing format-105 games with the
+retains scenario livery recipes and assignments. The protocol of that build
+carries the visible finishes through ordinary asset names. Finish existing format-105 games with the
 [format-105 build](https://github.com/Loquoc/thresholds-of-ruin/blob/422d6253/README.md#play-from-source).
 
 Save format 105
 persists the reasons characters could perceive when queued actions failed.
-Protocol 96 is unchanged. Finish existing format-104 games with the
+The protocol was unchanged. Finish existing format-104 games with the
 [format-104 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b6412da92997d47d27339dd530814d7fea3d49e2/README.md#play-from-source).
 
 Save format 104
 retains perceptible follow-up strike reasons, sanitized manual transfer
 refusals, and item facts from a character’s last view of remembered floor items.
-Protocol 96 carries the strike reason in authorized outcomes and the remembered
+The protocol of that build carries the strike reason in authorized outcomes and the remembered
 item qualifiers in authorized map pages. Update clients with the server and
 finish format-103 games with the
 [format-103 build](https://github.com/Loquoc/thresholds-of-ruin/blob/428aff8c09fc9902cd4e594ebe766d9b48cd1dae/README.md#play-from-source).

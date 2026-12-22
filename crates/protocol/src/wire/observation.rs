@@ -57,6 +57,10 @@ pub struct WornView {
     pub appearance: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    /// A weapon that shoots, such as a bow, as its shape shows. Thrown
+    /// weapons are not marked, since they serve in hand too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ranged: bool,
 }
 pub(crate) fn is_zero(value: &u8) -> bool {
     *value == 0

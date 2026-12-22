@@ -552,6 +552,7 @@ fn shield_livery_uses_only_its_own_approved_markings() {
         class: ItemClass::Armor,
         appearance: "painted shield".into(),
         asset: Some(asset.clone()),
+        ranged: false,
     }];
     let mut palette = crate::Palette::default();
     assert_eq!(
@@ -583,6 +584,7 @@ fn attire_names_visible_armour_and_weapons_without_control_text() {
         class,
         appearance: appearance.into(),
         asset: None,
+        ranged: false,
     };
     let attire = Attire::of(&[
         piece("body_armor", ItemClass::Armor, "ring\u{1b} mail"),

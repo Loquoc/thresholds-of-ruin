@@ -529,6 +529,8 @@ pub fn wearing(palette: &Palette, worn: &[WornView]) -> Wearing {
             .resolve(items(), piece.asset.as_deref())
             .copied()
             .unwrap_or(match piece.class {
+                // An unfamiliar weapon still shows whether it shoots.
+                ItemClass::Weapon if piece.ranged => ItemModel::Shortbow,
                 ItemClass::Weapon => ItemModel::ShortSword,
                 _ => ItemModel::RingMail,
             });
@@ -780,7 +782,20 @@ mod tests {
             class,
             appearance: "seen".into(),
             asset: Some(asset.into()),
+            ranged: false,
         }
+    }
+
+    #[test]
+    fn an_unfamiliar_weapon_that_shoots_is_drawn_as_a_bow() {
+        let palette = Palette::default();
+        let mut bow = piece("weapon", 0, ItemClass::Weapon, "item.weapon.unknown");
+        bow.ranged = true;
+        let blade = piece("weapon", 1, ItemClass::Weapon, "item.weapon.unknown");
+        assert_eq!(
+            wearing(&palette, &[bow, blade]).weapons,
+            [Some(ItemModel::Shortbow), Some(ItemModel::ShortSword)]
+        );
     }
 
     #[test]

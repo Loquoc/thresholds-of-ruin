@@ -297,11 +297,14 @@ item classes and unidentified items cannot disclose corpse metadata. Full views
 and deltas carry the same appearance facts.
 
 A disclosed creature's actor entries, and `self_appearance`, list what it visibly
-wears and holds as `worn: [{slot, occurrence?, class, appearance, asset?}]`. That
+wears and holds as `worn: [{slot, occurrence?, class, appearance, asset?, ranged?}]`. That
 is at most 64 entries in canonical slot order, and every cell of one body repeats
 the same list. Each entry names the rules slot, which of that body's sockets of
 the slot it fills (0 when omitted), and the item's class, unidentified appearance
-and asset: no more than the item shows on the ground. Only weapons and armour
+and asset: no more than the item shows on the ground. `ranged: true` marks a
+weapon that shoots, such as a bow, whose shape shows it; it is omitted
+otherwise, including for weapons that may also be thrown. Clients draw an
+unfamiliar ranged weapon as a bow rather than a blade. Only weapons and armour
 are listed. Rings, amulets and other classes never are, and neither is any
 private fact such as enchantment, curse or true name. Anonymous contacts,
 guises and hallucinated figures carry no list, and corpse appearances are always empty. An absent or empty
@@ -358,7 +361,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":96,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":97,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and

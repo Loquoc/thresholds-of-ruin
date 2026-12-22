@@ -1071,6 +1071,7 @@ fn look_names_what_a_creature_visibly_wears_and_holds() {
             class,
             appearance: appearance.into(),
             asset: None,
+            ranged: false,
         };
         for actor in &mut o.visible_actors {
             if actor.name == "ruin scout" {
@@ -1899,6 +1900,7 @@ fn livery_is_visible_on_guards_and_captured_shields_without_overwriting_the_guar
         occurrence: 0,
         appearance: "shield".into(),
         asset: Some(shield.clone()),
+        ranged: false,
     });
     let item = &mut o.ground_items[0].item;
     item.asset = Some(shield.clone());

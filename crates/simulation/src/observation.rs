@@ -720,6 +720,20 @@ pub struct WornView {
     pub class: crate::ItemClass,
     pub appearance: String,
     pub asset: Option<String>,
+    /// A weapon that shoots, such as a bow: its shape shows it, whatever it
+    /// is called. Thrown weapons are not marked, since they serve in hand too.
+    pub ranged: bool,
+}
+
+/// Whether a held item visibly shoots: a weapon with a launcher, such as a
+/// bow. Its shape shows that whatever the item is called.
+pub(crate) fn shoots(item: &crate::ItemSpec) -> bool {
+    item.class == crate::ItemClass::Weapon
+        && item
+            .equipment
+            .as_ref()
+            .and_then(|equipment| equipment.weapon_profile.as_ref())
+            .is_some_and(|profile| profile.launcher.is_some())
 }
 
 /// Classes whose equipped items are visible on the body.
@@ -745,6 +759,7 @@ impl Game {
                     class: item.class,
                     appearance: item.appearance.clone(),
                     asset: item.asset.clone(),
+                    ranged: shoots(item),
                 })
             })
             .collect();

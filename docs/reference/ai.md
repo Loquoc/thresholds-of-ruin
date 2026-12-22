@@ -515,13 +515,14 @@ holds the weights.
 **Choosing a foe.** With `threat_targeting` (default on), a creature ranks the
 visible hostiles it may target by a score, lower first: two points per
 remembered route step, plus eight unless the foe struck it in the current bout,
-plus its disclosed injury band (three for healthy down to none for near
-death). An undisclosed injury counts as healthy. It turns from its current foe
+plus four unless it visibly holds a weapon that shoots (the worn row's
+`ranged` mark), plus its disclosed injury band (three for healthy down to none
+for near death). An undisclosed injury counts as healthy, and a foe whose true
+form is not disclosed shows no weapon. It turns from its current foe
 only to one that scores at least four lower, so it does not turn back and forth
 between two that score about the same. A strike still makes the striker the
 creature's foe, as before, unless the creature is fighting a visible foe that
-struck it in this bout. A visible ranged weapon is not scored: appearance does
-not disclose one.
+struck it in this bout.
 
 **Foe memory.** A creature remembers up to four foes that struck it, by their
 disclosed reference: how much health the current bout took and when they last
