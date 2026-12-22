@@ -3190,6 +3190,64 @@ fn folded_primaries(b: &mut Builder, side: f32, quills: Vec3) {
     }
 }
 
+// The terminal crust grows away from the final knuckle. Its nodules share
+// a continuous core rather than reading as beads suspended off the tendril.
+const AQUATOR_TIP_AXIS: Vec3 = Vec3::new(0.0, -0.8, 0.6);
+
+fn aquator_tip_sculpt(at: Vec3) -> Sculpt {
+    let axis = AQUATOR_TIP_AXIS;
+    let across = Vec3::X;
+    let radial = axis.cross(across);
+    let point = |t: f32| at + axis * t;
+    let mut tip = Sculpt::default();
+    tip.add(Capsule(point(-0.008), point(0.043), 0.012, 0.027), 0.0)
+        .add(Capsule(point(0.043), point(0.091), 0.027, 0.013), 0.006);
+    for k in 0..7 {
+        let t = k as f32 / 6.0;
+        let a = k as f32 * 2.4;
+        let off = (across * a.cos() + radial * a.sin()) * (0.012 + 0.010 * (PI * t).sin());
+        let center = point(0.022 + 0.058 * t) + off;
+        tip.add(
+            Ellipsoid(center, Vec3::splat(0.012 + 0.007 * (PI * t).sin())),
+            0.005,
+        );
+    }
+    tip
+}
+
+fn aquator_tendril_tip(b: &mut Builder, at: Vec3, teal: Vec3, rust: Vec3) {
+    aquator_tip_sculpt(at).mesh(
+        b,
+        at + Vec3::new(-0.062, -0.128, -0.036),
+        at + Vec3::new(0.062, 0.042, 0.095),
+        0.0055,
+        &|point, normal| {
+            let along = (point - at).dot(AQUATOR_TIP_AXIS);
+            let crust = pigment_edge(along, 0.018, 0.012);
+            let mineral = rust * (0.91 + 0.16 * pigment_edge(normal.y, 0.15, 0.45));
+            teal.lerp(mineral, crust)
+        },
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn aquator_tendril_crust_stays_joined_to_its_root() {
+    let at = Vec3::new(0.0, -0.05, 0.07);
+    let tip = aquator_tip_sculpt(at);
+    for i in -1..=10 {
+        assert!(tip.distance(at + AQUATOR_TIP_AXIS * (i as f32 * 0.008)) < 0.0);
+    }
+    assert!(tip.distance(at + AQUATOR_TIP_AXIS * 0.13) > 0.0);
+    let mut mesh = Builder::default();
+    aquator_tendril_tip(&mut mesh, at, Vec3::Y, Vec3::X);
+    let triangles = mesh.surface_triangles().count();
+    assert!(
+        (200..2_250).contains(&triangles),
+        "{triangles} crust triangles"
+    );
+}
+
 /// Two long sensing tendrils hang from the aquator's cheeks, each a chain of
 /// posable segments ending in a knobbly, rust-encrusted tip.
 fn aquator_tendrils(kit: &mut Kit, l: &Look, head: Entity) {
@@ -3210,18 +3268,7 @@ fn aquator_tendrils(kit: &mut Kit, l: &Look, head: Entity) {
                 );
                 p.matte.blob(Vec3::ZERO, Vec3::splat(r * 1.1), 0, 0.0, teal);
                 if last {
-                    for n in 0..9 {
-                        let a = n as f32 * 2.4;
-                        let off =
-                            Vec3::new(a.cos() * 0.025, -0.01 * n as f32, 0.04 + a.sin() * 0.02);
-                        p.matte.blob(
-                            STEP + off,
-                            Vec3::splat(0.024),
-                            n as u64,
-                            0.25,
-                            rust * (0.85 + 0.25 * rand(111, n)),
-                        );
-                    }
+                    aquator_tendril_tip(&mut p.matte, STEP, teal, rust);
                 }
             });
             let e = kit
