@@ -1473,11 +1473,15 @@ these fields configure permissions, not a separate combat engine.
 
 A species may author a `behavior` record. Its resolved policy contains
 `disposition`, `idle`, `memory_ticks`, `doors`, `care`, `equipment`, `loot`,
-`gold`, `flee_percent`, `investigate`, `alarm` and `group_tactics`. Omitting behavior gives conservative passive acquisition with
+`gold`, `flee_percent`, `investigate`, `alarm`, `group_tactics`,
+`threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush` and
+`ranged_style`. Omitting behavior gives conservative passive acquisition with
 exploration, a 1,000-tick memory, no door use, care, equipment, looting or Gold
 interest, a 25% Health flee threshold, and investigation of heard sounds, alarm
-shouts and group tactics left on. Omitted `investigate`, `alarm` and
-`group_tactics` fields default to on. Disposition and the actor-active memory bound remain species-owned
+shouts, group tactics, threat targeting and ground use left on, bravery 50,
+dangerous foes at 30% and keep-distance ranged positioning. Omitted
+`investigate`, `alarm`, `group_tactics`, `threat_targeting` and `use_ground`
+fields default to on, and an omitted `ambush` to off. Disposition and the actor-active memory bound remain species-owned
 through controller changes; see
 [behavior and provocation](creature-rules.md#creature-behavior-and-provocation).
 
@@ -1503,6 +1507,12 @@ Unknown names and invalid values are rejected.
 | `investigate` | Heed heard sounds by installing an alert even when not `mean`; default on. See [sound](ai.md#sound) |
 | `alarm` | Shout to allies on first engaging a foe, waking them; default on |
 | `group_tactics` | Coordinate with visible allies: approach free sides of a target, hold back when allies have them all, step clear of an ally blocking a ray, retreat toward allies; default on. See [group tactics](ai.md#group-tactics) |
+| `threat_targeting` | Choose among visible foes by threat and switch only for a clearly better one; default on. See [judgment](ai.md#judgment) |
+| `bravery` | 0 through 100; scales how much fear moves the flee threshold, and 100 is fearless; default 50 |
+| `danger_percent` | 0 through 100; a foe taking this share of maximum Health in one bout is remembered as dangerous, and 0 remembers none; default 30 |
+| `use_ground` | Close a door behind it when fleeing, if `doors` allows, and hold a doorway or corridor cell when outnumbered; default on |
+| `ambush` | On an alert with no foe in view, wait beside a door on the sound's side instead of investigating; default off |
+| `ranged_style` | `keep_distance` steps back from a target closing in while a ray keeps it in range; `default` steps out of melee once; default `keep_distance` |
 
 `wait` still permits useful care, equipment changes, pickup underfoot and
 opening reachable doors when the corresponding policies allow them. It does not suppress hostile acquisition,

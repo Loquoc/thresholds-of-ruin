@@ -196,4 +196,15 @@ impl Outcome {
     pub(crate) fn target_participated(&self) -> bool {
         self.participation.target_participated() || self.target_rider_participated
     }
+    /// Health this primary's own resolved effects took from its target.
+    pub(crate) fn health_damage(&self) -> u64 {
+        self.effects
+            .iter()
+            .map(|effect| match effect {
+                super::ResolvedEffect::Damage { amount } => u64::from(*amount),
+                super::ResolvedEffect::DirectHealthLoss { amount } => *amount,
+                _ => 0,
+            })
+            .fold(0, u64::saturating_add)
+    }
 }

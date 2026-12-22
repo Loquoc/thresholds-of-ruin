@@ -32,7 +32,7 @@ const AROUND: [[i64; 3]; 8] = [
 ];
 
 /// Steps between two locations by king moves, if they share a region and level.
-fn chebyshev(a: Location, b: Location) -> Option<u32> {
+pub(super) fn chebyshev(a: Location, b: Location) -> Option<u32> {
     (a.region == b.region && a.position.z == b.position.z).then(|| {
         a.position
             .x
@@ -52,7 +52,7 @@ fn squared(a: Location, b: Location) -> Option<u64> {
 }
 
 /// Distance from `at` to the nearest of `cells`; unrelated cells are farthest.
-fn nearest(at: Location, cells: &BTreeSet<Location>) -> u32 {
+pub(super) fn nearest(at: Location, cells: &BTreeSet<Location>) -> u32 {
     cells
         .iter()
         .filter_map(|cell| chebyshev(at, *cell))
@@ -80,7 +80,7 @@ impl Game {
     }
 
     /// The disclosed body cells of `target`.
-    fn disclosed_body(target: ActorId, view: &Observation) -> BTreeSet<Location> {
+    pub(super) fn disclosed_body(target: ActorId, view: &Observation) -> BTreeSet<Location> {
         view.visible_actors
             .iter()
             .filter(|row| row.id == target && row.disclosure == ActorDisclosure::Creature)
@@ -280,7 +280,7 @@ impl Game {
 
 /// Disclosed floor and walls, and which floor is a passage others may need.
 /// Undisclosed cells are neither, so the edge of sight is not a passage.
-struct Passages {
+pub(super) struct Passages {
     open: BTreeSet<Location>,
     walls: BTreeSet<Location>,
 }
@@ -289,7 +289,7 @@ impl Passages {
     /// North, east, south and west, so opposite sides are two apart.
     const ORTHOGONAL: [[i32; 2]; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
-    fn new(view: &Observation) -> Self {
+    pub(super) fn new(view: &Observation) -> Self {
         let (walls, open) = view
             .visible_cells
             .iter()
@@ -315,7 +315,7 @@ impl Passages {
 
     /// A doorway or corridor cell: open floor between disclosed walls on
     /// opposite sides.
-    fn narrow(&self, at: Location) -> bool {
+    pub(super) fn narrow(&self, at: Location) -> bool {
         let wall =
             Self::orthogonal(at).map(|next| next.is_some_and(|next| self.walls.contains(&next)));
         self.open.contains(&at) && ((wall[0] && wall[2]) || (wall[1] && wall[3]))

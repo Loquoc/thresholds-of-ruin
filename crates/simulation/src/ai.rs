@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tor_world::{Direction, Location};
 
-fn low_health(current: u64, maximum: u64, percent: u32) -> bool {
+pub(crate) fn low_health(current: u64, maximum: u64, percent: u32) -> bool {
     u128::from(current) * 100 <= u128::from(maximum) * u128::from(percent)
 }
 
@@ -230,6 +230,8 @@ mod exploration;
 mod flight_safety;
 #[path = "ai_group_tactics.rs"]
 mod group_tactics;
+#[path = "ai_judgment.rs"]
+mod judgment;
 #[path = "ai_projectiles.rs"]
 mod projectiles;
 #[path = "ai_search.rs"]
@@ -415,10 +417,10 @@ impl Game {
             &mut gold_choice,
         )?;
         let encounter::EncounterFacts {
-            sensed_target,
             threat,
             alert,
             health: (hp, max),
+            ..
         } = encounter;
         // A suspended prefix cannot be replaced by new healing, gear or attacks.
         // Only a chosen ordinary retreat can abandon it, paying the whole tail.
@@ -470,6 +472,16 @@ impl Game {
         }
         if ai.state == State::Flee {
             let threat = threat.expect("flee has a disclosed or remembered threat");
+            // Shut a door behind it before running on; paid prefixes still
+            // escape through the ordinary atomic Move below.
+            if committed.is_none() && ai.profile.doors && self.uses_ground(id) {
+                if let Some(door) = self.door_to_close_behind(id, threat, view) {
+                    return Some(AiDecision {
+                        tactic: Some(crate::diagnostics::Tactic::DoorClose),
+                        ..AiDecision::action(Action::SetDoor { door, open: false }, ai, behavior)
+                    });
+                }
+            }
             if let Some((direction, toward_ally)) = self.ai_retreat_direction(
                 id,
                 threat,
@@ -503,14 +515,22 @@ impl Game {
             &mut behavior,
             &snapshot,
             search.as_mut(),
-            sensed_target,
+            &encounter,
         ) {
             return Some(choice.decision(ai, behavior));
         }
-        let mut route = |destination| search.as_mut()?.route(destination).ok();
         // An anonymous cue licenses investigation only, never a target attack.
         if ai.state != State::Flee && behavior.engagement.is_none() {
             if let Some(at) = alert.filter(|at| *at != view.location) {
+                if policy.ambush {
+                    if let Some(action) = self.ambush_beside_door(id, at, view, search.as_mut()) {
+                        return Some(AiDecision {
+                            tactic: Some(crate::diagnostics::Tactic::Ambush),
+                            ..AiDecision::action(action, ai, behavior)
+                        });
+                    }
+                }
+                let mut route = |destination| search.as_mut()?.route(destination).ok();
                 if let Some(step) = route(at).and_then(|r| r.first().copied()) {
                     if self.actor_translation(id, step.direction).is_some() {
                         return Some(AiDecision::action(
@@ -523,6 +543,7 @@ impl Game {
             }
             ai.state = State::Search;
         }
+        let mut route = |destination| search.as_mut()?.route(destination).ok();
         if let Some(action) =
             self.choose_safe_acquisition(id, &ai, &snapshot, &mut route, &mut gold_choice)
         {

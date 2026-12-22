@@ -41,6 +41,8 @@ free equipment path or a reaction selected after inspecting a private result.
 | Species disposition and memory | Passive/Mean acquisition and actor-active engagement expiry; an AI profile does not replace these |
 | Species `investigate` and `alarm` | Whether heard sounds install alerts whatever the disposition, and whether first engagement shouts an alarm; both default on. See [sound](#sound) |
 | Species `group_tactics` | Whether the creature coordinates with visible allies; default on. See [group tactics](#group-tactics) |
+| Species `threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush` and `ranged_style` | Target choice, morale, dangerous-foe memory, door and passage use, waiting in ambush and keeping range. See [judgment](#judgment) |
+| Morale and foe memory | Saved fear that fades over actor-active time, and up to four foes that struck the creature, with the bout's damage. See [judgment](#judgment) |
 | Resolved profile | Independent idle, doors, care, equipment, useful loot, Gold and flee permissions; birth stock does not grant tactics |
 | Disclosed decision snapshot | Current visible actors/cells, owned inventory, permitted contacts/interactions; not hidden positions or defenses |
 | Personal navigation | Learned directed links, orientation and terrain, not unseen current topology |
@@ -126,12 +128,12 @@ because they might appear tactically better to an observer with hidden knowledge
 | 5 | Additional known-item care | No retained work; supported safe effects with a recorded useful outcome, using an ordinary Drink/Read plan |
 | 6 | Food care | Search, no visible hostile exposure, required nutrition not Nourished, no retained work and known carried food |
 | 7 | Erratic movement | No retained work and movement allowed: copied actor RNG selects only among disclosed legal translations |
-| 8 | Flee | Select a legal disclosed retreat using the current heuristic, preferring visible allies among equal steps. Without a committed prefix, a qualifying step ability may implement it; otherwise ordinary Move owns abandonment/debt |
+| 8 | Flee | Without a committed prefix, close an open door just passed between the creature and the threat. Otherwise select a legal disclosed retreat using the current heuristic, preferring visible allies among equal steps. Without a committed prefix, a qualifying step ability may implement it; otherwise ordinary Move owns abandonment/debt |
 | 9 | Resume committed paused prefix when no retreat chosen | Do not replace it with new gear/healing/attacks or repeat its first strike |
 | 10 | Proactive self-defense | Requires a current sensed engaged target and a narrowly recognized useful self-condition plan |
-| 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee, then a sidestep that clears a ray's line past an ally; basic attacks only when cornered in Flee |
-| 12 | Remembered pursuit | Outside Flee, with the target in sight, head for its own free side or hold back when allies have them all. Otherwise take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. At a lost target’s last sighting, or if its route becomes impassable, mobile pursuers search nearby until memory expires. |
-| 13 | Anonymous-alert investigation | Outside Flee and without engagement, route to licensed alert location; do not invent a target attack |
+| 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee (out of melee, or away from a target closing in), then a sidestep that clears a ray's line past an ally; basic attacks only when cornered in Flee |
+| 12 | Remembered pursuit | Outside Flee, with the target in sight, hold a doorway or corridor cell when outnumbered, otherwise head for its own free side or hold back when allies have them all. Otherwise take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. At a lost target’s last sighting, or if its route becomes impassable, mobile pursuers search nearby until memory expires. |
+| 13 | Anonymous-alert investigation | Outside Flee and without engagement, an ambusher waits beside a door on the sound's side; otherwise route to licensed alert location; do not invent a target attack |
 | 14 | Safe Search items | Equipment improvement, then useful nearby loot, then known Gold; each has policy and visible-hostile gates |
 | 15 | Doors | Search plus door permission and voluntary input: first disclosed reachable closed door |
 | 16 | Idle exploration | Search + Explore + voluntary input: increment proposed current-cell visits, continue a short remembered destination or pause once on arrival, otherwise select a disclosed destination; fall back to the established least-visited neighbor policy |
@@ -215,7 +217,9 @@ through a portal is not proof of support. It rejects unsupported orientation or
 gravity, unknown support, and positions adjacent to any disclosed hostile body
 cell, and preserves the admitted ability's effective range. Unsupported cases
 fall back to the ordinary policy rather than reading hidden topology. The actor
-replans next turn; this is not general kiting, a route planner or guaranteed safety.
+replans next turn; this is not a route planner or guaranteed safety. A
+keep-distance creature repeats the step while its target closes in; see
+[keeping range](#judgment).
 
 ## Limited two-step retreat
 
@@ -500,6 +504,79 @@ These choices read only disclosed rows and cells, never an undisclosed body,
 position or wall. The one fact read about a visible ally beyond its row is
 whether it is rooted or asleep.
 
+## Judgment
+
+Within the existing stages, a creature judges which foe to fight, how
+frightened to be and how to use the ground. Every input is a disclosed fact,
+its own state and memory, or an event it witnessed. Scores are integers with
+stable tie-breaks and draw nothing. The [judgment module](../../crates/simulation/src/ai_judgment.rs)
+holds the weights.
+
+**Choosing a foe.** With `threat_targeting` (default on), a creature ranks the
+visible hostiles it may target by a score, lower first: two points per
+remembered route step, plus eight unless the foe struck it in the current bout,
+plus its disclosed injury band (three for healthy down to none for near
+death). An undisclosed injury counts as healthy. It turns from its current foe
+only to one that scores at least four lower, so it does not turn back and forth
+between two that score about the same. A strike still makes the striker the
+creature's foe, as before, unless the creature is fighting a visible foe that
+struck it in this bout. A visible ranged weapon is not scored: appearance does
+not disclose one.
+
+**Foe memory.** A creature remembers up to four foes that struck it, by their
+disclosed reference: how much health the current bout took and when they last
+struck. Strikes less than 1000 ticks apart belong to one bout. A foe is
+forgotten 5000 ticks after its last strike, and a full memory drops the foe
+that struck least recently. A foe that takes at least `danger_percent` (default
+30, and 0 remembers none) of the creature's maximum health in one bout is
+dangerous. When a foe first proves dangerous, a creature with `alarm` shouts.
+Facing a dangerous foe, it keeps its distance whatever its `ranged_style`, and
+its morale suffers.
+
+**Morale.** The authored flee threshold is the base. Fear raises it: 40 points
+for seeing an ally die (its cell in the creature's own view) and 20 for one
+strike that takes a quarter or more of its maximum health. Fear fades one point
+per 50 ticks of the creature's own time and never exceeds 100. At decision
+time the odds in view add 15 points per visible foe beyond even odds, at most
+30, or take away up to 15 when allies outnumber foes; a dangerous foe adds 15
+and standing in its own lair takes away 10. The sum is scaled by
+`(100 - bravery) / 100` (default bravery 50) and added to the base, within 0
+and 100. Bravery 100, a base of 0 and scenarios without low-health flight, such
+as Rogue, keep the authored threshold unchanged and gain no fear. Morale only
+moves when the creature is hurt: at full health no threshold below 100 can
+frighten. Morale makes a creature flee, never surrender.
+
+**Doors and passages.** With `use_ground` (default on), a single-cell mobile
+creature uses the ground:
+
+- A fleeing creature allowed doors, without a committed prefix, closes an open
+  door beside it that is nearer the threat than it is and holds no disclosed
+  body, provided the threat is at least two moves away. Something it cannot
+  perceive may still block the door when the action runs; the choice then
+  becomes a Wait.
+- Outnumbered (at least two visible foes, more than it and its awake allies),
+  a creature pursuing a target it sees within six moves waits in a doorway or
+  corridor cell, or steps into one beside it that touches no disclosed
+  hostile, so its foes must come at it there.
+
+**Ambush.** A creature with `ambush` (default off: it is a trait, and making
+it universal would undo [investigation](#sound)) that has an alert but no foe
+waits beside the nearest visible door on the sound's side. It goes to the
+disclosed approach cell of that door, on its own side, nearest itself, and
+waits there until the alert ends. Without such a door or a known way there it
+investigates as usual.
+
+**Keeping range.** With `ranged_style = "keep_distance"` (the default), a
+creature whose funded ray prefers to stay out of melee steps back from its
+target while the target closes in, when the target is within three moves and a
+legal farther cell keeps it within the ray's range, under the same
+[positioning guard](#conservative-ranged-positioning). A target that is not
+closing in is shot. `"default"` keeps the single step out of melee.
+
+```toml
+behavior = { disposition = "mean", bravery = 100, ambush = true, ranged_style = "default" }
+```
+
 ## Behavior counts
 
 Each committed autonomous decision adds to thread-local behavior counters in
@@ -512,7 +589,12 @@ counts as a Wait. No decision reads these counters, and they are never saved.
 Arena reports attribute them to participants as `behavior`; `active_mob_bench`
 reports their totals. The bench also counts the decisions each
 [group tactic](#group-tactics) made: `ai_side_approaches`, `ai_hold_backs`,
-`ai_line_sidesteps` and `ai_ally_retreats`. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
+`ai_line_sidesteps` and `ai_ally_retreats`; and the [judgment](#judgment)
+decisions: `ai_doors_closed`, `ai_choke_holds`, `ai_ambush_waits`,
+`ai_kite_steps`, `ai_target_changes` (an engagement moved from one foe to
+another) and `ai_morale_flights` (flight that only morale caused). Two event
+counts complete them: `ai_deaths_witnessed`, per witness, and
+`ai_dangerous_foes`. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
 judge small maps by them.
 
 ## Verification map
@@ -524,6 +606,7 @@ Source/test witnesses are static evidence here, not newly executed results.
 | Pure choice and stable priorities | [ai.rs](../../crates/simulation/src/ai.rs), [decision tests](../../crates/simulation/src/ai.rs) |
 | Retained attack matching, explicit selection modes and fresh fallback | [attack selection](../../crates/simulation/src/ai_attack_selection.rs), [direct probe tests](../../crates/simulation/src/ai_attack_selection_tests.rs) |
 | Free sides, holding back, clear lines and retreat toward allies | [group tactics](../../crates/simulation/src/ai_group_tactics.rs), [group tactics tests](../../crates/simulation/src/ai_group_tactics_tests.rs) |
+| Threat targeting, morale, foe memory, doors, passages, ambush and keeping range | [judgment](../../crates/simulation/src/ai_judgment.rs), [strike and death hooks](../../crates/simulation/src/behavior.rs), [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) |
 | Retreat metric/frame boundaries and distinct ranged spacing | [tactical movement](../../crates/simulation/src/ai_tactical_movement.rs), [frame tests](../../crates/simulation/src/ai_tactical_movement_tests.rs), [flee contracts](../../crates/simulation/src/ai_flee_tests.rs) |
 | Idle visits, routes and permissions | [idle tests](../../crates/simulation/src/ai_idle_tests.rs), [hobgoblin host tests](../../crates/server/src/hobgoblin_roaming_tests.rs) |
 | Retained exploration interests and save/replay | [exploration tests](../../crates/simulation/src/ai_exploration_tests.rs), [checkpoint tests](../../crates/simulation/src/checkpoint.rs), [streaming tests](../../crates/simulation/src/streaming.rs), [ordinary process tests](../../scripts/test_ai_interactions_process.py) |

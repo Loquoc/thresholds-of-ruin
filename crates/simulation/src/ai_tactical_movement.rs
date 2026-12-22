@@ -246,6 +246,9 @@ impl Game {
 
     // Experimental conservative local positioning. Ordinary attack planning
     // proves own funding/cooldowns; the movement policy reads only disclosed cells.
+    // In melee, one step out to two cells away. With `keep`, also a step
+    // farther from a target within the keep range, still within the ray's
+    // range; the flag reports such a step.
     pub(super) fn ai_ranged_reposition(
         &self,
         actor: ActorId,
@@ -253,7 +256,8 @@ impl Game {
         sight: &[tor_world::SightCell],
         scene: &[tor_world::SightCell],
         view: &crate::Observation,
-    ) -> Option<Direction> {
+        keep: bool,
+    ) -> Option<(Direction, bool)> {
         let creature = self.creature(actor)?;
         // Ordinary melee-only actors never pay for a second attack-plan search.
         if !creature.derived().abilities.iter().any(|ability| {
@@ -271,8 +275,9 @@ impl Game {
         }) {
             return None;
         }
+        let in_melee = self.attack_available_in_scene(actor, target, sight);
         if self.condition_blocks_action(actor, &Action::Move(Direction::North))
-            || !self.attack_available_in_scene(actor, target, sight)
+            || !(in_melee || keep)
         {
             return None;
         }
@@ -365,106 +370,122 @@ impl Game {
         {
             return None;
         }
-        Direction::HORIZONTAL.into_iter().find(|direction| {
-            let Some((at, orientation)) = self.actor_translation(actor, *direction) else {
-                return false;
-            };
-            if at.region != target.region
-                || at.position.z != target.position.z
-                || orientation != origin.orientation
-                || distance(at, target) != 2
-                || distance(at, target) > u32::from(range)
-            {
-                return false;
+        let current = distance(view.location, target);
+        if !in_melee && current > super::judgment::KEEP_RANGE {
+            return None;
+        }
+        let wanted = |away: u32| {
+            if in_melee {
+                away == 2
+            } else {
+                away > current
             }
-            // An ordinary legal step may fall. Require presently disclosed solid
-            // ground, rather than predicting support using hidden destination state.
-            if !origin.locomotion().hovers() {
-                let Some(z) = at.position.z.checked_sub(1) else {
+        };
+        Direction::HORIZONTAL
+            .into_iter()
+            .find(|direction| {
+                let Some((at, orientation)) = self.actor_translation(actor, *direction) else {
                     return false;
                 };
-                let below = Location {
-                    region: at.region,
-                    position: tor_world::Position { z, ..at.position },
-                };
-                let support_offset = tor_world::rotate_vector(
-                    tor_world::inverse_rotation(origin.orientation),
-                    [
-                        i64::from(below.position.x) - i64::from(view.location.position.x),
-                        i64::from(below.position.y) - i64::from(view.location.position.y),
-                        i64::from(below.position.z) - i64::from(view.location.position.z),
-                    ],
-                );
-                // A location disclosed through a different occurrence is not
-                // proof of footing at this step. Use only the current chart,
-                // never a hidden topology query or hypothetical awareness.
-                if !scene.iter().any(|cell| {
-                    cell.physical
-                        && cell.wall
-                        && cell.location == below
-                        && cell.rotation == origin.orientation
-                        && [
-                            i64::from(cell.offset.x),
-                            i64::from(cell.offset.y),
-                            i64::from(cell.offset.z),
-                        ] == support_offset
-                }) || !view
-                    .visible_cells
-                    .iter()
-                    .any(|cell| cell.location == below && cell.wall)
+                if at.region != target.region
+                    || at.position.z != target.position.z
+                    || orientation != origin.orientation
+                    || !wanted(distance(at, target))
+                    || distance(at, target) > u32::from(range)
                 {
                     return false;
                 }
-            }
-            let Some(eye_z) = at.position.z.checked_add(origin.body.eye[2]) else {
-                return false;
-            };
-            // Every destination body cell must already be disclosed. ActorView
-            // has one row per disclosed hostile body cell, not just an anchor.
-            if origin.body.cells.iter().any(|cell| {
-                let Some(z) = at.position.z.checked_add(cell[2]) else {
-                    return true;
+                // An ordinary legal step may fall. Require presently disclosed solid
+                // ground, rather than predicting support using hidden destination state.
+                if !origin.locomotion().hovers() {
+                    let Some(z) = at.position.z.checked_sub(1) else {
+                        return false;
+                    };
+                    let below = Location {
+                        region: at.region,
+                        position: tor_world::Position { z, ..at.position },
+                    };
+                    let support_offset = tor_world::rotate_vector(
+                        tor_world::inverse_rotation(origin.orientation),
+                        [
+                            i64::from(below.position.x) - i64::from(view.location.position.x),
+                            i64::from(below.position.y) - i64::from(view.location.position.y),
+                            i64::from(below.position.z) - i64::from(view.location.position.z),
+                        ],
+                    );
+                    // A location disclosed through a different occurrence is not
+                    // proof of footing at this step. Use only the current chart,
+                    // never a hidden topology query or hypothetical awareness.
+                    if !scene.iter().any(|cell| {
+                        cell.physical
+                            && cell.wall
+                            && cell.location == below
+                            && cell.rotation == origin.orientation
+                            && [
+                                i64::from(cell.offset.x),
+                                i64::from(cell.offset.y),
+                                i64::from(cell.offset.z),
+                            ] == support_offset
+                    }) || !view
+                        .visible_cells
+                        .iter()
+                        .any(|cell| cell.location == below && cell.wall)
+                    {
+                        return false;
+                    }
+                }
+                let Some(eye_z) = at.position.z.checked_add(origin.body.eye[2]) else {
+                    return false;
                 };
-                !view.visible_cells.iter().any(|visible| {
-                    visible.location
-                        == Location {
-                            region: at.region,
-                            position: tor_world::Position { z, ..at.position },
-                        }
-                        && !visible.wall
-                })
-            }) {
-                return false;
-            }
-            if view
-                .visible_actors
-                .iter()
-                .filter(|other| self.perceived_hostile(actor, other.id, other.disclosure))
-                .any(|other| {
-                    other.location.region != at.region || distance(at, other.location) <= 1
-                })
-            {
-                return false;
-            }
-            // A completely disclosed clear rectangle is deliberately stricter
-            // than sight-line prediction; unseen cells cannot justify a move.
-            (at.position.x.min(target.position.x)..=at.position.x.max(target.position.x)).all(|x| {
-                (at.position.y.min(target.position.y)..=at.position.y.max(target.position.y)).all(
-                    |y| {
-                        (at.position.z..=eye_z).all(|z| {
-                            view.visible_cells.iter().any(|cell| {
-                                cell.location
-                                    == Location {
-                                        region: at.region,
-                                        position: tor_world::Position { x, y, z },
-                                    }
-                                    && !cell.wall
+                // Every destination body cell must already be disclosed. ActorView
+                // has one row per disclosed hostile body cell, not just an anchor.
+                if origin.body.cells.iter().any(|cell| {
+                    let Some(z) = at.position.z.checked_add(cell[2]) else {
+                        return true;
+                    };
+                    !view.visible_cells.iter().any(|visible| {
+                        visible.location
+                            == Location {
+                                region: at.region,
+                                position: tor_world::Position { z, ..at.position },
+                            }
+                            && !visible.wall
+                    })
+                }) {
+                    return false;
+                }
+                if view
+                    .visible_actors
+                    .iter()
+                    .filter(|other| self.perceived_hostile(actor, other.id, other.disclosure))
+                    .any(|other| {
+                        other.location.region != at.region || distance(at, other.location) <= 1
+                    })
+                {
+                    return false;
+                }
+                // A completely disclosed clear rectangle is deliberately stricter
+                // than sight-line prediction; unseen cells cannot justify a move.
+                (at.position.x.min(target.position.x)..=at.position.x.max(target.position.x)).all(
+                    |x| {
+                        (at.position.y.min(target.position.y)
+                            ..=at.position.y.max(target.position.y))
+                            .all(|y| {
+                                (at.position.z..=eye_z).all(|z| {
+                                    view.visible_cells.iter().any(|cell| {
+                                        cell.location
+                                            == Location {
+                                                region: at.region,
+                                                position: tor_world::Position { x, y, z },
+                                            }
+                                            && !cell.wall
+                                    })
+                                })
                             })
-                        })
                     },
                 )
             })
-        })
+            .map(|direction| (direction, !in_melee))
     }
 }
 

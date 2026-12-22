@@ -13,6 +13,6 @@
     "scripts/haunting.luau": "63f187bb1a72efab0c6d2711df47d3def3994f66ad3c9b22c35cfb8a571570e8"
   },
   "regions": 4,
-  "model_hash": "be136fc7621823ff534aec0153c2989e8bd070c546a329d68eb76fa33d10acad",
+  "model_hash": "48db22a3cf382ce03ed11407cd0bb99fa54f83a4fbcb6ba84af245bade6a748d",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

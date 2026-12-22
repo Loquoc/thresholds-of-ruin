@@ -4,6 +4,9 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 110 records each species' `group_tactics` behavior. Finish
+existing format-109 games with the [format-109 build](https://github.com/Loquoc/thresholds-of-ruin/blob/9b7713c51ff2fdf1fa8e6c0b8ed1de11c93ea3e9/README.md#play-from-source).
+
 Save format 109 records each species' `investigate` and `alarm` behavior.
 Finish existing format-108 games with the [format-108 build](https://github.com/Loquoc/thresholds-of-ruin/blob/ae6dcecc814d405e8212f5dbe302e5648dee2548/README.md#play-from-source).
 

@@ -1725,6 +1725,7 @@ impl Game {
             self.push_event(event, disclosure_origin.clone())?;
         }
         if let Some(death) = death {
+            let died_at = self.actors[&id].location;
             self.note_rogue_death(id, death.scoring_inventory);
             self.combat.input_boundaries.remove(&id);
             for item in death.inventory {
@@ -1746,6 +1747,7 @@ impl Game {
                 self.items.insert(death.corpse, death.body);
             }
             self.on_actor_death(id)?;
+            self.witness_death(id, died_at)?;
             if let Some(award) = death.award {
                 // Capture after death/claim retirement: never overwrite the
                 // owner's current conditions or its paid frozen strike prefix.

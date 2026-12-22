@@ -13,6 +13,6 @@
     "scripts/veil.luau": "e4d448b196b5cda649709d85b681e884bbc1c48298eb616405b7119d940cc662"
   },
   "regions": 2,
-  "model_hash": "0802546abe689a02f20996004cd4aa5ecdf0b6bf2fda35258ee94013aa9d57cf",
+  "model_hash": "ee237dd59abddcadc23d9d798fc3388a1306852ff214d31ca24df877c286aad6",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

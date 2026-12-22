@@ -3466,3 +3466,20 @@ required fields, so it still isolates gender. Two documentation tests also
 caught a stale ContentPackage number and a historical save-format mention:
 documentation defects, not stale tests. Each failing method ran once before its
 fix.
+
+## Morale and a fight that must reach a corpse
+
+Step 3 of the [AI behavior plan](../plans/ai-behavior.md) made morale move a
+creature's flee threshold by default. One process method failed on its first
+run: `test_adventure_process.AdventureProcesses.test_a_fight_is_told_blow_by_blow_and_the_corpse_can_be_taken`.
+After one heavy blow the first-dungeon ruin scout now loses its nerve, flees
+out of reach and never falls, so the method's later corpse pickup never
+started. That is the approved contract: a single strike costing a quarter of a
+creature's maximum Health frightens it. The method tests narration and pickup,
+not morale, so its copied package now gives the scout `bravery = 100`, which
+keeps the authored 25% threshold. It passes with that one change, which
+confirms morale as the cause. This is a stale test, not a production defect;
+the [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) own the
+morale contract. The documentation test also caught a historical save-format
+mention in the plan's step 2 notes: a documentation defect. Each failing method
+ran once before its fix.

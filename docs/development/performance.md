@@ -3196,6 +3196,33 @@ assignment's scan of the observation, about 1% of an AI command. The machine
 ran faster than for step 1, so compare only within one table. Not in the
 ledger, since it is a behavior change rather than an optimization.
 
+### Judgment, December 22, 2026
+
+Step 3 of the [AI behavior plan](../plans/ai-behavior.md) adds threat-scored
+target choice, morale, memory of dangerous foes, door closing, chokepoints,
+ambush and keeping range (see [judgment](../reference/ai.md#judgment)). Target
+scoring reuses the visible hostiles the decision already gathers. Morale and
+foe memory change only on a strike or a witnessed death.
+
+`scripts/perf_compare.py f1320f94 --case active-mobs --rounds 5 --order balanced`
+on December 22, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.280 / 0.709 ms | 0.276 / 0.679 ms (−1.2% / −4.3%) |
+| Player command | 320 | 1.079 / 6.127 ms | 1.074 / 5.945 ms (−0.5% / −3.0%) |
+| Player cycle | 320 | 87.5 / 106.8 ms | 86.9 / 102.2 ms (−0.7% / −4.3%) |
+| Workload | 5 | 5,611 / 5,749 ms | 5,616 / 5,737 ms (+0.1% / −0.2%) |
+
+Every behavior and work count matched the base, including 12,700 route
+searches, apart from the new counts, which were all zero: these monsters fight
+at full odds without fleeing, beside no door. Body cells computed rose by 1,520
+(0.1%), consideration work for judgment that changed no decision. Saved bytes
+grew by at most 4 KiB with the new fields. The five-sample save,
+resume and cold-activation timings spread widely in both builds (save p95 is
+one 218 ms round). The AI command change is within the round-to-round spread.
+Not in the ledger, since it is a behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

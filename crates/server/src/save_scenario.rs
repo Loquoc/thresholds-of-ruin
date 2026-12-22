@@ -2075,6 +2075,15 @@ enum BehaviorIdle {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(
+    remote = "crate::creature_authoring::RangedStyle",
+    rename_all = "snake_case"
+)]
+enum BehaviorRangedStyle {
+    Default,
+    KeepDistance,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(
     remote = "tor_simulation::rules::Interaction",
     rename_all = "snake_case"
 )]
@@ -2105,8 +2114,24 @@ struct BehaviorPolicy {
     investigate: bool,
     alarm: bool,
     group_tactics: bool,
+    threat_targeting: bool,
+    #[serde(deserialize_with = "stored_percent")]
+    bravery: u32,
+    #[serde(deserialize_with = "stored_percent")]
+    danger_percent: u32,
+    use_ground: bool,
+    ambush: bool,
+    #[serde(with = "mapped")]
+    ranged_style: crate::creature_authoring::RangedStyle,
 }
 
+fn stored_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if value > 100 {
+        return Err(serde::de::Error::custom("stored percentage exceeds 100"));
+    }
+    Ok(value)
+}
 fn stored_flee<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let value = u32::deserialize(d)?;
     if value > 100 {
@@ -4478,6 +4503,7 @@ string_remote!(
     ArmorMaterial => source::ArmorMaterial,
     BehaviorDisposition => crate::creature_authoring::Disposition,
     BehaviorIdle => crate::creature_authoring::IdleBehavior,
+    BehaviorRangedStyle => crate::creature_authoring::RangedStyle,
     AbilityInteraction => tor_simulation::rules::Interaction,
     ConditionLifecycle => tor_simulation::rules::ConditionLifecycle,
     ConditionRestriction => tor_simulation::rules::ConditionRestriction,
@@ -4729,7 +4755,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 39;
+const CONTENT_PACKAGE_FORMAT: u32 = 40;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.
@@ -4882,7 +4908,7 @@ mod ordered_strike_save_tests {
             tor_simulation::limits::NUMERIC as u64 + 1,
             u64::MAX,
         ] {
-            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true});
+            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true, "threat_targeting":true, "bravery":50, "danger_percent":30, "use_ground":true, "ambush":false, "ranged_style":"keep_distance"});
             assert_eq!(
                 crate::storage::codec::strict::<Owned<crate::creature_authoring::BehaviorPolicy>>(
                     &serde_json::to_vec(&value).unwrap()

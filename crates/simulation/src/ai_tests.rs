@@ -411,7 +411,8 @@ fn ranged_positioning_rejects_negative_eye_without_disclosure() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &view
+            &view,
+            false
         ),
         None
     );
@@ -465,7 +466,8 @@ fn ranged_positioning_requires_disclosed_destination_and_corridor() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &snapshot.view
+            &snapshot.view,
+            false
         )
         .is_some());
     let mut view = snapshot.view.clone();
@@ -476,7 +478,8 @@ fn ranged_positioning_requires_disclosed_destination_and_corridor() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &view
+            &view,
+            false
         ),
         None
     );
@@ -501,7 +504,8 @@ fn ranged_positioning_requires_upper_body_disclosure() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &snapshot.view
+            &snapshot.view,
+            false
         )
         .is_some());
     let mut view = snapshot.view.clone();
@@ -520,7 +524,8 @@ fn ranged_positioning_requires_upper_body_disclosure() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &view
+            &view,
+            false
         ),
         None
     );
@@ -536,7 +541,8 @@ fn ranged_positioning_requires_intermediate_corridor_disclosure() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &snapshot.view
+            &snapshot.view,
+            false
         )
         .is_some());
     let mut view = snapshot.view.clone();
@@ -555,7 +561,8 @@ fn ranged_positioning_requires_intermediate_corridor_disclosure() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &view
+            &view,
+            false
         ),
         None
     );
@@ -571,7 +578,8 @@ fn ranged_positioning_requires_support_occurrence_not_location_alias() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &snapshot.view
+            &snapshot.view,
+            false
         )
         .is_some());
     // Projection-boundary witness: location-only public rows remain, but
@@ -593,7 +601,8 @@ fn ranged_positioning_requires_support_occurrence_not_location_alias() {
             ActorId(1),
             &snapshot.sight,
             &scene,
-            &snapshot.view
+            &snapshot.view,
+            false
         ),
         None
     );
@@ -624,7 +633,8 @@ fn ranged_positioning_rejects_non_downward_current_gravity() {
                 ActorId(1),
                 &snapshot.sight,
                 &snapshot.scene,
-                &snapshot.view
+                &snapshot.view,
+                false
             ),
             None,
             "unsupported current gravity {gravity:?}"
@@ -681,9 +691,10 @@ fn ranged_positioning_physical_downward_portal_boundary() {
                 ActorId(1),
                 &snapshot.sight,
                 &snapshot.scene,
-                &snapshot.view
+                &snapshot.view,
+                false
             ),
-            Some(Direction::East)
+            Some((Direction::East, false))
         );
     }
 }
@@ -781,7 +792,8 @@ fn ranged_positioning_ledge_guard() {
             ActorId(1),
             &snapshot.sight,
             &snapshot.scene,
-            &snapshot.view
+            &snapshot.view,
+            false
         ),
         None
     );

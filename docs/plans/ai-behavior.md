@@ -652,7 +652,40 @@ defaults. The remaining open decisions take the proposed values:
     flight chart and takes the first qualifying step in direction order.
   - Allies are the same nonempty faction, as in step 1, until step 5's
     `allies` relation.
-  - Compatibility: save format 110 and ContentPackage 39 record
+  - Compatibility: the save and ContentPackage formats record
     `group_tactics`; the scenario format and ruleset are unchanged, as in
     step 1. The scenario format stays 39, because its strict parser
     already refuses the fields in older builds, and the ruleset is unchanged.
+- **Step 3, judgment (3a–3d):** implemented
+  ([judgment](../reference/ai.md#judgment)). Threat targeting, morale, foe
+  memory and ground use are on by default; ambush is a trait, off by default.
+  Rogue keeps never fleeing (Decision E), and its monsters get threat
+  targeting, foe memory, ground use and keeping range. On `active-mobs` the AI
+  command median is 1.2% faster than step 2, within the round spread, with
+  identical work counts and no judgment tactic firing
+  ([performance](../development/performance.md#judgment-december-22-2026)).
+  The Rogue encounter study over seeds 0–15 again judged 130 ratios with 109
+  within ±35%, and no species measured differently: Rogue disables flight,
+  and each study fight is one monster against one hero in the open.
+  Departures from the proposal:
+  - Target scores weigh route steps, the injury band and a strike in the
+    current bout, with fixed weights rather than authored ones. Adjacency is
+    the one-step case of route length. Appearance discloses no ranged weapon,
+    so that term is absent.
+  - A strike makes the striker the creature's foe, as before, unless the
+    creature is fighting a visible foe that struck it in this bout.
+  - Morale has no pack-leader term until step 5's packs. The lair stands in
+    for the pack. A `flee_percent` of 0, `bravery` 100, or a scenario without
+    low-Health flight leaves the authored threshold and gathers no fear, and
+    morale moves only a hurt creature.
+  - A dangerous foe makes a creature keep its distance rather than prefer
+    ranged attacks in general, adds to its morale threshold and makes it shout
+    once, when the foe first proves dangerous.
+  - Door closing applies only to an open door beside the fleeing creature,
+    nearer the threat; a chokepoint is a doorway or corridor cell, using step
+    2's passage test.
+  - Ambush defaults off. As a default it would undo step 1's investigation.
+  - The lookahead (3e) stays in step 6, as the delivery order has it.
+  - Compatibility: the save and ContentPackage formats record the six new
+    species fields and the per-creature morale and foe memory. The scenario
+    format and ruleset are unchanged, as in steps 1 and 2.

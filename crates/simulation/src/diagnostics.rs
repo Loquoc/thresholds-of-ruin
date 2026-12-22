@@ -276,6 +276,22 @@ work_counters! {
     ai_line_sidesteps,
     /// Retreat steps that a visible ally decided among equally good ones.
     ai_ally_retreats,
+    /// Doors a fleeing creature closed behind it.
+    ai_doors_closed,
+    /// Decisions that held, or stepped into, a narrow passage while outnumbered.
+    ai_choke_holds,
+    /// Decisions that waited beside a door, or stepped toward one, on an alert.
+    ai_ambush_waits,
+    /// Steps back from an approaching target that keep it in range.
+    ai_kite_steps,
+    /// Decisions that moved an engagement from one foe to another.
+    ai_target_changes,
+    /// Flee decisions that only morale caused, not the authored threshold.
+    ai_morale_flights,
+    /// Allies seen dying, counted once per witness.
+    ai_deaths_witnessed => ai_death_witnessed(),
+    /// Foes newly remembered as dangerous.
+    ai_dangerous_foes => ai_dangerous_foe(),
 }
 
 /// Which group tactic chose a committed decision.
@@ -285,6 +301,10 @@ pub(crate) enum Tactic {
     HoldBack,
     LineSidestep,
     AllyRetreat,
+    DoorClose,
+    ChokeHold,
+    Ambush,
+    KeepDistance,
 }
 
 fn add(counter: impl FnOnce(&Counters) -> &Cell<usize>, amount: usize) {
@@ -319,6 +339,8 @@ pub(crate) struct AiCommitted {
     pub blocked: bool,
     pub escaped: bool,
     pub engagement_started: bool,
+    pub target_changed: bool,
+    pub morale_flight: bool,
     pub tactic: Option<Tactic>,
 }
 
@@ -332,6 +354,8 @@ pub(crate) fn ai_committed(decision: AiCommitted) {
         blocked,
         escaped,
         engagement_started,
+        target_changed,
+        morale_flight,
         tactic,
     } = decision;
     add(|c| &c.ai_decisions, 1);
@@ -353,7 +377,13 @@ pub(crate) fn ai_committed(decision: AiCommitted) {
         Some(Tactic::HoldBack) => add(|c| &c.ai_hold_backs, 1),
         Some(Tactic::LineSidestep) => add(|c| &c.ai_line_sidesteps, 1),
         Some(Tactic::AllyRetreat) => add(|c| &c.ai_ally_retreats, 1),
+        Some(Tactic::DoorClose) => add(|c| &c.ai_doors_closed, 1),
+        Some(Tactic::ChokeHold) => add(|c| &c.ai_choke_holds, 1),
+        Some(Tactic::Ambush) => add(|c| &c.ai_ambush_waits, 1),
+        Some(Tactic::KeepDistance) => add(|c| &c.ai_kite_steps, 1),
     }
+    add(|c| &c.ai_target_changes, usize::from(target_changed));
+    add(|c| &c.ai_morale_flights, usize::from(morale_flight));
 }
 
 pub(crate) fn item_view(concealed: bool) {

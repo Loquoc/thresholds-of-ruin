@@ -468,6 +468,22 @@ impl<'de> Deserialize<'de> for IdleBehavior {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RangedStyle {
+    Default,
+    KeepDistance,
+}
+impl<'de> Deserialize<'de> for RangedStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "default" => Ok(Self::Default),
+            "keep_distance" => Ok(Self::KeepDistance),
+            _ => Err(serde::de::Error::custom("invalid RangedStyle")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BehaviorPolicy {
     pub disposition: Disposition,
@@ -482,6 +498,12 @@ pub struct BehaviorPolicy {
     pub investigate: bool,
     pub alarm: bool,
     pub group_tactics: bool,
+    pub threat_targeting: bool,
+    pub bravery: u32,
+    pub danger_percent: u32,
+    pub use_ground: bool,
+    pub ambush: bool,
+    pub ranged_style: RangedStyle,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -512,11 +534,28 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             alarm: bool,
             #[serde(default = "default_true")]
             group_tactics: bool,
+            #[serde(default = "default_true")]
+            threat_targeting: bool,
+            #[serde(default = "default_bravery")]
+            bravery: u32,
+            #[serde(default = "default_danger")]
+            danger_percent: u32,
+            #[serde(default = "default_true")]
+            use_ground: bool,
+            #[serde(default)]
+            ambush: bool,
+            #[serde(default = "default_ranged_style")]
+            ranged_style: RangedStyle,
         }
         let fields: Fields = named_map(d)?;
         if fields.memory_ticks > s::limits::NUMERIC as u64 || fields.flee_percent > 100 {
             return Err(serde::de::Error::custom(
                 "invalid behavior memory or flee threshold",
+            ));
+        }
+        if fields.bravery > 100 || fields.danger_percent > 100 {
+            return Err(serde::de::Error::custom(
+                "behavior bravery and danger_percent are percentages",
             ));
         }
         Ok(Self {
@@ -532,6 +571,12 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             investigate: fields.investigate,
             alarm: fields.alarm,
             group_tactics: fields.group_tactics,
+            threat_targeting: fields.threat_targeting,
+            bravery: fields.bravery,
+            danger_percent: fields.danger_percent,
+            use_ground: fields.use_ground,
+            ambush: fields.ambush,
+            ranged_style: fields.ranged_style,
         })
     }
 }
@@ -550,6 +595,15 @@ fn default_memory() -> u64 {
 fn default_flee() -> u32 {
     25
 }
+fn default_bravery() -> u32 {
+    50
+}
+fn default_danger() -> u32 {
+    30
+}
+fn default_ranged_style() -> RangedStyle {
+    RangedStyle::KeepDistance
+}
 impl Default for BehaviorPolicy {
     fn default() -> Self {
         Self {
@@ -565,6 +619,12 @@ impl Default for BehaviorPolicy {
             investigate: true,
             alarm: true,
             group_tactics: true,
+            threat_targeting: true,
+            bravery: default_bravery(),
+            danger_percent: default_danger(),
+            use_ground: true,
+            ambush: false,
+            ranged_style: default_ranged_style(),
         }
     }
 }
@@ -590,6 +650,15 @@ impl BehaviorPolicy {
             investigate: self.investigate,
             alarm: self.alarm,
             group_tactics: self.group_tactics,
+            threat_targeting: self.threat_targeting,
+            bravery: self.bravery,
+            danger_percent: self.danger_percent,
+            use_ground: self.use_ground,
+            ambush: self.ambush,
+            ranged_style: match self.ranged_style {
+                RangedStyle::Default => s::behavior::RangedStyle::Default,
+                RangedStyle::KeepDistance => s::behavior::RangedStyle::KeepDistance,
+            },
         }
     }
 }
@@ -1952,6 +2021,58 @@ mod awareness_authoring_tests {
         );
         assert!(toml::from_str::<BehaviorPolicy>("group_tactics = 1\n").is_err());
         assert!(toml::from_str::<BehaviorPolicy>("investigate = 'yes'\n").is_err());
+    }
+
+    #[test]
+    fn judgment_behavior_defaults_on_and_compiles_authored_opt_outs() {
+        use tor_simulation::behavior::RangedStyle as Compiled;
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source).unwrap();
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            (
+                policy.threat_targeting,
+                policy.bravery,
+                policy.danger_percent,
+                policy.use_ground,
+                policy.ambush,
+                policy.ranged_style,
+            )
+        };
+        assert_eq!(
+            compiled(None),
+            (true, 50, 30, true, false, Compiled::KeepDistance),
+            "omitted fields take the judgment defaults; ambush is a trait"
+        );
+        assert_eq!(
+            compiled(Some(json!({
+                "threat_targeting": false,
+                "bravery": 100,
+                "danger_percent": 0,
+                "use_ground": false,
+                "ambush": true,
+                "ranged_style": "default",
+            }))),
+            (false, 100, 0, false, true, Compiled::Default)
+        );
+        for rejected in [
+            "bravery = 101\n",
+            "danger_percent = 101\n",
+            "ranged_style = 'kite'\n",
+            "ambush = 'yes'\n",
+        ] {
+            assert!(
+                toml::from_str::<BehaviorPolicy>(rejected).is_err(),
+                "{rejected}"
+            );
+        }
     }
 }
 

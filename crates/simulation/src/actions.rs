@@ -306,11 +306,22 @@ impl Game {
             .ai
             .get(&id)
             .is_some_and(|current| current.state == State::Flee);
-        let was_engaged = self
+        let engaged = self
             .actors
             .get(&id)
-            .and_then(|actor| actor.engagement_at(self.actor_clock(id)))
-            .is_some();
+            .and_then(|actor| actor.engagement_at(self.actor_clock(id)));
+        let was_engaged = engaged.is_some();
+        let flee_percent = self
+            .combat
+            .ai
+            .get(&id)
+            .map_or(0, |ai| ai.profile.flee_percent);
+        let morale_flight = ai.state == State::Flee
+            && self.forced_flee_location(id).is_none()
+            && self.health(id).is_some_and(|(hp, max)| {
+                !(self.scenario_capabilities().low_health_flight
+                    && crate::ai::low_health(hp, max, flee_percent))
+            });
         crate::diagnostics::AiCommitted {
             attack: ai.state == State::Attack,
             flee: ai.state == State::Flee,
@@ -320,6 +331,12 @@ impl Game {
             blocked,
             escaped: was_flee && ai.state != State::Flee,
             engagement_started: !was_engaged && behavior.engagement.is_some(),
+            target_changed: engaged
+                .zip(behavior.engagement)
+                .is_some_and(|(before, after)| {
+                    (before.target, before.reference) != (after.target, after.reference)
+                }),
+            morale_flight,
             tactic,
         }
     }
@@ -377,6 +394,8 @@ impl Game {
                 .preparation(actor)
                 .is_some_and(|pending| pending.plan == *plan);
             !resuming && self.item_allocation(plan) == Err(GameError::ItemUnavailable)
+        } else if let Action::SetDoor { door, open: false } = decision.action {
+            self.ai_door_close_obstructed(door)
         } else if let Action::Take { item, quantity } = &decision.action {
             // Loot selection sees physical items only. A privately held source
             // may be temporarily unavailable at this actual execution boundary.
@@ -391,6 +410,17 @@ impl Game {
             decision.enter_lair_sleep = false;
         }
         Ok(Some(decision))
+    }
+
+    /// A fleeing creature closes only a door with no disclosed body in it;
+    /// something it cannot perceive may still block the door here, and the
+    /// choice then becomes a Wait.
+    pub(crate) fn ai_door_close_obstructed(&self, door: u64) -> bool {
+        self.world.door_location(door).is_some_and(|location| {
+            self.world
+                .door(location)
+                .is_some_and(|current| self.door_obstructed(location, current.height))
+        })
     }
 
     fn record_projectile_numeric_refusal(&mut self, actor: ActorId, refused: bool) {
