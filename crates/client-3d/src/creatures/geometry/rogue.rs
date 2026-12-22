@@ -81,19 +81,7 @@ mod feather_tests {
                         0.032,
                     )
                 };
-                covert_rows(
-                    &mut parts.matte,
-                    wrist,
-                    chord,
-                    outward,
-                    width,
-                    if folded {
-                        Coverts::Raised
-                    } else {
-                        Coverts::Seated
-                    },
-                    BONE,
-                );
+                covert_rows(&mut parts.matte, wrist, chord, outward, width, BONE);
                 mesh_triangles(parts)
                     .iter()
                     .flatten()
@@ -130,7 +118,7 @@ mod feather_tests {
             for row in 0..2 {
                 for k in 1..4 {
                     let t = (k as f32 + row as f32 * 0.5) / 5.0;
-                    let [height, depth] = (Coverts::Seated.root(row, k) * 0.032).to_array();
+                    let [height, depth] = (covert_root(row, k) * 0.032).to_array();
                     let root = wrist * t + normal * height + chord * depth;
                     let mut bottom = f32::INFINITY;
                     let mut top = f32::NEG_INFINITY;
@@ -833,42 +821,19 @@ impl WingMembrane {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Coverts {
-    /// A thick wing shows more of the overlapping layers.
-    Raised,
-    /// Take the roots into the arm's thin feather bed rather than floating above it.
-    Seated,
-}
-
-impl Coverts {
-    fn root(self, row: usize, feather: usize) -> Vec2 {
-        let t = (feather as f32 + row as f32 * 0.5) / 5.0;
-        let bow = (PI * t).sin();
-        // Neighboring vanes overlap in plan; stagger their heights so their
-        // ridges do not sit in the same plane.
-        let (height, shingle, inset) = match self {
-            Self::Raised => (1.5 - row as f32 * 0.65, 0.3, 0.0),
-            Self::Seated => (0.44 - row as f32 * 0.23, 0.12, 0.45),
-        };
-        Vec2::new(
-            height + 0.15 * bow + (feather as f32 - 2.0) * shingle,
-            row as f32 * 1.35 - 0.6 + 0.6 * bow - inset,
-        )
-    }
+fn covert_root(row: usize, feather: usize) -> Vec2 {
+    let t = (feather as f32 + row as f32 * 0.5) / 5.0;
+    let bow = (PI * t).sin();
+    // Stagger overlapping vanes without lifting their insertions out of the bed.
+    Vec2::new(
+        0.44 - row as f32 * 0.23 + 0.15 * bow + (feather as f32 - 2.0) * 0.12,
+        row as f32 * 1.35 - 0.6 + 0.6 * bow - 0.45,
+    )
 }
 
 /// Short overlapping feathers bridge the arm into its longer secondaries.
 /// The recipes provide the wing plane and bed depth; the staggered layout is shared.
-fn covert_rows(
-    b: &mut Builder,
-    wrist: Vec3,
-    chord: Vec3,
-    outward: Vec3,
-    width: f32,
-    coverts: Coverts,
-    color: Vec3,
-) {
+fn covert_rows(b: &mut Builder, wrist: Vec3, chord: Vec3, outward: Vec3, width: f32, color: Vec3) {
     let span = wrist.normalize_or(Vec3::X);
     let chord = chord.normalize_or(Vec3::NEG_Z);
     let mut normal = span.cross(chord).normalize_or(outward);
@@ -879,7 +844,7 @@ fn covert_rows(
         for k in 0..5 {
             let t = (k as f32 + row as f32 * 0.5) / 5.0;
             let bow = (PI * t).sin();
-            let [height, depth] = coverts.root(row, k).to_array();
+            let [height, depth] = covert_root(row, k).to_array();
             let root = wrist * t + normal * width * height + chord * width * depth;
             vane(
                 b,
@@ -1352,7 +1317,6 @@ fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         Vec3::new(side * 0.15, -0.04, -1.0),
         Vec3::Y,
         0.032,
-        Coverts::Seated,
         back,
     );
     for k in 0..6 {
@@ -3081,6 +3045,64 @@ fn beast_tail(p: &mut Parts, l: &Look) {
     }
 }
 
+fn griffin_wing_chord(side: f32) -> Vec3 {
+    Vec3::new(side * 0.45, -0.55, -0.7)
+}
+
+/// The Griffin's feathered arm is broad enough to hold the overlapping coverts,
+/// including when the roar exposes its back. Its wrist landmark is unchanged.
+fn griffin_feather_bed(b: &mut Builder, wrist: Vec3, chord: Vec3, cream: Vec3, teal: Vec3) {
+    let span = wrist.normalize();
+    let across = (chord - span * span.dot(chord)).normalize();
+    b.tube_framed_gradient(
+        &[
+            -span * 0.018 + across * 0.012,
+            wrist * 0.40 + across * 0.015,
+            wrist * 0.76 + across * 0.014,
+            wrist + span * 0.012,
+        ],
+        &[
+            Vec2::new(0.049, 0.031),
+            Vec2::new(0.065, 0.039),
+            Vec2::new(0.064, 0.036),
+            Vec2::new(0.034, 0.026),
+        ],
+        10,
+        [cream, cream.lerp(teal, 0.22)],
+        across,
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn griffin_wing_coverts_are_seated_in_the_rendered_bed() {
+    for side in [-1.0, 1.0] {
+        let wrist = Vec3::new(side * 0.1, 0.1, -0.24);
+        let chord = griffin_wing_chord(side).normalize();
+        let normal = wrist.normalize().cross(chord).normalize() * -side;
+        let mut bed = Parts::default();
+        bed.soften();
+        griffin_feather_bed(&mut bed.matte, wrist, chord, BONE, Vec3::Y);
+        for row in 0..2 {
+            for k in 1..4 {
+                let t = (k as f32 + row as f32 * 0.5) / 5.0;
+                let [height, depth] = (covert_root(row, k) * 0.042).to_array();
+                let root = wrist * t + normal * height + chord * depth;
+                for direction in [-normal, normal] {
+                    let surface = bed
+                        .matte
+                        .inner_surface(root + direction, -direction)
+                        .expect("the real arm crosses the insertion");
+                    assert!(
+                        (surface - root).dot(direction) > 0.0,
+                        "{side}/{row}/{k}: feather root is outside its bed"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A wing folded along the back; its tip rides on its own joint at the wrist.
 fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J) {
     let dragon = l.style == Style::Dragon;
@@ -3094,13 +3116,13 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
     let tag = if side > 0.0 { "l" } else { "r" };
     let (bone, skin, coverts, quills) = (l.skin, l.trim, l.cloth, l.trim);
     let arm = kit.joint(wing, body, root, &format!("wing{tag}"), |p| {
-        tube(
-            &mut p.matte,
-            &[Vec3::ZERO, wrist * 0.5 + Vec3::X * side * 0.03, wrist],
-            &[(0.045, 0.045), (0.035, 0.035), (0.03, 0.03)],
-            if dragon { bone } else { coverts },
-        );
         if dragon {
+            tube(
+                &mut p.matte,
+                &[Vec3::ZERO, wrist * 0.5 + Vec3::X * side * 0.03, wrist],
+                &[(0.045, 0.045), (0.035, 0.035), (0.03, 0.03)],
+                bone,
+            );
             p.matte.prism(
                 wrist,
                 wrist + Vec3::new(0.0, 0.08, 0.04),
@@ -3111,23 +3133,16 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
                 0.0,
             );
         } else {
-            // Layered coverts bridge the arm into the long secondaries.
-            covert_rows(
-                &mut p.matte,
-                wrist,
-                Vec3::new(side * 0.45, -0.55, -0.7),
-                Vec3::X * side,
-                0.042,
-                Coverts::Raised,
-                coverts,
-            );
+            let chord = griffin_wing_chord(side);
+            griffin_feather_bed(&mut p.matte, wrist, chord, coverts, quills);
+            covert_rows(&mut p.matte, wrist, chord, Vec3::X * side, 0.042, coverts);
             for k in 0..6 {
                 let t = (k as f32 + 0.5) / 6.0;
                 let r = wrist * t + Vec3::X * side * 0.03;
                 vane(
                     &mut p.matte,
                     r,
-                    Vec3::new(side * 0.45, -0.55, -0.7),
+                    chord,
                     0.28,
                     0.07,
                     Vec3::new(0.0, 0.6, -0.8).normalize(),
