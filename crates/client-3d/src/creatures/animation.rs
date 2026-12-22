@@ -27,6 +27,8 @@ pub(super) mod transition;
 // ---------------------------------------------------------------------------
 // Posing.
 
+mod dungeon_motion;
+mod salamander;
 fn fwd(a: f32) -> Quat {
     Quat::from_rotation_x(-a)
 }
@@ -359,7 +361,8 @@ pub fn animate(
         let supported = matches!(
             rig.plan,
             Plan::Biped | Plan::Bird | Plan::Quadruped | Plan::Centaur
-        ) && !rig.style.flies()
+        ) && (rig.plan != Plan::Biped || rig.joint(J::LegL).is_some())
+            && !rig.style.flies()
             && !ghost
             && !placed
             && delta.y.abs() <= 0.001
@@ -1232,7 +1235,11 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     // remaining idle blend (in particular during the airborne tuck).
     let standing = calm * m.map_or(1., |_| 1. - ease(t / ACTION_SUPPORT_IN));
     let mut bird_plant = 0.0;
-    if calm > 0.0 && !a.quiet && !rig.style.trailing_ghost() {
+    if calm > 0.0
+        && !a.quiet
+        && !rig.style.trailing_ghost()
+        && rig.model != CreatureModel::BileDemon
+    {
         let time = a.time + a.seed * 3.7;
         let gesture = calm - standing * reaction.gesture_release();
         if !rogue::idle(&mut p, rig, time, a, gesture) {
@@ -1263,6 +1270,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 ghost_hover(&mut p, a.time, a.seed, s, a.ghost_bank, ghost_arms_free(m));
             }
         }
+        // The crawling body has no standing gait or upright wrist pose.
+        Plan::Biped if rig.model == CreatureModel::BileDemon => {}
         Plan::Biped => biped_pose(
             &mut p,
             rig,
@@ -1292,11 +1301,11 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             }
         }
         Plan::Rooted => {
-            if a.dead.is_none() {
+            if rig.model != CreatureModel::Tentacle && a.dead.is_none() {
                 rogue::rooted_pose(&mut p, a.time, a.seed, a.action);
             }
         }
-        Plan::Serpent | Plan::Floater | Plan::Marker => {}
+        Plan::Arthropod | Plan::Serpent | Plan::Floater | Plan::Marker => {}
     }
     // Let the stride or action take over the supported resting stance.
     reaction.apply(&mut p, rig, a, resting);
@@ -1307,7 +1316,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             if m == Some(Move::Jump) {
                 grounded_jump(&mut p, rig, t, base_y);
             }
-        } else if rig.plan == Plan::Biped && a.dead.is_none() {
+        } else if rig.plan == Plan::Biped && rig.joint(J::LegL).is_some() && a.dead.is_none() {
             if let Some(m) = m {
                 grounded_action(&mut p, rig, a, m, t);
             } else if s > 0.0 {
@@ -1334,7 +1343,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             * bow(-0.12 - 0.06 * breath);
         p.rot[hand] = p.rot[hand].slerp(guard, weight);
     }
-    if matches!(rig.style, Style::Troll | Style::Orc) && !a.quiet {
+    if matches!(rig.style, Style::Troll | Style::Orc) && rig.model != CreatureModel::BileDemon && !a.quiet {
         let uninterrupted = 1.0 - reaction.strength().max(m.map_or(0.0, |_| ease(t / 0.12)));
         rogue::contact_fidget(
             &mut p,
@@ -1351,13 +1360,16 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             death::perform(&mut p, rig, a, phase);
             match rig.plan {
                 Plan::Biped => rogue::release_biped_action(&mut p, rig, a),
-                Plan::Rooted => rogue::release_rooted_pose(&mut p, a),
+                Plan::Rooted if rig.model != CreatureModel::Tentacle => {
+                    rogue::release_rooted_pose(&mut p, a)
+                }
                 Plan::Bird if rig.style.flies() => rogue::release_flier_pose(&mut p, rig.style, a),
                 Plan::Quadruped => release_quadruped_lunge(&mut p, rig, a),
                 _ => {}
             }
         }
     }
+    dungeon_motion::dungeon_motion(&mut p, rig, a);
     p
 }
 
@@ -2763,7 +2775,7 @@ fn antics(p: &mut Pose, rig: &Rig, frame: &mut AnticFrame) {
                 p.r(J::Lift, Quat::from_rotation_y(frame.spin(3.0)));
             }
         }
-        Plan::Marker | Plan::Rooted => {}
+        Plan::Arthropod | Plan::Marker | Plan::Rooted => {}
         Plan::Floater => match gag {
             0 => {
                 // Loop the loop.
@@ -3059,7 +3071,12 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32, anim: &Anim) {
             p.r(J::FL, fwd(0.5 * stamp));
             p.r(J::FLs, fwd(-0.9 * stamp));
         }
-        Plan::Bird | Plan::Serpent | Plan::Floater | Plan::Rooted | Plan::Marker => {}
+        Plan::Arthropod
+        | Plan::Bird
+        | Plan::Serpent
+        | Plan::Floater
+        | Plan::Rooted
+        | Plan::Marker => {}
     }
 }
 
@@ -4121,6 +4138,7 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
             rogue::fallen_quadruped_tail(p, rig.style, d, side);
         }
         Plan::Bird if rig.style.flies() => rogue::death(p, rig, d, side),
+        Plan::Rooted if rig.model == CreatureModel::Tentacle => {}
         Plan::Rooted => rogue::death(p, rig, d, side),
         Plan::Bird => {
             p.rot[J::Lift as usize] = Quat::from_rotation_z(side * 1.5 * d);
@@ -4147,7 +4165,7 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
             p.rot[J::Lift as usize] = Quat::from_rotation_z(side * FRAC_PI_2 * d);
             p.off[J::Lift as usize] = Vec3::new(side * 0.5 * d, 0.36 * d, 0.0);
         }
-        Plan::Serpent | Plan::Floater => {}
+        Plan::Arthropod | Plan::Serpent | Plan::Floater => {}
     }
 }
 

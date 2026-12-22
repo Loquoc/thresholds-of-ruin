@@ -147,3 +147,51 @@ fn cosmetic_object_recipe_selects_fallback_without_item_class_or_name_inference(
     p.kind = ObjectPresentationKind::Stairs;
     assert_eq!(object_model(&palette(&[]), &p), ItemModel::Stairs);
 }
+
+#[test]
+fn dungeon_forms_are_distinct_and_require_disclosure() {
+    let keys = [
+        "creature.insect.beetle",
+        "creature.humanoid.bile-demon",
+        "creature.humanoid.dark-angel",
+        "creature.humanoid.dark-elf",
+        "creature.dragon.whelp",
+        "creature.humanoid.drider",
+        "creature.humanoid.fairy",
+        "creature.insect.firefly",
+        "creature.insect.fly",
+        "creature.humanoid.giant",
+        "creature.goblin.common",
+        "creature.canine.hellhound",
+        "creature.humanoid.horned-reaper",
+        "creature.humanoid.imp",
+        "creature.construct.magic",
+        "creature.aberration.eye",
+        "creature.humanoid.salamander",
+        "creature.humanoid.skeleton",
+        "creature.arachnid.spider",
+        "creature.aberration.tentacle",
+        "creature.equine.unicorn",
+    ];
+    let known = palette(&keys);
+    let mut recipes = std::collections::HashSet::new();
+    for key in keys {
+        let view = actor(Some(key), "anonymous");
+        assert_eq!(
+            actor_model(&Palette::default(), &view),
+            CreatureModel::Placeholder
+        );
+        let model = actor_model(&known, &view);
+        assert_ne!(model, CreatureModel::Placeholder, "{key}");
+        assert!(recipes.insert(model), "{key}");
+        assert_eq!(
+            CreatureModel::named_recipe(&format!("{model:?}")),
+            Some(model)
+        );
+        let decorated = tor_protocol::livery::Livery::ROYAL.asset(key).unwrap();
+        assert_eq!(
+            actor_model(&palette(&[&decorated]), &actor(Some(&decorated), "decoy")),
+            model
+        );
+    }
+}

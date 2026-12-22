@@ -96,6 +96,8 @@ pub(super) fn item_model(name: &str) -> Result<tor_client_3d_model::ItemModel, S
         Placeholder,
         Mace,
         Greatsword,
+        Scythe,
+        Crossbow,
         ShortSword,
         LongSword,
         Dagger,
@@ -227,57 +229,7 @@ pub(super) enum Operation {
 }
 
 pub(super) fn model(name: &str) -> Result<CreatureModel, String> {
-    use CreatureModel::*;
-    // Exact recipe identities, never the showcase's fallback lookup.
-    let models = [
-        Placeholder,
-        Humanoid,
-        Human,
-        Sentinel,
-        RedSentinel,
-        BlueSentinel,
-        Mage,
-        RedMage,
-        Scout,
-        Guardian,
-        Hobgoblin,
-        Zombie,
-        Vampire,
-        Yeti,
-        Troll,
-        Bird,
-        Emu,
-        Equine,
-        Quagga,
-        Unicorn,
-        BlackUnicorn,
-        Centaur,
-        Serpent,
-        Snake,
-        Wisp,
-        Ice,
-        Orc,
-        Leprechaun,
-        Nymph,
-        Medusa,
-        Phantom,
-        Ghost,
-        SolidGhost,
-        Wraith,
-        Bat,
-        Kestrel,
-        Griffin,
-        Dragon,
-        Jabberwock,
-        Aquator,
-        Xeroc,
-        Flytrap,
-        Rattlesnake,
-    ];
-    models
-        .into_iter()
-        .find(|m| format!("{m:?}") == name)
-        .ok_or_else(|| format!("unknown model {name}"))
+    CreatureModel::named_recipe(name).ok_or_else(|| format!("unknown model {name}"))
 }
 fn finish(name: &str) -> Result<tor_protocol::livery::Livery, String> {
     tor_protocol::livery::Livery::PRESETS

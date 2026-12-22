@@ -1,4 +1,10 @@
 use super::*;
+#[test]
+fn dungeon_review_uses_real_recipes_and_grips() {
+    let script = Script::parse(include_bytes!("../../review-scripts/dungeon-hall.json")).unwrap();
+    assert_eq!(script.actors.len(), 21);
+    assert_eq!(script.captures.len(), 15);
+}
 fn fixture() -> Value {
     json!({"version":1,"hz":50,"viewport":[640,480],
         "actors":[{"id":"woman","model":"Human","seed":7,"body":{"woman":true},

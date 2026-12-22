@@ -129,6 +129,43 @@ buttons for turning, zooming, stairs, doors and picking up, in a row above the
 Menu button that stays unfolded; Android always has them. `--menu` cannot be combined with `--connect`, `--save`, `--seed` or the
 offline modes.
 
+For a lit room containing all 21 dungeon studies, use
+`--scenario crates/client-3d/scenarios/dungeon-hall --seed 7` from the repository
+root. The patrols are peaceful so you can inspect the models up close. To compare
+idle poses, walking and strikes, use
+`--scene-script crates/client-3d/review-scripts/dungeon-hall.json --offscreen --capture DIR`
+with a new output directory. The five cameras group the figures by scale,
+wings, heavy builds, small creatures and large beasts. Each camera records
+the same three ticks. Tick 10 shows the idle, tick 31 shows the gait, and
+tick 42 catches the strike near contact. The manifest includes the joint
+transforms for the wing tips, moving jaws, horn weights, tail and paired
+legs. Compare each part in its parent's frame to isolate its own movement.
+
+For front, profile and back comparisons of the 37 native forms, run
+`python crates/client-3d/scripts/dungeon_studies.py CLIENT_EXE DIR` with the
+built 3D executable and a new directory. Both bodies share the same camera
+and lighting. The script reads gender choices from the hall catalog and
+leaves weapons, equipped garments and faction colors unset. The Bile Demon,
+Magic Eye, Magic Colossus, Skeleton and Tentacle each have one shared form.
+
+The hall separates three decisions.
+
+- The scenario owns species, gender options, occupancy and equipment slots.
+  A giant occupies three stacked cells and looks out from the top one.
+  Fairies and goblins have the leprechaun's visual scale and a one-cell body.
+  The Bile Demon has gender `neither` and travels on its knuckles and belly.
+  Its clothing fits that shape and its anatomy excludes footwear.
+- The public asset identifies a visible form. The humanoid family means
+  the form accepts fitted clothing and faction dyes. A drider can wear them
+  while walking on eight legs. The server sends the approved appearance and
+  visible gear independently. A name, faction or carried item never selects
+  the underlying form.
+- The renderer chooses body proportions, joint layout, gait and surfaces.
+  Wardrobe and independently equipped pieces share the same fitting system.
+  The scythe and crossbow have their own grips. The skeleton's sword and
+  shield, the imp's pick and the goblin's mace are inventory items. Natural
+  shells, scales and wing membranes retain their own colors.
+
 With no `--connect`, the client starts a private `tor-server` (default scenario
 `scenarios/rogue-exploration`) with a fresh save under `.local/client-3d/saves/`
 and stops it on exit. Other options:
@@ -137,7 +174,7 @@ and stops it on exit. Other options:
 - `--connect 127.0.0.1:PORT [--actor 1] [--observe]` joins a running server
   (token from `TOR_SERVER_TOKEN`)
 - `--bestiary` shows every creature, one row at a time (people, beasts, the
-  Rogue folk and the Rogue beasts), walking, then performing all nineteen moves
+  Rogue folk and beasts, and three Dungeon Hall groups), walking and performing moves
   on a schedule, then a close-up of each at rest and in its signature move
   (with `--capture DIR`, named screenshots of each moment); `--portraits`
   skips straight to the close-ups; `--idles` shows everyone standing at rest;

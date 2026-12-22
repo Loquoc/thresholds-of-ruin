@@ -508,7 +508,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
                 0.0,
                 Vec3::new(0.82, 0.36, 0.28),
             );
-            if hair_shows(l) {
+            if l.model != CreatureModel::BileDemon && hair_shows(l) {
                 topknot(p, l, true);
             }
         }
@@ -1590,7 +1590,11 @@ fn stance(style: Style) -> Stance {
 pub(super) fn beast(kit: &mut Kit, lift: Entity, look: &Look) {
     let l = look.clone();
     let style = l.style;
-    let s = stance(style);
+    let mut s = stance(style);
+    let hound = l.model == CreatureModel::Hellhound;
+    if hound {
+        s.front.foot = Foot::Paw;
+    }
     kit.rig.limb_roles = [s.front.role, s.front.role, s.back.role, s.back.role];
     kit.rig.ankle_floor = s.depth + 0.008;
     let support = if s.front.role == LimbRole::Support {
@@ -1617,55 +1621,59 @@ pub(super) fn beast(kit: &mut Kit, lift: Entity, look: &Look) {
         Style::Aquator => aquator_body(p, &l),
         _ => xeroc_body(p, &l),
     });
-    let (neck_at, head_at) = match style {
-        Style::Griffin => (Vec3::new(0.0, 0.13, 0.36), Vec3::new(0.0, 0.27, 0.14)),
-        Style::Dragon => (Vec3::new(0.0, 0.14, 0.40), Vec3::new(0.0, 0.34, 0.20)),
-        Style::Jabberwock => (Vec3::new(0.0, 0.50, 0.20), Vec3::new(0.0, 0.34, 0.20)),
-        Style::Aquator => (Vec3::new(0.0, 0.06, 0.3), Vec3::new(0.0, 0.02, 0.06)),
-        _ => (Vec3::new(0.0, 0.0, 0.34), Vec3::new(0.0, 0.02, 0.06)),
-    };
-    let neck = kit.joint(J::Neck, body, neck_at, "neck", |p| match style {
-        Style::Griffin => griffin_neck(p, &l, head_at),
-        Style::Dragon | Style::Jabberwock => scaled_neck(p, &l, head_at),
-        _ => {}
-    });
-    let head = kit.joint(J::Head, neck, head_at, "head", |p| {
-        if matches!(style, Style::Dragon | Style::Jabberwock) {
-            p.set_transform(Affine3A::from_scale(ReptileHead::resolve(style).scale));
-        }
-        match style {
-            Style::Griffin => griffin_head(p, &l),
-            Style::Dragon => dragon_head(p, &l),
-            Style::Jabberwock => jabberwock_head(p, &l),
-            Style::Aquator => aquator_head(p, &l),
-            _ => xeroc_head(p, &l),
-        }
-    });
-    if style == Style::Griffin {
-        let hinge = Vec3::new(0.0, 0.028, 0.108);
-        kit.joint(J::Jaw, head, hinge, "lower beak", |p| {
-            griffin_beak().emit_lower(&mut p.matte, Vec3::new(0.20, 0.17, 0.13), hinge);
-        });
-    } else if matches!(
-        style,
-        Style::Dragon | Style::Jabberwock | Style::Xeroc | Style::Aquator
-    ) {
-        let jaw_at = match style {
-            Style::Xeroc => Vec3::new(0.0, -0.02, 0.0),
-            Style::Aquator => Vec3::new(0.0, -0.02, 0.02),
-            _ => ReptileHead::resolve(style).hinge(),
+    if hound {
+        dungeon_parts::hound(kit, body, &l);
+    } else {
+        let (neck_at, head_at) = match style {
+            Style::Griffin => (Vec3::new(0.0, 0.13, 0.36), Vec3::new(0.0, 0.27, 0.14)),
+            Style::Dragon => (Vec3::new(0.0, 0.14, 0.40), Vec3::new(0.0, 0.34, 0.20)),
+            Style::Jabberwock => (Vec3::new(0.0, 0.50, 0.20), Vec3::new(0.0, 0.34, 0.20)),
+            Style::Aquator => (Vec3::new(0.0, 0.06, 0.3), Vec3::new(0.0, 0.02, 0.06)),
+            _ => (Vec3::new(0.0, 0.0, 0.34), Vec3::new(0.0, 0.02, 0.06)),
         };
-        kit.joint(J::Jaw, head, jaw_at, "jaw", |p| beast_jaw(p, &l));
-    }
-    if style == Style::Aquator {
-        aquator_tendrils(kit, &l, head);
+        let neck = kit.joint(J::Neck, body, neck_at, "neck", |p| match style {
+            Style::Griffin => griffin_neck(p, &l, head_at),
+            Style::Dragon | Style::Jabberwock => scaled_neck(p, &l, head_at),
+            _ => {}
+        });
+        let head = kit.joint(J::Head, neck, head_at, "head", |p| {
+            if matches!(style, Style::Dragon | Style::Jabberwock) {
+                p.set_transform(Affine3A::from_scale(ReptileHead::resolve(style).scale));
+            }
+            match style {
+                Style::Griffin => griffin_head(p, &l),
+                Style::Dragon => dragon_head(p, &l),
+                Style::Jabberwock => jabberwock_head(p, &l),
+                Style::Aquator => aquator_head(p, &l),
+                _ => xeroc_head(p, &l),
+            }
+        });
+        if style == Style::Griffin {
+            let hinge = Vec3::new(0.0, 0.028, 0.108);
+            kit.joint(J::Jaw, head, hinge, "lower beak", |p| {
+                griffin_beak().emit_lower(&mut p.matte, Vec3::new(0.20, 0.17, 0.13), hinge);
+            });
+        } else if matches!(
+            style,
+            Style::Dragon | Style::Jabberwock | Style::Xeroc | Style::Aquator
+        ) {
+            let jaw_at = match style {
+                Style::Xeroc => Vec3::new(0.0, -0.02, 0.0),
+                Style::Aquator => Vec3::new(0.0, -0.02, 0.02),
+                _ => ReptileHead::resolve(style).hinge(),
+            };
+            kit.joint(J::Jaw, head, jaw_at, "jaw", |p| beast_jaw(p, &l));
+        }
+        if style == Style::Aquator {
+            aquator_tendrils(kit, &l, head);
+        }
     }
     if style != Style::Xeroc {
         kit.joint(J::Tail, body, tail_root(style), "tail", |p| {
             beast_tail(p, &l)
         });
     }
-    if matches!(style, Style::Griffin | Style::Dragon) {
+    if !hound && matches!(style, Style::Griffin | Style::Dragon) {
         for (side, wing, tip) in [
             (1.0f32, J::WingL, J::WingTipL),
             (-1.0, J::WingR, J::WingTipR),
@@ -1842,6 +1850,9 @@ fn tail_root(style: Style) -> Vec3 {
 }
 
 fn leg_colors(l: &Look, front: bool) -> (Vec3, Vec3) {
+    if l.model == CreatureModel::Hellhound {
+        return (l.skin, l.skin.lerp(l.cloth, 0.76));
+    }
     match l.style {
         // Eagle forelegs: feathered above, yellow-brown scaly shanks below.
         Style::Griffin if front => (l.cloth, Vec3::new(0.62, 0.46, 0.2)),
@@ -2149,10 +2160,24 @@ mod reptile_pigment_tests {
 }
 
 fn griffin_body(p: &mut Parts, l: &Look) {
+    let hound = l.model == CreatureModel::Hellhound;
+    // Tuck up behind the ribs, leaving the two shoulder insertions intact.
+    let waist = if hound {
+        if l.v.woman {
+            0.167
+        } else {
+            0.193
+        }
+    } else {
+        0.255
+    };
     let mut torso = Sculpt::default();
     torso
         .add(
-            Ellipsoid(Vec3::new(0.0, -0.01, -0.05), Vec3::new(0.24, 0.255, 0.43)),
+            Ellipsoid(
+                Vec3::new(0.0, if hound { 0.046 } else { -0.01 }, -0.05),
+                Vec3::new(0.24, waist, 0.43),
+            ),
             0.0,
         )
         .add(
@@ -2182,12 +2207,20 @@ fn griffin_body(p: &mut Parts, l: &Look) {
         0.012,
         &|at, normal| {
             // Feathers cover the eagle forequarters; the lion begins behind.
+            if hound {
+                let saddle = ease((normal.y + 0.12) * 1.2);
+                let brindle = (at.z * 57. + 4. * at.y.sin()).sin();
+                return lion.lerp(feathers, 0.36 * saddle) * (1.04 + 0.07 * brindle);
+            }
             let front = ease((at.z - 0.05) / 0.25);
             let scallop = 0.9 + 0.1 * ((at.z * 46.0).sin() * (at.x * 40.0).cos()).abs();
             let belly = if normal.y < -0.4 { 1.06 } else { 1.0 };
             lion.lerp(feathers * scallop, front) * belly
         },
     );
+    if hound {
+        return;
+    }
     // Long breast feathers where the eagle meets the lion.
     for k in 0..14 {
         let a = (k as f32 / 13.0 - 0.5) * 2.4;
@@ -2721,7 +2754,103 @@ fn reptile_skull(p: &mut Parts, l: &Look, length: f32) -> Sculpt {
     skull
 }
 
+// The jaw shares the shortened muzzle and the adult rig's hinge. The
+// enlarged cranium and eye sockets are local to the juvenile form.
+fn whelp_head(p: &mut Parts, l: &Look) {
+    let mut skull = Sculpt::default();
+    skull
+        .add(
+            Ellipsoid(Vec3::new(0., 0.083, -0.015), Vec3::new(0.152, 0.144, 0.144)),
+            0.,
+        )
+        .add(
+            Ellipsoid(Vec3::new(0., 0.035, 0.136), Vec3::new(0.097, 0.062, 0.092)),
+            0.034,
+        );
+    let size = if l.v.woman { 0.049 } else { 0.046 };
+    let eyes = animal_eye_sockets(
+        &mut skull,
+        Vec3::new(0., 0.113, 0.075),
+        0.087,
+        size,
+        Vec3::new(0.73, 0.09, 0.78),
+    );
+    let nostrils = super::muzzle_parts::NostrilPair::seat_above(
+        &mut skull,
+        Vec3::new(0., 0.20, 0.19),
+        0.032,
+        Vec3::new(0.012, 0.015, 0.016),
+    );
+    skull.mesh(
+        &mut p.matte,
+        Vec3::new(-0.18, -0.084, -0.18),
+        Vec3::new(0.18, 0.25, 0.25),
+        0.006,
+        &|at, normal| scaled(l.skin, l.cloth, at, normal).lerp(DARK, nostrils.coverage(at)),
+    );
+    animal_eyes(p, eyes, size, Vec3::new(1., 0.65, 0.035), l.skin, None);
+    for side in [-1.0f32, 1.] {
+        let v = |x: f32, y, z| Vec3::new(side * x, y, z);
+        for i in 0..3 {
+            let root = v(0.058, -0.005, 0.09 + i as f32 * 0.038);
+            p.matte
+                .prism(root, root - Vec3::Y * 0.039, 0.011, 0.001, 5, BONE, 0.);
+        }
+        // Swept ivory horns on males, a shorter coral crown on females.
+        let horn = if l.v.woman {
+            l.skin.lerp(l.trim, 0.53)
+        } else {
+            BONE
+        };
+        let reach = if l.v.woman { 0.13 } else { 0.23 };
+        tube(
+            &mut p.stone,
+            &[
+                v(0.077, 0.165, -0.023),
+                v(0.12, 0.204, -reach * 0.44),
+                v(0.16, 0.217, -reach * 0.82),
+                v(0.17, 0.276, -reach),
+            ],
+            &[(0.05, 0.046), (0.037, 0.036), (0.02, 0.019), (0.001, 0.001)],
+            horn,
+        );
+        tube(
+            &mut p.matte,
+            &[
+                v(0.04, 0.154, 0.114),
+                v(0.093, 0.174, 0.087),
+                v(0.147, 0.186, 0.041),
+                v(0.198, 0.178, -0.038),
+            ],
+            &[
+                (0.018, 0.015),
+                (0.029, 0.025),
+                (0.015, 0.013),
+                (0.001, 0.001),
+            ],
+            l.skin * 0.82,
+        );
+        for i in 0..3 {
+            let t = i as f32;
+            let root = v(0.104, 0.124 - t * 0.055, -0.006);
+            tube(
+                &mut p.matte,
+                &[
+                    root,
+                    root + v(0.057, 0.01, -0.055),
+                    root + v(0.091, 0.043 - 0.031 * t, -0.157),
+                ],
+                &[(0.041, 0.046), (0.036, 0.03), (0.001, 0.002)],
+                l.trim.lerp(l.skin, 0.26 * t),
+            );
+        }
+    }
+}
+
 fn dragon_head(p: &mut Parts, l: &Look) {
+    if l.model == CreatureModel::DragonWhelp {
+        return whelp_head(p, l);
+    }
     reptile_skull(p, l, ReptileHead::resolve(l.style).muzzle);
     let horn = Vec3::new(0.36, 0.24, 0.16);
     for side in [-1.0f32, 1.0] {
@@ -2967,7 +3096,11 @@ fn beast_jaw(p: &mut Parts, l: &Look) {
         _ => {
             let shape = ReptileHead::resolve(l.style);
             p.set_transform(Affine3A::from_scale(shape.rendered_scale()));
-            let length = shape.muzzle;
+            let length = if l.model == CreatureModel::DragonWhelp {
+                0.8
+            } else {
+                shape.muzzle
+            };
             p.matte.tube(
                 &[
                     Vec3::new(0.0, -0.01, -0.02),
@@ -2991,7 +3124,7 @@ fn beast_jaw(p: &mut Parts, l: &Look) {
             );
             for side in [-1.0f32, 1.0] {
                 for k in 0..4 {
-                    let z = 0.07 + k as f32 * 0.045 * length;
+                    let z = (0.07 + k as f32 * 0.045) * length;
                     p.matte.prism(
                         Vec3::new(side * 0.045, 0.0, z),
                         Vec3::new(side * 0.043, 0.03, z),
@@ -3028,6 +3161,28 @@ fn crested_tail_path(style: Style) -> [Vec3; 5] {
 }
 
 fn beast_tail(p: &mut Parts, l: &Look) {
+    if l.model == CreatureModel::Hellhound {
+        // The wolf's brush tapers to a point, unlike a griffin's lion tuft.
+        tube(
+            &mut p.matte,
+            &[
+                Vec3::ZERO,
+                Vec3::new(0., -0.065, -0.183),
+                Vec3::new(0., -0.26, -0.43),
+                Vec3::new(0., -0.41, -0.62),
+                Vec3::new(0., -0.41, -0.79),
+            ],
+            &[
+                (0.079, 0.086),
+                (0.086, 0.095),
+                (0.096, 0.113),
+                (0.067, 0.072),
+                (0.002, 0.002),
+            ],
+            l.skin * 0.72,
+        );
+        return;
+    }
     match l.style {
         Style::Griffin => {
             tube(
@@ -3519,6 +3674,53 @@ fn trap_lobe(p: &mut Parts, l: &Look, up: f32) {
 #[cfg(test)]
 mod limb_parts_tests {
     use super::*;
+
+    #[test]
+    fn dungeon_hound_waist_tucks_up_between_paired_legs() {
+        let mut floors = Vec::new();
+        for woman in [false, true] {
+            let mut look = Look::of(CreatureModel::Hellhound, 42);
+            look.v.woman = woman;
+            let mut parts = Parts::default();
+            griffin_body(&mut parts, &look);
+            let low = |z: f32| {
+                parts
+                    .matte
+                    .surface_triangles()
+                    .flatten()
+                    .filter(|at| (at.z - z).abs() < 0.02)
+                    .map(|at| at.y)
+                    .fold(f32::INFINITY, f32::min)
+            };
+            assert!(low(-0.05).is_finite() && low(-0.05) > low(0.31) + 0.06);
+            floors.push(low(-0.05));
+        }
+        assert!(floors[1] > floors[0]);
+    }
+
+    #[test]
+    fn dungeon_whelp_muzzle_and_horns_have_juvenile_proportions() {
+        for woman in [false, true] {
+            let mut look = Look::of(CreatureModel::DragonWhelp, 42);
+            look.v.woman = woman;
+            let mut head = Parts::default();
+            dragon_head(&mut head, &look);
+            let front = head
+                .matte
+                .surface_triangles()
+                .flatten()
+                .map(|v| v.z)
+                .fold(0_f32, f32::max);
+            let rear = head
+                .stone
+                .surface_triangles()
+                .flatten()
+                .map(|v| v.z)
+                .fold(0_f32, f32::min);
+            assert!((0.21..0.25).contains(&front), "{front}");
+            assert_eq!(rear < -0.18, !woman, "{rear}");
+        }
+    }
 
     #[test]
     fn crested_tail_spines_overlap_their_own_tapered_skin() {

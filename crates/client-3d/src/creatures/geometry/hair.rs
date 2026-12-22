@@ -2,6 +2,22 @@ use super::*;
 
 /// The colour of this individual's hair, by kind.
 pub(super) fn hair_color(l: &Look) -> Vec3 {
+    if l.model == CreatureModel::Fairy {
+        return if l.v.woman {
+            Vec3::new(0.85, 0.32, 0.12)
+        } else {
+            Vec3::new(0.98, 0.73, 0.33)
+        };
+    }
+    if l.model == CreatureModel::HornedReaper {
+        return Vec3::new(0.24, 0.046, 0.063);
+    }
+    if l.model == CreatureModel::Giant {
+        return Vec3::new(0.72, 0.30, 0.12) * (0.9 + 0.1 * l.v.shade_f());
+    }
+    if l.model == CreatureModel::DarkAngel {
+        return Vec3::new(0.108, 0.057, 0.127) * (0.84 + 0.21 * l.v.shade_f());
+    }
     let t = l.v.hair_tone as usize;
     match l.style {
         Style::Vampire => [HAIRS[0], HAIRS[0], HAIRS[1], HAIRS[5], HAIRS[0], HAIRS[1]][t],
@@ -468,6 +484,15 @@ fn crown_with_roots(
 /// Which cut a person's hair takes: for men swept, cropped, tousled,
 /// slicked or tied back; for women long, ponytail, bun, braid or bob.
 pub(super) fn hair_style(l: &Look) -> u8 {
+    if matches!(
+        l.model,
+        CreatureModel::Giant
+            | CreatureModel::DarkAngel
+            | CreatureModel::Drider
+            | CreatureModel::HornedReaper
+    ) {
+        return if l.v.woman { 0 } else { 4 };
+    }
     let v = l.v;
     match l.style {
         Style::Vampire if !v.woman => 3,
@@ -507,6 +532,20 @@ pub(super) fn shows_hair(l: &Look) -> bool {
 
 /// Species hair identity stays separate from whether headwear covers it.
 pub(super) fn grows_scalp_hair(l: &Look) -> bool {
+    if l.model == CreatureModel::HornedReaper {
+        return l.v.woman;
+    }
+    if matches!(
+        l.model,
+        CreatureModel::Imp
+            | CreatureModel::DarkElf
+            | CreatureModel::Skeleton
+            | CreatureModel::Salamander
+            | CreatureModel::Goblin
+            | CreatureModel::BileDemon
+    ) {
+        return false;
+    }
     !matches!(
         l.style,
         Style::Guardian

@@ -1,0 +1,337 @@
+namespace = "rogue"
+
+[actors."rogue.beetle"]
+asset = "creature.insect.beetle"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.beetle".creature]
+species = "rogue.beetle"
+name = "beetle"
+corpse_identity = "item.corpse.persona.beetle"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.bile_demon"]
+asset = "creature.humanoid.bile-demon"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.bile_demon".creature]
+species = "rogue.bile_demon"
+name = "bile demon"
+corpse_identity = "item.corpse.persona.bile-demon"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.dark_angel"]
+asset = "creature.humanoid.dark-angel"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.dark_angel".creature]
+species = "rogue.dark_angel"
+name = "dark angel"
+corpse_identity = "item.corpse.persona.dark-angel"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.dark_elf"]
+asset = "creature.humanoid.dark-elf"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.dark_elf".creature]
+species = "rogue.dark_elf"
+name = "dark elf"
+corpse_identity = "item.corpse.persona.dark-elf"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.dragon_whelp"]
+asset = "creature.dragon.whelp"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.dragon_whelp".creature]
+species = "rogue.dragon_whelp"
+name = "dragon whelp"
+corpse_identity = "item.corpse.persona.dragon-whelp"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.drider"]
+asset = "creature.humanoid.drider"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.drider".creature]
+species = "rogue.drider"
+name = "drider"
+corpse_identity = "item.corpse.persona.drider"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.fairy"]
+asset = "creature.humanoid.fairy"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.fairy".creature]
+species = "rogue.fairy"
+name = "fairy"
+corpse_identity = "item.corpse.persona.fairy"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.firefly"]
+asset = "creature.insect.firefly"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.firefly".creature]
+species = "rogue.firefly"
+name = "firefly"
+corpse_identity = "item.corpse.persona.firefly"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.fly"]
+asset = "creature.insect.fly"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.fly".creature]
+species = "rogue.fly"
+name = "fly"
+corpse_identity = "item.corpse.persona.fly"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.giant"]
+asset = "creature.humanoid.giant"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1], [0, 0, 2]], eye = [0, 0, 2], mass = 580 }
+[actors."rogue.giant".creature]
+species = "rogue.giant"
+name = "giant"
+corpse_identity = "item.corpse.persona.giant"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.goblin"]
+asset = "creature.goblin.common"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.goblin".creature]
+species = "rogue.goblin"
+name = "goblin"
+corpse_identity = "item.corpse.persona.goblin"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.hellhound"]
+asset = "creature.canine.hellhound"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.hellhound".creature]
+species = "rogue.hellhound"
+name = "hellhound"
+corpse_identity = "item.corpse.persona.hellhound"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.horned_reaper"]
+asset = "creature.humanoid.horned-reaper"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.horned_reaper".creature]
+species = "rogue.horned_reaper"
+name = "horned reaper"
+corpse_identity = "item.corpse.persona.horned-reaper"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.imp"]
+asset = "creature.humanoid.imp"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.imp".creature]
+species = "rogue.imp"
+name = "imp"
+corpse_identity = "item.corpse.persona.imp"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.magic_colossus"]
+asset = "creature.construct.magic"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.magic_colossus".creature]
+species = "rogue.magic_colossus"
+name = "magic colossus"
+corpse_identity = "item.corpse.persona.magic-colossus"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.magic_eye"]
+asset = "creature.aberration.eye"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.magic_eye".creature]
+species = "rogue.magic_eye"
+name = "magic eye"
+corpse_identity = "item.corpse.persona.magic-eye"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.salamander"]
+asset = "creature.humanoid.salamander"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.salamander".creature]
+species = "rogue.salamander"
+name = "salamander"
+corpse_identity = "item.corpse.persona.salamander"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.skeleton"]
+asset = "creature.humanoid.skeleton"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.skeleton".creature]
+species = "rogue.skeleton"
+name = "skeleton"
+corpse_identity = "item.corpse.persona.skeleton"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.spider"]
+asset = "creature.arachnid.spider"
+turn_ticks = 100
+body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
+[actors."rogue.spider".creature]
+species = "rogue.spider"
+name = "spider"
+corpse_identity = "item.corpse.persona.spider"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.tentacle"]
+asset = "creature.aberration.tentacle"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.tentacle".creature]
+species = "rogue.tentacle"
+name = "tentacle"
+corpse_identity = "item.corpse.persona.tentacle"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]
+
+[actors."rogue.unicorn"]
+asset = "creature.equine.unicorn"
+turn_ticks = 100
+body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
+[actors."rogue.unicorn".creature]
+species = "rogue.unicorn"
+name = "unicorn"
+corpse_identity = "item.corpse.persona.unicorn"
+faction = "dungeon_foes"
+binding = "awareness"
+starting_skills = ["light_weaponry", "discipline"]
+restoration = "authored"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "disabled" }
+hit_dice = [{ source = "racial", purchases = [] }]

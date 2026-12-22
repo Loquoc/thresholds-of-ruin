@@ -33,6 +33,7 @@ fn retained_mesh<'a>(meshes: &'a mut Assets<Mesh>, handle: &Handle<Mesh>) -> &'a
 /// The body plans.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Plan {
+    Arthropod,
     Biped,
     Bird,
     Quadruped,
@@ -122,6 +123,7 @@ impl GripSide {
 /// What a creature looks like.
 #[derive(Clone, Debug)]
 pub struct Look {
+    model: CreatureModel,
     pub key: String,
     pub plan: Plan,
     pub scale: f32,
@@ -396,37 +398,51 @@ impl Look {
 
     fn resolve(model: CreatureModel, seed: u64, choice: BodyChoice) -> Look {
         let mut look = Self::designed(model);
-        let people = matches!(
-            look.style,
-            Style::Hero
-                | Style::Caster
-                | Style::Sentinel
-                | Style::Scout
-                | Style::Vampire
-                | Style::Zombie
-                | Style::Hobgoblin
-                | Style::Centaur
-                | Style::Common
-                | Style::Orc
-                | Style::Troll
-                | Style::Leprechaun
-                | Style::Nymph
-                | Style::Medusa
-                | Style::Phantom
-                | Style::Ghost
-                | Style::SolidGhost
-                | Style::Wraith
-        );
+        let people = look.plan != Plan::Arthropod
+            && matches!(
+                look.style,
+                Style::Hero
+                    | Style::Caster
+                    | Style::Sentinel
+                    | Style::Scout
+                    | Style::Vampire
+                    | Style::Zombie
+                    | Style::Hobgoblin
+                    | Style::Centaur
+                    | Style::Common
+                    | Style::Orc
+                    | Style::Troll
+                    | Style::Leprechaun
+                    | Style::Nymph
+                    | Style::Medusa
+                    | Style::Phantom
+                    | Style::Ghost
+                    | Style::SolidGhost
+                    | Style::Wraith
+            );
+        // Paired animal shapes use the disclosed body choice too. Facial
+        // hair still belongs exclusively to humanoid recipes.
+        let paired = people
+            || matches!(
+                model,
+                CreatureModel::Unicorn
+                    | CreatureModel::DragonWhelp
+                    | CreatureModel::Hellhound
+                    | CreatureModel::Fly
+                    | CreatureModel::Firefly
+                    | CreatureModel::Spider
+                    | CreatureModel::Beetle
+            );
         look.v = if model == CreatureModel::Placeholder {
             Variant::default()
         } else {
             match choice {
-                BodyChoice::Seeded => Variant::roll(seed, people),
+                BodyChoice::Seeded => Variant::roll(seed, paired),
                 BodyChoice::Preview(variant) => variant,
                 BodyChoice::Assigned(gender) => Variant::roll_body(
                     seed,
-                    people && gender == AppearanceGender::Female,
-                    gender == AppearanceGender::Male,
+                    paired && gender == AppearanceGender::Female,
+                    people && gender == AppearanceGender::Male,
                 ),
             }
         };
@@ -437,7 +453,9 @@ impl Look {
                 _ => !look.v.woman,
             };
         }
+        dungeon::traits(&mut look);
         look.individualise();
+        dungeon::finish(&mut look);
         look.key = format!("{}:{}", look.key, look.v.code());
         look.scale *= BODY_SCALE;
         look
@@ -584,6 +602,10 @@ impl Look {
     /// Whether this look can be redressed from the wardrobe.
     pub fn dresses(&self) -> bool {
         outfit::dresses(self)
+    }
+
+    pub(crate) fn alternates_in_lineups(&self) -> bool {
+        (self.dresses() && self.model != CreatureModel::Skeleton) || self.plan == Plan::Centaur
     }
 
     /// Apply this individual's variation to the designed look.
@@ -774,6 +796,7 @@ impl Look {
     /// The look as designed, a person about 1.85 units tall.
     fn designed(model: CreatureModel) -> Look {
         let base = |plan, style, skin, cloth, trim| Look {
+            model,
             key: format!("{style:?}:{model:?}"),
             plan,
             scale: 1.0,
@@ -793,6 +816,21 @@ impl Look {
             grip_pose: [false; 2],
             livery: None,
         };
+        if let Some(recipe) = dungeon::design(model) {
+            return Look {
+                scale: recipe.scale,
+                stride: recipe.stride,
+                hunch: recipe.hunch,
+                eyes: recipe.eyes,
+                ..base(
+                    recipe.plan,
+                    recipe.style,
+                    recipe.skin,
+                    recipe.cloth,
+                    recipe.trim,
+                )
+            };
+        }
         let teal = Vec3::new(0.045, 0.6, 0.55);
         if model == CreatureModel::Placeholder {
             return base(Plan::Marker, Style::Common, SKIN, teal, LEATHER);
@@ -1046,7 +1084,7 @@ impl Look {
                 )
             },
             CreatureModel::Leprechaun => Look {
-                scale: 0.76,
+                scale: dungeon::SMALL_FOLK,
                 stride: 1.25,
                 ..base(
                     Plan::Biped,
@@ -1235,6 +1273,14 @@ impl Look {
             (_, Style::Jabberwock) => 1.8,
             (_, Style::Aquator) => 0.85,
             (_, Style::Xeroc) => 0.72,
+            (Plan::Arthropod, _) => {
+                if dungeon::airborne(self.model) {
+                    1.65
+                } else {
+                    0.84
+                }
+            }
+            _ if self.model == CreatureModel::BileDemon => 1.32,
             (Plan::Biped, _) => 1.85,
             (Plan::Bird, _) => 1.75,
             (Plan::Quadruped, _) => 1.7,
@@ -1248,6 +1294,11 @@ impl Look {
     }
 
     pub fn light(&self) -> Option<(Color, f32)> {
+        match self.model {
+            CreatureModel::Firefly => return Some((Accent::Amber.light(), 5500.)),
+            CreatureModel::Unicorn => return Some((Accent::Gold.light(), 3000.)),
+            _ => {}
+        }
         match self.style {
             Style::Wisp => Some((Accent::Ember.light(), 30_000.0)),
             Style::Ice => Some((Accent::Travel.light(), 18_000.0)),
@@ -1308,9 +1359,34 @@ pub enum J {
     Jaw,
     /// Paired upper fangs that fold into a closed serpent mouth.
     Fangs,
+    /// Paired sockets for walking legs or flexible eye stalks.
+    Crawl0,
+    Crawl1,
+    Crawl2,
+    Crawl3,
+    Crawl4,
+    Crawl5,
+    Crawl6,
+    Crawl7,
+    Knee0,
+    Knee1,
+    Knee2,
+    Knee3,
+    Knee4,
+    Knee5,
+    Knee6,
+    Knee7,
+    SecondHead,
+    SecondJaw,
+    MandibleL,
+    MandibleR,
+    FlailL,
+    FlailR,
+    TailTip,
     /// The Centaur's cosmetic spear pivots independently of its actual grip.
     CentaurSpear,
 }
+mod dungeon;
 const JOINTS: usize = J::CentaurSpear as usize + 1;
 
 /// A beast's terminal limb can support weight or remain free to grasp.
@@ -1332,6 +1408,7 @@ pub(crate) struct AuthoredCentaurSpear;
 
 #[derive(Component)]
 pub struct Rig {
+    model: CreatureModel,
     pub plan: Plan,
     pub(crate) detail: detail::Levels,
     /// Resolved anatomy; shared by mesh generation, fitting and support.
@@ -1548,6 +1625,7 @@ impl Rig {
     /// pending instances can share the template's read-only mesh handles.
     pub(crate) fn clone_standin(&self, entity: impl Fn(Entity) -> Entity) -> Self {
         Self {
+            model: self.model,
             plan: self.plan,
             detail: default(),
             humanoid: self.humanoid,

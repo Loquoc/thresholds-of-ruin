@@ -1,0 +1,72 @@
+format = 38
+id = "dungeon-hall"
+version = "1.0"
+ruleset = "rules.toml"
+modules = ["catalog/creatures.toml", "catalog/actors.toml", "catalog/items.toml"]
+themes = ["dungeon"]
+default_character = 1
+factions = { delvers = [], dungeon_foes = [] }
+ai_profiles = { wander = { care = false, equipment = false, loot = false, flee_percent = 0 } }
+
+[liveries.assignments]
+dungeon_foes = "crimson"
+
+[[characters]]
+id = 1
+anchor = "1/start"
+asset = "creature.humanoid.human"
+turn_ticks = 100
+unselected = "omit"
+body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 80 }
+known_identities = ["item.weapon.mace", "item.armor.ring-mail", "item.misc.clean-bandage", "item.food.ration"]
+loadout = [
+  { archetype = "rogue.mace", quantity = 1, equipped_slot = 0 },
+  { archetype = "rogue.ring_mail", quantity = 1, equipped_slot = 2 },
+]
+[characters.creature]
+species = "rogue.human"
+name = "Warrior"
+corpse_identity = "item.corpse.persona.warrior"
+faction = "delvers"
+binding = "intellect"
+starting_skills = ["heavy_weaponry", "discipline"]
+restoration = "choose_again"
+nutrition = { kind = "exempt" }
+future_growth = { kind = "selected", source = { kind = "class", class = "warrior" } }
+hit_dice = [{ source = "warrior", purchases = [] }]
+
+[assets]
+dungeon = [
+  "creature.aberration.eye",
+  "creature.aberration.tentacle",
+  "creature.humanoid.drider",
+  "creature.arachnid.spider",
+  "creature.canine.hellhound",
+  "creature.humanoid.dark-angel",
+  "creature.construct.magic",
+  "creature.humanoid.bile-demon",
+  "creature.humanoid.horned-reaper",
+  "creature.humanoid.imp",
+  "creature.dragon.whelp",
+  "creature.equine.unicorn",
+  "creature.humanoid.fairy",
+  "creature.goblin.common",
+  "creature.humanoid.dark-elf",
+  "creature.humanoid.giant",
+  "creature.humanoid.human",
+  "creature.insect.beetle",
+  "creature.insect.firefly",
+  "creature.insect.fly",
+  "creature.humanoid.salamander",
+  "creature.humanoid.skeleton",
+  "item.armor.mail",
+  "item.bandage",
+  "item.food.ration",
+  "item.weapon.mace",
+  "item.weapon.scythe",
+  "item.weapon.crossbow",
+  "item.weapon.arrow.bolt",
+  "item.weapon.sword.long",
+  "item.tool.pick",
+  "item.armor.shield",
+]

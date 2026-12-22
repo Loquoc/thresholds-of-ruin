@@ -53,6 +53,26 @@ pub enum CreatureModel {
     Xeroc,
     Flytrap,
     Rattlesnake,
+    Beetle,
+    BileDemon,
+    DarkAngel,
+    DarkElf,
+    DragonWhelp,
+    Drider,
+    Fairy,
+    Firefly,
+    Fly,
+    Giant,
+    Goblin,
+    Hellhound,
+    HornedReaper,
+    Imp,
+    MagicColossus,
+    MagicEye,
+    Salamander,
+    Skeleton,
+    Spider,
+    Tentacle,
 }
 
 /// Cosmetic object recipe, with disclosed item class as the shape fallback.
@@ -63,6 +83,8 @@ pub enum ItemModel {
     Placeholder,
     Mace,
     Greatsword,
+    Scythe,
+    Crossbow,
     ShortSword,
     LongSword,
     Dagger,
@@ -290,61 +312,95 @@ pub(crate) fn surface_for_asset(
     }
 }
 
+// Also used by offline reviews. Public assets may alias the same visual form.
+const CREATURE_RECIPES: &[(&str, CreatureModel)] = &[
+    ("creature", CreatureModel::Placeholder),
+    ("creature.insect.beetle", CreatureModel::Beetle),
+    ("creature.humanoid.bile-demon", CreatureModel::BileDemon),
+    ("creature.humanoid.dark-angel", CreatureModel::DarkAngel),
+    ("creature.humanoid.dark-elf", CreatureModel::DarkElf),
+    ("creature.dragon.whelp", CreatureModel::DragonWhelp),
+    ("creature.humanoid.drider", CreatureModel::Drider),
+    ("creature.humanoid.fairy", CreatureModel::Fairy),
+    ("creature.insect.firefly", CreatureModel::Firefly),
+    ("creature.insect.fly", CreatureModel::Fly),
+    ("creature.humanoid.giant", CreatureModel::Giant),
+    ("creature.goblin.common", CreatureModel::Goblin),
+    ("creature.canine.hellhound", CreatureModel::Hellhound),
+    (
+        "creature.humanoid.horned-reaper",
+        CreatureModel::HornedReaper,
+    ),
+    ("creature.humanoid.imp", CreatureModel::Imp),
+    ("creature.construct.magic", CreatureModel::MagicColossus),
+    ("creature.aberration.eye", CreatureModel::MagicEye),
+    ("creature.humanoid.salamander", CreatureModel::Salamander),
+    ("creature.humanoid.skeleton", CreatureModel::Skeleton),
+    ("creature.arachnid.spider", CreatureModel::Spider),
+    ("creature.aberration.tentacle", CreatureModel::Tentacle),
+    ("creature.humanoid", CreatureModel::Humanoid),
+    ("creature.humanoid.human", CreatureModel::Human),
+    ("creature.humanoid.human.warrior", CreatureModel::Human),
+    ("creature.humanoid.human.mage", CreatureModel::Mage),
+    ("creature.humanoid.sentinel", CreatureModel::Sentinel),
+    ("creature.humanoid.sentinel.red", CreatureModel::RedSentinel),
+    (
+        "creature.humanoid.sentinel.blue",
+        CreatureModel::BlueSentinel,
+    ),
+    ("creature.humanoid.mage", CreatureModel::Mage),
+    ("creature.humanoid.mage.red", CreatureModel::RedMage),
+    ("creature.humanoid.scout", CreatureModel::Scout),
+    ("creature.construct.stone", CreatureModel::Guardian),
+    ("creature.goblin", CreatureModel::Hobgoblin),
+    ("creature.goblin.hobgoblin", CreatureModel::Hobgoblin),
+    ("creature.undead.zombie", CreatureModel::Zombie),
+    ("creature.undead.vampire", CreatureModel::Vampire),
+    ("creature.ape.yeti", CreatureModel::Yeti),
+    ("creature.troll", CreatureModel::Troll),
+    ("creature.bird", CreatureModel::Bird),
+    ("creature.bird.emu", CreatureModel::Emu),
+    ("creature.equine", CreatureModel::Equine),
+    ("creature.equine.quagga", CreatureModel::Quagga),
+    ("creature.equine.unicorn", CreatureModel::Unicorn),
+    ("creature.equine.unicorn.black", CreatureModel::BlackUnicorn),
+    ("creature.centaur", CreatureModel::Centaur),
+    ("creature.serpent", CreatureModel::Serpent),
+    ("creature.serpent.snake", CreatureModel::Snake),
+    ("creature.elemental.ember", CreatureModel::Wisp),
+    ("creature.elemental.ice", CreatureModel::Ice),
+    ("creature.humanoid.orc", CreatureModel::Orc),
+    ("creature.fey.leprechaun", CreatureModel::Leprechaun),
+    ("creature.fey.nymph", CreatureModel::Nymph),
+    ("creature.medusa", CreatureModel::Medusa),
+    ("creature.undead.phantom", CreatureModel::Phantom),
+    ("creature.undead.ghost", CreatureModel::Ghost),
+    ("creature.undead.ghost-solid", CreatureModel::SolidGhost),
+    ("creature.undead.wraith", CreatureModel::Wraith),
+    ("creature.bat", CreatureModel::Bat),
+    ("creature.bird.kestrel", CreatureModel::Kestrel),
+    ("creature.griffin", CreatureModel::Griffin),
+    ("creature.dragon", CreatureModel::Dragon),
+    ("creature.jabberwock", CreatureModel::Jabberwock),
+    ("creature.aquator", CreatureModel::Aquator),
+    ("creature.xeroc", CreatureModel::Xeroc),
+    ("creature.plant.venus.flytrap", CreatureModel::Flytrap),
+    ("creature.serpent.rattlesnake", CreatureModel::Rattlesnake),
+];
+
+impl CreatureModel {
+    /// Exact local authoring vocabulary. Live play must use the observer palette.
+    pub fn named_recipe(name: &str) -> Option<Self> {
+        CREATURE_RECIPES
+            .iter()
+            .map(|&(_, model)| model)
+            .find(|model| format!("{model:?}") == name)
+    }
+}
+
 fn creatures() -> &'static AssetTable<CreatureModel> {
     static TABLE: OnceLock<AssetTable<CreatureModel>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        AssetTable::new([
-            ("creature", CreatureModel::Placeholder),
-            ("creature.humanoid", CreatureModel::Humanoid),
-            ("creature.humanoid.human", CreatureModel::Human),
-            ("creature.humanoid.human.warrior", CreatureModel::Human),
-            ("creature.humanoid.human.mage", CreatureModel::Mage),
-            ("creature.humanoid.sentinel", CreatureModel::Sentinel),
-            ("creature.humanoid.sentinel.red", CreatureModel::RedSentinel),
-            (
-                "creature.humanoid.sentinel.blue",
-                CreatureModel::BlueSentinel,
-            ),
-            ("creature.humanoid.mage", CreatureModel::Mage),
-            ("creature.humanoid.mage.red", CreatureModel::RedMage),
-            ("creature.humanoid.scout", CreatureModel::Scout),
-            ("creature.construct.stone", CreatureModel::Guardian),
-            ("creature.goblin", CreatureModel::Hobgoblin),
-            ("creature.goblin.hobgoblin", CreatureModel::Hobgoblin),
-            ("creature.undead.zombie", CreatureModel::Zombie),
-            ("creature.undead.vampire", CreatureModel::Vampire),
-            ("creature.ape.yeti", CreatureModel::Yeti),
-            ("creature.troll", CreatureModel::Troll),
-            ("creature.bird", CreatureModel::Bird),
-            ("creature.bird.emu", CreatureModel::Emu),
-            ("creature.equine", CreatureModel::Equine),
-            ("creature.equine.quagga", CreatureModel::Quagga),
-            ("creature.equine.unicorn", CreatureModel::Unicorn),
-            ("creature.equine.unicorn.black", CreatureModel::BlackUnicorn),
-            ("creature.centaur", CreatureModel::Centaur),
-            ("creature.serpent", CreatureModel::Serpent),
-            ("creature.serpent.snake", CreatureModel::Snake),
-            ("creature.elemental.ember", CreatureModel::Wisp),
-            ("creature.elemental.ice", CreatureModel::Ice),
-            ("creature.humanoid.orc", CreatureModel::Orc),
-            ("creature.fey.leprechaun", CreatureModel::Leprechaun),
-            ("creature.fey.nymph", CreatureModel::Nymph),
-            ("creature.medusa", CreatureModel::Medusa),
-            ("creature.undead.phantom", CreatureModel::Phantom),
-            ("creature.undead.ghost", CreatureModel::Ghost),
-            ("creature.undead.ghost-solid", CreatureModel::SolidGhost),
-            ("creature.undead.wraith", CreatureModel::Wraith),
-            ("creature.bat", CreatureModel::Bat),
-            ("creature.bird.kestrel", CreatureModel::Kestrel),
-            ("creature.griffin", CreatureModel::Griffin),
-            ("creature.dragon", CreatureModel::Dragon),
-            ("creature.jabberwock", CreatureModel::Jabberwock),
-            ("creature.aquator", CreatureModel::Aquator),
-            ("creature.xeroc", CreatureModel::Xeroc),
-            ("creature.plant.venus.flytrap", CreatureModel::Flytrap),
-            ("creature.serpent.rattlesnake", CreatureModel::Rattlesnake),
-        ])
-    })
+    TABLE.get_or_init(|| AssetTable::new(CREATURE_RECIPES.iter().copied()))
 }
 
 fn items() -> &'static AssetTable<ItemModel> {
@@ -353,6 +409,8 @@ fn items() -> &'static AssetTable<ItemModel> {
         AssetTable::new([
             ("item.weapon", ItemModel::ShortSword),
             ("item.weapon.mace", ItemModel::Mace),
+            ("item.weapon.scythe", ItemModel::Scythe),
+            ("item.weapon.crossbow", ItemModel::Crossbow),
             ("item.weapon.sword.long", ItemModel::LongSword),
             ("item.weapon.bow.short", ItemModel::Shortbow),
             ("item.weapon.arrow", ItemModel::Arrow),
@@ -674,6 +732,12 @@ mod tests {
                 ItemModel::LongSword,
             ),
             ("item.weapon.dagger", ItemClass::Weapon, ItemModel::Dagger),
+            ("item.weapon.scythe", ItemClass::Weapon, ItemModel::Scythe),
+            (
+                "item.weapon.crossbow",
+                ItemClass::Weapon,
+                ItemModel::Crossbow,
+            ),
             (
                 "item.weapon.bow.short",
                 ItemClass::Weapon,

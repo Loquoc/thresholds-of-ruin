@@ -892,6 +892,70 @@ class Native3DProcesses(ProcessTestCase):
         player = next(a for a in frame["actors"] if a["is_self"])
         self.assertIn(":Human:", player["appearance_key"])
 
+    def test_dungeon_hall_secondary_motion_reaches_the_rendered_pose(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        source = CLIENT / "review-scripts/dungeon-hall.json"
+        output = self.directory / "dungeon-motion"
+        process = self.launch("tor-client-3d", ["--scene-script", source, "--offscreen", "--capture", output],
+                              executable=executable)
+        self.assertEqual(process.child.wait(timeout=300), 0, process.stdout_path.read_text(encoding="utf-8")[-1500:])
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "complete")
+        frames = {shot["name"]: shot for shot in manifest["captures"]}
+        for group in ("scale", "wings", "brutes", "swarm", "beasts"):
+            samples = [frames[f"{group}-{tick}"] for tick in (10, 31, 42)]
+            self.assertEqual(len({shot["image_fingerprint_fnv1a64"] for shot in samples}), 3)
+
+        def rotation(actor, parent, child):
+            # Compare axes in parent space so walking and camera motion cannot
+            # make a rigidly attached part look independently animated.
+            first, second = actor["joints"][parent], actor["joints"][child]
+            return tuple(sum(u * v for u, v in zip(first[i:i + 3], second[j:j + 3]))
+                         for i in (0, 4, 8) for j in (0, 4, 8))
+
+        states = [{actor["id"]: actor for actor in frames[f"swarm-{tick}"]["actors"]} for tick in (10, 31, 42)]
+        for name, parent, child in (
+            ("bile-demon", "Head", "FlailL"), ("fairy", "Torso", "WingTipR"),
+            ("dark-angel", "WingL", "WingTipL"), ("fly", "Body", "Tail"),
+            ("firefly", "Body", "WingTipL"), ("spider", "Head", "MandibleL"),
+            ("beetle", "Head", "MandibleR"), ("drider", "Crawl0", "Knee0"),
+            ("salamander", "Tail", "TailTip"), ("tentacle", "Head", "Tail"),
+            ("hellhound", "SecondHead", "SecondJaw"),
+        ):
+            axes = [rotation(frame[name], parent, child) for frame in states]
+            self.assertGreater(max(math.dist(axes[0], pose) for pose in axes[1:]), 0.001, name)
+
+    def test_dungeon_hall_discloses_and_renders_the_full_study_roster(self):
+        hall = CLIENT / "scenarios/dungeon-hall"
+        self.server(scenario=hall, seed=7)
+        observer, frame = self.client()
+        rows = {a["name"]: a for a in frame["state"]["observation"]["visible_actors"]}
+        actors = tomllib.loads((hall / "catalog/actors.toml").read_text(encoding="utf-8"))["actors"]
+        for actor in actors.values():
+            name = actor["creature"]["name"]
+            self.assertEqual(rows[name]["asset"].split(".liv1-")[0], actor["asset"])
+        for wearer in ("goblin", "giant", "fairy", "drider", "skeleton", "horned reaper"):
+            self.assertIn(".liv1-", rows[wearer]["asset"])
+        self.assertNotIn(".liv1-", rows["spider"]["asset"])
+        self.assertEqual(rows["bile demon"]["gender"], "neither")
+        self.assertEqual({p["slot"] for p in rows["skeleton"]["worn"]}, {"weapon", "shield"})
+        for wielder, weapon in (("dark elf", "crossbow"), ("horned reaper", "scythe")):
+            self.assertTrue(any(p["slot"] == "weapon" and weapon in p["asset"]
+                                for p in rows[wielder]["worn"]))
+        observer.stop()
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "dungeon-hall", "--capture-every", "0.5",
+        ], executable=executable)
+        initial = self.captured(window, lambda f: f["has_control"] and not f["busy"]
+                                and len(f["actors"]) == 22 and all(a["model_ready"] for a in f["actors"]))
+        plans = {a["name"]: a["presented_plan"] for a in initial["actors"]}
+        self.assertNotIn("Marker", plans.values())
+        self.assertEqual(plans["spider"], "Arthropod")
+        self.assertEqual(plans["tentacle"], "Rooted")
+        self.assertEqual(plans["magic eye"], "Floater")
+        self.assertEqual(plans["giant"], "Biped")
+
     def test_complete_peaceful_menagerie_renders_and_waits_without_hostility(self):
         self.server(scenario="peaceful-menagerie")
         observer, headless = self.client()

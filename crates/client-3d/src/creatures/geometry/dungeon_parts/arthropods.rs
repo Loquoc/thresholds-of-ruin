@@ -1,0 +1,325 @@
+//! Jointed insects and the lower body shared by spiders and driders.
+use super::*;
+pub(super) mod drider;
+pub(in super::super) fn arthropod(kit: &mut Kit, lift: Entity, l: &Look) {
+    let h = if dungeon::airborne(l.model) {
+        1.23
+    } else {
+        0.41
+    };
+    let body = kit.joint(J::Body, lift, V::Y * h, "thorax", |p| shell(p, l));
+    legs(kit, body, l);
+    let spider = l.model == Spider;
+    let head = kit.joint(J::Head, body, V::Z * 0.33, "mandibles", |p| {
+        let fly = l.model == Fly;
+        let beetle = l.model == Beetle;
+        if beetle {
+            oval(
+                &mut p.chitin,
+                V::new(0., 0.087, 0.016),
+                V::new(0.241, 0.16, 0.232),
+                l.skin,
+            );
+            sweep(
+                &mut p.satin,
+                [-1_f32, -0.72, 0., 0.72, 1.]
+                    .map(|u| V::new(0.21 * u, 0.044, 0.245 - 0.12 * u * u)),
+                [0.005, 0.014, 0.015, 0.014, 0.005],
+                l.trim,
+            );
+        }
+        oval(&mut p.chitin, V::ZERO, V::new(0.216, 0.18, 0.197), l.cloth);
+        for s in [-1.0_f32, 1.] {
+            let v = |x, y, z| V::new(s * x, y, z);
+            gaze(
+                p,
+                if beetle {
+                    v(0.161, -0.003, 0.144)
+                } else {
+                    v(0.129, 0.05, 0.123)
+                },
+                if fly {
+                    0.15
+                } else if beetle {
+                    0.042
+                } else {
+                    0.06
+                },
+                if l.model == Beetle {
+                    GILT
+                } else {
+                    V::new(0.89, 0.12, 0.05)
+                },
+            );
+            if spider {
+                for (x, y, z) in [
+                    (0.045, 0.093, 0.162),
+                    (0.074, 0.012, 0.188),
+                    (0.172, 0.116, 0.062),
+                ] {
+                    gaze(p, v(x, y, z), 0.034, V::new(1., 0.18, 0.04));
+                }
+            } else if !beetle {
+                let start = v(0.08, 0.14, 0.06);
+                let arch = v(0.17, 0.43, 0.17);
+                let tip = v(0.31, 0.32, 0.28);
+                let point = |t: f32| start.lerp(arch, t).lerp(arch.lerp(tip, t), t);
+                sweep(
+                    &mut p.chitin,
+                    [start, point(0.25), point(0.5), point(0.75), tip],
+                    [0.025, 0.019, 0.014, 0.009, 0.003],
+                    l.skin,
+                );
+                if fly {
+                    for i in 1..10 {
+                        let t = i as f32 / 10.;
+                        let root = point(t);
+                        let end = root + v(-0.031, 0.093 - 0.05 * t, -0.023);
+                        claw(&mut p.matte, root, root.lerp(end, 0.6), end, 0.008, l.trim);
+                    }
+                }
+            }
+            if fly {
+                // The corneal highlights sit on a domed array of facets.
+                let eye = v(0.129, 0.05, 0.123);
+                oval(
+                    &mut p.satin,
+                    eye + V::Z * 0.04,
+                    V::splat(0.114),
+                    V::new(0.65, 0.041, 0.012),
+                );
+                for i in 0..34 {
+                    let a = i as f32 * 2.4;
+                    let r = (i as f32 / 34.).sqrt();
+                    let n = v(a.cos() * r, a.sin() * r, (1. - r * r).sqrt());
+                    let center = eye + V::new(0., 0., 0.04) + n * 0.104;
+                    oval(
+                        &mut p.satin,
+                        center,
+                        V::splat(0.019),
+                        V::new(0.74, 0.055, 0.033) * (0.76 + 0.46 * rand(81, i)),
+                    );
+                }
+            }
+        }
+    });
+    for (side, j) in [(1_f32, J::MandibleL), (-1., J::MandibleR)] {
+        let origin = V::new(side * 0.112, -0.052, 0.129);
+        kit.joint(j, head, origin, &format!("pincer{side}"), |p| {
+            let v = |x, y, z| V::new(side * x, y, z);
+            let (length, girth) = match l.model {
+                Beetle if l.v.woman => (0.239, 0.078),
+                Beetle => (0.29, 0.09),
+                Spider => (0.134, 0.068),
+                Fly => (0.177, 0.046),
+                _ => (0.119, 0.039),
+            };
+            let mid = v(girth * 1.34, -0.034, length * 0.59);
+            let end = match l.model {
+                Beetle => v(-0.04, -0.221, length),
+                Spider => v(-0.036, -0.23, length),
+                _ => v(-0.054, -0.133, length),
+            };
+            claw(&mut p.chitin, V::ZERO, mid, end, girth, l.skin * 1.14);
+            if l.model == Beetle {
+                claw(
+                    &mut p.chitin,
+                    mid * 0.73,
+                    mid * 0.68 - v(0.057, 0., 0.),
+                    v(-0.044, -0.046, length * 0.57),
+                    girth * 0.42,
+                    l.cloth,
+                );
+                oval(&mut p.chitin, V::ZERO, V::splat(girth * 1.09), l.cloth);
+            }
+        });
+    }
+    if dungeon::airborne(l.model) {
+        wings(kit, body, l, V::new(0.125, 0.13, 0.015));
+        kit.joint(J::Tail, body, V::new(0., 0., -0.211), "abdomen", |p| {
+            p.set_transform(Affine3A::from_translation(V::Z * 0.211));
+            lantern(p, l);
+        });
+    }
+}
+fn shell(p: &mut Parts, l: &Look) {
+    let m = l.model;
+    oval(&mut p.chitin, V::ZERO, V::new(0.287, 0.22, 0.34), l.cloth);
+    if m == Spider {
+        let r = abdomen_radius(m, l.v.woman);
+        let center = V::new(0., 0.174, -0.463);
+        oval(
+            &mut p.chitin,
+            center,
+            V::new(r, r * 0.96, r * 1.12),
+            l.skin * 1.24,
+        );
+    } else if m == Beetle {
+        let r = abdomen_radius(m, l.v.woman);
+        oval(
+            &mut p.chitin,
+            V::new(0., 0.07, -0.24),
+            V::new(r, r * 0.91, 0.53),
+            l.skin,
+        );
+        for s in [-1., 1.] {
+            oval(
+                &mut p.chitin,
+                V::new(s * r * 0.35, 0.091, -0.24),
+                V::new(r * 0.69, r * 0.99, 0.536),
+                l.skin * 1.16,
+            );
+        }
+        sweep(
+            &mut p.chitin,
+            [
+                V::new(0., 0.323, 0.109),
+                V::new(0., 0.086 + r, -0.23),
+                V::new(0., 0.075 + 0.815 * r, -0.53),
+                V::new(0., 0.163, -0.74),
+            ],
+            [0.02, 0.016, 0.013, 0.006],
+            l.trim,
+        );
+        oval(
+            &mut p.chitin,
+            V::new(0., 0.176, 0.169),
+            V::new(0.33, 0.225, 0.222),
+            l.skin,
+        );
+    }
+    if l.model == Fly {
+        for i in 0..24 {
+            let a = i as f32 * TAU / 24.;
+            let d = V::new(a.cos(), a.sin(), 0.);
+            let root = d * V::new(0.24, 0.18, 0.) + V::Z * 0.14;
+            claw(
+                &mut p.matte,
+                root,
+                root + d * 0.073,
+                root + d * (0.078 + 0.076 * rand(31, i)) - V::Z * 0.092,
+                0.032,
+                l.trim * (0.62 + 0.33 * rand(46, i)),
+            );
+        }
+    }
+}
+fn abdomen_radius(model: CreatureModel, female: bool) -> f32 {
+    let base = match model {
+        Drider => 0.394,
+        Spider => 0.352,
+        Beetle => 0.382,
+        Fly => 0.224,
+        _ => 0.183,
+    };
+    if female {
+        base * 1.13
+    } else {
+        base
+    }
+}
+
+#[test]
+fn dungeon_abdomen_variants_clear_the_floor() {
+    for model in [Drider, Spider, Beetle, Fly, Firefly] {
+        let large = abdomen_radius(model, true);
+        assert!(large > abdomen_radius(model, false));
+        assert!(large < 0.41 + 0.07);
+    }
+}
+
+fn lantern(p: &mut Parts, l: &Look) {
+    let m = l.model;
+    for i in 0..6 {
+        let t = i as f32 / 5.;
+        let r = abdomen_radius(m, l.v.woman) * (1. - 0.356 * t * t);
+        let at = V::new(0., -0.09 * t, -0.227 - 0.48 * t);
+        oval(
+            &mut p.chitin,
+            at,
+            V::new(r, r, 0.175),
+            if i % 2 == 0 { l.skin } else { l.skin * 0.83 },
+        );
+        p.chitin.torus(at, V::Z, r, 0.008, 16, 5, l.trim * 0.82);
+    }
+    if m == Firefly {
+        p.accent = Some(Accent::Amber);
+        oval(
+            &mut p.glow,
+            V::new(0., -0.096, -0.839),
+            V::new(0.147, 0.147, 0.215),
+            V::new(1., 0.54, 0.045),
+        );
+    }
+}
+fn legs(kit: &mut Kit, parent: Entity, l: &Look) {
+    for (
+        i,
+        hip,
+        knee,
+        dungeon::Leg {
+            root: at,
+            bend,
+            foot,
+            ..
+        },
+    ) in dungeon::legs(l.model)
+    {
+        let r = if dungeon::airborne(l.model) {
+            if l.model == Fly {
+                0.052
+            } else {
+                0.034
+            }
+        } else {
+            if l.model == Spider {
+                0.062
+            } else {
+                0.081
+            }
+        };
+        let upper = kit.joint(hip, parent, at, &format!("coxa{i}"), |p| {
+            if l.model == Drider {
+                return drider::upper(p, bend, l.trim);
+            }
+            sweep(
+                &mut p.chitin,
+                [V::ZERO, bend * 0.36, bend * 0.82, bend],
+                [r, r * 1.21, r * 0.82, r * 0.67],
+                l.skin,
+            );
+            oval(&mut p.chitin, bend, V::splat(r * 1.06), l.cloth);
+            let axis = bend.normalize();
+            p.chitin
+                .torus(bend * 0.87, axis, r * 0.82, r * 0.13, 12, 4, l.trim);
+        });
+        kit.joint(knee, upper, bend, &format!("tarsus{i}"), |p| {
+            if l.model == Drider {
+                return drider::lower(p, foot);
+            }
+            sweep(
+                &mut p.chitin,
+                [V::ZERO, foot * 0.46, foot * 0.86, foot],
+                [r * 0.91, r * 0.72, r * 0.38, 0.011],
+                l.cloth,
+            );
+            p.chitin.torus(
+                foot * 0.45,
+                foot.normalize(),
+                r * 0.71,
+                r * 0.12,
+                10,
+                4,
+                l.trim,
+            );
+            claw(
+                &mut p.chitin,
+                foot * 0.88,
+                foot + V::Z * 0.015 + V::Y * 0.025,
+                foot + V::Z * 0.075,
+                r * 0.46,
+                l.trim,
+            );
+        });
+    }
+}

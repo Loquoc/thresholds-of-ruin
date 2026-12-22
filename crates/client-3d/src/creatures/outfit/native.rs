@@ -3,7 +3,268 @@ use super::*;
 
 const PHANTOM_BINDING: Vec3 = Vec3::new(0.17, 0.86, 0.98);
 
+/// Native study garments use the same fitted straps, hems and limb slots as
+/// wardrobe outfits. A shared gait need not imply a shared costume.
+fn dungeon_outfit(l: &Look) -> Option<Outfit> {
+    use CreatureModel::{BileDemon, DarkElf, Drider, Fairy, Giant, Goblin, Imp, Salamander};
+    let mut o = Outfit::base(l);
+    let hide = LEATHER * 0.66;
+    let brass = GILT * 0.86;
+    let harness = |shoulder_straps| TorsoOrnament::Harness {
+        strap: hide,
+        ring: brass,
+        shoulder_straps,
+    };
+    let points = |count, depth| Hem::Points { count, depth };
+    o.bodice.edge = l.trim;
+    match l.model {
+        CreatureModel::DarkAngel => {
+            use crate::creatures::geometry::insignia;
+            let dye = l.livery.unwrap_or_default();
+            let strap = dye.leather.map_or(hide, insignia::rgb);
+            let rim = dye.trim.map_or(l.trim, insignia::rgb);
+            let metal = dye
+                .metal
+                .map_or(Vec3::new(0.225, 0.159, 0.191), insignia::metal);
+            o.tunic = metal;
+            o.bodice.edge = rim;
+            if l.v.woman {
+                o.bodice.cut = Neckline::fitted(true, Neckline::SPLIT);
+                o.bodice.straps = Straps::Sweetheart;
+                o.bodice.support = Support::Structured;
+                o.armhole_edge = Some(rim);
+            } else {
+                o.bodice.cover = Cover::Bare;
+                o.torso_ornament = Some(TorsoOrnament::Harness {
+                    strap,
+                    ring: rim,
+                    shoulder_straps: None,
+                });
+                o.baldric = Some(Baldric {
+                    color: strap,
+                    reverse: true,
+                    buckle: true,
+                });
+            }
+            o.trimmings.waist = Some(Waist::Pointed {
+                color: metal,
+                edge: rim,
+            });
+        }
+        CreatureModel::HornedReaper => {
+            use crate::creatures::geometry::insignia;
+            let dye = l.livery.unwrap_or_default();
+            o.tunic = dye
+                .metal
+                .map_or(Vec3::new(0.21, 0.126, 0.15), insignia::metal);
+            o.bodice.edge = dye.trim.map_or(l.trim, insignia::rgb);
+            if l.v.woman {
+                o.bodice.cover = Cover::Crop(points(2, 0.32));
+                o.bodice.straps = Straps::Sweetheart;
+                o.bodice.support = Support::Structured;
+            } else {
+                o.bodice.cover = Cover::Bare;
+            }
+        }
+        Giant => {
+            o.tunic = hide;
+            o.belt = true;
+            o.bodice.edge = brass;
+            if l.v.woman {
+                o.bodice.cover = Cover::Bikini;
+                o.bodice.support = Support::Structured;
+                o.bodice.cut = Neckline::Closed;
+            } else {
+                o.bodice.cover = Cover::Bare;
+                o.torso_ornament = Some(harness(None));
+                o.baldric = Some(Baldric {
+                    color: hide,
+                    reverse: false,
+                    buckle: true,
+                });
+            }
+            o.legs = Legs::Bare(Pigment::Skin(1.));
+            o.feet = Feet::Bare(Pigment::Skin(1.));
+            o.skirt = Some(Skirt {
+                color: LEATHER,
+                length: if l.v.woman { 0.161 } else { 0.233 },
+                cutaway: true,
+                split: 0.088,
+                hem: points(13, 0.53),
+                trim: Some(hide),
+                layers: [
+                    Some(Layer {
+                        longer: 0.047,
+                        hem: points(11, 0.42),
+                        ..Layer::petticoat(hide, false)
+                    }),
+                    None,
+                ],
+                ..Skirt::PLAIN
+            });
+        }
+        Goblin | Imp | Drider => {
+            o.tunic = hide;
+            o.bodice.cover = if l.v.woman {
+                Cover::Crop(points(5, 0.27))
+            } else {
+                Cover::Bare
+            };
+            o.bodice.cut = Neckline::fitted(l.v.woman, Neckline::SPLIT);
+            o.bodice.support = Support::Structured;
+            o.belt = true;
+            if l.model == Goblin {
+                o.torso_ornament = Some(harness(None));
+                o.baldric = Some(Baldric {
+                    color: hide,
+                    reverse: false,
+                    buckle: true,
+                });
+                o.cuffs = Some(hide);
+                o.trimmings.calf_bindings = Some(hide);
+                o.trimmings.armlets = Some(brass);
+                o.skirt = Some(Skirt {
+                    color: LEATHER,
+                    length: 0.29,
+                    hem: points(9, 0.39),
+                    trim: Some(hide),
+                    panel: Some((hide, 0.16)),
+                    layers: [
+                        Some(Layer {
+                            longer: 0.05,
+                            hem: points(11, 0.4),
+                            ..Layer::petticoat(LEATHER * 1.18, false)
+                        }),
+                        None,
+                    ],
+                    ..Skirt::PLAIN
+                });
+                o.pouch = Some(Pouch { color: LEATHER });
+            } else if l.model == Imp {
+                o.torso_ornament = Some(harness(Some(LEATHER)));
+                // A short, overlapping leather apron leaves the knees free.
+                o.pouch = Some(Pouch { color: LEATHER });
+                o.skirt = Some(Skirt {
+                    color: hide,
+                    length: 0.24,
+                    hem: points(7, 0.42),
+                    panel: Some((LEATHER * 1.21, 0.19)),
+                    trim: Some(hide * 0.75),
+                    ..Skirt::PLAIN
+                });
+            } else {
+                // Drider waist plates meet a pointed belt. The harness sits
+                // above a fitted bodice and releases with its armor slot.
+                o.tunic = l.cloth;
+                o.bodice.cut = Neckline::fitted(l.v.woman, Neckline::COURT);
+                o.armhole_edge = l.v.woman.then_some(l.trim);
+                o.trimmings.armlets = l.v.woman.then_some(l.trim);
+                o.cuffs = Some(hide);
+                o.legs = Legs::Fitted(Pigment::Fixed(l.cloth));
+                o.torso_ornament = Some(TorsoOrnament::Harness {
+                    strap: hide,
+                    ring: l.trim,
+                    shoulder_straps: None,
+                });
+                o.belt = false;
+                o.trimmings.waist = Some(Waist::Pointed {
+                    color: hide,
+                    edge: l.trim,
+                });
+            }
+        }
+        DarkElf => {
+            o.tunic = LEATHER * 0.69;
+            o.bodice.cut = Neckline::fitted(l.v.woman, Neckline::SPLIT);
+            o.bodice.lacing = Some(brass);
+            o.baldric = Some(Baldric {
+                color: hide,
+                reverse: false,
+                buckle: true,
+            });
+            o.cuffs = Some(hide);
+            o.hands = Pigment::Fixed(LEATHER);
+            o.pouch = Some(Pouch { color: LEATHER });
+            o.belt = true;
+            o.legs = Legs::Fitted(Pigment::Fixed(Vec3::new(0.21, 0.18, 0.14)));
+            o.feet = Feet::Boots(Boots {
+                color: Pigment::Fixed(hide),
+                tall: true,
+                heel: false,
+                buckles: true,
+                cuffed: true,
+            });
+            o.skirt = Some(Skirt {
+                color: o.tunic,
+                length: 0.27,
+                split: 0.085,
+                trim: Some(hide),
+                panel: Some((LEATHER, 0.12)),
+                ..Skirt::PLAIN
+            });
+            o.trimmings.shoulders = Some(Fringe {
+                kind: FringeKind::Leaves,
+                color: Vec3::new(0.28, 0.30, 0.16),
+                accent: LEATHER,
+                length: 0.081,
+            });
+        }
+        Fairy => {
+            o.head = Headwear::LeafCrown(l.cloth);
+            o.bodice.cut = Neckline::fitted(l.v.woman, Neckline::WRAP);
+            o.armhole_edge = Some(l.trim);
+            o.torso_ornament = Some(TorsoOrnament::LeafBodice {
+                leaves: l.cloth * 1.12,
+                pin: l.trim,
+            });
+            o.trimmings.shoulders = Some(Fringe {
+                kind: FringeKind::Leaves,
+                color: l.cloth,
+                accent: l.trim,
+                length: 0.126,
+            });
+            o.trimmings.armlets = Some(l.trim);
+            o.trimmings.bracelets = Some(l.trim);
+            o.trimmings.calf_bindings = Some(l.cloth);
+            o.details.hip = Some(HipDecoration::Leaves {
+                cloth: l.cloth,
+                trim: l.trim,
+            });
+            o.skirt = Some(Skirt {
+                color: l.cloth * 0.82,
+                length: 0.29,
+                hem: points(9, 0.43),
+                trim: Some(l.trim),
+                layers: [
+                    Some(Layer {
+                        longer: 0.14,
+                        hem: points(7, 0.48),
+                        ..Layer::petticoat(Vec3::new(0.8, 0.63, 0.29), false)
+                    }),
+                    None,
+                ],
+                ..Skirt::PLAIN
+            });
+        }
+        BileDemon | Salamander => {
+            // Skin on all four limbs and the seat must remain independent of
+            // faction colours, even if the owner equips a dyed shirt.
+            o.legs = Legs::Fitted(Pigment::Skin(1.));
+            o.bodice.cover = Cover::Bare;
+            if l.model == BileDemon {
+                o.cuffs = Some(hide);
+                o.trimmings.bracelets = Some(brass);
+            }
+        }
+        _ => return None,
+    }
+    Some(o)
+}
+
 pub(super) fn compose(l: &Look) -> Outfit {
+    if let Some(outfit) = dungeon_outfit(l) {
+        return outfit;
+    }
     let style = l.style;
     let fem = l.v.woman;
     if style.trailing_ghost() {
@@ -233,6 +494,13 @@ pub(super) fn compose(l: &Look) -> Outfit {
         _ => Vec3::new(0.3, 0.42, 0.22),
     };
     let head = match style {
+        _ if matches!(
+            l.model,
+            CreatureModel::DarkAngel | CreatureModel::HornedReaper
+        ) =>
+        {
+            Headwear::Bare
+        }
         Style::Sentinel => Headwear::Helm,
         Style::Nymph => Headwear::LeafCrown(l.cloth),
         Style::Caster | Style::Scout if hood_down => Headwear::HoodDown(hood),
@@ -447,6 +715,61 @@ pub(super) fn compose(l: &Look) -> Outfit {
 #[cfg(test)]
 mod waist_ownership_tests {
     use super::*;
+
+    #[test]
+    fn dungeon_garments_fit_both_bodies_and_release_their_slots() {
+        use CreatureModel::{BileDemon, DarkElf, Drider, Fairy, Giant, Goblin, Imp, Salamander};
+        for model in [
+            Giant, Goblin, Drider, Fairy, Imp, DarkElf, BileDemon, Salamander,
+        ] {
+            for woman in [false, true] {
+                let look = Look::with_choice(model, 7, Some(Variant { woman, ..default() }));
+                let native = Outfit::worn(&look);
+                assert_eq!(native.sleeve(look.skin), look.skin, "{model:?}");
+                match model {
+                    Giant if woman => assert_eq!(native.bodice.cover, Cover::Bikini),
+                    Salamander | BileDemon => {
+                        let dyed = look
+                            .clone()
+                            .liveried(Some(tor_protocol::livery::Livery::ROYAL));
+                        assert_eq!(Outfit::worn(&dyed).seat(look.skin), look.skin);
+                        assert!(native.skirt.is_none());
+                    }
+                    Fairy => assert!(matches!(
+                        native.details.hip,
+                        Some(HipDecoration::Leaves { .. })
+                    )),
+                    Drider => {
+                        assert!(matches!(
+                            native.torso_ornament,
+                            Some(TorsoOrnament::Harness { .. })
+                        ));
+                        assert!(matches!(
+                            native.trimmings.waist,
+                            Some(Waist::Pointed { .. })
+                        ));
+                    }
+                    DarkElf => assert!(matches!(
+                        native.feet,
+                        Feet::Boots(Boots { buckles: true, .. })
+                    )),
+                    _ => assert!(matches!(
+                        native.torso_ornament,
+                        Some(TorsoOrnament::Harness { .. })
+                    )),
+                }
+                if model == Imp {
+                    assert!(native.skirt.unwrap().panel.is_some() && native.pouch.is_some());
+                }
+                let armored = look.equipped(Equipment {
+                    body: Some(BodyItem::RingMail),
+                    ..default()
+                });
+                assert!(Outfit::worn(&armored).torso_ornament.is_none(), "{model:?}");
+                assert_eq!(Outfit::worn(&armored.equipped(default())), native);
+            }
+        }
+    }
 
     #[test]
     fn native_monster_cuts_preserve_the_wrap_and_frame_medusas_crown() {

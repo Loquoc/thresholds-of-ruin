@@ -774,6 +774,10 @@ impl HumanoidBody {
     pub fn resolve(look: &Look) -> Self {
         let profile = BuildProfile::resolve(look.style, look.v.build);
         let build = match look.style {
+            _ if look.model == super::CreatureModel::Giant => 1.22,
+            _ if look.model == super::CreatureModel::Imp => 1.14,
+            _ if look.model == super::CreatureModel::Goblin => 0.88,
+            _ if look.model == super::CreatureModel::HornedReaper => 1.16,
             Style::Guardian => 1.4,
             Style::Yeti => 1.45,
             Style::Hobgoblin => 1.08,
@@ -813,6 +817,13 @@ impl HumanoidBody {
             hips_width * profile.hips,
         );
         let arm_length = match look.style {
+            _ if matches!(
+                look.model,
+                super::CreatureModel::Giant | super::CreatureModel::Imp
+            ) =>
+            {
+                1.15
+            }
             Style::Yeti => 1.25,
             // Trolls' long arms hang to their knees.
             Style::Troll => 1.18,
@@ -827,7 +838,12 @@ impl HumanoidBody {
             waist,
             hips_width,
             arm_length,
-            hips: Vec3::Y * 0.95,
+            hips: Vec3::Y
+                * if look.model == super::CreatureModel::Drider {
+                    0.797
+                } else {
+                    0.95
+                },
             torso: Vec3::Y * 0.06,
             // The head sits close on the shoulders on a short neck, as on
             // the concept sheets, not raised on a stalk.

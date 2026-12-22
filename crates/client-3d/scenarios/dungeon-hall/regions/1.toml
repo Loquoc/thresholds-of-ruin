@@ -1,0 +1,42 @@
+lit = true
+id = 1
+name = "Dungeon Hall"
+size = [28, 21, 4]
+chamber = true
+gravity = [0, 0, -1]
+anchors = { start = [14, 10, 0] }
+actors = [
+  { id = 2, at = [5,5,0], archetype = "rogue.beetle", controller = "ai", ai = "wander" },
+  { id = 3, at = [8,5,0], archetype = "rogue.bile_demon", controller = "ai", ai = "wander" },
+  { id = 4, at = [11,5,0], archetype = "rogue.dark_angel", controller = "ai", ai = "wander" },
+  { id = 5, at = [14,5,0], archetype = "rogue.dark_elf", controller = "ai", ai = "wander" },
+  { id = 6, at = [17,5,0], archetype = "rogue.dragon_whelp", controller = "ai", ai = "wander" },
+  { id = 7, at = [20,5,0], archetype = "rogue.drider", controller = "ai", ai = "wander" },
+  { id = 8, at = [23,5,0], archetype = "rogue.fairy", controller = "ai", ai = "wander" },
+  { id = 9, at = [5,9,0], archetype = "rogue.firefly", controller = "ai", ai = "wander" },
+  { id = 10, at = [8,9,0], archetype = "rogue.fly", controller = "ai", ai = "wander" },
+  { id = 11, at = [11,9,0], archetype = "rogue.giant", controller = "ai", ai = "wander" },
+  { id = 12, at = [14,7,0], archetype = "rogue.goblin", controller = "ai", ai = "wander" },
+  { id = 13, at = [17,9,0], archetype = "rogue.hellhound", controller = "ai", ai = "wander" },
+  { id = 14, at = [20,9,0], archetype = "rogue.horned_reaper", controller = "ai", ai = "wander" },
+  { id = 15, at = [23,9,0], archetype = "rogue.imp", controller = "ai", ai = "wander" },
+  { id = 16, at = [5,14,0], archetype = "rogue.magic_colossus", controller = "ai", ai = "wander" },
+  { id = 17, at = [8,14,0], archetype = "rogue.magic_eye", controller = "ai", ai = "wander" },
+  { id = 18, at = [11,14,0], archetype = "rogue.salamander", controller = "ai", ai = "wander" },
+  { id = 19, at = [14,14,0], archetype = "rogue.skeleton", controller = "ai", ai = "wander" },
+  { id = 20, at = [17,14,0], archetype = "rogue.spider", controller = "ai", ai = "wander" },
+  { id = 21, at = [20,14,0], archetype = "rogue.tentacle", controller = "ai", ai = "wander" },
+  { id = 22, at = [23,14,0], archetype = "rogue.unicorn", controller = "ai", ai = "wander" },
+]
+items = [
+  { id = 110, at = [11,9,0], archetype = "rogue.mace", carried_by = 11, equipped_slot = 0 },
+  { id = 111, at = [14,7,0], archetype = "rogue.mace", carried_by = 12, equipped_slot = 0 },
+  { id = 118, at = [14,14,0], archetype = "rogue.long_sword", carried_by = 19, equipped_slot = 0 },
+  { id = 119, at = [14,14,0], archetype = "rogue.shield", carried_by = 19, equipped_slot = 1 },
+  { id = 120, at = [23,9,0], archetype = "rogue.pick", carried_by = 15, equipped_slot = 0 },
+  { id = 121, at = [11,5,0], archetype = "rogue.long_sword", carried_by = 4, equipped_slot = 0 },
+  { id = 123, at = [20,9,0], archetype = "rogue.scythe", carried_by = 14, equipped_slot = 0 },
+  { id = 124, at = [14,5,0], archetype = "rogue.crossbow", carried_by = 5, equipped_slot = 0 },
+  { id = 125, at = [14,5,0], archetype = "rogue.bolt", carried_by = 5, quantity = 12 },
+  { id = 122, at = [14,5,0], archetype = "rogue.ring_mail", carried_by = 5, equipped_slot = 2 }
+]

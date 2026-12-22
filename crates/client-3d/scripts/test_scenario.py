@@ -7,7 +7,8 @@ import tomllib
 import unittest
 
 CLIENT = Path(__file__).resolve().parents[1]
-PACKAGES = [CLIENT / "scenarios/menagerie", CLIENT / "scenarios/crowd"]
+HALL = CLIENT / "scenarios/dungeon-hall"
+PACKAGES = [CLIENT / "scenarios/menagerie", CLIENT / "scenarios/crowd", HALL]
 CROWD = CLIENT / "scenarios/crowd"
 
 
@@ -16,6 +17,48 @@ def document(package, relative):
 
 
 class ShowcaseAssets(unittest.TestCase):
+    def test_dungeon_native_gallery_covers_the_deployed_bodies(self):
+        import dungeon_studies
+
+        rows = dungeon_studies.studies()
+        self.assertEqual({name for name, _, _ in rows}, set(dungeon_studies.FRAMING))
+        self.assertEqual([g for name, _, g in rows if name == "bile-demon"], [["neither"]])
+        species = document(HALL, "catalog/creatures.toml")["creatures"]["species"]
+        slots = species["rogue.bile_demon"]["anatomy"]["slots"]
+        self.assertNotIn("feet_armor", slots)
+        self.assertTrue(slots)
+        scene = dungeon_studies.scene(rows)
+        self.assertEqual(len(scene["actors"]), 37)
+        self.assertEqual(len(scene["captures"]), 42)
+        profiles = dungeon_studies.scene(rows, profile=True)
+        self.assertEqual(len(profiles["captures"]), 21)
+        self.assertTrue(all(abs(a["yaw"]) == 90 for a in profiles["actors"]))
+        for name, model, genders in rows:
+            pair = [actor for actor in scene["actors"] if actor["model"] == model]
+            self.assertEqual([actor["body"]["woman"] for actor in pair],
+                             [gender == "female" for gender in genders], name)
+            self.assertTrue(all(a["outfit"] == "native" and not a["equipment"]
+                                and "livery" not in a for a in pair))
+
+    def test_dungeon_hall_has_unique_bodies_and_player_visible_equipment(self):
+        region = document(HALL, "regions/1.toml")
+        actors = document(HALL, "catalog/actors.toml")["actors"]
+        self.assertEqual(len(region["actors"]), 21)
+        self.assertEqual({row["archetype"] for row in region["actors"]}, set(actors))
+        self.assertEqual(len({row["asset"] for row in actors.values()}), 21)
+        self.assertEqual(len({row["creature"]["species"] for row in actors.values()}), 21)
+        self.assertEqual(actors["rogue.giant"]["body"]["cells"], [[0, 0, z] for z in range(3)])
+        self.assertEqual(actors["rogue.giant"]["body"]["eye"], [0, 0, 2])
+        for name in ("fairy", "goblin"):
+            self.assertEqual(actors[f"rogue.{name}"]["body"]["cells"], [[0, 0, 0]])
+        owners = {a["id"]: a["archetype"] for a in region["actors"]}
+        gear = {(owners[i["carried_by"]], i["equipped_slot"]): i["archetype"] for i in region["items"] if "equipped_slot" in i}
+        self.assertEqual(gear["rogue.horned_reaper", 0], "rogue.scythe")
+        self.assertEqual(gear["rogue.dark_elf", 0], "rogue.crossbow")
+        self.assertEqual(gear["rogue.goblin", 0], "rogue.mace")
+        self.assertEqual(gear["rogue.skeleton", 0], "rogue.long_sword")
+        self.assertEqual(gear["rogue.skeleton", 1], "rogue.shield")
+
     def test_certificate_matches_normalized_source_bytes(self):
         for package in PACKAGES:
             certificate = json.loads((package / "validation.json").read_text(encoding="utf-8"))

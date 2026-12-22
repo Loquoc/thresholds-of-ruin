@@ -71,6 +71,28 @@ pub fn vocabulary() -> &'static AssetTable<Presentation> {
             "creature.rat" => "rat", "rats", "a rat", 'r', 0xa58f6c;
             "creature.humanoid" => "humanoid", "humanoids", "a humanoid", '@', 0xef958c;
             "creature.humanoid.human" => "human", "humans", "a human", '@', 0x67d8bd;
+            "creature.insect.beetle" => "beetle", "beetles", "a beetle", 'b', 0x583629;
+            "creature.humanoid.bile-demon" => "bile demon", "bile demons", "a bile demon", 'B', 0xd9633a;
+            "creature.humanoid.dark-angel" => "dark angel", "dark angels", "a dark angel", 'A', 0x695177;
+            "creature.humanoid.dark-elf" => "dark elf", "dark elves", "a dark elf", 'e', 0xb5a49c;
+            "creature.dragon.whelp" => "dragon whelp", "dragon whelps", "a dragon whelp", 'd', 0xf58438;
+            "creature.humanoid.drider" => "drider", "driders", "a drider", 'D', 0x995333;
+            "creature.humanoid.fairy" => "fairy", "fairies", "a fairy", 'f', 0xb6da69;
+            "creature.insect.firefly" => "firefly", "fireflies", "a firefly", 'F', 0xffb338;
+            "creature.insect.fly" => "fly", "flies", "a fly", 'v', 0x416068;
+            "creature.humanoid.giant" => "giant", "giants", "a giant", 'G', 0xd68243;
+            "creature.goblin.common" => "goblin", "goblins", "a goblin", 'g', 0x95bc42;
+            "creature.canine.hellhound" => "hellhound", "hellhounds", "a hellhound", 'h', 0x973831;
+            "creature.humanoid.horned-reaper" => "horned reaper", "horned reapers", "a horned reaper", 'R', 0xd93320;
+            "creature.humanoid.imp" => "imp", "imps", "an imp", 'i', 0xb96236;
+            "creature.construct.magic" => "magic colossus", "magic colossi", "a magic colossus", 'C', 0xb99974;
+            "creature.aberration.eye" => "magic eye", "magic eyes", "a magic eye", 'E', 0xd9578c;
+            "creature.humanoid.salamander" => "salamander", "salamanders", "a salamander", 's', 0xaa5631;
+            "creature.humanoid.skeleton" => "skeleton", "skeletons", "a skeleton", 'S', 0xf3d4a3;
+            "creature.arachnid.spider" => "spider", "spiders", "a spider", 'x', 0x603c2b;
+            "creature.aberration.tentacle" => "tentacle", "tentacles", "a tentacle", 't', 0x81983a;
+            "item.weapon.crossbow" => "crossbow", "crossbows", "a crossbow", ')', 0xb27e51;
+            "item.weapon.scythe" => "scythe", "scythes", "a scythe", ')', 0xb2b7cf;
             "creature.goblin" => "goblin", "goblins", "a goblin", 'o', 0xa6e07a;
             "creature.humanoid.orc" => "orc", "orcs", "an orc", 'O', 0xa6e07a;
             "creature.goblin.hobgoblin" => "hobgoblin", "hobgoblins", "a hobgoblin", 'H', 0xef958c;
@@ -126,6 +148,29 @@ pub fn resolve(palette: &Palette, asset: Option<&str>) -> Option<&'static Presen
 mod tests {
     use super::*;
     use tor_protocol::{PaletteBody, PaletteUpdate};
+
+    #[test]
+    fn dungeon_forms_keep_nouns_and_glyphs_under_issued_finishes() {
+        for (base, plural, glyph) in [
+            ("creature.insect.firefly", "fireflies", 'F'),
+            ("creature.humanoid.dark-elf", "dark elves", 'e'),
+            ("creature.humanoid.giant", "giants", 'G'),
+            ("creature.humanoid.fairy", "fairies", 'f'),
+            ("creature.goblin.common", "goblins", 'g'),
+        ] {
+            let asset = tor_protocol::livery::Livery::ROYAL.asset(base).unwrap();
+            let mut palette = Palette::default();
+            assert!(resolve(&palette, Some(&asset)).is_none());
+            palette.apply(&PaletteUpdate {
+                revision: 1,
+                body: PaletteBody::Full {
+                    assets: [asset.clone()].into(),
+                },
+            });
+            let value = resolve(&palette, Some(&asset)).unwrap();
+            assert_eq!((value.noun.plural, value.ascii.glyph), (plural, glyph));
+        }
+    }
 
     #[test]
     fn aquator_and_dragon_use_shared_keyed_presentations_only_when_forecast() {
