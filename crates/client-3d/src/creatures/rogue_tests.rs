@@ -1961,7 +1961,7 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
                     .flat_map(|j| placed(rig.joint(j).expect("legs")))
                     .collect();
                 // The tunic's skirt: longer than any jerkin's peplum over it.
-                let skirt = rig
+                let (skirt_root, _) = rig
                     .drapes
                     .iter()
                     .filter_map(|&(e, kind)| match kind {
@@ -1969,8 +1969,8 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
                         Drape::Cloak | Drape::Hair => None,
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(e, _)| placed(e).collect::<Vec<_>>())
                     .expect("a skirt");
+                let skirt: Vec<_> = placed(skirt_root).collect();
                 // The pelvis's own meshes, without the legs and drapes it carries.
                 let hips = rig.joint(J::Hips).expect("hips");
                 let pelvis: Vec<Vec3> = world
@@ -1985,20 +1985,29 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
                             .map(move |p| at.transform_point3(p))
                     })
                     .collect();
-                // The waistband sits on the hips, not standing off them.
-                for k in 0..sectors {
-                    let band = |points: &[Vec3]| {
-                        points
-                            .iter()
-                            .filter(|p| (0.025..0.045).contains(&p.y) && in_sector(p, k))
-                            .map(|p| Vec2::new(p.x, p.z).length())
-                            .reduce(f32::max)
-                    };
-                    if let (Some(cloth), Some(body)) = (band(&skirt), band(&pelvis)) {
-                        assert!(
-                            cloth < body + 0.015,
-                            "{model:?} woman {woman} build {build}: waistband {cloth:.3} stands off the hips {body:.3}, sector {k}"
-                        );
+                // The support owns the waist fit: ordinary skirts hang
+                // on the hips, while a tucked belt seam meets the torso.
+                if rig
+                    .hip_garments
+                    .iter()
+                    .any(|panel| panel.follows_belt(skirt_root))
+                {
+                    assert_skirt_meets_emitted_belt(&world, &rig, &meshes, &skirt);
+                } else {
+                    for k in 0..sectors {
+                        let band = |points: &[Vec3]| {
+                            points
+                                .iter()
+                                .filter(|p| (0.025..0.045).contains(&p.y) && in_sector(p, k))
+                                .map(|p| Vec2::new(p.x, p.z).length())
+                                .reduce(f32::max)
+                        };
+                        if let (Some(cloth), Some(body)) = (band(&skirt), band(&pelvis)) {
+                            assert!(
+                                cloth < body + 0.015,
+                                "{model:?} woman {woman} build {build}: waistband {cloth:.3} stands off the hips {body:.3}, sector {k}"
+                            );
+                        }
                     }
                 }
                 // Cloth flares only as far as it needs to: never into a bell.
@@ -2042,6 +2051,77 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
             }
         }
     }
+}
+
+/// Compare the actual sewn edge to the emitted torso shell at the same
+/// height and direction. A lower hip-band sample is not a belt seam.
+fn assert_skirt_meets_emitted_belt(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    skirt: &[Vec3],
+) {
+    use bevy::mesh::VertexAttributeValues;
+    let torso = rig.joint(J::Torso).unwrap();
+    let torso_frame = world.get::<Transform>(torso).unwrap().compute_affine();
+    let seam_y = (geometry::BELT_BOTTOM_Y + 0.012) * anatomy::HIP_SCALE.y;
+    let mut triangles = Vec::new();
+    for child in world.get::<Children>(torso).unwrap().iter() {
+        let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("torso vertices")
+        };
+        let at = torso_frame * world.get::<Transform>(child).unwrap().compute_affine();
+        let indices: Vec<_> = mesh.indices().expect("torso triangles").iter().collect();
+        for tri in indices.as_chunks::<3>().0 {
+            let triangle = tri.map(|i| at.transform_point3(Vec3::from(points[i])));
+            if triangle.iter().any(|p| p.y < seam_y + 0.003)
+                && triangle.iter().any(|p| p.y > seam_y - 0.003)
+            {
+                triangles.push(triangle);
+            }
+        }
+    }
+    let ray = |[a, b, c]: [Vec3; 3], origin: Vec3, dir: Vec3| {
+        let e1 = b - a;
+        let e2 = c - a;
+        let h = dir.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-8 {
+            return None;
+        }
+        let q = origin - a;
+        let u = q.dot(h) / det;
+        let cross = q.cross(e1);
+        let v = dir.dot(cross) / det;
+        let t = e2.dot(cross) / det;
+        (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t > 0.0).then_some(t)
+    };
+    let mut witnessed = [false; 18];
+    for &point in skirt.iter().filter(|p| (p.y - seam_y).abs() < 0.002) {
+        let dir = point.with_y(0.0).normalize_or(Vec3::Z);
+        let reach = point.xz().length();
+        let origin = Vec3::Y * point.y;
+        let nearest = triangles
+            .iter()
+            .filter_map(|triangle| ray(*triangle, origin, dir))
+            .map(|hit| (hit - reach).abs())
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            nearest < 0.015,
+            "sewn edge {point:?} is separated from belt by {nearest:.3}"
+        );
+        let sector = ((point.x.atan2(point.z) + PI) / TAU * 18.0).floor() as usize;
+        witnessed[sector.min(17)] = true;
+    }
+    assert!(
+        witnessed.iter().all(|seen| *seen),
+        "inspect every waist sector"
+    );
 }
 
 /// Every mesh vertex under `root`, in `root`'s own space.
@@ -5089,12 +5169,17 @@ fn explicit_walking_carriage_retains_contact_across_outfits_and_turns() {
 #[test]
 fn ordinary_skirts_clear_the_pelvis_between_waist_and_thighs() {
     use bevy::mesh::VertexAttributeValues;
-    for wardrobe in [Wardrobe::Courtier, Wardrobe::Tavern, Wardrobe::Juliet] {
+    for (model, wardrobe) in [
+        (CreatureModel::Human, Wardrobe::Courtier),
+        (CreatureModel::Human, Wardrobe::Tavern),
+        (CreatureModel::Human, Wardrobe::Juliet),
+        (CreatureModel::Medusa, Wardrobe::Native),
+    ] {
         for woman in [false, true] {
             for build in 0..3 {
                 for figure in 0..3 {
                     let look = Look::with_choice(
-                        CreatureModel::Human,
+                        model,
                         7,
                         Some(Variant {
                             woman,
@@ -5153,7 +5238,7 @@ fn ordinary_skirts_clear_the_pelvis_between_waist_and_thighs() {
                     assert!(witnesses > 100, "exercise actual cloth below waist");
                     assert!(
                     lowest > 0.0,
-                    "{wardrobe:?} woman {woman} build {build} figure {figure}: cloth penetrates pelvis by {}",
+                    "{model:?}/{wardrobe:?} woman {woman} build {build} figure {figure}: cloth penetrates pelvis by {}",
                     -lowest
                 );
                 }

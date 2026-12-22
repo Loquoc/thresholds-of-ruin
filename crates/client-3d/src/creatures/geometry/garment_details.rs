@@ -619,6 +619,7 @@ pub(super) fn spawn(
                     "tatters",
                     Vec3::ONE,
                     skirt_motion::LegRelief::SHROUD,
+                    false,
                     build,
                 );
                 kit.rig.skirt_layers.push(tatters);

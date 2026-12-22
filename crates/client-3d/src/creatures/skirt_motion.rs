@@ -219,7 +219,18 @@ impl Panel {
             return false;
         };
         if self.leg_relief.is_some() {
-            return self.relief_last.is_none();
+            if self.relief_last.is_some() {
+                return false;
+            }
+            // Neutral knees need no cloth correction, but an anchored seam
+            // may still move relative to the drape. Only its weighted radius
+            // contributes to the local displacement bound.
+            return self.belt.as_ref().is_none_or(|belt| {
+                let old_relative = old_frame.inverse() * anchor;
+                let relative = frame.inverse() * torso;
+                displacement(old_relative, relative, belt.radius) * belt.max_weight
+                    < tolerance * 0.99
+            });
         }
         let legs_changed = [left, right] != legs;
         if legs_changed
@@ -251,6 +262,11 @@ impl Panel {
         }
         let translation = (frame.translation - old_frame.translation).length();
         (bound + translation) * matrix_bound(frame.matrix3.inverse()) < tolerance * 0.99
+    }
+
+    #[cfg(test)]
+    pub(super) fn follows_belt(&self, entity: Entity) -> bool {
+        self.entity == entity && self.belt.is_some()
     }
 
     pub fn last_relief(&self) -> Option<ReliefLegs> {
@@ -470,9 +486,14 @@ pub(super) fn place(
         };
         let relief = relief.filter(|_| panel.leg_relief.is_some());
         let key = if panel.leg_relief.is_some() {
-            // At rest the authored geometry stays unchanged, even as the
-            // drape node rotates with idle sway. Restore it once after travel.
-            [relief.map_or(Affine3A::IDENTITY, |_| transform); 4]
+            // A free relief panel restores its authored geometry after
+            // travel. An anchored one also tracks its drape and torso frame.
+            let frame = if relief.is_some() || panel.belt.is_some() {
+                transform
+            } else {
+                Affine3A::IDENTITY
+            };
+            [frame, Affine3A::IDENTITY, Affine3A::IDENTITY, anchor]
         } else {
             [transform, legs[0], legs[1], anchor]
         };
@@ -497,10 +518,13 @@ pub(super) fn place(
             .map(|(i, p)| {
                 let rest = *p * panel.scale;
                 let mut worn = if let Some(profile) = panel.leg_relief {
-                    let Some(relief) = relief else {
+                    if let Some(relief) = relief {
+                        profile.clearance(transform.transform_point3(rest), relief)
+                    } else if panel.belt.is_some() {
+                        transform.transform_point3(rest)
+                    } else {
                         return p.to_array();
-                    };
-                    profile.clearance(transform.transform_point3(rest), relief)
+                    }
                 } else {
                     follow(rest, roots, legs)
                 };
@@ -725,6 +749,118 @@ mod tests {
                 panel.can_reuse([Vec3::ZERO; 2], [still; 2], torso, still, 0.0015),
                 belt_attachment(0.) * shift < 0.0015
             );
+        }
+    }
+
+    #[test]
+    fn relief_and_belt_anchor_publish_independent_torso_and_leg_motion() {
+        let original = vec![[0.1, 0.057, 0.12], [-0.1, 0.057, 0.12], [0.0, -0.5, 0.17]];
+        let neutral = Affine3A::IDENTITY;
+        let relief = ReliefLegs {
+            knee_y: -0.35,
+            ankle_y: -0.68,
+            knee: [Vec3::Z * 0.13; 2],
+            ankle: [Vec3::Z * 0.09; 2],
+        };
+        for anchored in [true, false] {
+            let mut meshes = Assets::<Mesh>::default();
+            let mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, original.clone())
+                .with_inserted_indices(bevy::mesh::Indices::U16(vec![0, 1, 2]));
+            let mut mesh = mesh;
+            mesh.compute_area_weighted_normals();
+            let handle = meshes.add(mesh);
+            let mut panel = Panel::new(Entity::PLACEHOLDER, handle.clone(), Vec3::ONE, &meshes)
+                .with_belt_anchor(anchored);
+            panel.leg_relief = Some(LegRelief::FITTED);
+            let fit = |panel: &mut Panel, meshes: &mut Assets<Mesh>, shift, relief, tolerance| {
+                place(
+                    std::slice::from_mut(panel),
+                    [Vec3::ZERO; 2],
+                    [neutral; 2],
+                    Affine3A::from_translation(Vec3::X * shift),
+                    relief,
+                    |_| Some(neutral),
+                    meshes,
+                    tolerance,
+                )
+            };
+            // Prime the real publication path, rather than forcing every
+            // later fit. Moving only the torso used to be skipped at rest.
+            assert!(matches!(
+                fit(&mut panel, &mut meshes, 0.0, None, 0.0),
+                Fit::Published
+            ));
+            assert!(matches!(
+                fit(&mut panel, &mut meshes, 0.0003, None, 0.0015),
+                Fit::Bounded
+            ));
+            let result = fit(&mut panel, &mut meshes, 0.02, None, 0.0015);
+            let points = positions(&meshes, &handle);
+            if anchored {
+                assert!(matches!(result, Fit::Published));
+                assert!((points[0][0] - 0.12).abs() < 1e-6);
+            } else {
+                assert!(matches!(result, Fit::Bounded));
+                assert_eq!(points, original);
+            }
+            assert_eq!(points[2], original[2]);
+
+            // With unchanged active relief, only the torso moves again.
+            fit(&mut panel, &mut meshes, 0.02, Some(relief), 0.0015);
+            let first = positions(&meshes, &handle);
+            let result = fit(&mut panel, &mut meshes, 0.04, Some(relief), 0.0015);
+            let second = positions(&meshes, &handle);
+            assert!(first[2][2] > original[2][2] + 0.02);
+            assert_eq!(first[2], second[2], "torso cannot move the free hem");
+            if anchored {
+                assert!(matches!(result, Fit::Published));
+                assert!((second[0][0] - first[0][0] - 0.02).abs() < 1e-6);
+            } else {
+                assert_eq!(first, second);
+            }
+            fit(&mut panel, &mut meshes, 0.0, None, 0.0015);
+            assert_eq!(positions(&meshes, &handle), original);
+        }
+    }
+
+    #[test]
+    fn ordinary_relief_skirts_can_follow_belts_without_reanchoring_custom_seams() {
+        for woman in [false, true] {
+            let variant = Variant { woman, ..default() };
+            let (_, ordinary, _, _) = rogue_tests::spawn_one(&Look::with_choice(
+                CreatureModel::Medusa,
+                42,
+                Some(variant),
+            ));
+            let fitted: Vec<_> = ordinary
+                .hip_garments
+                .iter()
+                .filter(|panel| panel.leg_relief.is_some())
+                .collect();
+            assert!(!fitted.is_empty());
+            assert!(fitted.iter().all(|panel| panel.belt.is_some()));
+        }
+        for look in [
+            Look::of(CreatureModel::Wraith, 42),
+            Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(Wardrobe::SylvanDuelist),
+        ] {
+            let (_, custom, _, _) = rogue_tests::spawn_one(&look);
+            let panels: Vec<_> = custom
+                .hip_garments
+                .iter()
+                .filter(|panel| panel.leg_relief.is_some())
+                .collect();
+            assert!(!panels.is_empty());
+            assert!(panels.iter().all(|panel| panel.belt.is_none()));
         }
     }
 

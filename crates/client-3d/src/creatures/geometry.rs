@@ -1216,6 +1216,7 @@ impl Kit<'_, '_, '_> {
         entity
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn leg_relief_panel(
         &mut self,
         parent: Entity,
@@ -1223,10 +1224,11 @@ impl Kit<'_, '_, '_> {
         part: &str,
         proportion: Vec3,
         relief: skirt_motion::LegRelief,
+        follow_belt: bool,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         let first = self.rig.hip_garments.len();
-        let entity = self.short_garment(parent, kind, part, proportion, false, 0.0, build);
+        let entity = self.short_garment(parent, kind, part, proportion, follow_belt, 0.0, build);
         for panel in &mut self.rig.hip_garments[first..] {
             panel.leg_relief = Some(relief);
         }
