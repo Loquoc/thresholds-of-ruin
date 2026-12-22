@@ -7217,6 +7217,64 @@ fn medusa_crown_releases_the_gaze_smoothly_when_death_interrupts_it() {
 }
 
 #[test]
+fn medusa_death_braces_and_fans_its_crown_without_moving_attachments() {
+    let mut terminal = Vec::new();
+    for (motion, phase) in [
+        (DeathMotion::Collapse, 0.5),
+        (DeathMotion::Stagger, 0.12),
+        (DeathMotion::Dramatic, 0.37),
+    ] {
+        let (mut app, root) = animate_look(Look::of(CreatureModel::Medusa, 42), 12, |_| Vec3::ZERO);
+        let crown = |app: &App| {
+            let world = app.world();
+            world
+                .get::<Rig>(root)
+                .unwrap()
+                .segments
+                .iter()
+                .map(|segment| *world.get::<Transform>(*segment).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let native = crown(&app);
+        {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.preview_death(motion);
+            anim.dead = Some(phase);
+        }
+        app.update();
+        let beat = crown(&app);
+        for (a, b) in native.iter().zip(&beat) {
+            assert_eq!(
+                a.translation, b.translation,
+                "serpent root must stay seated"
+            );
+            assert!(b.rotation.is_finite());
+        }
+        let radial_tilt = beat
+            .iter()
+            .map(|t| {
+                let radial = t.translation.with_y(0.0).normalize_or(Vec3::Z);
+                (t.rotation * Vec3::Y).dot(radial)
+            })
+            .sum::<f32>()
+            / beat.len() as f32;
+        match motion {
+            DeathMotion::Stagger => assert!(radial_tilt < -0.06, "crown brace {radial_tilt}"),
+            DeathMotion::Dramatic => assert!(radial_tilt > 0.25, "crown fan {radial_tilt}"),
+            DeathMotion::Collapse => {}
+        }
+        app.world_mut().get_mut::<Anim>(root).unwrap().dead = Some(1.0);
+        app.update();
+        let settled = crown(&app);
+        if terminal.is_empty() {
+            terminal = settled;
+        } else {
+            assert_eq!(settled, terminal, "variants must reach one corpse pose");
+        }
+    }
+}
+
+#[test]
 fn emu_settles_its_head_and_body_on_the_ground() {
     use bevy::mesh::VertexAttributeValues;
 
