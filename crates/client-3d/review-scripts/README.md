@@ -59,6 +59,13 @@ cheeks and staggered temple scales are pigment on the emitted skin rather
 than raised cosmetic pieces; compare front and oblique views for continuity
 across the face and the retained headwear fit.
 
+[Braid fit](braid-fit.json) compares the shared tapered plait on a native
+Human, Leprechaun and Valkyrie. Equip skull caps on the first two and
+compare rear and oblique views at rest and through a strike; the braid
+retains its scalp/rim insertion and lower tuft, including the Valkyrie's
+winged helm. Inspect the visible strands against the cloak rather than
+assuming a rigid hair surface solves every cloth contact.
+
 [Vampire hairline](vampire-hairline.json) compares two native faces with
 different hair pigments, then equips a closed helm and a hood and restores
 the native hair. The widow's peak is part of the fitted scalp hair rather

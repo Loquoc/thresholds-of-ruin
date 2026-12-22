@@ -294,17 +294,48 @@ impl BraidProfile {
     }
 
     pub fn emit(self, p: &mut Parts, color: Vec3) {
-        for k in 0..8 {
-            let t = k as f32 / 7.0;
-            let at =
-                self.root.lerp(self.end, t) + Vec3::X * if k % 2 == 0 { 0.008 } else { -0.008 };
-            p.matte.blob(
-                at,
-                Vec3::splat(BRAID_ROOT_RADIUS - 0.012 * t),
-                1,
-                0.0,
-                color * (if k % 2 == 0 { 1.0 } else { 0.92 }),
-            );
+        let axis = (self.end - self.root).normalize_or(Vec3::NEG_Y);
+        let across = (Vec3::X - axis * axis.x).normalize_or(Vec3::X);
+        let rear = across.cross(axis);
+        // A gathered root meets the same scalp/rim landmark as the former
+        // first lobe. Three interwoven, tapered locks carry the rest of the
+        // plait; independent spheres looked like beads instead of hair.
+        p.matte.tube_framed_gradient(
+            &[
+                self.root - axis * BRAID_ROOT_RADIUS,
+                self.root - axis * 0.020,
+                self.root,
+                self.root + axis * 0.024,
+            ],
+            &[
+                Vec2::ZERO,
+                Vec2::splat(0.025),
+                Vec2::new(0.030, 0.028),
+                Vec2::new(0.028, 0.024),
+            ],
+            12,
+            [color; 2],
+            across,
+        );
+        for strand in 0..3 {
+            const RINGS: usize = 19;
+            let radius = |t: f32| BRAID_ROOT_RADIUS - 0.012 * t;
+            let path: [Vec3; RINGS] = std::array::from_fn(|i| {
+                let t = i as f32 / (RINGS - 1) as f32;
+                let phase = (2.25 * t + strand as f32 / 3.0) * TAU;
+                let gather = (1.0 - t).mul_add(8.0, 0.4).min(1.0);
+                let center = self.root.lerp(self.end, t) + rear * (0.012 * (PI * t).sin());
+                center
+                    + across * (radius(t) * 0.46 * phase.sin() * gather)
+                    + rear * (radius(t) * 0.36 * phase.cos() * gather)
+            });
+            let radii: [Vec2; RINGS] = std::array::from_fn(|i| {
+                let t = i as f32 / (RINGS - 1) as f32;
+                Vec2::new(radius(t) * 0.62, radius(t) * 0.59)
+            });
+            let pigment = color * [0.92, 1.0, 0.96][strand];
+            p.matte
+                .tube_framed_gradient(&path, &radii, 10, [pigment; 2], across);
         }
         lock(
             &mut p.matte,
