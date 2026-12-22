@@ -951,13 +951,18 @@ pub(super) fn flier(kit: &mut Kit, lift: Entity, look: &Look) {
         }
     });
     let neck = kit.joint(J::Neck, body, Vec3::new(0.0, 0.06, 0.14), "neck", |p| {
-        let c = if bat { l.skin } else { l.trim };
-        p.matte.blob(
+        p.matte.blob_painted(
             Vec3::new(0.0, 0.02, 0.0),
             Vec3::new(0.07, 0.065, 0.07),
             1,
             0.0,
-            c,
+            &|dir, _| {
+                if bat {
+                    l.skin
+                } else {
+                    kestrel_throat_pigment(l.trim, l.skin, l.cloth, dir)
+                }
+            },
         );
     });
     let head = kit.joint(J::Head, neck, Vec3::new(0.0, 0.07, 0.05), "head", |p| {
@@ -1157,6 +1162,30 @@ fn bat_head(p: &mut Parts, l: &Look) {
     }
 }
 
+const KESTREL_CHEEK: Vec3 = Vec3::new(0.95, 0.92, 0.86);
+
+fn kestrel_throat_pigment(cap: Vec3, back: Vec3, breast: Vec3, normal: Vec3) -> Vec3 {
+    // Continue the pale face into the breast without a colored band at the
+    // neck joint. Behind it the crown color gives way to the rufous shoulders.
+    let upper = pigment_edge(normal.y, 0.0, 0.56);
+    let front = pigment_edge(normal.z, -0.05, 0.48);
+    back.lerp(cap, upper)
+        .lerp(breast.lerp(KESTREL_CHEEK, upper), front)
+}
+
+#[cfg(test)]
+#[test]
+fn kestrel_throat_connects_the_cheek_and_breast_without_recoloring_the_nape() {
+    let cap = Vec3::new(0.37, 0.46, 0.55);
+    let back = Vec3::new(0.7, 0.34, 0.17);
+    let breast = Vec3::new(0.88, 0.77, 0.61);
+    let paint = |y, z| kestrel_throat_pigment(cap, back, breast, Vec3::new(0.0, y, z).normalize());
+    assert_eq!(paint(1.0, 1.0), KESTREL_CHEEK);
+    assert_eq!(paint(-1.0, 1.0), breast);
+    assert_eq!(paint(1.0, -1.0), cap);
+    assert_eq!(paint(-1.0, -1.0), back);
+}
+
 fn kestrel_face_pigment(cap: Vec3, cheek: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
     let crown = pigment_edge(normal.y, 0.25, 0.19).max(pigment_edge(-at.z, 0.03, 0.017));
     // The moustache tapers down and back from the eye on each cheek.
@@ -1208,7 +1237,7 @@ fn kestrel_head(p: &mut Parts, l: &Look) {
         0.019,
         Vec3::new(0.82, 0.1, 0.56),
     );
-    let (cap, cheek) = (l.trim, Vec3::new(0.95, 0.92, 0.86));
+    let (cap, cheek) = (l.trim, KESTREL_CHEEK);
     skull.mesh(
         &mut p.matte,
         Vec3::new(-0.1, -0.05, -0.1),
