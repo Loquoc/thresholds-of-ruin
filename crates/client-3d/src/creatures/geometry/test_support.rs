@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 pub(super) struct JointMesh<'a> {
     pub mesh: &'a Mesh,
+    pub entity: Entity,
     pub transform: Affine3A,
 }
 
@@ -38,7 +39,11 @@ pub(super) fn joint_meshes<'a>(
                     .get::<Transform>(child)
                     .map_or(Affine3A::IDENTITY, Transform::compute_affine);
             if let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) {
-                output.push(JointMesh { mesh, transform });
+                output.push(JointMesh {
+                    mesh,
+                    entity: child,
+                    transform,
+                });
             }
             pending.push((child, transform));
         }

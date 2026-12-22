@@ -347,6 +347,73 @@ impl Kit<'_, '_, '_> {
 }
 
 /// Horses and their kin; with `centaur`, a rider's torso rises from the withers.
+/// One keratin surface with a winding rib, not jewelry wrapped around a cone.
+/// The narrow violet seam rides the same triangulated rib as the solid horn.
+fn spiral_horn(p: &mut Parts, root: Vec3, tip: Vec3) {
+    const ROWS: usize = 36;
+    const SIDES: usize = 12;
+    const TWIST: f32 = TAU * 3.1;
+    const RIB: f32 = 0.15;
+    const KERATIN: Vec3 = Vec3::new(0.51, 0.44, 0.63);
+    let axis = (tip - root).normalize_or(Vec3::Y);
+    let across = Vec3::X.cross(axis).normalize_or(Vec3::Z);
+    let side = axis.cross(across);
+    let section = |row: usize, col: usize| {
+        let t = row as f32 / ROWS as f32;
+        let phi = col as f32 * TAU / SIDES as f32;
+        let (sin, cos) = (phi + t * TWIST).sin_cos();
+        let radial = across * cos + side * sin;
+        let around = -across * sin + side * cos;
+        let ridge = phi.cos().max(0.0);
+        let taper = 0.034 * (1.0 + RIB * ridge.powi(4));
+        let radius = taper * (1.0 - t);
+        // Use the actual spiral surface normal on both materials. Subdivision
+        // does not change the lighting along its edges or the horn's root.
+        let dr_dphi = -0.034 * (1.0 - t) * 4.0 * RIB * ridge.powi(3) * phi.sin();
+        let rim_tangent = around * radius + radial * dr_dphi;
+        let span_tangent = tip - root - radial * taper + around * (TWIST * radius);
+        let normal = rim_tangent.cross(span_tangent).normalize_or(radial);
+        (root.lerp(tip, t) + radial * radius, normal)
+    };
+    let rows: [[(Vec3, Vec3); SIDES]; ROWS] =
+        std::array::from_fn(|row| std::array::from_fn(|col| section(row, col)));
+    let triangle = |b: &mut Builder, vertices: [(Vec3, Vec3); 3], color: Vec3| {
+        b.tri_smooth(vertices.map(|v| v.0), vertices.map(|v| v.1), [color; 3]);
+    };
+    for i in 0..ROWS {
+        for j in 0..SIDES {
+            let k = (j + 1) % SIDES;
+            let ridge = ((j as f32 + 0.5) * TAU / SIDES as f32)
+                .cos()
+                .max(0.0)
+                .powi(4);
+            let color = KERATIN.lerp(Vec3::new(0.66, 0.57, 0.78), ridge * 0.7);
+            let [a, b] = [rows[i][j], rows[i][k]];
+            if i + 1 == ROWS {
+                triangle(&mut p.satin, [a, b, (tip, axis)], color);
+                continue;
+            }
+            let [c, d] = [rows[i + 1][k], rows[i + 1][j]];
+            // Assign each triangle to exactly one material. The two surfaces
+            // share boundary vertices and normals, never coincident faces.
+            let (surface, pigment) = if j == 0 && (3..28).contains(&i) {
+                (&mut p.glow, Vec3::splat(0.38))
+            } else {
+                (&mut p.satin, color)
+            };
+            triangle(surface, [a, b, c], pigment);
+            triangle(surface, [a, c, d], pigment);
+        }
+    }
+    for j in 0..SIDES {
+        p.satin.tri_out(
+            [root, rows[0][j].0, rows[0][(j + 1) % SIDES].0],
+            root + axis * 0.01,
+            KERATIN,
+        );
+    }
+}
+
 pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool) {
     let l = look.clone();
     let style = l.style;
@@ -793,23 +860,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             );
             if style == Style::Unicorn {
                 p.accent = Some(Accent::Violet);
-                let (a, b) = (Vec3::new(0.0, 0.09, 0.07), Vec3::new(0.0, 0.4, 0.28));
-                // A moonlit keratin shaft stays readable in low light
-                // without asking its accent rings to draw the silhouette.
-                p.satin
-                    .prism(a, b, 0.034, 0.0, 10, Vec3::new(0.51, 0.44, 0.63), 0.0);
-                for k in 0..4 {
-                    let t = 0.12 + k as f32 * 0.2;
-                    p.glow.torus(
-                        a.lerp(b, t),
-                        (b - a).normalize(),
-                        0.034 * (1.0 - t) + 0.005,
-                        0.005,
-                        12,
-                        3,
-                        Vec3::ONE,
-                    );
-                }
+                spiral_horn(p, Vec3::new(0.0, 0.09, 0.07), Vec3::new(0.0, 0.4, 0.28));
                 hair_tufts(
                     p,
                     Vec3::new(0.0, -0.12, 0.27),

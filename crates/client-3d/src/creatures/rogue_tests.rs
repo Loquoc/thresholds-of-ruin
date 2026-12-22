@@ -652,7 +652,7 @@ pub(super) fn animate_look(
         queue.apply(world);
         (rig, meshes)
     };
-    app.insert_resource(meshes);
+    app.insert_resource(meshes).insert_resource(materials);
     app.world_mut().entity_mut(root).insert(rig);
     for frame in 0..frames {
         app.world_mut()
