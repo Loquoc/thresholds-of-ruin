@@ -418,31 +418,25 @@ fn authored_topknot(p: &mut Parts, l: &Look, wild: bool) {
     authored_topknot_tail(p, l, wild);
 }
 
+const TOPKNOT_SCALP_CENTER: Vec3 = Vec3::new(0.0, 0.205, -0.02);
+const TOPKNOT_SCALP_RADII: Vec3 = Vec3::new(0.104, 0.093, 0.109);
+const TOPKNOT_TIE: Vec3 = Vec3::new(0.0, 0.31, -0.08);
+const TOPKNOT_TIE_RADII: Vec3 = Vec3::new(0.04, 0.035, 0.04);
+
 fn authored_topknot_crown(p: &mut Parts, l: &Look) {
     let c = hair_color(l);
     // Close-cropped stubble over the crown and sides.
     p.matte.blob(
-        Vec3::new(0.0, 0.205, -0.02),
-        Vec3::new(0.104, 0.093, 0.109),
+        TOPKNOT_SCALP_CENTER,
+        TOPKNOT_SCALP_RADII,
         2,
         0.0,
         c.lerp(l.skin, 0.55),
     );
-    // A crest from the brow back to the knot.
-    for k in 0..5 {
-        let z = 0.06 - k as f32 * 0.04;
-        let root = Vec3::new(0.0, 0.29 - (k as f32 - 1.5).powi(2) * 0.004, z);
-        tube(
-            &mut p.matte,
-            &[root, root + Vec3::new(0.0, 0.035, -0.02)],
-            &[(0.03, 0.028), (0.012, 0.012)],
-            c,
-        );
-    }
-    let knot = Vec3::new(0.0, 0.31, -0.08);
-    p.matte.blob(knot, Vec3::new(0.04, 0.035, 0.04), 1, 0.0, c);
+    topknot_crest(&mut p.matte, c);
+    p.matte.blob(TOPKNOT_TIE, TOPKNOT_TIE_RADII, 1, 0.0, c);
     p.matte.torus(
-        knot + Vec3::new(0.0, -0.01, -0.025),
+        TOPKNOT_TIE + Vec3::new(0.0, -0.01, -0.025),
         Vec3::new(0.0, 0.4, -1.0).normalize(),
         0.026,
         0.007,
@@ -452,9 +446,36 @@ fn authored_topknot_crown(p: &mut Parts, l: &Look) {
     );
 }
 
+fn topknot_crest(b: &mut Builder, c: Vec3) {
+    // Three combed locks rise from buried roots and gather into the tie.
+    // Both ends are seated in hair, rather than exposed thick tube caps.
+    for lane in [-1.0_f32, 0.0, 1.0] {
+        let side = lane.abs();
+        let x = lane * 0.021;
+        hair::scalp_lock(
+            b,
+            &[
+                Vec3::new(x, 0.252 - side * 0.004, 0.047),
+                Vec3::new(x, 0.286 - side * 0.004, 0.047),
+                Vec3::new(x, 0.312 - side * 0.006, 0.008),
+                Vec3::new(x * 0.75, 0.319 - side * 0.005, -0.041),
+                TOPKNOT_TIE + Vec3::new(x * 0.32, 0.0, -0.004),
+            ],
+            &[
+                Vec2::new(0.009, 0.006),
+                Vec2::new(0.014, 0.011),
+                Vec2::new(0.018, 0.017),
+                Vec2::new(0.015, 0.012),
+                Vec2::new(0.006, 0.006),
+            ],
+            c * (1.0 + lane * 0.055),
+        );
+    }
+}
+
 fn authored_topknot_tail(p: &mut Parts, l: &Look, wild: bool) {
     let c = hair_color(l);
-    let knot = Vec3::new(0.0, 0.31, -0.08);
+    let knot = TOPKNOT_TIE;
     let strands = if wild { 4 } else { 1 };
     for k in 0..strands {
         let spread = (k as f32 - (strands - 1) as f32 * 0.5) * 0.035;
@@ -3849,6 +3870,38 @@ mod limb_parts_tests {
 #[cfg(test)]
 mod topknot_fit_tests {
     use super::*;
+
+    #[test]
+    fn topknot_crest_cap_fans_are_buried_at_both_ends() {
+        let mut crest = Builder::default();
+        topknot_crest(&mut crest, Vec3::ONE);
+        let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
+        for [a, b, c] in crest.surface_triangles() {
+            fans.entry(a.to_array().map(f32::to_bits))
+                .or_default()
+                .extend([a, b, c]);
+        }
+        let mut scalp_caps = 0;
+        let mut tie_caps = 0;
+        for points in fans.values().filter(|points| points.len() >= 24) {
+            let center = points[0];
+            let (envelope_center, envelope_radii) = if center.z > 0.0 {
+                scalp_caps += 1;
+                (TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII)
+            } else {
+                tie_caps += 1;
+                (TOPKNOT_TIE, TOPKNOT_TIE_RADII)
+            };
+            for point in points {
+                let extent = ((*point - envelope_center) / envelope_radii).length();
+                assert!(
+                    extent < 0.95,
+                    "exposed crest cap: {point:?}, extent {extent:.3}"
+                );
+            }
+        }
+        assert_eq!((scalp_caps, tie_caps), (3, 3));
+    }
 
     #[test]
     fn topknot_refinement_matches_shared_transition_edges() {

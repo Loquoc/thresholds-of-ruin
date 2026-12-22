@@ -74,7 +74,7 @@ fn lock_with_radii(
 
 /// Paint a soft crest into the existing rings. Taper the sheen away at both
 /// ends so each closed cap and its rim agree even on very dark hair.
-fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
+pub(super) fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
     let sheen = color * 0.12 + Vec3::splat(0.025);
     lock_with_radii(b, path, radii, &|outward, at, along| {
         let crest = 4.0 * along * (1.0 - along);
