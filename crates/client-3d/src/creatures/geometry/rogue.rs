@@ -500,14 +500,6 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
                 pointed_ear(p, l, side, Vec3::new(0.24, 0.2, -0.08), 0.03);
                 tusk(p, side, 0.04, 0.012);
             }
-            // A big ruddy nose.
-            p.matte.blob(
-                Vec3::new(0.0, 0.13, 0.118),
-                Vec3::new(0.038, 0.034, 0.044),
-                2,
-                0.0,
-                Vec3::new(0.82, 0.36, 0.28),
-            );
             if hair_shows(l) {
                 topknot(p, l, true);
             }

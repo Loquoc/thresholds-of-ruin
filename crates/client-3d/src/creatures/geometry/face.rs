@@ -27,7 +27,12 @@ pub(in crate::creatures) struct FaceShape {
     /// How far the mouth corners lift, and how far one side does.
     pub smile: f32,
     pub smirk: f32,
+    /// Front meshing limit follows the anatomical projection of the nose.
+    front_bound: f32,
 }
+
+const TROLL_NOSE_CENTER: Vec3 = Vec3::new(0.0, 0.126, 0.122);
+const TROLL_NOSE_RADII: Vec3 = Vec3::new(0.034, 0.025, 0.036);
 
 pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     let fem = l.v.woman;
@@ -64,6 +69,7 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         jaw *= Vec3::new(1.12, 0.96, 1.04);
     }
     let mut head = Sculpt::default();
+    let mut front_bound = 0.14_f32;
     let cranium = super::super::anatomy::HumanoidCranium::STANDARD;
     head.add(Ellipsoid(cranium.center, cranium.radii), 0.0)
         .add(Ellipsoid(Vec3::new(0.0, 0.112, 0.025), jaw), 0.022)
@@ -137,7 +143,38 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         ),
         0.012,
     );
-    if l.style == Style::Hobgoblin {
+    if l.style == Style::Troll {
+        // A broad bulb still gives the troll its recognizable ruddy nose,
+        // but the bridge and wings grow out of the sculpted face. The same
+        // surface now supports the nostrils, skin pigment and headwear fit.
+        front_bound = front_bound.max(TROLL_NOSE_CENTER.z + TROLL_NOSE_RADII.z + 0.012);
+        head.add(
+            Capsule(
+                Vec3::new(0.0, 0.176, 0.092),
+                Vec3::new(0.0, 0.137, 0.114),
+                0.009,
+                0.015,
+            ),
+            0.014,
+        )
+        .add(Ellipsoid(TROLL_NOSE_CENTER, TROLL_NOSE_RADII), 0.013);
+        for side in [-1.0f32, 1.0] {
+            head.add(
+                Ellipsoid(
+                    Vec3::new(side * 0.025, 0.120, 0.113),
+                    Vec3::new(0.017, 0.012, 0.022),
+                ),
+                0.009,
+            )
+            .carve(
+                Ellipsoid(
+                    Vec3::new(side * 0.018, 0.117, 0.146),
+                    Vec3::new(0.009, 0.006, 0.012),
+                ),
+                0.003,
+            );
+        }
+    } else if l.style == Style::Hobgoblin {
         // A low, broad bridge is part of the cheek and brow sculpt, not a
         // separate ball in front of the face. Keep it under the visor.
         head.add(
@@ -335,6 +372,7 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         mouth_width,
         smile,
         smirk,
+        front_bound,
     }
 }
 
@@ -386,6 +424,15 @@ fn weathered_brow(at: Vec3, normal: Vec3) -> f32 {
         Vec2::new(0.015, 0.029),
         0.50,
     ) * pigment_edge(normal.z, 0.23, 0.17)
+}
+
+fn troll_nose_pigment(at: Vec3) -> f32 {
+    face_patch(
+        at.truncate(),
+        TROLL_NOSE_CENTER.truncate(),
+        Vec2::new(0.042, 0.035),
+        0.0,
+    ) * super::surface::pigment_edge(at.z, 0.119, 0.021)
 }
 
 fn leprechaun_blush(at: Vec3, normal: Vec3) -> f32 {
@@ -456,6 +503,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         mouth_width,
         smile,
         smirk,
+        front_bound,
     } = face_shape(l, nose);
     let mouth_height = |x: f32| {
         let span = (x.abs() / mouth_width).min(1.0);
@@ -481,7 +529,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         &mut p.skin,
         Vec3::new(-0.125, 0.0, -0.13)
             .min(EarAnatomy::default().center(-1.0) - EarAnatomy::default().radii),
-        Vec3::new(0.125, 0.3, 0.14)
+        Vec3::new(0.125, 0.3, front_bound)
             .max(EarAnatomy::default().center(1.0) + EarAnatomy::default().radii),
         0.0055,
         &|at, normal| {
@@ -523,6 +571,10 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                 Style::Medusa => base.lerp(
                     face * Vec3::new(0.70, 0.79, 0.65),
                     medusa_scale_markings(at, normal) * 0.86,
+                ),
+                Style::Troll => base.lerp(
+                    face.lerp(Vec3::new(0.82, 0.36, 0.28), 0.74),
+                    troll_nose_pigment(at),
                 ),
                 _ => base,
             };
@@ -1195,6 +1247,32 @@ pub(super) fn face_support(look: &Look) -> Builder {
 #[cfg(test)]
 mod hobgoblin_portrait_tests {
     use super::*;
+
+    #[test]
+    fn troll_nose_is_a_connected_broad_sculpt_with_local_pigment() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Troll,
+                    31,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let shape = face_shape(&look, false);
+                let (tip, _) = torso_surface_frame(&shape.form, Vec2::new(0.0, 0.13), true);
+                let (bridge, _) = torso_surface_frame(&shape.form, Vec2::new(0.0, 0.148), true);
+                assert!((0.148..0.166).contains(&tip.z), "tip: {tip:?}");
+                assert!(bridge.z > 0.113, "bridge: {bridge:?}");
+                assert!(shape.front_bound > tip.z + 0.0055);
+                assert!(shape.form.distance(Vec3::new(0.0, 0.143, 0.103)) < 0.0);
+                assert!(troll_nose_pigment(tip) > 0.9);
+                assert_eq!(troll_nose_pigment(Vec3::new(0.075, 0.13, 0.06)), 0.0);
+            }
+        }
+    }
 
     #[test]
     fn hobgoblin_nose_is_part_of_the_face_and_below_the_helm_front() {
