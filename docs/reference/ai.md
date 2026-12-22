@@ -578,6 +578,34 @@ closing in is shot. `"default"` keeps the single step out of melee.
 behavior = { disposition = "mean", bravery = 100, ambush = true, ranged_style = "default" }
 ```
 
+## Script inputs and hooks
+
+Scenario [scripts](scripting.md#effects) can change what a creature knows or
+wants. They never choose its action: each input is state the next decision
+reads through the stages above.
+
+- `ctx:alert(actor, cell)` installs the same alert a heard sound does, for the
+  creature's memory, without the `investigate` gate.
+- `ctx:engage(actor, target)` starts an engagement, as acquisition would. The
+  target must be one the creature perceives right now, through the reference
+  it perceives it by; a script cannot hand a creature knowledge it lacks.
+- `ctx:calm(actor)` clears its engagement, remembered foes, fear, fright,
+  provocation and alert, and returns it to Search.
+- `ctx:frighten(actor, duration, { from? })` saves a fright: until its own
+  clock passes the end, the creature is frightened in the
+  [transition table](#state-classification) and flees from `from` (by default
+  where it stood), like a control scroll's forced flight. Flight that a
+  fright causes is not counted as morale flight. A spent fright is dropped at
+  its next decision.
+- `ctx:set_profile(actor, name)` switches its AI profile to one of the
+  package's `ai_profiles`, resolved against its species' behavior as at spawn.
+
+The `alerted`, `engaged`, `fled`, `lost_target` and `heard`
+[hooks](scripting.md#hook-kinds) report the matching moments: a new alert, a
+new or changed foe, the first fleeing turn, an engagement given up while its
+foe lives (when memory runs out or a search ends), and a sound reaching a bound
+cell. Without a binding of a kind, noting it costs one bit test.
+
 ## Behavior counts
 
 Each committed autonomous decision adds to thread-local behavior counters in

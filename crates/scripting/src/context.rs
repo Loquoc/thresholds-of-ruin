@@ -287,6 +287,29 @@ fn register_queries<'scope>(
             None => Ok(MultiValue::new()),
         }
     });
+    method!(ctx, scope, "engagement", |lua, a| {
+        b.query()?;
+        match b.view.engagement(values::actor(&arg(&a, 0))?) {
+            Some((target, at)) => {
+                let table = lua.create_table()?;
+                table.set("target", id("actor", target.0))?;
+                table.set("at", values::cell(lua, at)?)?;
+                table.set_readonly(true);
+                Ok(LuaValue::Table(table))
+            }
+            None => Ok(LuaValue::Nil),
+        }
+    });
+    method!(ctx, scope, "ai_state", |_lua, a| {
+        b.query()?;
+        Ok(b.view
+            .ai_state(values::actor(&arg(&a, 0))?)
+            .map(|state| match state {
+                tor_simulation::ai::State::Search => "search",
+                tor_simulation::ai::State::Attack => "attack",
+                tor_simulation::ai::State::Flee => "flee",
+            }))
+    });
     method!(ctx, scope, "carried", |lua, a| {
         b.query()?;
         let actor = values::actor(&arg(&a, 0))?;
@@ -561,6 +584,55 @@ fn register_effects<'scope>(
             actor: values::actor(&arg(&a, 0))?,
             to: values::parse_cell(&arg(&a, 1))?,
         })
+    });
+    method!(ctx, scope, "alert", |_lua, a| {
+        b.effect(ScriptEffect::Alert {
+            actor: values::actor(&arg(&a, 0))?,
+            at: values::parse_cell(&arg(&a, 1))?,
+        })
+    });
+    method!(ctx, scope, "engage", |_lua, a| {
+        b.effect(ScriptEffect::Engage {
+            actor: values::actor(&arg(&a, 0))?,
+            target: values::actor(&arg(&a, 1))?,
+        })
+    });
+    method!(ctx, scope, "calm", |_lua, a| {
+        b.effect(ScriptEffect::Calm {
+            actor: values::actor(&arg(&a, 0))?,
+        })
+    });
+    method!(ctx, scope, "frighten", |_lua, a| {
+        let actor = values::actor(&arg(&a, 0))?;
+        let ticks = u64::try_from(values::integer(&arg(&a, 1), "duration")?)
+            .ok()
+            .and_then(std::num::NonZeroU64::new)
+            .filter(|ticks| ticks.get() <= tor_simulation::behavior::MAX_FRIGHT_TICKS)
+            .ok_or_else(|| {
+                mlua::Error::runtime(format!(
+                    "duration must be 1 to {}",
+                    tor_simulation::behavior::MAX_FRIGHT_TICKS
+                ))
+            })?;
+        let from = match arg(&a, 2) {
+            LuaValue::Nil => None,
+            LuaValue::Table(options) => match options.get::<LuaValue>("from")? {
+                LuaValue::Nil => None,
+                value => Some(values::parse_cell(&value)?),
+            },
+            _ => return Err(mlua::Error::runtime("frighten options must be a table")),
+        };
+        b.effect(ScriptEffect::Frighten { actor, ticks, from })
+    });
+    method!(ctx, scope, "set_profile", |_lua, a| {
+        let actor = values::actor(&arg(&a, 0))?;
+        let profile = values::text(&arg(&a, 1), "profile")?;
+        if !b.view.ai_profile_known(&profile) {
+            return Err(mlua::Error::runtime(format!(
+                "unknown AI profile {profile}"
+            )));
+        }
+        b.effect(ScriptEffect::SetAiProfile { actor, profile })
     });
     method!(ctx, scope, "win", |_lua, a| {
         let actor = optional_actor(&arg(&a, 0))?;

@@ -355,3 +355,91 @@ fn full_width_identities_survive_the_boundary() {
     assert!(values::actor(&bad).is_err());
     assert!(values::exact(&lua, 1 << 53).is_err());
 }
+
+#[test]
+fn ai_calls_check_their_arguments_in_the_script() {
+    for script in [
+        r#"return { f = function(ctx) ctx:frighten("actor:1", 0) end }"#,
+        r#"return { f = function(ctx) ctx:frighten("actor:1", 100001) end }"#,
+        r#"return { f = function(ctx) ctx:frighten("actor:1", 10, 3) end }"#,
+        r#"return { f = function(ctx) ctx:set_profile("actor:1", "coward") end }"#,
+        r#"return { f = function(ctx) ctx:engage("actor:1", "item:1") end }"#,
+        r#"return { f = function(ctx) ctx:alert("actor:1", "goal") end }"#,
+        r#"return { f = function(ctx) ctx:bind({ on = "heard", handler = "lesson.f" }) end }"#,
+        r#"return { f = function(ctx) ctx:bind({ on = "heard", handler = "lesson.f", actor = "actor:1" }) end }"#,
+    ] {
+        let (mut game, actor, _) = game(script, &[("lesson.f", HookKind::Moved, FilterKey::Any)]);
+        game.act(actor, Action::Move(Direction::East)).unwrap();
+        let failures = game.take_script_report().failures;
+        assert_eq!(failures.len(), 1, "{script}");
+        assert!(
+            matches!(&failures[0].reason, FailureReason::Error(_)),
+            "{script}: {:?}",
+            failures[0].reason
+        );
+    }
+}
+
+#[test]
+fn ai_calls_reach_the_simulation_as_effects() {
+    // The character has no AI, so each well-formed call is refused where it
+    // is applied, by the effect it became.
+    for call in [
+        r#"ctx:alert(fact.actor, ctx:anchor("goal"))"#,
+        r#"ctx:engage(fact.actor, fact.actor)"#,
+        r#"ctx:calm(fact.actor)"#,
+        r#"ctx:frighten(fact.actor, 300, { from = ctx:anchor("goal") })"#,
+    ] {
+        let script =
+            format!("return {{ f = function(ctx, facts) local fact = facts[1] {call} end }}");
+        let (mut game, actor, _) = game(&script, &[("lesson.f", HookKind::Moved, FilterKey::Any)]);
+        game.act(actor, Action::Move(Direction::East)).unwrap();
+        let failures = game.take_script_report().failures;
+        assert_eq!(
+            failures.iter().map(|f| &f.reason).collect::<Vec<_>>(),
+            [&FailureReason::Invariant {
+                effect: 0,
+                detail: "actor has no AI".into()
+            }],
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn ai_queries_answer_nil_for_an_actor_without_ai() {
+    let (mut game, actor, _) = game(
+        r#"
+        return { f = function(ctx, facts)
+            assert(ctx:engagement(facts[1].actor) == nil)
+            assert(ctx:ai_state(facts[1].actor) == nil)
+            ctx:set_var("steps", 1)
+        end }
+        "#,
+        &[("lesson.f", HookKind::Moved, FilterKey::Any)],
+    );
+    game.act(actor, Action::Move(Direction::East)).unwrap();
+    assert!(game.take_script_report().failures.is_empty());
+    assert_eq!(steps(&game), Some(&Value::Int(1)));
+}
+
+#[test]
+fn a_bound_cell_hears_footsteps_with_their_volume() {
+    let (mut game, actor, _) = game(
+        r#"
+        return { listen = function(ctx, facts)
+            local fact = facts[1]
+            assert(fact.kind == "heard")
+            assert(fact.sound == "footsteps")
+            assert(fact.at.x == 3 and fact.from.x == 2)
+            ctx:set_var("steps", fact.volume)
+        end }
+        "#,
+        &[("lesson.listen", HookKind::Heard, FilterKey::Cell(at(3)))],
+    );
+    game.act(actor, Action::Move(Direction::East)).unwrap();
+    let report = game.take_script_report();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    // Footsteps are three steps loud; the bound cell is one step away.
+    assert_eq!(steps(&game), Some(&Value::Int(2)));
+}

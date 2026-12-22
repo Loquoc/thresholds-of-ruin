@@ -3029,10 +3029,18 @@ fn compiled_instances_preserve_inheritance_and_explicit_overrides() {
             seed_names: vec![],
         },
     ]);
+    // The package's content also carries its AI profiles, for scripts.
     let catalog = manifest
         .creatures
         .compile(template.rules().unwrap())
-        .unwrap();
+        .unwrap()
+        .with_ai_profiles(
+            manifest
+                .ai_profiles
+                .iter()
+                .map(|(name, profile)| (name.clone(), profile.to_override()))
+                .collect(),
+        );
     let package = Package::from_parts_scripted(
         manifest,
         regions,

@@ -273,5 +273,8 @@ impl Game {
 }
 
 #[cfg(test)]
+#[path = "ai_script_tests.rs"]
+mod script_tests;
+#[cfg(test)]
 #[path = "ai_judgment_tests.rs"]
 mod tests;

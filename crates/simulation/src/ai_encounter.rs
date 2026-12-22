@@ -190,7 +190,15 @@ impl Game {
                 }
             }
         }
-        let forced_flee = self.forced_flee_location(id);
+        // A control scroll's forced flight comes first, then a script's
+        // fright while it lasts; a spent fright is dropped.
+        let clock = self.actor_clock(id);
+        if behavior.fright.is_some() && behavior.fright_at(clock).is_none() {
+            behavior.fright = None;
+        }
+        let forced_flee = self
+            .forced_flee_location(id)
+            .or_else(|| behavior.fright_at(clock));
         let alert = actor.awareness.alert_at(self.actor_clock(id));
         let threat = forced_flee
             .or_else(|| {

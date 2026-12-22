@@ -45,6 +45,36 @@ impl<'de> Deserialize<'de> for AiProfile {
         })
     }
 }
+/// A named profile as a scenario authors it: each field it sets overrides
+/// the species' behavior, and each it leaves out inherits it. Scripts switch
+/// a creature to one with `ctx:set_profile`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AiProfileOverride {
+    pub idle: Option<crate::behavior::IdleBehavior>,
+    pub doors: Option<bool>,
+    pub care: Option<bool>,
+    pub equipment: Option<bool>,
+    pub loot: Option<bool>,
+    pub gold: Option<bool>,
+    pub flee_percent: Option<u32>,
+}
+impl AiProfileOverride {
+    pub fn valid(&self) -> bool {
+        self.flee_percent.is_none_or(|percent| percent <= 100)
+    }
+    /// The concrete profile for a creature of this species.
+    pub fn resolve(&self, species: crate::behavior::BehaviorPolicy) -> AiProfile {
+        AiProfile {
+            idle: self.idle.unwrap_or(species.idle),
+            doors: self.doors.unwrap_or(species.doors),
+            care: self.care.unwrap_or(species.care),
+            equipment: self.equipment.unwrap_or(species.equipment),
+            loot: self.loot.unwrap_or(species.loot),
+            gold: self.gold.unwrap_or(species.gold),
+            flee_percent: self.flee_percent.unwrap_or(species.flee_percent),
+        }
+    }
+}
 impl Default for AiProfile {
     fn default() -> Self {
         Self {

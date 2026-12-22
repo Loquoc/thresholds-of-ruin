@@ -4,6 +4,11 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 111 records each species' `threat_targeting`, `bravery`,
+`danger_percent`, `use_ground`, `ambush` and `ranged_style` behavior, and each
+creature's morale and memory of foes that struck it. Finish existing
+format-110 games with the [format-110 build](https://github.com/Loquoc/thresholds-of-ruin/blob/f1320f949a2b6b426eec56aba7a520761d1c17f8/README.md#play-from-source).
+
 Save format 110 records each species' `group_tactics` behavior. Finish
 existing format-109 games with the [format-109 build](https://github.com/Loquoc/thresholds-of-ruin/blob/9b7713c51ff2fdf1fa8e6c0b8ed1de11c93ea3e9/README.md#play-from-source).
 

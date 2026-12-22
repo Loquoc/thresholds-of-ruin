@@ -272,6 +272,10 @@ pub(crate) struct AwarenessContexts(tor_world::Shared<Option<AwarenessWitness>>)
 pub(crate) struct AttackAwarenessWitness {
     source: ActorId,
     target: ActorId,
+    /// Where the attack is heard from: the attacker's cell and, when the
+    /// strike reaches, the target's.
+    source_at: Location,
+    impact_at: Option<Location>,
     reached_target: bool,
     cues: Vec<AttackAwarenessCue>,
 }
@@ -978,11 +982,33 @@ impl Game {
         if actor.awareness.alert == alert {
             return Ok(false);
         }
+        let fresh = actor
+            .awareness
+            .alert_at(self.actor_clock(listener))
+            .is_none_or(|current| current != location);
+        self.set_location_alert(listener, alert, fresh);
+        Ok(true)
+    }
+
+    /// Install an alert, noting `alerted` when it sends the creature
+    /// somewhere new rather than renewing one it already had.
+    pub(crate) fn set_location_alert(
+        &mut self,
+        listener: ActorId,
+        alert: Option<LocationAlert>,
+        fresh: bool,
+    ) {
         self.actors
             .awareness_mut(&listener)
             .expect("listener")
             .alert = alert;
-        Ok(true)
+        if let Some(LocationAlert { location, .. }) = alert.filter(|_| fresh) {
+            self.note_ai_hook(
+                crate::scripting::HookKind::Alerted,
+                listener,
+                crate::scripting::FactSubject::Alerted { at: location },
+            );
+        }
     }
     pub(crate) fn settle_aggravation_for(&mut self, id: ActorId) -> Result<(), GameError> {
         let pending = self
@@ -1190,6 +1216,8 @@ impl Game {
             });
         }
         Ok(AttackAwarenessWitness {
+            source_at,
+            impact_at,
             source,
             target,
             reached_target: impact_at.is_some(),
@@ -1219,6 +1247,16 @@ impl Game {
         if witness.reached_target {
             self.wake_from_natural_rest(witness.target)?;
         }
+        let origins: &[Location] = match witness.impact_at {
+            Some(impact) if impact != witness.source_at => &[witness.source_at, impact],
+            _ => &[witness.source_at],
+        };
+        self.note_heard(
+            witness.source,
+            origins,
+            crate::scripting::HeardSound::Attack,
+            crate::sound::ATTACK_LOUDNESS,
+        );
         self.apply_attack_awareness(witness)
     }
 

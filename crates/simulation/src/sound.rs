@@ -43,6 +43,13 @@ impl Sound {
             Self::Shout => SHOUT_LOUDNESS,
         }
     }
+    fn heard(self) -> crate::scripting::HeardSound {
+        match self {
+            Self::Footsteps => crate::scripting::HeardSound::Footsteps,
+            Self::Door => crate::scripting::HeardSound::Door,
+            Self::Shout => crate::scripting::HeardSound::Shout,
+        }
+    }
 }
 
 /// A hostile attack's sound: from the attacker's cell and, when the strike
@@ -156,10 +163,11 @@ impl Game {
         at: Location,
         sound: Sound,
     ) -> Result<(), GameError> {
+        let loudness = sound.loudness();
+        self.note_heard(source, &[at], sound.heard(), loudness);
         if self.combat.ai.is_empty() {
             return Ok(());
         }
-        let loudness = sound.loudness();
         let field = self.sound_field(at, loudness);
         let listeners =
             self.sound_listeners(crate::affected_observers::Reach::heard(field.regions()));

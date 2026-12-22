@@ -1191,6 +1191,15 @@ impl CompiledCatalog {
         }
         self
     }
+    pub(crate) fn with_ai_profiles(
+        mut self,
+        profiles: BTreeMap<String, s::ai::AiProfileOverride>,
+    ) -> Self {
+        if !profiles.is_empty() {
+            self.content = s::creatures::Content::with_ai_profiles(&self.content, profiles);
+        }
+        self
+    }
     pub(crate) fn with_trap_ammunition(
         mut self,
         ammunition: BTreeMap<String, s::ItemSpec>,

@@ -692,3 +692,33 @@ defaults. The remaining open decisions take the proposed values:
     species fields and the per-creature morale and foe memory, and protocol
     97 carries the `ranged` mark. The scenario format and ruleset are
     unchanged, as in steps 1 and 2.
+- **Step 4, script AI inputs and hooks (5b–5c):** implemented
+  ([script inputs](../reference/ai.md#script-inputs-and-hooks),
+  [scripting reference](../reference/scripting.md#hook-kinds)). Scripts can
+  alert, engage, calm, frighten and switch the profile of a creature, read its
+  engagement and state, and bind the `alerted`, `engaged`, `fled`,
+  `lost_target` and `heard` hooks. Each is opt-in: content without scripts
+  plays as before. TIMING_PLACEHOLDER
+  STUDY_PLACEHOLDER
+  Departures from the proposal:
+  - `ctx:engage` accepts only a target the creature perceives right now
+    (Decision H, as proposed).
+  - `ctx:calm` also clears remembered foes, fear, fright and provocation, so a
+    calmed creature is not drawn straight back by its own memory. It notes no
+    `lost_target`.
+  - `ctx:frighten` takes an optional `from` cell and saves its own fright,
+    bounded to 100,000 of the creature's ticks, rather than reusing a control
+    scroll's forced flight, so the two never overwrite each other.
+  - `heard` has no threshold: the fact carries the sound's `volume` at the
+    bound cell, and the script compares it. A binding listens at an anchor
+    only. Characters' shouts do not exist, so `shout` is heard only from
+    creatures.
+  - The creature hooks name the creature as `actor`, so a binding needs
+    `actors = "creature"` or `"any"`; their place filters match where the
+    creature stands.
+  - `ctx:set_home` and `ctx:set_patrol` wait for step 5, which adds homes and
+    patrols.
+  - Compatibility: the save format records a fright, and the ContentPackage
+    format carries the package's AI profiles for `ctx:set_profile`. The scenario
+    format stays 39: older builds' strict parsers already refuse the new hook
+    names. The ruleset and protocol are unchanged.

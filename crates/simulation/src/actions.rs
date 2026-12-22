@@ -318,6 +318,7 @@ impl Game {
             .map_or(0, |ai| ai.profile.flee_percent);
         let morale_flight = ai.state == State::Flee
             && self.forced_flee_location(id).is_none()
+            && behavior.fright_at(self.actor_clock(id)).is_none()
             && self.health(id).is_some_and(|(hp, max)| {
                 !(self.scenario_capabilities().low_health_flight
                     && crate::ai::low_health(hp, max, flee_percent))
@@ -488,11 +489,9 @@ impl Game {
         candidate.apply_action_effect(&prepared, additional, &mut additional_outcomes)?;
         let mut shout = false;
         if let Some((ai, behavior)) = ai {
-            let engaged = candidate.engaged(id);
-            candidate.combat.ai.insert(id, ai);
-            candidate.install_behavior(id, behavior)?;
+            let was_engaged = candidate.install_ai_decision(id, ai, behavior)?;
             candidate.reconcile_recovery_contexts()?;
-            shout = !engaged
+            shout = !was_engaged
                 && candidate.engaged(id)
                 && candidate.actors[&id]
                     .behavior_policy()
@@ -513,6 +512,40 @@ impl Game {
         candidate.commit_settled();
         *self = candidate;
         Ok((outcome, additional_outcomes))
+    }
+
+    /// Install a decided AI state and behavior, noting the hooks the change
+    /// means. Returns whether the creature was engaged before.
+    pub(crate) fn install_ai_decision(
+        &mut self,
+        id: ActorId,
+        ai: crate::ai::Ai,
+        behavior: crate::behavior::Behavior,
+    ) -> Result<bool, GameError> {
+        let actor = self.actors.get(&id).ok_or(GameError::UnknownActor)?;
+        let held = actor
+            .engagement_at(self.actor_clock(id))
+            .map(|entry| entry.target);
+        let stored = actor.behavior.engagement.map(|entry| entry.target);
+        let after = behavior.engagement.map(|entry| entry.target);
+        let starts_fleeing = ai.state == crate::ai::State::Flee
+            && self
+                .combat
+                .ai
+                .get(&id)
+                .is_none_or(|current| current.state != crate::ai::State::Flee);
+        self.combat.ai.insert(id, ai);
+        self.install_behavior(id, behavior)?;
+        self.note_engagement_change(id, held, stored, after);
+        if starts_fleeing {
+            let at = self.actors[&id].location;
+            self.note_ai_hook(
+                crate::scripting::HookKind::Fled,
+                id,
+                crate::scripting::FactSubject::Fled { at },
+            );
+        }
+        Ok(held.is_some())
     }
 
     /// Whether `id` holds an engagement at its own clock.

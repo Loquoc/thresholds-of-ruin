@@ -1491,7 +1491,10 @@ inherit the species' resolved defaults. Compilation resolves that combination
 once to a concrete runtime policy. For example,
 `rogue_hostile = { flee_percent = 0 }` disables low-Health fleeing without replacing any
 species' idle or tool choices. A profile cannot replace disposition or memory.
-Unknown names and invalid values are rejected.
+Unknown names and invalid values are rejected. Scripts can switch a creature to
+any of the package's profiles while playing with
+[`ctx:set_profile`](scripting.md#effects), resolved against its species in the
+same way.
 
 | Field | Meaning |
 | --- | --- |

@@ -20,10 +20,10 @@ fn at(x: i32, y: i32) -> Location {
 /// A 9x7 room with `walls`, open doors at `doors`, heroes at `heroes` and
 /// creatures allied to one another at `foes`, each list in order of
 /// identity. Every foe runs the general AI profile.
-struct Arena {
-    game: Game,
-    heroes: Vec<ActorId>,
-    foes: Vec<ActorId>,
+pub(super) struct Arena {
+    pub game: Game,
+    pub heroes: Vec<ActorId>,
+    pub foes: Vec<ActorId>,
 }
 
 fn arena(
@@ -46,7 +46,7 @@ fn arena(
 
 /// With `floored`, the room stands on a level of solid floor and every
 /// position given is one level up, at z = 1.
-fn arena_with_rules(
+pub(super) fn arena_with_rules(
     species: crate::creatures::Species,
     rules: std::sync::Arc<crate::rules::Ruleset>,
     floored: bool,
@@ -161,13 +161,13 @@ fn wound_to(game: &mut Game, actor: ActorId, percent: u64) {
     assert_eq!(game.health(actor).unwrap().0, max * percent / 100);
 }
 
-fn kill(game: &mut Game, actor: ActorId) {
+pub(super) fn kill(game: &mut Game, actor: ActorId) {
     let (hp, _) = game.health(actor).unwrap();
     hurt(game, actor, hp);
     assert!(!game.alive(actor));
 }
 
-fn engage(game: &mut Game, actor: ActorId, target: ActorId) {
+pub(super) fn engage(game: &mut Game, actor: ActorId, target: ActorId) {
     let location = game.actors[&target].location;
     game.actors.get_mut(&actor).unwrap().behavior.engagement = Some(Engagement {
         target,
@@ -673,7 +673,7 @@ fn ranged_caster(style: crate::behavior::RangedStyle) -> Arena {
 }
 
 /// A cell on the floored room's walking level.
-fn raised(x: i32, y: i32) -> Location {
+pub(super) fn raised(x: i32, y: i32) -> Location {
     Location {
         position: Position {
             z: 1,
@@ -753,7 +753,7 @@ fn saved_morale_and_foe_memory_round_trip_and_bad_values_are_rejected() {
 /// Let `attacker` strike `target` once with a basic melee attack. Until it
 /// is the attacker's turn heroes wait, and a creature that acts is put back
 /// where it stood, so the attacker stays in reach.
-fn strike(game: &mut Game, attacker: ActorId, target: ActorId) {
+pub(super) fn strike(game: &mut Game, attacker: ActorId, target: ActorId) {
     for _ in 0..20 {
         let next = game.next_actor().unwrap();
         if next == attacker {

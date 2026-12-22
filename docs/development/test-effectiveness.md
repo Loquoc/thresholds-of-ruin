@@ -3483,3 +3483,18 @@ the [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) own the
 morale contract. The documentation test also caught a historical save-format
 mention in the plan's step 2 notes: a documentation defect. Each failing method
 ran once before its fix.
+
+## Content that carries a package's AI profiles
+
+Step 4 of the [AI behavior plan](../plans/ai-behavior.md) made package content
+carry the manifest's `ai_profiles`, so scripts can switch a creature's profile
+while playing. One method failed on its first run:
+`scenario_package::tests::compiled_instances_preserve_inheritance_and_explicit_overrides`.
+It deliberately compares a creature's whole build, Content included, against
+one prepared from the manifest's creature catalog alone, and its manifest
+declares a profile. The approved contract now puts that profile in Content, so
+the expected catalog lacked it. The expected catalog now adds the manifest's
+profiles as the compiler does, and the method passes with that change alone.
+This is a stale test, not a production defect; the
+[profile plumbing test](../../crates/server/src/script_ai_hook_tests.rs) owns
+the new contract. The method ran once before its fix.

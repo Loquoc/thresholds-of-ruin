@@ -1561,6 +1561,14 @@ impl Game {
             mut outcome, death, ..
         } = prepared;
         let id = outcome.id;
+        // An engagement this outcome ends, as when the creature's memory of
+        // its foe runs out while time passes.
+        let lost = self
+            .hook_bound(crate::scripting::HookKind::LostTarget)
+            .then(|| self.actors[&id].behavior.engagement)
+            .flatten()
+            .filter(|_| outcome.state.behavior.engagement.is_none())
+            .map(|entry| entry.target);
         let from = self.actors[&id].location;
         let from_orientation = self.actors[&id].orientation;
         let to = outcome.state.location;
@@ -1787,6 +1795,13 @@ impl Game {
         }
         self.finish_pending_body_return(id)?;
         self.refresh_light_boundary();
+        if let Some(target) = lost.filter(|target| self.alive(id) && self.alive(*target)) {
+            self.note_ai_hook(
+                crate::scripting::HookKind::LostTarget,
+                id,
+                crate::scripting::FactSubject::Foe { target },
+            );
+        }
         Ok(())
     }
 

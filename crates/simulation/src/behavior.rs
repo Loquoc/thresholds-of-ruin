@@ -256,6 +256,34 @@ impl<'de> Deserialize<'de> for Morale {
     }
 }
 
+/// The longest a script can frighten a creature for, in its own ticks.
+pub const MAX_FRIGHT_TICKS: u64 = 100_000;
+
+/// Flight a script imposed: the creature flees from `from` until its own
+/// clock reaches `until`, whatever its health, morale or authored settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Fright {
+    pub until: u64,
+    pub from: Location,
+}
+impl<'de> Deserialize<'de> for Fright {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            until: u64,
+            #[serde(deserialize_with = "crate::public_plan::read_location")]
+            from: Location,
+        }
+        let fields: Fields = crate::bounded::named_map(d)?;
+        Ok(Self {
+            until: fields.until,
+            from: fields.from,
+        })
+    }
+}
+
 /// A foe that struck the creature: who, through which disclosed reference,
 /// how much health it took in the current bout, and when it last struck.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -298,6 +326,8 @@ pub(crate) struct Behavior {
     pub morale: Option<Morale>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foes: Vec<FoeMemory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fright: Option<Fright>,
 }
 impl<'de> Deserialize<'de> for Behavior {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -313,6 +343,8 @@ impl<'de> Deserialize<'de> for Behavior {
             morale: Option<Morale>,
             #[serde(default)]
             foes: Vec<FoeMemory>,
+            #[serde(default)]
+            fright: Option<Fright>,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         if fields.foes.len() > FOE_MEMORY
@@ -328,6 +360,7 @@ impl<'de> Deserialize<'de> for Behavior {
             rng: fields.rng,
             morale: fields.morale,
             foes: fields.foes,
+            fright: fields.fright,
         })
     }
 }
@@ -339,7 +372,15 @@ impl Behavior {
             rng: seed.wrapping_add(actor.0.wrapping_sub(1)),
             morale: None,
             foes: Vec::new(),
+            fright: None,
         }
+    }
+    /// Where a script's fright still drives the creature away from, if it
+    /// has not run out by `clock`.
+    pub(crate) fn fright_at(&self, clock: u64) -> Option<Location> {
+        self.fright
+            .filter(|fright| clock < fright.until)
+            .map(|fright| fright.from)
     }
     /// Fear left at `clock`, after fading since it was last raised.
     pub(crate) fn fear_at(&self, clock: u64) -> u32 {
@@ -446,6 +487,35 @@ impl crate::Actor {
     }
 }
 impl Game {
+    /// Note the hooks a change of a creature's engagement means: `engaged`
+    /// when it takes a foe other than the one it was fighting (`held`), and
+    /// `lost_target` when an engagement it had (`stored`, even one its memory
+    /// let lapse) ends with no other while that foe still lives.
+    pub(crate) fn note_engagement_change(
+        &mut self,
+        id: ActorId,
+        held: Option<ActorId>,
+        stored: Option<ActorId>,
+        after: Option<ActorId>,
+    ) {
+        match after {
+            Some(target) if held != Some(target) => self.note_ai_hook(
+                crate::scripting::HookKind::Engaged,
+                id,
+                crate::scripting::FactSubject::Foe { target },
+            ),
+            None if self.hook_bound(crate::scripting::HookKind::LostTarget) => {
+                if let Some(target) = stored.filter(|target| self.alive(*target)) {
+                    self.note_ai_hook(
+                        crate::scripting::HookKind::LostTarget,
+                        id,
+                        crate::scripting::FactSubject::Foe { target },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
     pub(crate) fn install_behavior(
         &mut self,
         id: ActorId,
@@ -466,6 +536,10 @@ impl Game {
                     && !foes[..index]
                         .iter()
                         .any(|other| other.target == foe.target && other.reference == foe.reference)
+            })
+            && actor.behavior.fright.is_none_or(|fright| {
+                self.world.knows(fright.from)
+                    && fright.until <= clock.saturating_add(MAX_FRIGHT_TICKS)
             })
             && actor.behavior.morale.is_none_or(|morale| {
                 morale.fear > 0 && morale.fear <= MAX_FEAR && morale.since <= clock
@@ -584,6 +658,9 @@ impl Game {
                 .checked_add(policy.memory_ticks)
                 .ok_or(GameError::Schedule(crate::ScheduleError::TimeExhausted))?;
             let location = witness.location;
+            let held = self.actors[&outcome.target]
+                .engagement_at(clock)
+                .map(|entry| entry.target);
             let (_, maximum) = self.health(outcome.target).ok_or(GameError::UnknownActor)?;
             let fearful = self.feels_fear(outcome.target);
             let mut settled = self.settled_actor_outcome(outcome.target)?;
@@ -626,6 +703,9 @@ impl Game {
             }
             self.apply_outcome(settled)?;
             self.reconcile_recovery_contexts()?;
+            if !holds {
+                self.note_engagement_change(outcome.target, held, held, Some(outcome.actor));
+            }
             // A foe that has just proved dangerous is worth raising the alarm
             // over, even in a fight already under way.
             if newly_dangerous {
