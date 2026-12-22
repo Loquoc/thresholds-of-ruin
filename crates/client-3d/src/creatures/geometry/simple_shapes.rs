@@ -303,6 +303,25 @@ fn rounded_digit(b: &mut Builder, path: &[Vec3], radii: &[(f32, f32)], color: Ve
     tube(b, &centers[..=last + 2], &sections[..=last + 2], color);
 }
 
+/// Four elliptical cap rings extending from an authored profile endpoint
+/// to a pole. The adjoining tube supplies the full-radius endpoint ring.
+/// Emit in reverse for a start cap. The shared shoulder/hip or stalk pivot
+/// stays at the original ring rather than moving with its rounded end.
+pub(super) fn profile_cap(
+    center: Vec3,
+    outward: Vec3,
+    radius: Vec2,
+    depth: f32,
+) -> [(Vec3, Vec2); 4] {
+    std::array::from_fn(|i| {
+        let angle = (i + 1) as f32 * FRAC_PI_2 / 4.0;
+        (
+            center + outward * depth * angle.sin(),
+            radius * angle.cos().max(0.0),
+        )
+    })
+}
+
 /// Tufts of hair or fur: `count` tapered strands rising from around a
 /// crown at `center`, swept along `sweep` and drooping at the tips. The
 /// same strands make a fringe, a mane or a beard.

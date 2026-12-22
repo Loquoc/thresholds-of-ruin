@@ -1760,17 +1760,18 @@ fn profiled_segment(b: &mut Builder, end: Vec3, root: f32, belly: f32, joint: f3
     // Flesh terminates in shallow elliptical domes. When a bent joint exposes
     // either end, it reveals a rounded surface instead of a flat tube disk.
     // Keep the authored muscle/joint rings and all rig landmarks unchanged.
-    for i in (1..=4).rev() {
-        let angle = i as f32 * FRAC_PI_2 / 4.0;
-        path.push(core_path[0] - axis * root * 0.55 * angle.sin());
-        radii.push(core_radii[0] * angle.cos().max(0.0));
+    for (center, radius) in profile_cap(core_path[0], -axis, core_radii[0], root * 0.55)
+        .into_iter()
+        .rev()
+    {
+        path.push(center);
+        radii.push(radius);
     }
     path.extend(core_path);
     radii.extend(core_radii);
-    for i in 1..=4 {
-        let angle = i as f32 * FRAC_PI_2 / 4.0;
-        path.push(core_path[4] + axis * joint * 0.55 * angle.sin());
-        radii.push(core_radii[4] * angle.cos().max(0.0));
+    for (center, radius) in profile_cap(core_path[4], axis, core_radii[4], joint * 0.55) {
+        path.push(center);
+        radii.push(radius);
     }
     // This muscle profile has uniform pigment. Keep the authored rings
     // and curvature tolerance, without extra samples for a paint map.
@@ -3429,14 +3430,10 @@ pub(super) fn flytrap(kit: &mut Kit, lift: Entity, look: &Look) {
         }
     });
     let lower = kit.joint(J::Neck, base, Vec3::Y * 0.08, "stem", |p| {
-        stem(p, &l, Vec3::new(0.0, 0.38, 0.04), 0.085);
+        stem(p, &l, Vec3::new(0.0, 0.38, 0.04), 0.085, false);
     });
     let upper = kit.joint(J::Torso, lower, Vec3::new(0.0, 0.38, 0.04), "stalk", |p| {
-        stem(p, &l, Vec3::new(0.0, 0.34, 0.1), 0.06);
-        // Cover both tube ends at their shared pivot so the stalk stays
-        // continuous when the upper segment bends sharply into a lunge.
-        p.matte
-            .blob(Vec3::ZERO, Vec3::splat(0.071), 0, 0.0, l.skin * 0.93);
+        stem(p, &l, Vec3::new(0.0, 0.34, 0.1), 0.06, true);
     });
     let trap = kit.joint(J::Head, upper, Vec3::new(0.0, 0.34, 0.1), "trap", |p| {
         trap_lobe(p, &l, 1.0);
@@ -3444,17 +3441,34 @@ pub(super) fn flytrap(kit: &mut Kit, lift: Entity, look: &Look) {
     kit.joint(J::Jaw, trap, Vec3::ZERO, "lobe", |p| trap_lobe(p, &l, -1.0));
 }
 
-fn stem(p: &mut Parts, l: &Look, top: Vec3, root_radius: f32) {
-    p.matte.tube(
-        &[Vec3::ZERO, top * 0.5 + Vec3::Z * 0.02, top],
-        &[
-            Vec2::splat(root_radius),
-            Vec2::splat(0.076),
-            Vec2::splat(0.06),
-        ],
-        14,
-        &|_, _, t| l.skin * (0.88 + 0.12 * (t * 9.0).sin().abs()),
-    );
+fn stem(p: &mut Parts, l: &Look, top: Vec3, root_radius: f32, cap_root: bool) {
+    let middle = top * 0.5 + Vec3::Z * 0.02;
+    let hinge_radius = Vec2::splat(0.06);
+    let mut path = Vec::with_capacity(7);
+    let mut radii = Vec::with_capacity(7);
+    // Both articulating ends have a rounded profile with their full-radius
+    // ring at the same pivot. The cap overlaps its partner through a bend;
+    // no separate bulb or flat tube face needs to sit outside the stalk.
+    if cap_root {
+        for (center, radius) in profile_cap(Vec3::ZERO, -middle.normalize(), hinge_radius, 0.06)
+            .into_iter()
+            .rev()
+        {
+            path.push(center);
+            radii.push(radius);
+        }
+    }
+    path.extend([Vec3::ZERO, middle, top]);
+    radii.extend([Vec2::splat(root_radius), Vec2::splat(0.076), hinge_radius]);
+    if !cap_root {
+        for (center, radius) in profile_cap(top, (top - middle).normalize(), hinge_radius, 0.06) {
+            path.push(center);
+            radii.push(radius);
+        }
+    }
+    let pigment = l.skin * 0.94;
+    p.matte
+        .tube_framed_gradient(&path, &radii, 14, [pigment; 2], Vec3::X);
     // Small leaves sprout from the stem.
     for side in [-1.0f32, 1.0] {
         LeafBlade {
