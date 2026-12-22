@@ -227,6 +227,60 @@ pub(super) fn reparent_mesh_transform(plan: Plan, parent: J, terminal: J, pivot:
 /// Bone endpoint shared by the bird mesh and its support solver.
 pub(in crate::creatures) const BIRD_ANKLE: Vec3 = super::anatomy::BirdBody::LOWER;
 
+/// A tapered closed throat. The first rings sit inside the breast and the
+/// last ring reaches into the skull; intermediate rings describe one gentle
+/// S without bulges where capsule segments would otherwise overlap.
+fn emu_throat(b: &mut Builder, pigment: Vec3) {
+    // Height, forward offset, transverse radius, front-to-back radius.
+    const PROFILE: [(f32, f32, f32, f32); 12] = [
+        (-0.095, 0.026, 0.044, 0.056),
+        (-0.060, 0.031, 0.087, 0.078),
+        (-0.016, 0.035, 0.092, 0.079),
+        (0.044, 0.044, 0.077, 0.069),
+        (0.105, 0.059, 0.063, 0.058),
+        (0.163, 0.066, 0.054, 0.050),
+        (0.220, 0.062, 0.049, 0.043),
+        (0.280, 0.051, 0.045, 0.040),
+        (0.343, 0.049, 0.042, 0.037),
+        (0.405, 0.062, 0.040, 0.036),
+        (0.470, 0.084, 0.040, 0.037),
+        (0.514, 0.101, 0.029, 0.030),
+    ];
+    let path = PROFILE.map(|(y, z, _, _)| Vec3::new(0.0, y, z));
+    let radii = PROFILE.map(|(_, _, x, z)| Vec2::new(x, z));
+    b.tube_framed(&path, &radii, 14, &|_, _, _| pigment, Some(Vec3::X));
+}
+
+#[cfg(test)]
+#[test]
+fn emu_throat_is_a_closed_lightweight_taper() {
+    let mut builder = Builder::default();
+    emu_throat(&mut builder, BONE);
+    let triangles = builder.surface_triangles().count();
+    assert!(
+        (200..400).contains(&triangles),
+        "unexpected throat cost: {triangles}"
+    );
+    for (height, expected_half_width) in [(0.0, 0.088), (0.17, 0.053), (0.36, 0.040)] {
+        let bounds = [-1.0, 1.0].map(|side| {
+            builder
+                .outer_surface(Vec3::new(-side, height, 0.055), Vec3::X * side)
+                .expect("continuous throat at sampled height")
+                .x
+        });
+        let width = bounds[1] - bounds[0];
+        assert!(
+            (width * 0.5 - expected_half_width).abs() < 0.015,
+            "{height}: {width}"
+        );
+    }
+    for side in [-1.0, 1.0] {
+        assert!(builder
+            .outer_surface(Vec3::new(0.0, -side, 0.07), Vec3::Y * side)
+            .is_some());
+    }
+}
+
 pub(super) fn bird(kit: &mut Kit, lift: Entity, look: &Look) {
     use super::anatomy::BirdBody;
     let l = look.clone();
@@ -303,32 +357,7 @@ pub(super) fn bird(kit: &mut Kit, lift: Entity, look: &Look) {
         },
     );
     let neck = kit.joint(J::Neck, body, Vec3::new(0.0, 0.12, 0.3), "neck", |p| {
-        use crate::sdf::{Sculpt, Shape::*};
-        // A continuous throat descends into the feathered breast. The
-        // tapered S-neck emerges from that mass instead of ending as a pipe.
-        let mut throat = Sculpt::default();
-        throat.add(
-            Ellipsoid(Vec3::new(0.0, -0.025, 0.035), Vec3::new(0.095, 0.09, 0.09)),
-            0.0,
-        );
-        let path = [
-            Vec3::ZERO,
-            Vec3::new(0.0, 0.16, 0.08),
-            Vec3::new(0.0, 0.32, 0.03),
-            Vec3::new(0.0, 0.47, 0.08),
-            Vec3::new(0.0, 0.5, 0.1),
-        ];
-        let radii = [0.078, 0.06, 0.048, 0.043, 0.04];
-        for i in 0..path.len() - 1 {
-            throat.add(Capsule(path[i], path[i + 1], radii[i], radii[i + 1]), 0.02);
-        }
-        throat.mesh(
-            &mut p.matte,
-            Vec3::new(-0.13, -0.14, -0.1),
-            Vec3::new(0.13, 0.56, 0.19),
-            0.007,
-            &|_, _| l.cloth,
-        );
+        emu_throat(&mut p.matte, l.cloth);
         // A ruff of feathers where the neck meets the body.
         for k in 0..12 {
             let a = k as f32 * TAU / 12.0;
