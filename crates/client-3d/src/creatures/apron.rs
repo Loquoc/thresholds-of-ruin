@@ -264,7 +264,6 @@ pub(super) fn place(
 mod tests {
     use crate::creatures::*;
     use bevy::mesh::VertexAttributeValues;
-    use std::time::Duration;
 
     fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
         let meshes = world.resource::<Assets<Mesh>>();
@@ -347,132 +346,57 @@ mod tests {
     }
     #[test]
     fn native_apron_clears_rendered_knees_at_review_ticks_20_and_53() {
-        let (mut world, root) = fixture();
-        let mut advance = crate::review_script::animation_schedule();
-        let mut refresh = Schedule::default();
-        refresh.add_systems(
-            (
-                refresh_pose,
-                bevy::transform::systems::mark_dirty_trees,
-                bevy::transform::systems::sync_simple_transforms,
-                bevy::transform::systems::propagate_parent_transforms,
-            )
-                .chain(),
-        );
-        let mut velocity = Vec3::ZERO;
+        let (world, root) = fixture();
+        let (mut control, control_root) = fixture();
+        assert!(!world.get::<Rig>(root).unwrap().aprons.is_empty());
+        let mut rig = control.get_mut::<Rig>(control_root).unwrap();
+        assert!(!rig.aprons.is_empty());
+        rig.aprons.clear();
         let mut results = Vec::new();
-        for tick in 0..=53 {
-            world.resource_mut::<Time>().advance_by(if tick == 0 {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(20)
-            });
-            if tick > 0 {
-                world.get_mut::<Transform>(root).unwrap().translation += velocity / 50.0;
-            }
-            advance.run(&mut world);
-            match tick {
-                1 => velocity = Vec3::Z * 0.5,
-                21 => velocity = Vec3::ZERO,
-                45 => {
-                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
-                    world.entity_mut(root).insert(PoseRefresh);
+        crate::creatures::skirt_contact_tests::paired_walk_strike_poses(
+            (world, root),
+            (control, control_root),
+            "apron",
+            |world, root, tick| {
+                if ![20, 53].contains(&tick) {
+                    return;
                 }
-                _ => {}
-            }
-            refresh.run(&mut world);
-            if ![20, 53].contains(&tick) {
-                continue;
-            }
-            let rig = world.get::<Rig>(root).unwrap();
-            let expected = if tick == 20 {
-                EXPECTED_WALK
-            } else {
-                EXPECTED_STRIKE
-            };
-            let actual = world
-                .get::<GlobalTransform>(rig.joint(J::LegL).unwrap())
-                .unwrap()
-                .to_matrix()
-                .to_cols_array();
-            assert!(
-                actual
-                    .iter()
-                    .zip(expected)
-                    .all(|(a, b)| (*a - b).abs() < 0.00001),
-                "exact native captured pose mismatch tick{tick}: {actual:?}"
-            );
-            let panel = rig.skirt_layers[0];
-            let inverse = world
-                .get::<GlobalTransform>(panel)
-                .unwrap()
-                .affine()
-                .inverse();
-            let cloth = triangles(&world, panel, inverse);
-            let mut worst = f32::NEG_INFINITY;
-            let mut count = 0;
-            for joint in [J::LegL, J::LegR, J::ShinL, J::ShinR] {
-                for tri in triangles(&world, rig.joint(joint).unwrap(), inverse) {
-                    for i in 0..=4 {
-                        for j in 0..=4 - i {
-                            let u = i as f32 / 4.0;
-                            let v = j as f32 / 4.0;
-                            let p = tri[0] * (1.0 - u - v) + tri[1] * u + tri[2] * v;
-                            if let Some(z) = cloth
-                                .iter()
-                                .filter_map(|t| depth(*t, p.truncate()))
-                                .reduce(f32::min)
-                            {
-                                count += 1;
-                                worst = worst.max(p.z - z);
+                let rig = world.get::<Rig>(root).unwrap();
+                let panel = rig.skirt_layers[0];
+                let inverse = world
+                    .get::<GlobalTransform>(panel)
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                let cloth = triangles(world, panel, inverse);
+                let mut worst = f32::NEG_INFINITY;
+                let mut count = 0;
+                for joint in [J::LegL, J::LegR, J::ShinL, J::ShinR] {
+                    for tri in triangles(world, rig.joint(joint).unwrap(), inverse) {
+                        for i in 0..=4 {
+                            for j in 0..=4 - i {
+                                let u = i as f32 / 4.0;
+                                let v = j as f32 / 4.0;
+                                let p = tri[0] * (1.0 - u - v) + tri[1] * u + tri[2] * v;
+                                if let Some(z) = cloth
+                                    .iter()
+                                    .filter_map(|t| depth(*t, p.truncate()))
+                                    .reduce(f32::min)
+                                {
+                                    count += 1;
+                                    worst = worst.max(p.z - z);
+                                }
                             }
                         }
                     }
                 }
-            }
-            assert!(count > 500, "positive actual knee overlap fixture");
-            results.push((tick, worst, count));
-        }
+                assert!(count > 500, "positive actual knee overlap fixture");
+                results.push((tick, worst, count));
+            },
+        );
+        assert_eq!(results.len(), 2);
         assert!(results.iter().all(|(_,gap,_)| *gap<=-0.003),"rendered knee must remain behind apron back face with3mm directional clearance: {results:?}");
     }
-    // Captured native50Hz scene, Human seed22 build2, tick20.
-    const EXPECTED_WALK: [f32; 16] = [
-        f32::from_bits(0x3f43155e),
-        f32::from_bits(0x3c014716),
-        f32::from_bits(0xbc585ed3),
-        f32::from_bits(0x00000000),
-        f32::from_bits(0xbbeeb0ac),
-        f32::from_bits(0x3f42e9cf),
-        f32::from_bits(0x3d0da90c),
-        f32::from_bits(0x00000000),
-        f32::from_bits(0x3c5e00ef),
-        f32::from_bits(0xbd0d1d51),
-        f32::from_bits(0x3f42e495),
-        f32::from_bits(0x00000000),
-        f32::from_bits(0x3da9c156),
-        f32::from_bits(0x3e24f600),
-        f32::from_bits(0x3e4111b8),
-        f32::from_bits(0x3f800000),
-    ];
-    // Captured native50Hz scene, Human seed22 build2, tick53.
-    const EXPECTED_STRIKE: [f32; 16] = [
-        f32::from_bits(0x3f431d76),
-        f32::from_bits(0x3be1e8f6),
-        f32::from_bits(0xba5c1032),
-        f32::from_bits(0x00000000),
-        f32::from_bits(0xbbdb798c),
-        f32::from_bits(0x3f348cc7),
-        f32::from_bits(0xbe93f1a2),
-        f32::from_bits(0x00000000),
-        f32::from_bits(0xbaf0c27c),
-        f32::from_bits(0x3e93f107),
-        f32::from_bits(0x3f348ed5),
-        f32::from_bits(0x00000000),
-        f32::from_bits(0x3db26b52),
-        f32::from_bits(0x3e50b0e2),
-        f32::from_bits(0x3e29576c),
-        f32::from_bits(0x3f800000),
-    ];
     #[test]
     fn face_interior_support_preserves_duplicates_back_thickness_and_pins() {
         let base = vec![

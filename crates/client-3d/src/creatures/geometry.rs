@@ -20,6 +20,8 @@ mod accessory_parts;
 #[cfg(test)]
 mod bracelet_tests;
 mod ear_attachment;
+mod ear_parts;
+mod muzzle_parts;
 use ear_attachment::*;
 mod arm;
 #[cfg(test)]
@@ -103,6 +105,8 @@ pub(in crate::creatures) use fitting::*;
 mod torso;
 pub(in crate::creatures) use torso::*;
 mod biped;
+#[cfg(test)]
+pub(super) use biped::emitted_shell_triangles;
 pub(crate) mod insignia;
 pub(crate) mod shield;
 use biped::*;
@@ -114,7 +118,7 @@ mod serpent;
 pub(in crate::creatures) use serpent::*;
 mod floater;
 use floater::floater;
-pub(in crate::creatures) use floater::{floater_mote, FLOATER_HOVER};
+pub(in crate::creatures) use floater::{floater_mote, wisp_flame_pose, FLOATER_HOVER};
 
 #[cfg(test)]
 mod serpent_tests;
@@ -1232,25 +1236,33 @@ impl Kit<'_, '_, '_> {
 
     fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
         // Biped hands are attached beneath a separately scaled grip, not built
-        // by joint(). Register the actual cached model at its real boundary.
-        if self.study_hand_contacts {
-            let hand = match part {
-                "handl" => Some((J::HandL, J::ArmL, J::ForeL)),
-                "handr" => Some((J::HandR, J::ArmR, J::ForeR)),
-                _ => None,
-            };
-            if let Some((hand, arm, fore)) = hand {
-                if self.rig.joints[hand as usize] == Some(parent) {
-                    self.rig
-                        .visual_contacts
-                        .push(super::visual_contact::Part::from_model(
-                            vec![arm, fore, hand],
-                            &model,
-                            self.meshes,
-                            Vec3::ONE,
-                            self.study_hand_contacts,
-                        ));
-                }
+        // by joint(). The cached mesh bounds survive GPU extraction, so fit
+        // contact targets to the actual palm/glove, without retaining vertices.
+        let side = match part {
+            "handl" => Some(GripSide::Left),
+            "handr" => Some(GripSide::Right),
+            _ => None,
+        };
+        if let Some(side) = side.filter(|side| self.rig.joint(side.joint()) == Some(parent)) {
+            if self.rig.plan == Plan::Biped {
+                self.rig.palm_reach[side.index()] = model
+                    .parts
+                    .iter()
+                    .filter_map(|part| part.bounds.as_ref())
+                    .map(|b| b.half_extents.y - b.center.y)
+                    .fold(0.0, f32::max)
+                    * super::anatomy::HAND_SCALE;
+            }
+            if self.study_hand_contacts {
+                self.rig
+                    .visual_contacts
+                    .push(super::visual_contact::Part::from_model(
+                        side.arm_chain().to_vec(),
+                        &model,
+                        self.meshes,
+                        Vec3::ONE,
+                        self.study_hand_contacts,
+                    ));
             }
         }
 
@@ -1275,19 +1287,39 @@ fn model_key(look: &Look) -> String {
     }
 }
 
-/// Only equipped bipeds need additional keys. Resolve each distinct
-/// selection once per spawn, sharing it between sides and adjacent parts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PartProjection {
+    equipment: Equipment,
+    livery: Option<tor_protocol::livery::Livery>,
+    grips: [bool; 2],
+}
+
+/// Resolve each distinct part recipe once per spawn. Each hand contributes
+/// only its own grip shape, alongside the equipment and livery it actually uses.
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
-    subsets: Vec<(Equipment, Option<tor_protocol::livery::Livery>, String)>,
+    subsets: Vec<(PartProjection, String)>,
 }
 
-impl ModelKeys<'_> {
+impl<'a> ModelKeys<'a> {
+    fn new(look: &'a Look) -> Self {
+        Self {
+            look,
+            full: model_key(look),
+            subsets: Vec::new(),
+        }
+    }
+
     fn for_part(&mut self, part: &str) -> &str {
         let gear = self.look.equipment;
+        let grips = match part {
+            "handr" => [self.look.grip_pose[0], false],
+            "handl" => [false, self.look.grip_pose[1]],
+            _ => [false; 2],
+        };
         if self.look.plan != Plan::Biped || (gear.is_empty() && self.look.livery.is_none()) {
-            return &self.full;
+            return self.projected(gear, self.look.livery, grips);
         }
         // Retain the complete recipe for unknown parts and moving cloth.
         // Gloves meet forearm sleeves, boots meet knee armor, and the
@@ -1355,22 +1387,40 @@ impl ModelKeys<'_> {
                 Some(finish)
             }
         });
-        if selected == gear && dye == self.look.livery {
+        self.projected(selected, dye, grips)
+    }
+
+    fn projected(
+        &mut self,
+        selected: Equipment,
+        dye: Option<tor_protocol::livery::Livery>,
+        grips: [bool; 2],
+    ) -> &str {
+        if selected == self.look.equipment
+            && dye == self.look.livery
+            && grips == self.look.grip_pose
+        {
             return &self.full;
         }
+        let part = PartProjection {
+            equipment: selected,
+            livery: dye,
+            grips,
+        };
         if let Some(i) = self
             .subsets
             .iter()
-            .position(|(items, finish, _)| *items == selected && *finish == dye)
+            .position(|(candidate, _)| *candidate == part)
         {
-            return &self.subsets[i].2;
+            return &self.subsets[i].1;
         }
         let mut projected = self.look.clone();
-        projected.equipment = selected;
-        projected.livery = dye;
+        projected.equipment = part.equipment;
+        projected.livery = part.livery;
+        projected.grip_pose = part.grips;
         projected.refresh_clothing_key();
-        self.subsets.push((selected, dye, model_key(&projected)));
-        &self.subsets.last().unwrap().2
+        self.subsets.push((part, model_key(&projected)));
+        &self.subsets.last().unwrap().1
     }
 }
 
@@ -1419,6 +1469,7 @@ pub(super) fn spawn_with_mount(
             joints: [None; JOINTS],
             rest: [Vec3::ZERO; JOINTS],
             segments: Vec::new(),
+            wisp_flames: None,
             stride: look.stride,
             hunch: look.hunch,
             style: look.style,
@@ -1434,6 +1485,8 @@ pub(super) fn spawn_with_mount(
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: false,
+            open_palms: look.open_palms(),
+            palm_reach: [0.0; 2],
             shield: None,
             ankle_floor: 0.081,
             legs: 1.0,
@@ -1443,11 +1496,7 @@ pub(super) fn spawn_with_mount(
             ghost_cloth: Vec::new(),
             skirt_layers: Vec::new(),
         },
-        keys: ModelKeys {
-            look,
-            full: model_key(look),
-            subsets: Vec::new(),
-        },
+        keys: ModelKeys::new(look),
         head_key: head_recipe.key(look),
         head_recipe,
         hair_key: hair_envelope::cache_key(look),
@@ -1531,6 +1580,9 @@ pub(super) fn spawn_with_mount(
     let mut frames: Vec<_> = kit.rig.joints.iter().flatten().copied().collect();
     if look.plan == Plan::Serpent {
         frames.extend(&kit.rig.segments);
+    }
+    if let Some(flames) = &kit.rig.wisp_flames {
+        frames.extend(flames.iter().copied());
     }
     kit.commands.queue(move |world: &mut World| {
         for frame in frames {

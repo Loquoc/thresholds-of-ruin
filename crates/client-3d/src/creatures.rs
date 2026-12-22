@@ -87,6 +87,38 @@ enum BodyChoice {
     Assigned(AppearanceGender),
 }
 
+/// Visual hand sockets, in the same order as Wearing::held_grips.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GripSide {
+    Right,
+    Left,
+}
+
+impl GripSide {
+    pub(crate) const ALL: [Self; 2] = [Self::Right, Self::Left];
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Right => 0,
+            Self::Left => 1,
+        }
+    }
+
+    pub(crate) const fn joint(self) -> J {
+        match self {
+            Self::Right => J::HandR,
+            Self::Left => J::HandL,
+        }
+    }
+
+    fn arm_chain(self) -> [J; 3] {
+        match self {
+            Self::Right => [J::ArmR, J::ForeR, J::HandR],
+            Self::Left => [J::ArmL, J::ForeL, J::HandL],
+        }
+    }
+}
+
 /// What a creature looks like.
 #[derive(Clone, Debug)]
 pub struct Look {
@@ -113,6 +145,8 @@ pub struct Look {
     /// Preset identity is separate from independent equipped visual pieces.
     wardrobe: Wardrobe,
     equipment: Equipment,
+    /// Only occupied palms requiring a different mesh, not item identity.
+    grip_pose: [bool; 2],
     livery: Option<tor_protocol::livery::Livery>,
 }
 
@@ -470,6 +504,51 @@ impl Look {
         self
     }
 
+    /// Palms that have an expressive open shape in the unoccupied recipe.
+    /// A native right fist does not become open just because it holds no prop.
+    fn expressive_palms(&self) -> [bool; 2] {
+        if self.plan != Plan::Biped || matches!(self.style, Style::Guardian | Style::Yeti) {
+            return [false; 2];
+        }
+        let expressive_left = self.v.woman
+            || self.style.trailing_ghost()
+            || matches!(
+                self.style,
+                Style::Zombie
+                    | Style::Vampire
+                    | Style::Troll
+                    | Style::Medusa
+                    | Style::Phantom
+                    | Style::Wraith
+                    | Style::Caster
+                    | Style::Leprechaun
+                    | Style::Nymph
+            );
+        [self.style.trailing_ghost(), expressive_left]
+    }
+
+    /// Only occupancy that changes a palm mesh participates in the shape key.
+    pub(crate) fn resolved_grip_pose(&self, occupied: [bool; 2]) -> [bool; 2] {
+        let expressive = self.expressive_palms();
+        GripSide::ALL.map(|side| expressive[side.index()] && occupied[side.index()])
+    }
+
+    /// The composed palm shape is shared by the mesh, gestures and stand-ins.
+    fn open_palms(&self) -> [bool; 2] {
+        let expressive = self.expressive_palms();
+        GripSide::ALL.map(|side| {
+            expressive[side.index()]
+                && !self.grip_pose[side.index()]
+                && !(side == GripSide::Left && self.equipment.shield.is_some())
+        })
+    }
+
+    pub(crate) fn with_grip_occupancy(mut self, occupied: [bool; 2]) -> Self {
+        self.grip_pose = self.resolved_grip_pose(occupied);
+        self.refresh_clothing_key();
+        self
+    }
+
     fn refresh_clothing_key(&mut self) {
         let body = self.body_key.take().unwrap_or_else(|| self.key.clone());
         self.key = body.clone();
@@ -480,10 +559,16 @@ impl Look {
             self.key
                 .push_str(&format!(":equipment:{:?}", self.equipment));
         }
+        if self.grip_pose != [false; 2] {
+            self.key.push_str(&format!(":grips:{:?}", self.grip_pose));
+        }
         if let Some(finish) = self.livery {
             self.key.push_str(&format!(":livery:{finish:?}"));
         }
-        if self.wardrobe != Wardrobe::Native || !self.equipment.is_empty() || self.livery.is_some()
+        if self.wardrobe != Wardrobe::Native
+            || !self.equipment.is_empty()
+            || self.grip_pose != [false; 2]
+            || self.livery.is_some()
         {
             self.body_key = Some(body);
         }
@@ -705,6 +790,7 @@ impl Look {
             body_key: None,
             wardrobe: Wardrobe::Native,
             equipment: Equipment::default(),
+            grip_pose: [false; 2],
             livery: None,
         };
         let teal = Vec3::new(0.045, 0.6, 0.55);
@@ -1254,6 +1340,8 @@ pub struct Rig {
     rest: [Vec3; JOINTS],
     /// Serpent segments or floater motes, posed directly.
     segments: Vec<Entity>,
+    /// Rooted glow tongues of a Wisp, sharing one cached mesh but independently posed.
+    wisp_flames: Option<Box<[Entity; 3]>>,
     /// Continuous caster garment with an owned mesh and shared material.
     robe: Option<robe::RobeRig>,
     aprons: Vec<apron::Panel>,
@@ -1271,6 +1359,10 @@ pub struct Rig {
     cloth_head_contacts: Vec<visual_contact::Part>,
     /// The biped has no crown covering that would obstruct a scalp scratch.
     scalp_exposed: bool,
+    /// Resolved palm meshes that can perform open-hand gestures, in grip order.
+    open_palms: [bool; 2],
+    /// Distal reach of each rendered hand from its grip, including hand scale.
+    palm_reach: [f32; 2],
     shield: Option<Entity>,
     stride: f32,
     hunch: f32,
@@ -1380,6 +1472,11 @@ impl Rig {
         for segment in &mut self.segments {
             *segment = entity(*segment);
         }
+        if let Some(flames) = &mut self.wisp_flames {
+            for flame in flames.iter_mut() {
+                *flame = entity(*flame);
+            }
+        }
         for (drape, _) in &mut self.drapes {
             *drape = entity(*drape);
         }
@@ -1414,6 +1511,9 @@ impl Rig {
     }
     /// Re-enter a preloaded review scene without retaining prior cloth/contact caches.
     pub(crate) fn reset_presentation(&mut self) {
+        if let Some(veil) = &mut self.veil {
+            veil.reset_motion();
+        }
         for panel in &mut self.hip_garments {
             panel.invalidate();
         }
@@ -1454,6 +1554,10 @@ impl Rig {
             joints: self.joints.map(|j| j.map(&entity)),
             rest: self.rest,
             segments: self.segments.iter().copied().map(&entity).collect(),
+            wisp_flames: self
+                .wisp_flames
+                .as_ref()
+                .map(|flames| Box::new((**flames).map(&entity))),
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),
@@ -1468,6 +1572,8 @@ impl Rig {
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: self.scalp_exposed,
+            open_palms: self.open_palms,
+            palm_reach: self.palm_reach,
             shield: self.shield.map(&entity),
             stride: self.stride,
             hunch: self.hunch,
@@ -1784,6 +1890,34 @@ struct WalkContacts {
     strike_entry: Option<StrikeEntry>,
 }
 
+/// Presentation capabilities of the fitted hands and their actual attachments.
+/// Keep open-palm gestures distinct from gestures that only need a free grip.
+#[derive(Clone, Copy)]
+struct HandAvailability {
+    free: [bool; 2],
+    palms: [bool; 2],
+}
+
+impl HandAvailability {
+    fn new(rig: &Rig, occupied: [bool; 2]) -> Self {
+        let free = GripSide::ALL.map(|side| {
+            !occupied[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
+        });
+        Self {
+            free,
+            palms: GripSide::ALL.map(|side| rig.open_palms[side.index()] && free[side.index()]),
+        }
+    }
+
+    fn free_grip(self, side: GripSide) -> bool {
+        self.free[side.index()]
+    }
+
+    fn free_palm(self, side: GripSide) -> bool {
+        self.palms[side.index()]
+    }
+}
+
 /// The last live clock, speed and action that can contribute to a fall.
 #[derive(Clone, Copy)]
 struct DeathEntry {
@@ -1843,11 +1977,37 @@ pub struct Anim {
     /// Play this antic from the start of the clock, for studies.
     pub antic: Option<u32>,
     trick: Option<animation::AnticFrame>,
-    // Refreshed during client inactivity for gestures needing both hands.
-    holding_prop: bool,
+    /// Actual attached props, in grip order (not part of the shape key).
+    held_props: [bool; 2],
 }
 
 impl Anim {
+    /// Explicit studies select a local antic without changing other actors'
+    /// boredom clock or the ordinary gameplay cadence.
+    fn antic_strength(&self, boredom: f32) -> f32 {
+        if self.antic.is_some() {
+            1.0
+        } else {
+            boredom
+        }
+    }
+
+    fn hands(&self, rig: &Rig) -> HandAvailability {
+        HandAvailability::new(rig, self.held_props)
+    }
+
+    fn free_grip(&self, rig: &Rig, side: GripSide) -> bool {
+        self.hands(rig).free_grip(side)
+    }
+
+    fn both_grips_free(&self, rig: &Rig) -> bool {
+        self.hands(rig).free.into_iter().all(|free| free)
+    }
+
+    fn free_palm(&self, rig: &Rig, side: GripSide) -> bool {
+        self.hands(rig).free_palm(side)
+    }
+
     /// Move the wearer's clocks and reactions to a replacement rig. The
     /// previous joint samples and garment fit belong to the outgoing rig.
     pub(crate) fn take_for_refit(&mut self) -> Self {
@@ -1904,7 +2064,7 @@ impl Anim {
             carriage: WalkingCarriage::Native,
             antic: None,
             trick: None,
-            holding_prop: false,
+            held_props: [false; 2],
         }
     }
 

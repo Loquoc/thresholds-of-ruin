@@ -1,0 +1,216 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1060,
+    620
+  ],
+  "actors": [
+    {
+      "id": "mist-m",
+      "model": "Ghost",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.21,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "solid-m",
+      "model": "SolidGhost",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.3999999999999999,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "mist-f",
+      "model": "Ghost",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.41000000000000014,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "solid-f",
+      "model": "SolidGhost",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.2200000000000002,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.9,
+        3.7
+      ],
+      "target": [
+        0,
+        0.46,
+        0.3
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.4,
+        1.0,
+        3.4
+      ],
+      "target": [
+        0,
+        0.45,
+        0.3
+      ],
+      "fov_degrees": 35
+    }
+  ],
+  "events": [
+    {
+      "tick": 4,
+      "actor": "mist-m",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 4,
+      "actor": "solid-m",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 4,
+      "actor": "mist-f",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 4,
+      "actor": "solid-f",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "mist-m",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "solid-m",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "mist-f",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "solid-f",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "rest",
+      "camera": "front"
+    },
+    {
+      "tick": 20,
+      "name": "glide",
+      "camera": "oblique"
+    },
+    {
+      "tick": 33,
+      "name": "strike",
+      "camera": "front"
+    },
+    {
+      "tick": 48,
+      "name": "recovery",
+      "camera": "oblique"
+    }
+  ]
+}

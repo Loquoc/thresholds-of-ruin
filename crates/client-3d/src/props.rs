@@ -1304,19 +1304,47 @@ fn sword_handle_frame(kind: Kind) -> Option<Transform> {
     })
 }
 
+// The flanged mace rests at an angle on the floor. Its wrapped grip is a
+// segment of the same shaft, not a translation guessed from the model bounds.
+const MACE_SHAFT_START: Vec3 = Vec3::new(-0.34, 0.028, 0.0);
+const MACE_SHAFT_END: Vec3 = Vec3::new(0.26, 0.072, 0.0);
+const MACE_GRIP_RANGE: (f32, f32) = (0.04, 0.27);
+
+fn mace_handle_frame(kind: Kind) -> Option<Transform> {
+    (kind == Kind::Mace).then(|| {
+        let (low, high) = MACE_GRIP_RANGE;
+        let center = MACE_SHAFT_START.lerp(MACE_SHAFT_END, (low + high) * 0.5);
+        let direction = (MACE_SHAFT_END - MACE_SHAFT_START).normalize();
+        Transform::from_translation(center)
+            .with_rotation(Quat::from_rotation_arc(Vec3::X, direction))
+    })
+}
+
 /// Shared hand-local presentation for live and preview consumers. The target
 /// is the existing hand convention, not yet an anatomy-resolved grasp frame.
 /// Parent hand scale is unchanged; no additional item scaling is introduced.
 pub(crate) fn held_transform(kind: Kind) -> Transform {
+    held_transform_for(kind, crate::creatures::GripSide::Right)
+}
+
+pub(crate) fn held_transform_for(kind: Kind, side: crate::creatures::GripSide) -> Transform {
+    let sign = match side {
+        crate::creatures::GripSide::Right => 1.0,
+        crate::creatures::GripSide::Left => -1.0,
+    };
+    // Mirrored palm axes with a proper rotation, not a negative mesh scale.
+    // Both grips keep the authored weapon shaft aimed along local +Z.
     let rotation = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
-        * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        * Quat::from_rotation_x(sign * std::f32::consts::FRAC_PI_2);
     if let Some(handle) = sword_handle_frame(kind)
+        .or_else(|| mace_handle_frame(kind))
         .or_else(|| rogue_weapons::grip_frame(kind))
         .or_else(|| rogue_supplies::grip_frame(kind))
     {
-        let grasp = Vec3::new(-0.03, -0.02, 0.0);
-        // Align the authored handle with the target, rather than estimating
-        // a model-dependent forward offset in each caller.
+        let grasp = Vec3::new(sign * -0.03, -0.02, 0.0);
+        // Align the whole authored handle frame with the hand. This also
+        // removes any floor-rest tilt without modifying the ground recipe.
+        let rotation = rotation * handle.rotation.inverse();
         Transform::from_rotation(rotation).with_translation(grasp - rotation * handle.translation)
     } else {
         // Preserve existing non-sword presentation until its recipe declares
@@ -1395,14 +1423,14 @@ fn build_finished(kind: Kind, name: &str, dye: Finish) -> Parts {
 
 /// A flanged mace lying on the floor, its head propping up the haft.
 fn mace(p: &mut Parts, dye: Finish) {
-    let a = Vec3::new(-0.34, 0.028, 0.0);
-    let b = Vec3::new(0.26, 0.072, 0.0);
+    let a = MACE_SHAFT_START;
+    let b = MACE_SHAFT_END;
     let at = |t: f32| a.lerp(b, t);
     let axis = (b - a).normalize();
     p.wood.prism(at(0.05), at(0.72), 0.024, 0.027, 6, WOOD, 0.0);
     p.satin.prism(
-        at(0.04),
-        at(0.27),
+        at(MACE_GRIP_RANGE.0),
+        at(MACE_GRIP_RANGE.1),
         0.031,
         0.031,
         6,
@@ -2296,6 +2324,20 @@ pub fn rand(key: u64, i: u32) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
+enum TubePaint<'a> {
+    Mapped(&'a dyn Fn(Vec3, Vec3, f32) -> Vec3),
+    Linear([Vec3; 2]),
+}
+
+impl TubePaint<'_> {
+    fn at(&self, direction: Vec3, point: Vec3, fraction: f32) -> Vec3 {
+        match self {
+            Self::Mapped(paint) => paint(direction, point, fraction),
+            Self::Linear([start, end]) => start.lerp(*end, fraction),
+        }
+    }
+}
+
 enum TubeStyle {
     Closed,
     OpenStart,
@@ -2709,7 +2751,8 @@ impl Builder {
         self.tri_colors(p, [color; 3]);
     }
 
-    fn tri_colors(&mut self, p: [Vec3; 3], colors: [Vec3; 3]) {
+    /// A flat triangle with independently authored vertex pigments.
+    pub(crate) fn tri_colors(&mut self, p: [Vec3; 3], colors: [Vec3; 3]) {
         let p = p.map(|v| self.xf.transform_point3(v));
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
         if n == Vec3::ZERO {
@@ -3018,7 +3061,34 @@ impl Builder {
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
         across: Option<Vec3>,
     ) {
-        self.tube_ends(path, radii, sides, paint, across, TubeStyle::Closed);
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Mapped(paint),
+            across,
+            TubeStyle::Closed,
+        );
+    }
+
+    /// A closed tube with a pigment ramp along its length. Only geometric
+    /// curvature requires extra rings; vertex interpolation carries the ramp.
+    pub(crate) fn tube_framed_gradient(
+        &mut self,
+        path: &[Vec3],
+        radii: &[Vec2],
+        sides: usize,
+        colors: [Vec3; 2],
+        across: Vec3,
+    ) {
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Linear(colors),
+            Some(across),
+            TubeStyle::Closed,
+        );
     }
 
     /// A hollow garment crown's mouth must not be capped through its wearer.
@@ -3029,7 +3099,14 @@ impl Builder {
         sides: usize,
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
     ) {
-        self.tube_ends(path, radii, sides, paint, None, TubeStyle::OpenStart);
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Mapped(paint),
+            None,
+            TubeStyle::OpenStart,
+        );
     }
 
     /// One uninterrupted stroke of fitted embroidery. Never cross a gap
@@ -3039,7 +3116,7 @@ impl Builder {
             path,
             &vec![Vec2::splat(radius); path.len()],
             10,
-            &|_, _, _| color,
+            TubePaint::Mapped(&|_, _, _| color),
             None,
             TubeStyle::Thread { radius },
         );
@@ -3050,14 +3127,19 @@ impl Builder {
         path: &[Vec3],
         radii: &[Vec2],
         sides: usize,
-        paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
+        paint: TubePaint<'_>,
         across: Option<Vec3>,
         style: TubeStyle,
     ) {
         if path.len() < 2 {
             return;
         }
-        let sampled = tube_path::sample(path, radii, self.smooth);
+        let sampled = tube_path::sample(
+            path,
+            radii,
+            self.smooth,
+            matches!(paint, TubePaint::Mapped(_)),
+        );
         let n = sampled.len();
         let radius = radii
             .iter()
@@ -3099,7 +3181,7 @@ impl Builder {
                         let at = sampled[i].center
                             + a * ang.cos() * sampled[i].radius.x
                             + b * ang.sin() * sampled[i].radius.y;
-                        (at, paint(dir, at, t))
+                        (at, paint.at(dir, at, t))
                     })
                     .collect()
             })
@@ -3133,7 +3215,7 @@ impl Builder {
                 continue;
             }
             let center = sampled[i].center;
-            let color = paint(outward, center, along(i));
+            let color = paint.at(outward, center, along(i));
             for k in 0..sides {
                 let m = (k + 1) % sides;
                 let mut ps = [center, ring[i][k].0, ring[i][m].0];

@@ -5,6 +5,65 @@ use super::*;
 /// Where a hat's brim sits on the head, over the hair.
 const BRIM: f32 = 0.255;
 
+// Closed face protection follows the emitted anatomy, not the species name.
+// Keep the crown, rear and width of the helmet fixed while opening enough
+// forward clearance for the face. A bounded grid of actual mesh vertices
+// bounds the number of clearance rays independent of mesh density.
+#[derive(Clone, Copy, Default)]
+pub(super) struct FaceClearance(f32);
+
+impl FaceClearance {
+    fn weight(at: Vec3) -> f32 {
+        let front = ease((at.z - 0.015) / 0.075);
+        let crown = 1.0 - ease((at.y - 0.20) / 0.065);
+        front * crown
+    }
+
+    pub(super) fn resolve(head: &Parts, shell: &Builder) -> Self {
+        const NX: usize = 11;
+        const NY: usize = 10;
+        let mut samples: [Option<Vec3>; NX * NY] = [None; NX * NY];
+        for at in [&head.skin, &head.matte, &head.stone]
+            .into_iter()
+            .flat_map(|surface| surface.surface_triangles().flatten())
+        {
+            if at.z <= 0.04 || at.x.abs() > 0.105 || !(0.058..=0.23).contains(&at.y) {
+                continue;
+            }
+            let x = (((at.x + 0.105) / 0.21) * NX as f32).floor() as usize;
+            let y = (((at.y - 0.058) / 0.172) * NY as f32).floor() as usize;
+            let sample = &mut samples[y.min(NY - 1) * NX + x.min(NX - 1)];
+            if sample.is_none_or(|previous| at.z > previous.z) {
+                *sample = Some(at);
+            }
+        }
+        let extra = samples
+            .into_iter()
+            .flatten()
+            .filter_map(|at| {
+                // An eye slit intentionally has no forward wall. Only fit the
+                // actual covered regions, rather than filling openings with metal.
+                let wall = shell.outer_surface(Vec3::new(at.x, at.y, -0.25), Vec3::Z)?;
+                if wall.z <= 0.0 {
+                    return None;
+                }
+                let weight = Self::weight(wall);
+                (weight > 0.25).then(|| (at.z + 0.003 - wall.z) / weight)
+            })
+            .fold(0.0f32, f32::max);
+        Self(extra)
+    }
+
+    pub(super) fn needed(self) -> bool {
+        self.0 > 0.0001
+    }
+
+    pub(super) fn point(self, mut at: Vec3) -> Vec3 {
+        at.z += self.0 * Self::weight(at);
+        at
+    }
+}
+
 /// A three-cornered hat: a rounded crown, a brim turned up on three sides
 /// into walls dipping between their corners, and a gilt edge along them.
 pub(super) fn tricorn(p: &mut Parts, color: Vec3, trim: Vec3) {

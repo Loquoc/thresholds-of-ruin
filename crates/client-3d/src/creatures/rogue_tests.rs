@@ -652,7 +652,7 @@ pub(super) fn animate_look(
         queue.apply(world);
         (rig, meshes)
     };
-    app.insert_resource(meshes);
+    app.insert_resource(meshes).insert_resource(materials);
     app.world_mut().entity_mut(root).insert(rig);
     for frame in 0..frames {
         app.world_mut()
@@ -662,6 +662,40 @@ pub(super) fn animate_look(
         app.update();
     }
     (app, root)
+}
+
+/// Attach the real renderer's held-item roots to a native test rig. This
+/// deliberately does not install a Game resource or fake its item map.
+pub(super) fn attach_test_props(
+    app: &mut App,
+    root: Entity,
+    library: &mut PropLibrary,
+    occupied: [bool; 2],
+) -> Vec<Entity> {
+    app.world_mut()
+        .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+            let hands = GripSide::ALL
+                .map(|side| world.get::<Rig>(root).unwrap().joint(side.joint()).unwrap());
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, world);
+            let props = GripSide::ALL
+                .into_iter()
+                .filter(|side| occupied[side.index()])
+                .map(|side| {
+                    crate::scene::spawn_held_item(
+                        &mut commands,
+                        library,
+                        &mut meshes,
+                        hands[side.index()],
+                        side,
+                        crate::ItemModel::Dagger,
+                        tor_client_3d_model::ItemSurface::Neutral,
+                    )
+                })
+                .collect();
+            queue.apply(world);
+            props
+        })
 }
 
 #[test]
@@ -824,10 +858,71 @@ fn freezing_touch_releases_the_reaching_fan_into_each_fall() {
     }
 }
 
+/// Read rigid or skinned vertices in the posed actor's local floor frame.
+/// A skin follows its own inverse bind poses, not the mesh's parent frame:
+/// measuring its undeformed rest vertices would misjudge clearance.
+fn posed_mesh_heights(
+    world: &World,
+    rig_root: Entity,
+    node: Entity,
+    at: Affine3A,
+    mesh: &Mesh,
+) -> Vec<f32> {
+    use bevy::mesh::{
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+        VertexAttributeValues,
+    };
+    let Some(VertexAttributeValues::Float32x3(vertices)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("posed mesh positions");
+    };
+    let Some(skin) = world.get::<SkinnedMesh>(node) else {
+        return vertices
+            .iter()
+            .map(|&v| at.transform_point3(v.into()).y)
+            .collect();
+    };
+    let Some(VertexAttributeValues::Uint16x4(indices)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!("posed skin indices");
+    };
+    let Some(VertexAttributeValues::Float32x4(weights)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!("posed skin weights");
+    };
+    let bindposes = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+    let binds = bindposes.get(&skin.inverse_bindposes).unwrap();
+    let frame = |mut joint: Entity| {
+        let mut matrix = Mat4::IDENTITY;
+        while joint != rig_root {
+            matrix = world.get::<Transform>(joint).unwrap().to_matrix() * matrix;
+            joint = world.get::<ChildOf>(joint).unwrap().parent();
+        }
+        matrix
+    };
+    let frames: Vec<_> = skin
+        .joints
+        .iter()
+        .zip(binds.iter())
+        .map(|(&joint, bind)| frame(joint) * *bind)
+        .collect();
+    vertices
+        .iter()
+        .zip(indices)
+        .zip(weights)
+        .map(|((&v, &i), &w)| {
+            (0..4)
+                .filter(|&k| w[k] > 0.0)
+                .map(|k| frames[i[k] as usize].transform_point3(v.into()).y * w[k])
+                .sum::<f32>()
+        })
+        .collect()
+}
+
 #[test]
 fn dead_fliers_settle_on_their_body_not_a_wingtip() {
-    use bevy::mesh::VertexAttributeValues;
-
     for model in [CreatureModel::Kestrel, CreatureModel::Bat] {
         for seed in [2.0, 7.0] {
             let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
@@ -848,13 +943,8 @@ fn dead_fliers_settle_on_their_body_not_a_wingtip() {
                 let mut stack = vec![(root, Affine3A::IDENTITY, false)];
                 while let Some((node, at, on_body)) = stack.pop() {
                     if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0)) {
-                        let Some(VertexAttributeValues::Float32x3(vertices)) =
-                            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                        else {
-                            panic!("flier mesh positions");
-                        };
-                        for &v in vertices {
-                            let y = at.transform_point3(v.into()).y / rig.scale;
+                        for y in posed_mesh_heights(world, root, node, at, mesh) {
+                            let y = y / rig.scale;
                             floor = floor.min(y);
                             if on_body {
                                 belly = belly.min(y);
@@ -3667,12 +3757,22 @@ fn wardrobe_lower_panels_follow_the_outfit_rather_than_the_native_costume() {
 fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
     use bevy::mesh::VertexAttributeValues;
 
-    // Both roots are direct children of hips, but their mesh scales differ.
-    // Keep only the shell's authored pigment range on the torso so belts,
-    // baldrics and skin cannot masquerade as attachment support. Sculpt
-    // occlusion multiplies linear RGB after paint, so compare chromaticity
-    // rather than rejecting valid shell vertices for their baked brightness.
-    let triangles = |world: &World, meshes: &Assets<Mesh>, root: Entity, shell: Option<Vec3>| {
+    // Identify the actual shell triangles by their emitted geometry rather
+    // than their pigment. The same shell builder produces the torso surface;
+    // a color-based selection loses valid faces when tailored cloth shading
+    // changes their sRGB values. Match every expected triangle to the real
+    // attached mesh before measuring the seam, excluding skin and belts.
+    use std::collections::HashSet;
+    type TriangleKey = [[u32; 3]; 3];
+    let key = |p: [Vec3; 3]| -> TriangleKey {
+        let mut v = p.map(|p| p.to_array().map(|v| if v == 0.0 { 0 } else { v.to_bits() }));
+        v.sort_unstable();
+        v
+    };
+    let triangles = |world: &World,
+                     meshes: &Assets<Mesh>,
+                     root: Entity,
+                     mut shell: Option<HashSet<TriangleKey>>| {
         let root_transform = world.get::<Transform>(root).unwrap().compute_affine();
         let mut result = Vec::new();
         for child in world.get::<Children>(root).unwrap().iter() {
@@ -3682,60 +3782,33 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
             let Some(VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
-                panic!("attachment mesh positions")
-            };
-            let Some(VertexAttributeValues::Float32x4(colors)) =
-                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-            else {
-                panic!("attachment mesh pigments")
+                panic!("attachment mesh positions");
             };
             let transform =
                 root_transform * world.get::<Transform>(child).unwrap().compute_affine();
             let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
             for ids in indices.as_chunks::<3>().0 {
-                if let Some(color) = shell {
-                    let matches = |i: usize| {
-                        let in_range = |factor: f32| {
-                            let low = Color::srgb(
-                                color.x * factor * 0.965,
-                                color.y * factor * 0.965,
-                                color.z * factor * 0.965,
-                            )
-                            .to_linear();
-                            let high = Color::srgb(
-                                color.x * factor * 1.035,
-                                color.y * factor * 1.035,
-                                color.z * factor * 1.035,
-                            )
-                            .to_linear();
-                            let low = Vec3::new(low.red, low.green, low.blue).normalize_or_zero();
-                            let high =
-                                Vec3::new(high.red, high.green, high.blue).normalize_or_zero();
-                            let pigment = Vec3::new(colors[i][0], colors[i][1], colors[i][2])
-                                .normalize_or_zero();
-                            let minimum = low.min(high);
-                            let maximum = low.max(high);
-                            (0..3).all(|axis| {
-                                pigment[axis] >= minimum[axis] - 1e-5
-                                    && pigment[axis] <= maximum[axis] + 1e-5
-                            })
-                        };
-                        in_range(1.0)
-                            || (positions[i][0].abs() < 0.008
-                                && positions[i][2] > 0.0
-                                && in_range(0.7))
-                    };
-                    if !ids.iter().all(|&i| matches(i)) {
-                        continue;
-                    }
+                let points = ids.map(|i| Vec3::from(positions[i]));
+                if shell
+                    .as_mut()
+                    .is_some_and(|remaining| !remaining.remove(&key(points)))
+                {
+                    continue;
                 }
-                result.push(ids.map(|i| transform.transform_point3(Vec3::from(positions[i]))));
+                result.push(points.map(|p| transform.transform_point3(p)));
             }
         }
         assert!(
             !result.is_empty(),
             "the authored attachment mesh must be present"
         );
+        if let Some(remaining) = shell {
+            assert!(
+                remaining.is_empty(),
+                "{} authored shell triangles absent from the attached torso",
+                remaining.len()
+            );
+        }
         result
     };
     let mut failures = Vec::new();
@@ -3763,7 +3836,6 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
                 )
                 .dressed(wardrobe);
                 let Some(outfit::Outer::Shell {
-                    color,
                     peplum: Some(peplum),
                     ..
                 }) = outfit::Outfit::worn(&look).outer
@@ -3781,7 +3853,12 @@ fn peplum_attachment_rings_meet_the_emitted_torso_shell() {
                     .0;
                 assert!(world.get::<Children>(hips).unwrap().contains(&torso));
                 assert!(world.get::<Children>(hips).unwrap().contains(&drape));
-                let shell = triangles(&world, &meshes, torso, Some(color));
+                let shell_keys: HashSet<_> = geometry::emitted_shell_triangles(&look)
+                    .into_iter()
+                    .map(key)
+                    .collect();
+                assert!(!shell_keys.is_empty());
+                let shell = triangles(&world, &meshes, torso, Some(shell_keys));
                 let outer = triangles(&world, &meshes, drape, None);
                 let top_y = outer
                     .iter()
@@ -4482,7 +4559,19 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
         base.clone().equipped(gear)
     };
     let plain = dressed(&["hawaiian-shirt"]);
-    let geared = dressed(&["hawaiian-shirt", "boots", "riding-gloves"]);
+    // Generic leather boots can resolve to the same foot recipe as the
+    // native ones. Use distinct authored footwear to exercise the cache split.
+    let generic = dressed(&["hawaiian-shirt", "boots"]);
+    let geared = dressed(&["hawaiian-shirt", "combat-boots", "riding-gloves"]);
+    let resolved_boot = |look: &Look| {
+        let outfit = outfit::Outfit::worn(look);
+        let outfit::Feet::Boots(boot) = outfit.feet else {
+            panic!("fixture boot");
+        };
+        (boot.heel, outfit.boot(look.skin))
+    };
+    assert_eq!(resolved_boot(&plain), resolved_boot(&generic));
+    assert_ne!(resolved_boot(&plain), resolved_boot(&geared));
     for (first, second) in [(&plain, &geared), (&geared, &plain)] {
         let mut materials = Assets::<StandardMaterial>::default();
         let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
@@ -4553,6 +4642,13 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
         assert_ne!(forearm, &b[5]);
         assert_ne!(shin, &b[6]);
         let (native, _) = draw(&plain);
+        let (same_foot, _) = draw(&generic);
+        assert_eq!(
+            native[1], same_foot[1],
+            "identical below-ankle recipe should be shared"
+        );
+        assert_eq!(native[0], same_foot[0], "boot must not rekey torso");
+
         let (tee, _) = draw(&dressed(&["t-shirt"]));
         assert_ne!(native[3], tee[3]);
         assert_ne!(native[4], tee[4]);
@@ -7384,6 +7480,91 @@ fn vampire_and_wraith_drain_with_their_free_hand() {
 }
 
 #[test]
+fn equipped_drain_keeps_the_occupied_hand_below_the_neck() {
+    for model in [CreatureModel::Vampire, CreatureModel::Wraith] {
+        let native = Look::of(model, 42);
+        let shield = Equipment {
+            shield: Some(tor_protocol::livery::Livery::ROYAL),
+            ..default()
+        };
+        for (label, look, occupied, open_mesh) in [
+            (
+                "second grip",
+                native.clone().with_grip_occupancy([true, true]),
+                [true, true],
+                false,
+            ),
+            // The prop may arrive while the previous (open-palm) rig remains
+            // visible. Attachment availability must still govern the pose.
+            (
+                "attachment before refit",
+                native.clone(),
+                [false, true],
+                true,
+            ),
+            (
+                "shield",
+                native.clone().equipped(shield),
+                [false, false],
+                false,
+            ),
+        ] {
+            let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+            let rig = app.world().get::<Rig>(root).unwrap();
+            assert_eq!(
+                rig.open_palms[GripSide::Left.index()],
+                open_mesh,
+                "{model:?} {label}: unexpected palm shape"
+            );
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            attach_test_props(&mut app, root, &mut library, occupied);
+            app.update();
+            let sample = |app: &App| {
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let transform_of = |joint| {
+                    let mut e = rig.joint(joint).unwrap();
+                    let mut path = Affine3A::IDENTITY;
+                    while e != root {
+                        path = world.get::<Transform>(e).unwrap().compute_affine() * path;
+                        e = world.get::<ChildOf>(e).unwrap().parent();
+                    }
+                    path
+                };
+                let in_torso = transform_of(J::Torso).inverse();
+                [J::HandL, J::Head]
+                    .map(|j| in_torso.transform_point3(transform_of(j).translation.into()))
+            };
+            let idle = sample(&app);
+            let mut at = |phase| {
+                app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                    Some((Move::Drain, phase - 0.016 / Move::Drain.duration()));
+                app.update();
+                sample(&app)
+            };
+            let contact = at(Move::Drain.impact());
+            assert!(
+                contact[0].distance(idle[0]) > 0.04,
+                "{model:?} {label}: static gesture"
+            );
+            for phase in [0.61, 0.72, 0.83] {
+                let [hand, head] = at(phase);
+                assert!(
+                    head.y - hand.y > 0.12,
+                    "{model:?} {label}, draw {phase}: occupied hand near neck: {hand:?}, head {head:?}"
+                );
+            }
+            let end = at(0.995);
+            assert!(
+                (end[0] - idle[0]).length() < 0.075,
+                "{model:?} {label}: no release"
+            );
+        }
+    }
+}
+
+#[test]
 fn jabberwock_holds_its_snarl_until_the_claw_rake() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);
     // Isolate the action from the independent idle jaw fidget.
@@ -7660,6 +7841,82 @@ fn fey_filch_feints_reaches_and_withdraws_without_a_step() {
 }
 
 #[test]
+fn fey_filch_uses_the_free_hand_and_keeps_occupied_grips_in_carry() {
+    for model in [CreatureModel::Nymph, CreatureModel::Leprechaun] {
+        for (occupied, shield) in [
+            ([false, false], false),
+            ([true, false], false),
+            ([false, true], false),
+            ([true, true], false),
+            ([false, false], true),
+            ([true, false], true),
+        ] {
+            let mut look = Look::of(model, 42).with_grip_occupancy(occupied);
+            if shield {
+                look = look.equipped(Equipment {
+                    shield: Some(tor_protocol::livery::Livery::ROYAL),
+                    ..default()
+                });
+            }
+            let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            attach_test_props(&mut app, root, &mut library, occupied);
+            let mut sample = |phase: Option<f32>| {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.quiet = true;
+                anim.yaw = 0.0;
+                anim.action = phase.map(|t| (Move::Filch, t - 0.016 / Move::Filch.duration()));
+                app.update();
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let anim = world.get::<Anim>(root).unwrap();
+                assert_eq!(anim.held_props, occupied);
+                let local = |j| *world.get::<Transform>(rig.joint(j).unwrap()).unwrap();
+                GripSide::ALL.map(|side| {
+                    let [arm, fore, hand] = side.arm_chain().map(local);
+                    let pos = arm.translation
+                        + arm.rotation * (fore.translation + fore.rotation * hand.translation);
+                    ([arm.rotation, fore.rotation, hand.rotation], pos)
+                })
+            };
+            let rest = sample(None);
+            let contact = sample(Some(Move::Filch.impact()));
+            let tucked = sample(Some(0.70));
+            let free = [!occupied[0], !occupied[1] && !shield];
+            for side in GripSide::ALL {
+                let i = side.index();
+                if !free[i] {
+                    for phase in [0.20, Move::Filch.impact(), 0.70, 0.92] {
+                        let got = sample(Some(phase));
+                        for (actual, baseline) in got[i].0.into_iter().zip(rest[i].0) {
+                            assert!(
+                                actual.angle_between(baseline) < 0.06,
+                                "{model:?}/{occupied:?}/shield={shield}/{side:?}/{phase}: a prop is gesturing"
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(i) = free.into_iter().position(|free| free) {
+                assert!(
+                    contact[i].1.z - rest[i].1.z > 0.10,
+                    "{model:?}/{occupied:?}/shield={shield}: no free-hand reach"
+                );
+                assert!(
+                    contact[i].1.z - tucked[i].1.z > 0.13,
+                    "{model:?}/{occupied:?}/shield={shield}: free hand did not withdraw"
+                );
+            }
+            let recovered = sample(Some(0.995));
+            for i in 0..2 {
+                assert!(recovered[i].1.distance(rest[i].1) < 0.05);
+            }
+        }
+    }
+}
+
+#[test]
 fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
     let arms = [J::ArmL, J::ForeL, J::HandL, J::ArmR, J::ForeR, J::HandR];
     let lower = [J::Lift, J::Hips, J::LegL, J::LegR, J::FootL, J::FootR];
@@ -7669,10 +7926,18 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
         *world.get::<Transform>(entity).unwrap()
     };
 
-    for model in [CreatureModel::Nymph, CreatureModel::Leprechaun] {
-        let look = Look::of(model, 42);
-        // The reach moves both wrists; the tuck chiefly moves the right wrist.
-        for (phase, witnesses) in [(0.40, &[J::HandL, J::ArmR][..]), (0.70, &[J::HandR][..])] {
+    for (model, occupied) in [CreatureModel::Nymph, CreatureModel::Leprechaun]
+        .into_iter()
+        .flat_map(|model| [[false, false], [true, false]].map(|occupied| (model, occupied)))
+    {
+        let look = Look::of(model, 42).with_grip_occupancy(occupied);
+        // Test the authored reach and its mirrored replacement with a real prop.
+        let phases = if occupied[0] {
+            [(0.40, &[J::ArmL][..]), (0.70, &[J::HandL][..])]
+        } else {
+            [(0.40, &[J::HandL, J::ArmR][..]), (0.70, &[J::HandR][..])]
+        };
+        for (phase, witnesses) in phases {
             for death in [
                 DeathMotion::Collapse,
                 DeathMotion::Stagger,
@@ -7681,6 +7946,10 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                 let (mut action, root) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
                 let (mut ordinary, other) = animate_look(look.clone(), 12, |_| Vec3::ZERO);
                 for (app, id) in [(&mut action, root), (&mut ordinary, other)] {
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    attach_test_props(app, id, &mut library, occupied);
                     app.world_mut().get_mut::<Anim>(id).unwrap().quiet = true;
                 }
                 action.world_mut().get_mut::<Anim>(root).unwrap().action =
@@ -7693,7 +7962,7 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                         .angle_between(sample(&ordinary, other, joint).rotation);
                     assert!(
                         travel > 0.25,
-                        "{model:?}/{phase}: fixture must pose {joint:?}"
+                        "{model:?}/{occupied:?}/{phase}: fixture must pose {joint:?}"
                     );
                 }
                 let starting = arms.map(|joint| sample(&action, root, joint).rotation);
@@ -7716,7 +7985,7 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                     if frame == 0 {
                         for (joint, prior) in arms.into_iter().zip(starting) {
                             let travel = sample(&action, root, joint).rotation.angle_between(prior);
-                            assert!(travel < 0.16, "{model:?}/{phase}/{death:?}: {joint:?} snapped {travel:.3} radians");
+                            assert!(travel < 0.16, "{model:?}/{occupied:?}/{phase}/{death:?}: {joint:?} snapped {travel:.3} radians");
                         }
                     }
                 }
@@ -7725,7 +7994,7 @@ fn fey_hands_keep_their_filch_pose_at_the_start_of_a_fall() {
                         sample(&action, root, joint)
                             .rotation
                             .abs_diff_eq(sample(&ordinary, other, joint).rotation, 1e-5),
-                        "{model:?}/{phase}/{death:?}: {joint:?} never settled back into its fall"
+                        "{model:?}/{occupied:?}/{phase}/{death:?}: {joint:?} never settled back into its fall"
                     );
                 }
             }

@@ -864,7 +864,47 @@ different body builds, not the arm's angle alone. A shoulder lift can test
 green while the gesture remains unreadable. The geometric reach check does
 not establish clearance by itself; inspect matched approach, contact and
 release from the front and the moving-hand side, including glove coverage.
-Keep separate controls for headwear and active strikes.
+Keep separate controls for headwear and active strikes. The later
+occupied-grip regression first failed with a closed left grip at the
+scratch peak: a mace swung up and the shield obscured the Troll's face.
+The scratch now requires both the composed scalp exposure and open left
+palm capability. Check left-only, dual and shielded grips against their
+ordinary idle poses, and keep the right-weapon-only pose identical to
+the unarmed pose.
+
+An Orc's idle knuckle crack also raised its held weapons. This requires
+actual grip availability, not just a mesh shape: its native fists stay
+closed even when empty. Attach real held-item roots in the native test
+without a fake game-state map, and verify that removing them restores
+the fidget. Isolate the authored motion from small ordinary stance
+differences in the full renderer. The shared socket query also runs during
+explicit pose refresh and covers studio attachments; the availability
+rule also treats a mounted shield as occupied. Two-handed fidgets require
+both grips; one-handed gestures require their own free grip or open palm
+and leave the opposite grip and independent body motion alone. The idle
+dance uses the same
+availability rule. Matched studio views illustrate weapon carriage; they
+do not qualify every prop or action combination.
+
+Once the occupied-hand guard was in place, the unarmed Orc still
+raised two disconnected fists (first-red slender hand gap 0.318 in
+torso units). Fit the shared arm-reach solve to the cached emitted hand
+bounds, including gloves, and measure the opposing mesh supports at
+the contact beat in the torso frame across six native and two armored
+builds. The hands must approach and separate again without the arms
+crossing sides. The fitted contact layer yields to a playing antic,
+action or reaction. Matched front and oblique native/armored views
+confirm the pose; separate held-prop and scalp-scratch controls
+preserve the ordinary equipment and Troll gesture.
+
+The extended idle review exposed a sword drawn across the chest by the
+right hip pose and a mace lifted toward the hair and mouth by the left
+flirt gesture. The isolated antic regression first failed on the right
+weapon at the hair-twirl beat. It samples hair-twirl, kiss and blow with
+right, left and both props, a closed palm and a shield. The occupied
+hand must retain its incoming pose, while the opposite free gesture and
+the hip, torso and leg beats remain the same. The unarmed flirt tests
+and ordinary-idle lane prevent suppressing unrelated motion.
 
 The Flytrap's death pose kept its roots planted but put the lower lobe
 through the ground. Measure both emitted lobes, including their teeth, along
@@ -2454,6 +2494,26 @@ and raised hood: each added hair-pigmented faces to the female Troll. The
 negative oracle checks the covered head, since the uncovered Troll rightly
 has its own crest. Positive witnesses retain that uncovered crest and require
 Human braid and Human/Wraith lock geometry in the appropriate regions.
+
+A Vampire's independently emitted forehead cone survived a covered scalp and
+retained a dark color even with silver hair. The broad dark-pigment oracle
+also counted legitimate female eyelash faces. Isolate the former cone's
+transformed tip, with the old primitive as a sensitivity control, and retain
+a separate positive witness for the wearer's fitted hairline under bare and
+covered appearances. Fit the scalp extension to the actual face and cap;
+the native close views confirm the silhouette, not all headgear or poses.
+
+The occupied-drain regression first failed when a Vampire's closed left
+grip rose to neck height during the draw. It now covers both Vampire and
+Wraith with a second prop or shield, checks the wrist remains below the
+neck and the gesture returns to rest, and retains the free-hand controls.
+The shared palm recipe drives the grip shape and animation capability.
+An additional regression first failed when a warmed, unarmed Vampire
+stand-in exposed an open palm for a requested occupied grip; the pending
+rig now intersects its own palm capability with that of the requested
+look until the individualized mesh arrives. The local held-drain scenes
+compare the action at rest, contact, draw and recovery; they do not prove
+clearance for every prop or live effect.
 
 The headwear fit audit reproduced raised-cloak fabric clipping the Medusa's
 serpent crown and the Nymph's earrings. The composition regression first

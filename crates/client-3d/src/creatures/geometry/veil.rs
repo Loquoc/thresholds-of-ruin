@@ -10,8 +10,8 @@ use bevy::mesh::{
 const ROWS: usize = 24;
 const COLS: usize = 32;
 
-/// The attachment follows the posed head. The lower skin ordinarily
-/// stays in the torso frame and uses its own train bone when the wearer falls.
+/// The attachment follows the posed head. The lower skin trails on its own
+/// train bone in the torso frame and keeps floor support through a fall.
 /// Use one continuous skin for the sheet and all its edging rather than
 /// splitting the translucent fabric or deforming cached vertices per wearer.
 pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBody, recipe: Veil) {
@@ -39,6 +39,7 @@ pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBo
     kit.commands.entity(frame).add_child(train);
     kit.rig.veil = Some(GroundDrape {
         train,
+        motion: Quat::IDENTITY,
         pivot: roots[COLS / 2],
         samples: sheet(&roots, body.shoulders, recipe)
             .into_iter()
@@ -90,6 +91,8 @@ pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBo
 
 pub(in crate::creatures) struct GroundDrape {
     pub(in crate::creatures) train: Entity,
+    /// Per-wearer angular inertia; the cached sheet and its skin stay immutable.
+    motion: Quat,
     pivot: Vec3,
     // Mesh-space points of the free sheet, with the same skin weights as
     // the renderer. Cover the actual scalloped shape without touching its
@@ -98,16 +101,29 @@ pub(in crate::creatures) struct GroundDrape {
 }
 
 impl GroundDrape {
+    pub(in crate::creatures) fn reset_motion(&mut self) {
+        self.motion = Quat::IDENTITY;
+    }
+
+    pub(in crate::creatures) fn follow_motion(&mut self, desired: Quat, dt: f32) {
+        self.motion = animation::follow_drape(self.motion, desired, dt).normalize();
+        // Exponential settling is asymptotic. On a normalized quaternion the
+        // vector part is sin(half the angle); measure it directly, avoiding
+        // loss of precision in acos(dot(q, identity)) near zero.
+        const SETTLED_HALF_ANGLE: f32 = 0.00025;
+        let settled =
+            |q: Quat| Vec3::new(q.x, q.y, q.z).length_squared() < SETTLED_HALF_ANGLE.powi(2);
+        if settled(desired) && settled(self.motion) {
+            self.reset_motion();
+        }
+    }
+
     pub(in crate::creatures) fn pose(
         &self,
         torso: Affine3A,
         head: Affine3A,
         fall: f32,
-        performing_death: bool,
     ) -> Transform {
-        if fall <= 0.0 && !performing_death {
-            return Transform::IDENTITY;
-        }
         let folded = ease((fall - 0.48) / 0.52);
         // The free sheet trails 0.20 units back per unit of length. Align
         // that average plane with actor-local ground at the settled endpoint;
@@ -120,7 +136,13 @@ impl GroundDrape {
         )
         .normalize_or(Vec3::Z);
         let flat = Quat::from_rotation_arc(normal, up);
-        let rotation = Quat::IDENTITY.slerp(flat, folded);
+        // The live train releases its retained swing as the fall folds it
+        // toward the floor. A settled corpse uses the same flat endpoint.
+        let rotation = if folded == 0.0 {
+            self.motion
+        } else {
+            self.motion.slerp(flat, folded)
+        };
         let hinge = self.pivot - rotation * self.pivot;
         // Loosen the veil slightly to the side as the body tips back. It
         // lands beside the dress rather than following the back underneath it.
@@ -128,25 +150,30 @@ impl GroundDrape {
             .transform_vector3(Vec3::X)
             .with_y(0.0)
             .normalize_or_zero();
-        // A stagger or flourish can tip the cloth before the body starts
-        // its final descent. Keep floor support throughout the performance,
-        // but leave some slack at its start to match the living hem.
-        let landing = ease(fall / 0.40);
-        let floor = if performing_death {
-            0.012 - 0.030 * (1.0 - landing)
-        } else {
-            0.012
+        // A floor-length train can cross the ground even in a neutral
+        // stance as the body breathes or lowers onto its supporting foot.
+        // Apply the same support constraint at rest, while walking, falling,
+        // and rising, so motion does not suddenly lift an unsupported hem.
+        // The vertical rows of the three skinned frames are all we need.
+        let train = torso * Affine3A::from_rotation_translation(rotation, hinge);
+        let vertical = |frame: Affine3A| {
+            (
+                Vec3::new(
+                    frame.matrix3.x_axis.y,
+                    frame.matrix3.y_axis.y,
+                    frame.matrix3.z_axis.y,
+                ),
+                frame.translation.y,
+            )
         };
+        let [torso_y, head_y, train_y] = [torso, head, train].map(vertical);
+        let height = |(axis, origin): (Vec3, f32), point: Vec3| axis.dot(point) + origin;
         let terrain_lift = self.samples.iter().fold(0.0f32, |needed, &(p, [a, b, c])| {
-            let y = torso.transform_point3(p).y * a
-                + head.transform_point3(p).y * b
-                + torso.transform_point3(rotation * p + hinge).y * c;
+            let y = height(torso_y, p) * a + height(head_y, p) * b + height(train_y, p) * c;
             // A small allowance covers raised edging and flower settings.
-            needed.max((floor - y) / c)
+            needed.max((0.012 - y) / c)
         });
-        // Revival still releases the settled support into the ordinary drape.
-        let support = if performing_death { 1.0 } else { landing };
-        let world_delta = Vec3::Y * terrain_lift * support + lateral * (0.19 * folded);
+        let world_delta = Vec3::Y * terrain_lift + lateral * (0.19 * folded);
         Transform::from_translation(hinge + torso.inverse().transform_vector3(world_delta))
             .with_rotation(rotation)
     }
@@ -395,6 +422,141 @@ mod tests {
         );
     }
 
+    /// Evaluate the actual emitted cloth, trim and ornaments in actor-local
+    /// ground space with their renderer skin bindings.
+    fn posed_veil_layers(world: &mut World, root: Entity, head: Entity) -> Vec<Vec<(Vec3, Vec3)>> {
+        let mut query = world.query::<(&Mesh3d, &SkinnedMesh)>();
+        let frame = |world: &World, mut entity: Entity| {
+            let mut matrix = Mat4::IDENTITY;
+            while entity != root {
+                matrix = world.get::<Transform>(entity).unwrap().to_matrix() * matrix;
+                entity = world.get::<ChildOf>(entity).unwrap().parent();
+            }
+            matrix
+        };
+        let meshes = world.resource::<Assets<Mesh>>();
+        let bindings = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+        query
+            .iter(world)
+            .filter(|(_, skin)| skin.joints.contains(&head))
+            .map(|(handle, skin)| {
+                let mesh = meshes.get(&handle.0).unwrap();
+                let bind = bindings.get(&skin.inverse_bindposes).unwrap();
+                let joint_frames: Vec<_> = skin
+                    .joints
+                    .iter()
+                    .zip(bind.iter())
+                    .map(|(&e, &b)| frame(world, e) * b)
+                    .collect();
+                let Some(VertexAttributeValues::Float32x3(positions)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("veil positions");
+                };
+                let Some(VertexAttributeValues::Float32x4(weights)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+                else {
+                    panic!("veil weights");
+                };
+                let Some(VertexAttributeValues::Uint16x4(indices)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+                else {
+                    panic!("veil indices");
+                };
+                positions
+                    .iter()
+                    .zip(weights)
+                    .zip(indices)
+                    .map(|((&p, &w), &i)| {
+                        let at = (0..4)
+                            .filter(|&k| w[k] > 0.0)
+                            .map(|k| joint_frames[i[k] as usize].transform_point3(p.into()) * w[k])
+                            .sum::<Vec3>();
+                        (Vec3::from(p), at)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bridal_train_follows_locomotion_and_settles_without_leaving_its_attachments() {
+        use crate::creatures::{
+            rogue_tests::animate_look, CreatureModel, Equipment, Look, Wardrobe,
+        };
+        for (build, hair) in [(0, 0), (2, 2)] {
+            let look = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+                v.woman = true;
+                v.build = build;
+                v.hair = hair;
+            })
+            .composed(Wardrobe::RoyalBride, Equipment::default())
+            .unwrap();
+            let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+            let rig = app.world().get::<Rig>(root).unwrap();
+            let head = rig.joint(J::Head).unwrap();
+            let train = rig.veil.as_ref().unwrap().train;
+            let mut position = Vec3::ZERO;
+            let mut previous = *app.world().get::<Transform>(train).unwrap();
+            let mut peak = 0.0f32;
+            for frame in 0..185 {
+                let velocity = match frame {
+                    0..=39 => Vec3::Z * 0.8,
+                    40..=79 => Vec3::X * 0.8,
+                    _ => Vec3::ZERO,
+                };
+                position += velocity * 0.016;
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation = position;
+                app.update();
+                let transform = *app.world().get::<Transform>(train).unwrap();
+                peak = peak.max(transform.rotation.angle_between(Quat::IDENTITY));
+                assert!(
+                    transform.rotation.angle_between(previous.rotation) < 0.07
+                        && transform.translation.distance(previous.translation) < 0.06,
+                    "build {build}: train snapped at frame {frame}: {previous:?} -> {transform:?}"
+                );
+                previous = transform;
+                if [0, 33, 48, 79, 88, 184].contains(&frame) {
+                    let layers = posed_veil_layers(app.world_mut(), root, head);
+                    assert_eq!(layers.len(), 3);
+                    for layer in layers {
+                        let min_y = layer
+                            .iter()
+                            .filter(|(p, _)| p.y < -0.56)
+                            .map(|(_, at)| at.y)
+                            .fold(f32::INFINITY, f32::min);
+                        assert!(
+                            min_y >= -0.035,
+                            "build {build}, frame {frame}: hem at {min_y}"
+                        );
+                    }
+                }
+            }
+            assert!(peak > 0.065, "the train did not follow walking or turning");
+            assert_eq!(
+                previous.rotation,
+                Quat::IDENTITY,
+                "the train did not settle"
+            );
+            // Stationary target-facing changes may move the head, but cannot
+            // kick the train sideways as if the wearer were traveling.
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .act_facing(Move::Gesture, Some(2.5));
+            for _ in 0..40 {
+                app.update();
+                assert_eq!(
+                    app.world().get::<Transform>(train).unwrap().rotation,
+                    Quat::IDENTITY
+                );
+            }
+        }
+    }
+
     #[test]
     fn fallen_veil_train_rests_above_the_floor() {
         use crate::creatures::{
@@ -411,26 +573,20 @@ mod tests {
         let rig = app.world().get::<Rig>(root).unwrap();
         let head = rig.joint(J::Head).unwrap();
         let train = rig.veil.as_ref().unwrap().train;
-        let assert_unposed_train = |world: &World| {
-            assert_eq!(*world.get::<Transform>(train).unwrap(), Transform::IDENTITY);
+        let assert_unfolded_train = |world: &World| {
+            assert_eq!(
+                world.get::<Transform>(train).unwrap().rotation,
+                Quat::IDENTITY
+            );
         };
-        assert_unposed_train(app.world());
+        assert_unfolded_train(app.world());
         {
             let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
             anim.preview_death(DeathMotion::Collapse);
             anim.dead = Some(-0.35);
         }
         app.update();
-        assert_unposed_train(app.world()); // Live corridor-facing pre-roll.
-        let mut query = app.world_mut().query::<(&Mesh3d, &SkinnedMesh)>();
-        let frame = |world: &World, mut entity: Entity| {
-            let mut matrix = Mat4::IDENTITY;
-            while entity != root {
-                matrix = world.get::<Transform>(entity).unwrap().to_matrix() * matrix;
-                entity = world.get::<ChildOf>(entity).unwrap().parent();
-            }
-            matrix
-        };
+        assert_unfolded_train(app.world()); // Live corridor-facing pre-roll.
         for motion in [
             DeathMotion::Collapse,
             DeathMotion::Stagger,
@@ -445,47 +601,14 @@ mod tests {
             ] {
                 app.world_mut().get_mut::<Anim>(root).unwrap().dead = Some(phase);
                 app.update();
-                let world = app.world();
-                let meshes = world.resource::<Assets<Mesh>>();
-                let bindings = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
-                let mut layer_count = 0;
-                for (handle, skin) in query
-                    .iter(world)
-                    .filter(|(_, skin)| skin.joints.contains(&head))
-                {
-                    layer_count += 1;
-                    let mesh = meshes.get(&handle.0).unwrap();
-                    let bind = bindings.get(&skin.inverse_bindposes).unwrap();
-                    let joint_frames: Vec<_> = skin
-                        .joints
-                        .iter()
-                        .zip(bind.iter())
-                        .map(|(&e, &b)| frame(world, e) * b)
-                        .collect();
-                    let Some(VertexAttributeValues::Float32x3(positions)) =
-                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                    else {
-                        panic!("veil positions");
-                    };
-                    let Some(VertexAttributeValues::Float32x4(weights)) =
-                        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
-                    else {
-                        panic!("veil weights");
-                    };
-                    let Some(VertexAttributeValues::Uint16x4(indices)) =
-                        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
-                    else {
-                        panic!("veil indices");
-                    };
+                let layers = posed_veil_layers(app.world_mut(), root, head);
+                assert_eq!(layers.len(), 3);
+                for layer in layers {
                     let mut floor: f32 = f32::INFINITY;
                     let mut low = 0;
                     let mut train = 0;
-                    for ((&p, &w), &i) in positions.iter().zip(weights).zip(indices) {
-                        let at = (0..4)
-                            .filter(|&k| w[k] > 0.0)
-                            .map(|k| joint_frames[i[k] as usize].transform_point3(p.into()) * w[k])
-                            .sum::<Vec3>();
-                        if p[1] > -0.56 {
+                    for (p, at) in layer {
+                        if p.y > -0.56 {
                             continue;
                         }
                         floor = floor.min(at.y);
@@ -507,7 +630,6 @@ mod tests {
                         );
                     }
                 }
-                assert_eq!(layer_count, 3);
             }
         }
     }

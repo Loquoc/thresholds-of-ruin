@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    950,
+    680
+  ],
+  "actors": [
+    {
+      "id": "collapse",
+      "model": "Centaur",
+      "seed": 42,
+      "body": {},
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.45,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "dramatic",
+      "model": "Centaur",
+      "seed": 42,
+      "body": {},
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.45,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "play",
+      "position": [
+        3.2,
+        2.3,
+        4.6
+      ],
+      "target": [
+        0,
+        0.45,
+        0
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 2,
+      "actor": "collapse",
+      "operation": {
+        "type": "death",
+        "motion": "collapse"
+      }
+    },
+    {
+      "tick": 2,
+      "actor": "dramatic",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 24,
+      "name": "t024",
+      "camera": "play"
+    },
+    {
+      "tick": 58,
+      "name": "t058",
+      "camera": "play"
+    },
+    {
+      "tick": 79,
+      "name": "t079",
+      "camera": "play"
+    },
+    {
+      "tick": 164,
+      "name": "t164",
+      "camera": "play"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

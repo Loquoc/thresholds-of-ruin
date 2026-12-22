@@ -555,22 +555,19 @@ fn spawn_capture_rig(
         actor,
         &spec.look().expect("validated composition"),
     );
-    if let Some(kind) = &spec.held_item {
-        let kind = item_model(kind).expect("validated held model");
-        let surface = item_finish(
-            kind,
-            spec.held_asset.as_deref(),
-            spec.held_livery.as_deref(),
-        )
-        .expect("validated item");
-        crate::scene::spawn_held_item(
-            commands,
-            library,
-            meshes,
-            rig.joint(J::HandR).expect("validated actor hand"),
-            kind,
-            surface,
-        );
+    let grips = spec.resolved_held_grips().expect("validated held items");
+    for side in creatures::GripSide::ALL {
+        if let Some((kind, surface)) = grips[side.index()] {
+            crate::scene::spawn_held_item(
+                commands,
+                library,
+                meshes,
+                rig.joint(side.joint()).expect("validated actor hand"),
+                side,
+                kind,
+                surface,
+            );
+        }
     }
     rig
 }
@@ -853,7 +850,15 @@ fn apply_operation(
         Operation::Action { name, .. } => {
             if let Some(action) = schema::action(name).expect("validated action") {
                 let model = schema::model(&spec.model).expect("validated model");
-                anim.act(action.for_body(model, spec.held_item.is_some()));
+                anim.act(
+                    action.for_body(
+                        model,
+                        spec.resolved_held_grips()
+                            .expect("validated grips")
+                            .iter()
+                            .any(Option::is_some),
+                    ),
+                );
             } else {
                 anim.cancel_action();
             }
@@ -999,6 +1004,9 @@ fn capture(
         "position":transform.translation.to_array(),"yaw":anim.yaw,"root_children":children.len(),
         "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
         "held_transform":rig.joint(J::HandR).and_then(|hand|held.iter().find(|(parent,_)|parent.parent()==hand)
+            .map(|(_,transform)|transform.to_matrix().to_cols_array())),
+        "held_grip_transforms":creatures::GripSide::ALL.map(|side| rig.joint(side.joint())
+            .and_then(|hand| held.iter().find(|(parent,_)|parent.parent()==hand))
             .map(|(_,transform)|transform.to_matrix().to_cols_array())),
         "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear,
             J::Body,J::Neck,J::HoofFL,J::HoofFR,J::HoofBL,J::HoofBR].into_iter().filter_map(|joint| {

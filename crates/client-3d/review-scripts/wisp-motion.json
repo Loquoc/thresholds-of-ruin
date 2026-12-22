@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [740, 680],
+  "actors": [
+    {"id": "wisp", "model": "Wisp", "seed": 42, "body": {}, "outfit": "native", "equipment": [], "position": [0, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "oblique", "position": [1.4, 0.95, 2.2], "target": [0, 0.55, 0.08], "fov_degrees": 35},
+    {"id": "play", "position": [0, 4.5, 3.8], "target": [0, 0.45, 0.08], "fov_degrees": 40}
+  ],
+  "events": [
+    {"tick": 20, "actor": "wisp", "operation": {"type": "action", "name": "strike"}},
+    {"tick": 60, "actor": "wisp", "operation": {"type": "death", "motion": "collapse"}}
+  ],
+  "captures": [
+    {"tick": 5, "name": "idle-a", "camera": "oblique"},
+    {"tick": 17, "name": "idle-b", "camera": "oblique"},
+    {"tick": 33, "name": "strike", "camera": "oblique"},
+    {"tick": 49, "name": "recovered", "camera": "play"},
+    {"tick": 75, "name": "extinguish", "camera": "oblique"},
+    {"tick": 108, "name": "ember", "camera": "oblique"}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}

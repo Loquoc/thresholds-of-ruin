@@ -90,9 +90,9 @@ use std::{
 #[cfg(test)]
 use tor_client_3d_model::CreatureModel;
 use tor_client_3d_model::ItemModel;
+use tor_protocol::{ActorId, ActorTarget, Direction, Position};
 #[cfg(test)]
-use tor_protocol::CellView;
-use tor_protocol::{ActorId, ActorTarget, Direction, ItemClass, Position};
+use tor_protocol::{CellView, ItemClass};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -796,13 +796,35 @@ impl Diagnostics {
 #[derive(Resource)]
 struct Net(Arc<Mutex<Network>>);
 
+/// The rig's actual attachment sockets. A creature may expose either, both,
+/// or neither through its anatomy; all lifecycle paths keep the same pair.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct GripJoints([Option<Entity>; 2]);
+
+impl GripJoints {
+    fn from_rig(rig: &creatures::Rig) -> Option<Self> {
+        let joints = Self(creatures::GripSide::ALL.map(|side| rig.joint(side.joint())));
+        joints.0.iter().any(Option::is_some).then_some(joints)
+    }
+
+    fn right(self) -> Option<Entity> {
+        self.0[0]
+    }
+
+    fn iter(self) -> impl Iterator<Item = (creatures::GripSide, Entity)> {
+        creatures::GripSide::ALL
+            .into_iter()
+            .filter_map(move |side| self.0[side.index()].map(|joint| (side, joint)))
+    }
+}
+
 /// A parked, hidden actor rig retained for O(1) reactivation when the actor
 /// re-enters view or the observer returns across a plane/stairs boundary.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DormantActor {
     pub entity: Entity,
     pub model: tor_client_3d_model::CreatureModel,
-    pub hand: Option<Entity>,
+    pub grips: Option<GripJoints>,
     pub last_seen: u64,
 }
 
@@ -855,8 +877,8 @@ struct Game {
     held: HashMap<Entity, ((ItemModel, tor_client_3d_model::ItemSurface), Entity)>,
     /// Counts views, so panels know when to refresh.
     view_serial: u64,
-    /// The weapon hand of each figure, for showing what it holds.
-    hands: HashMap<Entity, Entity>,
+    /// The weapon grip sockets of each figure, for showing what it holds.
+    hands: HashMap<Entity, GripJoints>,
     /// Creatures seen to die, kept where they fell as their own corpses.
     dying: Vec<DeadBody>,
     /// Corpse models by item, with the cell each lies in, kept between views.

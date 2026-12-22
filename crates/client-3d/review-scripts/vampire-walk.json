@@ -1,0 +1,199 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    900,
+    650
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Vampire",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.67,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Vampire",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.67,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.7,
+        3.3
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.6,
+        0.8,
+        2.6
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        0.8,
+        -3.3
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 37
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.9
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.9
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.4,
+          0,
+          0.5
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.4,
+          0,
+          0.5
+        ]
+      }
+    },
+    {
+      "tick": 65,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 65,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 30,
+      "name": "02-walk",
+      "camera": "front"
+    },
+    {
+      "tick": 30,
+      "name": "03-walk-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 30,
+      "name": "04-walk-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 56,
+      "name": "05-turn",
+      "camera": "oblique"
+    },
+    {
+      "tick": 82,
+      "name": "06-settle",
+      "camera": "front"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

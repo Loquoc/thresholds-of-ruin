@@ -1,6 +1,8 @@
 //! Closed stretched skin around a fan of articulated supports.
 //! Recipes own landmarks, facing, scallop depth, tension and physical thickness.
 use super::*;
+use bevy::mesh::VertexAttributeValues;
+use std::{cell::OnceCell, collections::HashMap};
 
 pub(super) struct MembraneFan<'a> {
     pub center: Vec3,
@@ -75,8 +77,14 @@ impl MembraneFan<'_> {
     }
 
     pub(super) fn emit(&self, b: &mut Builder, color: Vec3) {
-        let surface = self.surface();
-        let half = surface.normal * self.thickness * 0.5;
+        self.surface().emit(b, color, self.thickness);
+    }
+}
+
+impl Surface {
+    fn emit(&self, b: &mut Builder, color: Vec3, thickness: f32) {
+        let surface = self;
+        let half = surface.normal * thickness * 0.5;
         let mut normals = vec![Vec3::ZERO; surface.points.len()];
         for tri in &surface.triangles {
             let p = tri.map(|i| surface.points[i]);
@@ -105,6 +113,119 @@ impl MembraneFan<'_> {
             b.tri([a + half, a - half, c - half], color * 0.76);
             b.tri([a + half, c - half, c + half], color * 0.76);
         }
+    }
+}
+
+/// Skin weights at the wrist and outer landmark of one radial support, in
+/// the order body, arm, hand. Weight can change down a spoke when the
+/// membrane stretches between two bones.
+#[derive(Clone, Copy)]
+pub(super) struct SpokeSkin {
+    pub near: Vec3,
+    pub far: Vec3,
+}
+
+impl SpokeSkin {
+    pub(super) const BODY: Vec3 = Vec3::X;
+    pub(super) const ARM: Vec3 = Vec3::Y;
+    pub(super) const HAND: Vec3 = Vec3::Z;
+
+    pub(super) const fn rigid(joint: Vec3) -> Self {
+        Self {
+            near: joint,
+            far: joint,
+        }
+    }
+}
+
+/// One membrane, not overlapping rigid panels: identical geometric points
+/// always carry identical joint weights, including front, back and rim.
+/// The sampled surface is built only on a cache miss, and reused for binding.
+pub(super) struct ArticulatedFan<'a> {
+    fan: MembraneFan<'a>,
+    spokes: &'a [SpokeSkin],
+    surface: OnceCell<Surface>,
+}
+
+impl<'a> ArticulatedFan<'a> {
+    pub(super) fn new(fan: MembraneFan<'a>, spokes: &'a [SpokeSkin]) -> Self {
+        assert_eq!(fan.rim.len(), spokes.len());
+        debug_assert!(spokes.iter().all(|s| [s.near, s.far].into_iter().all(|w| {
+            w.is_finite() && w.min_element() >= 0.0 && (w.element_sum() - 1.0).abs() < 1e-5
+        })));
+        Self {
+            fan,
+            spokes,
+            surface: OnceCell::new(),
+        }
+    }
+
+    fn surface(&self) -> &Surface {
+        self.surface.get_or_init(|| self.fan.surface())
+    }
+
+    pub(super) fn emit(&self, builder: &mut Builder, color: Vec3) {
+        self.surface().emit(builder, color, self.fan.thickness);
+    }
+
+    fn weights(&self) -> Vec<Vec3> {
+        let angular = (self.spokes.len() - 1) * EDGE;
+        let mut weights = Vec::with_capacity(self.surface().points.len());
+        // The fan's center is the articulated wrist. Its position coincides
+        // with the hand joint, but its thickness follows the arm, the owner
+        // of the fixed inner leading edge.
+        weights.push(SpokeSkin::ARM);
+        for r in 1..=RADIAL {
+            let reach = r as f32 / RADIAL as f32;
+            for j in 0..=angular {
+                let panel = (j / EDGE).min(self.spokes.len() - 2);
+                let t = (j - panel * EDGE) as f32 / EDGE as f32;
+                let [a, b] = [self.spokes[panel], self.spokes[panel + 1]];
+                let near = a.near.lerp(b.near, t);
+                let far = a.far.lerp(b.far, t);
+                weights.push(near.lerp(far, reach));
+            }
+        }
+        weights
+    }
+
+    /// Called before the mesh enters the shared cache. Associate each skin
+    /// sample with the exact positions used by the triangle emitter: vertex
+    /// deduplication can preserve different normals/colors at the same point
+    /// but must not move one side of the thickness independently.
+    pub(super) fn bind(&self, mesh: &mut Mesh) {
+        let surface = self.surface();
+        let half = surface.normal * self.fan.thickness * 0.5;
+        let key = |point: Vec3| {
+            point
+                .to_array()
+                .map(|x| if x == 0.0 { 0 } else { x.to_bits() })
+        };
+        let mut weights_by_point = HashMap::with_capacity(surface.points.len() * 2);
+        for (&point, weight) in surface.points.iter().zip(self.weights()) {
+            for point in [point + half, point - half] {
+                let previous = weights_by_point.insert(key(point), weight);
+                debug_assert!(previous.is_none_or(|w| w.distance(weight) < 1e-5));
+            }
+        }
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("membrane position buffer");
+        };
+        let indices = vec![[0u16, 1, 2, 0]; positions.len()];
+        let weights: Vec<_> = positions
+            .iter()
+            .map(|&p| {
+                let w = weights_by_point[&key(Vec3::from(p))];
+                [w.x, w.y, w.z, 0.0]
+            })
+            .collect();
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            VertexAttributeValues::Uint16x4(indices),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
     }
 }
 
@@ -145,6 +266,50 @@ mod tests {
         assert!(
             surface.points.iter().any(|p| p.y < -0.005),
             "skin has shallow tension between bowed supports"
+        );
+    }
+
+    #[test]
+    fn articulated_samples_follow_their_bone_landmarks() {
+        let rim = [
+            Vec3::new(0.6, 0.0, 0.1),
+            Vec3::new(0.5, 0.0, -0.25),
+            Vec3::new(0.2, 0.0, -0.4),
+        ];
+        let spokes = [
+            SpokeSkin::rigid(SpokeSkin::HAND),
+            SpokeSkin::rigid(SpokeSkin::ARM),
+            SpokeSkin {
+                near: SpokeSkin::ARM,
+                far: SpokeSkin::BODY,
+            },
+        ];
+        let fan = ArticulatedFan::new(
+            MembraneFan {
+                center: Vec3::ZERO,
+                rim: &rim,
+                outward: Vec3::Y,
+                scallop: 0.16,
+                camber: -0.018,
+                support_bow: 0.01,
+                thickness: 0.006,
+            },
+            &spokes,
+        );
+        let w = fan.weights();
+        let stride = (rim.len() - 1) * EDGE + 1;
+        let outside = 1 + (RADIAL - 1) * stride;
+        assert_eq!(w[0], SpokeSkin::ARM);
+        for (i, s) in spokes.iter().enumerate() {
+            assert_eq!(w[outside + i * EDGE], s.far);
+        }
+        assert_eq!(
+            w[outside + EDGE / 2],
+            (SpokeSkin::HAND + SpokeSkin::ARM) * 0.5
+        );
+        assert_eq!(
+            w[1 + (RADIAL / 2 - 1) * stride + 2 * EDGE],
+            (SpokeSkin::ARM + SpokeSkin::BODY) * 0.5
         );
     }
 

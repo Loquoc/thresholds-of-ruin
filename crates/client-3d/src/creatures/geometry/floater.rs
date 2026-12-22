@@ -40,6 +40,26 @@ pub(in crate::creatures) fn floater_mote(
     }
 }
 
+/// Each tongue is an instance of one curled flame mesh. Its root stays on
+/// the heart; independent bounded phases change the tip silhouette without
+/// deforming or reallocating mesh data at runtime.
+pub(in crate::creatures) fn wisp_flame_pose(
+    phase: f32,
+    index: usize,
+    alive: f32,
+    flare: f32,
+) -> Transform {
+    let f = index as f32;
+    let wave = phase * (5.2 + 0.75 * f) + f * 2.4;
+    let stretch = 1.0 + alive * (0.15 * wave.sin() + 0.06 * (wave * 1.73 + f).sin() + 0.06 * flare);
+    let width = 1.0 - (stretch - 1.0) * 0.28;
+    let base_height = [0.52, 0.36, 0.40][index] / 0.40;
+    let lean = Quat::from_rotation_x(0.14 * alive * (wave * 0.77 + f).sin())
+        * Quat::from_rotation_z(0.17 * alive * (wave + 0.65).cos());
+    Transform::from_scale(Vec3::new(width, base_height * stretch, width))
+        .with_rotation(lean * Quat::from_rotation_y(-f * 2.2))
+}
+
 /// Things that float: a burning wisp, a drifting knot of ice.
 pub(super) fn floater(kit: &mut Kit, lift: Entity, look: &Look) {
     let l = look.clone();
@@ -97,25 +117,39 @@ pub(super) fn floater(kit: &mut Kit, lift: Entity, look: &Look) {
                     Vec3::new(0.85, 0.22, 0.035),
                 );
             }
-            for (k, h) in [(0, 0.52f32), (1, 0.36), (2, 0.4)] {
-                let a = k as f32 * 2.2;
-                let out = Vec3::new(a.cos(), 0.0, a.sin()) * 0.04;
-                let curl = Vec3::new(-a.sin(), 0.0, a.cos()) * 0.06;
-                tube(
-                    &mut p.glow,
-                    &[
-                        out,
-                        out * 1.4 + Vec3::Y * h * 0.4 + curl * 0.5,
-                        out + Vec3::Y * h * 0.75 - curl * 0.3,
-                        Vec3::Y * h + curl,
-                    ],
-                    &[(0.075, 0.05), (0.06, 0.04), (0.03, 0.02), (0.003, 0.003)],
-                    Vec3::ONE,
-                );
-            }
         }
     });
     if l.style == Style::Wisp {
+        // Share one underlying mesh across differently stretched and rotated
+        // tongues, rather than duplicating their curved geometry.
+        let tongue = kit.part("flame_tongue", |p| {
+            p.accent = Some(aura);
+            let h = 0.40;
+            let out = Vec3::X * 0.04;
+            let curl = Vec3::Z * 0.06;
+            tube(
+                &mut p.glow,
+                &[
+                    out,
+                    out * 1.4 + Vec3::Y * h * 0.4 + curl * 0.5,
+                    out + Vec3::Y * h * 0.75 - curl * 0.3,
+                    Vec3::Y * h + curl,
+                ],
+                &[(0.075, 0.05), (0.06, 0.04), (0.03, 0.02), (0.003, 0.003)],
+                Vec3::ONE,
+            );
+        });
+        kit.rig.wisp_flames = Some(Box::new(std::array::from_fn(|index| {
+            let flame = kit
+                .commands
+                .spawn((wisp_flame_pose(0.0, index, 0.0, 0.0), Visibility::default()))
+                .id();
+            kit.commands
+                .entity(flame)
+                .with_children(|p| tongue.attach(p));
+            kit.commands.entity(core).add_child(flame);
+            flame
+        })));
         // A brighter golden heart inside the flames.
         kit.attach(core, Transform::IDENTITY, "heart", |p| {
             p.accent = Some(Accent::Amber);
@@ -182,6 +216,83 @@ pub(super) fn floater(kit: &mut Kit, lift: Entity, look: &Look) {
 mod tests {
     use super::*;
     use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn wisp_tongues_share_one_mesh_and_stay_rooted_to_the_heart() {
+        let (world, rig, _, _) = spawn_one(&Look::of(CreatureModel::Wisp, 42));
+        let core = rig.joint(J::Core).unwrap();
+        let flames = rig.wisp_flames.as_ref().unwrap();
+        let handles = flames.map(|flame| {
+            assert_eq!(world.get::<ChildOf>(flame).unwrap().parent(), core);
+            assert_eq!(
+                world.get::<Transform>(flame).unwrap().translation,
+                Vec3::ZERO
+            );
+            let children = world.get::<Children>(flame).unwrap();
+            let mesh = children
+                .iter()
+                .find(|&e| world.get::<Mesh3d>(e).is_some())
+                .expect("each tongue is rendered");
+            assert!(world.get::<BodySurface>(mesh).is_some());
+            world.get::<Mesh3d>(mesh).unwrap().0.id()
+        });
+        assert!(handles.iter().all(|&id| id == handles[0]));
+        assert_eq!(rig.segments.len(), 6, "motes remain a separate aura layout");
+        let (_, ice, _, _) = spawn_one(&Look::of(CreatureModel::Ice, 42));
+        assert!(ice.wisp_flames.is_none());
+    }
+
+    #[test]
+    fn wisp_tongues_flicker_independently_and_quiet_on_death() {
+        use crate::creatures::animation::DeathMotion;
+        use crate::creatures::rogue_tests::animate_look;
+        let (mut app, root) = animate_look(Look::of(CreatureModel::Wisp, 42), 12, |_| Vec3::ZERO);
+        let flames = **app
+            .world()
+            .get::<Rig>(root)
+            .unwrap()
+            .wisp_flames
+            .as_ref()
+            .unwrap();
+        let mut low = [f32::INFINITY; 3];
+        let mut high = [f32::NEG_INFINITY; 3];
+        let mut first = [Quat::IDENTITY; 3];
+        let mut change = [0.0f32; 3];
+        let mut independent = 0.0f32;
+        for frame in 0..80 {
+            app.update();
+            let scales = flames.map(|flame| app.world().get::<Transform>(flame).unwrap().scale.y);
+            independent = independent.max((scales[0] / 1.3 - scales[1] / 0.9).abs());
+            for (i, flame) in flames.into_iter().enumerate() {
+                let transform = app.world().get::<Transform>(flame).unwrap();
+                assert_eq!(transform.translation, Vec3::ZERO);
+                assert!(transform.scale.is_finite() && transform.scale.min_element() > 0.65);
+                low[i] = low[i].min(transform.scale.y);
+                high[i] = high[i].max(transform.scale.y);
+                if frame == 0 {
+                    first[i] = transform.rotation;
+                }
+                change[i] = change[i].max(transform.rotation.angle_between(first[i]));
+            }
+        }
+        assert!(low.into_iter().zip(high).all(|(a, b)| b - a > 0.12));
+        assert!(change.into_iter().all(|angle| angle > 0.12));
+        assert!(
+            independent > 0.08,
+            "the tongues must not breathe as one rigid scale"
+        );
+        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+        anim.preview_death(DeathMotion::Collapse);
+        anim.dead = Some(1.0);
+        app.update();
+        for (i, flame) in flames.into_iter().enumerate() {
+            let transform = app.world().get::<Transform>(flame).unwrap();
+            let still = wisp_flame_pose(0.0, i, 0.0, 0.0);
+            assert_eq!(transform.translation, still.translation);
+            assert!(transform.scale.abs_diff_eq(still.scale, 1e-5));
+            assert!(transform.rotation.abs_diff_eq(still.rotation, 1e-5));
+        }
+    }
 
     #[test]
     fn floater_motes_form_an_aura_before_the_first_update() {

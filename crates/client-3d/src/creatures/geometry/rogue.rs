@@ -6,10 +6,17 @@
 //! proportions as the rest of the cast. Nothing here decides what the server
 //! has not disclosed: a bat is drawn on the wing because it is a bat.
 use super::beast_parts::{FangArc, LeafBlade, ShellPlate};
-use super::feather_parts::vane;
+use super::feather_parts::{root_on_support, vane};
+use super::membrane_parts::{ArticulatedFan, MembraneFan, SpokeSkin};
 use super::ornament_parts::leaf;
+use super::surface::pigment_edge;
 use super::*;
+use crate::creatures::anatomy::LimbMass;
 use crate::sdf::{Sculpt, Shape::*};
+use bevy::{
+    camera::primitives::Aabb,
+    mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+};
 
 #[cfg(test)]
 mod feather_tests {
@@ -92,6 +99,53 @@ mod feather_tests {
                 points(-1.0),
                 "layered feathers follow both mirrored wing frames"
             );
+        }
+    }
+
+    #[test]
+    fn kestrel_coverts_enter_the_actual_feather_bed() {
+        for side in [-1.0, 1.0] {
+            let wrist = Vec3::new(side * 0.3, 0.04, -0.03);
+            let chord = Vec3::new(side * 0.15, -0.04, -1.0).normalize();
+            let normal = wrist.normalize().cross(chord).normalize() * side;
+            let mut parts = Parts::default();
+            kestrel_feather_bed(&mut parts.matte, wrist, BONE);
+            let bed = mesh_triangles(parts);
+
+            // Sample both rows over the central wing, clear of the shoulder
+            // and wrist. A vertical line through each root must meet the
+            // real bed mesh on both sides, not just its nominal bounds.
+            for row in 0..2 {
+                for k in 1..4 {
+                    let t = (k as f32 + row as f32 * 0.5) / 5.0;
+                    let [height, depth] = (covert_root(row, k) * 0.032).to_array();
+                    let root = wrist * t + normal * height + chord * depth;
+                    let mut bottom = f32::INFINITY;
+                    let mut top = f32::NEG_INFINITY;
+                    for tri in &bed {
+                        let [a, b, c] = tri.map(|v| v - root);
+                        let project = |v: Vec3| Vec2::new(v.x, v.z);
+                        let ab = project(b - a);
+                        let ac = project(c - a);
+                        let area = ab.perp_dot(ac);
+                        if area.abs() < 1e-8 {
+                            continue;
+                        }
+                        let bc = -project(a);
+                        let u = bc.perp_dot(ac) / area;
+                        let v = ab.perp_dot(bc) / area;
+                        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                            let hit = a.y + (b.y - a.y) * u + (c.y - a.y) * v;
+                            bottom = bottom.min(hit);
+                            top = top.max(hit);
+                        }
+                    }
+                    assert!(
+                        bottom <= 0.0 && top >= 0.0,
+                        "{side}/{row}/{k}: root must seat in the emitted bed, y interval {bottom}..{top}"
+                    );
+                }
+            }
         }
     }
 
@@ -215,10 +269,27 @@ pub(in crate::creatures) fn ear_tip(l: &Look, tip: Vec3) -> Vec3 {
 /// helm shell (about 0.128 across at the brim).
 pub(in crate::creatures) const EAR_UNDER_COVER: f32 = 0.112;
 
-/// A pointed ear from the side of the head, flat and swept back.
-fn pointed_ear(p: &mut Parts, side: f32, tip: Vec3, width: f32, color: Vec3) {
+/// A pointed ear rooted in the same lobe as the base skull. Exposed ears
+/// share the compact cupped skin; the covered fit remains folded.
+fn pointed_ear(p: &mut Parts, look: &Look, side: f32, tip: Vec3, width: f32) {
+    let color = look.skin;
     let root = EarAnatomy::default().pointed_root(side);
+    let tip = ear_tip(look, tip);
     let tip = Vec3::new(side * tip.x, tip.y, tip.z);
+    if !super::hooded(look) {
+        super::ear_parts::Pinna {
+            root,
+            tip,
+            bend: Vec3::Y * 0.010,
+            outward: Vec3::Z,
+            half_width: width,
+            depth: width * 0.42,
+            thickness: 0.010,
+        }
+        .emit_compact(&mut p.matte, color, color * Vec3::new(0.91, 0.67, 0.61));
+        return;
+    }
+    // Keep the previously fitted shape inside closed headwear.
     let mid = root.lerp(tip, 0.45) + Vec3::Y * 0.01;
     let across = (tip - root).cross(Vec3::Z).normalize_or(Vec3::Y);
     let radii = [
@@ -241,6 +312,80 @@ fn pointed_ear(p: &mut Parts, side: f32, tip: Vec3, width: f32, color: Vec3) {
     ];
     p.matte
         .tube_framed(&inner, &radii, 6, &|_, _, _| color * 0.72, Some(across));
+}
+
+#[cfg(test)]
+mod pointed_ear_tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn nymph_anatomy_does_not_emit_removable_leaf_crown() {
+        let native = Look::with_choice(
+            CreatureModel::Nymph,
+            17,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let mut covered = native.clone();
+        let mut outfit = Outfit::worn(&native);
+        outfit.head = Headwear::Helm;
+        covered.outfit = Some(outfit);
+        for look in [&native, &covered] {
+            let mut actual = Parts::default();
+            head_details(&mut actual, look);
+            let mut ears = Parts::default();
+            for side in [-1.0, 1.0] {
+                pointed_ear(&mut ears, look, side, Vec3::new(0.15, 0.24, -0.05), 0.02);
+            }
+            assert!(ears.matte.surface_triangles().count() > 0);
+            // Bare and covered ears intentionally have different topology.
+            // Anatomy in either case must emit only those ears, not a crown.
+            for (actual, expected) in actual.all_builders().into_iter().zip(ears.all_builders()) {
+                assert!(actual.surface_triangles().eq(expected.surface_triangles()));
+            }
+        }
+    }
+
+    #[test]
+    fn pointed_ears_are_single_connected_skins_not_separate_inserts() {
+        for (tip, width) in [
+            (Vec3::new(0.17, 0.215, -0.06), 0.026),
+            (Vec3::new(0.24, 0.2, -0.08), 0.030),
+            (Vec3::new(0.15, 0.24, -0.05), 0.020),
+        ] {
+            for side in [-1.0, 1.0] {
+                let mut parts = Parts::default();
+                let look = Look::of(CreatureModel::Orc, 42);
+                pointed_ear(&mut parts, &look, side, tip, width);
+                let key = |p: Vec3| p.to_array().map(|v| (v * 100_000.0).round() as i32);
+                let faces: Vec<_> = parts.matte.surface_triangles().collect();
+                assert!(faces.len() > 40);
+                let mut neighbors = BTreeMap::<[i32; 3], Vec<usize>>::new();
+                for (index, face) in faces.iter().enumerate() {
+                    for &point in face {
+                        neighbors.entry(key(point)).or_default().push(index);
+                    }
+                }
+                let mut seen = BTreeSet::new();
+                let mut pending = vec![0];
+                while let Some(index) = pending.pop() {
+                    if seen.insert(index) {
+                        for point in faces[index] {
+                            pending.extend(neighbors[&key(point)].iter().copied());
+                        }
+                    }
+                }
+                assert_eq!(
+                    seen.len(),
+                    faces.len(),
+                    "pointed ear skin contains a separate interior insert: {tip:?}, side {side}"
+                );
+            }
+        }
+    }
 }
 
 /// A tusk curving up from the lower jaw.
@@ -343,13 +488,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
     match l.style {
         Style::Orc => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.17, 0.215, -0.06)),
-                    0.026,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.17, 0.215, -0.06), 0.026);
                 tusk(p, side, if fem { 0.035 } else { 0.05 }, 0.011);
             }
             if hair_shows(l) {
@@ -358,13 +497,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         Style::Troll => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.24, 0.2, -0.08)),
-                    0.03,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.24, 0.2, -0.08), 0.03);
                 tusk(p, side, 0.04, 0.012);
             }
             // A big ruddy nose.
@@ -381,13 +514,7 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         Style::Leprechaun => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.16, 0.235, -0.04)),
-                    0.022,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.16, 0.235, -0.04), 0.022);
                 // Rosy cheeks.
                 p.matte.blob(
                     Vec3::new(side * 0.06, 0.125, 0.085),
@@ -400,24 +527,12 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         Style::Nymph => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.15, 0.24, -0.05)),
-                    0.02,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.15, 0.24, -0.05), 0.02);
             }
         }
         Style::Medusa => {
             for side in [-1.0f32, 1.0] {
-                pointed_ear(
-                    p,
-                    side,
-                    ear_tip(l, Vec3::new(0.14, 0.21, -0.04)),
-                    0.02,
-                    l.skin,
-                );
+                pointed_ear(p, l, side, Vec3::new(0.14, 0.21, -0.04), 0.02);
                 // Scales over the temples and down the cheeks.
                 for k in 0..6 {
                     let y = 0.2 - k as f32 * 0.018;
@@ -434,8 +549,8 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
             }
             // A dark scaled scalp from which the serpents grow.
             p.matte.blob(
-                Vec3::new(0.0, 0.205, -0.02),
-                Vec3::new(0.106, 0.095, 0.11),
+                MEDUSA_SCALP.center,
+                MEDUSA_SCALP.radii,
                 2,
                 0.0,
                 Vec3::new(0.2, 0.32, 0.22),
@@ -455,6 +570,25 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         }
         _ => {}
     }
+}
+
+/// The same anatomical support emits the dark scalp and seats the articulated
+/// serpents. Headwear is separate from this surface.
+const MEDUSA_SCALP: LimbMass = LimbMass {
+    center: Vec3::new(0.0, 0.205, -0.02),
+    radii: Vec3::new(0.106, 0.095, 0.11),
+};
+
+fn medusa_scalp_root(a: f32) -> Vec3 {
+    let x = a.sin() * 0.075;
+    let z = a.cos() * 0.07 - 0.03;
+    let offset =
+        (Vec3::new(x, MEDUSA_SCALP.center.y, z) - MEDUSA_SCALP.center) / MEDUSA_SCALP.radii;
+    let surface_y = MEDUSA_SCALP.center.y
+        + MEDUSA_SCALP.radii.y * (1.0 - offset.length_squared()).max(0.0).sqrt();
+    // Sink the complete circular attachment beneath the curved scalp so a
+    // rotating serpent cannot reveal a flat cut end above its support.
+    Vec3::new(x, surface_y - 0.028, z)
 }
 
 /// Where a point on the face mesh lands in the head joint's frame: the
@@ -484,8 +618,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
         let a = (k as f32 + 0.5) / count as f32 * TAU;
         // Rooted over the crown and back of the head, none over the face.
         let lean = if a.cos() > 0.55 { 0.35 } else { 1.0 };
-        let root_mesh = Vec3::new(a.sin() * 0.075, 0.27, a.cos() * 0.07 - 0.03);
-        let root = head_space(root_mesh, fem);
+        let root = head_space(medusa_scalp_root(a), fem);
         let out = Vec3::new(a.sin(), 0.0, a.cos() * lean - 0.4).normalize();
         let length = 0.18 + 0.07 * rand(101, k);
         let skin = Vec3::new(0.22, 0.42, 0.24) * (0.85 + 0.3 * rand(102, k));
@@ -522,33 +655,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 3,
                 gold,
             );
-            let face = path[3];
-            let ahead = (out + Vec3::Y * 0.25).normalize();
-            p.matte.blob(
-                face + ahead * 0.02,
-                Vec3::new(0.022, 0.016, 0.03),
-                1,
-                0.0,
-                skin,
-            );
-            // An open mouth with a pink lining, and amber eyes.
-            p.matte.blob(
-                face + ahead * 0.045 - Vec3::Y * 0.006,
-                Vec3::new(0.014, 0.004, 0.012),
-                0,
-                0.0,
-                Vec3::new(0.8, 0.36, 0.42),
-            );
-            let across = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
-            for side in [-1.0f32, 1.0] {
-                p.glow.blob(
-                    face + ahead * 0.03 + across * side * 0.014 + Vec3::Y * 0.008,
-                    Vec3::splat(0.0055),
-                    0,
-                    0.0,
-                    Vec3::ONE,
-                );
-            }
+            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin);
             p.accent = Some(Accent::Amber);
         });
         let e = kit
@@ -561,6 +668,131 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
     }
 }
 
+/// Fit the terminal skull in its own forward/up frame, rather than attaching
+/// an axis-aligned ball and independent mouth to a curling neck.
+fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
+    let across = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
+    let up = ahead.cross(across);
+    let frame = Mat3::from_cols(across, up, ahead);
+    p.set_transform(Affine3A::from_mat3_translation(frame, root));
+    let exterior = Ellipsoid(Vec3::new(0.0, 0.004, 0.016), Vec3::new(0.020, 0.017, 0.032));
+    let mouth = Ellipsoid(
+        Vec3::new(0.0, -0.006, 0.043),
+        Vec3::new(0.016, 0.005, 0.017),
+    );
+    let mut head = Sculpt::default();
+    head.add(exterior, 0.0).carve(mouth, 0.002);
+    head.mesh(
+        &mut p.matte,
+        Vec3::new(-0.028, -0.022, -0.022),
+        Vec3::new(0.028, 0.028, 0.060),
+        0.0055,
+        &|at, normal| {
+            let shade = skin * (0.92 + 0.08 * normal.y);
+            shade.lerp(
+                Vec3::new(0.55, 0.19, 0.25),
+                super::surface::carved_surface_weight(
+                    exterior.distance(at),
+                    mouth.distance(at),
+                    0.002,
+                ),
+            )
+        },
+    );
+    for side in [-1.0, 1.0] {
+        let outward = Vec3::X * side;
+        let seat = head.onto(Vec3::new(side * 0.06, 0.012, 0.026), -outward);
+        p.glow.blob(
+            seat - outward * 0.0014,
+            Vec3::splat(0.0055),
+            0,
+            0.0,
+            Vec3::ONE,
+        );
+    }
+    p.set_transform(Affine3A::IDENTITY);
+}
+
+#[cfg(test)]
+mod medusa_scalp_tests {
+    use super::*;
+    use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn serpent_faces_keep_their_visible_eyes_seated_in_every_forward_frame() {
+        for ahead in [Vec3::Z, Vec3::X, (Vec3::NEG_Z + Vec3::Y * 0.25).normalize()] {
+            let root = Vec3::new(0.02, 0.07, -0.06);
+            let across = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
+            let up = ahead.cross(across);
+            let mut p = Parts::default();
+            p.soften();
+            medusa_serpent_head(&mut p, root, ahead, Vec3::new(0.22, 0.42, 0.24));
+            for side in [-1.0, 1.0] {
+                let outward = across * side;
+                let origin = root + up * 0.012 + ahead * 0.026 - outward * 0.060;
+                let surface = p
+                    .matte
+                    .outer_surface(origin, outward)
+                    .expect("head eye seat");
+                let eye = p.glow.outer_surface(origin, outward).expect("visible eye");
+                assert!((0.001..0.008).contains(&(eye - surface).dot(outward)));
+                let seat = (surface - root).dot(outward);
+                assert!(
+                    p.glow.surface_triangles().flatten().any(|at| {
+                        let x = (at - root).dot(outward);
+                        x > 0.006 && x < seat
+                    }),
+                    "an eye must enter its support, not simply sit outside it"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn medusa_serpent_root_caps_are_inside_their_scalp_support() {
+        let scalp = Ellipsoid(MEDUSA_SCALP.center, MEDUSA_SCALP.radii);
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Medusa,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let (world, rig, _, _) = spawn_one(&look);
+                assert_eq!(rig.segments.len(), 11);
+                let origin = head_space(Vec3::ZERO, woman);
+                let scale = head_space(Vec3::ONE, woman) - origin;
+                for segment in rig.segments {
+                    let root = world.get::<Transform>(segment).unwrap().translation;
+                    // A serpent can rotate about its root. Sample its full
+                    // circular cap radius in the head frame, then convert to
+                    // the actual authored scalp coordinates.
+                    for latitude in 0..=8 {
+                        let polar = latitude as f32 * PI / 8.0;
+                        for longitude in 0..16 {
+                            let azimuth = longitude as f32 * TAU / 16.0;
+                            let radial = Vec3::new(
+                                polar.sin() * azimuth.cos(),
+                                polar.cos(),
+                                polar.sin() * azimuth.sin(),
+                            );
+                            let cap = (root + radial * 0.018 - origin) / scale;
+                            assert!(
+                                scalp.distance(cap) < 0.0,
+                                "serpent cap extends outside scalp: {cap:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Fliers: always on the wing.
 
@@ -570,8 +802,12 @@ pub(in crate::creatures) const FLIGHT: f32 = 1.6;
 /// Tensioned skin around the anatomical supports, with curved free edges and
 /// real thickness. Explicit facing keeps the same material outside both wings.
 pub(super) fn membrane(b: &mut Builder, center: Vec3, rim: &[Vec3], outward: Vec3, color: Vec3) {
+    membrane_fan(center, rim, outward).emit(b, color);
+}
+
+fn membrane_fan(center: Vec3, rim: &[Vec3], outward: Vec3) -> MembraneFan<'_> {
     let reach = rim.iter().map(|p| p.distance(center)).fold(0.0, f32::max);
-    super::membrane_parts::MembraneFan {
+    MembraneFan {
         center,
         rim,
         outward,
@@ -580,15 +816,102 @@ pub(super) fn membrane(b: &mut Builder, center: Vec3, rim: &[Vec3], outward: Vec
         support_bow: reach * 0.018,
         thickness: (reach * 0.009).clamp(0.003, 0.008),
     }
-    .emit(b, color);
 }
 
-/// A closed feather with two broad vanes around a narrow raised rachis.
-/// Length, width and orientation belong to the wing recipe; thickness follows
-/// width, so small flight feathers and large beast quills share one form.
+/// A membranous wing's authored bone and surface landmarks in their neutral
+/// joint frames. Both folded Dragon and flying Bat use one connected skin
+/// instead of separately closed arm/hand sheets at a moving wrist.
+struct WingMembrane {
+    root: Vec3,
+    wrist: Vec3,
+    fingers: [Vec3; 4],
+    trail: Vec3,
+    flank: Option<Vec3>,
+    outward: Vec3,
+    pigment: Vec3,
+}
+
+impl WingMembrane {
+    fn spawn(&self, kit: &mut Kit, body: Entity, arm: Entity, hand: Entity, tag: &str) {
+        let mut rim: Vec<_> = self.fingers.iter().map(|&tip| self.wrist + tip).collect();
+        let mut spokes = vec![SpokeSkin::rigid(SpokeSkin::HAND); self.fingers.len()];
+        rim.push(self.trail);
+        spokes.push(SpokeSkin::rigid(SpokeSkin::ARM));
+        if let Some(flank) = self.flank {
+            // The inner skin stretches between wrist and body. Its flank
+            // anchor must not follow the arm around the shoulder.
+            rim.push(flank);
+            spokes.push(SpokeSkin {
+                near: SpokeSkin::ARM,
+                far: SpokeSkin::BODY,
+            });
+        }
+        rim.push(Vec3::ZERO);
+        spokes.push(SpokeSkin::rigid(SpokeSkin::ARM));
+
+        let fan = ArticulatedFan::new(membrane_fan(self.wrist, &rim, self.outward), &spokes);
+        let model = kit.part_prepared(
+            &format!("wing-membrane{tag}"),
+            |p| fan.emit(&mut p.matte, self.pigment),
+            |mesh| fan.bind(mesh),
+        );
+        let layers: Vec<_> = model
+            .parts
+            .into_iter()
+            .map(|part| {
+                let mut layer = kit.commands.spawn((
+                    Mesh3d(part.mesh),
+                    MeshMaterial3d(part.material),
+                    Transform::IDENTITY,
+                ));
+                if let Some(bounds) = part.bounds {
+                    // The body/arm rotate about the shoulder, the hand about
+                    // the wrist. Any blend lies inside their bounding spheres,
+                    // even when the wing is folded to its extreme pose.
+                    let center = Vec3::from(bounds.center);
+                    let half = Vec3::from(bounds.half_extents).length();
+                    let reach = ((center - self.wrist).length() + self.wrist.length())
+                        .max(center.length())
+                        + half;
+                    layer.insert(Aabb::from_min_max(Vec3::splat(-reach), Vec3::splat(reach)));
+                }
+                let e = layer.id();
+                kit.commands.entity(arm).add_child(e);
+                e
+            })
+            .collect();
+        let root = self.root;
+        let wrist = self.wrist;
+        kit.commands.queue(move |world: &mut World| {
+            let inverse_bindposes = world
+                .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
+                .add(SkinnedMeshInverseBindposes::from(vec![
+                    Mat4::from_translation(root),
+                    Mat4::IDENTITY,
+                    Mat4::from_translation(-wrist),
+                ]));
+            for e in layers {
+                world.entity_mut(e).insert(SkinnedMesh {
+                    inverse_bindposes: inverse_bindposes.clone(),
+                    joints: vec![body, arm, hand],
+                });
+            }
+        });
+    }
+}
+
+fn covert_root(row: usize, feather: usize) -> Vec2 {
+    let t = (feather as f32 + row as f32 * 0.5) / 5.0;
+    let bow = (PI * t).sin();
+    // Stagger overlapping vanes without lifting their insertions out of the bed.
+    Vec2::new(
+        0.44 - row as f32 * 0.23 + 0.15 * bow + (feather as f32 - 2.0) * 0.12,
+        row as f32 * 1.35 - 0.6 + 0.6 * bow - 0.45,
+    )
+}
+
 /// Short overlapping feathers bridge the arm into its longer secondaries.
-/// The recipes provide the wing plane, while one staggered layout follows
-/// either a spread flight wing or a beast's folded wing.
+/// The recipes provide the wing plane and bed depth; the staggered layout is shared.
 fn covert_rows(b: &mut Builder, wrist: Vec3, chord: Vec3, outward: Vec3, width: f32, color: Vec3) {
     let span = wrist.normalize_or(Vec3::X);
     let chord = chord.normalize_or(Vec3::NEG_Z);
@@ -600,12 +923,8 @@ fn covert_rows(b: &mut Builder, wrist: Vec3, chord: Vec3, outward: Vec3, width: 
         for k in 0..5 {
             let t = (k as f32 + row as f32 * 0.5) / 5.0;
             let bow = (PI * t).sin();
-            // Neighboring vanes overlap in plan, so stack their solid shells
-            // instead of intersecting their ridges in one shared plane.
-            let shingle = (k as f32 - 2.0) * 0.3;
-            let root = wrist * t
-                + normal * width * (1.5 - row as f32 * 0.65 + 0.15 * bow + shingle)
-                + chord * width * (row as f32 * 1.35 - 0.6 + 0.6 * bow);
+            let [height, depth] = covert_root(row, k).to_array();
+            let root = wrist * t + normal * width * height + chord * width * depth;
             vane(
                 b,
                 root,
@@ -676,13 +995,18 @@ pub(super) fn flier(kit: &mut Kit, lift: Entity, look: &Look) {
         }
     });
     let neck = kit.joint(J::Neck, body, Vec3::new(0.0, 0.06, 0.14), "neck", |p| {
-        let c = if bat { l.skin } else { l.trim };
-        p.matte.blob(
+        p.matte.blob_painted(
             Vec3::new(0.0, 0.02, 0.0),
             Vec3::new(0.07, 0.065, 0.07),
             1,
             0.0,
-            c,
+            &|dir, _| {
+                if bat {
+                    l.skin
+                } else {
+                    kestrel_throat_pigment(l.trim, l.skin, l.cloth, dir)
+                }
+            },
         );
     });
     let head = kit.joint(J::Head, neck, Vec3::new(0.0, 0.07, 0.05), "head", |p| {
@@ -715,27 +1039,38 @@ pub(super) fn flier(kit: &mut Kit, lift: Entity, look: &Look) {
         (-1.0, J::WingR, J::WingTipR, J::LegR, J::ShinR),
     ] {
         let tag = if side > 0.0 { "l" } else { "r" };
+        let root = Vec3::new(side * 0.08, 0.05, 0.05);
         let wrist = Vec3::new(side * 0.3, 0.04, -0.03);
-        let arm = kit.joint(
-            wing,
-            body,
-            Vec3::new(side * 0.08, 0.05, 0.05),
-            &format!("wing{tag}"),
-            |p| {
-                if bat {
-                    bat_arm(p, &l, side, wrist);
-                } else {
-                    kestrel_arm(p, &l, side, wrist);
-                }
-            },
-        );
-        kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
+        let fingers = bat_fingers(side);
+        let arm = kit.joint(wing, body, root, &format!("wing{tag}"), |p| {
             if bat {
-                bat_hand(p, &l, side, wrist);
+                bat_arm(p, &l, wrist);
+            } else {
+                kestrel_arm(p, &l, side, wrist);
+            }
+        });
+        let hand = kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
+            if bat {
+                bat_hand(p, &l, side, fingers);
             } else {
                 kestrel_hand(p, &l, side);
             }
         });
+        if bat {
+            WingMembrane {
+                root,
+                wrist,
+                fingers,
+                trail: Vec3::new(side * 0.06, -0.04, -0.26),
+                // This body-local seat is inside the generated torso's
+                // rounded flank; the inner sheet stays anchored as the
+                // shoulder beats and the wrist flexes independently.
+                flank: Some(Vec3::new(side * 0.065, -0.02, -0.11) - root),
+                outward: Vec3::Y,
+                pigment: l.cloth,
+            }
+            .spawn(kit, body, arm, hand, tag);
+        }
         // Small legs trail beneath, clawed or taloned.
         let thigh = kit.joint(
             leg,
@@ -835,7 +1170,7 @@ fn bat_head(p: &mut Parts, l: &Look) {
         Vec3::new(-0.11, -0.06, -0.1),
         Vec3::new(0.11, 0.14, 0.17),
         0.005,
-        &|at, _| if at.z > 0.11 { fur * 0.7 } else { fur },
+        &|at, _| fur.lerp(fur * 0.7, pigment_edge(at.z, 0.11, 0.016)),
     );
     p.matte.blob(
         Vec3::new(0.0, 0.025, 0.15),
@@ -848,35 +1183,16 @@ fn bat_head(p: &mut Parts, l: &Look) {
     // Tall ears, broad at the root, pink within.
     for side in [-1.0f32, 1.0] {
         let root = Vec3::new(side * 0.05, 0.09, -0.01);
-        let tip = Vec3::new(side * 0.12, 0.33, -0.04);
-        let across = (tip - root).cross(Vec3::Z).normalize_or(Vec3::X);
-        let mid = root.lerp(tip, 0.45) + Vec3::X * side * 0.012;
-        p.matte.tube_framed(
-            &[root, mid, tip],
-            &[
-                Vec2::new(0.055, 0.012),
-                Vec2::new(0.05, 0.01),
-                Vec2::splat(0.003),
-            ],
-            8,
-            &|_, _, _| fur,
-            Some(across),
-        );
-        p.matte.tube_framed(
-            &[
-                root + Vec3::Z * 0.008,
-                mid + Vec3::Z * 0.008,
-                tip.lerp(root, 0.15) + Vec3::Z * 0.008,
-            ],
-            &[
-                Vec2::new(0.035, 0.005),
-                Vec2::new(0.032, 0.005),
-                Vec2::splat(0.002),
-            ],
-            6,
-            &|_, _, _| Vec3::new(0.86, 0.5, 0.46),
-            Some(across),
-        );
+        super::ear_parts::Pinna {
+            root,
+            tip: Vec3::new(side * 0.12, 0.29, -0.04),
+            bend: Vec3::ZERO,
+            outward: Vec3::Z,
+            half_width: 0.068,
+            depth: 0.024,
+            thickness: 0.008,
+        }
+        .emit(&mut p.matte, fur, Vec3::new(0.86, 0.5, 0.46));
         // A small fang.
         p.matte.prism(
             Vec3::new(side * 0.016, -0.005, 0.135),
@@ -888,6 +1204,68 @@ fn bat_head(p: &mut Parts, l: &Look) {
             0.0,
         );
     }
+}
+
+const KESTREL_CHEEK: Vec3 = Vec3::new(0.95, 0.92, 0.86);
+
+fn kestrel_throat_pigment(cap: Vec3, back: Vec3, breast: Vec3, normal: Vec3) -> Vec3 {
+    // Continue the pale face into the breast without a colored band at the
+    // neck joint. Behind it the crown color gives way to the rufous shoulders.
+    let upper = pigment_edge(normal.y, 0.0, 0.56);
+    let front = pigment_edge(normal.z, -0.05, 0.48);
+    back.lerp(cap, upper)
+        .lerp(breast.lerp(KESTREL_CHEEK, upper), front)
+}
+
+#[cfg(test)]
+#[test]
+fn kestrel_throat_connects_the_cheek_and_breast_without_recoloring_the_nape() {
+    let cap = Vec3::new(0.37, 0.46, 0.55);
+    let back = Vec3::new(0.7, 0.34, 0.17);
+    let breast = Vec3::new(0.88, 0.77, 0.61);
+    let paint = |y, z| kestrel_throat_pigment(cap, back, breast, Vec3::new(0.0, y, z).normalize());
+    assert_eq!(paint(1.0, 1.0), KESTREL_CHEEK);
+    assert_eq!(paint(-1.0, 1.0), breast);
+    assert_eq!(paint(1.0, -1.0), cap);
+    assert_eq!(paint(-1.0, -1.0), back);
+}
+
+fn kestrel_face_pigment(cap: Vec3, cheek: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    let crown = pigment_edge(normal.y, 0.25, 0.19).max(pigment_edge(-at.z, 0.03, 0.017));
+    // The moustache tapers down and back from the eye on each cheek.
+    // Weight it by lateral exposure so it never crosses the throat.
+    let from_center = at.y - 0.030;
+    let height = from_center / 0.034;
+    let width = 0.016 + 0.006 * height.clamp(-1.0, 1.0);
+    let stripe = Vec2::new((at.z - 0.043 - from_center * 0.46) / width, height);
+    let moustache = (1.0 - pigment_edge(stripe.length_squared(), 0.86, 0.38))
+        * pigment_edge(at.x.abs(), 0.035, 0.010);
+    cheek.lerp(cap, crown).lerp(DARK * 2.5, moustache)
+}
+
+#[cfg(test)]
+#[test]
+fn kestrel_moustache_tapers_on_each_cheek_and_stays_off_the_throat() {
+    let cap = Vec3::new(0.37, 0.46, 0.55);
+    let cheek = Vec3::ONE;
+    for side in [-1.0, 1.0] {
+        let shade = |y, z| kestrel_face_pigment(cap, cheek, Vec3::new(side * 0.06, y, z), Vec3::X);
+        assert_eq!(shade(0.024, 0.040), DARK * 2.5);
+        assert_eq!(shade(-0.033, 0.025), cheek);
+        let border = shade(0.060, 0.057);
+        assert!(
+            (0.1..0.8).contains(&border.x),
+            "must retain a graded stripe rim: {border}"
+        );
+    }
+    assert_eq!(
+        kestrel_face_pigment(cap, cheek, Vec3::new(0.0, 0.010, 0.025), Vec3::Z),
+        cheek
+    );
+    assert_eq!(
+        kestrel_face_pigment(cap, cheek, Vec3::new(0.0, 0.090, 0.025), Vec3::Y),
+        cap
+    );
 }
 
 fn kestrel_head(p: &mut Parts, l: &Look) {
@@ -903,23 +1281,13 @@ fn kestrel_head(p: &mut Parts, l: &Look) {
         0.019,
         Vec3::new(0.82, 0.1, 0.56),
     );
-    let (cap, cheek) = (l.trim, Vec3::new(0.95, 0.92, 0.86));
+    let (cap, cheek) = (l.trim, KESTREL_CHEEK);
     skull.mesh(
         &mut p.matte,
         Vec3::new(-0.1, -0.05, -0.1),
         Vec3::new(0.1, 0.13, 0.11),
         0.0045,
-        &|at, normal| {
-            // A grey cap, pale cheeks and a dark moustache stripe below the eye.
-            let stripe = at.x.abs() > 0.035 && at.y < 0.035 && at.y > -0.015 && at.z > 0.0;
-            if stripe {
-                DARK * 2.5
-            } else if normal.y > 0.25 || at.z < -0.03 {
-                cap
-            } else {
-                cheek
-            }
-        },
+        &|at, normal| kestrel_face_pigment(cap, cheek, at, normal),
     );
     p.matte.blob(
         Vec3::new(0.0, 0.04, 0.075),
@@ -950,8 +1318,8 @@ fn kestrel_head(p: &mut Parts, l: &Look) {
     );
 }
 
-/// The bat's arm: a long bony forearm and the skin between it and the flank.
-fn bat_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
+/// The bat's arm: its bony forearm supports the continuous membrane.
+fn bat_arm(p: &mut Parts, l: &Look, wrist: Vec3) {
     let bone = l.skin * 0.7;
     tube(
         &mut p.matte,
@@ -959,26 +1327,20 @@ fn bat_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         &[(0.030, 0.030), (0.023, 0.023), (0.020, 0.020)],
         bone,
     );
-    let flank = Vec3::new(side * 0.01, -0.05, -0.2);
-    let trail = Vec3::new(side * 0.06, -0.04, -0.26);
-    membrane(
-        &mut p.matte,
-        Vec3::ZERO,
-        &[wrist, trail + (wrist - trail) * 0.1, trail, flank],
-        Vec3::Y,
-        l.cloth,
-    );
 }
 
-/// The bat's hand: long fingers fanning from the wrist with skin between.
-fn bat_hand(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
-    let bone = l.skin * 0.7;
-    let tips = [
+fn bat_fingers(side: f32) -> [Vec3; 4] {
+    [
         Vec3::new(side * 0.36, 0.06, 0.03),
         Vec3::new(side * 0.4, -0.02, -0.15),
         Vec3::new(side * 0.28, -0.03, -0.3),
         Vec3::new(side * 0.12, -0.03, -0.34),
-    ];
+    ]
+}
+
+/// The bat's hand: long fingers fan from the wrist and anchor the skin.
+fn bat_hand(p: &mut Parts, l: &Look, side: f32, tips: [Vec3; 4]) {
+    let bone = l.skin * 0.7;
     for tip in tips {
         tube(
             &mut p.matte,
@@ -997,21 +1359,20 @@ fn bat_hand(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         DARK * 2.0,
         0.0,
     );
-    let trail = Vec3::new(side * 0.06, -0.04, -0.26) - wrist;
-    let mut rim = tips.to_vec();
-    rim.push(trail);
-    membrane(&mut p.matte, Vec3::ZERO, &rim, Vec3::Y, l.cloth);
 }
 
-/// The kestrel's arm: rufous spotted coverts over a row of secondaries.
-fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
-    let back = l.skin;
-    p.matte.tube_framed(
-        &[Vec3::ZERO, wrist * 0.5 + Vec3::new(0.0, 0.015, 0.0), wrist],
+/// The curved trailing edge of the arm supports the overlapping coverts.
+fn kestrel_feather_bed(b: &mut Builder, wrist: Vec3, back: Vec3) {
+    b.tube_framed(
         &[
-            Vec2::new(0.036, 0.028),
-            Vec2::new(0.040, 0.024),
-            Vec2::new(0.025, 0.018),
+            Vec3::new(0.0, 0.0, -0.018),
+            wrist * 0.5 + Vec3::new(0.0, 0.008, -0.021),
+            wrist,
+        ],
+        &[
+            Vec2::new(0.049, 0.027),
+            Vec2::new(0.062, 0.024),
+            Vec2::new(0.031, 0.018),
         ],
         8,
         &|_, at, _| {
@@ -1023,6 +1384,12 @@ fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
         },
         Some(Vec3::Z),
     );
+}
+
+/// The kestrel's arm: rufous spotted coverts over a row of secondaries.
+fn kestrel_arm(p: &mut Parts, l: &Look, side: f32, wrist: Vec3) {
+    let back = l.skin;
+    kestrel_feather_bed(&mut p.matte, wrist, back);
     covert_rows(
         &mut p.matte,
         wrist,
@@ -1405,7 +1772,9 @@ fn profiled_segment(b: &mut Builder, end: Vec3, root: f32, belly: f32, joint: f3
         path.push(core_path[4] + axis * joint * 0.55 * angle.sin());
         radii.push(core_radii[4] * angle.cos().max(0.0));
     }
-    b.tube_framed(&path, &radii, 16, &|_, _, _| color, Some(Vec3::X));
+    // This muscle profile has uniform pigment. Keep the authored rings
+    // and curvature tolerance, without extra samples for a paint map.
+    b.tube_framed_gradient(&path, &radii, 16, [color; 2], Vec3::X);
 }
 
 /// A hanging, opposable claw hand: broad palm, four separate curved fingers,
@@ -1684,14 +2053,99 @@ fn supported_spines(
     }
 }
 
-/// Scales: a soft repeating variation over the hide, lighter on the belly.
-fn scaled(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
-    if normal.y < -0.35 {
-        let band = ((at.z * 38.0).sin() * 0.5 + 0.5).powi(4);
-        return belly * (0.92 + 0.08 * band);
-    }
+/// A dorsal attachment sits in its own emitted skin, not in a nominal
+/// skeleton line or a previously composited unrelated mesh.
+fn dorsal_root(support: &Builder, at: Vec3, embed: f32) -> Option<Vec3> {
+    support
+        .outer_surface(at - Vec3::Y, Vec3::Y)
+        .map(|hit| hit - Vec3::Y * embed)
+}
+
+/// Reptile skin and ventral bands share the same soft pigment transition on
+/// each anatomical surface. Keep the pigment coordinate independent of
+/// whether the part is horizontal (tail) or upright (breast/neck).
+fn reptile_pigment(base: Vec3, belly: Vec3, at: Vec3, along: f32, ventral: f32) -> Vec3 {
     let cell = (at.x * 61.0).sin() * (at.y * 57.0 + at.z * 43.0).cos();
-    base * (0.93 + 0.08 * cell)
+    let hide = base * (0.93 + 0.08 * cell);
+    let band = ((along * 38.0).sin() * 0.5 + 0.5).powi(4);
+    hide.lerp(belly * (0.92 + 0.08 * band), ventral)
+}
+
+fn ventral_pigment(normal: Vec3) -> f32 {
+    pigment_edge(-normal.y, 0.35, 0.16)
+}
+
+fn scaled(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    reptile_pigment(base, belly, at, at.z, ventral_pigment(normal))
+}
+
+/// An upright chest has a breast stripe as well as the underside of the
+/// abdomen. Merge the two fields rather than switch to a flat paint patch.
+fn jabberwock_breast(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    let stripe = pigment_edge(normal.z, 0.35, 0.16)
+        * pigment_edge(at.z, 0.0, 0.045)
+        * pigment_edge(-at.x.abs(), -0.18, 0.05);
+    reptile_pigment(
+        base,
+        belly,
+        at,
+        at.y + at.z * 0.35,
+        stripe.max(ventral_pigment(normal)),
+    )
+}
+
+fn reptile_neck_pigment(base: Vec3, belly: Vec3, at: Vec3, normal: Vec3, axis: Vec3) -> Vec3 {
+    let front = pigment_edge(normal.z, 0.45, 0.16);
+    let below = pigment_edge(-normal.y, 0.5, 0.16);
+    reptile_pigment(base, belly, at, at.dot(axis), front.max(below))
+}
+
+#[cfg(test)]
+mod reptile_pigment_tests {
+    use super::*;
+
+    const GREEN: Vec3 = Vec3::new(0.25, 0.50, 0.23);
+    const CREAM: Vec3 = Vec3::new(0.88, 0.74, 0.46);
+
+    #[test]
+    fn breast_stripe_has_soft_margins_and_a_visible_colored_center() {
+        let color = |x: f32| jabberwock_breast(GREEN, CREAM, Vec3::new(x, 0.35, 0.3), Vec3::Z);
+        let center = color(0.0);
+        let flank = color(0.26);
+        assert!(center.distance(CREAM) < 0.11);
+        assert!(flank.distance(GREEN) < 0.12);
+        assert!(center.distance(flank) > 0.40);
+        let middle = color(0.18);
+        assert!(middle.distance(GREEN) > 0.12 && middle.distance(CREAM) > 0.12);
+        for i in 10..26 {
+            let x = i as f32 * 0.01;
+            assert!(color(x).distance(color(x + 0.01)) < 0.16, "edge at {x}");
+            assert!(color(-x).is_finite());
+        }
+    }
+
+    #[test]
+    fn belly_and_neck_blend_without_erasing_dorsal_color() {
+        let at = Vec3::new(0.025, 0.11, 0.2);
+        let neck = |z: f32| {
+            let n = Vec3::new((1.0 - z * z).max(0.0).sqrt(), 0.0, z);
+            reptile_neck_pigment(GREEN, CREAM, at, n, Vec3::Y)
+        };
+        let side = neck(0.0);
+        let front = neck(1.0);
+        assert!(side.distance(GREEN) < 0.12 && front.distance(CREAM) < 0.11);
+        for i in 0..99 {
+            let z = i as f32 * 0.01;
+            assert!(neck(z).distance(neck(z + 0.01)) < 0.06);
+        }
+        let lower = |y: f32| {
+            let normal = Vec3::new((1.0 - y * y).max(0.0).sqrt(), y, 0.0);
+            scaled(GREEN, CREAM, at, normal)
+        };
+        assert!(lower(-1.0).distance(CREAM) < 0.11);
+        assert!(lower(1.0).distance(GREEN) < 0.12);
+        assert!(lower(-0.34).distance(lower(-0.36)) < 0.1);
+    }
 }
 
 fn griffin_body(p: &mut Parts, l: &Look) {
@@ -1783,21 +2237,24 @@ fn dragon_body(p: &mut Parts, l: &Look) {
             );
     }
     let (red, belly) = (l.skin, l.cloth);
+    let mut support = p.chitin.empty_like();
     torso.mesh(
-        &mut p.chitin,
+        &mut support,
         Vec3::new(-0.43, -0.37, -0.68),
         Vec3::new(0.43, 0.36, 0.59),
         0.012,
         &|at, normal| scaled(red, belly, at, normal),
     );
-    spines(
+    supported_spines(
         &mut p.stone,
         Vec3::new(0.0, 0.27, 0.40),
         Vec3::new(0.0, 0.25, -0.55),
         9,
         0.1,
         l.cloth * 0.9,
+        &|at| dorsal_root(&support, at, 0.008),
     );
+    p.chitin.absorb(support);
 }
 
 fn jabberwock_body(p: &mut Parts, l: &Look) {
@@ -1840,28 +2297,27 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
             );
     }
     let (green, belly) = (l.skin, l.cloth);
+    let mut support = p.matte.empty_like();
     torso.mesh(
-        &mut p.matte,
+        &mut support,
         Vec3::new(-0.39, -0.29, -0.62),
         Vec3::new(0.39, 0.72, 0.49),
         0.012,
-        &|at, normal| {
-            if normal.z > 0.35 && at.z > 0.0 && at.x.abs() < 0.16 {
-                belly
-            } else {
-                scaled(green, belly, at, normal)
-            }
-        },
+        &|at, normal| jabberwock_breast(green, belly, at, normal),
     );
     // Orange frills along the spine, and scale-feathers at the shoulders.
-    spines(
-        &mut p.matte,
+    let mut crest = p.matte.empty_like();
+    supported_spines(
+        &mut crest,
         Vec3::new(0.0, 0.64, 0.12),
         Vec3::new(0.0, 0.2, -0.5),
         10,
         0.12,
         l.trim,
+        &|at| dorsal_root(&support, at, 0.008),
     );
+    p.matte.absorb(support);
+    p.matte.absorb(crest);
     for side in [-1.0f32, 1.0] {
         for k in 0..5 {
             let root = Vec3::new(side * 0.27, 0.51 - k as f32 * 0.05, 0.18 - k as f32 * 0.04);
@@ -1874,6 +2330,41 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
                 l.trim * (0.85 + 0.25 * rand(105, k)),
             );
         }
+    }
+}
+
+fn aquator_hide(teal: Vec3, cream: Vec3, rust: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    let underside = pigment_edge(-normal.y, 0.3, 0.16);
+    let breast = pigment_edge(normal.z, 0.5, 0.16) * pigment_edge(-at.y, -0.05, 0.035);
+    // The rust field belongs to the skin, not its paler underside.
+    let spot = (at.x * 23.0 + 1.3).sin() * (at.z * 19.0).cos() * (at.y * 17.0 + 0.7).sin();
+    let skin = (teal * (0.92 + 0.1 * normal.y)).lerp(rust * 0.95, pigment_edge(spot, 0.42, 0.12));
+    skin.lerp(cream, underside.max(breast))
+}
+
+#[cfg(test)]
+mod aquator_pigment_tests {
+    use super::*;
+
+    #[test]
+    fn skin_pigment_fades_across_breast_and_flank_without_losing_the_palette() {
+        let teal = Vec3::new(0.1, 0.6, 0.65);
+        let cream = Vec3::new(0.9, 0.85, 0.65);
+        let rust = Vec3::new(0.95, 0.28, 0.12);
+        let shade = |at, normal| aquator_hide(teal, cream, rust, at, normal);
+
+        // A shoulder crossing the old hard breast boundary cannot jump
+        // directly from cream to teal across adjacent pigment samples.
+        let normal = Vec3::Z;
+        let below = shade(Vec3::new(0.0, 0.049, 0.12), normal);
+        let above = shade(Vec3::new(0.0, 0.051, 0.12), normal);
+        assert!(above.distance(below) < 0.09);
+        assert_eq!(shade(Vec3::new(0.0, -0.16, 0.0), Vec3::NEG_Y), cream);
+
+        assert_eq!(pigment_edge(0.0, 0.42, 0.12), 0.0);
+        assert_eq!(pigment_edge(1.0, 0.42, 0.12), 1.0);
+        assert!((pigment_edge(0.42, 0.42, 0.12) - 0.5).abs() < 0.0001);
+        assert!((pigment_edge(0.43, 0.42, 0.12) - pigment_edge(0.41, 0.42, 0.12)).abs() < 0.14);
     }
 }
 
@@ -1908,18 +2399,7 @@ fn aquator_body(p: &mut Parts, l: &Look) {
         Vec3::new(-0.48, -0.27, -0.47),
         Vec3::new(0.48, 0.30, 0.44),
         0.012,
-        &|at, normal| {
-            if normal.y < -0.3 || (normal.z > 0.5 && at.y < 0.05) {
-                return cream;
-            }
-            // Rust mottling on the wet teal skin.
-            let spot = (at.x * 23.0 + 1.3).sin() * (at.z * 19.0).cos() * (at.y * 17.0 + 0.7).sin();
-            if spot > 0.42 {
-                rust * 0.95
-            } else {
-                teal * (0.92 + 0.1 * normal.y)
-            }
-        },
+        &|at, normal| aquator_hide(teal, cream, rust, at, normal),
     );
     // A crest of flexible dorsal gills.
     for k in 0..7 {
@@ -1966,7 +2446,7 @@ fn xeroc_body(p: &mut Parts, l: &Look) {
         let z = 0.2 - row as f32 * 0.22;
         let length = (z + 0.02) / 0.4;
         let cross = (1.0 - length * length).sqrt();
-        for angle in [-0.86f32, 0.0, 0.86] {
+        for (column, angle) in [-0.86f32, 0.0, 0.86].into_iter().enumerate() {
             ShellPlate::on_ellipsoid(
                 Vec3::new(0.0, 0.08, -0.02),
                 Vec3::new(0.34, 0.2, 0.4),
@@ -1975,7 +2455,7 @@ fn xeroc_body(p: &mut Parts, l: &Look) {
                 0.035,
                 0.018,
             )
-            .emit(&mut p.matte, plate * 1.08);
+            .emit(&mut p.matte, plate * 1.08, row as u64 * 3 + column as u64);
         }
     }
     p.matte.blob(
@@ -2007,7 +2487,7 @@ fn griffin_neck(p: &mut Parts, l: &Look, head: Vec3) {
         for k in 0..9 {
             let a = (k as f32 + row as f32 * 0.5) / 9.0 * TAU;
             let radial = Vec3::new(a.sin(), 0.0, a.cos());
-            let root = neck.onto(head * t + radial * 0.45, -radial) + radial * 0.004;
+            let root = root_on_support(&neck, head * t + radial * 0.45, -radial, 0.008);
             let down = (Vec3::NEG_Y + radial * 0.5).normalize();
             vane(
                 &mut p.matte,
@@ -2041,12 +2521,9 @@ fn scaled_neck(p: &mut Parts, l: &Look, head: Vec3) {
         low = low.min(center - radii - Vec3::splat(0.05));
         high = high.max(center + radii + Vec3::splat(0.05));
     }
+    let axis = head.normalize_or(Vec3::Y);
     neck.mesh(&mut p.matte, low, high, 0.01, &|at, normal| {
-        if normal.z > 0.45 || normal.y < -0.5 {
-            l.cloth
-        } else {
-            scaled(l.skin, l.cloth, at, normal)
-        }
+        reptile_neck_pigment(l.skin, l.cloth, at, normal, axis)
     });
     let crest = if l.style == Style::Jabberwock {
         l.trim
@@ -2077,6 +2554,17 @@ fn griffin_beak() -> super::raptor_parts::HookedBeak {
     }
 }
 
+fn griffin_head_pigment(cream: Vec3, crown: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
+    // Let the crown follow the skull into the crest, with a shorter brow
+    // on the beak side. The cere remains a distinct patch at the beak root.
+    let crown_edge = 0.61 + 0.13 * pigment_edge(at.z, 0.04, 0.075);
+    let cap = pigment_edge(normal.y, crown_edge, 0.19);
+    let cere = pigment_edge(at.z, 0.13, 0.012) * pigment_edge(-at.y, -0.125, 0.012);
+    cream
+        .lerp(crown, cap)
+        .lerp(Vec3::new(0.93, 0.67, 0.18), cere)
+}
+
 fn griffin_head(p: &mut Parts, l: &Look) {
     let mut skull = Sculpt::default();
     skull
@@ -2104,28 +2592,24 @@ fn griffin_head(p: &mut Parts, l: &Look) {
         Vec3::new(0.78, 0.16, 0.62),
     );
     let (cream, crown) = (l.cloth, l.skin);
-    let cere = Vec3::new(0.93, 0.67, 0.18);
     skull.mesh(
         &mut p.matte,
         Vec3::new(-0.20, -0.115, -0.19),
         Vec3::new(0.20, 0.24, 0.215),
         0.007,
-        &|at, normal| {
-            if at.z > 0.13 && at.y < 0.125 {
-                cere
-            } else if normal.y > 0.65 {
-                crown
-            } else {
-                cream
-            }
-        },
+        &|at, normal| griffin_head_pigment(cream, crown, at, normal),
     );
     griffin_beak().emit_upper(&mut p.matte, Vec3::new(0.14, 0.12, 0.10));
     animal_eyes(p, frames, 0.028, Vec3::new(0.85, 0.55, 0.12), cream, None);
     // Raised, swept groups follow the skull arc rather than one flat crown plane.
     for k in 0..5 {
         let u = (k as f32 - 2.0) / 2.0;
-        let root = Vec3::new(u * 0.10, 0.185 - u.abs() * 0.045, -0.05 - u.abs() * 0.025);
+        let root = root_on_support(
+            &skull,
+            Vec3::new(u * 0.10, 0.32, -0.05 - u.abs() * 0.025),
+            Vec3::NEG_Y,
+            0.012,
+        );
         vane(
             &mut p.matte,
             root,
@@ -2135,6 +2619,40 @@ fn griffin_head(p: &mut Parts, l: &Look) {
             Vec3::new(1.0, -u * 0.4, 0.0),
             crown * (0.9 + 0.1 * rand(107, k)),
             None,
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn griffin_crown_and_cere_feather_without_losing_their_core_colors() {
+    let cream = Vec3::new(0.87, 0.80, 0.65);
+    let crown = Vec3::new(0.66, 0.38, 0.17);
+    let cere = Vec3::new(0.93, 0.67, 0.18);
+    assert_eq!(
+        griffin_head_pigment(cream, crown, Vec3::ZERO, Vec3::X),
+        cream
+    );
+    assert_eq!(
+        griffin_head_pigment(cream, crown, Vec3::ZERO, Vec3::Y),
+        crown
+    );
+    assert_eq!(
+        griffin_head_pigment(cream, crown, Vec3::new(0.0, 0.08, 0.17), Vec3::Z),
+        cere
+    );
+    let crown_border = |y: f32| {
+        let n = Vec3::new((1.0 - y * y).sqrt(), y, 0.0);
+        griffin_head_pigment(cream, crown, Vec3::ZERO, n)
+    };
+    let cere_border = |z| griffin_head_pigment(cream, crown, Vec3::new(0.0, 0.08, z), Vec3::Z);
+    for (a, b) in [
+        (crown_border(0.64), crown_border(0.66)),
+        (cere_border(0.129), cere_border(0.131)),
+    ] {
+        assert!(
+            (0.01..0.09).contains(&a.distance(b)),
+            "abrupt or flat border: {a}/{b}"
         );
     }
 }
@@ -2170,16 +2688,21 @@ fn reptile_skull(p: &mut Parts, l: &Look, length: f32) -> Sculpt {
         0.019,
         Vec3::new(0.85, 0.2, 0.48),
     );
+    let nostrils = super::muzzle_parts::NostrilPair::seat_above(
+        &mut skull,
+        Vec3::new(0.0, 0.20, 0.245 * length),
+        0.025,
+        Vec3::new(0.011, 0.014, 0.015),
+    );
     let (skin, belly) = (l.skin, l.cloth);
     skull.mesh(
         &mut p.matte,
         Vec3::new(-0.14, -0.06, -0.14),
         Vec3::new(0.14, 0.17, 0.3 * length + 0.04),
         0.005,
-        &|at, normal| scaled(skin, belly, at, normal),
+        &|at, normal| scaled(skin, belly, at, normal).lerp(DARK, nostrils.coverage(at)),
     );
     for side in [-1.0f32, 1.0] {
-        reptile_nostril(&mut p.matte, side, length, &skull);
         // Teeth along the upper jaw.
         for k in 0..4 {
             let z = 0.08 + k as f32 * 0.045 * length;
@@ -2196,13 +2719,6 @@ fn reptile_skull(p: &mut Parts, l: &Look, length: f32) -> Sculpt {
     }
     animal_eyes(p, frames, 0.019, Vec3::new(0.95, 0.7, 0.12), skin, None);
     skull
-}
-
-// Each nostril is a separate small skull detail, not an eye or tooth.
-fn reptile_nostril(b: &mut Builder, side: f32, length: f32, skull: &Sculpt) {
-    // The muzzle length selects the site; the shared skull supplies its height.
-    let mount = skull.onto(Vec3::new(side * 0.025, 0.2, 0.27 * length), Vec3::NEG_Y);
-    b.blob(mount, Vec3::new(0.008, 0.006, 0.006), 0, 0.0, DARK);
 }
 
 fn dragon_head(p: &mut Parts, l: &Look) {
@@ -2335,11 +2851,10 @@ fn aquator_head(p: &mut Parts, l: &Look) {
         Vec3::new(0.34, 0.24, 0.25),
         0.008,
         &|at, normal| {
-            if normal.y < -0.2 && at.y < -0.035 && at.z > 0.0 {
-                cream
-            } else {
-                teal
-            }
+            let throat = pigment_edge(-normal.y, 0.2, 0.16)
+                * pigment_edge(-at.y, 0.035, 0.02)
+                * pigment_edge(at.z, 0.0, 0.025);
+            teal.lerp(cream, throat)
         },
     );
     animal_eyes(p, frames, 0.036, Vec3::new(0.045, 0.055, 0.04), teal, None);
@@ -2348,16 +2863,11 @@ fn aquator_head(p: &mut Parts, l: &Look) {
 fn xeroc_head(p: &mut Parts, l: &Look) {
     // A hooded maw: substantial cheeks around a deep open mouth, with eyes
     // seated on the upper corners instead of a small turtle face.
+    let exterior = Ellipsoid(Vec3::new(0.0, 0.07, 0.0), Vec3::new(0.265, 0.21, 0.205));
+    let cavity = Ellipsoid(Vec3::new(0.0, -0.015, 0.16), Vec3::new(0.215, 0.185, 0.19));
+    let lip_feather = 0.015;
     let mut skull = Sculpt::default();
-    skull
-        .add(
-            Ellipsoid(Vec3::new(0.0, 0.07, 0.0), Vec3::new(0.265, 0.21, 0.205)),
-            0.0,
-        )
-        .carve(
-            Ellipsoid(Vec3::new(0.0, -0.015, 0.16), Vec3::new(0.215, 0.185, 0.19)),
-            0.015,
-        );
+    skull.add(exterior, 0.0).carve(cavity, lip_feather);
     let frames = animal_eye_sockets(
         &mut skull,
         Vec3::new(0.0, 0.185, 0.09),
@@ -2371,12 +2881,15 @@ fn xeroc_head(p: &mut Parts, l: &Look) {
         Vec3::new(-0.29, -0.16, -0.22),
         Vec3::new(0.29, 0.3, 0.23),
         0.008,
-        &|at, normal| {
-            if normal.z > 0.1 && at.z < 0.13 && at.y < 0.18 {
-                mouth
-            } else {
-                plate
-            }
+        &|at, _| {
+            plate.lerp(
+                mouth,
+                super::surface::carved_surface_weight(
+                    exterior.distance(at),
+                    cavity.distance(at),
+                    lip_feather,
+                ),
+            )
         },
     );
     FangArc {
@@ -2575,11 +3088,7 @@ fn beast_tail(p: &mut Parts, l: &Look) {
                     3,
                     0.08,
                     crest,
-                    &|at| {
-                        support
-                            .outer_surface(at - Vec3::Y, Vec3::Y)
-                            .map(|hit| hit - Vec3::Y * 0.002)
-                    },
+                    &|at| dorsal_root(&support, at, 0.002),
                 );
             }
             p.matte.absorb(support);
@@ -2617,6 +3126,64 @@ fn beast_tail(p: &mut Parts, l: &Look) {
     }
 }
 
+fn griffin_wing_chord(side: f32) -> Vec3 {
+    Vec3::new(side * 0.45, -0.55, -0.7)
+}
+
+/// The Griffin's feathered arm is broad enough to hold the overlapping coverts,
+/// including when the roar exposes its back. Its wrist landmark is unchanged.
+fn griffin_feather_bed(b: &mut Builder, wrist: Vec3, chord: Vec3, cream: Vec3, teal: Vec3) {
+    let span = wrist.normalize();
+    let across = (chord - span * span.dot(chord)).normalize();
+    b.tube_framed_gradient(
+        &[
+            -span * 0.018 + across * 0.012,
+            wrist * 0.40 + across * 0.015,
+            wrist * 0.76 + across * 0.014,
+            wrist + span * 0.012,
+        ],
+        &[
+            Vec2::new(0.049, 0.031),
+            Vec2::new(0.065, 0.039),
+            Vec2::new(0.064, 0.036),
+            Vec2::new(0.034, 0.026),
+        ],
+        10,
+        [cream, cream.lerp(teal, 0.22)],
+        across,
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn griffin_wing_coverts_are_seated_in_the_rendered_bed() {
+    for side in [-1.0, 1.0] {
+        let wrist = Vec3::new(side * 0.1, 0.1, -0.24);
+        let chord = griffin_wing_chord(side).normalize();
+        let normal = wrist.normalize().cross(chord).normalize() * -side;
+        let mut bed = Parts::default();
+        bed.soften();
+        griffin_feather_bed(&mut bed.matte, wrist, chord, BONE, Vec3::Y);
+        for row in 0..2 {
+            for k in 1..4 {
+                let t = (k as f32 + row as f32 * 0.5) / 5.0;
+                let [height, depth] = (covert_root(row, k) * 0.042).to_array();
+                let root = wrist * t + normal * height + chord * depth;
+                for direction in [-normal, normal] {
+                    let surface = bed
+                        .matte
+                        .inner_surface(root + direction, -direction)
+                        .expect("the real arm crosses the insertion");
+                    assert!(
+                        (surface - root).dot(direction) > 0.0,
+                        "{side}/{row}/{k}: feather root is outside its bed"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A wing folded along the back; its tip rides on its own joint at the wrist.
 fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J) {
     let dragon = l.style == Style::Dragon;
@@ -2630,19 +3197,12 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
     let tag = if side > 0.0 { "l" } else { "r" };
     let (bone, skin, coverts, quills) = (l.skin, l.trim, l.cloth, l.trim);
     let arm = kit.joint(wing, body, root, &format!("wing{tag}"), |p| {
-        tube(
-            &mut p.matte,
-            &[Vec3::ZERO, wrist * 0.5 + Vec3::X * side * 0.03, wrist],
-            &[(0.045, 0.045), (0.035, 0.035), (0.03, 0.03)],
-            if dragon { bone } else { coverts },
-        );
         if dragon {
-            membrane(
+            tube(
                 &mut p.matte,
-                Vec3::ZERO,
-                &[wrist, trail],
-                Vec3::X * side,
-                skin,
+                &[Vec3::ZERO, wrist * 0.5 + Vec3::X * side * 0.03, wrist],
+                &[(0.045, 0.045), (0.035, 0.035), (0.03, 0.03)],
+                bone,
             );
             p.matte.prism(
                 wrist,
@@ -2654,22 +3214,16 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
                 0.0,
             );
         } else {
-            // Layered coverts bridge the arm into the long secondaries.
-            covert_rows(
-                &mut p.matte,
-                wrist,
-                Vec3::new(side * 0.45, -0.55, -0.7),
-                Vec3::X * side,
-                0.042,
-                coverts,
-            );
+            let chord = griffin_wing_chord(side);
+            griffin_feather_bed(&mut p.matte, wrist, chord, coverts, quills);
+            covert_rows(&mut p.matte, wrist, chord, Vec3::X * side, 0.042, coverts);
             for k in 0..6 {
                 let t = (k as f32 + 0.5) / 6.0;
                 let r = wrist * t + Vec3::X * side * 0.03;
                 vane(
                     &mut p.matte,
                     r,
-                    Vec3::new(side * 0.45, -0.55, -0.7),
+                    chord,
                     0.28,
                     0.07,
                     Vec3::new(0.0, 0.6, -0.8).normalize(),
@@ -2679,14 +3233,13 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
             }
         }
     });
-    let trail_from_wrist = trail - wrist;
-    kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
-        let tips = [
-            Vec3::new(side * 0.02, 0.1, -0.46),
-            Vec3::new(side * 0.07, -0.14, -0.6),
-            Vec3::new(side * 0.13, -0.32, -0.5),
-            Vec3::new(side * 0.17, -0.42, -0.26),
-        ];
+    let tips = [
+        Vec3::new(side * 0.02, 0.1, -0.46),
+        Vec3::new(side * 0.07, -0.14, -0.6),
+        Vec3::new(side * 0.13, -0.32, -0.5),
+        Vec3::new(side * 0.17, -0.42, -0.26),
+    ];
+    let hand = kit.joint(tip, arm, wrist, &format!("tip{tag}"), |p| {
         if dragon {
             for t in tips {
                 tube(
@@ -2696,13 +3249,22 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
                     bone,
                 );
             }
-            let mut rim = tips.to_vec();
-            rim.push(trail_from_wrist);
-            membrane(&mut p.matte, Vec3::ZERO, &rim, Vec3::X * side, skin);
         } else {
             folded_primaries(&mut p.matte, side, quills);
         }
     });
+    if dragon {
+        WingMembrane {
+            root,
+            wrist,
+            fingers: tips,
+            trail,
+            flank: None,
+            outward: Vec3::X * side,
+            pigment: skin,
+        }
+        .spawn(kit, body, arm, hand, tag);
+    }
 }
 
 /// Primaries lie back along the flank, overlapping like shingles.
@@ -2722,6 +3284,64 @@ fn folded_primaries(b: &mut Builder, side: f32, quills: Vec3) {
             None,
         );
     }
+}
+
+// The terminal crust grows away from the final knuckle. Its nodules share
+// a continuous core rather than reading as beads suspended off the tendril.
+const AQUATOR_TIP_AXIS: Vec3 = Vec3::new(0.0, -0.8, 0.6);
+
+fn aquator_tip_sculpt(at: Vec3) -> Sculpt {
+    let axis = AQUATOR_TIP_AXIS;
+    let across = Vec3::X;
+    let radial = axis.cross(across);
+    let point = |t: f32| at + axis * t;
+    let mut tip = Sculpt::default();
+    tip.add(Capsule(point(-0.008), point(0.043), 0.012, 0.027), 0.0)
+        .add(Capsule(point(0.043), point(0.091), 0.027, 0.013), 0.006);
+    for k in 0..7 {
+        let t = k as f32 / 6.0;
+        let a = k as f32 * 2.4;
+        let off = (across * a.cos() + radial * a.sin()) * (0.012 + 0.010 * (PI * t).sin());
+        let center = point(0.022 + 0.058 * t) + off;
+        tip.add(
+            Ellipsoid(center, Vec3::splat(0.012 + 0.007 * (PI * t).sin())),
+            0.005,
+        );
+    }
+    tip
+}
+
+fn aquator_tendril_tip(b: &mut Builder, at: Vec3, teal: Vec3, rust: Vec3) {
+    aquator_tip_sculpt(at).mesh(
+        b,
+        at + Vec3::new(-0.062, -0.128, -0.036),
+        at + Vec3::new(0.062, 0.042, 0.095),
+        0.0055,
+        &|point, normal| {
+            let along = (point - at).dot(AQUATOR_TIP_AXIS);
+            let crust = pigment_edge(along, 0.018, 0.012);
+            let mineral = rust * (0.91 + 0.16 * pigment_edge(normal.y, 0.15, 0.45));
+            teal.lerp(mineral, crust)
+        },
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn aquator_tendril_crust_stays_joined_to_its_root() {
+    let at = Vec3::new(0.0, -0.05, 0.07);
+    let tip = aquator_tip_sculpt(at);
+    for i in -1..=10 {
+        assert!(tip.distance(at + AQUATOR_TIP_AXIS * (i as f32 * 0.008)) < 0.0);
+    }
+    assert!(tip.distance(at + AQUATOR_TIP_AXIS * 0.13) > 0.0);
+    let mut mesh = Builder::default();
+    aquator_tendril_tip(&mut mesh, at, Vec3::Y, Vec3::X);
+    let triangles = mesh.surface_triangles().count();
+    assert!(
+        (200..2_250).contains(&triangles),
+        "{triangles} crust triangles"
+    );
 }
 
 /// Two long sensing tendrils hang from the aquator's cheeks, each a chain of
@@ -2744,18 +3364,7 @@ fn aquator_tendrils(kit: &mut Kit, l: &Look, head: Entity) {
                 );
                 p.matte.blob(Vec3::ZERO, Vec3::splat(r * 1.1), 0, 0.0, teal);
                 if last {
-                    for n in 0..9 {
-                        let a = n as f32 * 2.4;
-                        let off =
-                            Vec3::new(a.cos() * 0.025, -0.01 * n as f32, 0.04 + a.sin() * 0.02);
-                        p.matte.blob(
-                            STEP + off,
-                            Vec3::splat(0.024),
-                            n as u64,
-                            0.25,
-                            rust * (0.85 + 0.25 * rand(111, n)),
-                        );
-                    }
+                    aquator_tendril_tip(&mut p.matte, STEP, teal, rust);
                 }
             });
             let e = kit
@@ -2959,6 +3568,102 @@ mod limb_parts_tests {
     }
 
     #[test]
+    fn reptile_torso_spines_overlap_the_actual_dorsal_surface() {
+        let mut failures = Vec::new();
+        for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
+            let look = Look::of(model, 42);
+            let mut parts = Parts::default();
+            let mut sample = Builder::default();
+            let count = if model == CreatureModel::Dragon {
+                dragon_body(&mut parts, &look);
+                9
+            } else {
+                jabberwock_body(&mut parts, &look);
+                10
+            };
+            spines(&mut sample, Vec3::ZERO, Vec3::NEG_Z, 1, 0.10, Vec3::ONE);
+            let spine_count = sample.surface_triangles().count();
+            let (support, crest): (Builder, Vec<_>) = if model == CreatureModel::Dragon {
+                (parts.chitin, parts.stone.surface_triangles().collect())
+            } else {
+                // The authored torso prefix precedes its ten crest spines
+                // and ten shoulder leaves, all in the same material.
+                let mut leaf_mesh = Builder::default();
+                leaf(
+                    &mut leaf_mesh,
+                    Vec3::ZERO,
+                    Vec3::new(0.6, -0.3, -0.7),
+                    0.1,
+                    0.04,
+                    Vec3::ONE,
+                );
+                let leaf_count = leaf_mesh.surface_triangles().count();
+                let faces: Vec<_> = parts.matte.surface_triangles().collect();
+                let prefix = faces.len() - (count * spine_count + 10 * leaf_count);
+                let mut support = Builder::default();
+                for &face in &faces[..prefix] {
+                    support.tri(face, Vec3::ONE);
+                }
+                (
+                    support,
+                    faces[prefix..prefix + count * spine_count].to_vec(),
+                )
+            };
+            assert_eq!(crest.len(), count * spine_count);
+            for (index, spine) in crest.chunks_exact(spine_count).enumerate() {
+                let mut minimum = f32::INFINITY;
+                let mut maximum = f32::NEG_INFINITY;
+                for &at in spine.iter().flatten() {
+                    if let Some(hit) = support.outer_surface(Vec3::new(at.x, -2.0, at.z), Vec3::Y) {
+                        minimum = minimum.min(at.y - hit.y);
+                        maximum = maximum.max(at.y - hit.y);
+                    }
+                }
+                if !(maximum > 0.02 && minimum <= 0.001) {
+                    failures.push(format!(
+                        "{model:?} spine {index}: gap {minimum:.4}, exposure {maximum:.4}"
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn torso_crest_support_ignores_unrelated_meshes() {
+        for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
+            let look = Look::of(model, 42);
+            let emit = |parts: &mut Parts| {
+                if model == CreatureModel::Dragon {
+                    dragon_body(parts, &look);
+                } else {
+                    jabberwock_body(parts, &look);
+                }
+            };
+            let mut clean = Parts::default();
+            emit(&mut clean);
+            let mut composed = Parts::default();
+            for builder in [
+                &mut composed.matte,
+                &mut composed.chitin,
+                &mut composed.stone,
+            ] {
+                builder.blob(Vec3::new(0.0, 0.8, -0.2), Vec3::ONE, 2, 0.0, Vec3::X);
+            }
+            let prefixes = [&composed.matte, &composed.chitin, &composed.stone]
+                .map(|builder| builder.surface_triangles().count());
+            emit(&mut composed);
+            for ((actual, expected), prefix) in [&composed.matte, &composed.chitin, &composed.stone]
+                .into_iter()
+                .zip([&clean.matte, &clean.chitin, &clean.stone])
+                .zip(prefixes)
+            {
+                actual.assert_same_recipe_after(prefix, expected);
+            }
+        }
+    }
+
+    #[test]
     fn tail_crest_support_ignores_unrelated_meshes() {
         for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
             let look = Look::of(model, 42);
@@ -3010,26 +3715,35 @@ mod limb_parts_tests {
     }
 
     #[test]
-    fn reptile_nostrils_touch_the_actual_snout_and_remain_visible() {
+    fn reptile_nostrils_are_recessed_in_the_actual_snout() {
         for model in [CreatureModel::Dragon, CreatureModel::Jabberwock] {
             let look = Look::of(model, 42);
             let length = ReptileHead::resolve(look.style).muzzle;
-            let skull = reptile_skull(&mut Parts::default(), &look, length);
+            let mut parts = Parts::default();
+            let skull = reptile_skull(&mut parts, &look, length);
             for side in [-1.0, 1.0] {
-                let mut nose = Builder::default();
-                reptile_nostril(&mut nose, side, length, &skull);
-                let gaps: Vec<_> = nose
-                    .surface_triangles()
-                    .flatten()
-                    .map(|p| skull.distance(p))
-                    .collect();
-                let minimum = gaps.iter().copied().fold(f32::INFINITY, f32::min);
-                let maximum = gaps.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                // The tapering nose has room for a complete rim just
+                // behind its tip; avoid shooting a ray beyond the snout.
+                let at = Vec3::new(side * 0.025, 0.2, 0.245 * length);
+                // The local muzzle's shoulder provides independent rim
+                // witnesses; a raised pigment blob cannot count as a hole.
+                let field_height = |dx: f32| skull.onto(at + Vec3::X * dx, Vec3::NEG_Y).y;
+                let mesh_height = |dx: f32| {
+                    parts
+                        .matte
+                        .outer_surface(Vec3::new(at.x + dx, -0.2, at.z), Vec3::Y)
+                        .expect("actual muzzle surface")
+                        .y
+                };
+                let recess = |height: &dyn Fn(f32) -> f32| {
+                    (height(-0.015) + height(0.015)) * 0.5 - height(0.0)
+                };
                 assert!(
-                    minimum < 0.001,
-                    "{model:?} nostril {side} floats {minimum} above actual snout"
+                    recess(&field_height) > 0.004 && recess(&mesh_height) > 0.002,
+                    "{model:?} nostril {side} is not recessed in field and mesh: {}/{}",
+                    recess(&field_height),
+                    recess(&mesh_height)
                 );
-                assert!(maximum > 0.001, "{model:?} nostril {side} is buried");
             }
         }
     }

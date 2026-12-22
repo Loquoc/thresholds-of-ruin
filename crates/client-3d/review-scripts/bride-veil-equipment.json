@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    850,
+    620
+  ],
+  "actors": [
+    {
+      "id": "bride-a",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "hair": 0
+      },
+      "outfit": "royal-bride",
+      "equipment": [
+        "cloak"
+      ],
+      "position": [
+        -0.75,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "bride-b",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "royal-bride",
+      "equipment": [],
+      "position": [
+        0.75,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0.3,
+        1.3,
+        4.5
+      ],
+      "target": [
+        0.3,
+        0.5,
+        0.45
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "rear",
+      "position": [
+        -0.7,
+        1.2,
+        -4.2
+      ],
+      "target": [
+        0.3,
+        0.45,
+        0.4
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "side",
+      "position": [
+        4.3,
+        1.0,
+        2.5
+      ],
+      "target": [
+        0.3,
+        0.4,
+        0.5
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 5,
+      "actor": "bride-a",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.8
+        ]
+      }
+    },
+    {
+      "tick": 5,
+      "actor": "bride-b",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.8
+        ]
+      }
+    },
+    {
+      "tick": 35,
+      "actor": "bride-a",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.8,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 35,
+      "actor": "bride-b",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.8,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "bride-a",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "cloak",
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 65,
+      "actor": "bride-a",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 65,
+      "actor": "bride-b",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 72,
+      "actor": "bride-a",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "cloak"
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 4,
+      "name": "rest-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 31,
+      "name": "walk-side",
+      "camera": "side"
+    },
+    {
+      "tick": 43,
+      "name": "turn-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 54,
+      "name": "helm-worn",
+      "camera": "side"
+    },
+    {
+      "tick": 78,
+      "name": "helm-off",
+      "camera": "rear"
+    },
+    {
+      "tick": 116,
+      "name": "settled",
+      "camera": "side"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

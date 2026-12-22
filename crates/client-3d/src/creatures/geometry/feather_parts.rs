@@ -1,6 +1,98 @@
 //! Closed feather vanes shared by wings, armor trim and headwear.
 use super::*;
 
+/// Locate a feather's narrow insertion at its actual anatomical surface and
+/// sink it into the supporting mass. The free direction remains independent
+/// of the cast direction so the visible vane can sweep or flare naturally.
+pub(super) fn root_on_support(
+    support: &crate::sdf::Sculpt,
+    outside: Vec3,
+    inward: Vec3,
+    embed: f32,
+) -> Vec3 {
+    debug_assert!(embed > 0.0 && embed.is_finite());
+    debug_assert!(inward.is_finite() && inward.length_squared() > 0.0);
+    let inward = inward.normalize();
+    let root = support.onto(outside, inward) + inward * embed;
+    debug_assert!(
+        support.distance(root) < 0.0,
+        "feather root must lie inside its support"
+    );
+    root
+}
+
+// Narrow insertion, full vane, then a long taper to a point.
+const PROFILE: [(f32, f32); 7] = [
+    (0.0, 0.06),
+    (0.12, 0.48),
+    (0.32, 1.0),
+    (0.62, 0.9),
+    (0.82, 0.55),
+    (0.94, 0.16),
+    (1.0, 0.0),
+];
+const FULL_STEPS: usize = 32;
+
+fn profile_radius(t: f32, width: f32) -> f32 {
+    let span = PROFILE.windows(2).find(|s| t <= s[1].0).unwrap();
+    let f = ease((t - span[0].0) / (span[1].0 - span[0].0));
+    width * (span[0].1 + (span[1].1 - span[0].1) * f)
+}
+
+struct VaneRows {
+    values: [f32; FULL_STEPS + 1],
+    len: usize,
+}
+
+impl VaneRows {
+    fn uniform() -> Self {
+        Self {
+            values: std::array::from_fn(|row| row as f32 / FULL_STEPS as f32),
+            len: FULL_STEPS + 1,
+        }
+    }
+
+    fn as_slice(&self) -> &[f32] {
+        &self.values[..self.len]
+    }
+}
+
+/// Preserve the authored profile knots, sampling each curve by its worst
+/// linear interpolation error rather than repeating the same 32 rows on every
+/// tiny covert and crest. Keep the original uniform rows for striped vanes
+/// so neither their authored pigment bands nor their readability change.
+/// Large vanes retain the original sampling if the error budget would increase
+/// their mesh complexity.
+fn vane_rows(width: f32, striped: bool) -> VaneRows {
+    if striped {
+        return VaneRows::uniform();
+    }
+    let tolerance = (width * 0.03).clamp(0.000001, 0.001);
+    let mut rows = VaneRows {
+        values: [0.0; FULL_STEPS + 1],
+        len: 1,
+    };
+    for span in PROFILE.windows(2) {
+        let [(start, a), (end, b)] = [span[0], span[1]];
+        // The cubic smoothstep has maximum second derivative 6*delta.
+        // Error per evenly spaced chord is at most 6*delta/(8*n*n).
+        let delta = width * (b - a).abs();
+        let n = (0.75 * delta / tolerance).sqrt().ceil().max(1.0) as usize;
+        if n > rows.values.len() - rows.len {
+            return VaneRows::uniform();
+        }
+        for k in 1..=n {
+            rows.values[rows.len] = if k == n {
+                end
+            } else {
+                start + (end - start) * k as f32 / n as f32
+            };
+            rows.len += 1;
+        }
+    }
+    rows
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn vane(
     b: &mut Builder,
@@ -16,17 +108,8 @@ pub(super) fn vane(
     let across =
         (across - dir * across.dot(dir)).normalize_or(dir.cross(Vec3::Y).normalize_or(Vec3::X));
     let normal = dir.cross(across);
-    // A narrow insertion, a full vane, then a long taper into one point.
-    const PROFILE: [(f32, f32); 7] = [
-        (0.0, 0.06),
-        (0.12, 0.48),
-        (0.32, 1.0),
-        (0.62, 0.9),
-        (0.82, 0.55),
-        (0.94, 0.16),
-        (1.0, 0.0),
-    ];
-    const STEPS: usize = 32;
+    let sampling = vane_rows(width, bars.is_some());
+    let samples = sampling.as_slice();
     const SECTION: [(f32, f32); 6] = [
         (-1.0, 0.0),
         (-0.045, 1.0),
@@ -35,19 +118,17 @@ pub(super) fn vane(
         (0.045, -1.0),
         (-0.045, -1.0),
     ];
-    let rings: Vec<[Vec3; 6]> = (0..=STEPS)
-        .map(|row| {
-            let t = row as f32 / STEPS as f32;
-            let span = PROFILE.windows(2).find(|s| t <= s[1].0).unwrap();
-            let f = ease((t - span[0].0) / (span[1].0 - span[0].0));
-            let radius = width * (span[0].1 + (span[1].1 - span[0].1) * f);
+    let rings: Vec<[Vec3; 6]> = samples
+        .iter()
+        .map(|&t| {
+            let radius = profile_radius(t, width);
             let thickness = radius * 0.12 * (1.0 - 0.35 * t);
             SECTION
                 .map(|(x, y)| root + dir * len * t + across * radius * x + normal * thickness * y)
         })
         .collect();
-    for row in 0..STEPS {
-        let t = (row as f32 + 0.5) / STEPS as f32;
+    for row in 0..samples.len() - 1 {
+        let t = (samples[row] + samples[row + 1]) * 0.5;
         let inside = root + dir * len * t;
         let pigment = match bars {
             Some(bar) if (t * 9.0).fract() < 0.32 && t > 0.15 => bar,
@@ -84,5 +165,91 @@ pub(super) fn vane(
             root + dir,
             color,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sdf::{Sculpt, Shape::Ellipsoid};
+
+    #[test]
+    fn unstriped_vanes_keep_profile_knots_with_a_bounded_silhouette_error() {
+        for width in [0.010, 0.032, 0.070] {
+            let samples = vane_rows(width, false);
+            let rows = samples.as_slice();
+            assert!(rows.len() < FULL_STEPS + 1);
+            for (knot, _) in PROFILE {
+                assert!(rows.contains(&knot), "profile knot {knot}");
+            }
+            let tolerance = (width * 0.03).min(0.001);
+            for interval in rows.windows(2) {
+                let a = profile_radius(interval[0], width);
+                let b = profile_radius(interval[1], width);
+                for k in 0..=32 {
+                    let f = k as f32 / 32.0;
+                    let t = interval[0] + (interval[1] - interval[0]) * f;
+                    assert!(
+                        (profile_radius(t, width) - (a + (b - a) * f)).abs() <= tolerance + 1e-6
+                    );
+                }
+            }
+            let mut part = Parts::default();
+            vane(
+                &mut part.matte,
+                Vec3::ZERO,
+                Vec3::Z,
+                width * 4.0,
+                width,
+                Vec3::X,
+                Vec3::ONE,
+                None,
+            );
+            let triangles: Vec<_> = part.matte.surface_triangles().collect();
+            // Check the emitted skin, not just the sampling plan.
+            for &t in rows {
+                let z = width * 4.0 * t;
+                let actual = triangles
+                    .iter()
+                    .flatten()
+                    .filter(|p| (p.z - z).abs() < 1e-6)
+                    .map(|p| p.x.abs())
+                    .fold(0.0, f32::max);
+                assert!((actual - profile_radius(t, width)).abs() < 1e-6);
+            }
+            assert!(triangles.len() < FULL_STEPS * 12);
+            let mut edges = std::collections::BTreeMap::new();
+            for triangle in triangles {
+                let key = triangle.map(|p| p.to_array().map(|x| (x * 1_000_000.0).round() as i32));
+                for (a, b) in [(key[0], key[1]), (key[1], key[2]), (key[2], key[0])] {
+                    let (pair, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                    let e = edges.entry(pair).or_insert((0, 0));
+                    e.0 += 1;
+                    e.1 += sign;
+                }
+            }
+            assert!(
+                edges.values().all(|e| *e == (2, 0)),
+                "adaptive vane stays closed"
+            );
+        }
+        let banded = vane_rows(0.032, true);
+        for (row, &t) in banded.as_slice().iter().enumerate() {
+            assert_eq!(t, row as f32 / FULL_STEPS as f32);
+        }
+    }
+
+    #[test]
+    fn feather_seats_follow_a_sculpted_support_from_multiple_faces() {
+        let mut support = Sculpt::default();
+        support.add(
+            Ellipsoid(Vec3::new(0.0, 0.03, 0.0), Vec3::new(0.11, 0.14, 0.18)),
+            0.0,
+        );
+        for outward in [Vec3::Y, Vec3::X, Vec3::NEG_X, Vec3::NEG_Z] {
+            let root = root_on_support(&support, Vec3::Y * 0.03 + outward * 0.4, -outward, 0.008);
+            assert!(support.distance(root) < -0.003);
+            assert!(support.distance(root + outward * 0.025) > 0.0);
+        }
     }
 }

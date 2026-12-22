@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [780, 680],
+  "actors": [
+    {"id": "trap", "model": "Flytrap", "seed": 42, "body": {}, "outfit": "native", "equipment": [], "position": [0, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 0.7, 2.8], "target": [0, 0.25, 0.2], "fov_degrees": 38},
+    {"id": "side", "position": [2.8, 0.7, 0.4], "target": [0, 0.25, 0.2], "fov_degrees": 38},
+    {"id": "oblique", "position": [1.7, 1.0, 2.4], "target": [0, 0.25, 0.2], "fov_degrees": 38}
+  ],
+  "events": [
+    {"tick": 8, "actor": "trap", "operation": {"type": "action", "name": "strike"}}
+  ],
+  "captures": [
+    {"tick": 6, "name": "rest", "camera": "oblique"},
+    {"tick": 16, "name": "open", "camera": "front"},
+    {"tick": 20, "name": "warning", "camera": "side"},
+    {"tick": 21, "name": "snap", "camera": "oblique"},
+    {"tick": 23, "name": "snap-side", "camera": "side"},
+    {"tick": 39, "name": "recovered", "camera": "front"}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}

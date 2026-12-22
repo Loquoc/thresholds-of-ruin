@@ -112,6 +112,116 @@ fn upper_body_and_portal_images_do_not_replace_the_players_known_foot_position()
     );
 }
 
+#[test]
+fn owned_held_appearances_follow_socket_order_without_public_device_leakage() {
+    use tor_client_common::test_support::equipment_slot;
+    use tor_protocol::{InteractionView, ItemInteractionView, WornView};
+    let mut observed = observation();
+    let weapon = equipment_slot("weapon", "held", true);
+    let primary = ItemTarget::from_digest([90; 32]);
+    let secondary = ItemTarget::from_digest([91; 32]);
+    let item = |id, class, name: &str| ItemView {
+        corpse: None,
+        id,
+        name: name.into(),
+        description: String::new(),
+        class,
+        quantity: 1,
+        appearance: "unfamiliar".into(),
+        identified: false,
+        identity: "item.unknown".parse().unwrap(),
+        knowledge: Default::default(),
+        asset: None,
+        known_currency: None,
+        known_supply: None,
+    };
+    // Deliberately put the off-hand device first; its label is identical.
+    observed.inventory = vec![
+        item(secondary, ItemClass::Wand, "in hand"),
+        item(primary, ItemClass::Weapon, "in hand"),
+    ];
+    let affordance = |item, slot| ItemInteractionView {
+        item,
+        slot: Some(weapon.clone()),
+        equipped_slot: Some(slot),
+        known_equipment: None,
+        known_projectile_bonus: None,
+        known_cursed: None,
+        known_protected: None,
+        drinkable: false,
+        edible: false,
+        readable: false,
+        zappable: false,
+        device_activation: None,
+        portable_light: None,
+        charges: None,
+    };
+    observed.interactions = Some(InteractionView {
+        identification: None,
+        completed: vec![],
+        refused: vec![],
+        curse_blocked: vec![],
+        slots: vec![
+            weapon.clone(),
+            equipment_slot("head_armor", "worn", false),
+            weapon.clone(),
+        ],
+        preparation: None,
+        inventory: vec![affordance(secondary, 2), affordance(primary, 0)],
+    });
+    // Public worn appearance may disclose a secondary weapon without owning
+    // its private inventory. No private device may bleed into this actor.
+    observed.visible_actors[0].worn = vec![WornView {
+        slot: "weapon".into(),
+        occurrence: 1,
+        class: ItemClass::Weapon,
+        appearance: "dagger".into(),
+        asset: None,
+    }];
+    for reversed in [false, true] {
+        if reversed {
+            observed.inventory.reverse();
+            observed.interactions.as_mut().unwrap().inventory.reverse();
+        }
+        let projected = view(&from_observation(observed.clone()), &Palette::default());
+        assert_eq!(
+            projected.actors[0].wearing.weapons,
+            [Some(ItemModel::ShortSword), Some(ItemModel::Wand)],
+        );
+        assert_eq!(
+            projected.actors[1].wearing.weapons,
+            [None, Some(ItemModel::ShortSword)],
+        );
+    }
+
+    // Removing the primary does not move the secondary to the first grip.
+    observed
+        .interactions
+        .as_mut()
+        .unwrap()
+        .inventory
+        .iter_mut()
+        .find(|row| row.item == primary)
+        .unwrap()
+        .equipped_slot = None;
+    let projected = view(&from_observation(observed.clone()), &Palette::default());
+    assert_eq!(
+        projected.actors[0].wearing.weapons,
+        [None, Some(ItemModel::Wand)]
+    );
+
+    // A spectator without private inventory/affordances does not see the
+    // owner's device merely because the body itself remains disclosed.
+    observed.interactions = None;
+    observed.inventory.clear();
+    let projected = view(&from_observation(observed), &Palette::default());
+    assert_eq!(projected.actors[0].wearing.weapons, [None, None]);
+    assert_eq!(
+        projected.actors[1].wearing.weapons,
+        [None, Some(ItemModel::ShortSword)]
+    );
+}
+
 pub(super) fn state() -> ClientState {
     let mut observed = observation();
     observed.visible_actors[0].name = "unfamiliar creature".into();

@@ -404,7 +404,7 @@ fn centaur_equipment_preserves_selected_bob_bun_and_braid_on_spawned_head() {
 }
 
 #[test]
-fn black_unicorn_horn_has_visible_pigment_between_its_glowing_rings() {
+fn black_unicorn_horn_has_visible_keratin_beyond_its_emissive_rib() {
     let look = Look::of(CreatureModel::BlackUnicorn, 17);
     let (world, rig, _, meshes) = spawn_one(&look);
     let shaft_end = Vec3::new(0.0, 0.4, 0.28) * 1.28;
@@ -428,8 +428,7 @@ fn black_unicorn_horn_has_visible_pigment_between_its_glowing_rings() {
                 .then(|| 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2])
         }));
     }
-    // This is the actual solid tip beyond the last glow ring. The rings
-    // alone cannot witness that the horn's tapered silhouette still reads.
+    // The solid tip must stay visible beyond the emissive part of the rib.
     assert!(!samples.is_empty(), "missing solid horn tip");
     assert!(
         samples.iter().all(|&luma| luma > 0.12),
@@ -466,7 +465,7 @@ fn fallen_equines_rest_on_their_cheek_without_burying_the_horn() {
                                 .compute_affine()
                     },
                 );
-                let [mut cheek, mut shaft, mut rings, mut whole] = [f32::INFINITY; 4];
+                let [mut cheek, mut shaft, mut rib, mut whole] = [f32::INFINITY; 4];
                 let snout = rig.joint(J::Snout).unwrap();
                 for surface in super::test_support::joint_meshes(world, rig, meshes, snout) {
                     let Some(VertexAttributeValues::Float32x3(points)) =
@@ -474,23 +473,27 @@ fn fallen_equines_rest_on_their_cheek_without_burying_the_horn() {
                     else {
                         continue;
                     };
-                    let Some(VertexAttributeValues::Float32x4(colors)) =
-                        surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-                    else {
-                        continue;
-                    };
-                    for (&point, &color) in points.iter().zip(colors) {
+                    let materials = world.resource::<Assets<StandardMaterial>>();
+                    let handle = world
+                        .get::<MeshMaterial3d<StandardMaterial>>(surface.entity)
+                        .expect("rendered surface material");
+                    let emissive = materials
+                        .get(&handle.0)
+                        .expect("surface material asset")
+                        .emissive;
+                    let is_emissive = emissive.red.max(emissive.green).max(emissive.blue) > 0.5;
+                    for &point in points {
                         let p = surface.transform.transform_point3(point.into());
                         let y = frame.transform_point3(p).y / rig.scale;
                         whole = whole.min(y);
                         if p.y < 0.11 && p.z > 0.02 {
                             cheek = cheek.min(y);
                         }
-                        // Separate the solid keratin and the pale accent rings
-                        // above the bare skull and forward of the cupped ears.
+                        // Use the actual material to distinguish the solid
+                        // keratin and luminous rib above the skull.
                         if model == CreatureModel::BlackUnicorn && p.y > 0.19 && p.z > 0.15 {
-                            if color[0] > 0.90 && color[1] > 0.90 {
-                                rings = rings.min(y);
+                            if is_emissive {
+                                rib = rib.min(y);
                             } else {
                                 shaft = shaft.min(y);
                             }
@@ -503,7 +506,7 @@ fn fallen_equines_rest_on_their_cheek_without_burying_the_horn() {
                 );
                 if model == CreatureModel::BlackUnicorn {
                     assert!(shaft > -0.006 && shaft.is_finite(), "shaft floor {shaft}");
-                    assert!(rings > -0.006 && rings.is_finite(), "rings floor {rings}");
+                    assert!(rib > -0.006 && rib.is_finite(), "rib floor {rib}");
                 }
             }
         }

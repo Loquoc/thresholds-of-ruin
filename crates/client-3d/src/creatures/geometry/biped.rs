@@ -478,16 +478,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         skirts(kit, &figure, hips)
     };
     let torso = kit.joint(J::Torso, hips, body.torso, "torso", |p| {
-        torso_parts(p, &figure);
-        if look.style == Style::SolidGhost {
-            ghost::wraps(
-                p,
-                body,
-                &figure.look,
-                outfit.bodice.edge,
-                &figure.body_support(),
-            );
-        }
+        torso_parts(p, &figure)
     });
     let head_recipe = kit.head_recipe;
     let head = kit.joint(J::Head, torso, body.head, "head", |p| {
@@ -836,6 +827,108 @@ fn fitted_cloth_defines_both_folds_and_tapers_at_the_waist() {
     }
 }
 
+/// Emit the resolved torso shell itself, separate from laces and other
+/// decorations. The skirt seam and test oracle consume the same source shape.
+fn emit_torso_shell(p: &mut Parts, figure: &Figure) {
+    let &Figure {
+        body,
+        build: b,
+        outfit,
+        ref shell_shape,
+        ..
+    } = figure;
+    let (
+        Some(shell),
+        Some(Outer::Shell {
+            color,
+            top,
+            quilted,
+            underbust,
+            leather,
+            opening,
+            sleeveless,
+            ..
+        }),
+    ) = (shell_shape.as_ref(), outfit.outer)
+    else {
+        return;
+    };
+    let top = shell_top(body, top, underbust);
+    let facing = (body.woman && opening == ShellOpening::OpenCoat).then(|| coat_opening(body));
+    let yoke = body.woman
+        && matches!(
+            outfit.torso_ornament,
+            Some(TorsoOrnament::RivetedVest { .. })
+        );
+    // Padded cloth is matte; leather and fine cloth keep their sheen.
+    let builder = if quilted { &mut p.matte } else { &mut p.satin };
+    // A plain vest can use a coarser grid. Center one column of surface
+    // cells on the painted seam regardless of the wearer's build.
+    let mut min = Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0);
+    let step = if leather && sleeveless && !quilted && !underbust && opening == ShellOpening::Closed
+    {
+        let spacing = 0.009;
+        min.x = ((min.x / spacing).floor() - 0.5) * spacing;
+        spacing
+    } else {
+        0.0075
+    };
+    shell.mesh(
+        builder,
+        min,
+        Vec3::new(0.36, top + 0.03, 0.22) * b.max(1.0),
+        step,
+        &move |at, n| {
+            // Seams darken the front opening and the edges.
+            let seam = if at.x.abs() < 0.006 && n.z > 0.5 {
+                0.7
+            } else {
+                1.0
+            };
+            // A gambeson is stitched in diamonds, each cell padded.
+            let quilting = if quilted {
+                let (u, v) = ((at.x + at.y) / 0.045, (at.x - at.y) / 0.045);
+                let (du, dv) = (u - u.round(), v - v.round());
+                if du.abs() < 0.07 || dv.abs() < 0.07 {
+                    0.72
+                } else {
+                    1.0 - 0.12 * (du.abs() + dv.abs())
+                }
+            } else {
+                1.0
+            };
+            let panel = if yoke {
+                vest_yoke(color, at, b)
+            } else if let Some(cutter) = facing {
+                let inset = cutter.distance(at);
+                color.lerp(GILT, ease((0.036 * b - inset) / 0.012))
+            } else {
+                color
+            };
+            panel
+                * body
+                    .bust
+                    .as_ref()
+                    .map_or(1.0, |bust| fitted_cloth_value(bust, at, n))
+                * seam
+                * quilting
+                * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())
+        },
+    );
+}
+
+#[cfg(test)]
+pub(in crate::creatures) fn emitted_shell_triangles(look: &Look) -> Vec<[Vec3; 3]> {
+    let figure = Figure::resolve(HumanoidBody::resolve(look), look);
+    let mut parts = Parts::creature(None);
+    emit_torso_shell(&mut parts, &figure);
+    parts
+        .matte
+        .surface_triangles()
+        .chain(parts.satin.surface_triangles())
+        .collect()
+}
+
 /// The chest, bust, waist and every garment layer on the torso.
 fn torso_parts(p: &mut Parts, figure: &Figure) {
     let &Figure {
@@ -1002,9 +1095,13 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                         tunic.lerp(outfit.bodice.edge, cut.wrap_facing(at, sh))
                     } else {
                         match outfit.bodice.pattern {
-                            _ if style == Style::Ghost => {
-                                ghost::spectral_linen(tunic, body, outfit.bodice.edge, at)
-                            }
+                            _ if style.trailing_ghost() => ghost::linen(
+                                tunic,
+                                body,
+                                outfit.bodice.edge,
+                                at,
+                                style == Style::Ghost,
+                            ),
                             Pattern::Brocade { .. } => tunic,
                             pattern => pattern.paint(tunic, at),
                         }
@@ -1283,79 +1380,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     }
     // This is the same resolved surface used by the lower seam.
     let shell = shell_shape.as_ref();
-    if let (
-        Some(shell),
-        Some(Outer::Shell {
-            color,
-            top,
-            quilted,
-            underbust,
-            leather,
-            opening,
-            sleeveless,
-            ..
-        }),
-    ) = (shell, outfit.outer)
-    {
+    emit_torso_shell(p, figure);
+    if let (Some(shell), Some(Outer::Shell { top, underbust, .. })) = (shell, outfit.outer) {
         let top = shell_top(body, top, underbust);
-        let facing = (body.woman && opening == ShellOpening::OpenCoat).then(|| coat_opening(body));
-        let yoke = body.woman
-            && matches!(
-                outfit.torso_ornament,
-                Some(TorsoOrnament::RivetedVest { .. })
-            );
-        // Padded cloth is matte; leather and fine cloth keep their sheen.
-        let builder = if quilted { &mut p.matte } else { &mut p.satin };
-        // A plain vest can use a coarser grid. Center one column of surface
-        // cells on the painted seam regardless of the wearer's build.
-        let mut min = Vec3::new(-0.36, -0.03, -0.2) * b.max(1.0);
-        let step =
-            if leather && sleeveless && !quilted && !underbust && opening == ShellOpening::Closed {
-                let spacing = 0.009;
-                min.x = ((min.x / spacing).floor() - 0.5) * spacing;
-                spacing
-            } else {
-                0.0075
-            };
-        shell.mesh(
-            builder,
-            min,
-            Vec3::new(0.36, top + 0.03, 0.22) * b.max(1.0),
-            step,
-            &move |at, n| {
-                // Seams darken the front opening and the edges.
-                let seam = if at.x.abs() < 0.006 && n.z > 0.5 {
-                    0.7
-                } else {
-                    1.0
-                };
-                // A gambeson is stitched in diamonds, each cell padded.
-                let quilting = if quilted {
-                    let (u, v) = ((at.x + at.y) / 0.045, (at.x - at.y) / 0.045);
-                    let (du, dv) = (u - u.round(), v - v.round());
-                    if du.abs() < 0.07 || dv.abs() < 0.07 {
-                        0.72
-                    } else {
-                        1.0 - 0.12 * (du.abs() + dv.abs())
-                    }
-                } else {
-                    1.0
-                };
-                let panel = if yoke {
-                    vest_yoke(color, at, b)
-                } else if let Some(cutter) = facing {
-                    let inset = cutter.distance(at);
-                    color.lerp(GILT, ease((0.036 * b - inset) / 0.012))
-                } else {
-                    color
-                };
-                panel
-                    * cloth_value(at, n)
-                    * seam
-                    * quilting
-                    * (1.0 + 0.03 * (at.y * 57.0 + at.x * 31.0).sin())
-            },
-        );
         if underbust
             && !matches!(
                 outfit.torso_ornament,
@@ -2434,7 +2461,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         let grip = kit
             .commands
             .spawn((
-                Transform::from_translation(body.hand).with_scale(Vec3::splat(1.22)),
+                Transform::from_translation(body.hand)
+                    .with_scale(Vec3::splat(super::super::anatomy::HAND_SCALE)),
                 Visibility::default(),
             ))
             .id();
@@ -2443,8 +2471,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         kit.rig.rest[hand as usize] = body.hand;
         if !blocky {
             let part = if side > 0.0 { "handl" } else { "handr" };
-            // Equipment presentation attaches props to HandR. The free
-            // left hand can express the role without opening a held grip.
+            // Resolve the palm for the actual visual grip. Animation uses
+            // the same capability rather than guessing from the creature style.
             let clawed = matches!(
                 style,
                 Style::Zombie
@@ -2454,12 +2482,13 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     | Style::Phantom
                     | Style::Wraith
             );
-            // A woman's free hand is open and relaxed, ready to gesture.
-            let open = !(side > 0. && l.equipment.shield.is_some())
-                && (clawed
-                    || body.bust.is_some()
-                    || matches!(style, Style::Caster | Style::Leprechaun | Style::Nymph));
-            let relaxed = side > 0.0 && open;
+            let grip_side = if side > 0.0 {
+                GripSide::Left
+            } else {
+                GripSide::Right
+            };
+            let open_palm = kit.rig.open_palms[grip_side.index()];
+            let relaxed = grip_side == GripSide::Left && open_palm;
             let build = |p: &mut Parts| {
                 if let Some(gloves) = l.equipment.hands {
                     equipment_gloves::emit_hand(
@@ -2471,7 +2500,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         relaxed,
                         clawed,
                     );
-                } else if style.trailing_ghost() || relaxed {
+                } else if open_palm {
                     open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
                     fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);

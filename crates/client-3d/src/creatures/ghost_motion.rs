@@ -72,9 +72,9 @@ pub(super) fn swing(
             0.0
         }
     });
-    let turn = a.target_yaw.map_or(0.0, |goal| {
-        ((goal - a.yaw + PI).rem_euclid(TAU) - PI).clamp(-1.0, 1.0)
-    }) * live;
+    // Follow the body's damped locomotion bank. A target-facing adjustment
+    // alone should not throw the train sideways during a stationary reach.
+    let turn = a.ghost_bank * live;
     for piece in cloth {
         let [_, middle, tip] = piece.links;
         let (travel, touch, vertical, lateral, ripple, rates) = match piece.flow {
@@ -127,6 +127,40 @@ pub(super) fn swing(
 mod tests {
     use super::*;
     use bevy::ecs::system::SystemState;
+
+    #[test]
+    fn ghost_cloth_follows_glide_bank_but_not_a_stationary_aim() {
+        for (flow, minimum_follow) in [(Flow::Train, 0.25), (Flow::Veil, 0.12)] {
+            let mut world = World::new();
+            let cloth = Cloth {
+                links: [Vec3::ZERO, flow.pivots()[0], flow.pivots()[1]]
+                    .map(|at| world.spawn(Transform::from_translation(at)).id()),
+                flow,
+            };
+            let mut query = SystemState::<Query<&mut Transform, Without<Rig>>>::new(&mut world);
+            let mut anim = Anim::new(42, Vec3::ZERO);
+            let mut tip = |anim: &Anim| {
+                for _ in 0..120 {
+                    let mut joints = query.get_mut(&mut world).unwrap();
+                    swing(std::slice::from_ref(&cloth), anim, 1.0 / 60.0, &mut joints);
+                }
+                world.get::<Transform>(cloth.links[2]).unwrap().rotation * Vec3::NEG_Y
+            };
+
+            let idle = tip(&anim);
+            anim.target_yaw = Some(anim.yaw + 1.0);
+            assert!(tip(&anim).abs_diff_eq(idle, 0.002));
+            anim.target_yaw = None;
+            anim.speed = 1.0;
+            anim.ghost_bank = 0.8;
+            assert!(tip(&anim).x > idle.x + minimum_follow);
+            anim.ghost_bank = -0.8;
+            assert!(tip(&anim).x < idle.x - minimum_follow);
+            anim.speed = 0.0;
+            anim.ghost_bank = 0.0;
+            assert!(tip(&anim).abs_diff_eq(idle, 0.002));
+        }
+    }
 
     #[test]
     fn ghost_train_layers_reach_and_descent_without_a_sharp_fold() {

@@ -1,20 +1,196 @@
 use super::*;
 
-/// A weathered stone slab: softly bevelled, its tone drifting across the
-/// face, with moss settled on the upper surfaces.
+/// A weathered stone slab: softly bevelled mineral layers, weathering
+/// and moss that settles on upward-facing surfaces.
 pub(super) fn stone(b: &mut Builder, center: Vec3, half: Vec3, color: Vec3, key: u64) {
-    let moss = Vec3::new(0.38, 0.56, 0.17);
-    let seed = key as f32 * 1.7;
-    b.slab(center, half, Quat::IDENTITY, key, 0.06, &|dir, at| {
-        let n = (at.x * 23.0 + seed).sin() * (at.z * 19.0 - seed).cos()
-            + (at.y * 29.0 + at.x * 7.0).sin() * 0.6;
-        let tone = color * (0.9 + 0.1 * (at.y * 9.0 + at.x * 5.0 + seed).sin());
-        if (dir.y > 0.3 && n > 0.55) || (dir.y > -0.3 && n > 1.05) {
-            moss
-        } else {
-            tone
+    let paint = |dir, at| stone_finish(color, key, dir, at);
+    // Broad blocks can carry legible old fractures. Smaller joints retain
+    // only the shared stone finish, not dense hairline decoration.
+    if half.x < 0.14 || half.y < 0.12 {
+        b.slab(center, half, Quat::IDENTITY, key, 0.06, &paint);
+        return;
+    }
+    let mut slab = b.empty_like();
+    slab.slab(center, half, Quat::IDENTITY, key, 0.06, &paint);
+    // Preserve the original slab triangles and fit the accent separately:
+    // no self-support, and no extra allocation for undecorated small blocks.
+    let mut wear = b.empty_like();
+    let side = if key.is_multiple_of(2) { 1.0 } else { -1.0 };
+    stone_fracture(
+        &mut wear,
+        &slab,
+        center,
+        Vec3::X,
+        Vec3::Z,
+        Vec2::new(half.x, half.y),
+        side,
+        color,
+        key,
+    );
+    if half.z >= 0.12 {
+        stone_fracture(
+            &mut wear,
+            &slab,
+            center,
+            Vec3::Z,
+            Vec3::X * side,
+            Vec2::new(half.z, half.y),
+            -side,
+            color,
+            key + 17,
+        );
+    }
+    b.absorb(slab);
+    b.absorb(wear);
+}
+
+/// Follow a jagged branching seam along a real slab face, in that face's
+/// local horizontal/vertical frame. Resample its long chords so the fitted
+/// ribbon remains seated on the irregular stone instead of spanning dents.
+#[allow(clippy::too_many_arguments)]
+fn stone_fracture(
+    b: &mut Builder,
+    support: &Builder,
+    center: Vec3,
+    right: Vec3,
+    outward: Vec3,
+    half: Vec2,
+    side: f32,
+    color: Vec3,
+    key: u64,
+) {
+    let shift = (rand(key, 17) - 0.5) * 0.12;
+    let at = |x: f32, y: f32| Vec2::new(side * (x + shift), y) * half;
+    let root = at(0.76, 0.58);
+    let split = at(0.57, 0.14);
+    let main = [
+        root,
+        at(0.63, 0.41),
+        split,
+        at(0.70, -0.06),
+        at(0.47, -0.25),
+        at(0.39, -0.61),
+    ];
+    let branch = [split, at(0.81, -0.08), at(0.73, -0.35)];
+    let surface = |uv: Vec2| {
+        support
+            .outer_surface(center + right * uv.x + Vec3::Y * uv.y, outward)
+            .map(|point| (point, outward))
+    };
+    let sample = |path: &[Vec2]| {
+        let mut points = vec![path[0]];
+        for edge in path.windows(2) {
+            let steps = (edge[0].distance(edge[1]) / 0.018).ceil().max(1.0) as usize;
+            points.extend((1..=steps).map(|i| edge[0].lerp(edge[1], i as f32 / steps as f32)));
         }
-    });
+        points
+    };
+    let width = (half.min_element() * 0.021).clamp(0.002, 0.0045);
+    let pigment = color * Vec3::new(0.40, 0.44, 0.47);
+    if super::face::try_surface_mark(b, &sample(&main), width, &surface, pigment) {
+        super::face::try_surface_mark(b, &sample(&branch), width * 0.63, &surface, pigment);
+    }
+}
+
+/// Continuous, keyed surface pigment. The slab's existing vertices carry
+/// the mineral bands and moss together without a discontinuity. The same
+/// weathering applies to large cracked blocks and small undecorated joints.
+fn stone_finish(color: Vec3, key: u64, dir: Vec3, at: Vec3) -> Vec3 {
+    use super::surface::pigment_edge;
+    let seed = key as f32 * 1.7;
+    let mineral = (at.x * 12.0 + at.z * 7.0 + seed).sin() * (at.y * 17.0 - at.z * 5.0 - seed).cos();
+    let grain = (at.x * 23.0 + seed).sin() * (at.z * 19.0 - seed).cos()
+        + (at.y * 29.0 + at.x * 7.0).sin() * 0.6;
+    // Broad mottling and a crooked darker seam; keep the same block
+    // silhouette and smooth the bands over the existing stone facets.
+    let tone = color * (0.91 + 0.10 * mineral + 0.04 * grain);
+    let strata = (at.y * 19.0 + at.x * 5.0 + at.z * 3.0 + 0.7 * mineral + seed).sin();
+    let seam = 1.0 - pigment_edge(strata.abs(), 0.17, 0.14);
+    let stone = tone.lerp(tone * Vec3::new(0.58, 0.65, 0.69), 0.65 * seam);
+    let moss = Vec3::new(0.29, 0.43, 0.18) * (0.93 + 0.1 * mineral);
+    let upper = pigment_edge(dir.y, 0.26, 0.25) * pigment_edge(grain, 0.48, 0.24);
+    let sheltered = 0.65 * pigment_edge(dir.y, -0.25, 0.20) * pigment_edge(grain, 1.02, 0.22);
+    stone.lerp(moss, upper.max(sheltered))
+}
+
+#[cfg(test)]
+mod stone_tests {
+    use super::*;
+
+    #[test]
+    fn shared_stone_finish_changes_smoothly_without_changing_slab_geometry() {
+        let color = Vec3::new(0.62, 0.58, 0.49);
+        let mut dark = false;
+        let mut mossy = false;
+        for key in 1..=13 {
+            for ix in -4..=4 {
+                for iy in -4..=4 {
+                    let at = Vec3::new(ix as f32 * 0.032, iy as f32 * 0.041, 0.12);
+                    for dir in [Vec3::Y, Vec3::Z, Vec3::new(0.0, 0.5, 0.866)] {
+                        let pigment = stone_finish(color, key, dir, at);
+                        assert!(pigment.is_finite() && pigment.min_element() >= 0.0);
+                        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                            let nearby = stone_finish(color, key, dir, at + axis * 0.0001);
+                            assert!(pigment.distance(nearby) < 0.025);
+                        }
+                        dark |= pigment.length() < color.length() * 0.8;
+                        mossy |= pigment.y > pigment.x + 0.06;
+                    }
+                }
+            }
+        }
+        assert!(dark && mossy, "stone must retain weathering and moss");
+        let (center, half) = (Vec3::Y * 0.3, Vec3::new(0.27, 0.27, 0.17));
+        let mut base = Builder::default();
+        base.slab(center, half, Quat::IDENTITY, 2, 0.06, &|_, _| color);
+        let mut weathered = Builder::default();
+        stone(&mut weathered, center, half, color, 2);
+        let base_count = base.surface_triangles().count();
+        assert!(base
+            .surface_triangles()
+            .eq(weathered.surface_triangles().take(base_count)));
+        let total = weathered.surface_triangles().count();
+        assert!((base_count + 12..base_count + 200).contains(&total));
+        // Thin shoulder bands and small joints cannot carry a legible
+        // fracture at play scale: their retained slab is paint-only.
+        let mut trim_base = Builder::default();
+        let mut trim_weathered = Builder::default();
+        let trim_half = Vec3::new(0.32, 0.10, 0.19);
+        trim_base.slab(center, trim_half, Quat::IDENTITY, 3, 0.06, &|_, _| color);
+        stone(&mut trim_weathered, center, trim_half, color, 3);
+        assert!(trim_base
+            .surface_triangles()
+            .eq(trim_weathered.surface_triangles()));
+        // The front seam is fitted to actual emitted stone, not a nominal slab.
+        let mut seam = Builder::default();
+        stone_fracture(
+            &mut seam,
+            &base,
+            center,
+            Vec3::X,
+            Vec3::Z,
+            Vec2::new(half.x, half.y),
+            1.0,
+            color,
+            2,
+        );
+        assert!(seam.surface_triangles().count() > 12);
+        for point in seam.surface_triangles().flatten() {
+            let support = base
+                .outer_surface(Vec3::new(point.x, point.y, center.z), Vec3::Z)
+                .unwrap();
+            assert!((0.001..0.0035).contains(&(point.z - support.z)));
+        }
+        let mut missing = Builder::default();
+        assert!(!super::super::face::try_surface_mark(
+            &mut missing,
+            &[Vec2::ZERO, Vec2::X],
+            0.003,
+            &|_| None,
+            color,
+        ));
+        assert!(missing.surface_triangles().next().is_none());
+    }
 }
 
 /// A fist: a palm, four fingers curled under at the knuckles, and a thumb
@@ -152,15 +328,21 @@ pub(super) fn hair_tufts(
         let length = radius * (0.7 + rand(seed, k + 100) * 0.4);
         let w = radius * (0.36 + rand(seed, k + 150) * 0.1);
         // Each lock lies along the head, lifting a little before it falls.
-        tube(
-            &mut p.matte,
+        let pigment = color * (0.92 + rand(seed, k + 200) * 0.16);
+        p.matte.tube_framed_gradient(
             &[
                 root,
                 root + out * length * 0.5 + Vec3::Y * length * 0.05,
                 root + out * length - Vec3::Y * length * 0.45,
             ],
-            &[(w, w * 0.6), (w * 0.8, w * 0.5), (0.003, 0.003)],
-            color * (0.92 + rand(seed, k + 200) * 0.16),
+            &[
+                Vec2::new(w, w * 0.6),
+                Vec2::new(w * 0.8, w * 0.5),
+                Vec2::splat(0.003),
+            ],
+            10,
+            [pigment; 2],
+            Vec3::X,
         );
     }
 }
@@ -201,7 +383,7 @@ pub(super) fn feather(p: &mut Parts, root: Vec3, out: Vec3, length: f32, width: 
         Vec2::new(0.002, 0.002),
     ];
     p.matte
-        .tube(&path, &radii, 6, &|_, _, t| color * (1.0 - 0.18 * t));
+        .tube_framed_gradient(&path, &radii, 6, [color, color * 0.82], Vec3::X);
 }
 
 /// Eyes with whites, a coloured iris, a pupil and a catchlight, set a
@@ -749,6 +931,101 @@ mod tube_radii_tests {
                 };
                 println!("tube n={n} round={round} original_ns={old} resolved_ns={new}");
             }
+        }
+    }
+}
+
+/// A faceted crystal with a narrow luminous tip. All three sections share
+/// the same axis and station rings; only the exterior root needs a closing
+/// cap. A material boundary is not a second physical surface.
+pub(super) fn ice_shard(p: &mut Parts, root: Vec3, tip: Vec3, width: f32, color: Vec3) {
+    let axis = (tip - root).normalize_or_zero();
+    if axis == Vec3::ZERO || !width.is_finite() || width <= 0.0 {
+        return;
+    }
+    const SIDES: usize = 6;
+    let (across, forward) = crate::props::basis(axis);
+    let ring = |center: Vec3, radius: f32| -> [Vec3; SIDES] {
+        std::array::from_fn(|k| {
+            let angle = k as f32 * TAU / SIDES as f32;
+            let (sin, cos) = angle.sin_cos();
+            center + (across * cos + forward * sin) * radius
+        })
+    };
+    let shoulder = root.lerp(tip, 0.68);
+    let cap = root.lerp(tip, 0.90);
+    let low = ring(root, width * 0.55);
+    let middle = ring(shoulder, width);
+    let high = ring(cap, width * 0.30);
+    let lower_inside = (root + shoulder) * 0.5;
+    let upper_inside = (shoulder + cap) * 0.5;
+    let cap_inside = (cap + tip) * 0.5;
+    for k in 0..SIDES {
+        let next = (k + 1) % SIDES;
+        p.satin.quad_out(
+            [low[k], low[next], middle[next], middle[k]],
+            lower_inside,
+            color,
+        );
+        p.satin
+            .tri_out([root, low[k], low[next]], lower_inside, color);
+    }
+    for k in 0..SIDES {
+        let next = (k + 1) % SIDES;
+        p.satin.quad_out(
+            [middle[k], middle[next], high[next], high[k]],
+            upper_inside,
+            color * 1.15,
+        );
+    }
+    for k in 0..SIDES {
+        let next = (k + 1) % SIDES;
+        p.glow
+            .tri_out([high[k], high[next], tip], cap_inside, Vec3::ONE);
+    }
+}
+
+#[cfg(test)]
+mod crystal_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn glowing_crystal_has_one_closed_skin_without_internal_caps() {
+        for direction in [Vec3::Y, Vec3::X, Vec3::new(0.2, 0.7, -0.5).normalize()] {
+            let mut parts = Parts::default();
+            let root = Vec3::new(0.2, -0.1, 0.04);
+            let tip = root + direction * 0.4;
+            ice_shard(&mut parts, root, tip, 0.06, Vec3::new(0.2, 0.5, 0.7));
+            let body = parts.satin.surface_triangles();
+            let cap = parts.glow.surface_triangles();
+            let triangles: Vec<_> = body.chain(cap).collect();
+            // Six facets across two frusta, one pointed cap, one root cap.
+            // Internal coplanar closure triangles never face the viewer.
+            assert_eq!(
+                triangles.len(),
+                36,
+                "a crystal retains only its outer surface"
+            );
+            let key = |v: Vec3| v.to_array().map(|x| (x * 100_000.0).round() as i32);
+            let mut edges = BTreeMap::new();
+            let mut volume = 0.0;
+            for face in triangles {
+                assert!(face.into_iter().all(Vec3::is_finite));
+                volume += face[0].dot(face[1].cross(face[2])) / 6.0;
+                let [a, b, c] = face.map(key);
+                for (a, b) in [(a, b), (b, c), (c, a)] {
+                    let (pair, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                    let v = edges.entry(pair).or_insert((0, 0));
+                    v.0 += 1;
+                    v.1 += sign;
+                }
+            }
+            assert!(volume > 0.0);
+            assert!(
+                edges.values().all(|v| *v == (2, 0)),
+                "one closed skin across both materials"
+            );
         }
     }
 }

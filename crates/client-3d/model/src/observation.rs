@@ -14,7 +14,8 @@ pub struct Actor {
     /// Assigned to a disclosed real body. Absent is not an explicit Neither.
     pub gender: Option<AppearanceGender>,
     pub model: CreatureModel,
-    /// Disclosed visible equipment; empty when none is disclosed.
+    /// Disclosed visible equipment, including the observer’s own known held slots.
+    /// Empty when none is disclosed.
     pub wearing: Wearing,
     /// The same equipment as names, for describing the creature.
     pub attire: tor_client_common::narration::Attire,
@@ -288,6 +289,38 @@ fn livery_keeps_chapel_ghost_optics_and_requires_palette_approval() {
     );
 }
 
+/// Own inventory includes equipped devices that public worn appearance
+/// intentionally omits. Resolve the real numeric socket against the disclosed
+/// anatomy's slot order, not the inventory order or the translated label.
+fn own_held_appearance(o: &Observation, palette: &Palette, wearing: &mut Wearing) {
+    let Some(interactions) = &o.interactions else {
+        return;
+    };
+    let slots = interactions
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.id == "weapon");
+    for (occurrence, (index, _)) in slots.take(wearing.weapons.len()).enumerate() {
+        let Some(equipped) = interactions
+            .inventory
+            .iter()
+            .find(|item| item.equipped_slot == Some(index as u16))
+        else {
+            continue;
+        };
+        let Some(item) = o.inventory.iter().find(|item| item.id == equipped.item) else {
+            continue;
+        };
+        if matches!(item.class, ItemClass::Weapon | ItemClass::Wand) {
+            let model = item_model(palette, item);
+            wearing.weapons[occurrence] = Some(model);
+            wearing.weapon_surfaces[occurrence] =
+                surface_for_asset(palette, model, item.asset.as_deref());
+        }
+    }
+}
+
 /// Project a validated client state without querying the server or mutating it.
 ///
 /// The living observer's primary body occurrence is placed first. Aligned map
@@ -333,7 +366,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         let primary = actors
             .iter()
             .position(|a| a.is_self && a.position == o.position);
-        let own = if let Some(index) = primary {
+        let mut own = if let Some(index) = primary {
             actors.remove(index)
         } else {
             Actor {
@@ -374,6 +407,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                 is_self: true,
             }
         };
+        own_held_appearance(o, palette, &mut own.wearing);
         // An upper body cell or another projection of this actor does not
         // replace its known location. Reconciliation uses this primary first.
         actors.insert(0, own);

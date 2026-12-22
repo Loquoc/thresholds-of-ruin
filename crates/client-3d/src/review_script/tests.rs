@@ -102,6 +102,27 @@ fn spell_target_is_limited_to_explicit_cast_and_hex_captures() {
 }
 
 #[test]
+fn explicit_antic_selection_is_bounded_and_capture_only() {
+    let mut v = fixture();
+    let ordinary = parse(v.clone()).unwrap();
+    assert!(ordinary.actors[0]
+        .animation(Vec3::ZERO, 0.0)
+        .antic
+        .is_none());
+    assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap()).is_ok());
+    for id in 0..=3 {
+        v["actors"][0]["antic"] = json!(id);
+        let script = parse(v.clone()).unwrap();
+        assert_eq!(script.actors[0].animation(Vec3::ZERO, 0.0).antic, Some(id));
+        assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap())
+            .unwrap_err()
+            .contains("capture-only"));
+    }
+    v["actors"][0]["antic"] = json!(4);
+    assert!(parse(v).unwrap_err().contains("0..3"));
+}
+
+#[test]
 fn script_resolves_exact_compositions_and_rejects_fallbacks() {
     let script = parse(fixture()).unwrap();
     assert!(script.actors[0].look().unwrap().woman());
@@ -700,6 +721,28 @@ fn held_item_capture_supports_explicit_grips_and_is_never_ignored_live() {
     assert!(parse(value.clone()).is_err(), "no claimed item grip");
     value["actors"][0]["model"] = json!("Human");
     value["actors"][0]["held_item"] = json!("SecretTrueIdentity");
+    assert!(parse(value).is_err());
+}
+
+#[test]
+fn structured_held_grips_are_explicit_and_cannot_conflict() {
+    let mut value = fixture();
+    value["actors"][0]["held_grips"] = json!([
+        {"model":"Mace"},
+        {"model":"Wand", "asset":"item.wand.copper"}
+    ]);
+    let script = parse(value.clone()).unwrap();
+    let grips = script.actors[0].resolved_held_grips().unwrap();
+    assert_eq!(grips[0].unwrap().0, tor_client_3d_model::ItemModel::Mace);
+    assert_eq!(grips[1].unwrap().0, tor_client_3d_model::ItemModel::Wand);
+    assert!(Script::parse_live(&serde_json::to_vec(&value).unwrap()).is_err());
+    value["actors"][0]["held_item"] = json!("Staff");
+    assert!(parse(value.clone()).is_err());
+    value["actors"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("held_item");
+    value["actors"][0]["equipment"] = json!(["shield"]);
     assert!(parse(value).is_err());
 }
 

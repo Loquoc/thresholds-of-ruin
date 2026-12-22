@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1100, 650],
+  "actors": [
+    {"id": "empty", "model": "Human", "seed": 42, "body": {"woman": false, "build": 1}, "outfit": "native", "equipment": ["leather"], "position": [-1.35, -0.5, 0], "yaw": 0, "held_grips": [null, null]},
+    {"id": "right", "model": "Human", "seed": 42, "body": {"woman": false, "build": 1}, "outfit": "native", "equipment": ["leather"], "position": [-0.45, -0.5, 0], "yaw": 0, "held_grips": [{"model": "ShortSword"}, null]},
+    {"id": "left", "model": "Human", "seed": 42, "body": {"woman": false, "build": 1}, "outfit": "native", "equipment": ["leather"], "position": [0.45, -0.5, 0], "yaw": 0, "held_grips": [null, {"model": "Mace"}]},
+    {"id": "both", "model": "Human", "seed": 42, "body": {"woman": false, "build": 1}, "outfit": "native", "equipment": ["leather"], "position": [1.35, -0.5, 0], "yaw": 0, "held_grips": [{"model": "ShortSword"}, {"model": "Mace"}]}
+  ],
+  "cameras": [
+    {"id": "front", "position": [0, 0.85, 4.9], "target": [0, 0.08, 0.1], "fov_degrees": 39},
+    {"id": "play", "position": [0, 4.2, 4.8], "target": [0, 0.08, 0.1], "fov_degrees": 39}
+  ],
+  "events": [
+    {"tick": 6, "actor": "empty", "operation": {"type": "action", "name": "bind_wounds"}},
+    {"tick": 6, "actor": "right", "operation": {"type": "action", "name": "bind_wounds"}},
+    {"tick": 6, "actor": "left", "operation": {"type": "action", "name": "bind_wounds"}},
+    {"tick": 6, "actor": "both", "operation": {"type": "action", "name": "bind_wounds"}}
+  ],
+  "captures": [
+    {"tick": 5, "name": "rest", "camera": "front"},
+    {"tick": 24, "name": "lower", "camera": "front"},
+    {"tick": 44, "name": "wrap", "camera": "front"},
+    {"tick": 44, "name": "wrap-raised", "camera": "play"},
+    {"tick": 61, "name": "withdraw", "camera": "front"},
+    {"tick": 83, "name": "recover", "camera": "front"}
+  ]
+}

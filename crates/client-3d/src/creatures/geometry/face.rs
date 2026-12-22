@@ -338,6 +338,58 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     }
 }
 
+/// Exposed upper canines follow the actual wearer’s lip and lower facial
+/// surface. A narrow, short root-to-tip taper reads as a fang rather than
+/// an oversized tusk or a point floating through the chin.
+fn fitted_upper_canines(
+    builder: &mut Builder,
+    head: &crate::sdf::Sculpt,
+    mouth_width: f32,
+    mouth_height: impl Fn(f32) -> f32,
+) {
+    for side in [-1.0_f32, 1.0] {
+        let x = side * mouth_width * 0.55;
+        let y = mouth_height(x);
+        let at = |height: f32, lift: f32| {
+            let (point, normal) = torso_surface_frame(head, Vec2::new(x, height), true);
+            point + normal * lift
+        };
+        tube(
+            builder,
+            &[
+                at(y + 0.001, -0.002),
+                at(y - 0.009, 0.003),
+                at(y - 0.020, 0.003),
+            ],
+            &[(0.004, 0.0035), (0.0027, 0.0025), (0.0005, 0.0005)],
+            BONE.lerp(Vec3::ONE, 0.24),
+        );
+    }
+}
+
+fn weathered_brow(at: Vec3, normal: Vec3) -> f32 {
+    use super::surface::pigment_edge;
+    // A thin angled mark on the same forehead surface as the rest of the
+    // skin. Facing limits the pigment to the temple rather than the scalp.
+    let y = at.y - 0.199;
+    let span = Vec2::new((at.x + 0.058 - 0.50 * y) / 0.015, y / 0.029);
+    (1.0 - pigment_edge(span.length_squared(), 0.85, 0.40)) * pigment_edge(normal.z, 0.23, 0.17)
+}
+
+#[cfg(test)]
+#[test]
+fn zombie_brow_mark_is_angled_local_and_front_facing() {
+    let center = Vec3::new(-0.058, 0.199, 0.085);
+    assert_eq!(weathered_brow(center, Vec3::Z), 1.0);
+    assert_eq!(weathered_brow(center, Vec3::NEG_Z), 0.0);
+    assert_eq!(weathered_brow(center + Vec3::X * 0.116, Vec3::Z), 0.0);
+    assert!(
+        weathered_brow(center + Vec3::new(0.010, 0.020, 0.0), Vec3::Z)
+            > weathered_brow(center + Vec3::new(-0.010, 0.020, 0.0), Vec3::Z)
+    );
+    assert!((0.1..0.9).contains(&weathered_brow(center + Vec3::X * 0.014, Vec3::Z)));
+}
+
 pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     let fem = l.v.woman;
     let face = l.skin;
@@ -378,7 +430,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         Vec3::new(0.125, 0.3, 0.14)
             .max(EarAnatomy::default().center(1.0) + EarAnatomy::default().radii),
         0.0055,
-        &|at, _| {
+        &|at, normal| {
             let mouth_y = mouth_height(at.x);
             let front = ((at.z - 0.075) / 0.015).clamp(0.0, 1.0);
             let lip =
@@ -405,6 +457,14 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                     * 0.6,
             );
             let base = face.lerp(flush, cheek.max(warm * 0.6)).lerp(lips, lip);
+            let base = if l.style == Style::Zombie {
+                base.lerp(
+                    Vec3::new(0.32, 0.15, 0.12),
+                    weathered_brow(at, normal) * 0.78,
+                )
+            } else {
+                base
+            };
             base * mottle
         },
     );
@@ -450,19 +510,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         if slack { DARK * 2.0 } else { lips * 0.6 },
     );
     if l.style == Style::Vampire {
-        for side in [-1.0f32, 1.0] {
-            let x = side * 0.018;
-            let (root, normal) = torso_surface_frame(&head, Vec2::new(x, mouth_height(x)), true);
-            p.matte.prism(
-                root - normal * 0.002,
-                Vec3::new(x, 0.06, 0.1),
-                0.006,
-                0.0,
-                3,
-                BONE,
-                0.0,
-            );
-        }
+        fitted_upper_canines(&mut p.matte, &head, mouth_width, mouth_height);
     }
     let iris = [
         Vec3::new(0.36, 0.22, 0.11),
@@ -620,12 +668,40 @@ pub(super) fn surface_stroke(
     surface: &dyn Fn(Vec2) -> (Vec3, Vec3),
     color: Vec3,
 ) {
+    let _ = fitted_stroke(b, path, half_width, &|at| Some(surface(at)), color, true);
+}
+
+/// An opaque, thin graphic on the surface itself rather than a raised closed
+/// ornament. Fit the whole path before emitting it; missing support leaves
+/// no detached fragment. Both variants use the same edge projection.
+pub(super) fn try_surface_mark(
+    b: &mut Builder,
+    path: &[Vec2],
+    half_width: f32,
+    surface: &dyn Fn(Vec2) -> Option<(Vec3, Vec3)>,
+    color: Vec3,
+) -> bool {
+    fitted_stroke(b, path, half_width, surface, color, false)
+}
+
+fn fitted_stroke(
+    b: &mut Builder,
+    path: &[Vec2],
+    half_width: f32,
+    surface: &dyn Fn(Vec2) -> Option<(Vec3, Vec3)>,
+    color: Vec3,
+    closed: bool,
+) -> bool {
     if path.len() < 2 {
-        return;
+        return false;
     }
     // Wide accents, such as a slack open mouth, need samples across the lip
     // bulge as well as along the expression curve. Narrow seams stay one cell.
-    let across_steps = ((2.0 * half_width / 0.004).ceil() as usize).clamp(1, 5);
+    let across_steps = if closed {
+        ((2.0 * half_width / 0.004).ceil() as usize).clamp(1, 5)
+    } else {
+        1
+    };
     let stride = across_steps + 1;
     let mut grid = Vec::with_capacity(path.len() * stride);
     for (i, &at) in path.iter().enumerate() {
@@ -636,9 +712,11 @@ pub(super) fn surface_stroke(
         let width = half_width * (1.0 - u * u).max(0.0).sqrt().max(0.08);
         for j in 0..=across_steps {
             let v = j as f32 / across_steps as f32 * 2.0 - 1.0;
-            let (point, normal) = surface(at + across * (width * v));
-            // Face surface nets average crossings inside a convex lip. The
-            // normal clearance also covers their small local chord error.
+            let Some((point, normal)) = surface(at + across * (width * v)) else {
+                return false;
+            };
+            // The small normal clearance covers local chord error on a
+            // curved or coarsely sampled underlying surface.
             grid.push([point + normal * 0.0018, point + normal * (0.0018 + 0.0007)]);
         }
     }
@@ -659,6 +737,9 @@ pub(super) fn surface_stroke(
             // Use the actual surface normal for front/back winding even if
             // the four fitted corners are not perfectly coplanar.
             b.quad_out(q.map(|pair| pair[1]), center - outward * 0.01, color);
+            if !closed {
+                continue;
+            }
             b.quad_out(q.map(|pair| pair[0]), center + outward * 0.01, color);
             if j == 0 {
                 b.quad_out([q[0][0], q[1][0], q[1][1], q[0][1]], center, color);
@@ -674,6 +755,7 @@ pub(super) fn surface_stroke(
             }
         }
     }
+    true
 }
 
 /// The authored globe follows the local socket plane. All visible pigments
@@ -1072,6 +1154,71 @@ mod hobgoblin_portrait_tests {
                     assert!(
                         (minimum..=0.139).contains(&surface.z),
                         "sculpted bridge/tip must project through the face but not beyond the visor: {surface:?}/{woman}/{build}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod fitted_canine_tests {
+    use super::*;
+
+    #[test]
+    fn upper_canines_remain_short_and_seated_across_vampire_faces() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Vampire,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let shape = face_shape(&look, true);
+                let mouth = |x: f32| {
+                    let span = (x.abs() / shape.mouth_width).min(1.0);
+                    0.091
+                        + (0.001 + shape.smile) * span.powi(2)
+                        + shape.smirk * (x / shape.mouth_width).clamp(0.0, 1.0)
+                };
+                let mut teeth = Builder::default();
+                fitted_upper_canines(&mut teeth, &shape.form, shape.mouth_width, mouth);
+                let tris: Vec<_> = teeth.surface_triangles().collect();
+                assert!((20..=500).contains(&tris.len()));
+                for side in [-1.0_f32, 1.0] {
+                    let vertices: Vec<_> = tris
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .filter(|v| v.x * side > 0.0)
+                        .collect();
+                    assert!(!vertices.is_empty());
+                    let min = vertices
+                        .iter()
+                        .fold(Vec3::splat(f32::INFINITY), |a, p| a.min(*p));
+                    let max = vertices
+                        .iter()
+                        .fold(Vec3::splat(f32::NEG_INFINITY), |a, p| a.max(*p));
+                    assert!(
+                        (0.017..0.028).contains(&(max.y - min.y)),
+                        "{woman}/{build}: canine height {}",
+                        max.y - min.y
+                    );
+                    assert!(
+                        vertices.iter().any(|v| shape.form.distance(*v) < 0.0),
+                        "root not seated"
+                    );
+                    assert!(
+                        vertices.iter().any(|v| shape.form.distance(*v) > 0.001),
+                        "fang wholly hidden"
+                    );
+                    assert!(
+                        vertices.iter().all(|v| shape.form.distance(*v) < 0.010),
+                        "floating tooth"
                     );
                 }
             }

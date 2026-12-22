@@ -102,11 +102,13 @@ random weapon-enchantment roll; the ordinary weapon-enchantment scroll still
 selects the `weapon` class, not these magical implements.
 
 The existing serialized `wand` class now means the shared **wands and staves**
-identification category. Both retain the `/` glyph and shared device asset; this
-change does not add a bespoke 3D staff mesh. The current worn-equipment projection
-and 3D held model display only the `weapon` and `armor` classes, so wielded magical
-implements are not yet rendered there; their class is not relabeled to bypass
-that disclosure contract. Inventory, equipment, melee and Zap still work normally.
+identification category. Both retain the `/` glyph and distinguish wand and
+staff appearances through their public assets. The 3D client draws the
+observer's own equipped devices from the disclosed inventory and weapon sockets.
+The public worn-equipment projection still discloses only the `weapon` and
+`armor` classes; viewing the wearer from another character does not expose a
+private device solely because it is equipped. The device class is not relabeled
+to bypass that disclosure contract. Inventory, equipment, melee and Zap still work normally.
 The identify-ring-or-wand scroll can identify either form without a new action or
 wire category. Names and noun
 matching describe the disclosed form, never its hidden effect.

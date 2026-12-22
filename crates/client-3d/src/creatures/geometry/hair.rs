@@ -801,6 +801,26 @@ fn feminine_crown(p: &mut Parts, l: &Look, tone: &dyn Fn(u32) -> Vec3) {
     crown_with_roots(p, tone, 0.235, 0.12, 0.09, 0.015, width, 12, roots);
 }
 
+/// A tapered forelock seated on the resolved forehead and the existing
+/// cap, using the same hair material and coverage path as the crown. The
+/// supported patch can extend a hairline without adding a rigid cone.
+fn fitted_forelock(p: &mut Parts, l: &Look, profile: &[(f32, f32)], pigment: Vec3) {
+    let mut support = face_shape(l, true).form;
+    support.add(
+        crate::sdf::Shape::Ellipsoid(SCALP_CAP_CENTER, SCALP_CAP_RADII),
+        0.0,
+    );
+    fitted_panel(&mut p.matte, &support, profile, true, 0.0035, pigment);
+}
+
+const VAMPIRE_PEAK: [(f32, f32); 5] = [
+    (0.202, 0.0015),
+    (0.213, 0.009),
+    (0.225, 0.020),
+    (0.239, 0.036),
+    (0.254, 0.045),
+];
+
 fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool) {
     let c = hair_color(l);
     let v = l.v;
@@ -810,6 +830,9 @@ fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool)
     let mass = |p: &mut Parts, at: Vec3, r: Vec3, color: Vec3| p.matte.blob(at, r, 2, 0.0, color);
     // The fitted cap under the clumps fills any gaps between them.
     mass(p, SCALP_CAP_CENTER, SCALP_CAP_RADII, c * 0.9);
+    if l.style == Style::Vampire {
+        fitted_forelock(p, l, &VAMPIRE_PEAK, c * 0.9);
+    }
     if !v.woman {
         match style {
             // Swept up and over: a quiff above a crown of clumps.
@@ -1313,6 +1336,58 @@ mod scalp_root_tests {
             assert!(points
                 .iter()
                 .any(|p| (0.137..0.195).contains(&p[1]) && side * p[0] > 0.133));
+        }
+    }
+}
+
+#[cfg(test)]
+mod fitted_hairline_tests {
+    use super::*;
+
+    #[test]
+    fn vampire_peak_is_seated_on_face_and_cap_for_both_sexes_and_builds() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                for tone in [0, 3, 5] {
+                    let look = Look::with_choice(
+                        CreatureModel::Vampire,
+                        42,
+                        Some(Variant {
+                            woman,
+                            build,
+                            hair_tone: tone,
+                            ..default()
+                        }),
+                    );
+                    let mut support = face_shape(&look, true).form;
+                    support.add(
+                        crate::sdf::Shape::Ellipsoid(SCALP_CAP_CENTER, SCALP_CAP_RADII),
+                        0.0,
+                    );
+                    let pigment = hair_color(&look) * 0.9;
+                    let mut parts = Parts::default();
+                    fitted_forelock(&mut parts, &look, &VAMPIRE_PEAK, pigment);
+                    let triangles: Vec<_> = parts.matte.surface_triangles().collect();
+                    assert!(
+                        (20..=200).contains(&triangles.len()),
+                        "bounded tapered patch"
+                    );
+                    let (min, max) = parts.matte.bounds();
+                    assert!(
+                        min.y > 0.195 && max.y < 0.265 && max.x > 0.035,
+                        "peak remains above brows and blends into crown: {min:?} {max:?}"
+                    );
+                    // At least the exposed tip belongs to the facial surface,
+                    // while the broad top joins the cap's actual envelope.
+                    for point in triangles.into_iter().flatten() {
+                        let d = support.distance(point);
+                        assert!(
+                            (-0.001..=0.010).contains(&d),
+                            "{woman}/{build}/{tone}: unsupported hairline vertex {point:?}: {d}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
