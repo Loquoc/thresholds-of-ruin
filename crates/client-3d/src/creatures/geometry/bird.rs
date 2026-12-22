@@ -334,12 +334,13 @@ pub(super) fn bird(kit: &mut Kit, lift: Entity, look: &Look) {
                     ];
                     let across = Vec3::new(-longitude.sin(), 0.0, longitude.cos());
                     let shade = 0.82 + 0.05 * row as f32 / 6.0 + 0.26 * rand(82, n);
-                    p.matte.tube_framed(
+                    let pigment = l.skin * shade;
+                    p.matte.tube_framed_gradient(
                         &path,
                         &radii,
                         6,
-                        &|_, _, t| l.skin * shade * (1.0 - 0.13 * t),
-                        Some(across),
+                        [pigment, pigment * 0.87],
+                        across,
                     );
                 }
             }

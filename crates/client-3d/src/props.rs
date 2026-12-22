@@ -2324,6 +2324,20 @@ pub fn rand(key: u64, i: u32) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
+enum TubePaint<'a> {
+    Mapped(&'a dyn Fn(Vec3, Vec3, f32) -> Vec3),
+    Linear([Vec3; 2]),
+}
+
+impl TubePaint<'_> {
+    fn at(&self, direction: Vec3, point: Vec3, fraction: f32) -> Vec3 {
+        match self {
+            Self::Mapped(paint) => paint(direction, point, fraction),
+            Self::Linear([start, end]) => start.lerp(*end, fraction),
+        }
+    }
+}
+
 enum TubeStyle {
     Closed,
     OpenStart,
@@ -3047,7 +3061,34 @@ impl Builder {
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
         across: Option<Vec3>,
     ) {
-        self.tube_ends(path, radii, sides, paint, across, TubeStyle::Closed);
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Mapped(paint),
+            across,
+            TubeStyle::Closed,
+        );
+    }
+
+    /// A closed tube with a pigment ramp along its length. Only geometric
+    /// curvature requires extra rings; vertex interpolation carries the ramp.
+    pub(crate) fn tube_framed_gradient(
+        &mut self,
+        path: &[Vec3],
+        radii: &[Vec2],
+        sides: usize,
+        colors: [Vec3; 2],
+        across: Vec3,
+    ) {
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Linear(colors),
+            Some(across),
+            TubeStyle::Closed,
+        );
     }
 
     /// A hollow garment crown's mouth must not be capped through its wearer.
@@ -3058,7 +3099,14 @@ impl Builder {
         sides: usize,
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
     ) {
-        self.tube_ends(path, radii, sides, paint, None, TubeStyle::OpenStart);
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Mapped(paint),
+            None,
+            TubeStyle::OpenStart,
+        );
     }
 
     /// One uninterrupted stroke of fitted embroidery. Never cross a gap
@@ -3068,7 +3116,7 @@ impl Builder {
             path,
             &vec![Vec2::splat(radius); path.len()],
             10,
-            &|_, _, _| color,
+            TubePaint::Mapped(&|_, _, _| color),
             None,
             TubeStyle::Thread { radius },
         );
@@ -3079,14 +3127,19 @@ impl Builder {
         path: &[Vec3],
         radii: &[Vec2],
         sides: usize,
-        paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
+        paint: TubePaint<'_>,
         across: Option<Vec3>,
         style: TubeStyle,
     ) {
         if path.len() < 2 {
             return;
         }
-        let sampled = tube_path::sample(path, radii, self.smooth);
+        let sampled = tube_path::sample(
+            path,
+            radii,
+            self.smooth,
+            matches!(paint, TubePaint::Mapped(_)),
+        );
         let n = sampled.len();
         let radius = radii
             .iter()
@@ -3128,7 +3181,7 @@ impl Builder {
                         let at = sampled[i].center
                             + a * ang.cos() * sampled[i].radius.x
                             + b * ang.sin() * sampled[i].radius.y;
-                        (at, paint(dir, at, t))
+                        (at, paint.at(dir, at, t))
                     })
                     .collect()
             })
@@ -3162,7 +3215,7 @@ impl Builder {
                 continue;
             }
             let center = sampled[i].center;
-            let color = paint(outward, center, along(i));
+            let color = paint.at(outward, center, along(i));
             for k in 0..sides {
                 let m = (k + 1) % sides;
                 let mut ps = [center, ring[i][k].0, ring[i][m].0];

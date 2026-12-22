@@ -108,7 +108,12 @@ fn subdivide(curve: Cubic, radii: [Vec2; 2], paint_span: f32, depth: u8, out: &m
     }
 }
 
-pub(super) fn sample(path: &[Vec3], radii: &[Vec2], curved: bool) -> Vec<Sample> {
+pub(super) fn sample(
+    path: &[Vec3],
+    radii: &[Vec2],
+    curved: bool,
+    sample_pigment: bool,
+) -> Vec<Sample> {
     assert_eq!(path.len(), radii.len(), "each tube knot needs its radii");
     if path.len() < 2 {
         return path
@@ -128,7 +133,11 @@ pub(super) fn sample(path: &[Vec3], radii: &[Vec2], curved: bool) -> Vec<Sample>
             subdivide(
                 curve,
                 [radii[i], radii[i + 1]],
-                curve.paint_span(),
+                if sample_pigment {
+                    curve.paint_span()
+                } else {
+                    f32::INFINITY
+                },
                 0,
                 &mut out,
             );
@@ -166,6 +175,25 @@ pub(super) fn sides(authored: usize, multiplier: usize, radius: f32, curved: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(path: &[Vec3], radii: &[Vec2], curved: bool) -> Vec<Sample> {
+        super::sample(path, radii, curved, true)
+    }
+
+    #[test]
+    fn linear_pigment_omits_only_the_paint_spacing_requirement() {
+        let radii = [Vec2::splat(0.026); 3];
+        let straight = [Vec3::ZERO, Vec3::Y * 0.05, Vec3::Y * 0.1];
+        assert_eq!(super::sample(&straight, &radii, true, false).len(), 3);
+        assert!(sample(&straight, &radii, true).len() > 3);
+
+        let bent = [Vec3::ZERO, Vec3::Y * 0.05, Vec3::new(0.04, 0.08, 0.0)];
+        let geometry = super::sample(&bent, &radii, true, false);
+        assert!(geometry.len() > 3, "the bend still needs extra rings");
+        assert!(geometry.len() <= sample(&bent, &radii, true).len());
+        assert_eq!(geometry.first().unwrap().center, bent[0]);
+        assert_eq!(geometry.last().unwrap().center, bent[2]);
+    }
 
     #[test]
     fn paint_spacing_matches_eight_chords_without_repeating_evaluations() {
