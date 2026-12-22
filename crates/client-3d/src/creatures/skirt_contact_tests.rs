@@ -188,11 +188,110 @@ fn native_medusa_skirt_clears_the_knee_sweep() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Compare the actual captured walk/strike poses against an independent rig
+/// with the garment solver disabled. A cloth collision test must not freeze
+/// another subsystem's historical transform output.
+pub(super) fn paired_walk_strike_poses(
+    (mut world, root): (World, Entity),
+    (mut control, control_root): (World, Entity),
+    context: &str,
+    mut inspect: impl FnMut(&World, Entity, usize),
+) {
+    let mut advance = [
+        crate::review_script::animation_schedule(),
+        crate::review_script::animation_schedule(),
+    ];
+    let mut refresh = std::array::from_fn::<_, 2, _>(|_| {
+        let mut schedule = Schedule::default();
+        schedule.add_systems(
+            (
+                refresh_pose,
+                bevy::transform::systems::mark_dirty_trees,
+                bevy::transform::systems::sync_simple_transforms,
+                bevy::transform::systems::propagate_parent_transforms,
+            )
+                .chain(),
+        );
+        schedule
+    });
+    let mut velocity = Vec3::ZERO;
+    let mut resting_leg = None;
+    for tick in 0..=53 {
+        for (i, (w, actor)) in [(&mut world, root), (&mut control, control_root)]
+            .into_iter()
+            .enumerate()
+        {
+            w.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if tick > 0 {
+                w.get_mut::<Transform>(actor).unwrap().translation += velocity / 50.0;
+            }
+            advance[i].run(w);
+            if tick == 45 {
+                w.get_mut::<Anim>(actor).unwrap().act(Move::Strike);
+                w.entity_mut(actor).insert(PoseRefresh);
+            }
+            refresh[i].run(w);
+        }
+        match tick {
+            1 => velocity = Vec3::Z * 0.5,
+            21 => velocity = Vec3::ZERO,
+            _ => {}
+        }
+        if ![0, 20, 53].contains(&tick) {
+            continue;
+        }
+        let rig = world.get::<Rig>(root).unwrap();
+        let control_rig = control.get::<Rig>(control_root).unwrap();
+        let leg = control
+            .get::<GlobalTransform>(control_rig.joint(J::LegL).unwrap())
+            .unwrap()
+            .to_matrix()
+            .to_cols_array();
+        if tick == 0 {
+            resting_leg = Some(leg);
+        } else {
+            // Inherited hip/leg rotations count as motion too; exclude
+            // translation, which our fixture advances even without gait.
+            assert!(
+                leg[..12]
+                    .iter()
+                    .zip(&resting_leg.unwrap()[..12])
+                    .any(|(a, b)| (a - b).abs() > 0.001),
+                "the control must actually change its leg orientation"
+            );
+        }
+        for j in [J::Hips, J::LegL, J::LegR, J::ShinL, J::ShinR] {
+            let expected = control
+                .get::<GlobalTransform>(control_rig.joint(j).unwrap())
+                .unwrap()
+                .to_matrix()
+                .to_cols_array();
+            let matrix = world
+                .get::<GlobalTransform>(rig.joint(j).unwrap())
+                .unwrap()
+                .to_matrix()
+                .to_cols_array();
+            assert!(
+                matrix
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (*a - b).abs() < 1e-5),
+                "native pose parity {context} tick={tick} joint={j:?} actual={matrix:?}"
+            );
+        }
+        inspect(&world, root, tick);
+    }
+}
+
 #[test]
 fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
     let mut failures = Vec::new();
     for chain in [false, true] {
-        let (mut world, root) = fixture(chain);
+        let (world, root) = fixture(chain);
         // Independent live control: identical creature, motion and inputs,
         // but no hip-panel solver. This tests pose ownership without freezing
         // historical animation or engine matrices.
@@ -201,125 +300,46 @@ fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
         let mut control_rig = control.get_mut::<Rig>(control_root).unwrap();
         assert!(!control_rig.hip_garments.is_empty());
         control_rig.hip_garments.clear();
-        let mut advance = [
-            crate::review_script::animation_schedule(),
-            crate::review_script::animation_schedule(),
-        ];
-        let mut refresh = std::array::from_fn::<_, 2, _>(|_| {
-            let mut schedule = Schedule::default();
-            schedule.add_systems(
-                (
-                    refresh_pose,
-                    bevy::transform::systems::mark_dirty_trees,
-                    bevy::transform::systems::sync_simple_transforms,
-                    bevy::transform::systems::propagate_parent_transforms,
-                )
-                    .chain(),
-            );
-            schedule
-        });
-        let mut velocity = Vec3::ZERO;
-        let mut resting_leg = None;
-        for tick in 0..=53 {
-            for (i, (w, actor)) in [(&mut world, root), (&mut control, control_root)]
-                .into_iter()
-                .enumerate()
-            {
-                w.resource_mut::<Time>().advance_by(if tick == 0 {
-                    Duration::ZERO
-                } else {
-                    Duration::from_millis(20)
-                });
-                if tick > 0 {
-                    w.get_mut::<Transform>(actor).unwrap().translation += velocity / 50.0;
-                }
-                advance[i].run(w);
-                if tick == 45 {
-                    w.get_mut::<Anim>(actor).unwrap().act(Move::Strike);
-                    w.entity_mut(actor).insert(PoseRefresh);
-                }
-                refresh[i].run(w);
-            }
-            match tick {
-                1 => velocity = Vec3::Z * 0.5,
-                21 => velocity = Vec3::ZERO,
-                _ => {}
-            }
-            if ![0, 20, 53].contains(&tick) {
-                continue;
-            }
-            let rig = world.get::<Rig>(root).unwrap();
-            let control_rig = control.get::<Rig>(control_root).unwrap();
-            let leg = control
-                .get::<GlobalTransform>(control_rig.joint(J::LegL).unwrap())
-                .unwrap()
-                .to_matrix()
-                .to_cols_array();
-            if tick == 0 {
-                resting_leg = Some(leg);
-            } else if tick == 20 {
-                // Inherited hip/leg rotations count as motion too; exclude
-                // translation, which our fixture advances even without gait.
-                assert!(
-                    leg[..12]
-                        .iter()
-                        .zip(&resting_leg.unwrap()[..12])
-                        .any(|(a, b)| (a - b).abs() > 0.001),
-                    "the control must actually change its leg orientation"
-                );
-            }
-            for j in [J::Hips, J::LegL, J::LegR] {
-                let expected = control
-                    .get::<GlobalTransform>(control_rig.joint(j).unwrap())
+        paired_walk_strike_poses(
+            (world, root),
+            (control, control_root),
+            "short skirt",
+            |world, root, tick| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
                     .unwrap()
-                    .to_matrix()
-                    .to_cols_array();
-                let matrix = world
-                    .get::<GlobalTransform>(rig.joint(j).unwrap())
-                    .unwrap()
-                    .to_matrix()
-                    .to_cols_array();
-                assert!(
-                    matrix
-                        .iter()
-                        .zip(expected)
-                        .all(|(a, b)| (*a - b).abs() < 1e-5),
-                    "native pose parity chain={chain} tick={tick} joint={j:?} actual={matrix:?}"
-                );
-            }
-            let inverse = world
-                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
-                .unwrap()
-                .affine()
-                .inverse();
-            let body: Vec<_> = [J::LegL, J::LegR]
-                .into_iter()
-                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
-                .collect();
-            assert!(body.len() > 100, "actual emitted thighs");
-            let layers = if chain { 2 } else { 1 };
-            assert!(rig.skirt_layers.len() >= layers);
-            for (layer, &entity) in rig.skirt_layers.iter().take(layers).enumerate() {
-                let cloth = triangles(&world, entity, inverse);
-                assert!(cloth.len() > 100, "actual emitted skirt faces");
-                let mut hits = Vec::new();
-                for (i, &face) in cloth.iter().enumerate() {
-                    for (j, &support) in body.iter().enumerate() {
-                        if let Some(p) = crossing(face, support).filter(|p| p.y < -0.055) {
-                            hits.push((i, j, p));
+                    .affine()
+                    .inverse();
+                let body: Vec<_> = [J::LegL, J::LegR]
+                    .into_iter()
+                    .flat_map(|j| triangles(world, rig.joint(j).unwrap(), inverse))
+                    .collect();
+                assert!(body.len() > 100, "actual emitted thighs");
+                let layers = if chain { 2 } else { 1 };
+                assert!(rig.skirt_layers.len() >= layers);
+                for (layer, &entity) in rig.skirt_layers.iter().take(layers).enumerate() {
+                    let cloth = triangles(world, entity, inverse);
+                    assert!(cloth.len() > 100, "actual emitted skirt faces");
+                    let mut hits = Vec::new();
+                    for (i, &face) in cloth.iter().enumerate() {
+                        for (j, &support) in body.iter().enumerate() {
+                            if let Some(p) = crossing(face, support).filter(|p| p.y < -0.055) {
+                                hits.push((i, j, p));
+                            }
                         }
                     }
+                    println!(
+                        "skirt crossings chain={chain} tick={tick} layer={layer} count={} first={:?}",
+                        hits.len(),
+                        &hits[..hits.len().min(6)]
+                    );
+                    if !hits.is_empty() {
+                        failures.push((chain, tick, layer, hits.len()));
+                    }
                 }
-                println!(
-                    "skirt crossings chain={chain} tick={tick} layer={layer} count={} first={:?}",
-                    hits.len(),
-                    &hits[..hits.len().min(6)]
-                );
-                if !hits.is_empty() {
-                    failures.push((chain, tick, layer, hits.len()));
-                }
-            }
-        }
+            },
+        );
     }
     assert!(failures.is_empty(),"actual skirt triangles cross actual thigh faces below waistband, not empty authored slits: {failures:?}");
 }

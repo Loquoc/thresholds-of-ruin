@@ -113,9 +113,9 @@ fn serpent_nostrils_are_recessed_in_the_emitted_skull() {
                 panic!("skull positions");
             };
             let indices: Vec<_> = part.mesh.indices().unwrap().iter().collect();
-            for face in indices.chunks_exact(3) {
+            for face in indices.as_chunks::<3>().0 {
                 triangles.push(
-                    [face[0], face[1], face[2]].map(|i| {
+                    face.map(|i| {
                         part.transform.transform_point3(Vec3::from_array(points[i])) / scale
                     }),
                 );

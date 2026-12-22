@@ -320,6 +320,36 @@ mod pointed_ear_tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
+    fn nymph_anatomy_does_not_emit_removable_leaf_crown() {
+        let native = Look::with_choice(
+            CreatureModel::Nymph,
+            17,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let mut covered = native.clone();
+        let mut outfit = Outfit::worn(&native);
+        outfit.head = Headwear::Helm;
+        covered.outfit = Some(outfit);
+        for look in [&native, &covered] {
+            let mut actual = Parts::default();
+            head_details(&mut actual, look);
+            let mut ears = Parts::default();
+            for side in [-1.0, 1.0] {
+                pointed_ear(&mut ears, look, side, Vec3::new(0.15, 0.24, -0.05), 0.02);
+            }
+            assert!(ears.matte.surface_triangles().count() > 0);
+            // Bare and covered ears intentionally have different topology.
+            // Anatomy in either case must emit only those ears, not a crown.
+            for (actual, expected) in actual.all_builders().into_iter().zip(ears.all_builders()) {
+                assert!(actual.surface_triangles().eq(expected.surface_triangles()));
+            }
+        }
+    }
+
+    #[test]
     fn pointed_ears_are_single_connected_skins_not_separate_inserts() {
         for (tip, width) in [
             (Vec3::new(0.17, 0.215, -0.06), 0.026),
@@ -625,33 +655,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 3,
                 gold,
             );
-            let face = path[3];
-            let ahead = (out + Vec3::Y * 0.25).normalize();
-            p.matte.blob(
-                face + ahead * 0.02,
-                Vec3::new(0.022, 0.016, 0.03),
-                1,
-                0.0,
-                skin,
-            );
-            // An open mouth with a pink lining, and amber eyes.
-            p.matte.blob(
-                face + ahead * 0.045 - Vec3::Y * 0.006,
-                Vec3::new(0.014, 0.004, 0.012),
-                0,
-                0.0,
-                Vec3::new(0.8, 0.36, 0.42),
-            );
-            let across = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
-            for side in [-1.0f32, 1.0] {
-                p.glow.blob(
-                    face + ahead * 0.03 + across * side * 0.014 + Vec3::Y * 0.008,
-                    Vec3::splat(0.0055),
-                    0,
-                    0.0,
-                    Vec3::ONE,
-                );
-            }
+            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin);
             p.accent = Some(Accent::Amber);
         });
         let e = kit
@@ -664,10 +668,85 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
     }
 }
 
+/// Fit the terminal skull in its own forward/up frame, rather than attaching
+/// an axis-aligned ball and independent mouth to a curling neck.
+fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
+    let across = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
+    let up = ahead.cross(across);
+    let frame = Mat3::from_cols(across, up, ahead);
+    p.set_transform(Affine3A::from_mat3_translation(frame, root));
+    let exterior = Ellipsoid(Vec3::new(0.0, 0.004, 0.016), Vec3::new(0.020, 0.017, 0.032));
+    let mouth = Ellipsoid(
+        Vec3::new(0.0, -0.006, 0.043),
+        Vec3::new(0.016, 0.005, 0.017),
+    );
+    let mut head = Sculpt::default();
+    head.add(exterior, 0.0).carve(mouth, 0.002);
+    head.mesh(
+        &mut p.matte,
+        Vec3::new(-0.028, -0.022, -0.022),
+        Vec3::new(0.028, 0.028, 0.060),
+        0.0055,
+        &|at, normal| {
+            let shade = skin * (0.92 + 0.08 * normal.y);
+            shade.lerp(
+                Vec3::new(0.55, 0.19, 0.25),
+                super::surface::carved_surface_weight(
+                    exterior.distance(at),
+                    mouth.distance(at),
+                    0.002,
+                ),
+            )
+        },
+    );
+    for side in [-1.0, 1.0] {
+        let outward = Vec3::X * side;
+        let seat = head.onto(Vec3::new(side * 0.06, 0.012, 0.026), -outward);
+        p.glow.blob(
+            seat - outward * 0.0014,
+            Vec3::splat(0.0055),
+            0,
+            0.0,
+            Vec3::ONE,
+        );
+    }
+    p.set_transform(Affine3A::IDENTITY);
+}
+
 #[cfg(test)]
 mod medusa_scalp_tests {
     use super::*;
     use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn serpent_faces_keep_their_visible_eyes_seated_in_every_forward_frame() {
+        for ahead in [Vec3::Z, Vec3::X, (Vec3::NEG_Z + Vec3::Y * 0.25).normalize()] {
+            let root = Vec3::new(0.02, 0.07, -0.06);
+            let across = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
+            let up = ahead.cross(across);
+            let mut p = Parts::default();
+            p.soften();
+            medusa_serpent_head(&mut p, root, ahead, Vec3::new(0.22, 0.42, 0.24));
+            for side in [-1.0, 1.0] {
+                let outward = across * side;
+                let origin = root + up * 0.012 + ahead * 0.026 - outward * 0.060;
+                let surface = p
+                    .matte
+                    .outer_surface(origin, outward)
+                    .expect("head eye seat");
+                let eye = p.glow.outer_surface(origin, outward).expect("visible eye");
+                assert!((0.001..0.008).contains(&(eye - surface).dot(outward)));
+                let seat = (surface - root).dot(outward);
+                assert!(
+                    p.glow.surface_triangles().flatten().any(|at| {
+                        let x = (at - root).dot(outward);
+                        x > 0.006 && x < seat
+                    }),
+                    "an eye must enter its support, not simply sit outside it"
+                );
+            }
+        }
+    }
 
     #[test]
     fn medusa_serpent_root_caps_are_inside_their_scalp_support() {
@@ -1693,7 +1772,9 @@ fn profiled_segment(b: &mut Builder, end: Vec3, root: f32, belly: f32, joint: f3
         path.push(core_path[4] + axis * joint * 0.55 * angle.sin());
         radii.push(core_radii[4] * angle.cos().max(0.0));
     }
-    b.tube_framed(&path, &radii, 16, &|_, _, _| color, Some(Vec3::X));
+    // This muscle profile has uniform pigment. Keep the authored rings
+    // and curvature tolerance, without extra samples for a paint map.
+    b.tube_framed_gradient(&path, &radii, 16, [color; 2], Vec3::X);
 }
 
 /// A hanging, opposable claw hand: broad palm, four separate curved fingers,

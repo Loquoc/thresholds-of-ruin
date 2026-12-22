@@ -721,17 +721,18 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                         root + Vec3::new(side * 0.09 - curl + 0.02 * rand(8, k), -len, -0.06),
                     ];
                     let r = 0.03 + 0.012 * rand(9, k);
-                    tube(
-                        &mut p.matte,
+                    p.matte.tube_framed_gradient(
                         &path,
                         &[
-                            (r, r * 0.7),
-                            (r * 1.1, r * 0.8),
-                            (r, r * 0.7),
-                            (r * 0.6, r * 0.5),
-                            (0.003, 0.003),
+                            Vec2::new(r, r * 0.7),
+                            Vec2::new(r * 1.1, r * 0.8),
+                            Vec2::new(r, r * 0.7),
+                            Vec2::new(r * 0.6, r * 0.5),
+                            Vec2::splat(0.003),
                         ],
-                        shade,
+                        10,
+                        [shade; 2],
+                        Vec3::X,
                     );
                 } else {
                     let path = [
@@ -739,11 +740,16 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                         root + Vec3::new(0.0, 0.06, -0.035),
                         root + Vec3::new(0.0, 0.1, -0.06),
                     ];
-                    tube(
-                        &mut p.matte,
+                    p.matte.tube_framed_gradient(
                         &path,
-                        &[(0.016, 0.03), (0.014, 0.026), (0.002, 0.004)],
-                        shade,
+                        &[
+                            Vec2::new(0.016, 0.03),
+                            Vec2::new(0.014, 0.026),
+                            Vec2::new(0.002, 0.004),
+                        ],
+                        10,
+                        [shade; 2],
+                        Vec3::X,
                     );
                 }
             }
@@ -891,16 +897,23 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         for k in 0..strands {
             let a = (k as f32 - (strands - 1) as f32 * 0.5) * 0.11;
             let sway = (k as f32 * 1.7).sin() * 0.03;
-            tube(
-                &mut p.matte,
+            let shade = mane * (0.8 + 0.4 * rand(13, k));
+            p.matte.tube_framed_gradient(
                 &[
                     Vec3::new(0.0, -0.1, -0.08),
                     Vec3::new(a * 0.12, -0.26, -0.15),
                     Vec3::new(a * 0.25 + sway, -0.42, -0.16),
                     Vec3::new(a * 0.32 + sway, -0.56, -0.12),
                 ],
-                &[(0.034, 0.034), (0.034, 0.03), (0.024, 0.02), (0.002, 0.002)],
-                mane * (0.8 + 0.4 * rand(13, k)),
+                &[
+                    Vec2::splat(0.034),
+                    Vec2::new(0.034, 0.03),
+                    Vec2::new(0.024, 0.02),
+                    Vec2::splat(0.002),
+                ],
+                10,
+                [shade; 2],
+                Vec3::X,
             );
         }
     });

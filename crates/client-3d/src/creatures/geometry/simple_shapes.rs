@@ -15,7 +15,7 @@ pub(super) fn stone(b: &mut Builder, center: Vec3, half: Vec3, color: Vec3, key:
     // Preserve the original slab triangles and fit the accent separately:
     // no self-support, and no extra allocation for undecorated small blocks.
     let mut wear = b.empty_like();
-    let side = if key % 2 == 0 { 1.0 } else { -1.0 };
+    let side = if key.is_multiple_of(2) { 1.0 } else { -1.0 };
     stone_fracture(
         &mut wear,
         &slab,
@@ -328,15 +328,21 @@ pub(super) fn hair_tufts(
         let length = radius * (0.7 + rand(seed, k + 100) * 0.4);
         let w = radius * (0.36 + rand(seed, k + 150) * 0.1);
         // Each lock lies along the head, lifting a little before it falls.
-        tube(
-            &mut p.matte,
+        let pigment = color * (0.92 + rand(seed, k + 200) * 0.16);
+        p.matte.tube_framed_gradient(
             &[
                 root,
                 root + out * length * 0.5 + Vec3::Y * length * 0.05,
                 root + out * length - Vec3::Y * length * 0.45,
             ],
-            &[(w, w * 0.6), (w * 0.8, w * 0.5), (0.003, 0.003)],
-            color * (0.92 + rand(seed, k + 200) * 0.16),
+            &[
+                Vec2::new(w, w * 0.6),
+                Vec2::new(w * 0.8, w * 0.5),
+                Vec2::splat(0.003),
+            ],
+            10,
+            [pigment; 2],
+            Vec3::X,
         );
     }
 }
@@ -377,7 +383,7 @@ pub(super) fn feather(p: &mut Parts, root: Vec3, out: Vec3, length: f32, width: 
         Vec2::new(0.002, 0.002),
     ];
     p.matte
-        .tube(&path, &radii, 6, &|_, _, t| color * (1.0 - 0.18 * t));
+        .tube_framed_gradient(&path, &radii, 6, [color, color * 0.82], Vec3::X);
 }
 
 /// Eyes with whites, a coloured iris, a pupil and a catchlight, set a

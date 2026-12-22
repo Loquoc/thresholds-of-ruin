@@ -301,11 +301,13 @@ impl Recipe {
                         if clearance.needed() {
                             // Fit the entire helmet assembly together: the
                             // shell, rim, visor, vents and plume share one map.
-                            let mut authored = Parts::default();
-                            authored.matte = p.matte.empty_like();
-                            authored.metal = p.metal.empty_like();
-                            authored.steel = p.steel.empty_like();
-                            authored.gold = p.gold.empty_like();
+                            let mut authored = Parts {
+                                matte: p.matte.empty_like(),
+                                metal: p.metal.empty_like(),
+                                steel: p.steel.empty_like(),
+                                gold: p.gold.empty_like(),
+                                ..default()
+                            };
                             authored.set_transform(Affine3A::IDENTITY);
                             native_helm(&mut authored, l, fem);
                             for (target, source) in [
@@ -1327,33 +1329,6 @@ mod earring_tests {
                 Recipe::resolve(&royal).key(&royal)
             );
         }
-    }
-
-    #[test]
-    fn nymph_anatomy_does_not_emit_removable_leaf_crown() {
-        let native = Look::with_choice(
-            CreatureModel::Nymph,
-            17,
-            Some(Variant {
-                woman: true,
-                ..default()
-            }),
-        );
-        let mut covered = native.clone();
-        let mut outfit = Outfit::worn(&native);
-        outfit.head = Headwear::Helm;
-        covered.outfit = Some(outfit);
-        let count = |look: &Look| {
-            let mut parts = Parts::default();
-            rogue::head_details(&mut parts, look);
-            mesh_index_count(parts)
-        };
-        assert!(count(&covered) > 0, "pointed ears remain anatomy");
-        assert_eq!(
-            count(&native),
-            count(&covered),
-            "removable crown must not be emitted by anatomy"
-        );
     }
 
     #[test]

@@ -67,7 +67,7 @@ fn vane_rows(width: f32, striped: bool) -> VaneRows {
     if striped {
         return VaneRows::uniform();
     }
-    let tolerance = (width * 0.03).min(0.001).max(0.000001);
+    let tolerance = (width * 0.03).clamp(0.000001, 0.001);
     let mut rows = VaneRows {
         values: [0.0; FULL_STEPS + 1],
         len: 1,
