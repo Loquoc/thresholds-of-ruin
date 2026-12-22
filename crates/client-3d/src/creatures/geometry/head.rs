@@ -534,15 +534,6 @@ impl Recipe {
                             hobgoblin_mohawk(&mut p.matte);
                         }
                     }
-                    Style::Zombie => {
-                        p.matte.blob(
-                            Vec3::new(-0.06, 0.2, 0.08),
-                            Vec3::new(0.025, 0.02, 0.015),
-                            2,
-                            0.3,
-                            Vec3::new(0.35, 0.12, 0.1),
-                        );
-                    }
                     Style::Vampire => {} // The widow’s peak belongs to scalp hair.
                     _ if !fit_face_before_headwear => rogue::head_details(p, l),
                     _ => {}

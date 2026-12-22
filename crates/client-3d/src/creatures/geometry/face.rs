@@ -367,6 +367,29 @@ fn fitted_upper_canines(
     }
 }
 
+fn weathered_brow(at: Vec3, normal: Vec3) -> f32 {
+    use super::surface::pigment_edge;
+    // A thin angled mark on the same forehead surface as the rest of the
+    // skin. Facing limits the pigment to the temple rather than the scalp.
+    let y = at.y - 0.199;
+    let span = Vec2::new((at.x + 0.058 - 0.50 * y) / 0.015, y / 0.029);
+    (1.0 - pigment_edge(span.length_squared(), 0.85, 0.40)) * pigment_edge(normal.z, 0.23, 0.17)
+}
+
+#[cfg(test)]
+#[test]
+fn zombie_brow_mark_is_angled_local_and_front_facing() {
+    let center = Vec3::new(-0.058, 0.199, 0.085);
+    assert_eq!(weathered_brow(center, Vec3::Z), 1.0);
+    assert_eq!(weathered_brow(center, Vec3::NEG_Z), 0.0);
+    assert_eq!(weathered_brow(center + Vec3::X * 0.116, Vec3::Z), 0.0);
+    assert!(
+        weathered_brow(center + Vec3::new(0.010, 0.020, 0.0), Vec3::Z)
+            > weathered_brow(center + Vec3::new(-0.010, 0.020, 0.0), Vec3::Z)
+    );
+    assert!((0.1..0.9).contains(&weathered_brow(center + Vec3::X * 0.014, Vec3::Z)));
+}
+
 pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     let fem = l.v.woman;
     let face = l.skin;
@@ -407,7 +430,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         Vec3::new(0.125, 0.3, 0.14)
             .max(EarAnatomy::default().center(1.0) + EarAnatomy::default().radii),
         0.0055,
-        &|at, _| {
+        &|at, normal| {
             let mouth_y = mouth_height(at.x);
             let front = ((at.z - 0.075) / 0.015).clamp(0.0, 1.0);
             let lip =
@@ -434,6 +457,14 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                     * 0.6,
             );
             let base = face.lerp(flush, cheek.max(warm * 0.6)).lerp(lips, lip);
+            let base = if l.style == Style::Zombie {
+                base.lerp(
+                    Vec3::new(0.32, 0.15, 0.12),
+                    weathered_brow(at, normal) * 0.78,
+                )
+            } else {
+                base
+            };
             base * mottle
         },
     );
