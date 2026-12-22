@@ -102,19 +102,31 @@ pub(super) fn floater(kit: &mut Kit, lift: Entity, look: &Look) {
             );
             p.accent = Some(aura);
         } else {
-            // Shaded outer petals frame the luminous heart and curling tongues.
-            for k in 0..6 {
+            // Overlapping outer tongues converge below the glowing heart
+            // and climb past it at staggered heights. Their flat profiles
+            // follow the core's circumference, not a fixed world axis;
+            // the rising pigment ramp reads as flame rather than petals.
+            for (k, height) in [0.16, 0.30, 0.20, 0.35, 0.17, 0.28].into_iter().enumerate() {
                 let a = k as f32 * TAU / 6.0 + 0.3;
                 let out = Vec3::new(a.cos(), 0.0, a.sin());
-                tube(
-                    &mut p.matte,
+                let across = Vec3::Y.cross(out);
+                let curl = across * if k.is_multiple_of(2) { 0.055 } else { -0.04 };
+                p.matte.tube_framed_gradient(
                     &[
-                        out * 0.05 - Vec3::Y * 0.09,
-                        out * 0.19 + Vec3::Y * 0.02,
-                        out * 0.12 + Vec3::Y * 0.17,
+                        out * 0.025 - Vec3::Y * 0.12,
+                        out * 0.125 - Vec3::Y * 0.025,
+                        out * 0.12 + Vec3::Y * height * 0.45 + curl * 0.35,
+                        out * 0.07 + Vec3::Y * height + curl,
                     ],
-                    &[(0.05, 0.02), (0.06, 0.025), (0.004, 0.004)],
-                    Vec3::new(0.85, 0.22, 0.035),
+                    &[
+                        Vec2::new(0.045, 0.036),
+                        Vec2::new(0.074, 0.048),
+                        Vec2::new(0.044, 0.031),
+                        Vec2::splat(0.003),
+                    ],
+                    10,
+                    [Vec3::new(0.70, 0.11, 0.025), Vec3::new(1.0, 0.47, 0.07)],
+                    across,
                 );
             }
         }
@@ -216,6 +228,52 @@ pub(super) fn floater(kit: &mut Kit, lift: Entity, look: &Look) {
 mod tests {
     use super::*;
     use crate::creatures::rogue_tests::spawn_one;
+
+    #[test]
+    fn wisp_outer_flames_carry_a_rising_pigment_ramp_around_the_heart() {
+        use bevy::mesh::VertexAttributeValues;
+        let (world, rig, _, meshes) = spawn_one(&Look::of(CreatureModel::Wisp, 42));
+        let core = rig.joint(J::Core).unwrap();
+        let mut base = false;
+        let mut tip = false;
+        let mut widest = 0.0f32;
+        // The authored palette uses sRGB, but emitted vertex colors are
+        // decoded to linear light before rendering.
+        let warm_base = Color::srgb(0.0, 0.22, 0.0).to_linear().green;
+        let warm_tip = Color::srgb(0.0, 0.34, 0.0).to_linear().green;
+        // The outer flame belongs directly to the core. Exclude its
+        // independently instanced luminous tongues and heart attachment.
+        for child in world.get::<Children>(core).unwrap().iter() {
+            let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("outer flame positions");
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("outer flame pigments");
+            };
+            for (&p, &color) in positions.iter().zip(colors) {
+                let p = Vec3::from(p);
+                assert!(p.is_finite());
+                widest = widest.max(p.with_y(0.0).length());
+                base |= p.y < -0.075 && color[1] < warm_base;
+                tip |= p.y > 0.31 && color[1] > warm_tip;
+            }
+        }
+        assert!(
+            base && tip,
+            "the outer flame must rise and warm toward its tips"
+        );
+        assert!(
+            (0.14..0.24).contains(&widest),
+            "the outer flame must frame its luminous heart: {widest:.3}"
+        );
+    }
 
     #[test]
     fn wisp_tongues_share_one_mesh_and_stay_rooted_to_the_heart() {
