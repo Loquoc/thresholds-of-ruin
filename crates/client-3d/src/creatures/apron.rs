@@ -102,27 +102,76 @@ fn intersection(support: [Vec3; 3], cloth: [Vec3; 3]) -> impl Iterator<Item = Ve
     }
     polygon.into_iter().take(len)
 }
-fn plane_depth(tri: [Vec3; 3], xy: Vec2) -> Option<f32> {
-    let [a, b, c] = tri;
-    let v = (b - a).truncate();
-    let w = (c - a).truncate();
-    let q = xy - a.truncate();
-    let d = v.perp_dot(w);
-    (d.abs() > 1e-10)
-        .then(|| a.z + q.perp_dot(w) / d * (b.z - a.z) + v.perp_dot(q) / d * (c.z - a.z))
+/// The projected plane is invariant during a single cloth-face query.
+/// Keep the same arithmetic/order as the scalar depth calculation.
+struct ContactPlane {
+    a: Vec3,
+    v: Vec2,
+    w: Vec2,
+    det: f32,
+    dz_b: f32,
+    dz_c: f32,
 }
-fn cells(tri: [Vec3; 3]) -> impl Iterator<Item = (i32, i32)> {
-    let lo = tri
-        .into_iter()
-        .fold(Vec2::splat(f32::INFINITY), |a, p| a.min(p.truncate()));
-    let hi = tri
-        .into_iter()
-        .fold(Vec2::splat(f32::NEG_INFINITY), |a, p| a.max(p.truncate()));
-    let x0 = (lo.x / CELL).floor() as i32;
-    let x1 = (hi.x / CELL).floor() as i32;
-    let y0 = (lo.y / CELL).floor() as i32;
-    let y1 = (hi.y / CELL).floor() as i32;
-    (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+
+impl ContactPlane {
+    fn new(tri: [Vec3; 3]) -> Option<Self> {
+        let [a, b, c] = tri;
+        let v = (b - a).truncate();
+        let w = (c - a).truncate();
+        let det = v.perp_dot(w);
+        (det.abs() > 1e-10).then_some(Self {
+            a,
+            v,
+            w,
+            det,
+            dz_b: b.z - a.z,
+            dz_c: c.z - a.z,
+        })
+    }
+
+    fn depth(&self, xy: Vec2) -> f32 {
+        let q = xy - self.a.truncate();
+        self.a.z
+            + q.perp_dot(self.w) / self.det * self.dz_b
+            + self.v.perp_dot(q) / self.det * self.dz_c
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FaceBounds {
+    low: Vec3,
+    high: Vec3,
+}
+
+impl FaceBounds {
+    fn new(tri: [Vec3; 3]) -> Self {
+        let [a, b, c] = tri;
+        Self {
+            low: a.min(b).min(c),
+            high: a.max(b).max(c),
+        }
+    }
+
+    fn may_contact(self, support: Self) -> bool {
+        // A projected support point is a convex combination of its
+        // triangle vertices; it cannot exceed the support's max Z.
+        // Likewise the apron plane within its own triangle cannot be
+        // shallower than min Z. Leave a conservative rounding allowance.
+        const EPS: f32 = 0.00001;
+        support.high.x + EPS >= self.low.x
+            && self.high.x + EPS >= support.low.x
+            && support.high.y + EPS >= self.low.y
+            && self.high.y + EPS >= support.low.y
+            && support.high.z + GAP + EPS >= self.low.z
+    }
+
+    fn cells(self) -> impl Iterator<Item = (i32, i32)> {
+        let x0 = (self.low.x / CELL).floor() as i32;
+        let x1 = (self.high.x / CELL).floor() as i32;
+        let y0 = (self.low.y / CELL).floor() as i32;
+        let y1 = (self.high.y / CELL).floor() as i32;
+        (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+    }
 }
 fn slope_majorant(xy: &[Vec2], required: &[f32]) -> Vec<f32> {
     // Zero-demand nodes can never improve the outward-only maximum (it
@@ -173,10 +222,12 @@ fn solve(
         .fold(Vec2::splat(f32::NEG_INFINITY), |a, p| a.max(*p));
     let low = (low / CELL).floor().as_ivec2();
     let high = (high / CELL).floor().as_ivec2();
+    let support_bounds: Vec<_> = support.iter().copied().map(FaceBounds::new).collect();
     let mut bins: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    for (i, tri) in support.iter().enumerate() {
-        for cell in
-            cells(*tri).filter(|&(x, y)| x >= low.x && x <= high.x && y >= low.y && y <= high.y)
+    for (i, bounds) in support_bounds.iter().copied().enumerate() {
+        for cell in bounds
+            .cells()
+            .filter(|&(x, y)| x >= low.x && x <= high.x && y >= low.y && y <= high.y)
         {
             bins.entry(cell).or_default().push(i);
         }
@@ -185,11 +236,12 @@ fn solve(
     let mut candidates = Vec::new();
     for face in faces {
         let tri = face.map(|i| base[i]);
-        if plane_depth(tri, tri[0].truncate()).is_none() {
+        let Some(plane) = ContactPlane::new(tri) else {
             continue;
-        }
+        };
+        let bounds = FaceBounds::new(tri);
         candidates.clear();
-        for cell in cells(tri) {
+        for cell in bounds.cells() {
             if let Some(v) = bins.get(&cell) {
                 candidates.extend(v.iter().copied());
             }
@@ -198,9 +250,11 @@ fn solve(
         candidates.dedup();
         let mut shift = 0.0f32;
         for &index in &candidates {
+            if !bounds.may_contact(support_bounds[index]) {
+                continue;
+            }
             for p in intersection(support[index], tri) {
-                shift = shift
-                    .max(p.z + GAP - plane_depth(tri, p.truncate()).expect("nondegenerate face"));
+                shift = shift.max(p.z + GAP - plane.depth(p.truncate()));
             }
         }
         if shift > 0.0 {
@@ -594,6 +648,48 @@ mod tests {
                 .collect();
             assert_eq!(super::slope_majorant(&xy, &required), expected);
         }
+    }
+
+    #[test]
+    fn face_bounds_only_cull_noncontributing_support_and_plane_depth_stays_exact() {
+        fn reference_depth(tri: [Vec3; 3], xy: Vec2) -> Option<f32> {
+            let [a, b, c] = tri;
+            let v = (b - a).truncate();
+            let w = (c - a).truncate();
+            let q = xy - a.truncate();
+            let d = v.perp_dot(w);
+            (d.abs() > 1e-10)
+                .then(|| a.z + q.perp_dot(w) / d * (b.z - a.z) + v.perp_dot(q) / d * (c.z - a.z))
+        }
+        let mut state = 0x8772u32;
+        let mut component = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((state >> 24) as f32 - 128.0) / 128.0
+        };
+        let mut culled = 0;
+        let mut contributing = 0;
+        for _ in 0..4096 {
+            let support = std::array::from_fn(|_| Vec3::new(component(), component(), component()));
+            let cloth = std::array::from_fn(|_| Vec3::new(component(), component(), component()));
+            let Some(plane) = super::ContactPlane::new(cloth) else {
+                continue;
+            };
+            let mut shift = 0.0_f32;
+            for point in super::intersection(support, cloth) {
+                let expected = reference_depth(cloth, point.truncate()).unwrap();
+                assert_eq!(plane.depth(point.truncate()), expected);
+                shift = shift.max(point.z + super::GAP - expected);
+            }
+            if !super::FaceBounds::new(cloth).may_contact(super::FaceBounds::new(support)) {
+                culled += 1;
+                assert_eq!(shift, 0.0, "nonconservative contact bound");
+            }
+            contributing += usize::from(shift > 0.0);
+        }
+        assert!(
+            culled > 100 && contributing > 100,
+            "both branches exercised"
+        );
     }
 
     #[test]
