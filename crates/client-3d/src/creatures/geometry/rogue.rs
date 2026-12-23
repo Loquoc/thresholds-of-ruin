@@ -404,18 +404,30 @@ fn tusk(p: &mut Parts, side: f32, height: f32, radius: f32) {
     tube(&mut p.matte, &path, &radii, BONE);
 }
 
-/// A shaved scalp with a tied topknot and tail, as the orcs and trolls wear.
-fn topknot(p: &mut Parts, l: &Look, wild: bool) {
+/// A tied crest can finish in a narrow tail, a compact gathered fall, or
+/// wider loose locks, while sharing the fitted scalp and tie geometry.
+#[derive(Clone, Copy)]
+pub(super) enum TopknotStyle {
+    Tied,
+    Gathered,
+    Wild,
+}
+
+/// A shaved scalp with a combed crest, tie, and fitted tail.
+pub(super) fn topknot(p: &mut Parts, l: &Look, style: TopknotStyle) {
+    if !hair_shows(l) {
+        return;
+    }
     // Species hair uses the same resolved crown fit as ordinary hairstyles.
     // Only hair is mapped; ears, tusks and the face keep their own geometry.
     hair_envelope::emit(p, l, |p| authored_topknot_crown(p, l));
-    hair_envelope::emit_refined(p, l, |p| authored_topknot_tail(p, l, wild));
+    hair_envelope::emit_refined(p, l, |p| authored_topknot_tail(p, l, style));
 }
 
 #[cfg(test)]
-fn authored_topknot(p: &mut Parts, l: &Look, wild: bool) {
+fn authored_topknot(p: &mut Parts, l: &Look, style: TopknotStyle) {
     authored_topknot_crown(p, l);
-    authored_topknot_tail(p, l, wild);
+    authored_topknot_tail(p, l, style);
 }
 
 const TOPKNOT_SCALP_CENTER: Vec3 = Vec3::new(0.0, 0.205, -0.02);
@@ -473,21 +485,27 @@ fn topknot_crest(b: &mut Builder, c: Vec3) {
     }
 }
 
-fn authored_topknot_tail(p: &mut Parts, l: &Look, wild: bool) {
+fn authored_topknot_tail(p: &mut Parts, l: &Look, style: TopknotStyle) {
     let c = hair_color(l);
     let knot = TOPKNOT_TIE;
-    let strands = if wild { 4 } else { 1 };
+    // Number, spread, length and thickness describe the fall, not the
+    // wearer. Keep the original tied and wild profiles unchanged.
+    let (strands, spacing, fall, width) = match style {
+        TopknotStyle::Tied => (1, 0.035, 1.0, 0.034),
+        TopknotStyle::Gathered => (3, 0.018, 0.78, 0.026),
+        TopknotStyle::Wild => (4, 0.035, 1.0, 0.03),
+    };
     for k in 0..strands {
-        let spread = (k as f32 - (strands - 1) as f32 * 0.5) * 0.035;
+        let spread = (k as f32 - (strands - 1) as f32 * 0.5) * spacing;
         lock(
             &mut p.matte,
             &[
                 knot + Vec3::new(spread * 0.3, -0.01, -0.035),
-                knot + Vec3::new(spread, -0.04, -0.08),
-                knot + Vec3::new(spread * 1.5, -0.13, -0.1),
-                knot + Vec3::new(spread * 1.8, -0.24, -0.08),
+                knot + Vec3::new(spread, -0.04 * fall, -0.08),
+                knot + Vec3::new(spread * 1.5, -0.13 * fall, -0.1),
+                knot + Vec3::new(spread * 1.8, -0.24 * fall, -0.08),
             ],
-            if wild { 0.03 } else { 0.034 },
+            width,
             0.022,
             c * (0.92 + 0.1 * k as f32),
         );
@@ -512,17 +530,23 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
                 pointed_ear(p, l, side, Vec3::new(0.17, 0.215, -0.06), 0.026);
                 tusk(p, side, if fem { 0.035 } else { 0.05 }, 0.011);
             }
-            if hair_shows(l) {
-                topknot(p, l, fem);
-            }
+            topknot(
+                p,
+                l,
+                if fem {
+                    TopknotStyle::Wild
+                } else {
+                    TopknotStyle::Tied
+                },
+            );
         }
         Style::Troll => {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.24, 0.2, -0.08), 0.03);
                 tusk(p, side, 0.04, 0.012);
             }
-            if l.model != CreatureModel::BileDemon && hair_shows(l) {
-                topknot(p, l, true);
+            if l.model != CreatureModel::BileDemon {
+                topknot(p, l, TopknotStyle::Wild);
             }
         }
         Style::Leprechaun => {
@@ -4250,70 +4274,99 @@ mod topknot_fit_tests {
     }
 
     #[test]
+    fn topknot_coverage_suppresses_the_complete_recipe_not_just_the_crest() {
+        for (model, woman, style) in [
+            (CreatureModel::Orc, false, TopknotStyle::Tied),
+            (CreatureModel::Troll, true, TopknotStyle::Wild),
+            (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
+        ] {
+            let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+            let mut original = Parts::default();
+            topknot(&mut original, &native, style);
+            assert!(original.matte.surface_triangles().count() > 0);
+            for item in ["helm", "fedora", "iron-skull-cap", "hooded-cloak"] {
+                let mut gear = Equipment::default();
+                gear.select(item).unwrap();
+                let equipped = native.clone().equipped(gear);
+                assert!(!hair_shows(&equipped), "{item}");
+                let mut covered = Parts::default();
+                topknot(&mut covered, &equipped, style);
+                assert_eq!(covered.matte.surface_triangles().count(), 0, "{model:?}/{item}");
+                let mut restored = Parts::default();
+                topknot(&mut restored, &equipped.equipped(Equipment::default()), style);
+                original.matte.assert_same_recipe(&restored.matte);
+            }
+        }
+    }
+
+    #[test]
     fn topknot_fitting_preserves_exposed_tail_and_bare_recipe() {
-        for model in [CreatureModel::Orc, CreatureModel::Troll] {
-            for woman in [false, true] {
-                let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
-                let wild = woman || model == CreatureModel::Troll;
-                let mut original = Parts::default();
-                authored_topknot(&mut original, &native, wild);
-                let mut bare = Parts::default();
-                topknot(&mut bare, &native, wild);
-                original.matte.assert_same_recipe(&bare.matte);
-                for wardrobe in [Wardrobe::Pirate, Wardrobe::Witch, Wardrobe::Juliet] {
-                    let dressed = native.clone().dressed(wardrobe);
-                    let envelope = hair_envelope::HairEnvelope::for_look(&dressed).unwrap();
-                    let mut fitted = Parts::default();
-                    topknot(&mut fitted, &dressed, wild);
-                    let raw: Vec<_> = original.matte.surface_triangles().collect();
-                    let actual: Vec<_> = fitted.matte.surface_triangles().collect();
-                    eprintln!(
-                        "{model:?}/{woman}/{wardrobe:?}: raw={} fitted={}",
-                        raw.len(),
-                        actual.len()
-                    );
-                    assert!(actual.len() >= raw.len());
-                    assert!(actual.len() < raw.len() * 20, "bounded local refinement");
-                    let key = |p: &Vec3| {
-                        (
-                            (p.x * 1e7).round() as i32,
-                            (p.y * 1e7).round() as i32,
-                            (p.z * 1e7).round() as i32,
-                        )
+        for (model, woman, style) in [
+            (CreatureModel::Orc, false, TopknotStyle::Tied),
+            (CreatureModel::Orc, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, false, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Wild),
+            (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
+        ] {
+            let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+            let mut original = Parts::default();
+            authored_topknot(&mut original, &native, style);
+            let mut bare = Parts::default();
+            topknot(&mut bare, &native, style);
+            original.matte.assert_same_recipe(&bare.matte);
+            for wardrobe in [Wardrobe::Pirate, Wardrobe::Witch, Wardrobe::Juliet] {
+                let dressed = native.clone().dressed(wardrobe);
+                let envelope = hair_envelope::HairEnvelope::for_look(&dressed).unwrap();
+                let mut fitted = Parts::default();
+                topknot(&mut fitted, &dressed, style);
+                let raw: Vec<_> = original.matte.surface_triangles().collect();
+                let actual: Vec<_> = fitted.matte.surface_triangles().collect();
+                eprintln!(
+                    "{model:?}/{woman}/{wardrobe:?}: raw={} fitted={}",
+                    raw.len(),
+                    actual.len()
+                );
+                assert!(actual.len() >= raw.len());
+                assert!(actual.len() < raw.len() * 20, "bounded local refinement");
+                let key = |p: &Vec3| {
+                    (
+                        (p.x * 1e7).round() as i32,
+                        (p.y * 1e7).round() as i32,
+                        (p.z * 1e7).round() as i32,
+                    )
+                };
+                let points: std::collections::BTreeSet<_> =
+                    actual.iter().flatten().map(key).collect();
+                assert!(actual.iter().flatten().all(|p| p.is_finite()));
+                let mut retained = 0;
+                for a in raw.iter().flatten() {
+                    if a.y <= envelope.transition() {
+                        assert!(points.contains(&key(a)), "exposed tail must stay authored");
+                        retained += 1;
+                    }
+                }
+                assert!(retained > 30);
+                let mut restored = Parts::default();
+                topknot(&mut restored, &dressed.dressed(Wardrobe::Native), style);
+                original.matte.assert_same_recipe(&restored.matte);
+                let mut meshes = Assets::<Mesh>::default();
+                let mut materials = Assets::<StandardMaterial>::default();
+                let model = fitted.finish(
+                    &mut meshes,
+                    &crate::props::PropMaterials::new(&mut materials),
+                );
+                assert!(!model.parts.is_empty());
+                for part in &model.parts {
+                    let mesh = meshes.get(&part.mesh).unwrap();
+                    let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+                    else {
+                        panic!("hair normals");
                     };
-                    let points: std::collections::BTreeSet<_> =
-                        actual.iter().flatten().map(key).collect();
-                    assert!(actual.iter().flatten().all(|p| p.is_finite()));
-                    let mut retained = 0;
-                    for a in raw.iter().flatten() {
-                        if a.y <= envelope.transition() {
-                            assert!(points.contains(&key(a)), "exposed tail must stay authored");
-                            retained += 1;
-                        }
-                    }
-                    assert!(retained > 30);
-                    let mut restored = Parts::default();
-                    topknot(&mut restored, &dressed.dressed(Wardrobe::Native), wild);
-                    original.matte.assert_same_recipe(&restored.matte);
-                    let mut meshes = Assets::<Mesh>::default();
-                    let mut materials = Assets::<StandardMaterial>::default();
-                    let model = fitted.finish(
-                        &mut meshes,
-                        &crate::props::PropMaterials::new(&mut materials),
-                    );
-                    assert!(!model.parts.is_empty());
-                    for part in &model.parts {
-                        let mesh = meshes.get(&part.mesh).unwrap();
-                        let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
-                            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-                        else {
-                            panic!("hair normals");
-                        };
-                        assert!(normals.iter().all(|n| {
-                            let n = Vec3::from_array(*n);
-                            n.is_finite() && (n.length() - 1.0).abs() < 0.001
-                        }));
-                    }
+                    assert!(normals.iter().all(|n| {
+                        let n = Vec3::from_array(*n);
+                        n.is_finite() && (n.length() - 1.0).abs() < 0.001
+                    }));
                 }
             }
         }
@@ -4321,45 +4374,49 @@ mod topknot_fit_tests {
 
     #[test]
     fn species_topknots_clear_resolved_hat_lining() {
-        for model in [CreatureModel::Orc, CreatureModel::Troll] {
-            for woman in [false, true] {
-                for (wardrobe, profile) in [
-                    (Wardrobe::Pirate, crown_parts::CrownProfile::tricorn()),
-                    (Wardrobe::Witch, crown_parts::CrownProfile::witch_hat()),
-                    (Wardrobe::Juliet, crown_parts::CrownProfile::veiled()),
-                ] {
-                    let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }))
-                        .dressed(wardrobe);
-                    assert!(hair_shows(&look));
-                    let mut shell = Builder::default();
-                    profile.emit(&mut shell, Vec3::ONE);
-                    for smooth in [false, true] {
-                        let mut p = Parts::default();
-                        if smooth {
-                            p.soften();
-                        }
-                        topknot(&mut p, &look, woman || model == CreatureModel::Troll);
-                        let center = profile.cranium.center;
-                        let mut witnesses = 0;
-                        for tri in p.matte.surface_triangles() {
-                            for at in [
-                                tri[0],
-                                (tri[0] + tri[1]) * 0.5,
-                                (tri[0] + tri[1] + tri[2]) / 3.0,
-                            ] {
-                                if at.y < profile.opening + 0.002 {
-                                    continue;
-                                }
-                                let wall = shell
-                                    .inner_surface(center, (at - center).normalize())
-                                    .expect("actual hat lining");
-                                assert!(at.distance(center)+0.001 < wall.distance(center),
-                                    "{model:?}/{woman}/{wardrobe:?}/{smooth}: topknot crosses crown at {at:?}; fitted triangle={tri:?}");
-                                witnesses += 1;
-                            }
-                        }
-                        assert!(witnesses > 30, "nonempty covered topknot witnesses");
+        for (model, woman, style) in [
+            (CreatureModel::Orc, false, TopknotStyle::Tied),
+            (CreatureModel::Orc, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, false, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Wild),
+            (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
+        ] {
+            for (wardrobe, profile) in [
+                (Wardrobe::Pirate, crown_parts::CrownProfile::tricorn()),
+                (Wardrobe::Witch, crown_parts::CrownProfile::witch_hat()),
+                (Wardrobe::Juliet, crown_parts::CrownProfile::veiled()),
+            ] {
+                let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }))
+                    .dressed(wardrobe);
+                assert!(hair_shows(&look));
+                let mut shell = Builder::default();
+                profile.emit(&mut shell, Vec3::ONE);
+                for smooth in [false, true] {
+                    let mut p = Parts::default();
+                    if smooth {
+                        p.soften();
                     }
+                    topknot(&mut p, &look, style);
+                    let center = profile.cranium.center;
+                    let mut witnesses = 0;
+                    for tri in p.matte.surface_triangles() {
+                        for at in [
+                            tri[0],
+                            (tri[0] + tri[1]) * 0.5,
+                            (tri[0] + tri[1] + tri[2]) / 3.0,
+                        ] {
+                            if at.y < profile.opening + 0.002 {
+                                continue;
+                            }
+                            let wall = shell
+                                .inner_surface(center, (at - center).normalize())
+                                .expect("actual hat lining");
+                            assert!(at.distance(center)+0.001 < wall.distance(center),
+                                "{model:?}/{woman}/{wardrobe:?}/{smooth}: topknot crosses crown at {at:?}; fitted triangle={tri:?}");
+                            witnesses += 1;
+                        }
+                    }
+                    assert!(witnesses > 30, "nonempty covered topknot witnesses");
                 }
             }
         }

@@ -531,34 +531,11 @@ impl Recipe {
                 match style {
                     Style::Hero => {}
                     Style::Hobgoblin => {
-                        let show_crest = rogue::hair_shows(l);
                         hobgoblin_ears(p, l, headwear);
                         hobgoblin_tusks(p, l);
-                        if show_crest && fem {
-                            let c = hair_color(l);
-                            p.matte.blob(
-                                Vec3::new(0.0, 0.28, -0.04),
-                                Vec3::new(0.035, 0.03, 0.035),
-                                1,
-                                0.0,
-                                c,
-                            );
-                            for k in 0..5 {
-                                let a = k as f32 * 1.25;
-                                lock(
-                                    &mut p.matte,
-                                    &[
-                                        Vec3::new(0.0, 0.29, -0.04),
-                                        Vec3::new(a.cos() * 0.05, 0.33, -0.05 + a.sin() * 0.05),
-                                        Vec3::new(a.cos() * 0.1, 0.27, -0.06 + a.sin() * 0.1),
-                                    ],
-                                    0.024,
-                                    0.014,
-                                    c,
-                                );
-                            }
-                        }
-                        if show_crest && !fem {
+                        if fem {
+                            rogue::topknot(p, l, rogue::TopknotStyle::Gathered);
+                        } else if rogue::hair_shows(l) {
                             hobgoblin_mohawk(&mut p.matte);
                         }
                     }
