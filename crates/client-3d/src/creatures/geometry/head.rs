@@ -135,19 +135,10 @@ impl Recipe {
                     7,
                 );
                 eyes(p, l.eyes, Vec3::new(0.0, 0.15, 0.13), 0.05, 0.022);
-                // The chin ends below the smile instead of hiding its middle.
-                // Wear chips inward from the face slab's .13 front plane.
-                let smile: [Vec2; 25] = std::array::from_fn(|i| {
-                    let u = i as f32 / 24.0 * 2.0 - 1.0;
-                    Vec2::new(u * 0.052, 0.085 + u * u * 0.01)
-                });
-                surface_stroke(
-                    &mut p.matte,
-                    &smile,
-                    0.003,
-                    &|at| (Vec3::new(at.x, at.y, 0.13), Vec3::Z),
-                    DARK * 2.0,
-                );
+                // Seat the expression on the actual chipped stone face.
+                // Project before absorbing the mark so it cannot support itself.
+                let smile = guardian_smile_mark(&p.matte);
+                p.matte.absorb(smile);
             }
             Style::Yeti => {
                 p.matte.blob(
@@ -542,6 +533,64 @@ impl Recipe {
                 }
             }
         }
+    }
+}
+
+/// Stone facial marks use the same surface-fitted graphic as slab fractures,
+/// rather than assuming that the nominal front plane survived bevels and wear.
+fn guardian_smile_mark(support: &Builder) -> Builder {
+    let path: [Vec2; 25] = std::array::from_fn(|i| {
+        let u = i as f32 / 24.0 * 2.0 - 1.0;
+        Vec2::new(u * 0.052, 0.085 + u * u * 0.01)
+    });
+    let mut mark = support.empty_like();
+    super::face::try_surface_mark(
+        &mut mark,
+        &path,
+        0.003,
+        &|at| {
+            support
+                .outer_surface(at.extend(0.0), Vec3::Z)
+                .map(|point| (point, Vec3::Z))
+        },
+        DARK * 2.0,
+    );
+    mark
+}
+
+#[cfg(test)]
+mod stone_face_tests {
+    use super::*;
+
+    #[test]
+    fn guardian_smile_follows_chipped_face_instead_of_nominal_plane() {
+        let look = Look::of(CreatureModel::Guardian, 42);
+        let mut support = Builder::default();
+        stone(
+            &mut support,
+            Vec3::Y * 0.15,
+            Vec3::new(0.13, 0.12, 0.13),
+            look.skin,
+            5,
+        );
+        stone(
+            &mut support,
+            Vec3::new(0.0, 0.052, 0.11),
+            Vec3::new(0.08, 0.022, 0.03),
+            look.skin * 0.75,
+            7,
+        );
+        let mark = guardian_smile_mark(&support);
+        assert_eq!(mark.surface_triangles().count(), 48);
+        let mut nominal_gap: f32 = 0.0;
+        for point in mark.surface_triangles().flatten() {
+            let actual = support.outer_surface(point.with_z(0.0), Vec3::Z).unwrap();
+            assert!((0.001..0.004).contains(&(point.z - actual.z)));
+            nominal_gap = nominal_gap.max(0.1325 - actual.z);
+        }
+        assert!(nominal_gap > 0.004, "old plane clearance: {nominal_gap}");
+        let unsupported = guardian_smile_mark(&Builder::default());
+        assert_eq!(unsupported.surface_triangles().count(), 0);
     }
 }
 
