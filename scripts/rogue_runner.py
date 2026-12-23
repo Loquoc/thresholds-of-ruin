@@ -9,7 +9,11 @@ from time import sleep
 
 from rogue_equipment_history import EquipmentHistory
 from rogue_player import Adventurer
-from tor_client_bot import Action, Decision, Direction, Outcome, Result, Session, TrainingRefused, Turn, describe_action
+from tor_client_bot import Action, Decision, Direction, Move, Outcome, Result, Session, TrainingRefused, Turn, Wait, describe_action
+
+
+# An invisible body can make the server refuse a step that looks open. Stop if other steps are refused too.
+MAX_REFUSED_STEPS = 5
 
 
 @dataclass(slots=True)
@@ -29,6 +33,12 @@ class SaveBackoff:
         delay = self.delays[self.refusals]
         self.refusals += 1
         return delay
+
+
+def is_refused_step(action: Action | None, result: Result) -> bool:
+    """True when the server definitely turned down one step before admitting it."""
+    return (isinstance(action, Move) and result.status is Outcome.REJECTED and result.code == "invalid_action"
+            and result.intention is None)
 
 
 def trace_result(result: Result) -> dict:
@@ -139,6 +149,26 @@ def trace_first_sightings(turn: Turn, floor: int, seen: set[tuple[int, str]]) ->
     }
 
 
+def trace_threats(turn: Turn) -> dict:
+    """List visible hostiles so an encounter can be followed without a full recording."""
+    if not turn.hostiles:
+        return {}
+    return {"hostiles": [
+        {"target": foe.target, "name": foe.name, "distance": turn.distance_to(foe), "contact": turn.in_contact(foe)}
+        for foe in turn.hostiles
+    ]}
+
+
+def trace_supplies(turn: Turn) -> dict:
+    """Name what the player still carried when the run ended, including unused means of escape."""
+    worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
+    return {"carried": [
+        {"item": item.identity or item.name, "category": item.category, "quantity": item.quantity,
+         "recognized": item.identity is not None, "worn": item.target in worn}
+        for item in turn.inventory
+    ]}
+
+
 def trace_decision(decision: Decision, player: Adventurer, *, record_decisions: bool) -> dict:
     """Describe what was visible when the player chose the current action."""
     turn = decision.turn
@@ -155,6 +185,7 @@ def trace_decision(decision: Decision, player: Adventurer, *, record_decisions: 
         **({"stalled": True} if decision.stalled else {}),
         **trace_previous_intention(turn, decision.previous),
         **trace_health(turn),
+        **trace_threats(turn),
         "events_since_previous_action": decision.combat.records(),
     }
 
@@ -170,6 +201,8 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
     detail: dict[str, object] = {}
     equipment = EquipmentHistory()
     save_backoff = SaveBackoff()
+    refused_steps = 0
+    refused_action: Action | None = None
     seen_hostiles: set[tuple[int, str]] = set()
     if decisions is None:
         decisions = game.decisions(include_stalls=True)
@@ -209,6 +242,9 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
                 elif reason == "no_disclosed_route":
                     detail["navigation"] = trace_navigation(turn, player)
                 break
+            if action == refused_action:
+                # A refused step takes no time, so let the unseen obstacle move on.
+                action, reason = Wait(), "wait_after_refusal"
             if before_submit is not None:
                 action, reason = before_submit(turn, player, action, reason)
             result = turn.submit(action)
@@ -228,8 +264,14 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
             # observes the server again and the policy chooses from that fresh view.
             sleep(delay)
             continue
+        if refused_steps < MAX_REFUSED_STEPS and count < budget and is_refused_step(action, result):
+            player.step_refused(turn, action)
+            refused_steps += 1
+            refused_action = action
+            continue
         if result.status is Outcome.CONFIRMED:
             if action is not None:
+                refused_steps, refused_action = 0, None
                 player.admitted(turn, action, result, reason=reason)
                 equipment.admitted(action)
         elif not result.stale:
@@ -248,6 +290,7 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
     detail.update(
         **trace_health(turn),
         **equipment.report(),
+        **trace_supplies(turn),
         **trace_first_sightings(turn, player.depth, seen_hostiles),
         estimated_ascent_ticks_by_floor=ascent_by_floor,
         estimated_ascent_ticks=sum(ascent_by_floor.values()),

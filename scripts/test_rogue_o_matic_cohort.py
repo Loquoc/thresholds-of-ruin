@@ -1014,6 +1014,20 @@ assert get_type_hints(play)["player"] is Adventurer
                 self.assertEqual(len(turns), 1)
                 bot.admitted.assert_not_called()
 
+    def test_a_refused_step_is_replanned_without_repeating_it_or_waiting_forever(self):
+        blocked = refusal(code="invalid_action")
+        report, _, turns, bot, _ = self.run_policy([blocked, blocked, Result(Outcome.CONFIRMED, "new", None)], 3)
+        # The stub alternates directions, so each refused step differs from the one before.
+        self.assertEqual([call.args[1] for call in bot.step_refused.call_args_list],
+                         [Move(Direction.EAST), Move(Direction.WEST)])
+        self.assertEqual(bot.admitted.call_count, 1)
+        self.assertEqual(report["terminal"], "action_budget")
+
+        report, _, turns, bot, _ = self.run_policy([blocked] * 8, 20)
+        self.assertEqual(len(turns), 6)
+        self.assertEqual(bot.step_refused.call_count, 5)
+        bot.admitted.assert_not_called()
+
     def test_repeated_refusals_stop_at_bounded_limit(self):
         _, events, turns, bot, _ = self.run_policy([refusal()] * 6, 20)
         self.assertEqual([value for name, value in events if name == "wait"], [.25, .5, 1, 2, 4])

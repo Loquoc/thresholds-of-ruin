@@ -624,3 +624,14 @@ workflow, trigger, runner, permission, cache, artifact, or time budget is
 introduced. Existing test discovery already runs this module in full CI.
 Only the reviewed planner registry hash changes; the final PR still needs
 its automatic qualification.
+
+## December 23: bot tactics test owner
+
+The planner registry gains one Python test owner, `test_rogue_tactics`, and the
+ownership of two policy modules it covers, `rogue_tactics.py` and
+`rogue_layout.py`. The tests read authored catalog files and staged
+observations. They start no server, open no connection and finish in under a
+second. Existing discovery already runs the module in the tooling lanes. No
+workflow, trigger, runner, destination, dependency, permission, cache, artifact
+or time budget changes. Only the reviewed registry hash is updated after this
+source review.

@@ -3710,3 +3710,26 @@ stale tests, not defects: one root cause, three distinct methods, counted once
 each, not per platform or profile. The local process selection for those steps
 did not include these two modules, so CI was the first to run them. The pins
 now read 12, and both modules pass in full.
+
+## Python client diagonals and bot species speeds
+
+Two production defects surfaced while reviewing recorded Rogue-O-Matic games.
+No existing test caught either, so neither counts as natural detection.
+
+The Python client required both sides of a diagonal to be clear for movement,
+remembered routes and melee contact. The server needs only one. The bot walked
+around corners it could cut and did not expect blows that landed across them.
+Four `test_bot_api.BotApiTests` methods had pinned the client's own rule and
+were stale oracles, not evidence of the server's behavior. Their maps now close
+both sides where the test needs a blocked diagonal. New tests cover the
+one-clear-side rule for steps, routes and contact, including a side not yet
+seen. They fail against the previous client at those assertions.
+
+The policy's species table gave seven monsters a speed that disagreed with the
+catalog. `test_rogue_tactics` now compares each listed species' speed, strikes
+and hit dice with `scenarios/rogue/catalog`, so a catalog change cannot leave
+the table behind unnoticed.
+
+Policy tests written for the older retreat rules assert decisions that the
+footwork planner now makes first. Those tests run with the planner abstaining,
+because the rules still decide whenever it does.

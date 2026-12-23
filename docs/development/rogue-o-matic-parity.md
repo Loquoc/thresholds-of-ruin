@@ -424,7 +424,11 @@ shared estimates and route comparisons into the decisions that need them, using
 the existing ordinary player disclosures and action interfaces.
 
 1. Combat and retreat should compare the time to take another damaging hit
-   with the time to break contact. Derive escape candidates from the known
+   with the time to break contact. The [footwork planner](../../scripts/rogue_tactics.py)
+   now does this for foes near contact. It uses the
+   published step, wind-up and recovery times and weighs each exchange by the
+   Health it is expected to cost. It abstains when timings are unknown, and the
+   older retreat rules decide. Derive escape candidates from the known
    route to stairs, a defensible doorway, or a loop. Re-evaluate when an
    observation changes the threat or blocks the route. Cover the two-griffin
    encounter and the black-unicorn retreat with the same decision rules.
