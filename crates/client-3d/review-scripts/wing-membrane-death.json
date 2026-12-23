@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "hz": 20,
+  "viewport": [
+    800,
+    580
+  ],
+  "actors": [
+    {
+      "id": "bat",
+      "model": "Bat",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.6,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "dragon",
+      "model": "Dragon",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair_tone": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.6,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "bat",
+      "position": [
+        -0.55,
+        1.2,
+        2.3
+      ],
+      "target": [
+        -1.6,
+        0.25,
+        0.05
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "dragon",
+      "position": [
+        4.4,
+        1.6,
+        1.4
+      ],
+      "target": [
+        1.6,
+        0.3,
+        0.1
+      ],
+      "fov_degrees": 44
+    },
+    {
+      "id": "lineup",
+      "position": [
+        0,
+        2.2,
+        5.5
+      ],
+      "target": [
+        0,
+        0.3,
+        0.1
+      ],
+      "fov_degrees": 45
+    }
+  ],
+  "events": [
+    {
+      "tick": 7,
+      "actor": "bat",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 7,
+      "actor": "dragon",
+      "operation": {
+        "type": "action",
+        "name": "rogue.breath_weapon"
+      }
+    },
+    {
+      "tick": 13,
+      "actor": "bat",
+      "operation": {
+        "type": "death",
+        "motion": "collapse"
+      }
+    },
+    {
+      "tick": 15,
+      "actor": "dragon",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 12,
+      "name": "bat-bite",
+      "camera": "bat"
+    },
+    {
+      "tick": 14,
+      "name": "dragon-windup",
+      "camera": "dragon"
+    },
+    {
+      "tick": 23,
+      "name": "bat-fall",
+      "camera": "bat"
+    },
+    {
+      "tick": 46,
+      "name": "bat-settled",
+      "camera": "bat"
+    },
+    {
+      "tick": 46,
+      "name": "dragon-flourish",
+      "camera": "dragon"
+    },
+    {
+      "tick": 105,
+      "name": "dragon-settled",
+      "camera": "dragon"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

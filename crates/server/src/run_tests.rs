@@ -524,6 +524,7 @@ fn repeated_views_of_self_are_not_potential_hazards() {
     let mut observation = service.engine.observation(ActorId(1)).unwrap();
     observation.visible_actors = vec![
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -534,6 +535,7 @@ fn repeated_views_of_self_are_not_potential_hazards() {
             position: Position { x: 1, y: 0, z: 0 },
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -547,6 +549,7 @@ fn repeated_views_of_self_are_not_potential_hazards() {
             position: Position { x: 2, y: 0, z: 0 },
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),

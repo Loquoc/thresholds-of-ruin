@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "hz": 20,
+  "viewport": [
+    1320,
+    650
+  ],
+  "actors": [
+    {
+      "id": "ordinary",
+      "model": "Human",
+      "seed": 7,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "commoner",
+      "equipment": [],
+      "position": [
+        -1.6800000000000002,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "free",
+      "model": "Human",
+      "seed": 7,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "commoner",
+      "equipment": [],
+      "position": [
+        -0.56,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        null
+      ],
+      "antic": 2
+    },
+    {
+      "id": "right-held",
+      "model": "Human",
+      "seed": 7,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "commoner",
+      "equipment": [],
+      "position": [
+        0.56,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        {
+          "model": "ShortSword"
+        },
+        null
+      ],
+      "antic": 2
+    },
+    {
+      "id": "left-held",
+      "model": "Human",
+      "seed": 7,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "commoner",
+      "equipment": [],
+      "position": [
+        1.6800000000000002,
+        -0.5,
+        -0.25
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        {
+          "model": "Mace"
+        }
+      ],
+      "antic": 2
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.8,
+        5.3
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "id": "oblique",
+      "position": [
+        3.2,
+        0.85,
+        4.9
+      ],
+      "target": [
+        0,
+        0.3,
+        0
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 10,
+      "name": "01-rest",
+      "camera": "front"
+    },
+    {
+      "tick": 42,
+      "name": "02-hair-twirl",
+      "camera": "oblique"
+    },
+    {
+      "tick": 90,
+      "name": "03-kiss",
+      "camera": "front"
+    },
+    {
+      "tick": 105,
+      "name": "04-blow",
+      "camera": "oblique"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

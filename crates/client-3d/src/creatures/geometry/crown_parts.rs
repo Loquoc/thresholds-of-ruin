@@ -505,34 +505,20 @@ mod tests {
         }
     }
     #[test]
-    fn shared_braid_profile_retains_ordinary_authored_geometry() {
+    fn shared_braid_profile_retains_ordinary_root_and_lower_tuft() {
         for smooth in [false, true] {
             let top = Vec3::new(0.012, 0.234, -0.137);
             let mut actual = Parts::default();
-            let mut expected = Parts::default();
+            let mut tuft = Parts::default();
             if smooth {
                 actual.soften();
-                expected.soften();
+                tuft.soften();
             }
             braid(&mut actual, top, Vec3::ONE);
-            for k in 0..8 {
-                let t = k as f32 / 7.0;
-                let at = top
-                    + Vec3::new(
-                        if k % 2 == 0 { 0.008 } else { -0.008 },
-                        -t * 0.26,
-                        -t * 0.03,
-                    );
-                expected.matte.blob(
-                    at,
-                    Vec3::splat(0.032 - 0.012 * t),
-                    1,
-                    0.0,
-                    Vec3::ONE * (if k % 2 == 0 { 1.0 } else { 0.92 }),
-                );
-            }
+            // Preserve the independent authored lower hairstyle landmark
+            // rather than freeze the triangles of the former bead-like body.
             lock(
-                &mut expected.matte,
+                &mut tuft.matte,
                 &[
                     top + Vec3::new(0.0, -0.27, -0.03),
                     top + Vec3::new(0.0, -0.32, -0.035),
@@ -541,12 +527,32 @@ mod tests {
                 0.014,
                 Vec3::ONE,
             );
-            let a: Vec<_> = actual.matte.surface_triangles().collect();
-            let b: Vec<_> = expected.matte.surface_triangles().collect();
-            assert_eq!(a.len(), b.len());
-            for (a, b) in a.iter().flatten().zip(b.iter().flatten()) {
-                assert!(a.distance(*b) < 1e-6);
+            let whole: Vec<_> = actual.matte.surface_triangles().collect();
+            let tail: Vec<_> = tuft.matte.surface_triangles().collect();
+            let (body, ending) = whole.split_at(whole.len() - tail.len());
+            assert!(ending
+                .iter()
+                .flatten()
+                .zip(tail.iter().flatten())
+                .all(|(a, b)| a.distance(*b) < 1e-6));
+            let axis = Vec3::new(0.0, -0.26, -0.03).normalize();
+            let length = Vec3::new(0.0, -0.26, -0.03).length();
+            let mut root = f32::INFINITY;
+            let mut end = f32::NEG_INFINITY;
+            let mut widest = 0.0f32;
+            for at in body.iter().flatten() {
+                let delta = *at - top;
+                let along = delta.dot(axis);
+                root = root.min(along);
+                end = end.max(along);
+                widest = widest.max((delta - axis * along).length());
             }
+            assert!((-0.035..-0.029).contains(&root), "root: {root}");
+            assert!(
+                (length - 0.008..length + 0.012).contains(&end),
+                "end: {end}"
+            );
+            assert!((0.026..0.052).contains(&widest), "plait width: {widest}");
         }
     }
 }

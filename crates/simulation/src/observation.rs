@@ -695,6 +695,8 @@ pub struct KnownPlace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActorView {
+    /// True while powered flight holds the body clear of supporting terrain.
+    pub airborne: bool,
     pub presentation: Option<crate::appearance_catalog::CreaturePresentation>,
     pub disclosure: crate::perception::ActorDisclosure,
     /// Empty when nothing names it.
@@ -845,6 +847,8 @@ pub(crate) fn observation_cells_mut(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MotionView {
+    /// True while powered flight holds the body clear of supporting terrain.
+    pub airborne: bool,
     pub velocity: [i64; 3],
     pub displaced: bool,
     pub impacted: bool,
@@ -1559,6 +1563,7 @@ impl Game {
             }),
             combat: self.combat_view(id, &perceived),
             motion: self.motion_view_active(id).then_some(MotionView {
+                airborne: self.airborne(id),
                 velocity: actor.motion.velocity,
                 displaced: self.physics.displaced.contains(&id),
                 impacted: self
@@ -1605,6 +1610,7 @@ impl Game {
                 &perceived,
                 |other_id, disclosure, other| {
                     let true_form = disclosure == crate::perception::ActorDisclosure::Creature;
+                    let airborne = true_form && self.airborne(other_id);
                     let gender = true_form.then(|| other.current_body_gender()).flatten();
                     let worn = if true_form {
                         self.worn_view(other)
@@ -1612,6 +1618,7 @@ impl Game {
                         Vec::new()
                     };
                     move |location| ActorView {
+                        airborne,
                         presentation: None,
                         disclosure,
                         name: if true_form {
@@ -1663,6 +1670,7 @@ impl Game {
                 }
                 let other = &self.actors[&other_id];
                 view.visible_actors.push(ActorView {
+                    airborne: self.airborne(other_id),
                     presentation: None,
                     disclosure: crate::perception::ActorDisclosure::Creature,
                     name: projected_actor_name(actor, other).to_owned(),

@@ -1082,7 +1082,6 @@ fn build_actors(
     let mut fallen = Vec::new();
     let mut parked = Vec::new();
     let view_serial = game.view_serial;
-    let previous_view = game.view.as_ref();
     // The outcome and new picture may commit independently, even in different
     // playback generations. Keep only death cues for currently installed actors.
     for event in &view.events {
@@ -1096,25 +1095,22 @@ fn build_actors(
     game.actors.retain(|id, entity| {
         let keep = present.contains_key(id);
         if !keep {
-            let hand = game.hands.remove(entity);
+            let grips = game.hands.remove(entity);
             if revealed_deaths.remove(id) {
                 if let Ok(body) = bodies.get(*entity) {
                     commands.entity(body.label).despawn();
                     game.labels.remove(&body.label);
                     commands.entity(body.ring).insert(Visibility::Hidden);
-                    if let Some(hand) = hand {
-                        commands.entity(hand).insert(FallenGrip);
+                    if let Some(grips) = grips {
+                        for (_, hand) in grips.iter() {
+                            commands.entity(hand).insert(FallenGrip);
+                        }
                     }
                     if body.appearance.model == tor_client_3d_model::CreatureModel::Centaur
                         && actor_states
                             .get(*entity)
                             .is_ok_and(|(_, _, _, pending)| pending)
-                        && (if body.own {
-                            previous_view.and_then(own_prop)
-                        } else {
-                            worn_prop(&body.wearing)
-                        })
-                        .is_some()
+                        && body.wearing.held_grips()[0].is_some()
                     {
                         commands.entity(*entity).insert(SuppressLateCosmetic);
                     }
@@ -1158,7 +1154,7 @@ fn build_actors(
                         crate::DormantActor {
                             entity: *entity,
                             model: body.appearance.model,
-                            hand,
+                            grips,
                             last_seen: view_serial,
                         },
                     ));
@@ -1205,16 +1201,13 @@ fn build_actors(
         at
     };
     let snap = game.discontinuous_snap;
-    let own = own_prop(view);
     let mut wanted = HashMap::new();
-    let mut record_prop = |actor: &tor_client_3d_model::Actor, hand: Entity| {
-        let desired = if actor.is_self {
-            own
-        } else {
-            worn_prop(&actor.wearing)
-        };
-        if let Some(prop) = desired {
-            wanted.insert(hand, prop);
+    let mut record_props = |actor: &tor_client_3d_model::Actor, grips: GripJoints| {
+        let held = actor.wearing.held_grips();
+        for (side, hand) in grips.iter() {
+            if let Some(prop) = held[side.index()] {
+                wanted.insert(hand, (side, prop));
+            }
         }
     };
     for actor in &view.actors {
@@ -1242,41 +1235,55 @@ fn build_actors(
             creatures::BodyAppearance::new(actor.model, actor.appearance_seed, actor.gender)
                 .with_livery(actor.wearing.guard_livery);
         let next = creatures::Equipment::disclosed(&actor.wearing);
+        let occupied = actor.wearing.held_grips().map(|prop| prop.is_some());
         let mut carried_anim = None;
         let existing = match game.actors.get(&actor.id).copied() {
             Some(entity) => Some((entity, None)),
             None => game
                 .dormant_actors
                 .remove(&actor.id)
-                .map(|dormant| (dormant.entity, Some(dormant.hand))),
+                .map(|dormant| (dormant.entity, Some(dormant.grips))),
         };
-        if let Some((entity, dormant_hand)) = existing {
-            let from_dormant = dormant_hand.is_some();
+        if let Some((entity, dormant_grips)) = existing {
+            let from_dormant = dormant_grips.is_some();
             if let Ok(mut body) = bodies.get_mut(entity) {
                 let same_body = body.appearance == appearance;
                 let previous = creatures::Equipment::disclosed(&body.wearing);
+                let was_occupied = body.wearing.held_grips().map(|prop| prop.is_some());
+                // A change of occupied palm is a shape change only if the
+                // actual model has a different open/closed hand recipe.
+                let same_grip_pose = was_occupied == occupied || {
+                    let (_, look) = appearance.resolve();
+                    look.resolved_grip_pose(was_occupied) == look.resolved_grip_pose(occupied)
+                };
                 // A pending worker still owns the old recipe. Never patch its stand-in.
                 let swapped = same_body
+                    && same_grip_pose
                     && previous != next
                     && actor_states.get(entity).is_ok_and(|(_, _, rig, pending)| {
                         !pending && rig.swap_shield(commands, library, meshes, previous, next)
                     });
-                if same_body && (previous == next || swapped) {
+                if same_body && same_grip_pose && (previous == next || swapped) {
                     if swapped {
-                        body.appearance_key = appearance.resolve().1.equipped(next).key;
+                        body.appearance_key = appearance
+                            .resolve()
+                            .1
+                            .equipped(next)
+                            .with_grip_occupancy(occupied)
+                            .key;
                     }
                     lit.apply(commands, entity);
                     commands.entity(entity).insert(crate::picking::Pick(
                         tor_client_3d_model::Focus::Actor(actor.id),
                     ));
-                    if let Some(hand) = dormant_hand {
+                    if let Some(grips) = dormant_grips {
                         commands
                             .entity(entity)
                             .remove::<creatures::Parked>()
                             .insert(Visibility::Inherited);
                         game.actors.insert(actor.id, entity);
-                        if let Some(hand) = hand {
-                            game.hands.insert(entity, hand);
+                        if let Some(grips) = grips {
+                            game.hands.insert(entity, grips);
                         }
                     }
                     if from_dormant || snap {
@@ -1289,10 +1296,13 @@ fn build_actors(
                             rig.reset_presentation();
                         }
                     }
-                    if let Some(&hand) = game.hands.get(&entity) {
-                        record_prop(actor, hand);
+                    if let Some(&grips) = game.hands.get(&entity) {
+                        record_props(actor, grips);
                     }
                     body.wearing = actor.wearing;
+                    if let Ok((_, mut anim, _, _)) = actor_states.get_mut(entity) {
+                        anim.set_flight(actor.airborne, from_dormant || snap);
+                    }
                     body.goal = goal;
                     body.own = actor.is_self;
                     if body.name != actor.name || body.hostile != actor.hostile {
@@ -1330,7 +1340,7 @@ fn build_actors(
             game.hands.remove(&entity);
         }
         let (individual, look) = appearance.resolve();
-        let look = look.equipped(next);
+        let look = look.equipped(next).with_grip_occupancy(occupied);
         let name = if actor.is_self {
             String::new()
         } else {
@@ -1380,7 +1390,12 @@ fn build_actors(
                     name: actor.name.clone(),
                     height: look.height(),
                 },
-                carried_anim.unwrap_or_else(|| Anim::new(individual, at)),
+                {
+                    let fresh = carried_anim.is_none();
+                    let mut anim = carried_anim.unwrap_or_else(|| Anim::new(individual, at));
+                    anim.set_flight(actor.airborne, fresh || snap);
+                    anim
+                },
                 Transform::from_translation(at),
                 Visibility::default(),
             ))
@@ -1395,9 +1410,9 @@ fn build_actors(
             actor.model,
             &look,
         );
-        if let Some(hand) = rig.joint(J::HandR) {
-            game.hands.insert(entity, hand);
-            record_prop(actor, hand);
+        if let Some(grips) = GripJoints::from_rig(&rig) {
+            game.hands.insert(entity, grips);
+            record_props(actor, grips);
         }
         commands.entity(entity).insert((
             rig,
@@ -2203,23 +2218,10 @@ fn prune_corpses(
     });
 }
 
-/// The player's equipment comes from inventory. Other actors only disclose
-/// worn appearance, which the scene keeps current even while a rig loads.
-fn own_prop(view: &View) -> Option<(ItemModel, ItemSurface)> {
-    view.inventory
-        .iter()
-        .find(|c| c.equipped.is_some() && matches!(c.class, ItemClass::Weapon | ItemClass::Wand))
-        .map(|c| (c.model, c.surface))
-}
-
-fn worn_prop(wearing: &tor_client_3d_model::Wearing) -> Option<(ItemModel, ItemSurface)> {
-    wearing.weapons[0].map(|kind| (kind, wearing.weapon_surfaces[0]))
-}
-
-/// A worker may finish between views. Only the replaced hand needs attention.
+/// A worker may finish between views. Only the replaced rig's grips need attention.
 /// Its old descendants have already been removed with the stand-in.
-pub(super) fn install_hand(
-    In((entity, hand)): In<(Entity, Entity)>,
+pub(super) fn install_grips(
+    In((entity, grips)): In<(Entity, GripJoints)>,
     mut commands: Commands,
     mut game: ResMut<Game>,
     mut library: ResMut<PropLibrary>,
@@ -2230,7 +2232,9 @@ pub(super) fn install_hand(
     if let Ok(rig) = suppressed.get(entity) {
         if let Some(cosmetic) = rig.joint(J::CentaurSpear) {
             commands.entity(cosmetic).insert(Visibility::Hidden);
-            commands.entity(hand).insert(FallenGrip);
+            if let Some(hand) = grips.right() {
+                commands.entity(hand).insert(FallenGrip);
+            }
         }
         commands.entity(entity).remove::<SuppressLateCosmetic>();
         return;
@@ -2238,7 +2242,7 @@ pub(super) fn install_hand(
     let Ok((body, pick)) = bodies.get(entity) else {
         // Standalone rigs can be registered without a scene body or pick.
         if game.actors.values().any(|&e| e == entity) {
-            game.hands.insert(entity, hand);
+            game.hands.insert(entity, grips);
         }
         return;
     };
@@ -2248,24 +2252,25 @@ pub(super) fn install_hand(
     if game.actors.get(id) != Some(&entity) {
         return;
     }
-    if let Some(old) = game.hands.insert(entity, hand) {
-        game.held.remove(&old);
+    if let Some(old) = game.hands.insert(entity, grips) {
+        for (_, hand) in old.iter() {
+            game.held.remove(&hand);
+        }
     }
-    let desired = if body.own {
-        game.view.as_ref().and_then(own_prop)
-    } else {
-        worn_prop(&body.wearing)
-    };
-    if let Some((kind, surface)) = desired {
-        let prop = spawn_held_item(
-            &mut commands,
-            &mut library,
-            &mut meshes,
-            hand,
-            kind,
-            surface,
-        );
-        game.held.insert(hand, ((kind, surface), prop));
+    let held = body.wearing.held_grips();
+    for (side, hand) in grips.iter() {
+        if let Some((kind, surface)) = held[side.index()] {
+            let prop = spawn_held_item(
+                &mut commands,
+                &mut library,
+                &mut meshes,
+                hand,
+                side,
+                kind,
+                surface,
+            );
+            game.held.insert(hand, ((kind, surface), prop));
+        }
     }
 }
 
@@ -2274,18 +2279,18 @@ fn update_held(
     game: &mut Game,
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
-    wanted: HashMap<Entity, (ItemModel, ItemSurface)>,
+    wanted: HashMap<Entity, (creatures::GripSide, (ItemModel, ItemSurface))>,
 ) {
     game.held.retain(|hand, (kind, model)| {
-        let keep = wanted.get(hand) == Some(kind);
+        let keep = wanted.get(hand).is_some_and(|(_, visual)| visual == kind);
         if !keep {
             commands.entity(*model).try_despawn();
         }
         keep
     });
-    for (hand, kind) in wanted {
+    for (hand, (side, kind)) in wanted {
         game.held.entry(hand).or_insert_with(|| {
-            let held = spawn_held_item(commands, library, meshes, hand, kind.0, kind.1);
+            let held = spawn_held_item(commands, library, meshes, hand, side, kind.0, kind.1);
             (kind, held)
         });
     }
@@ -2334,7 +2339,7 @@ pub(super) struct SuppressLateCosmetic;
 pub(crate) struct FallenGrip;
 
 #[derive(Component)]
-pub(crate) struct HeldItemProp(ItemModel);
+pub(crate) struct HeldItemProp(pub(crate) ItemModel);
 
 /// Shared attachment for disclosed equipped props and bounded review fixtures.
 pub(crate) fn spawn_held_item(
@@ -2342,13 +2347,14 @@ pub(crate) fn spawn_held_item(
     library: &mut PropLibrary,
     meshes: &mut Assets<Mesh>,
     hand: Entity,
+    side: creatures::GripSide,
     kind: ItemModel,
     surface: ItemSurface,
 ) -> Entity {
     let model = library.item_surface(kind, surface, meshes);
     let held = commands
         .spawn((
-            crate::props::held_transform(kind),
+            crate::props::held_transform_for(kind, side),
             Visibility::default(),
             HeldItemProp(kind),
         ))
@@ -2386,6 +2392,7 @@ mod residency_tests {
 
     fn actor(id: u8, model: CreatureModel, pos: Position, is_self: bool) -> Actor {
         Actor {
+            airborne: false,
             appearance_seed: None,
             gender: None,
             model,
@@ -2656,7 +2663,7 @@ mod residency_tests {
                 crate::DormantActor {
                     entity,
                     model,
-                    hand: None,
+                    grips: None,
                     last_seen: u64::from(i),
                 },
             );

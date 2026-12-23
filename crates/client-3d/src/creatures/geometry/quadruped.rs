@@ -1,4 +1,4 @@
-use super::*;
+use super::{surface::pigment_edge, *};
 
 /// The actual rider support, shared by sculpt emission and fitted attachments.
 fn centaur_torso_support(l: &Look) -> crate::sdf::Sculpt {
@@ -125,9 +125,59 @@ fn centaur_waist_belt(b: &mut Builder, support: &crate::sdf::Sculpt) {
     centaur_waist_belt_dyed(b, support, LEATHER);
 }
 
+const CENTAUR_BELT_HEIGHTS: Vec2 = Vec2::new(0.015, 0.055);
+
+fn centaur_harness_path(core: super::anatomy::TorsoCoreProfile) -> [(Vec2, f32); 4] {
+    let waist = core.waist_anchor(-0.7);
+    [
+        (Vec2::new(waist.x, CENTAUR_BELT_HEIGHTS.y - 0.009), 0.026),
+        (core.chest_anchor(-0.275) - Vec2::Y * 0.06, 0.026),
+        (core.chest_anchor(0.2) + Vec2::Y * 0.07, 0.026),
+        (
+            Vec2::new(core.chest.upper.1.x * 0.75, core.shoulder.y),
+            0.025,
+        ),
+    ]
+}
+
+#[cfg(test)]
+#[test]
+fn centaur_harness_joins_the_shoulder_and_reaches_the_belt_across_builds() {
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Centaur,
+                17,
+                Some(Variant {
+                    woman,
+                    build,
+                    ..default()
+                }),
+            );
+            let path = centaur_harness_path(super::anatomy::TorsoCoreProfile::centaur(&look));
+            let support = centaur_torso_support(&look);
+            let harness = fitting::FittedShoulderStrap::fit(&support, &path, 0.01);
+            let bridge = harness.bridge.as_ref().unwrap_or_else(|| {
+                panic!("no supported shoulder turn for woman={woman} build={build}")
+            });
+            let end = |strap: &FittedStrap| strap.strips.last().unwrap().last().unwrap().clone();
+            assert_eq!(&end(&harness.front), bridge.first().unwrap());
+            assert_eq!(&end(&harness.back), bridge.last().unwrap());
+            for strap in [&harness.front, &harness.back] {
+                let belt = strap
+                    .at_height(path[0].0.y + 0.003)
+                    .expect("strap reaches the belt");
+                assert!(
+                    (CENTAUR_BELT_HEIGHTS.x..=CENTAUR_BELT_HEIGHTS.y).contains(&belt.position.y)
+                );
+            }
+        }
+    }
+}
+
 fn centaur_waist_belt_dyed(b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
     radial_parts::RadialBandProfile {
-        heights: Vec2::new(0.015, 0.055),
+        heights: CENTAUR_BELT_HEIGHTS,
         support_to_output_y: 0.0,
         tilt: 0.0,
         clearance: 0.004,
@@ -225,9 +275,63 @@ pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
 pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
     if style == Style::Unicorn {
         let dorsal = (normal.y * 0.5 + 0.5).clamp(0.0, 1.0);
-        base.lerp(Vec3::new(0.23, 0.25, 0.34), dorsal * 0.3)
+        if base.x > 0.65 {
+            // Preserve the ivory topline and shade the lower planes warm.
+            base.lerp(Vec3::new(0.75, 0.51, 0.33), 0.31 * (1. - dorsal))
+        } else {
+            base.lerp(Vec3::new(0.23, 0.25, 0.34), dorsal * 0.3)
+        }
     } else {
         base
+    }
+}
+
+/// One painted coat recipe, sampled in the existing local joint frames.
+/// Preserve the individual forequarter bands and pale underside without an
+/// abrupt cutoff at the chest, neck or muzzle.
+#[derive(Clone, Copy)]
+struct QuaggaCoat {
+    chestnut: Vec3,
+    cream: Vec3,
+    pattern: f32,
+}
+
+impl QuaggaCoat {
+    const DARK_BAND: Vec3 = Vec3::new(0.38, 0.21, 0.11);
+
+    fn bands(self, phase: f32, coverage: f32) -> Vec3 {
+        self.cream.lerp(
+            Self::DARK_BAND,
+            pigment_edge(phase.sin(), 0.25, 0.28) * coverage,
+        )
+    }
+
+    fn barrel(self, at: Vec3, normal: Vec3) -> Vec3 {
+        let pv = self.pattern;
+        let phase = at.z * (30.0 + 3.0 * pv)
+            + at.y * (4.0 + 2.5 * (pv - 1.5))
+            + (at.y * 5.0).sin() * 1.2
+            + pv * 1.7;
+        let belly = pigment_edge(-normal.y, 0.5, 0.15);
+        let chest = pigment_edge(normal.z, 0.55, 0.2) * pigment_edge(at.z, 0.2, 0.10);
+        let front = ease((at.z + 0.1) / 0.5);
+        self.chestnut
+            .lerp(self.bands(phase, 1.0 - chest * 0.55), front)
+            .lerp(self.cream, belly)
+    }
+
+    fn neck(self, at: Vec3, normal: Vec3) -> Vec3 {
+        let throat = pigment_edge(normal.z, 0.7, 0.16) * pigment_edge(0.32 - at.y, 0.0, 0.07);
+        self.bands(at.y * 52.0 + at.z * 12.0, 1.0 - throat * 0.55)
+    }
+
+    fn face(self, at: Vec3) -> Vec3 {
+        let band = self.bands(
+            at.z * 30.0 - at.y * 20.0,
+            1.0 - pigment_edge(at.z, 0.2, 0.025),
+        );
+        let nose = pigment_edge(at.z, 0.275, 0.015) * pigment_edge(-at.y, 0.025, 0.012);
+        band.lerp(DARK * 3.0, nose)
     }
 }
 
@@ -247,11 +351,100 @@ impl Kit<'_, '_, '_> {
     }
 }
 
+/// Sweep a lock from its seated root, fanning out before gravity takes over.
+fn crest_wave(root: Vec3, k: u32, side: f32, mare: bool) -> [Vec3; 13] {
+    let len = if mare { 0.48 } else { 0.37 } + 0.096 * rand(6, k);
+    let sweep = 0.182 + 0.106 * rand(9, k);
+    let phase = k as f32 * 0.387;
+    std::array::from_fn(|i| {
+        let t = i as f32 / 12.;
+        let fan = (t * PI * 1.25).min(PI * 0.5).sin();
+        root + Vec3::new(
+            side * (0.149 + 0.053 * (8.4 * t + phase).sin()) * fan,
+            0.108 * (PI * t).sin() - len * t * t + 0.06 * t.powi(6),
+            -sweep * t - 0.125 * fan + 0.081 * fan * (9. * t + phase).sin(),
+        )
+    })
+}
+
 /// Horses and their kin; with `centaur`, a rider's torso rises from the withers.
+/// One keratin surface with a winding rib, not jewelry wrapped around a cone.
+/// The narrow luminous seam rides the same triangulated rib as the solid horn.
+fn spiral_horn(p: &mut Parts, root: Vec3, tip: Vec3, ivory: bool) {
+    const ROWS: usize = 36;
+    const SIDES: usize = 12;
+    const TWIST: f32 = TAU * 3.1;
+    const RIB: f32 = 0.15;
+    let (keratin, highlight) = if ivory {
+        (GILT, Vec3::new(1., 0.96, 0.67))
+    } else {
+        (Vec3::new(0.51, 0.44, 0.63), Vec3::new(0.66, 0.57, 0.78))
+    };
+    let axis = (tip - root).normalize_or(Vec3::Y);
+    let across = Vec3::X.cross(axis).normalize_or(Vec3::Z);
+    let side = axis.cross(across);
+    let section = |row: usize, col: usize| {
+        let t = row as f32 / ROWS as f32;
+        let phi = col as f32 * TAU / SIDES as f32;
+        let (sin, cos) = (phi + t * TWIST).sin_cos();
+        let radial = across * cos + side * sin;
+        let around = -across * sin + side * cos;
+        let ridge = phi.cos().max(0.0);
+        let taper = 0.034 * (1.0 + RIB * ridge.powi(4));
+        let radius = taper * (1.0 - t);
+        // Use the actual spiral surface normal on both materials. Subdivision
+        // does not change the lighting along its edges or the horn's root.
+        let dr_dphi = -0.034 * (1.0 - t) * 4.0 * RIB * ridge.powi(3) * phi.sin();
+        let rim_tangent = around * radius + radial * dr_dphi;
+        let span_tangent = tip - root - radial * taper + around * (TWIST * radius);
+        let normal = rim_tangent.cross(span_tangent).normalize_or(radial);
+        (root.lerp(tip, t) + radial * radius, normal)
+    };
+    let rows: [[(Vec3, Vec3); SIDES]; ROWS] =
+        std::array::from_fn(|row| std::array::from_fn(|col| section(row, col)));
+    let triangle = |b: &mut Builder, vertices: [(Vec3, Vec3); 3], color: Vec3| {
+        b.tri_smooth(vertices.map(|v| v.0), vertices.map(|v| v.1), [color; 3]);
+    };
+    for i in 0..ROWS {
+        for j in 0..SIDES {
+            let k = (j + 1) % SIDES;
+            let ridge = ((j as f32 + 0.5) * TAU / SIDES as f32)
+                .cos()
+                .max(0.0)
+                .powi(4);
+            let color = keratin.lerp(highlight, ridge * 0.7);
+            let [a, b] = [rows[i][j], rows[i][k]];
+            if i + 1 == ROWS {
+                triangle(&mut p.satin, [a, b, (tip, axis)], color);
+                continue;
+            }
+            let [c, d] = [rows[i + 1][k], rows[i + 1][j]];
+            // Assign each triangle to exactly one material. The two surfaces
+            // share boundary vertices and normals, never coincident faces.
+            let (surface, pigment) = if j == 0 && (3..28).contains(&i) {
+                (&mut p.glow, Vec3::splat(0.38))
+            } else {
+                (&mut p.satin, color)
+            };
+            triangle(surface, [a, b, c], pigment);
+            triangle(surface, [a, c, d], pigment);
+        }
+    }
+    for j in 0..SIDES {
+        p.satin.tri_out(
+            [root, rows[0][j].0, rows[0][(j + 1) % SIDES].0],
+            root + axis * 0.01,
+            keratin,
+        );
+    }
+}
+
 pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool) {
     let l = look.clone();
     let style = l.style;
     let quagga = style == Style::Quagga;
+    let ivory = l.model == CreatureModel::Unicorn;
+    let mare = ivory && l.v.woman;
     let mane = if style == Style::Unicorn {
         l.cloth
     } else {
@@ -270,26 +463,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
     kit.rig.girth = 0.32 * equine.breadth;
     // A quagga's coat: chestnut behind, cream and brown stripes over the
     // forequarters, neck and face, a pale belly. Painted, not banded.
-    let coat = move |dir: Vec3, at: Vec3| -> Vec3 {
-        if !quagga {
-            return equine_hide(l.skin, style, dir);
+    let pattern = QuaggaCoat {
+        chestnut: l.skin,
+        cream: l.cloth,
+        pattern: f32::from(l.v.pattern),
+    };
+    let coat = |dir: Vec3, at: Vec3| -> Vec3 {
+        if quagga {
+            pattern.barrel(at, dir)
+        } else {
+            equine_hide(l.skin, style, dir)
         }
-        let dark = Vec3::new(0.36, 0.2, 0.1);
-        let cream = l.cloth;
-        // A cream chest and belly; stripes band the sides.
-        if dir.y < -0.5 || (dir.z > 0.45 && at.z > 0.2) {
-            return cream;
-        }
-        let front = ease((at.z + 0.1) / 0.5);
-        // Each quagga's stripes are its own: spacing, slant and phase.
-        let pv = f32::from(l.v.pattern);
-        let wave = (at.z * (30.0 + 3.0 * pv)
-            + at.y * (4.0 + 2.5 * (pv - 1.5))
-            + (at.y * 5.0).sin() * 1.2
-            + pv * 1.7)
-            .sin();
-        let striped = cream.lerp(dark, ((wave - 0.15) * 6.0).clamp(0.0, 1.0));
-        l.skin.lerp(striped, front)
     };
     let build_barrel = |p: &mut Parts| {
         let barrel = equine_barrel(equine.breadth);
@@ -363,36 +547,18 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             if let Some((wrap, _)) = wrap {
                 wrap.emit_binding(&mut p.matte, &body_shape, dye.trim(GILT));
             }
-            // Body-specific knots and clasp style, shared fitted attachment path.
-            let path = [
-                (core.waist_anchor(-0.7), 0.026),
-                (core.chest_anchor(-0.275) - Vec2::Y * 0.06, 0.026),
-                (core.chest_anchor(0.2) + Vec2::Y * 0.07, 0.026),
-                (
-                    Vec2::new(core.chest.upper.1.x * 0.75, core.shoulder.y),
-                    0.025,
-                ),
-            ];
-            for front in [false, true] {
-                let strap = FittedStrap::fit(
-                    &body_shape,
-                    &path,
-                    front,
-                    0.01,
-                    StrapEdgePolicy::EndUnsupportedRows,
+            let path = centaur_harness_path(core);
+            let harness = fitting::FittedShoulderStrap::fit(&body_shape, &path, 0.01);
+            harness.emit(&mut p.satin, dye.primary(LEATHER * 0.72));
+            // The clasp rides on the same fitted leather as the shoulder turn.
+            if let Some(mount) = harness.front.at_height(path[2].0.y) {
+                p.metal.blob(
+                    mount.position + mount.normal * 0.008,
+                    Vec3::splat(0.018),
+                    0,
+                    0.0,
+                    dye.trim(Vec3::new(0.74, 0.5, 0.26)),
                 );
-                strap.emit(&mut p.satin, dye.primary(LEATHER * 0.72), true);
-                if front {
-                    if let Some(mount) = strap.at_height(path[2].0.y) {
-                        p.metal.blob(
-                            mount.position + mount.normal * 0.008,
-                            Vec3::splat(0.018),
-                            0,
-                            0.0,
-                            dye.trim(Vec3::new(0.74, 0.5, 0.26)),
-                        );
-                    }
-                }
             }
             centaur_waist_belt_dyed(&mut p.satin, &body_shape, dye.leather(LEATHER));
         });
@@ -525,18 +691,14 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         );
     } else {
         let coat = if quagga { l.cloth } else { l.skin };
-        let key = format!("{style:?}:{coat:?}:{mane:?}/neck");
+        let key = format!("{style:?}:{coat:?}:{mane:?}:{mare}/neck");
         let neck = kit.equine_joint(J::Neck, body, neck_at, key, |p| {
             let top = Vec3::new(0.0, 0.36, 0.3);
-            let neck_coat = |dir: Vec3, at: Vec3| -> Vec3 {
+            let neck_coat = |at, normal| {
                 if quagga {
-                    let wave = (at.y * 52.0 + at.z * 12.0).sin();
-                    l.cloth.lerp(
-                        Vec3::new(0.38, 0.21, 0.11),
-                        ((wave - 0.05) * 3.0).clamp(0.0, 1.0),
-                    )
+                    pattern.neck(at, normal)
                 } else {
-                    equine_hide(l.skin, style, dir)
+                    equine_hide(l.skin, style, normal)
                 }
             };
             // The crest, throat and root form one angled neck. Its broad
@@ -562,17 +724,17 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 Vec3::new(-0.17, -0.25, -0.25),
                 Vec3::new(0.17, 0.49, 0.42),
                 0.009,
-                &|at, normal| {
-                    if quagga && normal.z > 0.7 && at.y < 0.32 {
-                        l.cloth
-                    } else {
-                        neck_coat(normal, at)
-                    }
-                },
+                &neck_coat,
             );
             // The mane: locks along the crest. A unicorn's falls long and
             // sweeps to one side; a quagga's stands up in a short brush.
-            let locks = if style == Style::Unicorn { 20 } else { 18 };
+            let locks = if ivory {
+                32
+            } else if style == Style::Unicorn {
+                20
+            } else {
+                18
+            };
             for k in 0..locks {
                 let t = k as f32 / (locks - 1) as f32;
                 // Along the crest, the top of the arched neck.
@@ -581,6 +743,19 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 let shade = mane * (0.8 + 0.35 * rand(5, k));
                 if style == Style::Unicorn {
                     let side = if k % 3 == 0 { -1.0 } else { 1.0 };
+                    if ivory {
+                        let path = crest_wave(root, k, side, mare);
+                        let r = 0.044 + 0.021 * rand(6, k);
+                        hair::lock(&mut p.satin, &path, r, r * 0.69, shade.lerp(BONE, 0.45));
+                        hair::lock(
+                            &mut p.matte,
+                            &path.map(|at| at + Vec3::X * side * r * 0.37),
+                            r * 0.47,
+                            r * 0.4,
+                            shade * 1.08,
+                        );
+                        continue;
+                    }
                     let len = 0.26 + 0.12 * rand(6, k);
                     let curl = 0.03 * (k as f32 * 1.3).sin();
                     // Each lock lifts off the crest, then falls close along the neck.
@@ -592,17 +767,18 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                         root + Vec3::new(side * 0.09 - curl + 0.02 * rand(8, k), -len, -0.06),
                     ];
                     let r = 0.03 + 0.012 * rand(9, k);
-                    tube(
-                        &mut p.matte,
+                    p.matte.tube_framed_gradient(
                         &path,
                         &[
-                            (r, r * 0.7),
-                            (r * 1.1, r * 0.8),
-                            (r, r * 0.7),
-                            (r * 0.6, r * 0.5),
-                            (0.003, 0.003),
+                            Vec2::new(r, r * 0.7),
+                            Vec2::new(r * 1.1, r * 0.8),
+                            Vec2::new(r, r * 0.7),
+                            Vec2::new(r * 0.6, r * 0.5),
+                            Vec2::splat(0.003),
                         ],
-                        shade,
+                        10,
+                        [shade; 2],
+                        Vec3::X,
                     );
                 } else {
                     let path = [
@@ -610,27 +786,26 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                         root + Vec3::new(0.0, 0.06, -0.035),
                         root + Vec3::new(0.0, 0.1, -0.06),
                     ];
-                    tube(
-                        &mut p.matte,
+                    p.matte.tube_framed_gradient(
                         &path,
-                        &[(0.016, 0.03), (0.014, 0.026), (0.002, 0.004)],
-                        shade,
+                        &[
+                            Vec2::new(0.016, 0.03),
+                            Vec2::new(0.014, 0.026),
+                            Vec2::new(0.002, 0.004),
+                        ],
+                        10,
+                        [shade; 2],
+                        Vec3::X,
                     );
                 }
             }
         });
-        let key = format!("{style:?}:{coat:?}:{mane:?}:{:?}:{:?}/head", l.skin, l.eyes);
+        let key = format!(
+            "{style:?}:{coat:?}:{mane:?}:{ivory}:{:?}:{:?}/head",
+            l.skin, l.eyes
+        );
         let snout_at = Vec3::new(0.0, 0.4, 0.31);
         kit.equine_joint(J::Snout, neck, snout_at, key, |p| {
-            let face = |normal: Vec3, at: Vec3| -> Vec3 {
-                if quagga && (at.z * 30.0 - at.y * 20.0).sin() > 0.35 && at.z < 0.2 {
-                    Vec3::new(0.38, 0.21, 0.11)
-                } else if quagga {
-                    l.cloth
-                } else {
-                    equine_hide(l.skin, style, normal)
-                }
-            };
             // A touch larger than life, as the renders draw it.
             p.set_transform(Affine3A::from_scale(Vec3::splat(1.28)));
             use crate::sdf::{Sculpt, Shape::*};
@@ -674,12 +849,19 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     Ellipsoid(Vec3::new(0.0, -0.105, 0.235), Vec3::new(0.067, 0.038, 0.12)),
                     0.025,
                 );
+            let eye_size = if ivory { 0.023 } else { 0.018 };
             let eye_frames = animal_eye_sockets(
                 &mut skull,
                 Vec3::new(0.0, 0.034, 0.076),
                 0.077,
-                0.018,
+                eye_size,
                 Vec3::new(0.92, 0.08, 0.38),
+            );
+            let nostrils = super::muzzle_parts::NostrilPair::seat(
+                &mut skull,
+                Vec3::new(0.0, -0.045, 0.46),
+                0.043,
+                Vec3::new(0.014, 0.019, 0.020),
             );
             skull.mesh(
                 &mut p.matte,
@@ -687,44 +869,51 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 Vec3::new(0.14, 0.15, 0.405),
                 0.006,
                 &|at, normal| {
-                    if at.z > 0.275 && at.y < -0.025 {
-                        if quagga {
-                            DARK * 3.0
-                        } else {
-                            equine_hide(l.skin, style, normal) * 0.88
-                        }
+                    let color = if quagga {
+                        pattern.face(at)
                     } else {
-                        face(normal, at)
-                    }
+                        let color = equine_hide(l.skin, style, normal);
+                        if ivory {
+                            let velvet = super::surface::pigment_edge(at.z, 0.288, 0.05);
+                            color.lerp(Vec3::new(0.65, 0.436, 0.319), velvet * 0.72)
+                        } else if at.z > 0.275 && at.y < -0.025 {
+                            color * 0.88
+                        } else {
+                            color
+                        }
+                    };
+                    color.lerp(DARK, nostrils.coverage(at))
                 },
             );
             for side in [-1.0f32, 1.0] {
-                p.matte.blob(
-                    skull.onto(Vec3::new(side * 0.043, -0.045, 0.46), -Vec3::Z) + Vec3::Z * 0.003,
-                    Vec3::new(0.012, 0.016, 0.01),
-                    0,
-                    0.0,
-                    DARK,
-                );
                 // Leaf-shaped ears, cupped forward, darker inside.
                 let base = Vec3::new(side * 0.045, 0.08, -0.01);
-                let ear = [
-                    base,
-                    base + Vec3::new(side * 0.01, 0.07, 0.0),
-                    base + Vec3::new(side * 0.02, 0.14, -0.03),
-                ];
-                tube(
-                    &mut p.matte,
-                    &ear,
-                    &[(0.034, 0.016), (0.03, 0.014), (0.004, 0.004)],
-                    l.skin,
-                );
-                tube(
-                    &mut p.matte,
-                    &ear.map(|v| v + Vec3::Z * 0.008),
-                    &[(0.022, 0.007), (0.019, 0.007), (0.002, 0.002)],
-                    l.skin * 0.55,
-                );
+                super::ear_parts::Pinna {
+                    root: base,
+                    tip: base + Vec3::new(side * 0.02, 0.14, -0.03),
+                    bend: Vec3::ZERO,
+                    outward: Vec3::Z,
+                    half_width: 0.036,
+                    depth: 0.012,
+                    thickness: 0.010,
+                }
+                .emit(&mut p.matte, l.skin, l.skin * 0.55);
+            }
+            if ivory {
+                // Swept locks from the poll run between the ear and eye.
+                for side in [-1.0_f32, 1.] {
+                    for i in 0..5 {
+                        let t = i as f32 / 4.;
+                        let path = [
+                            Vec3::new(0., 0.088, 0.012),
+                            Vec3::new(side * 0.032, 0.145, 0.046 - t * 0.065),
+                            Vec3::new(side * 0.079, 0.103, 0.077 - t * 0.092),
+                            Vec3::new(side * 0.119, 0.059, -0.022 - t * 0.1),
+                            Vec3::new(side * 0.141, 0.105 - 0.176 * t, -0.132 - t * 0.132),
+                        ];
+                        hair::lock(&mut p.satin, &path, 0.026, 0.022, mane * (0.92 + 0.19 * t));
+                    }
+                }
             }
             // The forelock spills over the brow.
             hair_tufts(
@@ -739,30 +928,19 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             animal_eyes(
                 p,
                 eye_frames,
-                0.018,
+                eye_size,
                 Vec3::new(0.44, 0.24, 0.09),
                 l.skin,
                 l.eyes,
             );
             if style == Style::Unicorn {
-                p.accent = Some(Accent::Violet);
-                let (a, b) = (Vec3::new(0.0, 0.09, 0.07), Vec3::new(0.0, 0.4, 0.28));
-                // A moonlit keratin shaft stays readable in low light
-                // without asking its accent rings to draw the silhouette.
-                p.satin
-                    .prism(a, b, 0.034, 0.0, 10, Vec3::new(0.51, 0.44, 0.63), 0.0);
-                for k in 0..4 {
-                    let t = 0.12 + k as f32 * 0.2;
-                    p.glow.torus(
-                        a.lerp(b, t),
-                        (b - a).normalize(),
-                        0.034 * (1.0 - t) + 0.005,
-                        0.005,
-                        12,
-                        3,
-                        Vec3::ONE,
-                    );
-                }
+                p.accent = Some(if ivory { Accent::Gold } else { Accent::Violet });
+                spiral_horn(
+                    p,
+                    Vec3::new(0.0, 0.09, 0.07),
+                    Vec3::new(0.0, 0.4, 0.28),
+                    ivory,
+                );
                 hair_tufts(
                     p,
                     Vec3::new(0.0, -0.12, 0.27),
@@ -775,7 +953,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             }
         });
     }
-    let key = format!("{style:?}:{:?}:{mane:?}/tail", l.skin);
+    let key = format!("{style:?}:{:?}:{mane:?}:{mare}/tail", l.skin);
     let tail_at = Vec3::new(0.0, 0.1, -0.50);
     kit.equine_joint(J::Tail, body, tail_at, key, |p| {
         tube(
@@ -789,20 +967,52 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             l.skin,
         );
         // A flowing switch of hair: strands that fan and curl.
+        if ivory {
+            for k in 0..24 {
+                let a = k as f32 * 2.4;
+                let path: [Vec3; 13] = std::array::from_fn(|i| {
+                    let t = i as f32 / 12.;
+                    let fan = t.sqrt();
+                    Vec3::new(
+                        0.134 * a.sin() * fan + 0.086 * (7. * t + a.cos()).sin() * fan,
+                        -0.017 - t * (if mare { 0.764 } else { 0.704 })
+                            + 0.115 * (t * TAU).sin()
+                            + t * (0.079 * a.cos() + 0.103 * t.powi(9)),
+                        -0.029 - 0.655 * fan
+                            + fan * (0.122 * a.cos() + 0.106 * (TAU * t * 1.5 + a.sin()).sin()),
+                    )
+                });
+                hair::lock(
+                    &mut p.satin,
+                    &path,
+                    0.067,
+                    0.048,
+                    mane * (0.82 + 0.27 * rand(13, k)),
+                );
+            }
+            return;
+        }
         let strands = if style == Style::Unicorn { 12 } else { 9 };
         for k in 0..strands {
             let a = (k as f32 - (strands - 1) as f32 * 0.5) * 0.11;
             let sway = (k as f32 * 1.7).sin() * 0.03;
-            tube(
-                &mut p.matte,
+            let shade = mane * (0.8 + 0.4 * rand(13, k));
+            p.matte.tube_framed_gradient(
                 &[
                     Vec3::new(0.0, -0.1, -0.08),
                     Vec3::new(a * 0.12, -0.26, -0.15),
                     Vec3::new(a * 0.25 + sway, -0.42, -0.16),
                     Vec3::new(a * 0.32 + sway, -0.56, -0.12),
                 ],
-                &[(0.034, 0.034), (0.034, 0.03), (0.024, 0.02), (0.002, 0.002)],
-                mane * (0.8 + 0.4 * rand(13, k)),
+                &[
+                    Vec2::splat(0.034),
+                    Vec2::new(0.034, 0.03),
+                    Vec2::new(0.024, 0.02),
+                    Vec2::splat(0.002),
+                ],
+                10,
+                [shade; 2],
+                Vec3::X,
             );
         }
     });
@@ -851,11 +1061,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             );
             // Enough rings keep the small cover inside its silhouette margin.
             // The original offset knee/hock landmark remains visible below.
-            let resolution = p.matte.res;
-            p.matte.res = (18, 32);
-            p.matte
-                .blob(upper_at / upper_scale, joint_radii, 1, 0.0, l.skin);
-            p.matte.res = resolution;
+            p.matte.with_blob_resolution((18, 32), |surface| {
+                surface.blob(upper_at / upper_scale, joint_radii, 1, 0.0, l.skin);
+            });
             p.matte.blob(
                 upper_at / upper_scale,
                 Vec3::new(0.048, 0.054, 0.05),
@@ -903,8 +1111,92 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
 }
 
 #[cfg(test)]
+mod quagga_coat_tests {
+    use super::*;
+
+    #[test]
+    fn painted_bands_have_readable_cores_and_continuous_margins() {
+        let coat = QuaggaCoat {
+            chestnut: Vec3::new(0.6, 0.3, 0.12),
+            cream: Vec3::new(0.9, 0.83, 0.65),
+            pattern: 2.0,
+        };
+        assert_eq!(coat.bands(PI / 2.0, 1.0), QuaggaCoat::DARK_BAND);
+        assert_eq!(coat.bands(-PI / 2.0, 1.0), coat.cream);
+        assert_eq!(
+            coat.barrel(Vec3::new(0.0, 0.1, -0.5), Vec3::X),
+            coat.chestnut
+        );
+        assert_eq!(coat.barrel(Vec3::new(0.0, -0.3, 0.4), -Vec3::Y), coat.cream);
+
+        let continuity = |a: Vec3, b: Vec3| {
+            assert!(a.distance(b) < 0.02, "paint jumps: {a:?}, {b:?}");
+        };
+        let face_edge = Vec3::Z * (0.35f32.asin() / 30.0);
+        continuity(
+            coat.face(face_edge - Vec3::Z * 0.0001),
+            coat.face(face_edge + Vec3::Z * 0.0001),
+        );
+        let nose = Vec3::new(0.0, -0.06, 0.275);
+        continuity(
+            coat.face(nose - Vec3::Z * 0.0001),
+            coat.face(nose + Vec3::Z * 0.0001),
+        );
+        let normal = |z: f32| Vec3::new((1.0 - z * z).sqrt(), 0.0, z);
+        let neck = Vec3::new(0.0, 0.16, 0.12);
+        continuity(
+            coat.neck(neck, normal(0.6999)),
+            coat.neck(neck, normal(0.7001)),
+        );
+        let chest = Vec3::new(0.0, 0.10, 0.30);
+        continuity(
+            coat.barrel(chest, normal(0.4499)),
+            coat.barrel(chest, normal(0.4501)),
+        );
+        assert!(
+            coat.barrel(chest, Vec3::X).distance(
+                QuaggaCoat {
+                    pattern: 0.0,
+                    ..coat
+                }
+                .barrel(chest, Vec3::X)
+            ) > 0.02
+        );
+    }
+}
+
+#[cfg(test)]
 mod waist_belt_tests {
     use super::*;
+    #[test]
+    fn dungeon_ivory_coat_and_horn_keep_their_highlights() {
+        let ivory = Look::of(CreatureModel::Unicorn, 7);
+        let shade = |n| equine_hide(ivory.skin, ivory.style, n);
+        assert!(shade(Vec3::Y).x > shade(Vec3::NEG_Y).x);
+        let mut p = Parts::default();
+        spiral_horn(&mut p, Vec3::ZERO, Vec3::Y, true);
+        assert_eq!(p.glow.surface_triangles().count(), 50);
+        assert_eq!(
+            p.satin.surface_triangles().count() + p.glow.surface_triangles().count(),
+            36 * 12 * 2
+        );
+    }
+
+    #[test]
+    fn dungeon_crest_waves_are_seated_and_taper_down_both_sides() {
+        for k in 0..32 {
+            for side in [-1., 1.] {
+                let root = Vec3::Y;
+                let mare = crest_wave(root, k, side, true);
+                let stallion = crest_wave(root, k, side, false);
+                assert_eq!(mare[0], root);
+                assert!(mare[12].y < stallion[12].y);
+                assert!(mare[12].z < -0.19);
+                assert!(mare.iter().all(|at| at.is_finite() && at.x * side >= 0.));
+            }
+        }
+    }
+
     #[test]
     fn centaur_forearm_band_respects_small_detail_mesh_budget() {
         let mut band = Builder::default();

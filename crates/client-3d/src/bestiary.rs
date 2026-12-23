@@ -70,8 +70,48 @@ const ROGUE_BEASTS: [&str; 9] = [
     "rattlesnake",
 ];
 /// Each row performs as one group, in this order.
-const ROWS: [&[&str]; 4] = [&PEOPLE, &BEASTS, &ROGUE_FOLK, &ROGUE_BEASTS];
-const GROUP_TAGS: [&str; 4] = ["people", "beasts", "rogue-folk", "rogue-beasts"];
+const ROWS: [&[&str]; 7] = [
+    &PEOPLE,
+    &BEASTS,
+    &ROGUE_FOLK,
+    &ROGUE_BEASTS,
+    &[
+        "giant",
+        "dark elf",
+        "goblin",
+        "imp",
+        "skeleton",
+        "horned reaper",
+        "bile demon",
+    ],
+    &[
+        "fairy",
+        "dark angel",
+        "drider",
+        "magic colossus",
+        "salamander",
+        "magic eye",
+        "tentacle",
+    ],
+    &[
+        "beetle",
+        "fly",
+        "firefly",
+        "spider",
+        "hellhound",
+        "dragon whelp",
+        "unicorn",
+    ],
+];
+const GROUP_TAGS: [&str; 7] = [
+    "people",
+    "beasts",
+    "rogue-folk",
+    "rogue-beasts",
+    "dungeon-folk",
+    "dungeon-magic",
+    "dungeon-beasts",
+];
 const GROUPS: usize = ROWS.len();
 const WALK_TIME: f32 = 6.0;
 const MOVES_AT: f32 = 7.0;
@@ -279,7 +319,11 @@ fn signature(name: &str) -> Move {
         "nymph" => Move::Hex,
         "medusa" => Move::Gaze,
         "wraith" => Move::Drain,
-        "dragon" => Move::Breath(Accent::Ember),
+        "dragon" | "dragon whelp" => Move::Breath(Accent::Ember),
+        "fairy" => Move::Cast(Accent::Gold),
+        "magic eye" => Move::Gaze,
+        "giant" | "horned reaper" | "magic colossus" => Move::Heavy,
+        "spider" | "hellhound" | "beetle" => Move::Bite(Accent::Ember),
         "aquator" => Move::Touch(Accent::Amber),
         "xeroc" => Move::Shove,
         "rattlesnake" => Move::Bite(Accent::Teal),
@@ -398,6 +442,7 @@ fn spot(row: usize, i: usize) -> Vec3 {
         0 => Vec3::new(i as f32 * 1.6, -0.5, 0.0),
         1 => Vec3::new(1.0 + i as f32 * 1.75, -0.5, ROW_DEPTH),
         2 => Vec3::new(1.5 + i as f32 * 2.0, -0.5, ROW_DEPTH * 2.0),
+        4.. => Vec3::new(0.8 + i as f32 * 2.3, -0.5, ROW_DEPTH * (row % 4) as f32),
         _ => Vec3::new(i as f32 * 1.85, -0.5, ROW_DEPTH * 3.0),
     }
 }
@@ -465,7 +510,7 @@ struct Dress {
 #[derive(Component)]
 struct Wearer {
     look: Look,
-    sword: bool,
+    held: Option<tor_client_3d_model::ItemModel>,
 }
 
 impl Wearer {
@@ -483,15 +528,12 @@ impl Wearer {
             eprintln!("Equipped wardrobe {wardrobe:?}: {:?}", look.equipment());
         }
         let rig = creatures::spawn(commands, library, meshes, entity, &look);
-        if self.sword {
-            let sword = library.item(tor_client_3d_model::ItemModel::Greatsword, meshes);
+        if let Some(kind) = self.held {
+            let held_model = library.item(kind, meshes);
             if let Some(hand) = rig.joint(creatures::J::HandR) {
                 let held = commands
-                    .spawn((
-                        crate::props::held_transform(tor_client_3d_model::ItemModel::Greatsword),
-                        Visibility::default(),
-                    ))
-                    .with_children(|p| sword.attach(p))
+                    .spawn((crate::props::held_transform(kind), Visibility::default()))
+                    .with_children(|p| held_model.attach(p))
                     .id();
                 commands.entity(hand).add_child(held);
             }
@@ -662,7 +704,15 @@ fn setup(
                 .id();
             let wearer = Wearer {
                 look: look.equipped(diagnostics.equipment),
-                sword: *name == "Warrior",
+                held: match *name {
+                    "Warrior" => Some(tor_client_3d_model::ItemModel::Greatsword),
+                    "skeleton" | "dark angel" => Some(tor_client_3d_model::ItemModel::LongSword),
+                    "goblin" | "giant" => Some(tor_client_3d_model::ItemModel::Mace),
+                    "imp" => Some(tor_client_3d_model::ItemModel::Pick),
+                    "dark elf" => Some(tor_client_3d_model::ItemModel::Crossbow),
+                    "horned reaper" => Some(tor_client_3d_model::ItemModel::Scythe),
+                    _ => None,
+                },
             };
             let rig = wearer.dress(
                 &mut commands,
@@ -1187,10 +1237,7 @@ fn lineup(
             j += 1;
             let look = Look::preview(crate::showcase::creature(name), false, seed);
             let want = diagnostics.women || seeds.len() % 2 == 0;
-            if look.woman() == want
-                || j > 60
-                || !matches!(name, n if PEOPLE.contains(&n) || ROGUE_FOLK.contains(&n) || n == "centaur")
-            {
+            if look.woman() == want || j > 60 || !look.alternates_in_lineups() {
                 seeds.push(seed);
             }
         }
@@ -1237,7 +1284,7 @@ fn lineup(
                 .id();
             let wearer = Wearer {
                 look: look.equipped(diagnostics.equipment),
-                sword: false,
+                held: None,
             };
             let rig = wearer.dress(
                 &mut commands,

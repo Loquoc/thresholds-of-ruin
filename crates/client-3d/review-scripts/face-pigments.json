@@ -1,0 +1,320 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    720,
+    620
+  ],
+  "actors": [
+    {
+      "id": "fey-woman",
+      "model": "Leprechaun",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "fey-man",
+      "model": "Leprechaun",
+      "seed": 31,
+      "body": {
+        "woman": false,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        3.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "medusa",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        6.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "nymph",
+      "model": "Nymph",
+      "seed": 31,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        9.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "fey-woman-front",
+      "position": [
+        0.0,
+        0.45999999999999996,
+        0.72
+      ],
+      "target": [
+        0.0,
+        0.42,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "fey-woman-oblique",
+      "position": [
+        0.48,
+        0.45999999999999996,
+        0.58
+      ],
+      "target": [
+        0.0,
+        0.42,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "fey-man-front",
+      "position": [
+        3.0,
+        0.55,
+        0.72
+      ],
+      "target": [
+        3.0,
+        0.51,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "fey-man-oblique",
+      "position": [
+        3.48,
+        0.55,
+        0.58
+      ],
+      "target": [
+        3.0,
+        0.51,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "medusa-front",
+      "position": [
+        6.0,
+        0.77,
+        0.72
+      ],
+      "target": [
+        6.0,
+        0.73,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "medusa-oblique",
+      "position": [
+        6.48,
+        0.77,
+        0.58
+      ],
+      "target": [
+        6.0,
+        0.73,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "nymph-front",
+      "position": [
+        9.0,
+        0.7100000000000001,
+        0.72
+      ],
+      "target": [
+        9.0,
+        0.67,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "nymph-oblique",
+      "position": [
+        9.48,
+        0.7100000000000001,
+        0.58
+      ],
+      "target": [
+        9.0,
+        0.67,
+        0
+      ],
+      "fov_degrees": 34
+    }
+  ],
+  "captures": [
+    {
+      "tick": 6,
+      "camera": "fey-woman-front",
+      "name": "fey-woman-front-6"
+    },
+    {
+      "tick": 6,
+      "camera": "fey-woman-oblique",
+      "name": "fey-woman-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "fey-man-front",
+      "name": "fey-man-front-6"
+    },
+    {
+      "tick": 6,
+      "camera": "fey-man-oblique",
+      "name": "fey-man-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "medusa-front",
+      "name": "medusa-front-6"
+    },
+    {
+      "tick": 6,
+      "camera": "medusa-oblique",
+      "name": "medusa-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "nymph-front",
+      "name": "nymph-front-6"
+    },
+    {
+      "tick": 6,
+      "camera": "nymph-oblique",
+      "name": "nymph-oblique-6"
+    },
+    {
+      "tick": 15,
+      "camera": "fey-woman-front",
+      "name": "fey-woman-front-15"
+    },
+    {
+      "tick": 15,
+      "camera": "fey-woman-oblique",
+      "name": "fey-woman-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "fey-man-front",
+      "name": "fey-man-front-15"
+    },
+    {
+      "tick": 15,
+      "camera": "fey-man-oblique",
+      "name": "fey-man-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "medusa-front",
+      "name": "medusa-front-15"
+    },
+    {
+      "tick": 15,
+      "camera": "medusa-oblique",
+      "name": "medusa-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "nymph-front",
+      "name": "nymph-front-15"
+    },
+    {
+      "tick": 15,
+      "camera": "nymph-oblique",
+      "name": "nymph-oblique-15"
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "fey-woman",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "iron-skull-cap"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "fey-man",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "iron-skull-cap"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "medusa",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "iron-skull-cap"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "nymph",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "iron-skull-cap"
+        ]
+      }
+    }
+  ]
+}

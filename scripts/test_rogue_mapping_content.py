@@ -11,7 +11,7 @@ def source(name):
 class RogueMappingContent(unittest.TestCase):
     def test_mapping_is_sole_on_use_readable_operation(self):
         self.assertEqual(source("catalog/items.toml")["items"].get("rogue.magic_mapping"), {
-            "name": "scroll of magic mapping", "identity": "item.scroll.magic-mapping", "asset": "item.scroll",
+            "name": "scroll of magic mapping", "identity": "item.scroll.magic-mapping", "asset": "item.writing.scroll",
             "magical": True, "class": "scroll", "stackable": True, "appearance_pool": "rogue.scrolls",
             "readable": {"discovery": "on_use", "effects": [{"kind": "map_topology"}]}})
 

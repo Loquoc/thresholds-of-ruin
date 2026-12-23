@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 pub(super) struct JointMesh<'a> {
     pub mesh: &'a Mesh,
+    pub entity: Entity,
     pub transform: Affine3A,
 }
 
@@ -38,10 +39,34 @@ pub(super) fn joint_meshes<'a>(
                     .get::<Transform>(child)
                     .map_or(Affine3A::IDENTITY, Transform::compute_affine);
             if let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) {
-                output.push(JointMesh { mesh, transform });
+                output.push(JointMesh {
+                    mesh,
+                    entity: child,
+                    transform,
+                });
             }
             pending.push((child, transform));
         }
     }
     output
+}
+
+/// A front ray through an actual emitted triangle, not its analytic recipe.
+/// Return the interpolated depth at the projected XY point, if covered.
+pub(super) fn front_ray_depth(triangle: [Vec3; 3], at: Vec2) -> Option<f32> {
+    let [a, b, c] = triangle.map(Vec3::truncate);
+    if at.cmplt(a.min(b).min(c) - Vec2::splat(1e-7)).any()
+        || at.cmpgt(a.max(b).max(c) + Vec2::splat(1e-7)).any()
+    {
+        return None;
+    }
+    let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+    let d = cross(b - a, c - a);
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let v = cross(at - a, c - a) / d;
+    let w = cross(b - a, at - a) / d;
+    (v >= -1e-5 && w >= -1e-5 && v + w <= 1.00001)
+        .then_some(triangle[0].z * (1.0 - v - w) + triangle[1].z * v + triangle[2].z * w)
 }

@@ -189,14 +189,11 @@ impl Coat {
             "fur coat needs finite dimensions and a nonzero comb direction"
         );
         // The denser undercoat keeps embedded roots inside the faceted surface.
-        // Restore the caller's resolution: neighboring pieces own their detail.
-        let resolution = p.matte.res;
-        p.matte.res = (12, 24);
-        p.matte
-            .blob_shaped(self.center, self.radii, self.seed, 0.0, &shape, &|_, _| {
+        p.matte.with_blob_resolution((12, 24), |surface| {
+            surface.blob_shaped(self.center, self.radii, self.seed, 0.0, &shape, &|_, _| {
                 self.color * 0.88
             });
-        p.matte.res = resolution;
+        });
         for lock in self.locks() {
             lock.emit_shaped(&mut p.matte, &shape);
         }

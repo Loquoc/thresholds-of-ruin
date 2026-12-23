@@ -1,4 +1,10 @@
 use super::*;
+#[test]
+fn dungeon_review_uses_real_recipes_and_grips() {
+    let script = Script::parse(include_bytes!("../../review-scripts/dungeon-hall.json")).unwrap();
+    assert_eq!(script.actors.len(), 21);
+    assert_eq!(script.captures.len(), 15);
+}
 fn fixture() -> Value {
     json!({"version":1,"hz":50,"viewport":[640,480],
         "actors":[{"id":"woman","model":"Human","seed":7,"body":{"woman":true},
@@ -99,6 +105,27 @@ fn spell_target_is_limited_to_explicit_cast_and_hex_captures() {
     v["events"][0]["operation"]["name"] = json!("spark_lance_cold");
     v["events"][0]["operation"]["spell_target"] = json!([0, 1, 1001]);
     assert!(parse(v).is_err());
+}
+
+#[test]
+fn explicit_antic_selection_is_bounded_and_capture_only() {
+    let mut v = fixture();
+    let ordinary = parse(v.clone()).unwrap();
+    assert!(ordinary.actors[0]
+        .animation(Vec3::ZERO, 0.0)
+        .antic
+        .is_none());
+    assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap()).is_ok());
+    for id in 0..=3 {
+        v["actors"][0]["antic"] = json!(id);
+        let script = parse(v.clone()).unwrap();
+        assert_eq!(script.actors[0].animation(Vec3::ZERO, 0.0).antic, Some(id));
+        assert!(Script::parse_live(&serde_json::to_vec(&v).unwrap())
+            .unwrap_err()
+            .contains("capture-only"));
+    }
+    v["actors"][0]["antic"] = json!(4);
+    assert!(parse(v).unwrap_err().contains("0..3"));
 }
 
 #[test]
@@ -704,6 +731,28 @@ fn held_item_capture_supports_explicit_grips_and_is_never_ignored_live() {
 }
 
 #[test]
+fn structured_held_grips_are_explicit_and_cannot_conflict() {
+    let mut value = fixture();
+    value["actors"][0]["held_grips"] = json!([
+        {"model":"Mace"},
+        {"model":"Wand", "asset":"item.focus.wand.copper"}
+    ]);
+    let script = parse(value.clone()).unwrap();
+    let grips = script.actors[0].resolved_held_grips().unwrap();
+    assert_eq!(grips[0].unwrap().0, tor_client_3d_model::ItemModel::Mace);
+    assert_eq!(grips[1].unwrap().0, tor_client_3d_model::ItemModel::Wand);
+    assert!(Script::parse_live(&serde_json::to_vec(&value).unwrap()).is_err());
+    value["actors"][0]["held_item"] = json!("Staff");
+    assert!(parse(value.clone()).is_err());
+    value["actors"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("held_item");
+    value["actors"][0]["equipment"] = json!(["shield"]);
+    assert!(parse(value).is_err());
+}
+
+#[test]
 fn held_item_reattaches_to_the_new_hand_after_equipment_change() {
     let mut value = fixture();
     value["actors"][0]["outfit"] = json!("native");
@@ -775,15 +824,14 @@ fn held_item_reattaches_to_the_new_hand_after_equipment_change() {
 #[test]
 fn appearance_assets_are_bounded_capture_inputs_not_display_names() {
     let mut v = fixture();
-    v["ground_items"] =
-        json!([{"model":"Potion", "asset":"item.potion.amber", "position":[0,0,0], "yaw":0}]);
+    v["ground_items"] = json!([{"model":"Potion", "asset":"item.consumable.potion.amber", "position":[0,0,0], "yaw":0}]);
     assert!(parse(v.clone()).is_ok());
     for invalid in ["potion of healing", "item..potion", "Item.Potion", ""] {
         v["ground_items"][0]["asset"] = json!(invalid);
         assert!(parse(v.clone()).is_err());
     }
     let mut v = fixture();
-    v["actors"][0]["held_asset"] = json!("item.wand.copper");
+    v["actors"][0]["held_asset"] = json!("item.focus.wand.copper");
     assert!(
         parse(v.clone()).is_err(),
         "appearance cannot silently imply a held item"

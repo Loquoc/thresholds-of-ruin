@@ -34,12 +34,12 @@ fn event_time_actor_assets_keep_legacy_palette_names_without_a_later_picture() {
     let actor = &mut after.observation.visible_actors[0];
     actor.id = ActorTarget::from_digest([99; 32]);
     actor.name.clear();
-    actor.asset = Some("creature.jabberwock".into());
+    actor.asset = Some("creature.dragon.fantastic.jabberwock".into());
     let mut palette = Palette::default();
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.jabberwock".into()].into(),
+            assets: ["creature.dragon.fantastic.jabberwock".into()].into(),
         },
     });
     let facts = OutcomeFacts::capture(&before.observation, &after.observation, None);
@@ -51,7 +51,11 @@ fn event_time_actor_assets_keep_legacy_palette_names_without_a_later_picture() {
         .iter()
         .any(|beat| matches!(beat, Beat::Appeared { figure, .. } if figure.name == "figure")));
     assert_eq!(
-        disclosed_figure_name("Ruin Scout", Some("creature.jabberwock"), &palette),
+        disclosed_figure_name(
+            "Ruin Scout",
+            Some("creature.dragon.fantastic.jabberwock"),
+            &palette
+        ),
         "ruin scout"
     );
 }
@@ -63,7 +67,7 @@ fn current_anonymous_appearance_and_prior_common_name_keep_distinct_policies() {
     let subject = before.observation.visible_actors[0].id;
     let mut after = before.clone();
     after.observation.visible_actors[0].name.clear();
-    after.observation.visible_actors[0].asset = Some("creature.jabberwock".into());
+    after.observation.visible_actors[0].asset = Some("creature.dragon.fantastic.jabberwock".into());
     after.observation.tick += 1;
     after.observation.combat.as_mut().unwrap().events = vec![CombatEventView::Ability {
         caster: Some(subject),
@@ -80,7 +84,7 @@ fn current_anonymous_appearance_and_prior_common_name_keep_distinct_policies() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.jabberwock".into()].into(),
+            assets: ["creature.dragon.fantastic.jabberwock".into()].into(),
         },
     });
     let facts = OutcomeFacts::capture(&before.observation, &after.observation, None);

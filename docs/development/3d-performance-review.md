@@ -15,6 +15,47 @@ The historical measurements below are Windows RTX 2060 DX12 optimized developmen
 | Jump at 160fd763 | After the initial hold, 360 renderer intervals had 17.42 / 23.66 / 47.48 ms p50 / p95 / max. Two exceeded 33.33 ms, including the final sample. The hold itself took 473 ms. | The first pose is visible before motion advances. A hitch remains possible. Renderer cleanup intervals cannot tell how many frames the compositor discarded. |
 | High-back cloaks, d9233fc5 to d57f73c3 | Two native replays through tick 93 at 50 Hz, shirt with leather and plate with cope. Each previously had 96 contact solves on each of two layers. Each now has one moving panel and zero solves. The shared arm surface had 52,848 and 28,320 triangles respectively. | Eliminate the unnecessary shoulder contact problem geometrically. The fabric still needs deformation, normals and uploads. No FPS extrapolation from solver counts. |
 
+### Local feather geometry sampling
+
+Unstriped vanes now use profile-knot sampling with a bounded silhouette error
+instead of a fixed 32 longitudinal intervals. Striped feathers retain their
+original uniform sampling. Larger vanes keep the old recipe if the error
+budget would increase mesh complexity. In matched Linux optimized-development
+cold model captures, the actual generated creature triangle counts changed as
+follows (the same seed, body variant, and script on each side):
+
+| Model | Before | After |
+|---|---:|---:|
+| Griffin | 148,384 | 142,024 |
+| Kestrel | 36,532 | 33,412 |
+| Emu | 129,004 | 127,912 |
+
+These are source mesh counts, not distance-dependent GPU or frame-time
+measurements. The Kestrel's barred primary meshes have unchanged corner
+counts. The native tests check unstriped vane topology, emitted cross-sections,
+profile error, and the preserved uniform sampling of stripes. Local visual
+review uses the same Griffin roar, Kestrel talon strike and Emu peck scripts.
+For reproducible counts, enable `TOR_3D_PROFILE_BUILD=1` and sum the generated
+creature `3d_mesh_finish` corner counts (three corners per triangle); do not
+treat the diagnostic timings as an Android or frame-rate benchmark.
+
+### Local animal eye geometry
+
+Non-emissive animal eyes use one continuous satin globe per socket, with
+sample rings placed at the pupil and iris pigment boundaries. The former
+four overlapping lobes generated 1,344 triangles per pair, including 1,008
+satin triangles. The finished Snake and Rattlesnake skull tests verify 672
+satin triangles per pair, separate from the chitin skull and matte brow.
+The smaller source mesh preserves the pupil's silhouette and avoids protruding
+pupil and catchlight geometry. Emissive eyes retain their distinct glow
+material.
+
+Matched local scripted scenes cover the bright and dark irises, side and
+front views, and animation. The scripted renderer does not enable the
+gameplay mesh-detail selector. The snake eye pair is below the compact rigid
+clustering threshold of 768 triangles; these counts do not measure draw calls,
+runtime level selection, or frame rate.
+
 ## Priorities
 
 1. **Trace presentation and startup independently.** Correlate frame IDs across simulation, extraction, GPU submission and Windows presentation events. Compare the jump in a running session with a cold lineup. Capture the first controllable frame, first advancing pose, p95 and p99 intervals, longest consecutive run above budget, and actual presented and discarded frames. Keep the fixed pose script as a repeatable geometry check. Investigate first-use pipeline work and asset publication before extending startup holds.

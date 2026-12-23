@@ -175,6 +175,7 @@ fn causal_receipts_emit_exact_same_batch_suffix_and_reject_rewritten_prefix() {
 fn persistent_picture_ignores_receipt_clear_and_motion_pulses_but_keeps_velocity() {
     let mut before = receipt_fixture();
     before.motion = Some(MotionView {
+        airborne: false,
         velocity: [0; 3],
         units_per_cell: 100,
         displaced: true,
@@ -205,6 +206,7 @@ fn persistent_picture_ignores_receipt_clear_and_motion_pulses_but_keeps_velocity
     assert_eq!(receipt_count(&cleared), 0);
     assert!(!OutcomeFacts::picture_changed(&before, &after));
     after.motion = Some(MotionView {
+        airborne: false,
         velocity: [1, 0, 0],
         units_per_cell: 100,
         displaced: false,
@@ -421,6 +423,7 @@ fn outcome_facts_round_trip_without_visual_views_and_retain_order() {
     after.ready = false;
     after.visible_actors.clear();
     after.motion = Some(MotionView {
+        airborne: false,
         velocity: [0, 0, 0],
         units_per_cell: 100,
         displaced: true,
@@ -630,6 +633,7 @@ fn sightings_are_deduplicated_and_never_claim_hidden_actions() {
     let before = observation();
     let mut after = before.clone();
     let actor = ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -943,6 +947,7 @@ fn ability_lines_describe_only_disclosed_participants_and_qualitative_results() 
 fn combat_lines_are_written_from_events_and_disclosed_names() {
     let mut view = observation();
     view.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -1077,6 +1082,7 @@ fn every_line_says_what_it_reports_and_matches_the_plain_text() {
     let mut before = observation();
     before.ready = false;
     before.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -1232,6 +1238,7 @@ fn unaffected_primary_keeps_neutral_narration_with_visible_or_concealed_riders()
         let mut after = before.clone();
         after.tick = 110;
         after.motion = Some(MotionView {
+            airborne: false,
             velocity: [0, 0, 0],
             units_per_cell: 100,
             displaced,

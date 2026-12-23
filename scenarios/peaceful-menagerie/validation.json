@@ -1,21 +1,21 @@
 {
   "validator": "tor-scenario-53",
   "ruleset": "interactions-v74",
-  "ruleset_hash": "a5b45ac2b2f731dca16cdb2bc9b65809bdb354a7a7571ee20c51422b7202a461",
+  "ruleset_hash": "bd29ea9f0e095a1ff5dd2df0a8c32c7ffe6692661046e3e415f069177ef9a589",
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "1ac8a6b64d6a276db8bfc1e322b69a1f9fdbfa27d6cd688e423af2f788c3e9fe",
+  "content_hash": "0760befea9394d904ad054d9657b5e6a28db10424a37a3208a502422adabb94c",
   "files": {
-    "catalog/actors.toml": "260a6343ecff2246d80142d01c8edda6628a33958e47a6c004b693be3e0fffb5",
+    "catalog/actors.toml": "a1a3f02c962cbf6cec6e454c665607f69ba5a675773674947953964cd4a72d69",
     "catalog/bodies.toml": "bbe18281cf810fcc7bf158de7ca07f153114c980c166cada9a4c83e108f8a16f",
-    "catalog/creatures.toml": "27f39c9113751a388d9431ba016f4c6793c3243b95532670de10b6c3906017f5",
-    "catalog/items.toml": "9c85d4a873fa7464d93ed731e08ad389d7b52c8f1e48f8707540eb5e508dcda4",
+    "catalog/creatures.toml": "f705da178dad2b8daa6ca3922355b1717fe30e4fa6da7aa3542fe8365f8ce722",
+    "catalog/items.toml": "e591b74de25e1154dd1a3fb54313eadd2dd0b6866bf7d110c8ce0615ff3b9ad8",
     "index.json": "792bd38d45865926bb60b606748c3b4bae8c9aeca823d4aa27ed3a700e0d87b4",
-    "rules.toml": "00d680276671b15af7ca485b25d26e5af62a3926bb23b9ddd26a16d8a24d69fb",
-    "scenario.toml": "22d94aa157b807d9c2dc07db1c94f195a1547751bbba4251c45c0fadc8de092c"
+    "rules.toml": "24f19dcb180b9e317a599369dba3dcd6f81853d42a63b5efee12254e62378ba0",
+    "scenario.toml": "15bebbe989351dfe446e1d610830e43bdb2472c73f50d2e1d51fbbeb43d41e9c"
   },
   "regions": 1,
-  "model_hash": "7021bd76a4e451f5496d6d7116d0c3656e1dcf0f09dc4156df8115ea05f18b04",
+  "model_hash": "a950b6e90f7f02c479af6dbf2c835a17dfbbe5d43ac619c2653a5a13f40f0de9",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

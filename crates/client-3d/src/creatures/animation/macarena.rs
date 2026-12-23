@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 pub(super) const ID: u32 = 3;
 
 pub(super) fn eligible(rig: &Rig, anim: &Anim) -> bool {
-    !anim.holding_prop
+    anim.both_grips_free(rig)
         && rig.plan == Plan::Biped
         && rig.humanoid.is_some()
         && !rig.style.trailing_ghost()
@@ -167,7 +167,7 @@ mod tests {
         let mut armed = Anim::new(7, Vec3::ZERO);
         armed.seed = 0.0;
         armed.time = 38.0;
-        armed.holding_prop = true;
+        armed.held_props[GripSide::Right.index()] = true;
         assert_eq!(antic(&armed, rig).1, 0);
         let (_, rig, _, _) = spawn_one(&Look::with_choice(CreatureModel::Quagga, 7, None));
         let mut anim = Anim::new(7, Vec3::ZERO);
@@ -176,6 +176,43 @@ mod tests {
             anim.time = 12.0 * round as f32 + 3.0;
             assert_eq!(antic(&anim, &rig).1, round % 3);
         }
+    }
+
+    #[test]
+    fn a_prop_in_either_hand_excludes_the_open_palm_dance() {
+        let (mut app, root) = animate_look(dancer(), 1, |_| Vec3::ZERO);
+        app.insert_resource(Boredom(BORED_AFTER + 4.0));
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        for occupied in [
+            [false, false],
+            [true, false],
+            [false, true],
+            [true, true],
+            [false, false],
+        ] {
+            let props = crate::creatures::rogue_tests::attach_test_props(
+                &mut app,
+                root,
+                &mut library,
+                occupied,
+            );
+            app.update();
+            let anim = app.world().get::<Anim>(root).unwrap();
+            assert_eq!(anim.held_props, occupied);
+            assert_eq!(
+                eligible(app.world().get::<Rig>(root).unwrap(), anim),
+                occupied == [false, false]
+            );
+            for prop in props {
+                app.world_mut().despawn(prop);
+            }
+        }
+        let (_, shielded, _, _) = spawn_one(&dancer().equipped(Equipment {
+            shield: Some(tor_protocol::livery::Livery::ROYAL),
+            ..default()
+        }));
+        assert!(!eligible(&shielded, &Anim::new(7, Vec3::ZERO)));
     }
 
     #[test]

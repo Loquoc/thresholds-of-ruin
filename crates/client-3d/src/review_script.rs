@@ -555,22 +555,19 @@ fn spawn_capture_rig(
         actor,
         &spec.look().expect("validated composition"),
     );
-    if let Some(kind) = &spec.held_item {
-        let kind = item_model(kind).expect("validated held model");
-        let surface = item_finish(
-            kind,
-            spec.held_asset.as_deref(),
-            spec.held_livery.as_deref(),
-        )
-        .expect("validated item");
-        crate::scene::spawn_held_item(
-            commands,
-            library,
-            meshes,
-            rig.joint(J::HandR).expect("validated actor hand"),
-            kind,
-            surface,
-        );
+    let grips = spec.resolved_held_grips().expect("validated held items");
+    for side in creatures::GripSide::ALL {
+        if let Some((kind, surface)) = grips[side.index()] {
+            crate::scene::spawn_held_item(
+                commands,
+                library,
+                meshes,
+                rig.joint(side.joint()).expect("validated actor hand"),
+                side,
+                kind,
+                surface,
+            );
+        }
     }
     rig
 }
@@ -853,7 +850,15 @@ fn apply_operation(
         Operation::Action { name, .. } => {
             if let Some(action) = schema::action(name).expect("validated action") {
                 let model = schema::model(&spec.model).expect("validated model");
-                anim.act(action.for_body(model, spec.held_item.is_some()));
+                anim.act(
+                    action.for_body(
+                        model,
+                        spec.resolved_held_grips()
+                            .expect("validated grips")
+                            .iter()
+                            .any(Option::is_some),
+                    ),
+                );
             } else {
                 anim.cancel_action();
             }
@@ -864,6 +869,7 @@ fn apply_operation(
             *velocity = Vec3::ZERO;
             anim.preview_death(motion.unwrap_or_default());
         }
+        Operation::Airborne { value } => anim.set_flight(*value, false),
         Operation::Velocity { value } => *velocity = Vec3::from_array(*value),
         Operation::Teleport { position, yaw } => {
             transform.translation = Vec3::from_array(*position);
@@ -1000,8 +1006,15 @@ fn capture(
         "cloth_contact":cloth_contact_report(rig.cloth_contact_workloads(), rig.cloth_contact_fallbacks(),rig.cloth_contact_diagnostics(&meshes,&skins,&joints)),
         "held_transform":rig.joint(J::HandR).and_then(|hand|held.iter().find(|(parent,_)|parent.parent()==hand)
             .map(|(_,transform)|transform.to_matrix().to_cols_array())),
+        "held_grip_transforms":creatures::GripSide::ALL.map(|side| rig.joint(side.joint())
+            .and_then(|hand| held.iter().find(|(parent,_)|parent.parent()==hand))
+            .map(|(_,transform)|transform.to_matrix().to_cols_array())),
         "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear,
-            J::Body,J::Neck,J::HoofFL,J::HoofFR,J::HoofBL,J::HoofBR].into_iter().filter_map(|joint| {
+            J::Body,J::Neck,J::HoofFL,J::HoofFR,J::HoofBL,J::HoofBR,
+            J::WingL,J::WingR,J::WingTipL,J::WingTipR,J::Tail,J::TailTip,J::Core,
+            J::BrowL,J::BrowR,J::Lids,J::MandibleL,J::MandibleR,J::FlailL,J::FlailR,J::Jaw,J::SecondHead,J::SecondJaw,
+            J::Crawl0,J::Crawl1,J::Crawl2,J::Crawl3,J::Crawl4,J::Crawl5,J::Crawl6,J::Crawl7,
+            J::Knee0,J::Knee1,J::Knee2,J::Knee3,J::Knee4,J::Knee5,J::Knee6,J::Knee7].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;
             let matrix=joints.get(entity).ok()?.to_matrix().to_cols_array();
             Some((format!("{joint:?}"),json!(matrix)))

@@ -3,12 +3,12 @@
   "hz": 50,
   "viewport": [864, 540],
   "actors": [
-    {"id": "left", "model": "Human", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, 0, 0], "yaw": 0},
-    {"id": "right", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [0.76, 0, 0], "yaw": 0}
+    {"id": "left", "model": "Human", "seed": 18, "body": {"woman": true, "hair": 2}, "outfit": "native", "equipment": [], "position": [-0.76, -0.5, 0], "yaw": 0},
+    {"id": "right", "model": "Sentinel", "seed": 42, "body": {"woman": false, "hair": 1}, "outfit": "native", "equipment": [], "position": [0.76, -0.5, 0], "yaw": 0}
   ],
   "cameras": [
-    {"id": "front", "position": [0, 1.16, 3.7], "target": [0, 0.85, 0.12], "fov_degrees": 34},
-    {"id": "play", "position": [0, 5.8, 4.52], "target": [0, 0.65, 0.12], "fov_degrees": 40}
+    {"id": "front", "position": [0, 0.66, 3.7], "target": [0, 0.35, 0.12], "fov_degrees": 34},
+    {"id": "play", "position": [0, 5.3, 4.52], "target": [0, 0.15, 0.12], "fov_degrees": 40}
   ],
   "events": [
     {"tick": 100, "actor": "left", "operation": {"type": "hit"}},

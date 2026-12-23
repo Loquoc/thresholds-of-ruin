@@ -137,6 +137,7 @@ fn ghost_descent(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, fall: f32) {
                 breath,
                 entry.action,
                 anim.carriage,
+                anim.hands(rig),
             );
             ghost_hover(
                 &mut live,
@@ -171,7 +172,7 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
         return;
     }
     if rig.style == Style::Wraith {
-        wraith_fall(p, anim.death_motion, phase);
+        wraith_fall(p, anim.hands(rig), anim.death_motion, phase);
         return;
     }
     let side = if anim.seed > 5.0 { 1.0 } else { -1.0 };
@@ -246,8 +247,16 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
                 bow(-0.22 * brace + 0.19 * flourish) * tilt(-0.16 * wobble),
             );
             p.r(J::Body, tilt(0.045 * brace + 0.07 * wobble));
+            if anim.death_motion == DeathMotion::Dramatic {
+                // A flightless bird can recoil and lose its balance without
+                // abandoning its supported feet during the performance.
+                grounded_brace(p, rig, anim, phase, side);
+            }
         }
         Plan::Quadruped | Plan::Centaur => {
+            if anim.death_motion == DeathMotion::Dramatic {
+                grounded_brace(p, rig, anim, phase, side);
+            }
             p.r(
                 J::Neck,
                 bow(0.36 * brace - 0.37 * flourish) * tilt(0.13 * wobble),
@@ -296,17 +305,60 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
                 tilt(0.15 * brace + 0.45 * wobble) * Quat::from_rotation_y(side * 0.64 * flourish),
             );
         }
-        Plan::Marker => {
+        Plan::Arthropod | Plan::Marker => {
             p.r(J::Lift, tilt(0.23 * brace + 0.29 * wobble));
             p.o(J::Lift, Vec3::Y * (0.04 * brace + 0.20 * flourish));
         }
     }
 }
 
-/// Echo the Wraith's free-hand drain before the fall takes its arms.
+/// The rare fall starts with a backward recoil and a failed sideways
+/// recovery. Keep the supported feet, paws and hooves down as weight shifts;
+/// unsupported grasping limbs and wings retain their own motion.
+fn grounded_brace(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, side: f32) {
+    let recoil = envelope(phase, 0.02, 0.13, 0.17, 0.29);
+    let falter = envelope(phase, 0.23, 0.40, 0.54, 0.68);
+    let load = recoil.max(falter);
+    if load == 0.0 {
+        return;
+    }
+    // Leave the shared rolling fall in charge of the final pose.
+    let release = 1.0 - ease(anim.death_motion.fall(phase) / 0.25);
+    p.o(
+        J::Lift,
+        Vec3::new(
+            side * 0.26 * falter,
+            -0.17 * recoil - 0.23 * falter,
+            -0.15 * recoil + 0.09 * falter,
+        ) * rig.legs
+            * release,
+    );
+    p.r(
+        J::Body,
+        bow((-0.055 * recoil + 0.085 * falter) * release)
+            * Quat::from_rotation_z(-side * 0.09 * falter * release),
+    );
+    for leg in walk_legs(rig, anim).into_iter().flatten() {
+        beast_limb(
+            p,
+            leg.thigh,
+            leg.shin,
+            leg.foot,
+            rig.rest[leg.body as usize],
+            rig.rest[leg.thigh as usize],
+            rig.rest[leg.shin as usize],
+            rig.rest[leg.foot as usize],
+            leg.rest.with_y(leg.floor),
+            leg.bend,
+            ease(load * 6.0) * release,
+        );
+    }
+}
+
+/// Echo the Wraith's resolved drain gesture before the fall takes its arms.
 /// Keep hips, knees, ankles and lift on the normal grounded curve: the
 /// moving shroud still needs the leg pressures already transferred to it.
-fn wraith_fall(p: &mut Pose, motion: DeathMotion, phase: f32) {
+fn wraith_fall(p: &mut Pose, hands: HandAvailability, motion: DeathMotion, phase: f32) {
     let (brace, flourish) = motion.beats(phase);
     let (reach, draw) = match motion {
         DeathMotion::Collapse => (0.46 * envelope(phase, 0.0, 0.24, 0.38, 0.72), 0.0),
@@ -316,7 +368,7 @@ fn wraith_fall(p: &mut Pose, motion: DeathMotion, phase: f32) {
     if reach == 0.0 && draw == 0.0 && flourish == 0.0 {
         return;
     }
-    rogue::drain_with_free_hand(p, reach, draw);
+    rogue::drain_gesture(p, hands, reach, draw);
     p.r(J::Head, bow(0.28 * reach + 0.16 * draw - 0.22 * flourish));
     if flourish > 0.0 {
         p.r(
@@ -362,6 +414,61 @@ fn heavy_biped_collapse(p: &mut Pose, style: Style, phase: f32, side: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dramatic_grounded_actors_shift_weight_without_moving_their_support() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        for model in [
+            CreatureModel::Emu,
+            CreatureModel::Xeroc,
+            CreatureModel::Quagga,
+            CreatureModel::Griffin,
+            CreatureModel::Jabberwock,
+            CreatureModel::BlackUnicorn,
+            CreatureModel::Dragon,
+            CreatureModel::Centaur,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::of(model, 42));
+            let mut anim = Anim::new(42, Vec3::ZERO);
+            for side_seed in [2.0, 8.0] {
+                anim.seed = side_seed;
+                anim.death_motion = DeathMotion::Dramatic;
+                for phase in [0.13, 0.42, 0.54] {
+                    anim.dead = Some(phase);
+                    let p = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    let shift = p.off[J::Lift as usize] / rig.legs;
+                    if phase < 0.2 {
+                        assert!(shift.z < -0.13, "{model:?} must recoil");
+                    } else {
+                        assert!(
+                            shift.x.abs() > 0.22 && shift.y < -0.2,
+                            "{model:?} must stagger"
+                        );
+                        assert_eq!(shift.x > 0.0, side_seed > 5.0);
+                    }
+                    for leg in walk_legs(&rig, &anim).into_iter().flatten() {
+                        let ankle = posed_ankle(&p, &rig, leg);
+                        let target = leg.rest.with_y(leg.floor);
+                        assert!(
+                            ankle.distance(target) < 0.005,
+                            "{model:?}/{phase} {:?}: {ankle:?} vs {target:?}",
+                            leg.foot
+                        );
+                        let sole = sole_parent(&p, leg.body, leg.thigh, leg.shin)
+                            * p.rot[leg.foot as usize];
+                        assert!((sole * Vec3::Y).distance(Vec3::Y) < 0.001);
+                    }
+                }
+                anim.dead = Some(1.0);
+                let finished = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                anim.death_motion = DeathMotion::Collapse;
+                let control = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                assert_eq!(finished.rot, control.rot);
+                assert_eq!(finished.off, control.off);
+            }
+        }
+    }
 
     #[test]
     fn flight_wait_is_in_seconds_for_every_death_motion() {
@@ -415,6 +522,84 @@ mod tests {
     }
 
     #[test]
+    fn dramatic_ground_bird_braces_both_feet_before_the_shared_fall() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        for build in [0, 1, 2] {
+            let look = Look::preview_adjusted(CreatureModel::Emu, 42, |v| v.build = build);
+            let (_, rig, _, _) = spawn_one(&look);
+            for seed in [2.0, 7.0] {
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.seed = seed;
+                anim.preview_death(DeathMotion::Dramatic);
+                for phase in [0.13, 0.40] {
+                    anim.dead = Some(phase);
+                    let performance = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    assert!(
+                        performance.off[J::Lift as usize].y < -0.10,
+                        "ground bird needs a visible recoil/falter: {build}/{seed}/{phase}"
+                    );
+                    let [Some(left), Some(right), ..] = walk_legs(&rig, &anim) else {
+                        panic!("ground bird needs both support limbs");
+                    };
+                    for leg in [left, right] {
+                        let actual = posed_ankle(&performance, &rig, leg);
+                        let planted = leg.rest.with_y(leg.floor);
+                        assert!(
+                            actual.distance(planted) < 0.005,
+                            "{build}/{seed}/{phase}: ankle must stay planted {actual:?} vs {planted:?}"
+                        );
+                        let sole = sole_parent(&performance, leg.body, leg.thigh, leg.shin)
+                            * performance.rot[leg.foot as usize];
+                        assert!((sole * Vec3::Y).distance(Vec3::Y) < 0.001);
+                    }
+                }
+                // Sample the handoff to the shared fall at finer than a
+                // normal 50Hz frame. Feet cease being planted, but should
+                // not pop between the supported and falling poses.
+                let feet: Vec<_> = walk_legs(&rig, &anim).into_iter().flatten().collect();
+                let mut previous: Option<Vec<_>> = None;
+                for step in 100..=128 {
+                    anim.dead = Some(step as f32 / 200.0);
+                    let performance = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    let samples: Vec<_> = feet
+                        .iter()
+                        .map(|leg| {
+                            let sole = sole_parent(&performance, leg.body, leg.thigh, leg.shin)
+                                * performance.rot[leg.foot as usize];
+                            (posed_ankle(&performance, &rig, *leg), sole)
+                        })
+                        .collect();
+                    if let Some(previous) = previous.as_ref() {
+                        for ((point, sole), (old_point, old_sole)) in samples.iter().zip(previous) {
+                            assert!(
+                                point.distance(*old_point) < 0.06,
+                                "ankle pop at phase {}",
+                                step as f32 / 200.0
+                            );
+                            assert!(
+                                sole.angle_between(*old_sole) < 0.25,
+                                "sole flick at phase {}",
+                                step as f32 / 200.0
+                            );
+                        }
+                    }
+                    previous = Some(samples);
+                }
+                anim.dead = Some(1.0);
+                let settled = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                let mut ordinary = Anim::new(42, Vec3::ZERO);
+                ordinary.seed = seed;
+                ordinary.preview_death(DeathMotion::Collapse);
+                ordinary.dead = Some(1.0);
+                let expected = pose(&rig, &mut ordinary, 0.0, 0.0, false, false);
+                assert_eq!(settled.rot, expected.rot);
+                assert_eq!(settled.off, expected.off);
+            }
+        }
+    }
+
+    #[test]
     fn heavy_bipeds_fold_the_loose_knee_without_losing_the_shared_corpse_pose() {
         use crate::creatures::rogue_tests::{points_under, spawn_one};
 
@@ -463,7 +648,16 @@ mod tests {
                         anim.preview_death(DeathMotion::Collapse);
                         anim.dead = Some(phase);
                         let mut ordinary = Pose::new();
-                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        biped_pose(
+                            &mut ordinary,
+                            &rig,
+                            0.0,
+                            0.0,
+                            0.0,
+                            None,
+                            anim.carriage,
+                            anim.hands(&rig),
+                        );
                         death_pose(&mut ordinary, &rig, ease(phase), seed);
                         let shaped = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                         if model == CreatureModel::Orc || phase == 0.0 || phase >= 0.9 {
@@ -586,7 +780,16 @@ mod tests {
                     for phase in [-0.2, 0.0, midway, 1.0] {
                         anim.dead = Some(phase);
                         let mut ordinary = Pose::new();
-                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        biped_pose(
+                            &mut ordinary,
+                            &rig,
+                            0.0,
+                            0.0,
+                            0.0,
+                            None,
+                            anim.carriage,
+                            anim.hands(&rig),
+                        );
                         death_pose(&mut ordinary, &rig, ease(motion.fall(phase)), seed);
                         let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                         if phase == midway && model == CreatureModel::Phantom {
@@ -626,7 +829,16 @@ mod tests {
         for remaining in [1.0, 0.85, 0.5, 0.15] {
             anim.fallen = remaining;
             let mut expected = Pose::new();
-            biped_pose(&mut expected, &rig, 0.0, 0.0, breath, None, anim.carriage);
+            biped_pose(
+                &mut expected,
+                &rig,
+                0.0,
+                0.0,
+                breath,
+                None,
+                anim.carriage,
+                anim.hands(&rig),
+            );
             death_pose(&mut expected, &rig, ease(remaining), anim.seed);
             let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
             assert_eq!(actual.off, expected.off, "ordinary recovery at {remaining}");
@@ -661,7 +873,16 @@ mod tests {
                     for phase in [-0.2, phase, 1.0] {
                         anim.dead = Some(phase);
                         let mut ordinary = Pose::new();
-                        biped_pose(&mut ordinary, &rig, 0.0, 0.0, 0.0, None, anim.carriage);
+                        biped_pose(
+                            &mut ordinary,
+                            &rig,
+                            0.0,
+                            0.0,
+                            0.0,
+                            None,
+                            anim.carriage,
+                            anim.hands(&rig),
+                        );
                         death_pose(&mut ordinary, &rig, ease(motion.fall(phase)), seed);
                         let actual = pose(&rig, &mut anim, 0.0, 0.0, false, false);
                         for joint in [

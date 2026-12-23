@@ -184,9 +184,20 @@ impl ShellPlate {
         faces
     }
 
-    pub fn emit(&self, mesh: &mut Builder, color: Vec3) {
+    /// A low-relief keratin finish: light at the crown, shaded around the
+    /// rim and beneath it. Use the scute's own height field rather than
+    /// adding another layer of polygons or separate paint boundaries.
+    pub fn emit(&self, mesh: &mut Builder, color: Vec3, key: u64) {
+        let normal = self.normal.normalize_or(Vec3::Y);
+        let tone = 0.96 + 0.08 * rand(key, 17);
+        let finish = |point: Vec3| {
+            let height = (point - self.center).dot(normal);
+            let crown = ease(height / self.rise.max(1e-6));
+            let rim = ease((height + self.thickness) / self.thickness.max(1e-6));
+            color * (tone * (0.68 + 0.07 * rim + 0.25 * crown))
+        };
         for face in self.faces() {
-            mesh.tri(face, color);
+            mesh.tri_colors(face, face.map(finish));
         }
     }
 
@@ -331,7 +342,14 @@ mod tests {
                 (plate.center - surface).length() < plate.thickness,
                 "back roots into its support"
             );
-            for face in plate.faces() {
+            let original = plate.faces();
+            let mut painted = Builder::default();
+            plate.emit(&mut painted, Vec3::splat(0.5), 7);
+            assert!(
+                painted.surface_triangles().eq(original.iter().copied()),
+                "the finish must preserve the original scute geometry"
+            );
+            for face in original {
                 for p in face {
                     assert!(p.is_finite());
                     if (p - plate.center).dot(plate.normal) >= -1e-6 {

@@ -1,0 +1,6 @@
+import = "interactions-v74"
+
+[[overrides]]
+op = "add"
+path = ["expertises", "rogue.crossbow"]
+value = { id = "rogue.crossbow", name = "Crossbow", category = "equipment" }

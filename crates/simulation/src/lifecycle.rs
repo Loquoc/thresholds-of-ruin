@@ -2064,7 +2064,7 @@ mod tests {
         );
         ring.class = ItemClass::Ring;
         ring.concealed = true;
-        ring.asset = Some("item.ring.agate".into());
+        ring.asset = Some("item.jewelry.ring.agate".into());
         ring.equipment = Some(EquipmentSpec {
             periodic_relocation: None,
             slot: ring_slot,

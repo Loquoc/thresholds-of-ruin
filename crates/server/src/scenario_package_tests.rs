@@ -50,12 +50,12 @@ fn wizard_item_resolves_pinned_identity_appearance_and_equivalent_alias() {
         .appearance_pools
         .get_mut("potions")
         .unwrap();
-    pool.appearances[0].asset = Some("item.potion.red".into());
+    pool.appearances[0].asset = Some("item.consumable.potion.red".into());
 
     let index = package.index(42).unwrap();
     let arrow_identity = "item.weapon.arrow";
     let healing = "item.potion.healing";
-    let red = "item.potion.red";
+    let red = "item.consumable.potion.red";
     let catalog = index.wizard_item_catalog(None).unwrap();
     let aliases = catalog
         .rows
@@ -170,7 +170,7 @@ fn wizard_item_catalog_pages_all_rogue_recipes_with_seeded_assets() {
     );
     assert_eq!(
         find("rogue.hallucination").appearance.as_deref(),
-        Some("item.potion.saffron")
+        Some("item.consumable.potion.saffron")
     );
     for (base, generated) in [
         ("rogue.mace", "rogue.generated_mace"),
@@ -260,7 +260,7 @@ fn wizard_item_exact_rogue_recipe_resolves_distinct_birth_policies() {
             .wizard_item(Some("item.potion.hallucination"), None, Some(ordinary))
             .is_err());
         assert!(index
-            .wizard_item(None, Some("item.potion.saffron"), Some(ordinary))
+            .wizard_item(None, Some("item.consumable.potion.saffron"), Some(ordinary))
             .is_err());
     }
     for invalid in ["", "rogue missing", "rogue.no-such-recipe"] {
@@ -358,7 +358,10 @@ fn care_alias_package(replacement: &str) -> Result<Package, Failure> {
 
 #[test]
 fn palette_budget_reserves_full_and_delta_envelopes_at_the_boundary() {
-    let assets = BTreeSet::from(["creature.equine.quagga".into(), "item.potion".into()]);
+    let assets = BTreeSet::from([
+        "creature.animal.equine.quagga".into(),
+        "item.consumable.potion".into(),
+    ]);
     let encoded = serde_json::to_vec(&assets).unwrap().len();
     assert!(check_palette_budget(&assets, PALETTE_ENVELOPE_RESERVE + encoded).is_ok());
     assert!(check_palette_budget(&assets, PALETTE_ENVELOPE_RESERVE + encoded - 1).is_err());

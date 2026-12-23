@@ -112,6 +112,9 @@ impl Recipe {
             }
         }
         match style {
+            Style::Guardian if l.model == CreatureModel::MagicColossus => {
+                dungeon_parts::stone_face(p, l)
+            }
             Style::Guardian => {
                 stone(
                     &mut p.matte,
@@ -135,19 +138,10 @@ impl Recipe {
                     7,
                 );
                 eyes(p, l.eyes, Vec3::new(0.0, 0.15, 0.13), 0.05, 0.022);
-                // The chin ends below the smile instead of hiding its middle.
-                // Wear chips inward from the face slab's .13 front plane.
-                let smile: [Vec2; 25] = std::array::from_fn(|i| {
-                    let u = i as f32 / 24.0 * 2.0 - 1.0;
-                    Vec2::new(u * 0.052, 0.085 + u * u * 0.01)
-                });
-                surface_stroke(
-                    &mut p.matte,
-                    &smile,
-                    0.003,
-                    &|at| (Vec3::new(at.x, at.y, 0.13), Vec3::Z),
-                    DARK * 2.0,
-                );
+                // Seat the expression on the actual chipped stone face.
+                // Project before absorbing the mark so it cannot support itself.
+                let smile = guardian_smile_mark(&p.matte);
+                p.matte.absorb(smile);
             }
             Style::Yeti => {
                 p.matte.blob(
@@ -255,7 +249,9 @@ impl Recipe {
                         * Affine3A::from_scale(Vec3::splat(size))
                         * Affine3A::from_translation(Vec3::Y * -0.08),
                 );
-                human_face(p, l, !matches!(style, Style::Hobgoblin | Style::Troll));
+                if !dungeon_parts::head(p, l, headwear) {
+                    human_face(p, l, !matches!(style, Style::Hobgoblin | Style::Troll));
+                }
                 if shows_hair(l) {
                     hair(p, l, !loose_fall(l));
                 }
@@ -278,6 +274,15 @@ impl Recipe {
                 // Headwear can expose the wearer's hair, but cannot supply it.
                 // Crests, topknots and serpents remain separate anatomy.
                 let has_scalp_hair = grows_scalp_hair(l);
+                // Closed head protection must see the actual facial anatomy,
+                // including the independently emitted Rogue features.
+                let fit_face_before_headwear = matches!(
+                    headwear,
+                    Headwear::Helm | Headwear::Equipment(equipment_headwear::HeadwearKind::Visored)
+                );
+                if fit_face_before_headwear {
+                    rogue::head_details(p, l);
+                }
                 match headwear {
                     Headwear::Equipment(kind) => {
                         equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
@@ -286,65 +291,32 @@ impl Recipe {
                         equipment_hair(p, l, kind);
                     }
                     Headwear::Helm => {
-                        let dye = helm_dye(l);
-                        let face = dye.metal.map_or(STEEL, insignia::metal);
-                        let trim = dye.trim.map_or(HELM_RIM, insignia::rgb);
-                        let mut helm_shell = p.metal.empty_like();
-                        native_helm_shell(&mut helm_shell, face);
-                        if let (true, Some(primary), Some(_)) = (fem, dye.primary, dye.metal) {
-                            sentinel_helm::dress(p, dye, insignia::rgb(primary));
+                        let mut shell = p.metal.empty_like();
+                        native_helm_shell(&mut shell, STEEL);
+                        let clearance = headwear_parts::FaceClearance::resolve(p, &shell);
+                        if clearance.needed() {
+                            // Fit the entire helmet assembly together: the
+                            // shell, rim, visor, vents and plume share one map.
+                            let mut authored = Parts {
+                                matte: p.matte.empty_like(),
+                                metal: p.metal.empty_like(),
+                                steel: p.steel.empty_like(),
+                                gold: p.gold.empty_like(),
+                                ..default()
+                            };
+                            authored.set_transform(Affine3A::IDENTITY);
+                            native_helm(&mut authored, l, fem);
+                            for (target, source) in [
+                                (&mut p.matte, authored.matte),
+                                (&mut p.metal, authored.metal),
+                                (&mut p.steel, authored.steel),
+                                (&mut p.gold, authored.gold),
+                            ] {
+                                target.absorb_fitted(source, |at| clearance.point(at));
+                            }
                         } else {
-                            // Retain shell-only support; visor, face and plume are not fit surfaces.
-                            // The visor: a dark slit, a raised ridge down the face, breathing holes.
-                            p.matte.cuboid(
-                                Vec3::new(0.0, 0.17, 0.128),
-                                Vec3::new(0.095, 0.011, 0.02),
-                                Quat::IDENTITY,
-                                DARK,
-                            );
-                            insignia::plate(p, dye.metal).cuboid(
-                                Vec3::new(0.0, 0.12, 0.138),
-                                Vec3::new(0.01, 0.06, 0.012),
-                                Quat::IDENTITY,
-                                face * 1.1,
-                            );
-                            for side in [-1.0f32, 1.0] {
-                                for k in 0..3 {
-                                    p.matte.blob(
-                                        Vec3::new(side * 0.05, 0.085 + k as f32 * 0.02, 0.124),
-                                        Vec3::splat(0.006),
-                                        0,
-                                        0.0,
-                                        DARK,
-                                    );
-                                }
-                            }
-                            // A plume of the house colour sweeping back from the crest.
-                            for k in 0..6 {
-                                let spread = (k as f32 - 2.5) * 0.012;
-                                let base = Vec3::new(spread, 0.33, 0.03);
-                                tube(
-                                    &mut p.matte,
-                                    &[
-                                        base,
-                                        base + Vec3::new(0.0, 0.09, -0.04),
-                                        base + Vec3::new(spread, 0.1, -0.16),
-                                        base + Vec3::new(spread * 2.0, 0.02, -0.26),
-                                    ],
-                                    &[
-                                        (0.016, 0.022),
-                                        (0.018, 0.026),
-                                        (0.013, 0.018),
-                                        (0.002, 0.002),
-                                    ],
-                                    dye.primary.map_or(l.cloth, insignia::rgb)
-                                        * (0.9 + 0.04 * k as f32),
-                                );
-                            }
+                            native_helm(p, l, fem);
                         }
-                        let surface = insignia::plate(p, dye.metal);
-                        native_helm_rim(surface, &helm_shell, trim);
-                        surface.absorb(helm_shell);
                         if fem && has_scalp_hair {
                             braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
                         }
@@ -560,30 +532,70 @@ impl Recipe {
                             hobgoblin_mohawk(&mut p.matte);
                         }
                     }
-                    Style::Zombie => {
-                        p.matte.blob(
-                            Vec3::new(-0.06, 0.2, 0.08),
-                            Vec3::new(0.025, 0.02, 0.015),
-                            2,
-                            0.3,
-                            Vec3::new(0.35, 0.12, 0.1),
-                        );
-                    }
-                    Style::Vampire => {
-                        p.matte.prism(
-                            Vec3::new(0.0, 0.25, 0.07),
-                            Vec3::new(0.0, 0.18, 0.11),
-                            0.03,
-                            0.0,
-                            4,
-                            DARK,
-                            0.0,
-                        );
-                    }
-                    _ => rogue::head_details(p, l),
+                    Style::Vampire => {} // The widow’s peak belongs to scalp hair.
+                    _ if !fit_face_before_headwear => rogue::head_details(p, l),
+                    _ => {}
                 }
             }
         }
+    }
+}
+
+/// Stone facial marks use the same surface-fitted graphic as slab fractures,
+/// rather than assuming that the nominal front plane survived bevels and wear.
+fn guardian_smile_mark(support: &Builder) -> Builder {
+    let path: [Vec2; 25] = std::array::from_fn(|i| {
+        let u = i as f32 / 24.0 * 2.0 - 1.0;
+        Vec2::new(u * 0.052, 0.085 + u * u * 0.01)
+    });
+    let mut mark = support.empty_like();
+    super::face::try_surface_mark(
+        &mut mark,
+        &path,
+        0.003,
+        &|at| {
+            support
+                .outer_surface(at.extend(0.0), Vec3::Z)
+                .map(|point| (point, Vec3::Z))
+        },
+        DARK * 2.0,
+    );
+    mark
+}
+
+#[cfg(test)]
+mod stone_face_tests {
+    use super::*;
+
+    #[test]
+    fn guardian_smile_follows_chipped_face_instead_of_nominal_plane() {
+        let look = Look::of(CreatureModel::Guardian, 42);
+        let mut support = Builder::default();
+        stone(
+            &mut support,
+            Vec3::Y * 0.15,
+            Vec3::new(0.13, 0.12, 0.13),
+            look.skin,
+            5,
+        );
+        stone(
+            &mut support,
+            Vec3::new(0.0, 0.052, 0.11),
+            Vec3::new(0.08, 0.022, 0.03),
+            look.skin * 0.75,
+            7,
+        );
+        let mark = guardian_smile_mark(&support);
+        assert_eq!(mark.surface_triangles().count(), 48);
+        let mut nominal_gap: f32 = 0.0;
+        for point in mark.surface_triangles().flatten() {
+            let actual = support.outer_surface(point.with_z(0.0), Vec3::Z).unwrap();
+            assert!((0.001..0.004).contains(&(point.z - actual.z)));
+            nominal_gap = nominal_gap.max(0.1325 - actual.z);
+        }
+        assert!(nominal_gap > 0.004, "old plane clearance: {nominal_gap}");
+        let unsupported = guardian_smile_mark(&Builder::default());
+        assert_eq!(unsupported.surface_triangles().count(), 0);
     }
 }
 
@@ -613,48 +625,31 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
             );
             continue;
         }
-        // A rounded lobe grows from the skull, sweeps back and then lifts
-        // at the tip. Warm the front hollow without adding a floating shell.
+        // The same continuous cupped pinna used by other creatures can
+        // follow the curved side opening of a hat. Its midpoint preserves
+        // the original sweep beneath the brim; folded ears stay unchanged.
         let root = Vec3::new(0.081, 0.174, -0.002);
-        let path = if under_hat {
-            // Keep the lobe rooted and the pointed silhouette wide. The
-            // covered sweep follows the opening beneath the brim and ahead
-            // of rear side flaps, instead of reaching up through their cloth.
-            [
-                root,
-                Vec3::new(0.117, 0.166, 0.014),
+        let (midpoint, tip) = if under_hat {
+            (
                 Vec3::new(0.153, 0.166, 0.012),
-                Vec3::new(0.194, 0.176, 0.002),
                 Vec3::new(0.228, 0.188, -0.010),
-            ]
+            )
         } else {
-            [
-                root,
-                Vec3::new(0.117, 0.177, -0.005),
+            (
                 Vec3::new(0.153, 0.193, -0.016),
-                Vec3::new(0.194, 0.219, -0.034),
                 Vec3::new(0.228, 0.236, -0.046),
-            ]
+            )
+        };
+        super::ear_parts::Pinna {
+            root: to_side(root),
+            tip: to_side(tip),
+            bend: to_side(midpoint - root.lerp(tip, 0.5)),
+            outward: Vec3::Z,
+            half_width: 0.032,
+            depth: 0.013,
+            thickness: 0.014,
         }
-        .map(to_side);
-        let profile = [
-            Vec2::new(0.028, 0.020),
-            Vec2::new(0.031, 0.018),
-            Vec2::new(0.022, 0.014),
-            Vec2::new(0.012, 0.008),
-            Vec2::splat(0.0015),
-        ];
-        p.matte.tube_framed(
-            &path,
-            &profile,
-            12,
-            &|_, normal, along| {
-                let inward = ((normal.z - 0.12) / 0.8).clamp(0.0, 1.0);
-                let hollow = (1.0 - ((along - 0.44) / 0.45).powi(2)).max(0.0);
-                skin.lerp(skin * Vec3::new(0.91, 0.67, 0.61), inward * hollow * 0.78)
-            },
-            Some(Vec3::Y),
-        );
+        .emit(&mut p.matte, skin, skin * Vec3::new(0.91, 0.67, 0.61));
     }
 }
 
@@ -707,6 +702,68 @@ fn hobgoblin_mohawk(b: &mut Builder) {
             DARK * 3.0,
         );
     }
+}
+
+/// Emit the complete closed native helmet in the caller's head frame.
+fn native_helm(p: &mut Parts, l: &Look, fem: bool) {
+    let dye = helm_dye(l);
+    let face = dye.metal.map_or(STEEL, insignia::metal);
+    let trim = dye.trim.map_or(HELM_RIM, insignia::rgb);
+    let mut helm_shell = p.metal.empty_like();
+    native_helm_shell(&mut helm_shell, face);
+    if let (true, Some(primary), Some(_)) = (fem, dye.primary, dye.metal) {
+        sentinel_helm::dress(p, dye, insignia::rgb(primary));
+    } else {
+        // Retain shell-only support; visor, face and plume are not fit surfaces.
+        // The visor: a dark slit, a raised ridge down the face, breathing holes.
+        p.matte.cuboid(
+            Vec3::new(0.0, 0.17, 0.128),
+            Vec3::new(0.095, 0.011, 0.02),
+            Quat::IDENTITY,
+            DARK,
+        );
+        insignia::plate(p, dye.metal).cuboid(
+            Vec3::new(0.0, 0.12, 0.138),
+            Vec3::new(0.01, 0.06, 0.012),
+            Quat::IDENTITY,
+            face * 1.1,
+        );
+        for side in [-1.0f32, 1.0] {
+            for k in 0..3 {
+                p.matte.blob(
+                    Vec3::new(side * 0.05, 0.085 + k as f32 * 0.02, 0.124),
+                    Vec3::splat(0.006),
+                    0,
+                    0.0,
+                    DARK,
+                );
+            }
+        }
+        // A plume of the house colour sweeping back from the crest.
+        for k in 0..6 {
+            let spread = (k as f32 - 2.5) * 0.012;
+            let base = Vec3::new(spread, 0.33, 0.03);
+            tube(
+                &mut p.matte,
+                &[
+                    base,
+                    base + Vec3::new(0.0, 0.09, -0.04),
+                    base + Vec3::new(spread, 0.1, -0.16),
+                    base + Vec3::new(spread * 2.0, 0.02, -0.26),
+                ],
+                &[
+                    (0.016, 0.022),
+                    (0.018, 0.026),
+                    (0.013, 0.018),
+                    (0.002, 0.002),
+                ],
+                dye.primary.map_or(l.cloth, insignia::rgb) * (0.9 + 0.04 * k as f32),
+            );
+        }
+    }
+    let surface = insignia::plate(p, dye.metal);
+    native_helm_rim(surface, &helm_shell, trim);
+    surface.absorb(helm_shell);
 }
 
 const NATIVE_HELM_OPENING: f32 = 0.04;
@@ -853,6 +910,75 @@ mod wearer_hair_tests {
     }
 
     #[test]
+    fn vampire_fitted_hairline_follows_the_wearers_scalp_cover() {
+        for woman in [false, true] {
+            let peak = |cover| {
+                head_faces(
+                    CreatureModel::Vampire,
+                    woman,
+                    cover,
+                    |wearer| hair_color(wearer) * 0.9,
+                    |tri| {
+                        tri.iter().all(|p| {
+                            p.x.abs() < 0.045 && (0.205..0.26).contains(&p.y) && p.z > 0.06
+                        })
+                    },
+                )
+            };
+            assert!(peak(None) > 0, "native forehead hairline: {woman}");
+            for cover in ["helm", "hooded-cloak"] {
+                assert_eq!(peak(Some(cover)), 0, "covered hairline: {woman}/{cover}");
+            }
+        }
+    }
+
+    #[test]
+    fn vampire_forehead_detail_does_not_survive_closed_scalp_coverage() {
+        let mut offenders = Vec::new();
+        for woman in [false, true] {
+            // Isolate the removed cone from other dark face details, such as
+            // the female eyelash. The old needle's tip is an exact vertex.
+            let size = if woman { 1.1 } else { 1.14 };
+            let pivot = Vec3::Y * 0.08;
+            let tip = pivot + (Vec3::new(0.0, 0.18, 0.11) - pivot) * size;
+            let has_tip = |tri: [Vec3; 3]| tri.iter().any(|p| p.distance(tip) < 1e-5);
+            // Sensitivity control using the former primitive and the same
+            // head transform. Without the tip the broad pigment test also
+            // counted legitimate dark eyelash geometry.
+            let mut reference = Parts::default();
+            reference.set_transform(
+                Affine3A::from_translation(pivot)
+                    * Affine3A::from_scale(Vec3::splat(size))
+                    * Affine3A::from_translation(-pivot),
+            );
+            reference.matte.prism(
+                Vec3::new(0.0, 0.25, 0.07),
+                Vec3::new(0.0, 0.18, 0.11),
+                0.03,
+                0.0,
+                4,
+                DARK,
+                0.0,
+            );
+            // surface_triangles exposes the current recipe frame; return to
+            // identity to compare the actual scaled vertex with head_faces.
+            reference.set_transform(Affine3A::IDENTITY);
+            assert!(reference.matte.surface_triangles().any(has_tip));
+            for item in ["helm", "hooded-cloak"] {
+                let count =
+                    head_faces(CreatureModel::Vampire, woman, Some(item), |_| DARK, has_tip);
+                if count != 0 {
+                    offenders.push((woman, item, count));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "covered forehead retains legacy scalp peak: {offenders:?}"
+        );
+    }
+
+    #[test]
     fn hobgoblin_crests_follow_the_wearers_scalp_cover() {
         let crest =
             |woman, cover| hair_faces(CreatureModel::Hobgoblin, woman, cover, |p| p.y > 0.26);
@@ -929,6 +1055,38 @@ mod wearer_hair_tests {
                     "{item} must leave the ear silhouette exposed (woman={woman})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn uncovered_hobgoblin_ears_have_a_real_cupped_front() {
+        let look = Look::with_choice(CreatureModel::Hobgoblin, 17, None);
+        let mut bare = Parts::default();
+        hobgoblin_ears(&mut bare, &look, Headwear::Bare);
+        for side in [-1.0, 1.0] {
+            let root = Vec3::new(side * 0.081, 0.174, -0.002);
+            let tip = Vec3::new(side * 0.228, 0.236, -0.046);
+            let axis = (tip - root).normalize();
+            let across = axis.cross(Vec3::Z).normalize();
+            let front = across.cross(axis).normalize();
+            let center = root.lerp(tip, 0.5);
+            // Scan the whole cross-section so a swept centerline is not
+            // mistaken for a missing surface. Start behind the ear, then
+            // take the front-most hit at each lateral sample.
+            let heights: Vec<_> = (-24..=24)
+                .filter_map(|i| {
+                    bare.matte
+                        .outer_surface(center + across * (i as f32 * 0.0015) - front * 0.12, front)
+                        .map(|point| point.dot(front))
+                })
+                .collect();
+            let n = heights.len();
+            assert!(n > 15, "actual ear section must be broad enough");
+            let recess = (heights[n / 4] + heights[n * 3 / 4]) * 0.5 - heights[n / 2];
+            assert!(
+                recess > 0.001,
+                "the exposed pinna is convex or flat rather than cupped: {side}, {recess}"
+            );
         }
     }
 
@@ -1228,33 +1386,6 @@ mod earring_tests {
     }
 
     #[test]
-    fn nymph_anatomy_does_not_emit_removable_leaf_crown() {
-        let native = Look::with_choice(
-            CreatureModel::Nymph,
-            17,
-            Some(Variant {
-                woman: true,
-                ..default()
-            }),
-        );
-        let mut covered = native.clone();
-        let mut outfit = Outfit::worn(&native);
-        outfit.head = Headwear::Helm;
-        covered.outfit = Some(outfit);
-        let count = |look: &Look| {
-            let mut parts = Parts::default();
-            rogue::head_details(&mut parts, look);
-            mesh_index_count(parts)
-        };
-        assert!(count(&covered) > 0, "pointed ears remain anatomy");
-        assert_eq!(
-            count(&native),
-            count(&covered),
-            "removable crown must not be emitted by anatomy"
-        );
-    }
-
-    #[test]
     fn native_earrings_have_one_outfit_owner_in_actual_meshes() {
         for model in [CreatureModel::Nymph, CreatureModel::Medusa] {
             let native = Look::with_choice(
@@ -1407,6 +1538,68 @@ mod native_helm_rim_tests {
 #[cfg(test)]
 mod native_helm_rim_controls {
     use super::*;
+
+    #[test]
+    fn closed_helmets_clear_the_actual_lower_face() {
+        for species in [
+            CreatureModel::Human,
+            CreatureModel::Orc,
+            CreatureModel::Troll,
+        ] {
+            for woman in [false, true] {
+                for build in 0..3 {
+                    let look = Look::with_choice(
+                        species,
+                        42,
+                        Some(Variant {
+                            woman,
+                            build,
+                            ..default()
+                        }),
+                    );
+                    let mut face = Parts::default();
+                    human_face(&mut face, &look, look.style != Style::Troll);
+                    rogue::head_details(&mut face, &look);
+                    for helmet in ["helm", "visored-helmet", "helm:royal"] {
+                        let mut equipment = Equipment::default();
+                        if helmet == "helm:royal" {
+                            equipment
+                                .select_finished("helm", Some(tor_protocol::livery::Livery::ROYAL))
+                                .unwrap();
+                        } else {
+                            equipment.select(helmet).unwrap();
+                        }
+                        let look = look.clone().equipped(equipment);
+                        let mut worn = Parts::default();
+                        Recipe::resolve(&look).emit(&mut worn, &look, HumanoidBody::resolve(&look));
+                        if helmet == "helm:royal" {
+                            // The dyed female folded visor and ordinary plated
+                            // shell use the actual polished steel material.
+                            assert!(worn.steel.surface_triangles().next().is_some());
+                        }
+                        for x in [-0.026, 0.0, 0.026] {
+                            for y in [0.108, 0.12, 0.132, 0.137] {
+                                let origin = Vec3::new(x, y, -0.25);
+                                let skin = [&face.skin, &face.matte]
+                                    .into_iter()
+                                    .filter_map(|part| part.outer_surface(origin, Vec3::Z))
+                                    .map(|at| at.z)
+                                    .fold(0.0f32, f32::max);
+                                let metal = [&worn.metal, &worn.steel, &worn.gold]
+                                    .into_iter()
+                                    .filter_map(|part| part.outer_surface(origin, Vec3::Z))
+                                    .map(|at| at.z)
+                                    .reduce(f32::max)
+                                    .expect("closed lower face plate");
+                                assert!(metal > skin + 0.001,
+                                    "{species:?} {woman} build {build} {helmet} at {x},{y}: plate {metal}, face {skin}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn native_helm_shell_recipe_is_unchanged() {
         let mut actual = Parts::default().metal;

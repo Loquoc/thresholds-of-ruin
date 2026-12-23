@@ -98,7 +98,7 @@ class RogueRosterPackageTests(unittest.TestCase):
             'exit_anchor': 'dungeon/1/up'})
         item = source['items']['rogue.amulet_of_yendor']
         self.assertEqual(item, {'name': 'Amulet of Yendor', 'identity': 'item.amulet.amulet-of-yendor',
-                                'class': 'amulet', 'asset': 'item.amulet', 'stackable': False,
+                                'class': 'amulet', 'asset': 'item.jewelry.amulet', 'stackable': False,
                                 'magical': True})
         for character in source['manifest']['characters']:
             self.assertIn('item.amulet.amulet-of-yendor', character['known_identities'])

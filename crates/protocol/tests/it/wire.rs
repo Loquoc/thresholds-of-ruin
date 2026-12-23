@@ -724,6 +724,7 @@ fn wire_64_bit_optional_quantities_preserve_missing_and_null() {
 #[test]
 fn wire_64_bit_signed_motion_keeps_extremes_and_small_scalars_are_numbers() {
     let motion = MotionView {
+        airborne: false,
         velocity: [i64::MIN, 0, i64::MAX],
         units_per_cell: 256,
         displaced: false,

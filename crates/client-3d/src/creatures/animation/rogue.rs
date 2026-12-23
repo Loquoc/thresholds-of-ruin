@@ -54,7 +54,7 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
 
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
-pub(super) fn filch(p: &mut Pose, phase: f32) {
+pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32) {
     let feint = envelope(phase, 0.0, 0.20, 0.34, 0.64);
     // Crossfade directly from contact to the tucked elbow. Letting the
     // shoulder fall before the elbow folds makes the hand bounce back out.
@@ -62,25 +62,52 @@ pub(super) fn filch(p: &mut Pose, phase: f32) {
     let pull = ease((phase - contact) / (0.74 - contact));
     let reach = ease((phase - 0.16) / (contact - 0.16)) * (1.0 - pull);
     let pocket = pull * (1.0 - ease((phase - 0.76) / 0.24));
-    p.r(J::ArmL, roll(0.48 * feint) * fwd(0.72 * feint));
-    p.r(J::ForeL, fwd(0.86 * feint));
-    p.r(J::HandL, fwd(-0.38 * feint));
-    p.r(
-        J::ArmR,
-        fwd(0.18 * feint + 1.29 * reach - 0.30 * pocket) * roll(-0.13 * reach + 0.13 * pocket),
-    );
-    p.r(J::ForeR, fwd(0.08 * reach + 1.22 * pocket));
-    p.r(
-        J::HandR,
-        fwd(-0.22 * reach + 0.19 * pocket) * turn(-0.50 * pocket),
-    );
+
+    // Prefer the authored right reach, but let the other free hand perform
+    // it when the right grip is occupied. Never use a held prop as a hand.
+    let reaching = GripSide::ALL
+        .into_iter()
+        .find(|&side| hands.free_grip(side));
+    let sign = if reaching == Some(GripSide::Left) {
+        -1.0
+    } else {
+        1.0
+    };
+    for side in GripSide::ALL {
+        let [arm, fore, hand] = side.arm_chain();
+        if !hands.free_grip(side) {
+            // The ordinary right-hand carry fades out for actions. Restore
+            // it on this gesture's unused grip rather than lifting a blade.
+            if side == GripSide::Right {
+                p.r(hand, fwd(-0.8 * busy));
+            }
+            continue;
+        }
+        if Some(side) == reaching {
+            p.r(
+                arm,
+                fwd(0.18 * feint + 1.29 * reach - 0.30 * pocket)
+                    * roll(sign * (-0.13 * reach + 0.13 * pocket)),
+            );
+            p.r(fore, fwd(0.08 * reach + 1.22 * pocket));
+            p.r(
+                hand,
+                fwd(-0.22 * reach + 0.19 * pocket) * turn(sign * -0.50 * pocket),
+            );
+        } else {
+            p.r(arm, roll(sign * 0.48 * feint) * fwd(0.72 * feint));
+            p.r(fore, fwd(0.86 * feint));
+            p.r(hand, fwd(-0.38 * feint));
+        }
+    }
+    // Keep the distraction and withdrawal readable even with no free hand.
     p.r(
         J::Torso,
-        turn(-0.22 * feint + 0.22 * reach - 0.18 * pocket) * bow(0.20 * reach),
+        turn(sign * (-0.22 * feint + 0.22 * reach - 0.18 * pocket)) * bow(0.20 * reach),
     );
     p.r(
         J::Head,
-        turn(0.23 * feint - 0.28 * pocket) * bow(0.08 * reach),
+        turn(sign * (0.23 * feint - 0.28 * pocket)) * bow(0.08 * reach),
     );
 }
 
@@ -260,6 +287,7 @@ pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
         (entry.started_at * 1.8 + a.seed).sin(),
         Some((motion, phase)),
         a.carriage,
+        a.hands(rig),
     );
     for joint in [J::Torso, J::Head, J::ArmL, J::ArmR, J::ForeL, J::ForeR]
         .into_iter()
@@ -367,7 +395,10 @@ pub(super) fn rooted_pose(p: &mut Pose, clock: f32, seed: f32, action: Option<(M
         }
     }
     let gape = gape.clamp(0.0, 1.0);
-    p.r(J::Head, bow(-0.55 * gape));
+    // Open chiefly at the upper lobe: the lower bowl shares the terminal
+    // stalk's hinge and must not swing back through that support. The full
+    // relative gape and the strike's closed contact pose remain unchanged.
+    p.r(J::Head, bow(-1.25 * gape));
     p.r(J::Jaw, bow(1.5 * gape));
 }
 
@@ -787,10 +818,23 @@ pub(super) fn fallen_quadruped_tail(p: &mut Pose, style: Style, d: f32, side: f3
 // ---------------------------------------------------------------------------
 // Humanoid moves that only Rogue monsters use.
 
-/// The vampire and wraith have an open left hand and a right equipment grip.
-/// Reach with the open hand and draw it back toward the chest without
-/// asking the grip's fixed fist to mime an open-palmed grasp.
-pub(super) fn drain_with_free_hand(p: &mut Pose, reach: f32, draw: f32) {
+/// Reach and draw with the expressive palm when the composed rig has one.
+/// With two fixed grips, use a low, outward invocation instead of pulling
+/// a prop (or shield) toward the face. Both use the same action envelopes.
+pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, draw: f32) {
+    if !hands.free_palm(GripSide::Left) {
+        p.r(
+            J::ArmL,
+            fwd(0.45 * reach + 0.28 * draw) * roll(0.45 * reach + 0.38 * draw),
+        );
+        p.r(J::ForeL, fwd(0.20 * reach + 0.30 * draw));
+        p.r(
+            J::ArmR,
+            fwd(0.20 * reach + 0.16 * draw) * roll(-0.15 * reach - 0.10 * draw),
+        );
+        p.r(J::ForeR, fwd(0.20 * draw));
+        return;
+    }
     p.r(
         J::ArmL,
         fwd(1.48 * reach + 0.65 * draw) * roll(0.16 * reach - 0.10 * draw),
@@ -845,10 +889,57 @@ pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
 // Idle fidgets: true when this replaces the shared idle; people add their
 // fidget on top of it.
 
+/// Fit a hand target in the torso frame using the actual two-bone lengths.
+/// The elbow hint selects the plane of the bend; the palm orientation is
+/// independent of the arm's reach. Blend over the incoming pose.
+fn reach_hand(
+    p: &mut Pose,
+    rig: &Rig,
+    side: GripSide,
+    wrist: Vec3,
+    elbow_hint: Vec3,
+    hand: Quat,
+    weight: f32,
+) {
+    let [arm_joint, fore_joint, hand_joint] = side.arm_chain();
+    let upper = rig.rest[fore_joint as usize];
+    let lower = rig.rest[hand_joint as usize];
+    let shoulder = rig.rest[arm_joint as usize] + p.off[arm_joint as usize];
+    let reach = wrist - shoulder;
+    let a = upper.length();
+    let b = lower.length();
+    if a.min(b) <= 0.001 || reach.length_squared() <= 1e-8 {
+        return;
+    }
+    let axis = reach.normalize();
+    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
+    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
+    let bend = elbow_hint - axis * elbow_hint.dot(axis);
+    if bend.length_squared() <= 1e-8 {
+        return;
+    }
+    let elbow = axis * along + bend.normalize() * (a * a - along * along).max(0.0).sqrt();
+    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
+    let fore = arm.inverse()
+        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
+    for (joint, target) in [
+        (arm_joint, arm),
+        (fore_joint, fore),
+        (hand_joint, (arm * fore).inverse() * hand),
+    ] {
+        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
+    }
+}
+
 /// Reach the crown with the open, non-equipment hand. Solve in the torso
 /// frame so the claws follow the actual tilted head and each build's arm
 /// lengths rather than describing a fixed arc below the chin.
-pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, time: f32, calm: f32) {
+fn troll_scratch(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    // Both the scalp and the expressive hand must be available in this
+    // composed rig. A held prop or shield should remain in its resting pose.
+    if !rig.scalp_exposed || !anim.free_palm(rig, GripSide::Left) {
+        return;
+    }
     let t = time.rem_euclid(9.0);
     let weight = envelope(t, 5.0, 5.86, 6.64, 7.5) * calm;
     if weight <= 0.0 {
@@ -865,48 +956,71 @@ pub(super) fn troll_scratch(p: &mut Pose, rig: &Rig, time: f32, calm: f32) {
         + head * Vec3::new(0.135, 0.282 + 0.018 * scratch, 0.023 - 0.012 * scratch);
     let fingers = head * Vec3::new(-0.76, -0.64, -0.10).normalize();
     let wrist = nail - fingers * (0.123 * body.build);
-    let upper = rig.rest[J::ForeL as usize];
-    let lower = rig.rest[J::HandL as usize];
-    let shoulder = rig.rest[J::ArmL as usize] + p.off[J::ArmL as usize];
-    let reach = wrist - shoulder;
-    let axis = reach.normalize();
-    let a = upper.length();
-    let b = lower.length();
-    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
-    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
-    let outward = Vec3::new(1.0, 0.0, 0.38);
-    let bend = (outward - axis * outward.dot(axis)).normalize();
-    let elbow = axis * along + bend * (a * a - along * along).max(0.0).sqrt();
-    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
-    let fore = arm.inverse()
-        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
-
     let up = -fingers;
     let right = (Vec3::X - up * up.x).normalize();
     let hand = Quat::from_mat3(&Mat3::from_cols(right, up, right.cross(up)));
-    for (joint, target) in [
-        (J::ArmL, arm),
-        (J::ForeL, fore),
-        (J::HandL, (arm * fore).inverse() * hand),
-    ] {
-        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
+    reach_hand(
+        p,
+        rig,
+        GripSide::Left,
+        wrist,
+        Vec3::new(1.0, 0.0, 0.38),
+        hand,
+        weight,
+    );
+}
+
+/// The Orc closes its hands at the sternum rather than raising disconnected
+/// fists. Use the composed palms' distal supports, so a wider build, an
+/// expressive palm or a fitted glove does not need a different angle recipe.
+fn orc_knuckles(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    if !anim.both_grips_free(rig) || rig.palm_reach.iter().any(|&reach| reach <= 0.0) {
+        return;
+    }
+    let weight = every(time, 7.0, 4.0, 6.0) * calm;
+    if weight <= 0.0 {
+        return;
+    }
+    let Some(body) = rig.humanoid else {
+        return;
+    };
+    let chest = super::super::anatomy::TorsoCoreProfile::biped(body).chest;
+    let y = chest.ribs.0.y;
+    let z = chest.front(0.0, y) + 0.18 * body.build;
+    let gap = (0.012 + 0.006 * (time * 11.0).sin()) * body.build;
+    for side in GripSide::ALL {
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        let wrist = Vec3::new(sign * (rig.palm_reach[side.index()] + gap * 0.5), y, z);
+        // The distal fingers point inward. Twist around that line while
+        // keeping the fitted contact plane at the centre of the chest.
+        let hand = roll(-sign * FRAC_PI_2) * turn(sign * 0.35);
+        reach_hand(
+            p,
+            rig,
+            side,
+            wrist,
+            Vec3::new(sign, -0.35, 0.38),
+            hand,
+            weight,
+        );
+    }
+    p.r(J::Head, bow(0.12 * weight));
+}
+
+/// Hand-contact fidgets run after the ordinary biped pose. They solve against
+/// the composed rig instead of having another rest-pose rotation applied on top.
+pub(super) fn contact_fidget(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    match rig.style {
+        Style::Troll => troll_scratch(p, rig, anim, time, calm),
+        Style::Orc => orc_knuckles(p, rig, anim, time, calm),
+        _ => {}
     }
 }
 
-pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> bool {
+pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, anim: &Anim, k: f32) -> bool {
+    let seed = anim.seed;
     let look = (time * 0.37).sin() * 0.3 + (time * 0.13).sin() * 0.2;
     match rig.style {
-        Style::Orc => {
-            // Cracks its knuckles.
-            let f = every(time, 7.0, 4.0, 6.0) * k;
-            let crack = (time * 11.0).sin() * 0.06 * f;
-            p.r(J::ArmL, fwd(0.95 * f) * roll(-0.35 * f));
-            p.r(J::ArmR, fwd(0.95 * f) * roll(0.35 * f));
-            p.r(J::ForeL, fwd((1.4 + crack) * f));
-            p.r(J::ForeR, fwd((1.4 - crack) * f));
-            p.r(J::Head, bow(0.12 * f));
-            false
-        }
         Style::Troll => {
             p.r(J::Lift, roll((time * 0.5).sin() * 0.05 * k));
             false
@@ -914,6 +1028,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
         Style::Leprechaun => {
             // Bounces on its toes and flips a coin.
             p.o(J::Lift, Vec3::Y * (time * 3.0).sin().abs() * 0.018 * k);
+            if !anim.free_grip(rig, GripSide::Right) {
+                return false;
+            }
             let f = every(time, 6.0, 3.0, 4.6) * k;
             p.r(J::ArmR, fwd(0.6 * f));
             p.r(J::ForeR, fwd(0.9 * f));
@@ -929,6 +1046,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
         Style::Nymph => {
             // Sways gracefully and opens a hand in welcome.
             p.r(J::Torso, roll((time * 0.8).sin() * 0.05 * k));
+            if !anim.free_grip(rig, GripSide::Right) {
+                return false;
+            }
             let f = every(time, 8.0, 4.0, 7.0) * k;
             p.r(J::ArmR, roll(-0.9 * f) * fwd(0.45 * f));
             p.r(J::ForeR, fwd(0.25 * f));
@@ -939,6 +1059,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
             // Hips sway; now and then she flexes her claws.
             p.r(J::Hips, roll((time * 0.7).sin() * 0.06 * k));
             p.r(J::Head, roll((time * 0.4).sin() * 0.1 * k));
+            if !anim.free_palm(rig, GripSide::Left) {
+                return false;
+            }
             let f = every(time, 7.5, 4.0, 6.0) * k;
             p.r(J::ArmL, fwd(0.7 * f) * roll(0.3 * f));
             p.r(J::ForeL, fwd((1.0 + (time * 8.0).sin() * 0.12) * f));
@@ -954,6 +1077,9 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32) -> boo
         Style::Wraith => {
             // Hunched and watchful; a slow reach of one claw.
             p.r(J::Torso, bow(0.08 * k));
+            if !anim.free_palm(rig, GripSide::Left) {
+                return false;
+            }
             let f = every(time, 9.0, 5.0, 8.0) * k;
             p.r(J::ArmL, fwd(1.2 * f) * roll(0.2 * f));
             p.r(J::ForeL, fwd(0.15 * f));
@@ -1251,6 +1377,17 @@ pub(super) fn place(
                     }
                     _ => (gather, strike, m == Some(Move::Gaze)),
                 };
+            // The crown participates in the same timed death performance
+            // as the body: a quick recoil on collapse, a contraction on
+            // the brace, then an outward fan on the theatrical flourish.
+            let (brace, flourish) = a
+                .dead
+                .map_or((0.0, 0.0), |phase| a.death_motion.beats(phase));
+            let recoil = if a.dead.is_some() && a.death_motion == DeathMotion::Collapse {
+                0.18 * 4.0 * d * (1.0 - d)
+            } else {
+                0.0
+            };
             for (i, e) in rig.segments.iter().enumerate() {
                 let f = i as f32;
                 if let Ok(mut transform) = joints.get_mut(*e) {
@@ -1262,13 +1399,24 @@ pub(super) fn place(
                     let focus = turn(-at.x.signum() * 0.92 * aim);
                     // Let the rest of the crown keep its individual weave
                     // while the four front heads momentarily hold their aim.
-                    let sway = alive * (1.0 - 0.65 * aim);
+                    let sway = alive * (1.0 - 0.65 * aim) * (1.0 - 0.35 * brace);
                     let weave = Quat::from_rotation_x((time * 1.3 + f * 0.9).sin() * 0.22 * sway)
                         * Quat::from_rotation_z((time * 1.1 + f * 1.7).cos() * 0.25 * sway)
                         * Quat::from_rotation_y((time * 2.1 + f).sin() * 0.3 * fun);
                     let rear = Quat::from_rotation_x(-0.35 * gather + 0.5 * strike - 0.32 * aim);
+                    // Rotate around each actual attachment, so the serpents
+                    // fan radially instead of all sweeping across the face.
+                    // The terminal slump stays the same for every variant.
+                    let reaction = if recoil == 0.0 && brace == 0.0 && flourish == 0.0 {
+                        Quat::IDENTITY
+                    } else {
+                        let radial = at.with_y(0.0).normalize_or(Vec3::Z);
+                        let death_fan = recoil - 0.15 * brace
+                            + flourish * (0.40 + 0.045 * (time * 9.0 + f * 1.7).sin());
+                        Quat::from_axis_angle(Vec3::Y.cross(radial), death_fan)
+                    };
                     let slump = Quat::from_rotation_x(1.1 * d);
-                    transform.rotation = slump * focus * rear * weave;
+                    transform.rotation = slump * focus * rear * reaction * weave;
                 }
             }
             true

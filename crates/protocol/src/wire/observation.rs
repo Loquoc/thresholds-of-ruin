@@ -71,6 +71,9 @@ pub(crate) fn read_worn<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Wo
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActorView {
+    /// True while powered flight holds the body clear of supporting terrain.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub airborne: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance_seed: Option<crate::AppearanceSeed>,
     /// Assigned variant for a genuine revealed body, not for apparent figures.
@@ -122,6 +125,9 @@ pub enum PlaceNameOrigin {
 /// Own-body sensations only; never includes hidden field geometry or other bodies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MotionView {
+    /// True while powered flight holds the body clear of supporting terrain.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub airborne: bool,
     #[serde(with = "crate::integers::signed_triple")]
     pub velocity: [i64; 3],
     pub units_per_cell: u32,

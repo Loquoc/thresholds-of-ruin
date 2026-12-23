@@ -965,6 +965,17 @@ pub(super) fn emit_dyed(
         kind,
         crate::props::Finish(finish.unwrap_or_default()),
     );
+    let clearance = if kind == HeadwearKind::Visored {
+        // Measure the actual seated visor surface before adding it to the
+        // wearer. Item previews have no facial support and keep the default.
+        let mut shell = Builder::default();
+        for tri in authored.metal.surface_triangles() {
+            shell.tri(tri.map(seated_point), IRON);
+        }
+        headwear_parts::FaceClearance::resolve(p, &shell)
+    } else {
+        headwear_parts::FaceClearance::default()
+    };
     for (target, source) in [
         (&mut p.matte, authored.matte),
         (&mut p.metal, authored.metal),
@@ -986,7 +997,7 @@ pub(super) fn emit_dyed(
             if kind == HeadwearKind::Fedora && at.y > BROW {
                 fitted.y = 0.216 + (at.y - BROW) * 1.20;
             }
-            fitted
+            clearance.point(fitted)
         });
     }
 }

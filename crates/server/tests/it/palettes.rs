@@ -42,8 +42,8 @@ fn cave() -> BTreeSet<String> {
     set(&[
         "terrain.floor.cave",
         "terrain.wall.cave",
-        "creature.rat",
-        "item.coin",
+        "creature.animal.rodent.rat",
+        "item.currency.coin",
     ])
 }
 fn vault() -> BTreeSet<String> {
@@ -54,7 +54,7 @@ fn union(parts: &[BTreeSet<String>]) -> BTreeSet<String> {
         .iter()
         .flatten()
         .cloned()
-        .chain(["creature.delver".into()])
+        .chain(["creature.humanoid.human.delver".into()])
         .collect()
 }
 
@@ -113,7 +113,7 @@ fn observations_name_each_things_asset_from_the_scenario() {
         assert!(seen.contains(asset), "{asset} in {seen:?}");
     }
     assert!(
-        seen.contains("creature.rat") || seen.contains("item.coin"),
+        seen.contains("creature.animal.rodent.rat") || seen.contains("item.currency.coin"),
         "{seen:?}"
     );
 }
@@ -169,12 +169,16 @@ fn portable_assets_are_forecast_without_region_reads_or_selected_inventory() {
     // Canonical archetypes are dual-use, so rat is a conservative extra.
     assert_eq!(
         package.palette(std::iter::empty()),
-        set(&["creature.delver", "creature.rat", "item.coin"])
+        set(&[
+            "creature.humanoid.human.delver",
+            "creature.animal.rodent.rat",
+            "item.currency.coin"
+        ])
     );
     assert_eq!(package.sources.files_read(), reads);
     let mut preset = package.manifest.characters[0].clone();
     preset.id = 99;
-    preset.asset = Some("creature.humanoid.human".into());
+    preset.asset = Some("creature.humanoid.human.common".into());
     preset.loadout.push(scenario_package::CharacterLoadout {
         archetype: "coin".into(),
         quantity: scenario_package::QuantityExpression::Fixed(1),
@@ -184,8 +188,8 @@ fn portable_assets_are_forecast_without_region_reads_or_selected_inventory() {
     let first = package.palette(std::iter::empty());
     package.selected = 99;
     assert_eq!(package.palette(std::iter::empty()), first);
-    assert!(first.contains("creature.humanoid.human"));
-    assert!(first.contains("item.coin"));
+    assert!(first.contains("creature.humanoid.human.common"));
+    assert!(first.contains("item.currency.coin"));
     assert_eq!(package.sources.files_read(), reads);
 }
 
@@ -204,13 +208,13 @@ fn global_portable_forecasts_never_include_a_concealed_identity_asset() {
         scenario_package::AppearancePool {
             appearances: vec![scenario_package::AppearanceEntry {
                 name: "cloudy vial".into(),
-                asset: Some("item.potion".into()),
+                asset: Some("item.consumable.potion".into()),
             }],
             confounding: false,
         },
     );
     let forecast = package.palette(std::iter::empty());
-    assert!(forecast.contains("item.potion"));
+    assert!(forecast.contains("item.consumable.potion"));
     assert!(!forecast.contains("item.secret"));
     package
         .manifest
@@ -263,7 +267,10 @@ fn an_actor_shows_its_archetypes_asset_and_validation_checks_that_one() {
     // shows creature.bat, which no theme names.
     let mut declaration: toml::Value = toml::from_str(&text).unwrap();
     let rat = declaration["archetypes"]["rat"].as_table_mut().unwrap();
-    rat.insert("asset".into(), toml::Value::String("creature.bat".into()));
+    rat.insert(
+        "asset".into(),
+        toml::Value::String("creature.animal.bat.common".into()),
+    );
     rat.insert("name".into(), toml::Value::String("rat".into()));
     rat.insert(
         "identity".into(),
@@ -275,7 +282,10 @@ fn an_actor_shows_its_archetypes_asset_and_validation_checks_that_one() {
         "appearances".into(),
         toml::Value::Array(vec![toml::Value::Table(toml::map::Map::from_iter([
             ("name".into(), toml::Value::String("grey fur".into())),
-            ("asset".into(), toml::Value::String("creature.rat".into())),
+            (
+                "asset".into(),
+                toml::Value::String("creature.animal.rodent.rat".into()),
+            ),
         ]))]),
     );
     declaration
@@ -288,7 +298,10 @@ fn an_actor_shows_its_archetypes_asset_and_validation_checks_that_one() {
         .insert("furs".into(), toml::Value::Table(pool));
     std::fs::write(&manifest, toml::to_string_pretty(&declaration).unwrap()).unwrap();
     let error = scenario_package::validate(temp.path()).unwrap_err();
-    assert!(error.message.contains("creature.bat"), "{error}");
+    assert!(
+        error.message.contains("creature.animal.bat.common"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -324,7 +337,7 @@ fn a_region_must_forecast_the_assets_it_shows() {
     assert!(error.message.contains("terrain.wall.stone"), "{error}");
     std::fs::write(
         &manifest,
-        text.replace("asset = \"item.coin\"", "asset = \"Item Coin\""),
+        text.replace("asset = \"item.currency.coin\"", "asset = \"Item Coin\""),
     )
     .unwrap();
     let error = scenario_package::validate(temp.path()).unwrap_err();
@@ -648,7 +661,10 @@ fn rogue_recipes_and_both_presets_forecast_disclosed_assets_including_the_potion
         .collect();
     assert_eq!(manifest.characters.len(), 2);
     for character in &manifest.characters {
-        assert_eq!(character.asset.as_deref(), Some("creature.humanoid.human"));
+        assert_eq!(
+            character.asset.as_deref(),
+            Some("creature.humanoid.human.common")
+        );
     }
     let mut assetless = BTreeSet::new();
     for (key, archetype) in &manifest.archetypes {
@@ -684,7 +700,7 @@ fn rogue_recipes_and_both_presets_forecast_disclosed_assets_including_the_potion
         manifest.appearance_pools["rogue.potions"].appearances[0]
             .asset
             .as_deref(),
-        Some("item.potion.amber")
+        Some("item.consumable.potion.amber")
     );
     assert!(serde_json::to_vec(&forecast).unwrap().len() + 4096 < MAX_RESPONSE_BYTES);
 }

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [720, 620],
+  "actors": [
+    {"id": "braid", "model": "Human", "seed": 42, "body": {"woman": true, "build": 1, "hair": 3, "hair_tone": 3}, "outfit": "commoner", "equipment": ["cloak"], "position": [0, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "rear-oblique", "position": [0.82, 0.62, -0.72], "target": [0, 0.56, -0.05], "fov_degrees": 35}
+  ],
+  "events": [
+    {"tick": 10, "actor": "braid", "operation": {"type": "equipment", "items": ["cloak", "iron-skull-cap"]}},
+    {"tick": 20, "actor": "braid", "operation": {"type": "equipment", "items": ["cloak"]}}
+  ],
+  "captures": [
+    {"tick": 6, "name": "cloak-only", "camera": "rear-oblique"},
+    {"tick": 15, "name": "cloak-and-cap", "camera": "rear-oblique"},
+    {"tick": 25, "name": "cloak-restored", "camera": "rear-oblique"}
+  ]
+}

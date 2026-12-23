@@ -297,8 +297,8 @@ impl ClothSurface {
         Self { hem, ..self }
     }
 
-    /// An equipment panel's top edge is buried inside a fitted belt. Apply
-    /// that stitch after the free panel is fitted so the fit cannot unseat it.
+    /// A plain panel's top edge is buried inside its fitted belt. Resolve
+    /// this seam before fitting the pelvis below it; its top row stays fixed.
     pub(super) fn tuck_waist(&mut self, edge: Vec<Vec3>) {
         self.tucked_waist = Some(std::sync::Arc::new(edge));
     }
@@ -351,6 +351,18 @@ impl ClothSurface {
             );
             point += (target - original) * (1.0 - ease(t / 0.25));
         }
+        if let Some(edge) = &self.tucked_waist {
+            let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
+            let low = (column.floor() as usize).min(63);
+            let mut sewn = edge[low].lerp(edge[low + 1], column - low as f32);
+            if inner {
+                sewn -= sewn.with_y(0.0).normalize_or_zero() * 0.007;
+            }
+            // Bound the transition by a physical upper-hip distance.
+            // A floor-length skirt need not narrow all the way to the thigh.
+            let span = (0.10 / (self.length + 0.04)).min(0.24);
+            point = point.lerp(sewn, 1.0 - ease(t / span));
+        }
         if let Some(fit) = &self.fit {
             let row = t.clamp(0.0, 1.0) * fit.rows as f32;
             let low = (row.floor() as usize).min(fit.rows - 1);
@@ -365,15 +377,6 @@ impl ClothSurface {
             let lift = at(low) + (at(low + 1) - at(low)) * (row - low as f32);
             let direction = Vec3::new(point.x, 0.0, point.z).normalize_or_zero();
             point += direction * lift;
-        }
-        if let Some(edge) = &self.tucked_waist {
-            let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
-            let low = (column.floor() as usize).min(63);
-            let mut sewn = edge[low].lerp(edge[low + 1], column - low as f32);
-            if inner {
-                sewn -= sewn.with_y(0.0).normalize_or_zero() * 0.007;
-            }
-            point = point.lerp(sewn, 1.0 - ease(t / 0.24));
         }
         point
     }
@@ -390,7 +393,7 @@ impl ClothSurface {
         for row in 0..=rows {
             // Ordinary skirts already anchor to a fitted waist ring. Keep
             // that attachment exact; only the transition below it needs lift.
-            if row == 0 && self.seam.is_none() {
+            if row == 0 && (self.seam.is_none() || self.tucked_waist.is_some()) {
                 continue;
             }
             for column in 0..=64 {
@@ -408,7 +411,7 @@ impl ClothSurface {
                 }
             }
         }
-        if self.seam.is_none() {
+        if self.seam.is_none() || self.tucked_waist.is_some() {
             // The fixed waist and first free ring form a sloping triangle.
             // Fit its upper interior too: checking only the free ring can
             // leave the inner cloth wall crossing the belly near the seam.
@@ -648,6 +651,11 @@ impl ClothSurface {
                 fit.lift[row * 65 + 64] = lift;
             }
         }
+        // The sewn belt edge owns its exact first row. Fit free cloth
+        // around the next layers rather than pulling the stitch off its belt.
+        if self.tucked_waist.is_some() {
+            fit.lift[..65].fill(0.0);
+        }
         // This pass measures additional clearance from the already fitted
         // surface. Keep earlier supports when fitting a stack of underlayers.
         if let Some(previous) = &self.fit {
@@ -803,6 +811,39 @@ pub(in crate::creatures) fn bikini_cover(body: HumanoidBody, at: Vec3) -> Option
             (d < 1.0 && at.z > center.z - radii.z * 0.8).then_some(d)
         })
         .reduce(f32::min)
+}
+
+/// Draft a continuous band. Use each side's actual support dimensions for
+/// the upper curve and a common fold for the back and the bottom binding.
+pub(super) fn study_edges(bust: &Bust, model: CreatureModel, x: f32, front: f32) -> (f32, f32) {
+    let (c, r) = bust.mass(if x < 0. { -1. } else { 1. }, 0.);
+    let (rise, dip, depth) = match model {
+        CreatureModel::Giant => (0.74, 1.18, 0.022),
+        CreatureModel::Goblin => (0.95, 0.71, 0.013),
+        CreatureModel::HornedReaper => (0.82, 1.14, 0.019),
+        _ => (0.75, 0.48, 0.016),
+    };
+    let u = x.abs() / c.x.abs();
+    let plunge = (1. - u).max(0.).powi(2);
+    let outer = ((x.abs() - c.x.abs()) / r.x).max(0.);
+    let peak = (c.y + r.y * (rise - dip * plunge - 0.39 * (outer - 0.32).powi(2)))
+        .clamp(bust.fold + 0.041, 0.46);
+    let low = bust.fold - depth + 0.009 * front * u.min(1.);
+    let back = bust.fold
+        + if model == CreatureModel::Goblin {
+            0.055
+        } else {
+            0.041
+        };
+    (low, back + (peak - back) * front)
+}
+
+pub(super) fn study_binding(body: HumanoidBody, model: CreatureModel, at: Vec3) -> Option<f32> {
+    let bust = body.bust?;
+    let front = ((at.z + 0.018) / 0.094).clamp(0., 1.);
+    let (bottom, top) = study_edges(&bust, model, at.x, front);
+    let margin = (at.y - bottom).min(top - at.y);
+    (margin >= 0.).then_some(1. - margin * 17.)
 }
 
 /// Where a strapless bodice's top edge lies across the front at `x`: a

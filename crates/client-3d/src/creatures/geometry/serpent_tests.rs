@@ -99,6 +99,52 @@ fn serpent_skulls_remain_substantial_beside_the_supporting_neck() {
 }
 
 #[test]
+fn serpent_nostrils_are_recessed_in_the_emitted_skull() {
+    use super::test_support::{front_ray_depth, joint_meshes};
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let look = Look::of(model, 42);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let scale = super::super::anatomy::SerpentHead::resolve(look.style).scale;
+        let mut triangles = Vec::new();
+        for part in joint_meshes(&world, &rig, &meshes, rig.segments[0]) {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("skull positions");
+            };
+            let indices: Vec<_> = part.mesh.indices().unwrap().iter().collect();
+            for face in indices.as_chunks::<3>().0 {
+                triangles.push(
+                    face.map(|i| {
+                        part.transform.transform_point3(Vec3::from_array(points[i])) / scale
+                    }),
+                );
+            }
+        }
+        let front = |x: f32, y: f32| {
+            triangles
+                .iter()
+                .filter_map(|&triangle| front_ray_depth(triangle, Vec2::new(x, y)))
+                .max_by(f32::total_cmp)
+                .expect("the snout covers the nostril region")
+        };
+        for side in [-1.0, 1.0] {
+            let x = side * 0.032;
+            let at = front(x, 0.014);
+            // Interpolate the adjoining skin across the curved snout. An
+            // outward-facing snout slope can put one edge behind even a
+            // recessed nostril, so don't use the lower of the two depths.
+            let edges = [front(x - 0.013, 0.014), front(x + 0.013, 0.014)];
+            let skin = (edges[0] + edges[1]) * 0.5;
+            assert!(
+                skin - at > 0.004,
+                "{model:?}/{side}: nostril must be inset from the adjoining skin: center={at:.4}, sides={edges:?}, skin={skin:.4}"
+            );
+        }
+    }
+}
+
+#[test]
 fn serpent_lower_jaws_are_separate_full_length_mouth_surfaces() {
     for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
         let (world, rig, _, meshes) = spawn_one(&Look::of(model, 42));
@@ -114,6 +160,63 @@ fn serpent_lower_jaws_are_separate_full_length_mouth_surfaces() {
         assert!(
             size.x > 0.19 && size.y > 0.035 && size.z > 0.28,
             "{model:?}: lower jaw must supply the broad lower mouth: {size:?}"
+        );
+    }
+}
+
+#[test]
+fn serpent_jaw_continues_the_skin_and_ventral_strip_without_losing_the_palate() {
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let look = Look::of(model, 42);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let jaw = rig.joint(J::Jaw).unwrap();
+        let mut samples = [0; 3];
+        // The mesh stores linearized pigments with a scalar occlusion shade.
+        // Compare their normalized linear color, not the authored sRGB values.
+        let pigment = |rgb: Vec3| {
+            let linear = Color::srgb(rgb.x, rgb.y, rgb.z).to_linear();
+            Vec3::new(linear.red, linear.green, linear.blue).normalize_or_zero()
+        };
+        let skin = pigment(look.skin);
+        let trim = pigment(look.trim);
+        let palate = pigment(Vec3::new(0.48, 0.10, 0.14));
+        for child in world.get::<Children>(jaw).unwrap().iter() {
+            let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x3(normals)) =
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!("jaw normals");
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("jaw colors");
+            };
+            for (normal, color) in normals.iter().zip(colors) {
+                let up = normal[1];
+                let color = Vec3::new(color[0], color[1], color[2]).normalize_or_zero();
+                if up.abs() < 0.10 {
+                    samples[0] += 1;
+                    assert!(
+                        color.distance(skin) < color.distance(trim),
+                        "{model:?}: pale band remains on the side-facing jaw"
+                    );
+                } else if up < -0.85 {
+                    samples[1] += 1;
+                    assert!(
+                        color.distance(trim) < 0.03,
+                        "{model:?}: pale ventral scales lost under jaw"
+                    );
+                } else if up > 0.97 && color.distance(palate) < 0.03 {
+                    samples[2] += 1;
+                }
+            }
+        }
+        assert!(
+            samples.into_iter().all(|count| count > 10),
+            "{model:?}: insufficient emitted side, ventral or palate witnesses: {samples:?}"
         );
     }
 }

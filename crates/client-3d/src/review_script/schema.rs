@@ -5,7 +5,7 @@ use crate::creatures::{
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use tor_client_3d_model::CreatureModel;
+use tor_client_3d_model::{CreatureModel, ItemModel, ItemSurface};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -96,6 +96,8 @@ pub(super) fn item_model(name: &str) -> Result<tor_client_3d_model::ItemModel, S
         Placeholder,
         Mace,
         Greatsword,
+        Scythe,
+        Crossbow,
         ShortSword,
         LongSword,
         Dagger,
@@ -137,6 +139,16 @@ pub(super) fn item_model(name: &str) -> Result<tor_client_3d_model::ItemModel, S
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct HeldAppearance {
+    model: String,
+    #[serde(default)]
+    asset: Option<String>,
+    #[serde(default)]
+    livery: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Actor {
     #[serde(default)]
     pub held_item: Option<String>,
@@ -144,6 +156,10 @@ pub(super) struct Actor {
     pub held_asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_livery: Option<String>,
+    /// Explicit physical grips in right, left order. Legacy fields describe
+    /// the right grip only and cannot be mixed with this structured pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_grips: Option<[Option<HeldAppearance>; 2]>,
     pub id: String,
     pub model: String,
     pub seed: u64,
@@ -151,6 +167,9 @@ pub(super) struct Actor {
     /// A presentation control, not a body, outfit or mechanical-class selector.
     #[serde(default)]
     pub carriage: WalkingCarriage,
+    /// Explicit local antic study, independent of the live boredom clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antic: Option<u32>,
     pub outfit: String,
     pub equipment: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,6 +213,9 @@ pub(super) enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         motion: Option<DeathMotion>,
     },
+    Airborne {
+        value: bool,
+    },
     Velocity {
         value: [f32; 3],
     },
@@ -210,57 +232,7 @@ pub(super) enum Operation {
 }
 
 pub(super) fn model(name: &str) -> Result<CreatureModel, String> {
-    use CreatureModel::*;
-    // Exact recipe identities, never the showcase's fallback lookup.
-    let models = [
-        Placeholder,
-        Humanoid,
-        Human,
-        Sentinel,
-        RedSentinel,
-        BlueSentinel,
-        Mage,
-        RedMage,
-        Scout,
-        Guardian,
-        Hobgoblin,
-        Zombie,
-        Vampire,
-        Yeti,
-        Troll,
-        Bird,
-        Emu,
-        Equine,
-        Quagga,
-        Unicorn,
-        BlackUnicorn,
-        Centaur,
-        Serpent,
-        Snake,
-        Wisp,
-        Ice,
-        Orc,
-        Leprechaun,
-        Nymph,
-        Medusa,
-        Phantom,
-        Ghost,
-        SolidGhost,
-        Wraith,
-        Bat,
-        Kestrel,
-        Griffin,
-        Dragon,
-        Jabberwock,
-        Aquator,
-        Xeroc,
-        Flytrap,
-        Rattlesnake,
-    ];
-    models
-        .into_iter()
-        .find(|m| format!("{m:?}") == name)
-        .ok_or_else(|| format!("unknown model {name}"))
+    CreatureModel::named_recipe(name).ok_or_else(|| format!("unknown model {name}"))
 }
 fn finish(name: &str) -> Result<tor_protocol::livery::Livery, String> {
     tor_protocol::livery::Livery::PRESETS
@@ -339,9 +311,53 @@ impl Actor {
     pub fn animation(&self, position: Vec3, yaw: f32) -> Anim {
         let mut anim = Anim::new(self.seed, position);
         anim.carriage = self.carriage;
+        anim.antic = self.antic;
         anim.yaw = yaw.to_radians();
         anim.target_yaw = Some(anim.yaw);
         anim
+    }
+
+    pub fn resolved_held_grips(&self) -> Result<[Option<(ItemModel, ItemSurface)>; 2], String> {
+        let resolve = |kind: &str,
+                       asset: Option<&str>,
+                       dye: Option<&str>|
+         -> Result<(ItemModel, ItemSurface), String> {
+            if asset.is_some_and(|asset| !review_asset(asset)) {
+                return Err("invalid held appearance asset".into());
+            }
+            let model = item_model(kind)?;
+            Ok((model, item_finish(model, asset, dye)?))
+        };
+        if let Some(grips) = &self.held_grips {
+            if self.held_item.is_some() || self.held_asset.is_some() || self.held_livery.is_some() {
+                return Err("explicit held grips cannot mix with legacy held item fields".into());
+            }
+            let [right, left] = grips;
+            let one = |grip: &HeldAppearance| {
+                resolve(&grip.model, grip.asset.as_deref(), grip.livery.as_deref())
+            };
+            Ok([
+                right.as_ref().map(one).transpose()?,
+                left.as_ref().map(one).transpose()?,
+            ])
+        } else {
+            if self.held_item.is_none() && (self.held_asset.is_some() || self.held_livery.is_some())
+            {
+                return Err("invalid held appearance asset".into());
+            }
+            let right = self
+                .held_item
+                .as_deref()
+                .map(|kind| {
+                    resolve(
+                        kind,
+                        self.held_asset.as_deref(),
+                        self.held_livery.as_deref(),
+                    )
+                })
+                .transpose()?;
+            Ok([right, None])
+        }
     }
 
     pub fn look(&self) -> Result<Look, String> {
@@ -358,8 +374,13 @@ impl Actor {
         if self.livery.is_some() && !base.supports_livery() {
             return Err("livery requires a clothed model".into());
         }
+        let grips = self.resolved_held_grips()?;
+        if gear.shield.is_some() && grips[1].is_some() {
+            return Err("shield and left held item occupy the same grip".into());
+        }
         base.liveried(self.livery.as_deref().map(finish).transpose()?)
             .composed(wardrobe, gear)
+            .map(|look| look.with_grip_occupancy(grips.map(|prop| prop.is_some())))
             .map_err(|error| format!("{}: {error}", self.id))
     }
 }
@@ -489,6 +510,14 @@ impl Script {
             if !vector(actor.position) || !actor.yaw.is_finite() || actor.yaw.abs() > 360.0 {
                 return Err("invalid actor placement".into());
             }
+            if let Some(antic) = actor.antic {
+                if timeline == Timeline::Live {
+                    return Err("explicit antic review is capture-only".into());
+                }
+                if antic > 3 {
+                    return Err("antic must be 0..3".into());
+                }
+            }
             let b = actor.body;
             if b.build > 2
                 || b.bust > 4
@@ -504,21 +533,7 @@ impl Script {
                 return Err("body variation outside supported bounds".into());
             }
             let look = actor.look()?;
-            if actor
-                .held_asset
-                .as_deref()
-                .is_some_and(|asset| !review_asset(asset))
-                || ((actor.held_asset.is_some() || actor.held_livery.is_some())
-                    && actor.held_item.is_none())
-            {
-                return Err("invalid held appearance asset".into());
-            }
-            if let Some(kind) = &actor.held_item {
-                item_finish(
-                    item_model(kind)?,
-                    actor.held_asset.as_deref(),
-                    actor.held_livery.as_deref(),
-                )?;
+            if actor.resolved_held_grips()?.iter().any(Option::is_some) {
                 if timeline == Timeline::Live {
                     return Err("held item review is capture-only".into());
                 }
@@ -626,6 +641,7 @@ impl Script {
                         return Err("death starts at tick 1 or later".into());
                     }
                 }
+                Operation::Airborne { .. } => {}
                 Operation::Velocity { value } => {
                     if !vector(*value) || Vec3::from_array(*value).length() / self.hz as f32 > 0.25
                     {

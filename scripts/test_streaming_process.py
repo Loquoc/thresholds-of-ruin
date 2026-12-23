@@ -315,8 +315,8 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
         crates/server/tests/it/palettes.rs."""
         self.streaming_server(scenario=GENERATED)
         everything = {"terrain.floor.stone", "terrain.wall.stone", "terrain.floor.cave",
-            "terrain.wall.cave", "creature.rat", "item.coin", "terrain.floor.marble",
-            "terrain.wall.marble", "creature.delver"}
+            "terrain.wall.cave", "creature.animal.rodent.rat", "item.currency.coin", "terrain.floor.marble",
+            "terrain.wall.marble", "creature.humanoid.human.delver"}
         # Observing sends no control request, so the palette that follows
         # attaching comes after the ready line rather than inside it.
         player = self.launch("tor-client-headless", ["--connect", self.address, "--observe"])
@@ -348,8 +348,8 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
     def test_real_clients_describe_and_report_from_their_palettes(self):
         self.streaming_server(scenario=GENERATED)
         everything = sorted({"terrain.floor.stone", "terrain.wall.stone", "terrain.floor.cave",
-            "terrain.wall.cave", "creature.rat", "item.coin", "terrain.floor.marble",
-            "terrain.wall.marble", "creature.delver"})
+            "terrain.wall.cave", "creature.animal.rodent.rat", "item.currency.coin", "terrain.floor.marble",
+            "terrain.wall.marble", "creature.humanoid.human.delver"})
         # The text client takes control first, and the attach palette arrives
         # before that's acknowledged, so even the first description uses it.
         # The hall's stone floor has no word of its own: terrain.floor's.

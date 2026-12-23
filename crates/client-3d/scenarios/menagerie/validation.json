@@ -5,16 +5,16 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "658490cdfc5d474905c3533e6f2cbf72a195fce316a15ad147533ef3b9dbcda8",
+  "content_hash": "ac75617bd216e1f140fe872b1041d8989feb90fe42f09694cf323e1faf0067b3",
   "files": {
-    "catalog/actors.toml": "3d194afe045bdc4b3bea8360e9540b04968fd00d92cd3a33339b63c26f622d70",
+    "catalog/actors.toml": "344df6c3329786ba27c39deae17de5c8e6f992c4e7df3a4bf4357f280bc53584",
     "catalog/creatures.toml": "7bcc929400bc34e652a7f88e0c9f2cdad3127137952424fcbda373c085d2cc1b",
-    "catalog/items.toml": "24a598610b238220dc3622eca62eeb1c34ff06fd9f13e9ae69d7a4e378cff5dc",
+    "catalog/items.toml": "4a6862bc14717167f3e59aaee91cea6180ddaaa3216aab3f17cd05ff7351bf85",
     "index.json": "416141e2e138d1fdfde92a25fced208c29cddc8948f76aa2378b30346b3cdfe8",
     "rules.toml": "f5a87341d9493f9cf95182bc9c57d91fc21d712905a1c4fa2e8598c8416b94ed",
-    "scenario.toml": "b0a5f503770d2c0bfeb0bbedb42dbc839987abda97194ad65478d3c7016258a1"
+    "scenario.toml": "8d03ba518c106c58c470257b1c393422a6dfadaf2783c776f2ba82ffada488f4"
   },
   "regions": 1,
-  "model_hash": "3885c214fb43e697aac64e7c3c8d64a58f5adb5ddc2fbe9b7d6e77c0e1166b7b",
+  "model_hash": "80426d7ee00b3685fc5072d0e761e1a778d9298ad26e9303077461f760b04cd3",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

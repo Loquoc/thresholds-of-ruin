@@ -2,6 +2,27 @@ use super::*;
 
 /// The colour of this individual's hair, by kind.
 pub(super) fn hair_color(l: &Look) -> Vec3 {
+    if l.model == CreatureModel::Fairy {
+        return if l.v.woman {
+            Vec3::new(0.85, 0.32, 0.12)
+        } else {
+            Vec3::new(0.98, 0.73, 0.33)
+        };
+    }
+    if l.model == CreatureModel::HornedReaper {
+        return Vec3::new(0.24, 0.046, 0.063);
+    }
+    if l.model == CreatureModel::Giant {
+        return Vec3::new(0.72, 0.30, 0.12) * (0.9 + 0.1 * l.v.shade_f());
+    }
+    if l.model == CreatureModel::Drider && l.v.woman {
+        return Vec3::new(0.265, 0.115, 0.071);
+    }
+    if l.model == CreatureModel::DarkAngel {
+        return Vec3::new(0.108, 0.057, 0.127)
+            * if l.v.woman { 1.42 } else { 1. }
+            * (0.84 + 0.21 * l.v.shade_f());
+    }
     let t = l.v.hair_tone as usize;
     match l.style {
         Style::Vampire => [HAIRS[0], HAIRS[0], HAIRS[1], HAIRS[5], HAIRS[0], HAIRS[1]][t],
@@ -74,7 +95,7 @@ fn lock_with_radii(
 
 /// Paint a soft crest into the existing rings. Taper the sheen away at both
 /// ends so each closed cap and its rim agree even on very dark hair.
-fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
+pub(super) fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
     let sheen = color * 0.12 + Vec3::splat(0.025);
     lock_with_radii(b, path, radii, &|outward, at, along| {
         let crest = 4.0 * along * (1.0 - along);
@@ -107,7 +128,14 @@ const NAPE_TAIL: [Vec3; 4] = [
 ];
 
 pub(super) fn loose_strands(l: &Look) -> Vec<Strand> {
-    if !l.v.woman && hair_style(l) == 4 {
+    // Swept copper hair hangs behind the giant's pelt, leaving the
+    // shoulder brooches, beard and embossed leather visible in front.
+    let giant = l.model == CreatureModel::Giant && uses_uncovered_hair_profile(l);
+    if !giant
+        && !(l.model == CreatureModel::DarkAngel && uses_uncovered_hair_profile(l))
+        && !l.v.woman
+        && hair_style(l) == 4
+    {
         // The tie stays on the head. Only the short tail below it can
         // swing and should never displace a rigid collar like a skull.
         return vec![Strand {
@@ -122,6 +150,22 @@ pub(super) fn loose_strands(l: &Look) -> Vec<Strand> {
     // on exposed scalp, before the independently moving fall is built.
     let uncovered = uses_uncovered_hair_profile(l);
     let mut strands = long_hair_profile(hair_seed(l, 0), uncovered);
+    if giant {
+        use super::deformation::SupportSide;
+        strands.retain(|s| matches!(s.support_side, Some(SupportSide::Back)));
+        for (i, strand) in strands.iter_mut().enumerate() {
+            let lane = i as f32 / 5. - 1.;
+            let n = strand.path.len() - 1;
+            for (j, point) in strand.path.iter_mut().enumerate().skip(1) {
+                let t = j as f32 / n as f32;
+                point.z -= t * (0.111 + 0.073 * (PI * t).sin());
+                point.x += t * (lane * 0.022 + 0.021 * (8. * t + lane).sin());
+                point.y -= t * (if l.v.woman { 0.168 } else { 0.077 }) * (1. - lane.abs() * 0.63);
+            }
+            strand.root = 0.034;
+            strand.tip = 0.003;
+        }
+    }
     if uncovered && loose_fall(l) {
         use super::deformation::SupportSide;
         for strand in &mut strands {
@@ -144,7 +188,110 @@ pub(super) fn loose_strands(l: &Look) -> Vec<Strand> {
             }
         }
     }
+    if uncovered && l.model == CreatureModel::DarkAngel && !l.v.woman {
+        strands.retain(|s| matches!(s.support_side, Some(super::deformation::SupportSide::Back)));
+    }
+    if uncovered && (l.v.woman || l.model == CreatureModel::DarkAngel) && loose_fall(l) {
+        style_waves(&mut strands, l.model);
+    }
     strands
+}
+
+/// Give the long cuts distinct silhouettes without overriding the contact
+/// rig. The same curved rest paths feed both the mesh and its colliders.
+fn style_waves(strands: &mut [Strand], model: CreatureModel) {
+    use super::deformation::SupportSide;
+    use CreatureModel::{DarkAngel, Drider, Fairy, Giant, HornedReaper};
+    // Lateral sweep, wave amplitude, number of turns, length adjustment.
+    let (sweep, amplitude, turns, length) = match model {
+        DarkAngel => (-0.155, 0.067, 1.14, 0.065),
+        Drider => (0.062, 0.048, 1.58, 0.033),
+        Fairy => (-0.061, 0.031, 1.40, -0.090),
+        Giant => (0.068, 0.046, 1.23, 0.0),
+        HornedReaper => (0.132, 0.069, 1.38, 0.082),
+        _ => return,
+    };
+    for (i, strand) in strands.iter_mut().enumerate() {
+        match strand.support_side {
+            Some(SupportSide::Back) => {
+                // Two stations per original interval give the S bend enough
+                // room to turn without faceting. Keep pinned roots unchanged.
+                let lane = i as f32 / 5. - 1.;
+                let mut path = vec![strand.path[0]];
+                let mut pins = vec![true];
+                for (j, pair) in strand.path.windows(2).enumerate() {
+                    for frac in [0.5, 1.] {
+                        let mut at = pair[0].lerp(pair[1], frac);
+                        let t = (j as f32 + frac) / (strand.path.len() - 1) as f32;
+                        let fall = ((t - 0.19) / 0.81).max(0.);
+                        let phase =
+                            turns * TAU * fall + 1.25 * lane + 0.24 * (i as f32 * 2.9).cos();
+                        let flare = (PI * fall).sin();
+                        at.x += fall * sweep
+                            + lane * 0.058 * flare
+                            + amplitude * phase.sin() * (flare + 0.57 * fall);
+                        at.z -= fall * (0.072 + 0.026 * phase.cos()) + 0.029 * flare;
+                        at.y -= fall * (length - 0.066 * lane.abs() + 0.025 * (lane * 9.).cos());
+                        path.push(at);
+                        pins.push(strand.attached[j + 1]);
+                    }
+                }
+                strand.path = path;
+                strand.attached = pins;
+                strand.root = 0.036;
+                strand.tip = 0.003;
+            }
+            Some(SupportSide::Front) => {
+                // One longer cheek curl opposite the swept mass. Shorter
+                // locks clear the collar, jewelry and shoulder plates.
+                let side = strand.path[1].x.signum();
+                let short = side * sweep > 0.;
+                let layer = (i % 2) as f32;
+                let end = if short { 0.012 } else { -0.114 } + 0.048 * layer;
+                let n = strand.path.len() - 2;
+                for (k, at) in strand.path.iter_mut().skip(2).enumerate() {
+                    let t = (k + 1) as f32 / n as f32;
+                    let a = t * TAU + layer * 0.66;
+                    at.x = side * (0.106 + 0.025 * a.sin() + 0.031 * t * t + 0.012 * layer);
+                    at.y = 0.145 + (end - 0.145) * t;
+                    at.z = 0.019 + t * (if short { 0.043 } else { 0.128 }) + 0.014 * a.sin()
+                        - 0.018 * layer;
+                }
+                strand.root = 0.022;
+                strand.tip = 0.002;
+            }
+            None => {}
+        }
+    }
+}
+
+#[test]
+fn dungeon_waves_follow_existing_contact_roots_and_clear_the_bodice() {
+    use super::deformation::SupportSide;
+    use CreatureModel::{DarkAngel, Drider, Fairy, Giant, HornedReaper};
+    for model in [DarkAngel, Drider, Fairy, Giant, HornedReaper] {
+        let look = Look::preview_adjusted(model, 7, |v| {
+            v.woman = true;
+            v.hair = 0;
+        });
+        let locks = loose_strands(&look);
+        let mut width = 0.0f32;
+        for lock in &locks {
+            assert!(lock.attached[0]);
+            assert_eq!(lock.attached.len(), lock.path.len());
+            let points = hanging_controls(&look, lock);
+            assert!(points.windows(2).all(|p| p[0].0.distance(p[1].0) > 0.001));
+            if let Some(SupportSide::Front) = lock.support_side {
+                assert!(lock.path.last().unwrap().y > -0.125);
+            }
+            if let Some(SupportSide::Back) = lock.support_side {
+                for p in &lock.path {
+                    width = width.max(p.x.abs());
+                }
+            }
+        }
+        assert!(width > 0.16, "{model:?} {width}");
+    }
 }
 
 fn uses_uncovered_hair_profile(l: &Look) -> bool {
@@ -294,17 +441,48 @@ impl BraidProfile {
     }
 
     pub fn emit(self, p: &mut Parts, color: Vec3) {
-        for k in 0..8 {
-            let t = k as f32 / 7.0;
-            let at =
-                self.root.lerp(self.end, t) + Vec3::X * if k % 2 == 0 { 0.008 } else { -0.008 };
-            p.matte.blob(
-                at,
-                Vec3::splat(BRAID_ROOT_RADIUS - 0.012 * t),
-                1,
-                0.0,
-                color * (if k % 2 == 0 { 1.0 } else { 0.92 }),
-            );
+        let axis = (self.end - self.root).normalize_or(Vec3::NEG_Y);
+        let across = (Vec3::X - axis * axis.x).normalize_or(Vec3::X);
+        let rear = across.cross(axis);
+        // A gathered root meets the same scalp/rim landmark as the former
+        // first lobe. Three interwoven, tapered locks carry the rest of the
+        // plait; independent spheres looked like beads instead of hair.
+        p.matte.tube_framed_gradient(
+            &[
+                self.root - axis * BRAID_ROOT_RADIUS,
+                self.root - axis * 0.020,
+                self.root,
+                self.root + axis * 0.024,
+            ],
+            &[
+                Vec2::ZERO,
+                Vec2::splat(0.025),
+                Vec2::new(0.030, 0.028),
+                Vec2::new(0.028, 0.024),
+            ],
+            12,
+            [color; 2],
+            across,
+        );
+        for strand in 0..3 {
+            const RINGS: usize = 19;
+            let radius = |t: f32| BRAID_ROOT_RADIUS - 0.012 * t;
+            let path: [Vec3; RINGS] = std::array::from_fn(|i| {
+                let t = i as f32 / (RINGS - 1) as f32;
+                let phase = (2.25 * t + strand as f32 / 3.0) * TAU;
+                let gather = (1.0 - t).mul_add(8.0, 0.4).min(1.0);
+                let center = self.root.lerp(self.end, t) + rear * (0.012 * (PI * t).sin());
+                center
+                    + across * (radius(t) * 0.46 * phase.sin() * gather)
+                    + rear * (radius(t) * 0.36 * phase.cos() * gather)
+            });
+            let radii: [Vec2; RINGS] = std::array::from_fn(|i| {
+                let t = i as f32 / (RINGS - 1) as f32;
+                Vec2::new(radius(t) * 0.62, radius(t) * 0.59)
+            });
+            let pigment = color * [0.92, 1.0, 0.96][strand];
+            p.matte
+                .tube_framed_gradient(&path, &radii, 10, [pigment; 2], across);
         }
         lock(
             &mut p.matte,
@@ -468,6 +646,15 @@ fn crown_with_roots(
 /// Which cut a person's hair takes: for men swept, cropped, tousled,
 /// slicked or tied back; for women long, ponytail, bun, braid or bob.
 pub(super) fn hair_style(l: &Look) -> u8 {
+    if matches!(
+        l.model,
+        CreatureModel::Giant
+            | CreatureModel::DarkAngel
+            | CreatureModel::Drider
+            | CreatureModel::HornedReaper
+    ) {
+        return if l.v.woman { 0 } else { 4 };
+    }
     let v = l.v;
     match l.style {
         Style::Vampire if !v.woman => 3,
@@ -507,6 +694,20 @@ pub(super) fn shows_hair(l: &Look) -> bool {
 
 /// Species hair identity stays separate from whether headwear covers it.
 pub(super) fn grows_scalp_hair(l: &Look) -> bool {
+    if l.model == CreatureModel::HornedReaper {
+        return l.v.woman;
+    }
+    if matches!(
+        l.model,
+        CreatureModel::Imp
+            | CreatureModel::DarkElf
+            | CreatureModel::Skeleton
+            | CreatureModel::Salamander
+            | CreatureModel::Goblin
+            | CreatureModel::BileDemon
+    ) {
+        return false;
+    }
     !matches!(
         l.style,
         Style::Guardian
@@ -801,6 +1002,26 @@ fn feminine_crown(p: &mut Parts, l: &Look, tone: &dyn Fn(u32) -> Vec3) {
     crown_with_roots(p, tone, 0.235, 0.12, 0.09, 0.015, width, 12, roots);
 }
 
+/// A tapered forelock seated on the resolved forehead and the existing
+/// cap, using the same hair material and coverage path as the crown. The
+/// supported patch can extend a hairline without adding a rigid cone.
+fn fitted_forelock(p: &mut Parts, l: &Look, profile: &[(f32, f32)], pigment: Vec3) {
+    let mut support = face_shape(l, true).form;
+    support.add(
+        crate::sdf::Shape::Ellipsoid(SCALP_CAP_CENTER, SCALP_CAP_RADII),
+        0.0,
+    );
+    fitted_panel(&mut p.matte, &support, profile, true, 0.0035, pigment);
+}
+
+const VAMPIRE_PEAK: [(f32, f32); 5] = [
+    (0.202, 0.0015),
+    (0.213, 0.009),
+    (0.225, 0.020),
+    (0.239, 0.036),
+    (0.254, 0.045),
+];
+
 fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool) {
     let c = hair_color(l);
     let v = l.v;
@@ -810,6 +1031,45 @@ fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool)
     let mass = |p: &mut Parts, at: Vec3, r: Vec3, color: Vec3| p.matte.blob(at, r, 2, 0.0, color);
     // The fitted cap under the clumps fills any gaps between them.
     mass(p, SCALP_CAP_CENTER, SCALP_CAP_RADII, c * 0.9);
+    if l.style == Style::Vampire {
+        fitted_forelock(p, l, &VAMPIRE_PEAK, c * 0.9);
+    }
+    if matches!(
+        l.model,
+        CreatureModel::DarkAngel | CreatureModel::HornedReaper
+    ) && uses_uncovered_hair_profile(l)
+    {
+        // Lift the side locks over the temple behind the ear, clear of
+        // the diadem and horn sockets at the forehead.
+        for side in [-1., 1.] {
+            for j in 0..5 {
+                let t = j as f32 / 4.;
+                let x = if l.model == CreatureModel::HornedReaper {
+                    0.15
+                } else {
+                    0.126
+                };
+                let path = [
+                    Vec3::new(side * 0.024, 0.264, -0.01),
+                    Vec3::new(side * 0.084, 0.289 - t * 0.051, -0.025),
+                    Vec3::new(side * x, 0.278 - t * 0.105, -0.078),
+                    Vec3::new(side * (x + 0.061), 0.251 - t * 0.18, -0.114),
+                    Vec3::new(side * (x + 0.093 - t * 0.057), 0.19 - t * 0.228, -0.166),
+                    Vec3::new(side * (x + 0.109 - t * 0.077), 0.214 - t * 0.31, -0.207),
+                ];
+                lock(&mut p.matte, &path, 0.035, 0.024, c * (1.14 + 0.32 * t));
+            }
+        }
+        if !v.woman {
+            crown(p, &tone, 0.245, 0.19, 0.14, 0., 0.065, 10);
+            if with_fall {
+                for s in loose_strands(l) {
+                    authored_hanging_lock(p, l, &s);
+                }
+            }
+            return;
+        }
+    }
     if !v.woman {
         match style {
             // Swept up and over: a quiff above a crown of clumps.
@@ -876,6 +1136,51 @@ fn authored_hair_parts(p: &mut Parts, l: &Look, with_fall: bool, with_bun: bool)
         return;
     }
     feminine_crown(p, l, &tone);
+    if style == 0
+        && uses_uncovered_hair_profile(l)
+        && matches!(
+            l.model,
+            CreatureModel::Giant
+                | CreatureModel::DarkAngel
+                | CreatureModel::Fairy
+                | CreatureModel::HornedReaper
+                | CreatureModel::Drider
+        )
+    {
+        // Taper the crown into the part and trace the wave with a fine
+        // highlight. Keep the silhouette low under horns and the circlet.
+        let lift = match l.model {
+            CreatureModel::Giant => 0.017,
+            CreatureModel::Drider => 0.011,
+            CreatureModel::Fairy => 0.008,
+            _ => 0.003,
+        };
+        for i in 0..4 {
+            let h = i as f32 * 0.009;
+            let arch = lift + h * 0.43;
+            let arc = [
+                Vec3::new(0.052, 0.252, 0.027),
+                Vec3::new(0.024, 0.266 + arch, 0.073 - h),
+                Vec3::new(-0.023, 0.248 + arch, 0.116 - h),
+                Vec3::new(-0.064, 0.221 + arch, 0.125 - h),
+                Vec3::new(-0.101, 0.213 + arch, 0.093 - h),
+                Vec3::new(-0.129, 0.217 + arch, 0.026 - h),
+                Vec3::new(-0.119, 0.223 + h, -0.041 - h),
+                Vec3::new(-0.093, 0.206, -0.100),
+            ];
+            lock(
+                &mut p.matte,
+                &arc,
+                0.019,
+                0.014,
+                c * [1.07, 1.34, 0.88, 1.18][i],
+            );
+            if i == 0 {
+                let line = arc.map(|v| v + Vec3::new(0., 0.007, 0.012));
+                lock(&mut p.satin, &line, 0.004, 0.003, c * 1.6);
+            }
+        }
+    }
     match style {
         // Long and loose over the shoulders, locks framing the face: one
         // sculpted fall of hair whose waving strands merge into a soft mass
@@ -979,73 +1284,108 @@ pub(super) fn equipment_hair(p: &mut Parts, l: &Look, kind: equipment_headwear::
         at + normal * thickness * 0.75
     };
     let color = hair_color(l);
+    // Resolve the actual gathered insertion once. The scalp prefix and the
+    // visible style must use this same anchor: a nominal nape endpoint can
+    // leave a shaved strip or a floating fringe above the gathered hair.
+    #[derive(Clone, Copy)]
+    enum RearHair {
+        Pony { top: Vec3, width: f32 },
+        Bun { at: Vec3, radius: f32 },
+        Braid { top: Vec3 },
+        Locks { long: bool },
+    }
+    let pony = |width| RearHair::Pony {
+        top: root(0.0, edge - 0.032, width * 0.4),
+        width,
+    };
+    let rear = if !l.v.woman {
+        pony(0.032)
+    } else {
+        match style {
+            1 => pony(0.050),
+            2 => {
+                let radius = 0.040;
+                RearHair::Bun {
+                    at: root(0.0, (edge - radius - 0.006).min(0.15), radius),
+                    radius,
+                }
+            }
+            3 => RearHair::Braid {
+                top: root(0.0, (edge - 0.036).min(0.13), BRAID_ROOT_RADIUS),
+            },
+            _ => RearHair::Locks { long: style == 0 },
+        }
+    };
+    let gathered = match rear {
+        RearHair::Pony { top, .. } | RearHair::Braid { top } => Some(top),
+        RearHair::Bun { at, .. } => Some(at),
+        RearHair::Locks { .. } => None,
+    };
     // A thin scalp-following prefix runs inside the rear cavity. Only the
     // bulky style is below the opening: hiding the entire prefix would leave
     // an artificial shaved strip between the rear band and retained hair.
     for k in -4..=4 {
         let x = k as f32 * 0.014;
-        let bottom_x = x * if l.v.woman && matches!(style, 0 | 4) {
-            1.0
-        } else {
-            0.25
-        };
         let scalp = |x, y| {
             let (at, normal) = torso_surface_frame(&face.form, Vec2::new(x, y), false);
             at + normal * 0.003
         };
-        lock(
-            &mut p.matte,
-            &[
-                scalp(x, edge + 0.008),
-                scalp(x, edge - 0.018),
-                scalp(bottom_x, 0.115),
-            ],
-            0.014,
-            0.003,
-            color * (0.94 + 0.015 * (k + 4) as f32),
-        );
+        let pigment = color * (0.94 + 0.015 * (k + 4) as f32);
+        if let Some(anchor) = gathered {
+            let middle_y = (edge - 0.018 + anchor.y) * 0.5;
+            lock(
+                &mut p.matte,
+                &[
+                    scalp(x, edge + 0.008),
+                    scalp(x, edge - 0.018),
+                    scalp(x * 0.25, middle_y),
+                    anchor + Vec3::X * x * 0.12,
+                ],
+                0.014,
+                0.003,
+                pigment,
+            );
+        } else {
+            lock(
+                &mut p.matte,
+                &[
+                    scalp(x, edge + 0.008),
+                    scalp(x, edge - 0.018),
+                    scalp(x, 0.115),
+                ],
+                0.014,
+                0.003,
+                pigment,
+            );
+        }
     }
-    let pony = |p: &mut Parts, width: f32| {
-        let top = root(0.0, edge - 0.032, width * 0.4);
-        p.matte
-            .torus(top, Vec3::NEG_Z, width * 0.30, 0.005, 10, 4, color * 0.6);
-        lock(
-            &mut p.matte,
-            &[
-                top,
-                top + Vec3::new(0.0, -0.045, -0.04),
-                Vec3::new(0.0, 0.025, top.z - 0.045),
-                Vec3::new(0.0, -0.07, top.z - 0.01),
-            ],
-            width,
-            width * 0.7,
-            color,
-        );
-    };
-    if !l.v.woman {
-        pony(p, 0.032);
-        return;
-    }
-    match style {
-        1 => pony(p, 0.050),
-        2 => {
-            // A low bun instead of replacing the selected style with a braid.
-            let radius = 0.040;
-            let at = root(0.0, (edge - radius - 0.006).min(0.15), radius);
+    match rear {
+        RearHair::Pony { top, width } => {
+            p.matte
+                .torus(top, Vec3::NEG_Z, width * 0.30, 0.005, 10, 4, color * 0.6);
+            lock(
+                &mut p.matte,
+                &[
+                    top,
+                    top + Vec3::new(0.0, -0.045, -0.04),
+                    Vec3::new(0.0, 0.025, top.z - 0.045),
+                    Vec3::new(0.0, -0.07, top.z - 0.01),
+                ],
+                width,
+                width * 0.7,
+                color,
+            );
+        }
+        RearHair::Bun { at, radius } => {
             p.matte
                 .blob(at, Vec3::new(0.047, radius, radius), 2, 0.0, color);
             p.matte
                 .torus(at, Vec3::NEG_Z, 0.036, 0.006, 12, 4, color * 0.75);
         }
-        3 => {
-            // Preserve the ordinary plait's anatomical length and rhythm.
-            let top = root(0.0, (edge - 0.036).min(0.13), 0.032);
-            braid(p, top, color);
-        }
-        _ => {
+        RearHair::Braid { top } => braid(p, top, color),
+        RearHair::Locks { long } => {
             // Bob and loose hair emerge as broad, separate rear locks. Roots
             // follow the actual skull, while their full widths clear the rim.
-            let long = style == 0;
             for k in 0..7 {
                 let x = (k as f32 - 3.0) * 0.018;
                 let y = edge - 0.026;
@@ -1318,6 +1658,58 @@ mod scalp_root_tests {
 }
 
 #[cfg(test)]
+mod fitted_hairline_tests {
+    use super::*;
+
+    #[test]
+    fn vampire_peak_is_seated_on_face_and_cap_for_both_sexes_and_builds() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                for tone in [0, 3, 5] {
+                    let look = Look::with_choice(
+                        CreatureModel::Vampire,
+                        42,
+                        Some(Variant {
+                            woman,
+                            build,
+                            hair_tone: tone,
+                            ..default()
+                        }),
+                    );
+                    let mut support = face_shape(&look, true).form;
+                    support.add(
+                        crate::sdf::Shape::Ellipsoid(SCALP_CAP_CENTER, SCALP_CAP_RADII),
+                        0.0,
+                    );
+                    let pigment = hair_color(&look) * 0.9;
+                    let mut parts = Parts::default();
+                    fitted_forelock(&mut parts, &look, &VAMPIRE_PEAK, pigment);
+                    let triangles: Vec<_> = parts.matte.surface_triangles().collect();
+                    assert!(
+                        (20..=200).contains(&triangles.len()),
+                        "bounded tapered patch"
+                    );
+                    let (min, max) = parts.matte.bounds();
+                    assert!(
+                        min.y > 0.195 && max.y < 0.265 && max.x > 0.035,
+                        "peak remains above brows and blends into crown: {min:?} {max:?}"
+                    );
+                    // At least the exposed tip belongs to the facial surface,
+                    // while the broad top joins the cap's actual envelope.
+                    for point in triangles.into_iter().flatten() {
+                        let d = support.distance(point);
+                        assert!(
+                            (-0.001..=0.010).contains(&d),
+                            "{woman}/{build}/{tone}: unsupported hairline vertex {point:?}: {d}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod equipment_hair_tests {
     use super::*;
 
@@ -1398,6 +1790,48 @@ mod equipment_hair_tests {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gathered_hair_covers_the_rear_skin_between_rim_and_insertion() {
+        use equipment_headwear::HeadwearKind;
+        for kind in [HeadwearKind::IronSkullCap, HeadwearKind::Crested] {
+            for style in [1, 2, 3] {
+                let look = Look::with_choice(
+                    CreatureModel::Human,
+                    42,
+                    Some(Variant {
+                        woman: true,
+                        hair: style,
+                        ..default()
+                    }),
+                );
+                let edge = equipment_headwear::rear_hair_edge(kind);
+                let insertion_y = match style {
+                    1 => edge - 0.032,
+                    2 => (edge - 0.046).min(0.15),
+                    _ => (edge - 0.036).min(0.13),
+                };
+                let mut hair = Parts::default();
+                equipment_hair(&mut hair, &look, kind);
+                let head = face_shape(&look, true).form;
+                for i in 0..=8 {
+                    let t = i as f32 / 8.0;
+                    let lo = (insertion_y + 0.010).min(edge - 0.027);
+                    let y = lo + (edge - 0.020 - lo) * t;
+                    let origin = Vec3::new(0.0, y, 0.0);
+                    let (skin, _) = torso_surface_frame(&head, origin.truncate(), false);
+                    let strand = hair
+                        .matte
+                        .outer_surface(origin, Vec3::NEG_Z)
+                        .expect("gathered style must cover the rear path");
+                    assert!(
+                        strand.z < skin.z - 0.0005,
+                        "{kind:?}/{style} {y:.3}: hair is buried below rear skin"
+                    );
                 }
             }
         }

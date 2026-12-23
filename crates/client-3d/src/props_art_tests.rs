@@ -340,12 +340,62 @@ fn sword_handle_mesh_centers_share_the_hand_grasp_and_keep_item_size() {
 }
 
 #[test]
+fn mace_wrap_mesh_uses_the_shared_grasp_aligned_to_its_shaft() {
+    let parts = build_item(Kind::Mace, "");
+    // Satin is only the wrapped grip. Measure the rendered mesh, not merely
+    // the metadata used by held_transform, so a change to the recipe is caught.
+    let held = held_transform(Kind::Mace);
+    let mut low = Vec3::splat(f32::INFINITY);
+    let mut high = Vec3::splat(f32::NEG_INFINITY);
+    for point in &parts.satin.positions {
+        let point = held.transform_point(Vec3::from_array(*point));
+        low = low.min(point);
+        high = high.max(point);
+    }
+    let center = (low + high) * 0.5;
+    assert!(
+        center.distance(Vec3::new(-0.03, -0.02, 0.0)) < 0.0001,
+        "wrapped handle misses the grasp: {center:?}"
+    );
+    // The rendered wrap has a hexagonal shaft with six sides. The projected
+    // axial extent must equal the length of its inclined world-space segment.
+    // This catches leaving the ground tilt in the equipped pose.
+    let shaft_length = Vec3::new(0.6, 0.044, 0.0).length() * 0.23;
+    assert!(((high.z - low.z) - shaft_length).abs() < 0.0001);
+    assert_eq!(held.scale, Vec3::ONE);
+}
+
+#[test]
+fn mirrored_grips_center_the_same_authored_handles_without_rescaling() {
+    use crate::creatures::GripSide;
+    for (kind, handle) in [
+        (
+            Kind::Greatsword,
+            sword_handle_frame(Kind::Greatsword).unwrap(),
+        ),
+        (Kind::Mace, mace_handle_frame(Kind::Mace).unwrap()),
+        (
+            Kind::Staff,
+            rogue_supplies::grip_frame(Kind::Staff).unwrap(),
+        ),
+    ] {
+        for (side, x) in [(GripSide::Right, -0.03), (GripSide::Left, 0.03)] {
+            let transform = held_transform_for(kind, side);
+            let at = transform.transform_point(handle.translation);
+            assert!(at.distance(Vec3::new(x, -0.02, 0.0)) < 0.0001);
+            assert!((transform.rotation * handle.rotation * Vec3::X).distance(Vec3::Z) < 0.0001);
+            assert_eq!(transform.scale, Vec3::ONE);
+        }
+    }
+}
+
+#[test]
 fn nonsword_items_do_not_claim_sword_handle_frames() {
     for kind in [Kind::Mace, Kind::Wand, Kind::RingMail, Kind::Placeholder] {
         assert!(sword_handle_frame(kind).is_none());
     }
-    // Devices now have their own authored shaft grip, not a sword frame.
-    for kind in [Kind::Mace, Kind::RingMail, Kind::Placeholder] {
+    // Maces and devices have their own authored grip, not a sword frame.
+    for kind in [Kind::RingMail, Kind::Placeholder] {
         assert_eq!(
             held_transform(kind).translation,
             Vec3::new(0.0, -0.02, 0.29)
@@ -479,5 +529,34 @@ fn persistent_surface_is_part_of_ground_and_held_cache_keys_not_a_display_label(
             identified_or_other_identity.parts[0].mesh.id()
         );
         assert_ne!(amber.parts[0].mesh.id(), crimson.parts[0].mesh.id());
+    }
+}
+
+#[test]
+fn uniform_tube_omits_only_unneeded_pigment_samples_on_straight_surface() {
+    let path = [Vec3::ZERO, Vec3::Y * 0.12, Vec3::Y * 0.24];
+    let radii = [Vec2::new(0.025, 0.018); 3];
+    let color = Vec3::new(0.35, 0.5, 0.65);
+    let mut mapped = Builder {
+        smooth: true,
+        ..default()
+    };
+    let mut uniform = mapped.empty_like();
+    mapped.tube(&path, &radii, 16, &|_, _, _| color);
+    uniform.tube_uniform(&path, &radii, 16, color);
+    assert!(uniform.surface_triangles().count() < mapped.surface_triangles().count());
+    let (min_a, max_a) = mapped.bounds();
+    let (min_b, max_b) = uniform.bounds();
+    assert!(min_a.abs_diff_eq(min_b, 1e-6) && max_a.abs_diff_eq(max_b, 1e-6));
+    for i in 1..24 {
+        for dir in [Vec3::X, Vec3::Z, Vec3::new(1.0, 0.0, 1.0).normalize()] {
+            let origin = Vec3::Y * (i as f32 * 0.01);
+            let old = mapped.outer_surface(origin, dir).unwrap();
+            let new = uniform.outer_surface(origin, dir).unwrap();
+            assert!(
+                old.abs_diff_eq(new, 1e-6),
+                "{origin:?}/{dir:?}: {old:?}/{new:?}"
+            );
+        }
     }
 }

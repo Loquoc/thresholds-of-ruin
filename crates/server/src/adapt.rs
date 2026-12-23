@@ -1281,6 +1281,9 @@ pub(crate) fn observation_keyed(
             .filter(|actor| actor.location == cell.location)
         {
             visible_actors.push(p::ActorView {
+                airborne: actor.presentation.is_none()
+                    && actor.disclosure == s::perception::ActorDisclosure::Creature
+                    && actor.airborne,
                 name: actor
                     .presentation
                     .as_ref()
@@ -1318,6 +1321,7 @@ pub(crate) fn observation_keyed(
         }
         if cell.location == view.location && cell.offset != (w::Position { x: 0, y: 0, z: 0 }) {
             visible_actors.push(p::ActorView {
+                airborne: view.motion.as_ref().is_some_and(|m| m.airborne),
                 name: String::new(),
                 gender: appearance_gender(view.gender),
                 appearance_seed: Some(targets.appearance_seed(view.actor)),
@@ -1389,6 +1393,7 @@ pub(crate) fn observation_keyed(
             .view(combat, keys)
         }),
         motion: view.motion.map(|m| p::MotionView {
+            airborne: m.airborne,
             velocity: m.velocity,
             units_per_cell: 65536,
             displaced: m.displaced,
