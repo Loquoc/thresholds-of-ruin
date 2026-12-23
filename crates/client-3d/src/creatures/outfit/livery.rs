@@ -123,6 +123,14 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *metal = trim.unwrap_or(*metal);
             *gem = field.unwrap_or(*gem);
         }
+        Headwear::Diadem {
+            metal: plate,
+            trim: binding,
+            ..
+        } => {
+            *plate = dye.metal.map_or(*plate, metal);
+            *binding = trim.unwrap_or(*binding);
+        }
         Headwear::WingedHelm {
             metal: plate,
             feathers,

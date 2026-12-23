@@ -28,6 +28,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 .map_or(Vec3::new(0.151, 0.089, 0.138), insignia::metal);
             o.tunic = metal;
             o.bodice.edge = rim;
+            o.head = Headwear::Diadem {
+                metal: Vec3::new(0.207, 0.151, 0.184),
+                trim: Vec3::new(0.66, 0.406, 0.234),
+                broad: !l.v.woman,
+            };
             if l.v.woman {
                 o.bodice.cut = Neckline::CUIRASS;
                 o.bodice.straps = Straps::Sweetheart;
@@ -57,6 +62,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 o.bodice.cover = Cover::Bikini;
                 o.bodice.cut = Neckline::Closed;
                 o.bodice.support = Support::Structured;
+                o.trimmings.earrings = Some(Earrings::SizedHoops {
+                    metal: GILT,
+                    radius: 0.036,
+                    thickness: 0.007,
+                    front_facing: true,
+                });
             } else {
                 o.bodice.cover = Cover::Bare;
             }
@@ -104,6 +115,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 metal: GILT,
                 radius: 0.025,
                 thickness: 0.005,
+                front_facing: false,
             });
             o.tunic = hide;
             o.bodice.edge = brass;
@@ -151,6 +163,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     metal: GILT,
                     radius: 0.023,
                     thickness: 0.005,
+                    front_facing: false,
                 });
                 if l.v.woman {
                     o.bodice.cover = Cover::Bikini;
@@ -177,6 +190,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     metal: GILT,
                     radius: 0.029,
                     thickness: 0.006,
+                    front_facing: false,
                 });
                 // Drider waist plates meet a pointed belt. The harness sits
                 // above a fitted bodice and releases with its armor slot.

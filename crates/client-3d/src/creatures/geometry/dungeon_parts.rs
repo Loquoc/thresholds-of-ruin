@@ -749,8 +749,6 @@ fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
         );
     }
     if fem {
-        p.gold
-            .torus(v(0.13, 0.089, 0.026), V::Z, 0.036, 0.007, 14, 5, GILT);
         for i in 0..5 {
             let t = i as f32 / 4.;
             claw(
@@ -792,49 +790,6 @@ fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
     );
 }
 
-fn angel_diadem(p: &mut Parts, woman: bool, side: f32) {
-    let bronze = V::new(0.66, 0.406, 0.234);
-    let iron = V::new(0.207, 0.151, 0.184);
-    for row in 0..if woman { 1 } else { 2 } {
-        let edge = |i: usize, k: f32| {
-            let t = i as f32 / 14.;
-            let a = 1.71 * t;
-            let y = 0.179
-                + 0.015 * (t * 4.1).sin()
-                + if row == 1 {
-                    0.037 + 0.014 * (1. - t)
-                } else {
-                    0.
-                };
-            V::new(
-                side * 0.143 * a.sin(),
-                y + 0.027 * k,
-                0.143 * a.cos() + 0.005,
-            )
-        };
-        for i in 0..14 {
-            p.metal.quad_out(
-                [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, 1.), edge(i, 1.)],
-                V::Y * 0.19,
-                iron,
-            );
-            for k in [0., 1.] {
-                p.gold
-                    .prism(edge(i, k), edge(i + 1, k), 0.0028, 0.0028, 5, bronze, 0.);
-            }
-        }
-    }
-    let tip = V::new(0., 0.162, 0.163);
-    let top = V::new(0., if woman { 0.219 } else { 0.246 }, 0.15);
-    let mid = V::new(0., 0.196, 0.169);
-    let corner = V::new(side * 0.022, 0.205, 0.15);
-    p.metal.tri_out([tip, mid, corner], V::ZERO, iron * 1.45);
-    p.metal.tri_out([mid, top, corner], V::ZERO, iron * 1.84);
-    for end in [top, tip] {
-        p.gold.prism(corner, end, 0.0035, 0.003, 6, bronze, 0.);
-    }
-}
-
 #[test]
 fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
     for woman in [false, true] {
@@ -849,15 +804,20 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
                 .map(|q| side * q.x)
                 .fold(0., f32::max);
             assert!((x - if woman { 0.343 } else { 0.424 }).abs() < 0.005);
-            angel_diadem(&mut p, woman, side);
         }
         let mut band = Parts::default();
-        angel_diadem(&mut band, woman, 1.);
-        assert!(band
-            .metal
-            .surface_triangles()
-            .flatten()
-            .all(|q| q.y >= 0.161));
+        headwear_parts::diadem(
+            &mut band,
+            Vec3::new(0.207, 0.151, 0.184),
+            Vec3::new(0.66, 0.406, 0.234),
+            !woman,
+        );
+        assert!(
+            band.metal
+                .surface_triangles()
+                .flatten()
+                .all(|q| q.y >= 0.161)
+        );
     }
 }
 
@@ -1171,7 +1131,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                 }
                 oval(&mut p.matte, v(0.028, 0.114, 0.341), V::splat(0.009), INK);
             }
-            DarkAngel if uncovered => angel_diadem(p, l.v.woman, s),
             _ => {}
         }
     }

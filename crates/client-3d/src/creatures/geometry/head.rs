@@ -491,6 +491,9 @@ impl Recipe {
                     Headwear::Crown { metal, gem } => headwear_parts::crown(p, metal, gem),
                     Headwear::Bare => {}
                     Headwear::FoldedCap(linen) => headwear_parts::folded_cap(p, linen),
+                    Headwear::Diadem { metal, trim, broad } => {
+                        headwear_parts::diadem(p, metal, trim, broad)
+                    }
                     Headwear::Tricorn { color, trim } => headwear_parts::tricorn(p, color, trim),
                     Headwear::WitchHat { color, band } => headwear_parts::witch_hat(p, color, band),
                     Headwear::Wreath(color) => headwear_parts::wreath(p, color),
@@ -1506,6 +1509,57 @@ mod earring_tests {
             assert_eq!(
                 Recipe::resolve(&restored).finish.face_jewelry,
                 Some(jewelry)
+            );
+        }
+    }
+
+    #[test]
+    fn diadem_and_reaper_hoops_obey_their_resolved_outfit_slots() {
+        for woman in [false, true] {
+            let angel = Look::preview_adjusted(CreatureModel::DarkAngel, 31, |v| v.woman = woman);
+            let native = Recipe::resolve(&angel);
+            assert!(
+                matches!(native.finish.headwear, Headwear::Diadem { broad, .. } if broad != woman)
+            );
+            let commoner = angel.clone().dressed(Wardrobe::Commoner);
+            assert_eq!(Recipe::resolve(&commoner).finish.headwear, Headwear::Bare);
+            assert_ne!(
+                native.key(&angel),
+                Recipe::resolve(&commoner).key(&commoner)
+            );
+            assert!(head_count(&angel) > head_count(&commoner));
+            let mut gear = Equipment::default();
+            gear.select("fedora").unwrap();
+            let equipped = angel.clone().equipped(gear);
+            assert!(matches!(
+                Recipe::resolve(&equipped).finish.headwear,
+                Headwear::Equipment(_)
+            ));
+            let restored = equipped.equipped(Equipment::default());
+            assert_eq!(
+                native.key(&angel),
+                Recipe::resolve(&restored).key(&restored)
+            );
+        }
+
+        let reaper = Look::preview_adjusted(CreatureModel::HornedReaper, 31, |v| v.woman = true);
+        let native = Recipe::resolve(&reaper);
+        let hoops = native.finish.earrings.expect("native hoop recipe");
+        let commoner = reaper.clone().dressed(Wardrobe::Commoner);
+        assert!(Recipe::resolve(&commoner).finish.earrings.is_none());
+        assert!(head_count(&reaper) > head_count(&commoner));
+        for (name, covered) in [("helm", true), ("fedora", false)] {
+            let mut gear = Equipment::default();
+            gear.select(name).unwrap();
+            let equipped = reaper.clone().equipped(gear);
+            assert_eq!(
+                Recipe::resolve(&equipped).finish.earrings,
+                (!covered).then_some(hoops)
+            );
+            let restored = equipped.equipped(Equipment::default());
+            assert_eq!(
+                native.key(&reaper),
+                Recipe::resolve(&restored).key(&restored)
             );
         }
     }

@@ -366,6 +366,52 @@ pub(super) fn wreath(p: &mut Parts, color: Vec3) {
     closed_ring(&mut p.metal, &path, 0.003, color * 0.8);
 }
 
+/// A layered brow band and pointed central plaque.
+pub(super) fn diadem(p: &mut Parts, metal: Vec3, trim: Vec3, broad: bool) {
+    for side in [-1.0, 1.0] {
+        for row in 0..if broad { 2 } else { 1 } {
+            let edge = |i: usize, k: f32| {
+                let t = i as f32 / 14.;
+                let a = 1.71 * t;
+                let y = 0.179
+                    + 0.015 * (t * 4.1).sin()
+                    + if row == 1 {
+                        0.037 + 0.014 * (1. - t)
+                    } else {
+                        0.
+                    };
+                Vec3::new(
+                    side * 0.143 * a.sin(),
+                    y + 0.027 * k,
+                    0.143 * a.cos() + 0.005,
+                )
+            };
+            for i in 0..14 {
+                p.metal.quad_out(
+                    [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, 1.), edge(i, 1.)],
+                    Vec3::Y * 0.19,
+                    metal,
+                );
+                for k in [0., 1.] {
+                    p.gold
+                        .prism(edge(i, k), edge(i + 1, k), 0.0028, 0.0028, 5, trim, 0.);
+                }
+            }
+        }
+        let tip = Vec3::new(0., 0.162, 0.163);
+        let top = Vec3::new(0., if broad { 0.246 } else { 0.219 }, 0.15);
+        let mid = Vec3::new(0., 0.196, 0.169);
+        let corner = Vec3::new(side * 0.022, 0.205, 0.15);
+        p.metal
+            .tri_out([tip, mid, corner], Vec3::ZERO, metal * 1.45);
+        p.metal
+            .tri_out([mid, top, corner], Vec3::ZERO, metal * 1.84);
+        for end in [top, tip] {
+            p.gold.prism(corner, end, 0.0035, 0.003, 6, trim, 0.);
+        }
+    }
+}
+
 /// A close-fitting brow band with an optional forehead plaque and jewel.
 pub(super) fn circlet(p: &mut Parts, color: Vec3, gem: Option<Vec3>, broad: bool) {
     let path = brow_path(p);

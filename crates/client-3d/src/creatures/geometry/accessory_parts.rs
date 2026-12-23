@@ -539,7 +539,16 @@ fn earrings_on_mounts(p: &mut Parts, recipe: Earrings, mounts: [Option<EarAttach
                 metal,
                 radius,
                 thickness,
+                front_facing,
             } => {
+                let mount = if front_facing {
+                    EarAttachment {
+                        hoop_axis: Vec3::Z,
+                        ..mount
+                    }
+                } else {
+                    mount
+                };
                 hoop(p, mount, metal, radius, thickness, 12, 4);
             }
         }
@@ -716,6 +725,38 @@ mod ear_attachment_tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn forward_hoops_share_the_actual_lobe_contact() {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::HornedReaper, 31, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let form = face_shape(&look, true).form;
+            let recipe = Outfit::native(&look).trimmings.earrings.unwrap();
+            let mut p = Parts::default();
+            earrings(&mut p, recipe, &form, EarAnatomy::default());
+            let triangles: Vec<_> = p.gold.surface_triangles().collect();
+            for side in [-1., 1.] {
+                let mount = EarAnatomy::default().attachment(&form, side).unwrap();
+                let mut nearest = f32::INFINITY;
+                for tri in &triangles {
+                    if tri[0].x * side <= 0.0 {
+                        continue;
+                    }
+                    for q in [tri[0], tri[1], tri[2], (tri[0] + tri[1] + tri[2]) / 3.0] {
+                        if q.y > mount.surface.y - 0.014 {
+                            nearest = nearest.min(form.distance(q).abs());
+                        } else {
+                            assert!(form.distance(q) >= -0.002, "hoop crosses jaw at {q:?}");
+                        }
+                    }
+                }
+                assert!(nearest < 0.004, "unseated hoop {build} {side} gap={nearest}");
             }
         }
     }

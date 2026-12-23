@@ -178,6 +178,13 @@ pub(crate) enum Headwear {
     Helm,
     /// A soft linen cap with a folded tip and three rolled brim bands.
     FoldedCap(Vec3),
+    /// An open brow band with a pointed central ornament and a second row
+    /// when the design is broad. This does not cover the scalp.
+    Diadem {
+        metal: Vec3,
+        trim: Vec3,
+        broad: bool,
+    },
     /// A pirate's three-cornered hat, its brim turned up and edged.
     Tricorn {
         color: Vec3,
@@ -789,6 +796,9 @@ pub(crate) enum Earrings {
         metal: Vec3,
         radius: f32,
         thickness: f32,
+        /// A deliberately front-facing ring hangs from the same lobe
+        /// contact, rather than being placed at an authored world offset.
+        front_facing: bool,
     },
 }
 
