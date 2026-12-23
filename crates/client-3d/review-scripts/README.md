@@ -104,6 +104,9 @@ Sarong and Tavern wardrobes at rest and during walking on matched bodies.
 sturdy wearers with plate mail and after a live apron swap. Check the retained
 cloth against the armor, the intentional openings and the independent
 apron attachment; these are visual inspections, not image-golden assertions.
+[Apron warm stop](apron-warm-stop.json) follows one sturdy wearer from
+plate mail into an apron, walking and stopping. Inspect the front and side
+for inner-skirt contact, an anchored apron waist and settling when stopped.
 
 [Orc held idle](orc-held-idle.json) compares a two-handed idle fidget with
 empty hands, a primary weapon, two weapons, and a shield.
