@@ -1,0 +1,18 @@
+# Generated: only bounds, entries and links are authored here.
+id = 3
+name = "Scree Warcamp"
+zone = "warcamp"
+size = [32, 20, 2]
+anchors = { west = [0, 10, 0], east = [31, 10, 0] }
+portals = [{ at = [0, 10, 0], direction = "west", to = "2/east", height = 2 }, { at = [31, 10, 0], direction = "east", to = "6/west", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [8, 12]
+items = { archetypes = ["rogue.gold", "rogue.gold", "rogue.gold", "rogue.dagger", "rogue.spear", "rogue.leather_armor", "rogue.ration"], count = [5, 8] }
+groups = [
+  { archetypes = ["rogue.orc", "rogue.orc", "rogue.hobgoblin"], ai = "wild", count = [4, 6], pack = true, patrol = 6 },
+  { archetypes = ["rogue.hobgoblin"], ai = "wild", count = [2, 3], pack = true },
+  { archetypes = ["rogue.troll"], ai = "fearless", count = [1, 1] },
+]

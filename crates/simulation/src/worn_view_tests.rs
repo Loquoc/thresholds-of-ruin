@@ -229,3 +229,89 @@ fn onlookers_and_the_wearer_receive_the_same_worn_record() {
         );
     }
 }
+
+/// A weapon spec, with a launcher when `shoots`.
+fn weapon_spec(identity: &str, appearance: &str, shoots: bool) -> ItemSpec {
+    use crate::weapon_profiles::{
+        LauncherProfile, RangeBands, WeaponProfileSpec, WeaponTraitChanges,
+    };
+    let mut spec = spec(
+        identity,
+        appearance,
+        appearance,
+        ItemClass::Weapon,
+        identity,
+    );
+    spec.equipment = Some(crate::EquipmentSpec {
+        slot: EquipmentSlot::new("weapon").unwrap(),
+        periodic_relocation: None,
+        armor: None,
+        attack: None,
+        weapon_profile: Some(WeaponProfileSpec {
+            expertise: crate::content_ids::ExpertiseId::new("fixture.weapon").unwrap(),
+            launcher: shoots.then(|| LauncherProfile {
+                family: crate::content_ids::LauncherFamilyId::new("fixture.bow").unwrap(),
+                range: RangeBands {
+                    short_feet: 80,
+                    long_feet: 320,
+                },
+            }),
+            thrown_payload: None,
+            base_traits: vec![],
+            expert_traits: WeaponTraitChanges {
+                add: vec![],
+                remove: vec![],
+            },
+        }),
+        modifiers: vec![],
+        potency_modifiers: vec![],
+    });
+    spec
+}
+
+#[test]
+fn only_a_weapon_with_a_launcher_shows_as_shooting() {
+    use crate::observation::shoots;
+    assert!(shoots(&weapon_spec("item.test.bow", "curved stave", true)));
+    assert!(!shoots(&weapon_spec(
+        "item.test.blade",
+        "plain blade",
+        false
+    )));
+    // A launcher profile on something that is not a weapon shows nothing.
+    let mut armour = weapon_spec("item.test.odd", "odd plate", true);
+    armour.class = ItemClass::Armor;
+    assert!(!shoots(&armour));
+    // Nor does a weapon with no profile at all.
+    let mut bare = weapon_spec("item.test.club", "knobbly club", false);
+    bare.equipment = None;
+    assert!(!shoots(&bare));
+}
+
+#[test]
+fn an_ordinary_weapon_is_worn_without_the_shooting_mark() {
+    let (mut game, wearer, observer) = fixture();
+    wear(
+        &mut game,
+        wearer,
+        10,
+        0,
+        spec(
+            "item.test.dagger",
+            "dagger",
+            "dull blade",
+            ItemClass::Weapon,
+            "item.weapon.dagger",
+        ),
+    );
+    let worn = game.worn_view(&game.actors[&wearer]);
+    assert_eq!(worn.len(), 1);
+    assert!(!worn[0].ranged);
+    let view = game.observe(observer).unwrap();
+    let row = view
+        .visible_actors
+        .iter()
+        .find(|row| row.id == wearer)
+        .unwrap();
+    assert_eq!(row.worn, worn);
+}

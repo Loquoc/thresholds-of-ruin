@@ -5,17 +5,17 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "2a9320117c43c26958c0111ab8f51e93faff38cb7c9347204766f7821e597c9f",
+  "content_hash": "0760befea9394d904ad054d9657b5e6a28db10424a37a3208a502422adabb94c",
   "files": {
     "catalog/actors.toml": "a1a3f02c962cbf6cec6e454c665607f69ba5a675773674947953964cd4a72d69",
     "catalog/bodies.toml": "bbe18281cf810fcc7bf158de7ca07f153114c980c166cada9a4c83e108f8a16f",
     "catalog/creatures.toml": "f705da178dad2b8daa6ca3922355b1717fe30e4fa6da7aa3542fe8365f8ce722",
     "catalog/items.toml": "e591b74de25e1154dd1a3fb54313eadd2dd0b6866bf7d110c8ce0615ff3b9ad8",
-    "index.json": "458f8fe0a490d50911d6862e6f9677238e89662498bec0acfe19f8e362c47c79",
+    "index.json": "792bd38d45865926bb60b606748c3b4bae8c9aeca823d4aa27ed3a700e0d87b4",
     "rules.toml": "24f19dcb180b9e317a599369dba3dcd6f81853d42a63b5efee12254e62378ba0",
     "scenario.toml": "15bebbe989351dfe446e1d610830e43bdb2472c73f50d2e1d51fbbeb43d41e9c"
   },
   "regions": 1,
-  "model_hash": "f8428941e67d2c6bb230ee0144cf87eac9bb716288860f610394917bce56abaa",
+  "model_hash": "a950b6e90f7f02c479af6dbf2c835a17dfbbe5d43ac619c2653a5a13f40f0de9",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

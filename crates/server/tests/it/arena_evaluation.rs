@@ -96,12 +96,33 @@ fn ordinary_engine_arena_report_is_deterministic_bounded_and_conserves_damage() 
         .iter()
         .all(|p| p.hits <= p.attack_checks));
     assert!(report.participants.iter().any(|p| !p.abilities.is_empty()));
+    // Every committed autonomous decision is attributed to the participant
+    // that made it, and each count is a subset of its decisions.
+    assert_eq!(
+        report
+            .participants
+            .iter()
+            .map(|p| p.behavior.decisions)
+            .sum::<u64>(),
+        report.actions
+    );
+    for p in &report.participants {
+        let b = p.behavior;
+        assert!(b.attack_abilities + b.attack_moves + b.attack_waits <= b.attack_decisions);
+        assert!(b.attack_decisions + b.flee_decisions <= b.decisions);
+        assert!(b.blocked_waits <= b.decisions && b.flee_moves <= b.flee_decisions);
+    }
+    assert!(report
+        .participants
+        .iter()
+        .any(|p| p.behavior.attack_abilities > 0));
     let value = serde_json::to_value(&report).unwrap();
     assert_eq!(value["actions"], "32");
+    assert!(value["participants"][0]["behavior"]["decisions"].is_string());
     assert_eq!(report.input_hash.len(), 64);
     let source = scenario(32, 100000);
     let certificate = &source.package.as_ref().unwrap().certificate;
-    assert_eq!(report.format, "tor-arena-run-v6");
+    assert_eq!(report.format, "tor-arena-run-v7");
     assert_eq!(report.ruleset, certificate.ruleset);
     assert_eq!(report.ruleset_hash, certificate.ruleset_hash);
     assert_eq!(report.input.ruleset_hash, report.ruleset_hash);
@@ -199,7 +220,7 @@ fn arena_health_accounting_separates_natural_recovery_from_damage_and_healing() 
         .unwrap(),
     ));
     let report = arena_evaluation::run(scenario).unwrap();
-    assert_eq!(report.format, "tor-arena-run-v6");
+    assert_eq!(report.format, "tor-arena-run-v7");
     assert!(report
         .participants
         .iter()
@@ -245,6 +266,13 @@ fn funded_ranged_positioning_reopens_exact_actor_states_and_next_decision() {
     });
     edit("scenario.toml", &|value| {
         value["arena"]["participants"] = toml::Value::Array(vec![1.into(), 4.into()]);
+        // The arcanist's melee (1d6 per 100 ticks) outdoes its spark lance
+        // (1d6+1 per 200), so the combat lookahead would keep it in melee;
+        // this replay pins the step out and the paid cast.
+        value["creatures"]["species"]["human"]["behavior"]
+            .as_table_mut()
+            .unwrap()
+            .insert("lookahead".into(), false.into());
     });
     // Compile the authored fixture through the genuine validator, not edited
     // certificates or a private runtime mutation of the behavior under test.

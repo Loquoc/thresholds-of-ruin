@@ -109,7 +109,8 @@ A handler receives a context object. Through it, the handler can:
   cancel a timer; show a message; end the run.
 - **Adjust AI inputs**: set a target, switch an AI profile, make a creature
   flee or become calm. Scripts never choose an AI action. The AI still decides,
-  and actions are still checked against its choice.
+  and actions are still checked against its choice. These are implemented; see
+  [script inputs](../reference/ai.md#script-inputs-and-hooks).
 
 Commands are checked like player actions. A rejected command needs a deterministic outcome and journal policy rather
 than behavior that depends on host timing; the transaction rule above forbids

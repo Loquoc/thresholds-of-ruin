@@ -39,6 +39,8 @@ mod deep_atomicity;
 
 #[path = "unique_retrieval_tests.rs"]
 mod retrieval;
+#[path = "script_ai_hook_tests.rs"]
+mod script_ai_hooks;
 
 fn fixture_with_activation(activation: bool) -> Scenario {
     // This activation-only witness deliberately uses the retained feature-free

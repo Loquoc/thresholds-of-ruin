@@ -91,7 +91,29 @@ effects or alter topology. See the [context and result parser](../../crates/scri
 | `plane_shifted` | `actor`, `from`, `to`, `from_plane`, `plane` | `anchor`, `region`, `actor` |
 | `plane_shift_blocked` | `actor`, `at`, `plane` | `anchor`, `region`, `actor` |
 | `cross_plane_struck` | `actor`, `target` | `actor` |
+| `alerted` | `actor`, `at` (where it will look) | `anchor`, `region`, `actor` |
+| `engaged` | `actor`, `target` | `anchor`, `region`, `actor` |
+| `fled` | `actor`, `at` | `anchor`, `region`, `actor` |
+| `lost_target` | `actor`, `target` | `anchor`, `region`, `actor` |
+| `heard` | `actor` (who made the sound), `at`, `from`, `sound`, `volume` | `anchor` only |
 | `timer` | `timer`, `arg` | not bindable; a timer calls its own handler |
+
+The creature hooks report what a creature's AI did, and their `actor` is the
+creature, so bind them with `actors = "creature"` or `"any"`. Their place
+filters match where the creature stands.
+
+- `alerted`: the creature took an alert to go and look at `at`, from a sound,
+  a seen fight or `ctx:alert`. Renewing an alert it already had is not noted.
+- `engaged`: it took `target` as its foe, or switched to it.
+- `fled`: it began to flee. `at` is where it stands after that turn.
+- `lost_target`: it gave up on `target` while the target still lives,
+  usually because its memory of it ran out. `ctx:calm` notes nothing.
+- `heard`: a sound reached the bound cell `at` from `from`. `sound` is
+  `attack`, `footsteps`, `door` or `shout`, and `volume` is how many steps
+  short of its full reach it was there, at least 0. An attack is heard from
+  both the attacker's and the target's cells, and a bound cell hears it once,
+  from the nearer. Sound goes around walls as it does for creatures, and a
+  closed door muffles it.
 
 Every fact also carries `kind` and `tick`. Cells are read-only tables
 `{ region = "region:1", x = 3, y = 1, z = 0 }`. Identities are strings such
@@ -130,8 +152,11 @@ spends no next-check sources),
 `ctx:faction(actor)`, `ctx:actors_at(cell)`,
 `ctx:health(actor)`, `ctx:carried(actor)`, `ctx:items_at(cell)`,
 `ctx:item_identity(item)`, `ctx:door_open(cell)`, `ctx:var(name, scope?)`,
-`ctx:timer_remaining(timer)` and `ctx:random(n)` (a uniform draw from 1 to
-`n` from the scenario's own seeded stream).
+`ctx:timer_remaining(timer)`, `ctx:random(n)` (a uniform draw from 1 to
+`n` from the scenario's own seeded stream), `ctx:engagement(actor)` (the foe
+a creature is fighting and where it last perceived it, `{ target, at }`, or
+nil), `ctx:ai_state(actor)` (`"search"`, `"attack"`, `"flee"`, or nil for
+an actor with no AI) and `ctx:pack(actor)` (its pack number, or nil).
 
 Queries read the state at the start of the call. Effects take place after the
 handler returns.
@@ -155,11 +180,26 @@ handler returns.
 | `ctx:set_face_override(cell, face, override)`, `ctx:clear_face_override(cell, face)` | Set or clear one face’s style override using the same six directions as region dressing |
 | `ctx:end_arena(faction?)` | End an arena with a participant faction as winner, or nobody |
 | `ctx:set_goal(text, { cell?, to? })`, `ctx:clear_goal({ to? })` | The goal clients show; `to` is an actor, otherwise every character |
+| `ctx:alert(actor, cell)` | Send a creature to look at a cell for as long as it remembers, even one that would not heed a sound there |
+| `ctx:engage(actor, target)` | Make a creature fight `target`, which it must perceive right now |
+| `ctx:calm(actor)` | A creature forgets its foes, fear, fright, provocation and alert |
+| `ctx:frighten(actor, duration, { from? })` | A creature flees from `from`, or from where it stands, for `duration` ticks of its own time (1 to 100,000), whatever its health or settings |
+| `ctx:set_profile(actor, profile)` | Switch a creature to one of the package's [AI profiles](scenario-packages.md#behavior-defaults-and-ai-overrides), resolved against its species |
+| `ctx:set_home(actor, cell)` | Move a creature's [home](ai.md#home-packs-and-patrols), the cell its idle wandering keeps about |
+| `ctx:set_patrol(actor, cells)` | Give a creature a patrol of up to 16 cells, walked in a loop from the first; an empty list or `nil` ends it |
+| `ctx:set_pack(actor, number)` | Put a creature in a [pack](ai.md#home-packs-and-patrols), a whole number from 0 to 2³² − 1; `nil` takes it out |
 
 `{control:<id>}` in a message names a control by meaning. Each client shows
 its own key or command for it. The ids are `move`, `wait`, `search`,
 `pick_up`, `inventory`, `equip`, `drink`, `read`, `zap`, `throw`, `travel`,
 `look`, `open_door`, `rest`, `save` and `help`.
+
+The creature effects change what a creature knows or wants, never which
+action it takes: its next turn decides through the ordinary stages. They
+apply only to a living creature with an AI. A creature that remembers
+nothing (`memory_ticks = 0`) cannot be alerted or engaged. A creature that is
+hostile by nature and still sees a foe takes it up again after `ctx:calm`; a
+sleeping creature stays asleep until something wakes it.
 
 Effects are not actions: reach, timing and costs do not apply. Each one is
 checked only against world invariants. The target must exist, a destination

@@ -289,8 +289,8 @@ The phases are ordered, rather than independent operations to rearrange:
    skipped. These receipts cannot be reconstructed from later visibility.
    Unless geometry changed, only *affected* observers do this work:
    `Game::affected_observers` leaves out an observer when nothing in its
-   footprint changed. The footprint is every region its scene, local awareness
-   or hearing reaches. Planes, a hallucinating observer and a stale or missing
+   footprint changed. The footprint is every region its scene or local awareness
+   reaches; sound spreads from its source, so hearing needs none. Planes, a hallucinating observer and a stale or missing
    footprint prove nothing unaffected. A skipped observer would bind no receipt and keep its
    scene, validation result and navigation inputs. Debug builds still run every
    skipped observer's duties and assert exactly that. The footprint index also

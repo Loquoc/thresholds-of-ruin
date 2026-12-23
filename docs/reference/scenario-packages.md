@@ -338,7 +338,7 @@ The manifest declares the [current `format`](../status.md), `id`, `version`, `ru
 admission boundary for authored, compiled and saved package metadata. Current
 semantic hashes or validator evidence cannot bypass header validation.
 The optional fields include `themes`, `zones`, `archetypes`, `appearance_pools`,
-`creatures`, `factions`, `liveries`, `ai_profiles`, `arena`, `scripting`, `assets`, `terrain`,
+`creatures`, `factions`, `relations`, `liveries`, `ai_profiles`, `arena`, `scripting`, `assets`, `terrain`,
 `generation_recipes`, `generation_groups`, `procedural_worlds`, `stair_pairs`,
 `capabilities`, `floor_activation` and `spatial_scopes`. These organize content,
 run policy and structural generation; unknown fields are rejected. This is a
@@ -494,8 +494,8 @@ centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms, wraiths, and
 yetis. Orc behavior and the xeroc's hidden ambush are unchanged.
 
 A naturally sleeping creature wakes on expiry, a successful perception check
-against a hostile, a successful check when hearing combat, or a direct attack
-even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
+against a hostile, a successful check on hearing a loud sound such as combat or
+a door, an allied alarm shout, or a direct attack even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
 awake interval of 1,200–2,400 ticks. While awake, even a passive resident can
 engage a perceived hostile on its ordinary turn without being attacked first.
 After that interval, an idle creature may
@@ -1047,6 +1047,19 @@ its supplied fields. Without a named profile, an explicitly enrolled actor uses
 its species' defaults. A profile does not silently enroll an external actor;
 population-stage enrollment is the separate `ai` rule described above. See
 [behavior defaults and AI overrides](#behavior-defaults-and-ai-overrides).
+An AI region actor may also name a `pack` number, a `home` cell and a `patrol`
+of up to 16 cells, all cells of its own region, as
+[home, packs and patrols](ai.md#home-packs-and-patrols) describes:
+
+```toml
+actors = [{ id = 3, at = [4,2,0], archetype = "dungeon.scout", controller = "ai", pack = 1, patrol = [[4,2,0], [1,2,0]] }]
+```
+
+Without a `home`, its home is where it starts. A cell outside the region, a
+`home`, `pack` or `patrol` on an actor without AI, or a `pack` of 2³¹ or more
+(the numbers of [generated groups](generation.md#independent-rooms-regions)),
+is rejected when the package is built. Generated regions declare packs and
+patrols through their `groups`.
 
 Region gravity vectors/sparse overrides, body declarations, initial velocity,
 and full portal rotations are implemented; see [physics](../architecture/geometry.md).
@@ -1462,6 +1475,15 @@ the arena. These actors have no separate flat combat path.
 
 
 The manifest declares `factions` as faction names mapped to hostile faction names.
+Optional `relations` declare `allies` and `wary` the same way, from a faction
+to other declared factions; see [ecology](ai.md#ecology):
+
+```toml
+factions = { delvers = ["wolves"], wolves = ["delvers"], deer = [] }
+relations = { allies = { wolves = ["ravens"] }, wary = { deer = ["wolves"] } }
+```
+
+A relation naming an undeclared faction, or a faction itself, is rejected.
 [Behavior defaults and AI overrides](#behavior-defaults-and-ai-overrides) select
 autonomous policy independently of those relationships.
 Characters and actors declare combat through owned `creature` builds; an actor
@@ -1488,9 +1510,16 @@ these fields configure permissions, not a separate combat engine.
 
 A species may author a `behavior` record. Its resolved policy contains
 `disposition`, `idle`, `memory_ticks`, `doors`, `care`, `equipment`, `loot`,
-`gold` and `flee_percent`. Omitting behavior gives conservative passive acquisition with
+`gold`, `flee_percent`, `investigate`, `alarm`, `group_tactics`,
+`threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush`,
+`ranged_style`, `home_range`, `pack`, `lookahead` and `hoard`. Omitting behavior gives conservative passive acquisition with
 exploration, a 1,000-tick memory, no door use, care, equipment, looting or Gold
-interest, and a 25% Health flee threshold. Disposition and the actor-active memory bound remain species-owned
+interest, a 25% Health flee threshold, and investigation of heard sounds, alarm
+shouts, group tactics, threat targeting and ground use left on, bravery 50,
+dangerous foes at 30%, keep-distance ranged positioning, a home range of 12,
+packs followed, and the combat lookahead and hoarding on. Omitted
+`investigate`, `alarm`, `group_tactics`, `threat_targeting`, `use_ground`,
+`lookahead` and `hoard` fields default to on, and an omitted `ambush` to off. Disposition and the actor-active memory bound remain species-owned
 through controller changes; see
 [behavior and provocation](creature-rules.md#creature-behavior-and-provocation).
 
@@ -1500,7 +1529,10 @@ inherit the species' resolved defaults. Compilation resolves that combination
 once to a concrete runtime policy. For example,
 `rogue_hostile = { flee_percent = 0 }` disables low-Health fleeing without replacing any
 species' idle or tool choices. A profile cannot replace disposition or memory.
-Unknown names and invalid values are rejected.
+Unknown names and invalid values are rejected. Scripts can switch a creature to
+any of the package's profiles while playing with
+[`ctx:set_profile`](scripting.md#effects), resolved against its species in the
+same way.
 
 | Field | Meaning |
 | --- | --- |
@@ -1513,6 +1545,19 @@ Unknown names and invalid values are rejected.
 | `loot` | Permit bounded pickup of personally known, useful equipment and supplies |
 | `gold` | Permit pursuit and pickup of personally known reachable Gold after self-preservation and retaliation, before idle exploration |
 | `flee_percent` | Low-Health flee threshold from 0 through 100 inclusive; 0 disables that threshold |
+| `investigate` | Heed heard sounds by installing an alert even when not `mean`; default on. See [sound](ai.md#sound) |
+| `alarm` | Shout to allies on first engaging a foe, waking them; default on |
+| `group_tactics` | Coordinate with visible allies: approach free sides of a target, hold back when allies have them all, step clear of an ally blocking a ray, retreat toward allies; default on. See [group tactics](ai.md#group-tactics) |
+| `threat_targeting` | Choose among visible foes by threat and switch only for a clearly better one; default on. See [judgment](ai.md#judgment) |
+| `bravery` | 0 through 100; scales how much fear moves the flee threshold, and 100 is fearless; default 50 |
+| `danger_percent` | 0 through 100; a foe taking this share of maximum Health in one bout is remembered as dangerous, and 0 remembers none; default 30 |
+| `use_ground` | Close a door behind it when fleeing, if `doors` allows, and hold a doorway or corridor cell when outnumbered; default on |
+| `ambush` | On an alert with no foe in view, wait beside a door on the sound's side instead of investigating; default off |
+| `home_range` | 0 through 256; idle wandering keeps within this many king moves of home, and a creature farther away walks back; 0 wanders anywhere; default 12. See [home, packs and patrols](ai.md#home-packs-and-patrols) |
+| `pack` | While idle, follow the pack's leader if the creature belongs to a pack; default on |
+| `lookahead` | In combat, weigh attacking now against stepping to a cell with a better attack, by its own attacks' expected damage; default on. See [combat lookahead](ai.md#combat-lookahead) |
+| `hoard` | A greedy creature that collects Gold carries it home, leaves it there and fights a foe near it; default on. See [hoarding](ai.md#hoarding) |
+| `ranged_style` | `keep_distance` steps back from a target closing in while a ray keeps it in range; `default` steps out of melee once; default `keep_distance` |
 
 `wait` still permits useful care, equipment changes, pickup underfoot and
 opening reachable doors when the corresponding policies allow them. It does not suppress hostile acquisition,

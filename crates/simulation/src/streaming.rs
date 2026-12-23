@@ -354,6 +354,8 @@ pub struct RegionRecord {
     items: BTreeMap<ItemId, Item>,
     displaced: BTreeSet<ActorId>,
     impacts: Vec<Impact>,
+    /// Streams drawn while this region was built, until a game attaches it.
+    build_draws: Option<crate::draws::BuildDraws>,
 }
 
 fn shared_map_is_empty<K, V>(map: &Shared<BTreeMap<K, V>>) -> bool {
@@ -391,6 +393,8 @@ pub struct RegionRecordData {
     displaced: BTreeSet<ActorId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     impacts: Vec<Impact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    build_draws: Option<crate::draws::BuildDraws>,
 }
 impl RegionRecord {
     /// Construct an empty region record directly from an unlinked [`RegionSlice`],
@@ -408,6 +412,7 @@ impl RegionRecord {
             items: BTreeMap::new(),
             displaced: BTreeSet::new(),
             impacts: Vec::new(),
+            build_draws: None,
         }
     }
 
@@ -451,6 +456,7 @@ impl RegionRecordData {
             items: record.items.clone(),
             displaced: record.displaced.clone(),
             impacts: record.impacts.clone(),
+            build_draws: record.build_draws.clone(),
         }
     }
     pub fn restore(
@@ -502,6 +508,7 @@ impl RegionRecordData {
             items: self.items,
             displaced: self.displaced,
             impacts: self.impacts,
+            build_draws: self.build_draws,
         };
         for (id, item) in &record.items {
             let equipped = match item.location {
@@ -525,6 +532,16 @@ impl Serialize for RegionRecord {
 }
 
 impl RegionRecord {
+    /// Whether `owner`'s draws belong with this record of `region`: the
+    /// region's own, and those of the actors it holds.
+    fn owns_draws(&self, region: RegionId, owner: crate::DrawOwner) -> bool {
+        match owner {
+            crate::DrawOwner::Region(id) => id == region,
+            crate::DrawOwner::Actor(id) => self.actors.contains_key(&id),
+            crate::DrawOwner::World => false,
+        }
+    }
+
     /// Invariants of the record alone, as the record of `region` detached no
     /// later than `tick`.
     fn valid_contents(&self, region: RegionId, tick: u64) -> bool {
@@ -2233,7 +2250,11 @@ impl Game {
         let (_, record) = self
             .detach_record(region)
             .map_err(|_| GameError::InvalidLocation)?;
-        Ok((*record).clone())
+        let mut record = (*record).clone();
+        record.build_draws = self
+            .draws
+            .build_draws(|owner| record.owns_draws(region, owner));
+        Ok(record)
     }
 
     /// Detach a loaded region, returning its new record for the store.
@@ -2282,6 +2303,8 @@ impl Game {
             items: BTreeMap::new(),
             displaced: BTreeSet::new(),
             impacts,
+            // A game keeps the streams of regions it detaches.
+            build_draws: None,
         };
         for id in actors {
             record
@@ -2457,11 +2480,19 @@ impl Game {
             items,
             displaced,
             impacts,
+            build_draws,
         } = (*record).clone();
         if actors.keys().any(|id| self.actors.contains_key(id))
             || items.keys().any(|id| self.items.contains_key(id))
         {
             return Err(invalid);
+        }
+        if let Some(build) = &build_draws {
+            if !build.owners().all(|owner| record.owns_draws(region, owner))
+                || !self.draws.adopt(build)
+            {
+                return Err(invalid);
+            }
         }
         self.world.attach_region(world).map_err(|_| invalid)?;
         if let Some(id) = expected_record {

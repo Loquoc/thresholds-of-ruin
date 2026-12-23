@@ -24,19 +24,24 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **96**, save format **108**, scenario format **39**,
+**Current formats:** protocol **97**, save format **115**, scenario format **39**,
 ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
-Unsupported identities are rejected rather than migrated. Save format 108
-separates future item recipes from realized stacks. Scenario format 39
-supports named item recipes. Protocol 96 is unchanged. Finish existing
-format-107 games with the [format-107 build](https://github.com/Loquoc/thresholds-of-ruin/blob/1aa48cbf9b380bbf47eccf8d6d5eb0b588e5b8b1/README.md#play-from-source).
+Unsupported identities are rejected rather than migrated. Save format 115
+records generated regions' creature `groups`. Scenario format 39
+supports named item recipes, accepts the `investigate`, `alarm`,
+`group_tactics`, judgment, home, `lookahead` and `hoard` behavior fields, each
+with a default, the creature script hooks, faction `relations` and region
+actors' `pack`, `home` and `patrol`, generated creature `groups` and the
+`ctx:set_pack` effect. Protocol 97 marks visibly worn weapons
+that shoot. Finish existing format-114 games with the
+[format-114 build](https://github.com/Loquoc/thresholds-of-ruin/blob/8f214739c9c16d593d811bbb7385f865543b74f8/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **27**, ContentPackage **37** and
-RegionInput **10**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
+Independent compiled inputs are RulesInput **27**, ContentPackage **43** and
+RegionInput **12**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
-**`tor-arena-run-v6`**. Other guides link here instead of duplicating version lists.
+**`tor-arena-run-v7`**. Other guides link here instead of duplicating version lists.
 
 ## Implemented scope
 
@@ -57,6 +62,7 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 | Sessions and storage | Authenticated loopback WebSockets, save-aware command admission, ordered causal outcomes separate from demand-driven pictures, journaling, durability barriers, checkpoints/replay and bounded wizard rewind | [Wire lifecycle](reference/protocol-lifecycle.md), [protocol](reference/protocol.md), [persistence](architecture/persistence.md) |
 | Authoring and generation | Strict modular TOML, canonical compiled bundles, shared rules imports/overrides, deterministic independent stages and compact lazy world families | [Packages](reference/scenario-packages.md), [generation](reference/generation.md) |
 | Rogue | Warrior/Mage presets, 26-species depth selector, nutrition/fainting/starvation, finite care, persistent floors, unique Amulet relocation, intentional surface escape and local end-of-run reports | [Quickstart](play/rogue.md), [mechanics](play/rogue-mechanics.md), [run reports](reference/protocol.md#rogue-end-of-run-report) |
+| Sunken Wilds | A stairless ecology scenario: seven generated wilds and four authored set pieces joined side by side, all 30 current creature archetypes in eleven factions, generated packs and patrols, and Luau hooks for rallies, hunts, fey thieves, a chapel haunting and a dragon's hoard | [Play guide](play/sunken-wilds.md) |
 | Python bot | Disclosed-state Python bindings, Rogue-o-matic campaign tooling, exact receipt recovery and bounded wait/re-observe after a definitive save-backlog rejection | [Bot API](reference/bot-client.md), [save recovery PR](https://github.com/Loquoc/thresholds-of-ruin/pull/236) |
 | Scripting | Bounded Luau gameplay hooks and effects, outcomes authored by packages, and deterministic build-time region styling | [Scripting](reference/scripting.md) |
 | Current Rogue stock | Supplemental completed catalog items, rare treasure rooms, room omissions and dark-room maze trials, without replacing starter kits or original stage weights | [Live policy](reference/scenario-packages.md#live-rogue-content-policy) |
@@ -102,9 +108,10 @@ Acknowledgement, execution, visual freshness and durability are separate facts.
   Portable export/import and historical-format migration are not implemented.
 - [Scenario scripting](reference/scripting.md) is in its first milestone: Luau
   handlers react to run start, movement, doors, items, waiting, attacks, deaths,
-  first region visits, scenario exits and timers, with messages, goals,
-  variables, bindings, doors, ground items, teleports, run ends and arena
-  results as effects. The engine decides no outcome: every victory, defeat and
+  first region visits, scenario exits, timers and what creatures hear, notice,
+  take up, give up and flee, with messages, goals, variables, bindings, doors,
+  ground items, teleports, run ends, arena results and creature alerts, foes,
+  calm, fright and AI profiles as effects. The engine decides no outcome: every victory, defeat and
   arena winner comes from a package's outcome script; only arena tick and
   action limits stop runs on their own. Creature spawning, locks,
   wizard-operation hooks and actor commands are not implemented. The cascade

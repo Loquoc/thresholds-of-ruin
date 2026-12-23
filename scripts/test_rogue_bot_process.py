@@ -738,10 +738,12 @@ with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1]
     def test_bundled_seed_47_replays_the_bots_decisions_and_projectile_receipts(self):
         self.install_bot_extension()
         output = self.directory / "cohort"
+        # Seed 47's first volley comes at action 129: monsters that keep to
+        # their home ranges no longer cross open ground into a shot sooner.
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts/rogue_o_matic_cohort.py"),
              "--server", str(self.bin / ("tor-server" + self.suffix)),
-             "--output", str(output), "--budget", "110", "--record-decisions", "47"],
+             "--output", str(output), "--budget", "160", "--record-decisions", "47"],
             cwd=self.directory, env={**os.environ, "PYTHONPATH": str(self.directory)},
             text=True, capture_output=True, timeout=100,
         )

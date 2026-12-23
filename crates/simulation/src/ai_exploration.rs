@@ -73,7 +73,12 @@ impl Game {
         behavior: &mut Behavior,
         view: &Observation,
         search: Option<&mut RouteSearch<'_>>,
+        bounds: Option<super::haunt::Area>,
     ) -> Option<Action> {
+        let inside = |at: Location| bounds.is_none_or(|area| area.may_hold(at));
+        if ai.exploration_destination.is_some_and(|at| !inside(at)) {
+            ai.exploration_destination = None;
+        }
         if ai.exploration_destination == Some(view.location) {
             ai.exploration_destination = None;
             return Some(Action::Wait);
@@ -105,7 +110,10 @@ impl Game {
             .visible_cells
             .iter()
             .filter(|cell| {
-                !cell.wall && cell.location != view.location && !occupied.contains(&cell.location)
+                !cell.wall
+                    && cell.location != view.location
+                    && !occupied.contains(&cell.location)
+                    && inside(cell.location)
             })
             .map(|cell| (*ai.visits.get(&cell.location).unwrap_or(&0), cell.location))
             .collect();
@@ -163,7 +171,9 @@ impl Game {
                     // frontier, even after its expansion allowance is spent.
                     Ok(None) | Err(_) => continue,
                 };
-                if route.len() < MIN_DESTINATION_HOPS {
+                if route.len() < MIN_DESTINATION_HOPS
+                    || bounds.is_some_and(|area| !area.holds(destination, route.len()))
+                {
                     continue;
                 }
                 if let Some(action) = self.exploration_first_step(id, view, &occupied, &route) {
@@ -197,6 +207,9 @@ impl Game {
         Some(choice.action)
     }
     /// Only proposed visits/RNG change; the source Game remains untouched.
+    /// With `bounds`, idle wandering keeps within that many king moves of
+    /// that cell, and leaves stairs alone.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn choose_exploration(
         &self,
         id: ActorId,
@@ -205,6 +218,7 @@ impl Game {
         has_retained: bool,
         view: &Observation,
         search: Option<&mut RouteSearch<'_>>,
+        bounds: Option<super::haunt::Area>,
     ) -> Option<Action> {
         if ai.state == State::Search
             && ai.profile.idle == crate::behavior::IdleBehavior::Explore
@@ -213,7 +227,10 @@ impl Game {
             let can_move = !self.condition_blocks_action(id, &Action::Move(Direction::North));
             if !has_retained && can_move {
                 ai.note_visit(view.location);
-                if let Some(action) = self.investigate_stairs(id, ai, view, false) {
+                if let Some(action) = self
+                    .investigate_stairs(id, ai, view, false)
+                    .filter(|action| bounds.is_none_or(|area| self.step_holds(id, action, area)))
+                {
                     ai.exploration_destination = None;
                     return Some(action);
                 }
@@ -222,7 +239,7 @@ impl Game {
                 return Some(Action::Wait);
             }
             if let Some(action) =
-                self.choose_exploration_destination(id, ai, behavior, view, search)
+                self.choose_exploration_destination(id, ai, behavior, view, search, bounds)
             {
                 return Some(action);
             }
@@ -240,6 +257,11 @@ impl Game {
                         candidates.push((*ai.visits.get(&at).unwrap_or(&0), at, direction));
                     }
                 }
+            }
+            // Inside the bounds first; a step out is better than none.
+            let inside = |at: &Location| bounds.is_none_or(|area| area.holds(*at, 1));
+            if candidates.iter().any(|(_, at, _)| inside(at)) {
+                candidates.retain(|(_, at, _)| inside(at));
             }
             candidates.sort_by_key(|(visits, at, _)| (*visits, *at));
             if let Some((least_visits, _, _)) = candidates.first() {

@@ -70,6 +70,7 @@ controls and examples:
 - [Optional 3D prototype](crates/client-3d/README.md)
 - [Current gameplay](docs/play/gameplay.md)
 - [Choose a Rogue Warrior or Mage](docs/play/rogue.md)
+- [Explore the Sunken Wilds](docs/play/sunken-wilds.md)
 - [Command-line options and spectator credentials](docs/reference/cli.md)
 
 ### 3. Save and resume

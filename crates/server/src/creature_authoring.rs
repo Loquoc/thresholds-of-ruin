@@ -468,6 +468,22 @@ impl<'de> Deserialize<'de> for IdleBehavior {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RangedStyle {
+    Default,
+    KeepDistance,
+}
+impl<'de> Deserialize<'de> for RangedStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "default" => Ok(Self::Default),
+            "keep_distance" => Ok(Self::KeepDistance),
+            _ => Err(serde::de::Error::custom("invalid RangedStyle")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BehaviorPolicy {
     pub disposition: Disposition,
@@ -479,6 +495,19 @@ pub struct BehaviorPolicy {
     pub loot: bool,
     pub gold: bool,
     pub flee_percent: u32,
+    pub investigate: bool,
+    pub alarm: bool,
+    pub group_tactics: bool,
+    pub threat_targeting: bool,
+    pub bravery: u32,
+    pub danger_percent: u32,
+    pub use_ground: bool,
+    pub ambush: bool,
+    pub ranged_style: RangedStyle,
+    pub home_range: u32,
+    pub pack: bool,
+    pub lookahead: bool,
+    pub hoard: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -503,11 +532,47 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             gold: bool,
             #[serde(default = "default_flee")]
             flee_percent: u32,
+            #[serde(default = "default_true")]
+            investigate: bool,
+            #[serde(default = "default_true")]
+            alarm: bool,
+            #[serde(default = "default_true")]
+            group_tactics: bool,
+            #[serde(default = "default_true")]
+            threat_targeting: bool,
+            #[serde(default = "default_bravery")]
+            bravery: u32,
+            #[serde(default = "default_danger")]
+            danger_percent: u32,
+            #[serde(default = "default_true")]
+            use_ground: bool,
+            #[serde(default)]
+            ambush: bool,
+            #[serde(default = "default_ranged_style")]
+            ranged_style: RangedStyle,
+            #[serde(default = "default_home_range")]
+            home_range: u32,
+            #[serde(default = "default_true")]
+            pack: bool,
+            #[serde(default = "default_true")]
+            lookahead: bool,
+            #[serde(default = "default_true")]
+            hoard: bool,
         }
         let fields: Fields = named_map(d)?;
         if fields.memory_ticks > s::limits::NUMERIC as u64 || fields.flee_percent > 100 {
             return Err(serde::de::Error::custom(
                 "invalid behavior memory or flee threshold",
+            ));
+        }
+        if fields.bravery > 100 || fields.danger_percent > 100 {
+            return Err(serde::de::Error::custom(
+                "behavior bravery and danger_percent are percentages",
+            ));
+        }
+        if fields.home_range > s::behavior::MAX_HOME_RANGE {
+            return Err(serde::de::Error::custom(
+                "behavior home_range is at most 256",
             ));
         }
         Ok(Self {
@@ -520,8 +585,24 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             loot: fields.loot,
             gold: fields.gold,
             flee_percent: fields.flee_percent,
+            investigate: fields.investigate,
+            alarm: fields.alarm,
+            group_tactics: fields.group_tactics,
+            threat_targeting: fields.threat_targeting,
+            bravery: fields.bravery,
+            danger_percent: fields.danger_percent,
+            use_ground: fields.use_ground,
+            ambush: fields.ambush,
+            ranged_style: fields.ranged_style,
+            home_range: fields.home_range,
+            pack: fields.pack,
+            lookahead: fields.lookahead,
+            hoard: fields.hoard,
         })
     }
+}
+fn default_true() -> bool {
+    true
 }
 fn default_disposition() -> Disposition {
     Disposition::Passive
@@ -535,6 +616,18 @@ fn default_memory() -> u64 {
 fn default_flee() -> u32 {
     25
 }
+fn default_bravery() -> u32 {
+    50
+}
+fn default_danger() -> u32 {
+    30
+}
+fn default_ranged_style() -> RangedStyle {
+    RangedStyle::KeepDistance
+}
+fn default_home_range() -> u32 {
+    s::behavior::DEFAULT_HOME_RANGE
+}
 impl Default for BehaviorPolicy {
     fn default() -> Self {
         Self {
@@ -547,6 +640,19 @@ impl Default for BehaviorPolicy {
             loot: false,
             gold: false,
             flee_percent: default_flee(),
+            investigate: true,
+            alarm: true,
+            group_tactics: true,
+            threat_targeting: true,
+            bravery: default_bravery(),
+            danger_percent: default_danger(),
+            use_ground: true,
+            ambush: false,
+            ranged_style: default_ranged_style(),
+            home_range: default_home_range(),
+            pack: true,
+            lookahead: true,
+            hoard: true,
         }
     }
 }
@@ -569,6 +675,22 @@ impl BehaviorPolicy {
             loot: self.loot,
             gold: self.gold,
             flee_percent: self.flee_percent,
+            investigate: self.investigate,
+            alarm: self.alarm,
+            group_tactics: self.group_tactics,
+            threat_targeting: self.threat_targeting,
+            bravery: self.bravery,
+            danger_percent: self.danger_percent,
+            use_ground: self.use_ground,
+            ambush: self.ambush,
+            ranged_style: match self.ranged_style {
+                RangedStyle::Default => s::behavior::RangedStyle::Default,
+                RangedStyle::KeepDistance => s::behavior::RangedStyle::KeepDistance,
+            },
+            home_range: self.home_range,
+            pack: self.pack,
+            lookahead: self.lookahead,
+            hoard: self.hoard,
         }
     }
 }
@@ -1098,6 +1220,15 @@ impl CompiledCatalog {
     ) -> Self {
         if !assignments.is_empty() {
             self.content = s::creatures::Content::with_liveries(&self.content, assignments);
+        }
+        self
+    }
+    pub(crate) fn with_ai_profiles(
+        mut self,
+        profiles: BTreeMap<String, s::ai::AiProfileOverride>,
+    ) -> Self {
+        if !profiles.is_empty() {
+            self.content = s::creatures::Content::with_ai_profiles(&self.content, profiles);
         }
         self
     }
@@ -1886,6 +2017,159 @@ mod awareness_authoring_tests {
             )
             .unwrap();
             assert!(authored.compile().is_err());
+        }
+    }
+
+    #[test]
+    fn sound_and_tactics_behavior_defaults_on_and_compiles_authored_opt_outs() {
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source).unwrap();
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            (policy.investigate, policy.alarm, policy.group_tactics)
+        };
+        assert_eq!(
+            compiled(None),
+            (true, true, true),
+            "omitted fields default on"
+        );
+        assert_eq!(
+            compiled(Some(json!({"disposition":"mean","investigate":false}))),
+            (false, true, true)
+        );
+        assert_eq!(
+            compiled(Some(json!({"disposition":"mean","alarm":false}))),
+            (true, false, true)
+        );
+        assert_eq!(
+            compiled(Some(json!({"disposition":"mean","group_tactics":false}))),
+            (true, true, false)
+        );
+        let toml: BehaviorPolicy = toml::from_str(
+            "disposition = 'passive'\ninvestigate = false\nalarm = false\ngroup_tactics = false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (toml.investigate, toml.alarm, toml.group_tactics),
+            (false, false, false)
+        );
+        assert!(toml::from_str::<BehaviorPolicy>("group_tactics = 1\n").is_err());
+        assert!(toml::from_str::<BehaviorPolicy>("investigate = 'yes'\n").is_err());
+    }
+
+    #[test]
+    fn home_behavior_defaults_on_and_compiles_authored_opt_outs() {
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source)?;
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            Ok::<_, serde_json::Error>((policy.home_range, policy.pack))
+        };
+        assert_eq!(compiled(None).unwrap(), (12, true));
+        assert_eq!(
+            compiled(Some(json!({ "home_range": 0, "pack": false }))).unwrap(),
+            (0, false)
+        );
+        assert_eq!(
+            compiled(Some(json!({ "home_range": 256 }))).unwrap(),
+            (256, true)
+        );
+        assert!(compiled(Some(json!({ "home_range": 257 }))).is_err());
+    }
+
+    #[test]
+    fn lookahead_and_hoard_default_on_and_compile_authored_opt_outs() {
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source)?;
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            Ok::<_, serde_json::Error>((policy.lookahead, policy.hoard))
+        };
+        assert_eq!(compiled(None).unwrap(), (true, true));
+        assert_eq!(
+            compiled(Some(json!({ "lookahead": false }))).unwrap(),
+            (false, true)
+        );
+        assert_eq!(
+            compiled(Some(json!({ "hoard": false }))).unwrap(),
+            (true, false)
+        );
+        assert!(compiled(Some(json!({ "hoard": "yes" }))).is_err());
+        assert!(compiled(Some(json!({ "lookahead": 1 }))).is_err());
+    }
+
+    #[test]
+    fn judgment_behavior_defaults_on_and_compiles_authored_opt_outs() {
+        use tor_simulation::behavior::RangedStyle as Compiled;
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source).unwrap();
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            (
+                policy.threat_targeting,
+                policy.bravery,
+                policy.danger_percent,
+                policy.use_ground,
+                policy.ambush,
+                policy.ranged_style,
+            )
+        };
+        assert_eq!(
+            compiled(None),
+            (true, 50, 30, true, false, Compiled::KeepDistance),
+            "omitted fields take the judgment defaults; ambush is a trait"
+        );
+        assert_eq!(
+            compiled(Some(json!({
+                "threat_targeting": false,
+                "bravery": 100,
+                "danger_percent": 0,
+                "use_ground": false,
+                "ambush": true,
+                "ranged_style": "default",
+            }))),
+            (false, 100, 0, false, true, Compiled::Default)
+        );
+        for rejected in [
+            "home_range = 257\n",
+            "pack = 1\n",
+            "bravery = 101\n",
+            "danger_percent = 101\n",
+            "ranged_style = 'kite'\n",
+            "ambush = 'yes'\n",
+        ] {
+            assert!(
+                toml::from_str::<BehaviorPolicy>(rejected).is_err(),
+                "{rejected}"
+            );
         }
     }
 }

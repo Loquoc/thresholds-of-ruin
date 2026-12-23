@@ -2574,6 +2574,7 @@ fn livery_stays_with_the_shield_on_a_guard_on_the_ground_and_in_inventory() {
         class: ItemClass::Armor,
         appearance: "shield".into(),
         asset: Some(shield.clone()),
+        ranged: false,
     });
     let plain = said("x goblin", &s);
     assert!(!plain.contains("lion") && !plain.contains("fleur-de-lis"));
@@ -2622,6 +2623,7 @@ fn examining_a_figure_names_only_its_disclosed_visible_equipment() {
         class,
         appearance: appearance.into(),
         asset: None,
+        ranged: false,
     };
     s.observation.visible_actors.push(ActorView {
         airborne: false,

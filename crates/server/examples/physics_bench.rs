@@ -52,6 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ai: None,
                         body: Some(body.clone()),
                         velocity: None,
+                        pack: None,
+                        home: None,
+                        patrol: Vec::new(),
                     });
                 }
                 let item = region.items[0].clone();

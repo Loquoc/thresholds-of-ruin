@@ -416,7 +416,7 @@ fn attack_awareness_capture_and_application_do_not_build_full_observations() {
 }
 
 #[test]
-fn unchanged_attack_listener_reuses_physical_hearing_geometry() {
+fn repeated_attack_capture_is_pure_and_floods_each_sound_cell_once() {
     let game = encounter(false);
     let before_game = game.clone();
     let first = game.capture_attack_awareness(SUBJECT, OWNER).unwrap();
@@ -433,10 +433,10 @@ fn unchanged_attack_listener_reuses_physical_hearing_geometry() {
     assert_eq!(game.draws.clone(), before_game.draws.clone());
     let after = crate::diagnostics::work_counts();
     assert_eq!(
-        after.hearing_scene_builds, before.hearing_scene_builds,
-        "unchanged listener geometry is independent of the current attack"
+        after.sound_fields - before.sound_fields,
+        2,
+        "one field from the attacker's cell and one from the impact"
     );
-    assert_eq!(after.hearing_scene_cells, before.hearing_scene_cells);
 }
 
 #[test]
@@ -815,10 +815,10 @@ fn attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact(
 }
 
 #[test]
-fn attack_capture_skips_a_listener_that_hears_only_other_cells_of_the_region() {
-    // A dark corridor: a listener near the west end of the second region
-    // hears the east end of the first through the link, but in the dark sees
-    // none of it. The attack is at the first region's west end.
+fn attack_capture_skips_a_listener_the_sound_never_reaches() {
+    // A dark corridor: the attack is at the first region's west end, and a
+    // listener in the third region neither hears it nor, in the dark, sees
+    // any region it reaches.
     let mut game = Game::region_corridor(42, 3, crate::test_creatures::content());
     game.combat
         .hostility
@@ -827,37 +827,27 @@ fn attack_capture_skips_a_listener_that_hears_only_other_cells_of_the_region() {
         game.set_region_light(tor_world::RegionId(region), false)
             .unwrap();
     }
-    let listener = corridor_actor(&mut game, 2, 3, true);
+    let listener = corridor_actor(&mut game, 3, 6, true);
     let source = corridor_actor(&mut game, 1, 3, false);
     let target = corridor_actor(&mut game, 1, 4, false);
     game.lifecycle.awareness_contexts = Default::default();
     game.reconcile_awareness().unwrap();
     let (source_at, target_at) = (game.actors[&source].location, game.actors[&target].location);
-    let region = tor_world::RegionId(1);
+    let mut reached = game.attack_sound(source_at, Some(target_at)).regions();
+    game.extend_body_regions(source, &mut reached);
     let scene = game.scene_snapshot_shared(listener).unwrap();
-    let heard = scene.heard_cells(&game);
     assert!(
-        heard.iter().any(|at| at.region == region),
-        "positive fixture: the listener hears part of the first region"
+        !reached.contains(&game.actors[&listener].location.region),
+        "positive fixture: the sound never reaches the listener's region"
     );
-    assert!(!heard.contains(&source_at) && !heard.contains(&target_at));
     assert!(
-        !scene.seen_regions(&game).contains(&region),
-        "positive fixture: the listener sees none of it"
+        scene.seen_regions(&game).is_disjoint(&reached),
+        "positive fixture: the listener sees none of the regions it reaches"
     );
     assert_eq!(
         game.attack_sound_alert(listener, source_at, Some(target_at))
             .unwrap(),
         None
-    );
-    let stamp = game.actors.mutation_stamp(&listener).unwrap();
-    assert!(
-        !game.footprint_view().unaffected(
-            listener,
-            stamp,
-            &std::collections::BTreeSet::from([region])
-        ),
-        "a region-level proof would read the listener"
     );
     let before = crate::diagnostics::work_counts();
     let recording = crate::read_set::Recording::start();
@@ -868,10 +858,10 @@ fn attack_capture_skips_a_listener_that_hears_only_other_cells_of_the_region() {
     assert_eq!(
         after.attack_listeners_unaffected - before.attack_listeners_unaffected,
         1,
-        "the listener's heard cells miss the attack"
+        "the listener's footprint misses the attack"
     );
     assert!(
-        !reads.regions.contains(&tor_world::RegionId(2)),
+        !reads.regions.contains(&tor_world::RegionId(3)),
         "the unreached listener is not read: {reads:?}"
     );
 }
@@ -1056,20 +1046,21 @@ fn a_settled_reconciliation_reads_only_the_observers_its_changes_reach() {
 #[test]
 fn reconciliation_skips_an_observer_that_only_hears_the_change() {
     // Mutually hostile creatures in a three-region corridor: an observer at
-    // the east end of the first region, behind a full-height wall across its
-    // link, so it hears into the second region but cannot see it, and a
-    // bystander there.
+    // the east end of the first region, behind a wall with a closed door
+    // across its link, so it hears into the second region but cannot see
+    // it, and a bystander there.
     let mut game = Game::region_corridor(42, 3, crate::test_creatures::content());
     game.combat
         .hostility
         .insert("neutral".into(), ["neutral".into()].into());
-    for y in 0..3 {
-        let wall = Location {
-            region: tor_world::RegionId(1),
-            position: tor_world::Position { x: 11, y, z: 0 },
-        };
-        game.world.set_wall(wall, true).unwrap();
+    let cell = |y| Location {
+        region: tor_world::RegionId(1),
+        position: tor_world::Position { x: 11, y, z: 0 },
+    };
+    for y in [0, 2] {
+        game.world.set_wall(cell(y), true).unwrap();
     }
+    game.world.place_door(cell(1), 5, false, 1).unwrap();
     let observer = corridor_actor(&mut game, 1, 9, true);
     let bystander = corridor_actor(&mut game, 2, 2, false);
     game.lifecycle.awareness_contexts = Default::default();
@@ -1078,7 +1069,12 @@ fn reconciliation_skips_an_observer_that_only_hears_the_change() {
     let scene = game.scene_snapshot_shared(observer).unwrap();
     let region = tor_world::RegionId(2);
     assert!(
-        scene.footprint_regions(&game).unwrap().contains(&region),
+        game.sound_field(
+            game.actors[&observer].location,
+            crate::sound::ATTACK_LOUDNESS
+        )
+        .regions()
+        .contains(&region),
         "positive fixture: the observer hears the bystander's region"
     );
     assert!(
@@ -1179,7 +1175,7 @@ fn a_read_observer_keeps_its_proof_only_while_its_settled_engagement_holds() {
             old,
             &changes,
             &ai_changed,
-            &changes.regions,
+            (&changes.regions).into(),
             Pass::Reconciliation,
         );
         let (_, proof) = candidates

@@ -1,5 +1,6 @@
 use super::*;
 use crate::Action;
+use crate::DrawOwner;
 use std::num::NonZeroU64;
 use tor_world::Position;
 
@@ -896,6 +897,95 @@ fn unbuilt_corridor() -> (Game, Game, ActorId) {
         game.add_unbuilt_region(region, false, identities).unwrap();
     }
     (template, game, far)
+}
+
+/// Draws a region's build made (item condition and charges, a creature's
+/// guise) belong to the game that attaches it, as they do in a game built
+/// whole. Lost streams would replay the same numbers on the next draw.
+#[test]
+fn a_built_region_hands_its_build_draws_to_the_game() {
+    let (mut template, unbuilt, far) = unbuilt_corridor();
+    let region = DrawOwner::Region(RegionId(3));
+    let actor = DrawOwner::Actor(far);
+    for owner in [region, actor, DrawOwner::World] {
+        template.draws.with(owner, crate::dice::random_word);
+    }
+    let whole = template.clone();
+    let source = |template: &Game| TemplateSource {
+        template: template.clone(),
+        records: MemoryRecords::default(),
+        lose: None,
+    };
+
+    // Loaded on demand, the record is built and attached at once.
+    let mut game = unbuilt.clone();
+    let mut records = source(&template);
+    game.transition_regions(&sets(&[3], &[3]), &mut records)
+        .unwrap();
+    for owner in [region, actor] {
+        assert_eq!(game.draw_state(owner), whole.draw_state(owner), "{owner:?}");
+    }
+    // Only the attached regions' own owners arrive; world draws never do.
+    assert_eq!(
+        game.draw_state(DrawOwner::World),
+        unbuilt.draw_state(DrawOwner::World)
+    );
+
+    // Registered first, the stored record carries them until it attaches,
+    // also through its stored form.
+    let mut game = unbuilt.clone();
+    let mut records = source(&template);
+    let built = records.build(RegionId(3)).unwrap();
+    let stored: RegionRecordData =
+        serde_json::from_value(serde_json::to_value(RegionRecordData::capture(&built)).unwrap())
+            .unwrap();
+    let built = stored.restore(crate::test_creatures::content()).unwrap();
+    game.register_generated_regions(
+        vec![(records.unbuilt(RegionId(3)).unwrap(), built)],
+        &mut records,
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
+    game.transition_regions(&sets(&[3], &[3]), &mut records)
+        .unwrap();
+    for owner in [region, actor] {
+        assert_eq!(game.draw_state(owner), whole.draw_state(owner), "{owner:?}");
+    }
+    // Once handed over, detaching leaves the streams with the game.
+    game.transition_regions(&sets(&[], &[]), &mut records)
+        .unwrap();
+    assert_eq!(game.region_state(RegionId(3)), Some(RegionState::Detached));
+    assert_eq!(game.draw_state(region), whole.draw_state(region));
+    game.transition_regions(&sets(&[3], &[3]), &mut records)
+        .unwrap();
+    assert_eq!(game.draw_state(region), whole.draw_state(region));
+}
+
+/// A record cannot rewind a stream the game has already advanced, nor hand
+/// over draws made from another root.
+#[test]
+fn build_draws_never_replace_a_games_own_streams() {
+    let (mut template, unbuilt, _) = unbuilt_corridor();
+    let region = DrawOwner::Region(RegionId(3));
+    template.draws.with(region, crate::dice::random_word);
+    let mut game = unbuilt.clone();
+    game.draws.with(region, crate::dice::random_word);
+    game.draws.with(region, crate::dice::random_word);
+    let mut records = TemplateSource {
+        template: template.clone(),
+        records: MemoryRecords::default(),
+        lose: None,
+    };
+    let before = game.clone();
+    assert!(game
+        .transition_regions(&sets(&[3], &[3]), &mut records)
+        .is_err());
+    assert_eq!(game, before);
+
+    let mut other_root = unbuilt.clone();
+    other_root.draws = crate::draws::Draws::new(2);
+    assert!(other_root
+        .transition_regions(&sets(&[3], &[3]), &mut records)
+        .is_err());
 }
 
 #[test]

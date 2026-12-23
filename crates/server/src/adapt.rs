@@ -2117,6 +2117,7 @@ fn worn_views(worn: &[s::WornView]) -> Vec<p::WornView> {
             class: item_class(w.class),
             appearance: w.appearance.clone(),
             asset: w.asset.clone(),
+            ranged: w.ranged,
         })
         .collect()
 }
