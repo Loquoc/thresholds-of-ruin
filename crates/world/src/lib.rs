@@ -202,6 +202,8 @@ pub use planes::{overlap_groups, Overlap, OverlapRange, PlaneId, MAX_OVERLAP_SCA
 pub use rotation::{compose_rotation, inverse_rotation, observer_unit_gravity, rotate_vector};
 
 mod reach;
+mod sound;
+pub use sound::{SoundField, CLOSED_DOOR_STEPS};
 mod sight3d;
 mod sight3d_fast;
 mod sight_cache;

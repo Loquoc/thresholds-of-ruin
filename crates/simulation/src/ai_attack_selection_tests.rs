@@ -49,8 +49,10 @@ fn select(game: &Game, mode: AttackSelectionMode) -> Option<crate::Action> {
     let (_, sight) = game.scene_snapshot(ActorId(2)).unwrap();
     game.choose_ai_ability(ActorId(2), ActorId(1), &sight, &view, mode)
         .map(|choice| match choice {
-            AiChoice::Frozen(plan) => plan.work().action(),
+            AiChoice::Frozen(plan) | AiChoice::TacticFrozen(plan, _) => plan.work().action(),
             AiChoice::Request(action) => action,
+            AiChoice::Blocked => crate::Action::Wait,
+            AiChoice::Tactic(action, _) => action,
         })
 }
 

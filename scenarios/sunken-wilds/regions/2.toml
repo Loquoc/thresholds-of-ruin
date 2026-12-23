@@ -1,0 +1,20 @@
+# Generated: only bounds, entries and links are authored here.
+id = 2
+name = "Rootwild Meadow"
+zone = "meadow"
+size = [32, 24, 2]
+anchors = { west = [0, 12, 0], east = [31, 12, 0], north = [16, 0, 0], south = [16, 23, 0] }
+portals = [{ at = [0, 12, 0], direction = "west", to = "1/east", height = 2 }, { at = [31, 12, 0], direction = "east", to = "3/west", height = 2 }, { at = [16, 0, 0], direction = "north", to = "4/south", height = 2 }, { at = [16, 23, 0], direction = "south", to = "5/north", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [9, 13]
+actors = { archetypes = ["rogue.kestrel"], ai = "wild", count = [1, 2] }
+items = { archetypes = ["rogue.fruit", "rogue.fruit", "rogue.ration", "rogue.clean_bandage"], count = [3, 5] }
+groups = [
+  { archetypes = ["rogue.emu", "rogue.emu", "rogue.quagga"], ai = "skittish", count = [4, 6], pack = true },
+  { archetypes = ["rogue.quagga"], ai = "skittish", count = [2, 3], pack = true },
+  { archetypes = ["rogue.centaur", "rogue.centaur", "rogue.black_unicorn"], ai = "wild", count = [2, 3], pack = true, patrol = 5 },
+  { archetypes = ["rogue.orc", "rogue.hobgoblin"], ai = "wild", count = [2, 3], pack = true, patrol = 4 },
+]

@@ -212,6 +212,7 @@ REVIEWED_OWNERS = {
     'test_rogue_restoration_process': ('RogueRestorationProcesses',),
     'test_peaceful_menagerie': ('PeacefulMenagerie',),
     'test_peaceful_menagerie_process': ('PeacefulMenagerieProcesses',),
+    'test_sunken_wilds': ('SunkenWilds',),
     'test_rogue_roster_content': ('RogueRosterContent',),
     'test_rogue_roster_package': ('RogueRosterPackageTests',),
     'test_rogue_roster_process': ('RogueRosterProcesses',),

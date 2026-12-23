@@ -195,6 +195,10 @@ impl BindingIndex {
     ) {
         self.kinds[kind as usize].matching(keys, &mut found);
     }
+    /// The cells bindings of `kind` are filtered by, each once, in order.
+    pub(crate) fn cells(&self, kind: HookKind) -> impl Iterator<Item = Location> + '_ {
+        self.kinds[kind as usize].cell.keys().copied()
+    }
 }
 
 /// One matched fact waiting for its boundary.

@@ -176,6 +176,10 @@ rooms = [3, 6]
 stair_anchors = ["up", "down"] # optional generated named endpoints
 actors = { archetypes = ["rat"], ai = "wander", count = [1, 3] }
 items = { archetypes = ["coin"], count = [2, 4] }
+groups = [ # optional creature groups, each placed together
+  { archetypes = ["wolf", "wolf", "dire_wolf"], ai = "hunt", count = [3, 5], pack = true, patrol = 4 },
+  { archetypes = ["sentry"], ai = "guard", count = [1, 1], patrol = 3 },
+]
 ```
 
 - `rooms` (version 2) keeps a clearing two cells wide
@@ -208,6 +212,21 @@ items = { archetypes = ["coin"], count = [2, 4] }
   contextual construction error; generation never silently drops below it.
   Validation samples seeds 0, 1 and 42 and does not prove capacity for every
   possible seed.
+- Each of up to 16 `groups` places 1–64 creatures together. Its own stream,
+  seeded by the geometry and the group's position and settings, picks one
+  of the region's rooms, and its members take the free actor-lane cells
+  nearest that room's centre (king moves, then lane order). The pool places
+  first and the groups follow in order, so a group never moves the pool, the
+  loot or an earlier group, and identities run on from the pool's. With
+  `pack = true` the members form one [pack](ai.md#home-packs-and-patrols),
+  numbered 2³¹ + region × 64 + the group's position, above every authored
+  pack number. The first member, the pack's leader, is given a patrol of
+  `patrol` points (0, the default, for none, or 2–16): the cell it starts on,
+  then up to that many minus one other room centres in the group's stream
+  order. A region with fewer rooms gives a shorter loop, and one with no other
+  room gives none. The other members follow their leader as a pack does. A
+  group without `pack` is several separate creatures that start together.
+- Pool, group and item maximums together must fit the region's identity range.
 - Its actors and items take identities from a range of 256 fixed
   by its region id, above every authored identity; generated region ids are
   at most 65,536, and a game reserves the whole space. So identities don't

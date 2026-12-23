@@ -455,7 +455,7 @@ fn actor_reference_rows_preserve_anonymous_hidden_and_guised_authority() {
 }
 
 #[test]
-fn shared_hearing_geometry_keeps_physical_stair_and_source_priority_boundaries() {
+fn attack_sound_keeps_physical_stair_and_source_priority_boundaries() {
     use crate::perception::contract_fixtures::{at, fixture, OWNER, SUBJECT};
     let mut game = fixture(&[], &[]);
     let origin = game.actors[&OWNER].location;
@@ -475,61 +475,44 @@ fn shared_hearing_geometry_keeps_physical_stair_and_source_priority_boundaries()
         },
     )
     .unwrap();
+    // The scene shows the stair's landing, but a sound never takes the stair.
     let snapshot = game.scene_snapshot_shared(OWNER).unwrap();
     assert!(snapshot
         .cells
         .iter()
         .any(|cell| cell.location == landing && !cell.physical));
-    let expected: BTreeSet<_> = game
-        .world
-        .eye_scene(origin, 0, 6)
-        .into_iter()
-        .filter(|cell| cell.physical)
-        .map(|cell| cell.location)
-        .collect();
-    assert!(!expected.contains(&landing));
-    assert_eq!(snapshot.hearing_locations(&game), &expected);
+    assert_eq!(game.sound_field(origin, 6).steps(landing), None);
     assert_eq!(
         game.attack_sound_alert(OWNER, source, Some(origin))
             .unwrap(),
-        Some(source)
+        Some(source),
+        "a heard attacker's cell wins over the impact"
     );
     assert_eq!(
         game.attack_sound_alert(OWNER, landing, Some(origin))
             .unwrap(),
-        Some(origin)
+        Some(origin),
+        "an unheard attacker leaves only the heard impact"
     );
     assert_eq!(game.attack_sound_alert(OWNER, landing, None).unwrap(), None);
 }
 
 #[test]
-fn shared_hearing_geometry_is_immutable_across_rejected_candidate_locations() {
-    use crate::perception::contract_fixtures::{at, fixture, OWNER};
+fn attack_hearing_follows_the_listener_only_in_its_own_candidate() {
+    use crate::perception::contract_fixtures::{at, fixture, OWNER, SUBJECT};
     let game = fixture(&[], &[]);
     let original = game.clone();
-    let retained = game.scene_snapshot_shared(OWNER).unwrap();
-    let expected = retained.hearing_locations(&game).clone();
+    let source = game.actors[&SUBJECT].location;
+    let heard = game.attack_sound_alert(OWNER, source, None).unwrap();
+    assert_eq!(heard, Some(source));
     let mut rejected = game.clone();
     rejected.teleport(OWNER, at(2, 2, 2)).unwrap();
-    let changed = rejected.scene_snapshot_shared(OWNER).unwrap();
-    let changed_locations = changed.hearing_locations(&rejected);
-    let exact: BTreeSet<_> = rejected
-        .world
-        .eye_scene(at(2, 2, 2), 0, 6)
-        .into_iter()
-        .filter(|cell| cell.physical)
-        .map(|cell| cell.location)
-        .collect();
-    assert_eq!(changed_locations, &exact);
-    assert_ne!(changed_locations, &expected);
-    assert_eq!(retained.hearing_locations(&game), &expected);
-    let before = crate::diagnostics::work_counts();
-    let restored = game.scene_snapshot_shared(OWNER).unwrap();
-    assert_eq!(restored.hearing_locations(&game), &expected);
     assert_eq!(
-        crate::diagnostics::work_counts().hearing_scene_builds - before.hearing_scene_builds,
-        1
+        rejected.attack_sound_alert(OWNER, source, None).unwrap(),
+        None,
+        "another region, unconnected by geometry, hears nothing"
     );
+    assert_eq!(game.attack_sound_alert(OWNER, source, None).unwrap(), heard);
     assert_eq!(game, original);
     assert_eq!(game.draws.clone(), rejected.draws.clone());
 }
@@ -603,7 +586,6 @@ fn shared_scene_eviction_releases_indexes_but_retained_arrays_remain_valid() {
     let snapshot = game.scene_snapshot_shared(actor).unwrap();
     snapshot.projection();
     assert!(snapshot.contains(at(1, 0, 0)));
-    assert!(!snapshot.hearing_locations(&game).is_empty());
     let raw = snapshot.raw_world_facts(&game);
     let weak_raw = Arc::downgrade(&raw);
     drop(raw);

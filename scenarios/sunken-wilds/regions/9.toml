@@ -1,0 +1,14 @@
+# The drowned chapel. Its whole floor lies against the Ethereal Plane, where
+# ghosts drift; the vampire keeps to the altar.
+id = 9
+name = "Drowned Chapel"
+zone = "chapel"
+size = [14, 9, 2]
+chamber = true
+gravity = [0, 0, -1]
+anchors = { west = [0, 4, 0], north = [7, 0, 0], altar = [11, 4, 0] }
+portals = [{ at = [0, 4, 0], direction = "west", to = "8/east", height = 2 }, { at = [7, 0, 0], direction = "north", to = "10/south", height = 2 }]
+places = [{ at = [11, 4, 0], name = "Drowned altar" }]
+walls = [[4, 2, 0], [4, 2, 1], [4, 6, 0], [4, 6, 1], [8, 2, 0], [8, 2, 1], [8, 6, 0], [8, 6, 1]]
+actors = [{ id = 60, at = [11, 4, 0], archetype = "rogue.vampire", controller = "ai", ai = "fearless", home = [11, 4, 0], patrol = [[11, 4, 0], [6, 4, 0]] }]
+items = [{ id = 61, at = [2, 7, 0], archetype = "cold_iron_dagger" }, { id = 62, at = [12, 7, 0], archetype = "veil_incense" }, { id = 63, at = [12, 1, 0], archetype = "rogue.gold", quantity = 30 }]

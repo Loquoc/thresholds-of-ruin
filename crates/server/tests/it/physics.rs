@@ -223,6 +223,9 @@ fn unsettled_physics_refreshes_navigation_only_when_its_inputs_change() {
         ai: None,
         body: None,
         velocity: None,
+        pack: None,
+        home: None,
+        patrol: Vec::new(),
     });
     let directory = tempfile::tempdir().unwrap();
     scenario_package::write_package_scripted(

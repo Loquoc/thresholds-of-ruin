@@ -873,10 +873,17 @@ expression kinds cannot be changed by parameters. For example, `["resources", "m
 whose stable identity is `mana`, independent of declaration order. Character and
 region actor segments select their numeric `id`, never their array position.
 Only non-identity arrays, such as effects and modifiers, use positional indices. Each arena
-report uses `tor-arena-run-v6` and includes the actual ruleset ID and exact bundled
+report uses `tor-arena-run-v7` and includes the actual ruleset ID and exact bundled
 source SHA-256, also included in its input fingerprint. Participant HD counts and
 Health/maximum-Health/injury are canonical unsigned 64-bit decimal strings;
-resource balances remain bounded JSON numbers. Overlapping targets, missing paths and edits
+resource balances remain bounded JSON numbers. Each participant's `behavior`
+counts its committed autonomous decisions, also as decimal strings:
+`decisions`; Attack-state `attack_decisions`, split into `attack_abilities`,
+`attack_moves` and `attack_waits`; `blocked_waits`, where another creature
+blocked the pursuit and no detour was found; Flee-state `flee_decisions` and
+`flee_moves`; `escapes`, decisions that left the Flee state; and
+`engagements_started`. They describe behavior and never feed a decision.
+Version 7 added them. Overlapping targets, missing paths and edits
 to placement, actor IDs/names/factions, bodies, control, participants or limits
 are rejected. This defines a constrained parameter space; additional budgets and
 selection criteria belong to the campaign configuration.

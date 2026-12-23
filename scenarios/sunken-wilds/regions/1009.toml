@@ -1,0 +1,8 @@
+# The chapel's Ethereal counterpart, where its ghosts drift.
+id = 1009
+name = "Grey Chapel"
+zone = "grey_chapel"
+size = [14, 9, 2]
+gravity = [0, 0, 0]
+anchors = { haunt = [6, 4, 0] }
+actors = [{ id = 64, at = [6, 4, 0], archetype = "ghost", controller = "ai", ai = "fearless", pack = 9, patrol = [[6, 4, 0], [2, 2, 0], [2, 6, 0]] }, { id = 65, at = [10, 6, 0], archetype = "ghost", controller = "ai", ai = "fearless", pack = 9 }]

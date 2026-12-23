@@ -523,6 +523,7 @@ impl WorldFamily {
                 stair_anchors,
                 actors: None,
                 items: None,
+                groups: Vec::new(),
             }),
         }))
     }

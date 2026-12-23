@@ -91,8 +91,29 @@ impl<'a> ScriptView<'a> {
     pub fn plane_known(&self, name: &str) -> bool {
         self.game.plane_by_name(name).is_some()
     }
+    /// Whether the scenario names this AI profile.
+    pub fn ai_profile_known(&self, name: &str) -> bool {
+        self.game.content.ai_profile(name).is_some()
+    }
     pub fn actor_location(&self, actor: ActorId) -> Option<Location> {
         self.game.actors.get(&actor).map(|actor| actor.location)
+    }
+    /// The foe a creature is fighting and where it last perceived it, while
+    /// it remembers.
+    pub fn engagement(&self, actor: ActorId) -> Option<(ActorId, Location)> {
+        self.game
+            .actors
+            .get(&actor)?
+            .engagement_at(self.game.actor_clock(actor))
+            .map(|entry| (entry.target, entry.location))
+    }
+    /// The pack a creature belongs to, if any.
+    pub fn pack(&self, actor: ActorId) -> Option<u32> {
+        self.game.actors.get(&actor)?.behavior.haunt.pack
+    }
+    /// What a creature's AI is doing: searching, attacking or fleeing.
+    pub fn ai_state(&self, actor: ActorId) -> Option<crate::ai::State> {
+        self.game.combat.ai.get(&actor).map(|ai| ai.state)
     }
     /// Current and maximum Health.
     pub fn health(&self, actor: ActorId) -> Option<(u64, u64)> {

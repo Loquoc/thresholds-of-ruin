@@ -37,7 +37,7 @@ class CompiledInputProcesses(ProcessTestCase):
             saved = read_region_sources(db)
         self.assertLess(len(saved), 7, "unvisited authored chunks stay lazy")
         for region, compiled in saved:
-            self.assertEqual(compiled["format"], 10)
+            self.assertEqual(compiled["format"], 12)
             self.assertEqual(compiled["region"]["id"], region)
         shutil.rmtree(package)
         server = self.server(scenario=exported, seed=None)
@@ -126,7 +126,7 @@ class CompiledInputProcesses(ProcessTestCase):
         server.stop()
         with sqlite3.connect(self.save) as db:
             region, value = read_region_sources(db)[0]
-            self.assertEqual(value["format"], 10)
+            self.assertEqual(value["format"], 12)
             current_format = value["format"]
             value["format"] = current_format - 1
             self.assertNotEqual(value["format"], current_format)

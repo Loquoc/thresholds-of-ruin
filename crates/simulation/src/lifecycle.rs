@@ -1561,6 +1561,14 @@ impl Game {
             mut outcome, death, ..
         } = prepared;
         let id = outcome.id;
+        // An engagement this outcome ends, as when the creature's memory of
+        // its foe runs out while time passes.
+        let lost = self
+            .hook_bound(crate::scripting::HookKind::LostTarget)
+            .then(|| self.actors[&id].behavior.engagement)
+            .flatten()
+            .filter(|_| outcome.state.behavior.engagement.is_none())
+            .map(|entry| entry.target);
         let from = self.actors[&id].location;
         let from_orientation = self.actors[&id].orientation;
         let to = outcome.state.location;
@@ -1725,6 +1733,7 @@ impl Game {
             self.push_event(event, disclosure_origin.clone())?;
         }
         if let Some(death) = death {
+            let died_at = self.actors[&id].location;
             self.note_rogue_death(id, death.scoring_inventory);
             self.combat.input_boundaries.remove(&id);
             for item in death.inventory {
@@ -1746,6 +1755,7 @@ impl Game {
                 self.items.insert(death.corpse, death.body);
             }
             self.on_actor_death(id)?;
+            self.witness_death(id, died_at)?;
             if let Some(award) = death.award {
                 // Capture after death/claim retirement: never overwrite the
                 // owner's current conditions or its paid frozen strike prefix.
@@ -1785,6 +1795,13 @@ impl Game {
         }
         self.finish_pending_body_return(id)?;
         self.refresh_light_boundary();
+        if let Some(target) = lost.filter(|target| self.alive(id) && self.alive(*target)) {
+            self.note_ai_hook(
+                crate::scripting::HookKind::LostTarget,
+                id,
+                crate::scripting::FactSubject::Foe { target },
+            );
+        }
         Ok(())
     }
 

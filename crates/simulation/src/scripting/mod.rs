@@ -18,6 +18,7 @@
 //!   boundary settlement, next to the run policy check. No handler runs per
 //!   tick, and idle timers cost one ordered-set minimum in the scheduler.
 
+mod ai;
 mod dispatch;
 mod state;
 mod view;
@@ -73,10 +74,20 @@ pub enum HookKind {
     PlaneShiftBlocked,
     /// A strike from one plane hit a creature on another.
     CrossPlaneStruck,
+    /// A creature took a new alert: it will go and look at a place.
+    Alerted,
+    /// A creature took a foe as its target, or switched to another.
+    Engaged,
+    /// A creature began to flee.
+    Fled,
+    /// A creature gave up on a foe that is still alive.
+    LostTarget,
+    /// A sound reached a bound cell. Only cell filters apply.
+    Heard,
 }
 
 impl HookKind {
-    pub const ALL: [HookKind; 14] = [
+    pub const ALL: [HookKind; 19] = [
         Self::RunStarted,
         Self::Timer,
         Self::Moved,
@@ -91,6 +102,11 @@ impl HookKind {
         Self::PlaneShifted,
         Self::PlaneShiftBlocked,
         Self::CrossPlaneStruck,
+        Self::Alerted,
+        Self::Engaged,
+        Self::Fled,
+        Self::LostTarget,
+        Self::Heard,
     ];
     pub const fn bit(self) -> u64 {
         1 << self as u8
@@ -111,6 +127,11 @@ impl HookKind {
             Self::PlaneShifted => "plane_shifted",
             Self::PlaneShiftBlocked => "plane_shift_blocked",
             Self::CrossPlaneStruck => "cross_plane_struck",
+            Self::Alerted => "alerted",
+            Self::Engaged => "engaged",
+            Self::Fled => "fled",
+            Self::LostTarget => "lost_target",
+            Self::Heard => "heard",
         }
     }
     pub fn from_id(id: &str) -> Option<Self> {
@@ -121,6 +142,9 @@ impl HookKind {
         match key {
             // Timers call their own handler directly; they are not bindable.
             _ if self == Self::Timer => false,
+            // A sound is heard somewhere in particular; listening everywhere
+            // would wake a handler for every footstep.
+            _ if self == Self::Heard => matches!(key, FilterKey::Cell(_)),
             FilterKey::Any => true,
             FilterKey::Actor(_) => self != Self::RunStarted,
             FilterKey::Cell(_) | FilterKey::Region(_) => matches!(
@@ -135,6 +159,10 @@ impl HookKind {
                     | Self::Escaped
                     | Self::PlaneShifted
                     | Self::PlaneShiftBlocked
+                    | Self::Alerted
+                    | Self::Engaged
+                    | Self::Fled
+                    | Self::LostTarget
             ),
             FilterKey::Item(_) | FilterKey::ItemIdentity(_) => {
                 matches!(self, Self::ItemTaken | Self::ItemDropped)
@@ -249,6 +277,47 @@ pub enum FactSubject {
         at: Location,
         plane: String,
     },
+    /// The place a creature's new alert sends it to look.
+    Alerted {
+        at: Location,
+    },
+    /// The foe a creature engaged, or gave up on.
+    Foe {
+        target: ActorId,
+    },
+    /// Where a creature stood when it began to flee.
+    Fled {
+        at: Location,
+    },
+    /// A sound reaching the bound cell `at` from `from`. `volume` is how
+    /// much louder than silence it was there, at least zero.
+    Heard {
+        at: Location,
+        from: Location,
+        sound: HeardSound,
+        volume: u8,
+    },
+}
+
+/// The kinds of sound a `heard` hook reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeardSound {
+    Attack,
+    Footsteps,
+    Door,
+    Shout,
+}
+
+impl HeardSound {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Attack => "attack",
+            Self::Footsteps => "footsteps",
+            Self::Door => "door",
+            Self::Shout => "shout",
+        }
+    }
 }
 
 /// The filter keys one fact offers, borrowed from the game so noting a fact
@@ -488,6 +557,47 @@ pub enum ScriptEffect {
         face: u8,
         override_: Option<tor_world::FaceOverride>,
     },
+    /// Send a creature to look at a place, whatever it heeds by itself.
+    Alert {
+        actor: ActorId,
+        at: Location,
+    },
+    /// Make a creature take a foe it currently perceives as its target.
+    Engage {
+        actor: ActorId,
+        target: ActorId,
+    },
+    /// Make a creature forget its foes, fear, fright and alert.
+    Calm {
+        actor: ActorId,
+    },
+    /// Make a creature flee from `from`, or from where it stands, for
+    /// `ticks` of its own time.
+    Frighten {
+        actor: ActorId,
+        ticks: std::num::NonZeroU64,
+        from: Option<Location>,
+    },
+    /// Switch a creature to one of the scenario's named AI profiles.
+    SetAiProfile {
+        actor: ActorId,
+        profile: String,
+    },
+    /// Give a creature a new home cell to wander about.
+    SetHome {
+        actor: ActorId,
+        at: Location,
+    },
+    /// Give a creature a patrol loop, starting at its first point, or none.
+    SetPatrol {
+        actor: ActorId,
+        points: Vec<Location>,
+    },
+    /// Put a creature in a pack, or in none.
+    SetPack {
+        actor: ActorId,
+        pack: Option<u32>,
+    },
 }
 
 /// A character's current goal, declared by scripts.
@@ -522,7 +632,15 @@ impl ScriptEffect {
             | Self::EndRun { .. }
             | Self::StopArena { .. }
             | Self::SetRegionStyle { .. }
-            | Self::SetFaceOverride { .. } => true,
+            | Self::SetFaceOverride { .. }
+            | Self::Alert { .. }
+            | Self::Engage { .. }
+            | Self::Calm { .. }
+            | Self::Frighten { .. }
+            | Self::SetAiProfile { .. }
+            | Self::SetHome { .. }
+            | Self::SetPatrol { .. }
+            | Self::SetPack { .. } => true,
         }
     }
 }
