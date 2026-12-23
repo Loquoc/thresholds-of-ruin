@@ -1469,6 +1469,7 @@ pub(super) fn spawn_with_mount(
             rest: [Vec3::ZERO; JOINTS],
             segments: Vec::new(),
             wisp_flames: None,
+            pendant_contacts: None,
             stride: look.stride,
             hunch: look.hunch,
             style: look.style,

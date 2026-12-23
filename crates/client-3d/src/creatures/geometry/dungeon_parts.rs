@@ -1464,7 +1464,20 @@ pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look) {
     let (Some(mount), Some(recipe)) = (horn_mount(l), kit.head_recipe.horn_adornment()) else {
         return;
     };
+    use super::super::anatomy::{
+        PendantContact, BILE_SHOULDER_RADIUS, HORN_WEIGHT_DROP, HORN_WEIGHT_SPIKE_TIP, LIMB_SCALE,
+    };
     let scale = if l.v.woman { 1.1 } else { 1.14 };
+    kit.rig.pendant_contacts = Some(Box::new([(J::FlailL, J::ArmL), (J::FlailR, J::ArmR)].map(
+        |(joint, support)| PendantContact {
+            joint,
+            mount: J::Head,
+            support,
+            center: -V::Y * HORN_WEIGHT_DROP,
+            radius: HORN_WEIGHT_SPIKE_TIP,
+            support_radius: BILE_SHOULDER_RADIUS * LIMB_SCALE.max_element(),
+        },
+    )));
     for (side, j) in [(1., J::FlailL), (-1., J::FlailR)] {
         let pivot = mount.weight_pivot * V::new(side, 1., 1.) * scale + V::Y * 0.08;
         // The rigid hanging surface depends only on the resolved finish.
@@ -1482,7 +1495,7 @@ pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look) {
                     recipe.weight * 0.66,
                 );
             }
-            let center = -V::Y * 0.218;
+            let center = -V::Y * HORN_WEIGHT_DROP;
             oval(&mut p.metal, center, V::splat(0.071), recipe.weight * 0.41);
             p.gold
                 .torus(center, V::Y, 0.07, 0.007, 12, 4, recipe.band * 0.68);
@@ -1491,7 +1504,7 @@ pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look) {
                 let d = V::new(t.cos(), 0.69 - i as f32 * 0.27, t.sin()).normalize();
                 p.metal.prism(
                     center + d * 0.052,
-                    center + d * 0.117,
+                    center + d * HORN_WEIGHT_SPIKE_TIP,
                     0.026,
                     0.002,
                     5,

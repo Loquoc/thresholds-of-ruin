@@ -28,6 +28,7 @@ pub(super) mod transition;
 // Posing.
 
 mod dungeon_motion;
+mod pendant;
 mod salamander;
 fn fwd(a: f32) -> Quat {
     Quat::from_rotation_x(-a)
@@ -1398,6 +1399,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
     }
     dungeon_motion::dungeon_motion(&mut p, rig, a);
+    pendant::fit(&mut p, rig);
     p
 }
 

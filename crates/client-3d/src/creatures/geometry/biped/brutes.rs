@@ -105,7 +105,13 @@ pub(super) fn bile(kit: &mut Kit, lift: Entity, f: &Figure) {
             v(0.331 * breadth, 0.285, 0.023),
             if s > 0. { "deltoid-l" } else { "deltoid-r" },
             |p| {
-                p.skin.blob(V::ZERO, V::splat(0.191), 9, 0., skin);
+                p.skin.blob(
+                    V::ZERO,
+                    V::splat(crate::creatures::anatomy::BILE_SHOULDER_RADIUS),
+                    9,
+                    0.,
+                    skin,
+                );
                 p.skin.blob(
                     v(0.096, -0.131, 0.024),
                     V::new(0.15, 0.198, 0.166),

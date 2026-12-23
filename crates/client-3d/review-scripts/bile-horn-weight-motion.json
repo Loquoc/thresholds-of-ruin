@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    960,
+    720
+  ],
+  "actors": [
+    {
+      "id": "bile",
+      "model": "BileDemon",
+      "seed": 31,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.55,
+        2.1
+      ],
+      "target": [
+        0,
+        0.3,
+        0.25
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.55,
+        0.6,
+        1.7
+      ],
+      "target": [
+        0,
+        0.3,
+        0.23
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "bile",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.75
+        ]
+      }
+    },
+    {
+      "tick": 52,
+      "actor": "bile",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 58,
+      "actor": "bile",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "camera": "front",
+      "name": "idle-front"
+    },
+    {
+      "tick": 0,
+      "camera": "oblique",
+      "name": "idle-oblique"
+    },
+    {
+      "tick": 10,
+      "camera": "front",
+      "name": "idle-late-front"
+    },
+    {
+      "tick": 10,
+      "camera": "oblique",
+      "name": "idle-late-oblique"
+    },
+    {
+      "tick": 20,
+      "camera": "front",
+      "name": "walk-a-front"
+    },
+    {
+      "tick": 20,
+      "camera": "oblique",
+      "name": "walk-a-oblique"
+    },
+    {
+      "tick": 28,
+      "camera": "front",
+      "name": "walk-b-front"
+    },
+    {
+      "tick": 28,
+      "camera": "oblique",
+      "name": "walk-b-oblique"
+    },
+    {
+      "tick": 36,
+      "camera": "front",
+      "name": "walk-c-front"
+    },
+    {
+      "tick": 36,
+      "camera": "oblique",
+      "name": "walk-c-oblique"
+    },
+    {
+      "tick": 44,
+      "camera": "front",
+      "name": "walk-d-front"
+    },
+    {
+      "tick": 44,
+      "camera": "oblique",
+      "name": "walk-d-oblique"
+    },
+    {
+      "tick": 61,
+      "camera": "front",
+      "name": "strike-a-front"
+    },
+    {
+      "tick": 61,
+      "camera": "oblique",
+      "name": "strike-a-oblique"
+    },
+    {
+      "tick": 65,
+      "camera": "front",
+      "name": "strike-b-front"
+    },
+    {
+      "tick": 65,
+      "camera": "oblique",
+      "name": "strike-b-oblique"
+    },
+    {
+      "tick": 69,
+      "camera": "front",
+      "name": "strike-c-front"
+    },
+    {
+      "tick": 69,
+      "camera": "oblique",
+      "name": "strike-c-oblique"
+    },
+    {
+      "tick": 76,
+      "camera": "front",
+      "name": "strike-d-front"
+    },
+    {
+      "tick": 76,
+      "camera": "oblique",
+      "name": "strike-d-oblique"
+    },
+    {
+      "tick": 100,
+      "camera": "front",
+      "name": "settled-front"
+    },
+    {
+      "tick": 100,
+      "camera": "oblique",
+      "name": "settled-oblique"
+    }
+  ]
+}
