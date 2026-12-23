@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    960,
+    650
+  ],
+  "actors": [
+    {
+      "id": "yeti",
+      "model": "Yeti",
+      "seed": 17,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "centaur",
+      "model": "Centaur",
+      "seed": 17,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.0,
+        4.8
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "id": "oblique",
+      "position": [
+        3.1,
+        1.2,
+        4.2
+      ],
+      "target": [
+        0,
+        0.55,
+        0.1
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "yeti",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.7
+        ]
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "centaur",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.7
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 0,
+      "name": "rest-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 26,
+      "name": "walk-front",
+      "camera": "front"
+    },
+    {
+      "tick": 26,
+      "name": "walk-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

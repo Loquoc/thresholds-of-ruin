@@ -255,6 +255,10 @@ attachment stays pinned to each head while the free lower sheet trails in
 motion and keeps its edge above the floor. [Bridal veil equipment](bride-veil-equipment.json)
 adds a cloak and replaces the decorative crown with a helm mid-walk, then
 removes the helm so the veil returns without losing the equipped cloak.
+[Veil ornaments close](veil-ornaments-close.json) checks the tiny gold flowers
+and centers at extreme close range and during ordinary movement.
+[Blob detail controls](blob-scope-controls.json) checks the neighboring fur
+undercoat and equine joint covers at rest and in motion.
 
 [Ghost optical forms](ghost-optics.json) compares masculine and feminine
 translucent and solid ghosts with the same seed at rest, gliding, striking,
