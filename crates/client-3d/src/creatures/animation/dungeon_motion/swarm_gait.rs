@@ -13,7 +13,7 @@ pub(super) fn swing(model: CreatureModel, i: usize, phase: f32, stride: f32) -> 
         _ => (0.69 - pair * 0.028, 0.126, 0.51),
     };
     let (along, lift) = beast_step(phase, stance, stance / (0.9 * stride), height);
-    let side = if i % 2 == 0 { 1. } else { -1. };
+    let side = if i.is_multiple_of(2) { 1. } else { -1. };
     Vec3::new(side * splay * lift, lift, along)
 }
 

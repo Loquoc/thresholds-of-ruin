@@ -177,7 +177,7 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
                 let edge = |k: usize| {
                     let f = k as f32 / 15.;
                     let notch = match k {
-                        7 | 11 | 13 if (seed + row + u32::from(sign > 0.)) % 3 != 0 => 0.36,
+                        7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => 0.36,
                         _ => 1.,
                     };
                     let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
@@ -1641,8 +1641,10 @@ pub(super) fn hound(kit: &mut Kit, body: Entity, l: &Look) {
                     l.skin.lerp(l.cloth, 0.22 + 0.36 * t),
                 );
             }
+            // Authored crest roots are 318 mm forward of the joint.
+            const CREST_ROOT_DEPTH: f32 = 318.0 / 1000.0;
             for i in 0..6 {
-                let a = v(0.121 + 0.021 * i as f32, 0.178, 0.318);
+                let a = v(0.121 + 0.021 * i as f32, 0.178, CREST_ROOT_DEPTH);
                 claw(
                     &mut p.skin,
                     a,
