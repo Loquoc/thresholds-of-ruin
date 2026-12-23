@@ -52,6 +52,24 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
     }
 }
 
+/// A hand gesture may use only a free grip. The right-hand carry normally
+/// fades during an action; restore its weight when that grip is not acting.
+fn free_gesture_chain(
+    p: &mut Pose,
+    hands: HandAvailability,
+    side: GripSide,
+    carry_blend: f32,
+) -> Option<[J; 3]> {
+    if hands.free_grip(side) {
+        Some(side.arm_chain())
+    } else {
+        if side == GripSide::Right {
+            p.r(side.joint(), fwd(-0.8 * carry_blend));
+        }
+        None
+    }
+}
+
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
 pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32, busy: f32) {
@@ -74,15 +92,9 @@ pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32
         1.0
     };
     for side in GripSide::ALL {
-        let [arm, fore, hand] = side.arm_chain();
-        if !hands.free_grip(side) {
-            // The ordinary right-hand carry fades out for actions. Restore
-            // it on this gesture's unused grip rather than lifting a blade.
-            if side == GripSide::Right {
-                p.r(hand, fwd(-0.8 * busy));
-            }
+        let Some([arm, fore, hand]) = free_gesture_chain(p, hands, side, busy) else {
             continue;
-        }
+        };
         if Some(side) == reaching {
             p.r(
                 arm,
@@ -888,7 +900,14 @@ pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, d
     p.r(J::ForeR, fwd(0.46 * draw));
 }
 
-pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
+pub(super) fn biped_move(
+    p: &mut Pose,
+    style: Style,
+    m: Move,
+    t: f32,
+    hands: HandAvailability,
+    carry_blend: f32,
+) {
     let (gather, strike, act) = timing(m, t);
     match m {
         Move::Gaze => {
@@ -896,10 +915,17 @@ pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
             let k = act;
             p.r(J::Head, bow(-0.12 * k) * roll((t * 30.0).sin() * 0.015 * k));
             p.r(J::Torso, bow(0.12 * k));
-            p.r(J::ArmL, fwd(0.5 * k) * roll(0.65 * k));
-            p.r(J::ArmR, fwd(0.5 * k) * roll(-0.65 * k));
-            p.r(J::ForeL, fwd(0.7 * k));
-            p.r(J::ForeR, fwd(0.7 * k));
+            // The gaze is delivered by the head, not by a held blade.
+            // Keep an occupied grip in its carry while any free hand frames
+            // the stare. This also covers a fitted (non-grip) left shield.
+            for side in GripSide::ALL {
+                let Some([arm, fore, _]) = free_gesture_chain(p, hands, side, carry_blend) else {
+                    continue;
+                };
+                let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+                p.r(arm, fwd(0.5 * k) * roll(sign * 0.65 * k));
+                p.r(fore, fwd(0.7 * k));
+            }
             if style != Style::Medusa {
                 p.o(J::Lift, Vec3::new(0.0, -0.03 * k, 0.06 * k));
             }

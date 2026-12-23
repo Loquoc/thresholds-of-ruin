@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1440,
+    840
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.98,
+        4.0
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.1,
+        1.3,
+        3.8
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "actors": [
+    {
+      "id": "empty",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.545,
+        -0.5,
+        0
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "left-only",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.515,
+        -0.5,
+        0
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        {
+          "model": "Mace"
+        }
+      ]
+    },
+    {
+      "id": "right-only",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.515,
+        -0.5,
+        0
+      ],
+      "yaw": 0,
+      "held_grips": [
+        {
+          "model": "ShortSword"
+        },
+        null
+      ]
+    },
+    {
+      "id": "both",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.545,
+        -0.5,
+        0
+      ],
+      "yaw": 0,
+      "held_grips": [
+        {
+          "model": "ShortSword"
+        },
+        {
+          "model": "Mace"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "empty",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "left-only",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "right-only",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "both",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 7,
+      "name": "ready-front",
+      "camera": "front"
+    },
+    {
+      "tick": 7,
+      "name": "ready-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 16,
+      "name": "gather-front",
+      "camera": "front"
+    },
+    {
+      "tick": 16,
+      "name": "gather-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 33,
+      "name": "contact-front",
+      "camera": "front"
+    },
+    {
+      "tick": 33,
+      "name": "contact-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 42,
+      "name": "hold-front",
+      "camera": "front"
+    },
+    {
+      "tick": 42,
+      "name": "hold-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 54,
+      "name": "recover-front",
+      "camera": "front"
+    },
+    {
+      "tick": 54,
+      "name": "recover-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 60,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 60,
+      "name": "rest-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

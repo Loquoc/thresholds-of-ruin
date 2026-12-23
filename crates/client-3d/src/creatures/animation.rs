@@ -3718,7 +3718,9 @@ fn biped_pose(
             p.r(J::Torso, bow((if upright { 0.12 } else { 0.3 }) * kneel));
             p.r(J::Head, bow((if upright { 0.24 } else { 0.45 }) * kneel));
         }
-        Move::Breath(_) | Move::Gaze | Move::Bite(_) => rogue::biped_move(p, rig.style, m, t),
+        Move::Breath(_) | Move::Gaze | Move::Bite(_) => {
+            rogue::biped_move(p, rig.style, m, t, hands, if zombie { 0.0 } else { busy })
+        }
         Move::Jump => {
             // The arms swing back into the crouch and up through the
             // spring, ride high in flight and come forward for the landing.

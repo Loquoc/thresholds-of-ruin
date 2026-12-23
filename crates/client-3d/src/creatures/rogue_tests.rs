@@ -7276,6 +7276,88 @@ fn medusa_front_serpents_turn_toward_their_gaze_target() {
 }
 
 #[test]
+fn medusa_gaze_preserves_occupied_grips_and_uses_each_free_arm() {
+    let motion = Move::Gaze;
+    for (occupied, shield) in [
+        ([false, false], false),
+        ([true, false], false),
+        ([false, true], false),
+        ([true, true], false),
+        ([false, false], true),
+        ([true, false], true),
+    ] {
+        let mut look = Look::of(CreatureModel::Medusa, 42).with_grip_occupancy(occupied);
+        if shield {
+            look = look.equipped(Equipment {
+                shield: Some(tor_protocol::livery::Livery::ROYAL),
+                ..default()
+            });
+        }
+        let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        attach_test_props(&mut app, root, &mut library, occupied);
+        let mut sample = |phase: Option<f32>| {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.quiet = true;
+            anim.yaw = 0.0;
+            anim.action = phase.map(|t| (motion, t - 0.016 / motion.duration()));
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            assert_eq!(world.get::<Anim>(root).unwrap().held_props, occupied);
+            let local = |j| *world.get::<Transform>(rig.joint(j).unwrap()).unwrap();
+            (
+                GripSide::ALL.map(|side| side.arm_chain().map(|j| local(j).rotation)),
+                local(J::Head).rotation,
+                local(J::Torso).rotation,
+                rig.segments
+                    .iter()
+                    .map(|e| world.get::<Transform>(*e).unwrap().rotation)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let rest = sample(None);
+        let contact = sample(Some(motion.impact()));
+        // Both grips may be unavailable. The stare and serpent crown still
+        // animate, independent of what the character holds.
+        assert!(contact.1.angle_between(rest.1) > 0.07);
+        assert!(contact.2.angle_between(rest.2) > 0.07);
+        assert!(
+            contact.3.iter().zip(&rest.3).any(|(a, b)| a.angle_between(*b) > 0.15)
+        );
+        let free = [!occupied[0], !occupied[1] && !shield];
+        for side in GripSide::ALL {
+            let i = side.index();
+            if free[i] {
+                for j in [0, 1] {
+                    assert!(
+                        contact.0[i][j].angle_between(rest.0[i][j]) > 0.35,
+                        "{occupied:?}/shield={shield}/{side:?}: free arm lost the gaze gesture"
+                    );
+                }
+            } else {
+                for phase in [0.06, 0.12, motion.impact(), 0.75, 0.92, 0.995] {
+                    let actual = sample(Some(phase));
+                    for (a, b) in actual.0[i].into_iter().zip(rest.0[i]) {
+                        assert!(
+                            a.angle_between(b) < 0.06,
+                            "{occupied:?}/shield={shield}/{side:?}/{phase}: occupied arm left its carry"
+                        );
+                    }
+                }
+            }
+        }
+        let recovered = sample(Some(0.995));
+        for (arm, baseline) in recovered.0.into_iter().zip(rest.0) {
+            for (a, b) in arm.into_iter().zip(baseline) {
+                assert!(a.angle_between(b) < 0.06);
+            }
+        }
+    }
+}
+
+#[test]
 fn medusa_arms_ease_out_of_a_gaze_interrupted_by_death() {
     let look = Look::of(CreatureModel::Medusa, 42);
     let samples = |app: &App, root| {
