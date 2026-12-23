@@ -203,6 +203,17 @@ pub(crate) enum Headwear {
     },
 }
 
+impl Headwear {
+    /// The face, unlike the scalp and ears, remains exposed under open hats.
+    pub(crate) const fn covers_face(self) -> bool {
+        match self {
+            Self::Helm => true,
+            Self::Equipment(kind) => kind.covers_face(),
+            _ => false,
+        }
+    }
+}
+
 /// Authored opening of a jerkin or coat, fitted against the receiving body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShellOpening {
@@ -749,6 +760,18 @@ pub(crate) enum Earrings {
     Hoops { metal: Vec3 },
 }
 
+/// Face jewelry belongs to an outfit, not to the wearer's skull. The
+/// attachment is the upper ring contact in the head's local face plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FaceJewelry {
+    NoseRing {
+        metal: Vec3,
+        radius: f32,
+        thickness: f32,
+        attachment: Vec2,
+    },
+}
+
 /// One thigh tie, with a lower profile available under close skirts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Garter {
@@ -793,6 +816,7 @@ pub(crate) struct Trimmings {
     /// Bare-foot recipes only; footwear keeps its own calf details.
     pub calf_bindings: Option<Vec3>,
     pub earrings: Option<Earrings>,
+    pub face_jewelry: Option<FaceJewelry>,
     pub waist: Option<Waist>,
     /// Stiff pointed shoulders standing up over the arms.
     pub peaks: Option<Vec3>,
@@ -811,6 +835,7 @@ impl Trimmings {
         bracelets: None,
         calf_bindings: None,
         earrings: None,
+        face_jewelry: None,
         waist: None,
         peaks: None,
         garter: None,

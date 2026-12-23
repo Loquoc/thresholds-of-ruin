@@ -462,6 +462,26 @@ pub(super) fn garter(p: &mut Parts, piece: Garter, build: f32) {
     );
 }
 
+/// Seat the upper edge of the ring on the actual facial skin so the
+/// jewelry follows the wearer's nose rather than floating at a fixed depth.
+pub(super) fn face_jewelry(p: &mut Parts, recipe: FaceJewelry) {
+    match recipe {
+        FaceJewelry::NoseRing {
+            metal,
+            radius,
+            thickness,
+            attachment,
+        } => {
+            let Some(skin) = p.skin.outer_surface(attachment.extend(0.0), Vec3::Z) else {
+                return;
+            };
+            let center = skin - Vec3::Y * radius + Vec3::Z * (thickness * 0.35);
+            p.gold
+                .torus(center, Vec3::Z, radius, thickness, 14, 5, metal);
+        }
+    }
+}
+
 /// Emit the one resolved outfit's ear jewellery, preserving the native recipes.
 /// The recipe keeps its design while its mount comes from shared ear anatomy.
 pub(super) fn earrings(
@@ -1494,6 +1514,46 @@ mod waist_jewel_tests {
                     center - at
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod face_jewelry_tests {
+    use super::*;
+
+    #[test]
+    fn nose_ring_mounts_on_emitted_facial_surface() {
+        let recipe = FaceJewelry::NoseRing {
+            metal: Vec3::ONE,
+            radius: 0.048,
+            thickness: 0.009,
+            attachment: Vec2::new(0.0, 0.13),
+        };
+        let mut unsupported = Parts::default();
+        face_jewelry(&mut unsupported, recipe);
+        assert_eq!(unsupported.gold.surface_triangles().count(), 0);
+        for depth in [0.14, 0.21] {
+            let mut p = Parts::default();
+            p.skin.blob(
+                Vec3::Y * 0.13,
+                Vec3::new(0.08, 0.08, depth),
+                2,
+                0.0,
+                Vec3::ONE,
+            );
+            let hit = p.skin.outer_surface(Vec3::Y * 0.13, Vec3::Z).unwrap();
+            face_jewelry(&mut p, recipe);
+            let points: Vec<_> = p.gold.surface_triangles().flatten().collect();
+            assert!(!points.is_empty());
+            // A ray through the mounting point intersects both sides of the
+            // retained ring, including the face surface between them.
+            // Vertex proximity alone depends on the torus segment phase.
+            let origin = hit - Vec3::Z * 0.02;
+            let rear = p.gold.inner_surface(origin, Vec3::Z).unwrap();
+            let front = p.gold.outer_surface(origin, Vec3::Z).unwrap();
+            assert!(rear.z < hit.z && front.z > hit.z, "{rear:?} {hit:?} {front:?}");
+            assert!(points.iter().all(|v| (v.z - hit.z).abs() < 0.02));
         }
     }
 }

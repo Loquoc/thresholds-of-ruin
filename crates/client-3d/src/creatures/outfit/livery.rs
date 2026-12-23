@@ -326,6 +326,9 @@ fn dye_trimmings(
             }
         }
     }
+    if let Some(FaceJewelry::NoseRing { metal, .. }) = &mut pieces.face_jewelry {
+        *metal = trim.unwrap_or(*metal);
+    }
     match &mut pieces.neck {
         Some(
             Neck::Collar {

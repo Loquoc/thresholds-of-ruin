@@ -291,6 +291,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             if l.model == BileDemon {
                 o.cuffs = Some(hide);
                 o.trimmings.bracelets = Some(brass);
+                o.trimmings.face_jewelry = Some(FaceJewelry::NoseRing {
+                    metal: GILT,
+                    radius: 0.048,
+                    thickness: 0.009,
+                    attachment: Vec2::new(0.0, 0.132),
+                });
             }
         }
         _ => return None,

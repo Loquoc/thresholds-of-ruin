@@ -1,7 +1,7 @@
 //! A resolved head component owns both its cache dependencies and its geometry.
 //! Unrelated garments reuse the head; neck adornments cannot inherit an older
 //! outfit merely because it selected the same headwear.
-use super::super::outfit::{Earrings, Neck};
+use super::super::outfit::{Earrings, FaceJewelry, Neck};
 use super::*;
 
 #[path = "sentinel_helm.rs"]
@@ -12,6 +12,7 @@ struct Finish {
     headwear: Headwear,
     neck_band: Option<Neck>,
     earrings: Option<Earrings>,
+    face_jewelry: Option<FaceJewelry>,
     cuirass: bool,
     hood_binding: Option<Vec3>,
     seat_hood_locks: bool,
@@ -45,6 +46,10 @@ impl Recipe {
                 headwear: outfit.head,
                 neck_band: outfit.trimmings.neck,
                 earrings: outfit.trimmings.earrings,
+                face_jewelry: outfit
+                    .trimmings
+                    .face_jewelry
+                    .filter(|_| !outfit.head.covers_face()),
                 cuirass: outfit.outer == Some(Outer::Cuirass),
                 hood_binding: equipped_hood
                     .map(|kind| kind.recipe_dyed(look.equipment.finishes.back).trim),
@@ -78,6 +83,7 @@ impl Recipe {
             headwear,
             neck_band,
             earrings,
+            face_jewelry,
             cuirass,
             hood_binding,
             seat_hood_locks,
@@ -276,12 +282,12 @@ impl Recipe {
                 let has_scalp_hair = grows_scalp_hair(l);
                 // Closed head protection must see the actual facial anatomy,
                 // including the independently emitted Rogue features.
-                let fit_face_before_headwear = matches!(
-                    headwear,
-                    Headwear::Helm | Headwear::Equipment(equipment_headwear::HeadwearKind::Visored)
-                );
+                let fit_face_before_headwear = headwear.covers_face();
                 if fit_face_before_headwear {
                     rogue::head_details(p, l);
+                }
+                if let Some(recipe) = face_jewelry {
+                    accessory_parts::face_jewelry(p, recipe);
                 }
                 match headwear {
                     Headwear::Equipment(kind) => {
@@ -1453,6 +1459,53 @@ mod earring_tests {
     }
 
     #[test]
+    fn face_jewelry_follows_the_outfit_and_face_coverage() {
+        let base = Look::with_choice(CreatureModel::BileDemon, 17, None);
+        let mut bare = base.clone();
+        let mut outfit = Outfit::native(&bare);
+        let jewelry = outfit.trimmings.face_jewelry.expect("native nose ring");
+        outfit.trimmings.face_jewelry = None;
+        bare.outfit = Some(outfit);
+
+        assert_eq!(Recipe::resolve(&base).finish.face_jewelry, Some(jewelry));
+        assert_ne!(
+            Recipe::resolve(&base).key(&base),
+            Recipe::resolve(&bare).key(&bare)
+        );
+        assert!(head_count(&base) > head_count(&bare));
+        for (name, closed) in [
+            ("helm", true),
+            ("visored-helmet", true),
+            ("fedora", false),
+            ("plumed-helmet", false),
+        ] {
+            let mut gear = super::super::super::outfit::Equipment::default();
+            gear.select(name).unwrap();
+            let worn = base.clone().equipped(gear);
+            let control = bare.clone().equipped(gear);
+            assert_eq!(
+                Recipe::resolve(&worn).finish.face_jewelry,
+                (!closed).then_some(jewelry)
+            );
+            if closed {
+                assert_eq!(
+                    Recipe::resolve(&worn).key(&worn),
+                    Recipe::resolve(&control).key(&control)
+                );
+                assert_eq!(head_count(&worn), head_count(&control));
+            } else {
+                assert!(head_count(&worn) > head_count(&control));
+            }
+            assert!(!super::super::super::outfit::Composition::head_slot_changes_body(&worn));
+            let restored = worn.equipped(super::super::super::outfit::Equipment::default());
+            assert_eq!(
+                Recipe::resolve(&restored).finish.face_jewelry,
+                Some(jewelry)
+            );
+        }
+    }
+
+    #[test]
     fn earring_recipe_kind_and_material_are_head_cache_inputs() {
         let base = Look::with_choice(
             CreatureModel::Nymph,
@@ -1591,8 +1644,10 @@ mod native_helm_rim_controls {
                                     .map(|at| at.z)
                                     .reduce(f32::max)
                                     .expect("closed lower face plate");
-                                assert!(metal > skin + 0.001,
-                                    "{species:?} {woman} build {build} {helmet} at {x},{y}: plate {metal}, face {skin}");
+                                assert!(
+                                    metal > skin + 0.001,
+                                    "{species:?} {woman} build {build} {helmet} at {x},{y}: plate {metal}, face {skin}"
+                                );
                             }
                         }
                     }

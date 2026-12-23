@@ -909,10 +909,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
     if l.model == Giant && uncovered {
         giant_hair(p, l);
     }
-    if l.model == BileDemon {
-        p.gold
-            .torus(V::new(0., 0.084, 0.18), V::Z, 0.048, 0.009, 14, 5, GILT);
-    }
     if l.model == Imp {
         oval(
             &mut p.skin,

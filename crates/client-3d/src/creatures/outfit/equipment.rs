@@ -14,6 +14,15 @@ pub(crate) enum HeadItem {
     SteelHelm,
     Appearance(HeadwearKind),
 }
+impl HeadItem {
+    pub(super) const fn wear(self) -> Headwear {
+        match self {
+            Self::SteelHelm => Headwear::Helm,
+            Self::Appearance(kind) => Headwear::Equipment(kind),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FootItem {
     LeatherBoots,
@@ -155,6 +164,7 @@ impl Composition {
             composition.outfit.head_mount = None;
             composition.outfit.veil = None;
             composition.outfit.trimmings.earrings = None;
+            composition.outfit.trimmings.face_jewelry = None;
             composition
         };
         body(look) != body(&uncovered)
@@ -438,10 +448,7 @@ impl Equipment {
             }
         }
         if let Some(item) = self.head {
-            base.head = match item {
-                HeadItem::SteelHelm => Headwear::Helm,
-                HeadItem::Appearance(kind) => Headwear::Equipment(kind),
-            };
+            base.head = item.wear();
         }
         if let Some(item) = self.feet {
             base.feet = Feet::Boots(Boots {
