@@ -5,13 +5,13 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "6fa511ecb16a26332d77ca56d7f9472af43d4f8b478dedbc5db631e3946d9be3",
+  "content_hash": "8327a230019abb64fa7b37dccd97f92a80e9378ceb7ee6534b0b675db19ef6a5",
   "files": {
-    "index.json": "684ac766d01dae21f434e49c611685e802d896100f9face30b2570dff9b8d293",
+    "index.json": "4165eef1bcd458cf6b703a3d4271c89eab8f3f66994797e60b4e922b26474e5e",
     "rules.toml": "78c45572ca363fc54d1dfe53e70e4e4d7ab0af6807b83f10952f69cbf877e2c8",
     "scenario.toml": "c3256a8904821a661ee1a1632c0077e6ee4f7a29a6aa4c2967194519a24f5479"
   },
   "regions": 5,
-  "model_hash": "2a03b05d46114a7bc48eec9cf05573cef22ad93d9a349dfb539b7bfd0283925f",
+  "model_hash": "e15f7a0817fb5765a791c4f7d64ea5f65e2c5d93d036b4954d47f2f70836669d",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

@@ -371,6 +371,11 @@ fn ai_calls_check_their_arguments_in_the_script() {
             for i = 1, 17 do cells[i] = ctx:anchor("goal") end
             ctx:set_patrol("actor:1", cells)
         end }"#,
+        r#"return { f = function(ctx) ctx:set_pack("actor:1", -1) end }"#,
+        r#"return { f = function(ctx) ctx:set_pack("actor:1", 1.5) end }"#,
+        r#"return { f = function(ctx) ctx:set_pack("actor:1", 4294967296) end }"#,
+        r#"return { f = function(ctx) ctx:set_pack("actor:1", "wolves") end }"#,
+        r#"return { f = function(ctx) ctx:pack("wolves") end }"#,
         r#"return { f = function(ctx) ctx:engage("actor:1", "item:1") end }"#,
         r#"return { f = function(ctx) ctx:alert("actor:1", "goal") end }"#,
         r#"return { f = function(ctx) ctx:bind({ on = "heard", handler = "lesson.f" }) end }"#,
@@ -400,6 +405,9 @@ fn ai_calls_reach_the_simulation_as_effects() {
         r#"ctx:set_home(fact.actor, ctx:anchor("goal"))"#,
         r#"ctx:set_patrol(fact.actor, { ctx:anchor("goal"), ctx:anchor("goal") })"#,
         r#"ctx:set_patrol(fact.actor)"#,
+        r#"ctx:set_pack(fact.actor, 4294967295)"#,
+        // A creature with no pack, or an actor with no AI, reads as nil.
+        r#"if ctx:pack(fact.actor) == nil then ctx:set_pack(fact.actor) end"#,
     ] {
         let script =
             format!("return {{ f = function(ctx, facts) local fact = facts[1] {call} end }}");

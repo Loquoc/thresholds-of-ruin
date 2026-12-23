@@ -593,6 +593,11 @@ pub enum ScriptEffect {
         actor: ActorId,
         points: Vec<Location>,
     },
+    /// Put a creature in a pack, or in none.
+    SetPack {
+        actor: ActorId,
+        pack: Option<u32>,
+    },
 }
 
 /// A character's current goal, declared by scripts.
@@ -634,7 +639,8 @@ impl ScriptEffect {
             | Self::Frighten { .. }
             | Self::SetAiProfile { .. }
             | Self::SetHome { .. }
-            | Self::SetPatrol { .. } => true,
+            | Self::SetPatrol { .. }
+            | Self::SetPack { .. } => true,
         }
     }
 }

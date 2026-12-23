@@ -107,6 +107,10 @@ impl<'a> ScriptView<'a> {
             .engagement_at(self.game.actor_clock(actor))
             .map(|entry| (entry.target, entry.location))
     }
+    /// The pack a creature belongs to, if any.
+    pub fn pack(&self, actor: ActorId) -> Option<u32> {
+        self.game.actors.get(&actor)?.behavior.haunt.pack
+    }
     /// What a creature's AI is doing: searching, attacking or fleeing.
     pub fn ai_state(&self, actor: ActorId) -> Option<crate::ai::State> {
         self.game.combat.ai.get(&actor).map(|ai| ai.state)

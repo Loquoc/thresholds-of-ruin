@@ -155,8 +155,8 @@ spends no next-check sources),
 `ctx:timer_remaining(timer)`, `ctx:random(n)` (a uniform draw from 1 to
 `n` from the scenario's own seeded stream), `ctx:engagement(actor)` (the foe
 a creature is fighting and where it last perceived it, `{ target, at }`, or
-nil) and `ctx:ai_state(actor)` (`"search"`, `"attack"`, `"flee"`, or nil for
-an actor with no AI).
+nil), `ctx:ai_state(actor)` (`"search"`, `"attack"`, `"flee"`, or nil for
+an actor with no AI) and `ctx:pack(actor)` (its pack number, or nil).
 
 Queries read the state at the start of the call. Effects take place after the
 handler returns.
@@ -187,6 +187,7 @@ handler returns.
 | `ctx:set_profile(actor, profile)` | Switch a creature to one of the package's [AI profiles](scenario-packages.md#behavior-defaults-and-ai-overrides), resolved against its species |
 | `ctx:set_home(actor, cell)` | Move a creature's [home](ai.md#home-packs-and-patrols), the cell its idle wandering keeps about |
 | `ctx:set_patrol(actor, cells)` | Give a creature a patrol of up to 16 cells, walked in a loop from the first; an empty list or `nil` ends it |
+| `ctx:set_pack(actor, number)` | Put a creature in a [pack](ai.md#home-packs-and-patrols), a whole number from 0 to 2³² − 1; `nil` takes it out |
 
 `{control:<id>}` in a message names a control by meaning. Each client shows
 its own key or command for it. The ids are `move`, `wait`, `search`,

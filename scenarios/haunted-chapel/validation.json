@@ -5,14 +5,14 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "a768f5b673f5240783ee85a4029f8c8ece7849cd4268acd524fa995e0bb24a0d",
+  "content_hash": "086da4b10c81332e356692f736cf498a0093a50f0291dd3f369ee52b7ea2944a",
   "files": {
-    "index.json": "f746f20bbc4196907accb76848153aac3d6995b339c6ade7757cd987c2a57244",
+    "index.json": "f1290bc9f5f237032727e1f53526cdb7ea538c8ee9539dd3f1f5614b63802885",
     "rules.toml": "78c45572ca363fc54d1dfe53e70e4e4d7ab0af6807b83f10952f69cbf877e2c8",
     "scenario.toml": "fc09397ef77f04f209457a1ffbbf183915a56b183945aedef0d280d75e71d85b",
     "scripts/haunting.luau": "63f187bb1a72efab0c6d2711df47d3def3994f66ad3c9b22c35cfb8a571570e8"
   },
   "regions": 4,
-  "model_hash": "8b6126f425c4892a0b708ef7029595e98050b1f299d735bead5fcfa0e0380347",
+  "model_hash": "a19b125da6e097304d87bd88ef2f8b676094e9e56b09142e0e46888a473d3aa9",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

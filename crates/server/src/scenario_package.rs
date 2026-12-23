@@ -2879,6 +2879,7 @@ fn corridor(
                 rooms: [1, 3],
                 actors: None,
                 items: None,
+                groups: Vec::new(),
             });
         }
         regions.push(hall);
@@ -3796,61 +3797,68 @@ impl Package {
             }
         }
         if let Some(generate) = &r.generate {
-            let pools = generate
-                .actors
-                .iter()
-                .map(|pool| ("actors", pool.archetypes.as_slice()))
-                .chain(
-                    generate
-                        .items
-                        .iter()
-                        .map(|pool| ("items", pool.archetypes.as_slice())),
-                );
+            let pools =
+                generate
+                    .actors
+                    .iter()
+                    .map(|pool| (None, "actors", pool.archetypes.as_slice()))
+                    .chain(
+                        generate
+                            .items
+                            .iter()
+                            .map(|pool| (None, "items", pool.archetypes.as_slice())),
+                    )
+                    .chain(generate.groups.iter().enumerate().map(|(index, group)| {
+                        (Some(index), "groups", group.archetypes.as_slice())
+                    }));
             let file = self
                 .index
                 .region(r.id)
                 .map(|entry| entry.file.as_str())
                 .unwrap_or("generated region");
             let origin = Origin::Region { file, id: r.id };
-            for (kind, archetypes) in pools {
+            for (group, kind, archetypes) in pools {
                 for (index, archetype) in archetypes.iter().enumerate() {
                     require(
                         self.manifest.archetypes.contains_key(archetype),
                         format!("Region {}: unknown archetype {archetype}", r.id),
                     )
                     .map_err(|failure| {
+                        let mut path =
+                            vec![PathSegment::Field("generate"), PathSegment::Field(kind)];
+                        path.extend(group.map(PathSegment::Index));
+                        path.extend([PathSegment::Field("archetypes"), PathSegment::Index(index)]);
                         self.region_reference(
                             r.id,
                             origin,
                             failure,
-                            &[
-                                PathSegment::Field("generate"),
-                                PathSegment::Field(kind),
-                                PathSegment::Field("archetypes"),
-                                PathSegment::Index(index),
-                            ],
+                            &path,
                             ReferenceValue::Text(archetype),
                         )
                     })?;
                 }
             }
-            if let Some(pool) = &generate.actors {
+            let profiles = generate
+                .actors
+                .iter()
+                .map(|pool| (None, "actors", &pool.ai))
+                .chain(
+                    generate
+                        .groups
+                        .iter()
+                        .enumerate()
+                        .map(|(index, group)| (Some(index), "groups", &group.ai)),
+                );
+            for (group, kind, ai) in profiles {
                 require(
-                    self.manifest.ai_profiles.contains_key(&pool.ai),
-                    format!("Region {}: unknown AI profile {}", r.id, pool.ai),
+                    self.manifest.ai_profiles.contains_key(ai),
+                    format!("Region {}: unknown AI profile {ai}", r.id),
                 )
                 .map_err(|failure| {
-                    self.region_reference(
-                        r.id,
-                        origin,
-                        failure,
-                        &[
-                            PathSegment::Field("generate"),
-                            PathSegment::Field("actors"),
-                            PathSegment::Field("ai"),
-                        ],
-                        ReferenceValue::Text(&pool.ai),
-                    )
+                    let mut path = vec![PathSegment::Field("generate"), PathSegment::Field(kind)];
+                    path.extend(group.map(PathSegment::Index));
+                    path.push(PathSegment::Field("ai"));
+                    self.region_reference(r.id, origin, failure, &path, ReferenceValue::Text(ai))
                 })?;
             }
         }
@@ -3866,6 +3874,18 @@ impl Package {
                 id: a.id,
             };
             let contextualize = |failure| origin.context(failure);
+            // Numbers from GENERATED_PACKS up belong to generated groups.
+            require(
+                r.generate.is_some()
+                    || a.pack
+                        .is_none_or(|pack| pack < crate::generator::GENERATED_PACKS),
+                format!(
+                    "Region {}: an authored pack number must be below {}",
+                    r.id,
+                    crate::generator::GENERATED_PACKS
+                ),
+            )
+            .map_err(contextualize)?;
             require(
                 a.anatomy.as_ref().is_none_or(|anatomy| {
                     anatomy.slots.len() <= tor_simulation::limits::EQUIPMENT_SOCKETS

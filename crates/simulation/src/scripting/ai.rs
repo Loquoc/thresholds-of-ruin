@@ -195,4 +195,14 @@ impl Game {
         };
         self.replace_behavior(actor, |behavior| behavior.haunt.patrol = patrol)
     }
+
+    /// `ctx:set_pack`: the pack a creature follows while idle, or none.
+    pub(super) fn script_set_pack(
+        &mut self,
+        actor: ActorId,
+        pack: Option<u32>,
+    ) -> Result<(), &'static str> {
+        self.scripted_creature(actor)?;
+        self.replace_behavior(actor, |behavior| behavior.haunt.pack = pack)
+    }
 }

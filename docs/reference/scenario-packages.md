@@ -1055,9 +1055,11 @@ of up to 16 cells, all cells of its own region, as
 actors = [{ id = 3, at = [4,2,0], archetype = "dungeon.scout", controller = "ai", pack = 1, patrol = [[4,2,0], [1,2,0]] }]
 ```
 
-Without a `home`, its home is where it starts. A cell outside the region, or a
-`home`, `pack` or `patrol` on an actor without AI, is rejected when the package
-is built.
+Without a `home`, its home is where it starts. A cell outside the region, a
+`home`, `pack` or `patrol` on an actor without AI, or a `pack` of 2³¹ or more
+(the numbers of [generated groups](generation.md#independent-rooms-regions)),
+is rejected when the package is built. Generated regions declare packs and
+patrols through their `groups`.
 
 Region gravity vectors/sparse overrides, body declarations, initial velocity,
 and full portal rotations are implemented; see [physics](../architecture/geometry.md).

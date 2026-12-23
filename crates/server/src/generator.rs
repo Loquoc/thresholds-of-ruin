@@ -1,8 +1,10 @@
 //! Procedural region sources. A package declares a generated region's fixed
 //! structure (bounds, zone, entry anchors and links) and the generator fills
 //! it on first build: `rooms` carves rooms joined by corridors that reach
-//! every entry, and places actors and items from the region's pools. See
-//! `docs/reference/scenario-packages.md#generated-regions`.
+//! every entry, places actors and items from the region's pools, and places
+//! each declared creature group together in one room, as a pack and with a
+//! patrol for its first member when asked. See
+//! `docs/reference/generation.md#independent-rooms-regions`.
 //!
 //! A region's content depends only on its own definition and seed, never on
 //! which regions were built before, and its identities come from a range
@@ -25,6 +27,13 @@ pub const IDENTITY_STRIDE: u64 = 256;
 const _: () = assert!(IDENTITY_STRIDE <= tor_simulation::identity::GENERATED);
 const MAX_ROOMS: u32 = 16;
 const MAX_PLACED: u32 = 64;
+/// Creature groups one generated region may declare.
+pub const MAX_GROUPS: usize = 16;
+/// Generated packs are numbered from here: `GENERATED_PACKS + region * 64 +
+/// group`. Authored packs stay below it, so the two never share a number.
+pub const GENERATED_PACKS: u32 = 1 << 31;
+const _: () = assert!(MAX_GROUPS <= 64);
+const _: () = assert!(65_536 * 64 + 63 < GENERATED_PACKS as u64);
 /// Cells kept clear around each entry anchor, in each direction, so links of
 /// up to this many extra cells land on open floor.
 const CLEARING: i32 = 2;
@@ -51,6 +60,9 @@ pub struct Generate {
     pub stair_anchors: Vec<String>,
     pub actors: Option<ActorPool>,
     pub items: Option<ItemPool>,
+    /// Creature groups, each placed together in one room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<ActorGroup>,
 }
 
 /// Actors placed in a generated region: each an archetype from the list,
@@ -61,6 +73,34 @@ pub struct ActorPool {
     pub archetypes: Vec<String>,
     pub ai: String,
     pub count: [u32; 2],
+}
+
+/// Creatures placed together near one room's centre, each an archetype from
+/// the list, controlled by the named AI profile. With `pack` they form one
+/// pack, led by the first; a `patrol` of 2 or more points gives the first a
+/// loop from where it stands through that many minus one other rooms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActorGroup {
+    pub archetypes: Vec<String>,
+    pub ai: String,
+    pub count: [u32; 2],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pack: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub patrol: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// The pack number of a region's group.
+pub fn generated_pack(region: u64, group: usize) -> Option<u32> {
+    let offset = region
+        .checked_mul(64)?
+        .checked_add(u64::try_from(group).ok()?)?;
+    u32::try_from(u64::from(GENERATED_PACKS).checked_add(offset)?).ok()
 }
 
 /// Items placed on a generated region's floor, each an archetype from the list.
@@ -92,6 +132,7 @@ enum RandomStream {
     Population,
     Loot,
     Stairs,
+    Groups,
 }
 
 #[derive(Serialize)]
@@ -181,6 +222,7 @@ pub(crate) fn check(def: &RegionDef, generate: &Generate) -> Result<(), Failure>
                 .any(|name| !def.anchors.contains_key(*name))
             || generate.actors.is_some()
             || generate.items.is_some()
+            || !generate.groups.is_empty()
             || generate.rooms != [1, 1]
             || generate.salt != 0
             || !def.walls.is_empty()
@@ -226,7 +268,12 @@ pub(crate) fn check(def: &RegionDef, generate: &Generate) -> Result<(), Failure>
         return Err(fail(format!("Region {id}: rooms must be 1..{MAX_ROOMS}")));
     }
     let placed = u64::from(generate.actors.as_ref().map_or(0, |p| p.count[1]))
-        + u64::from(generate.items.as_ref().map_or(0, |p| p.count[1]));
+        + u64::from(generate.items.as_ref().map_or(0, |p| p.count[1]))
+        + generate
+            .groups
+            .iter()
+            .map(|group| u64::from(group.count[1]))
+            .sum::<u64>();
     if generate
         .actors
         .as_ref()
@@ -239,6 +286,20 @@ pub(crate) fn check(def: &RegionDef, generate: &Generate) -> Result<(), Failure>
     {
         return Err(fail(format!(
             "Region {id}: pools need archetypes and at most {MAX_PLACED} of each"
+        )));
+    }
+    if generate.groups.len() > MAX_GROUPS
+        || generate.groups.iter().any(|group| {
+            !range(group.count, MAX_PLACED)
+                || group.count[1] == 0
+                || group.archetypes.is_empty()
+                || group.patrol == 1
+                || group.patrol as usize > tor_simulation::behavior::MAX_PATROL_POINTS
+        })
+    {
+        return Err(fail(format!(
+            "Region {id}: at most {MAX_GROUPS} groups, each with archetypes, 1 to {MAX_PLACED} creatures and a patrol of 0 or 2 to {} points",
+            tor_simulation::behavior::MAX_PATROL_POINTS
         )));
     }
     if !def.walls.is_empty()
@@ -312,6 +373,7 @@ pub(crate) fn materialize(
     }
     // Rooms, then corridors joining every room and entry in turn.
     let mut nodes = entries.clone();
+    let mut room_centres = Vec::new();
     let rooms = rng.range(generate.rooms[0].max(1), generate.rooms[1]);
     for _ in 0..rooms {
         let w = rng.range(1, (width as u32).clamp(1, 6)) as i32;
@@ -324,6 +386,7 @@ pub(crate) fn materialize(
             }
         }
         nodes.push((x + w / 2, y + d / 2));
+        room_centres.push((x + w / 2, y + d / 2));
     }
     for pair in nodes.windows(2) {
         let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
@@ -370,7 +433,7 @@ pub(crate) fn materialize(
         let (x, y) = stair_floor.remove(selected);
         out.anchors.insert(name.clone(), [x, y, 0]);
     }
-    if generate.actors.is_none() && generate.items.is_none() {
+    if generate.actors.is_none() && generate.items.is_none() && generate.groups.is_empty() {
         return Ok(out);
     }
     // Placement: open floor away from every entry's clearing.
@@ -398,16 +461,12 @@ pub(crate) fn materialize(
         let chosen = (placement.next() % (last + 1) as u64) as usize;
         floor.swap(last, chosen);
     }
+    // Actors take the even lane; the pool first, then each group.
+    let mut lane: Vec<Cell> = floor.iter().step_by(2).copied().collect();
     if let Some(pool) = &generate.actors {
         let mut population = stream_rng(def, generate, seed, RandomStream::Population, pool)?;
-        let count = placement_count(
-            def.id,
-            "actor",
-            &mut population,
-            pool.count,
-            floor.len().div_ceil(2),
-        )?;
-        for (n, &(x, y)) in floor.iter().step_by(2).take(count as usize).enumerate() {
+        let count = placement_count(def.id, "actor", &mut population, pool.count, lane.len())?;
+        for (n, (x, y)) in lane.drain(..count as usize).enumerate() {
             out.actors.push(Actor {
                 creature: None,
                 anatomy: None,
@@ -426,6 +485,16 @@ pub(crate) fn materialize(
             });
         }
     }
+    place_groups(
+        def,
+        generate,
+        seed,
+        &geometry,
+        &room_centres,
+        lane,
+        first_actor,
+        &mut out,
+    )?;
     if let Some(pool) = &generate.items {
         let mut loot = stream_rng(def, generate, seed, RandomStream::Loot, pool)?;
         let count = placement_count(def.id, "item", &mut loot, pool.count, floor.len() / 2)?;
@@ -453,6 +522,96 @@ pub(crate) fn materialize(
         }
     }
     Ok(out)
+}
+
+/// Each group in turn: its own stream picks a room, and its members take the
+/// free actor-lane cells nearest that room's centre, nearest first and in lane
+/// order on ties. A group's identities follow those placed before it.
+#[allow(clippy::too_many_arguments)]
+fn place_groups(
+    def: &RegionDef,
+    generate: &Generate,
+    seed: u64,
+    geometry: &GeometryParameters,
+    rooms: &[Cell],
+    mut lane: Vec<Cell>,
+    first_actor: u64,
+    out: &mut RegionDef,
+) -> Result<(), Failure> {
+    for (index, group) in generate.groups.iter().enumerate() {
+        let mut rng = stream_rng(
+            def,
+            generate,
+            seed,
+            RandomStream::Groups,
+            &(geometry, index, group),
+        )?;
+        let count = placement_count(def.id, "group", &mut rng, group.count, lane.len())?;
+        let centre = *rng.pick(rooms);
+        let distance = |(x, y): Cell| (x - centre.0).abs().max((y - centre.1).abs());
+        let mut order: Vec<usize> = (0..lane.len()).collect();
+        order.sort_by_key(|&at| (distance(lane[at]), at));
+        let mut chosen: Vec<usize> = order.into_iter().take(count as usize).collect();
+        chosen.sort_unstable();
+        let members: Vec<Cell> = chosen.iter().map(|&at| lane[at]).collect();
+        for &at in chosen.iter().rev() {
+            lane.remove(at);
+        }
+        let pack = if group.pack {
+            Some(
+                generated_pack(def.id, index)
+                    .ok_or_else(|| fail(format!("Region {}: pack number overflow", def.id)))?,
+            )
+        } else {
+            None
+        };
+        let mut patrol = Vec::new();
+        if group.patrol >= 2 {
+            if let Some(&(x, y)) = members.first() {
+                let mut others: Vec<Cell> = rooms
+                    .iter()
+                    .copied()
+                    .filter(|&room| room != centre && room != (x, y))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                for last in (1..others.len()).rev() {
+                    let swap = (rng.next() % (last + 1) as u64) as usize;
+                    others.swap(last, swap);
+                }
+                patrol.push([x, y, 0]);
+                patrol.extend(
+                    others
+                        .into_iter()
+                        .take(group.patrol as usize - 1)
+                        .map(|(px, py)| [px, py, 0]),
+                );
+                if patrol.len() < 2 {
+                    patrol.clear();
+                }
+            }
+        }
+        for (n, (x, y)) in members.into_iter().enumerate() {
+            let id = first_actor + out.actors.len() as u64;
+            out.actors.push(Actor {
+                creature: None,
+                anatomy: None,
+                known_identities: vec![],
+                body: None,
+                velocity: None,
+                id,
+                at: [x, y, 0],
+                archetype: Some(rng.pick(&group.archetypes).clone()),
+                turn_ticks: None,
+                controller: "ai".into(),
+                ai: Some(group.ai.clone()),
+                pack,
+                home: None,
+                patrol: if n == 0 { patrol.clone() } else { Vec::new() },
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Whether every entry anchor of a materialized region reaches every other
@@ -762,5 +921,176 @@ mod tests {
         let mut sealed = def;
         sealed.anchors.clear();
         assert!(check(&sealed, &generate).is_err());
+    }
+
+    /// A 30x16 cave with a rat pool, coins, a patrolling wolf pack and a
+    /// lone sentry.
+    fn den(groups: &str) -> (RegionDef, Generate) {
+        let def: RegionDef = toml::from_str(&format!(
+            r#"
+            id = 5
+            name = "Den"
+            size = [30, 16, 2]
+            anchors = {{ west = [0, 8, 0], east = [29, 8, 0] }}
+            [generate]
+            generator = "rooms"
+            version = 2
+            rooms = [5, 8]
+            actors = {{ archetypes = ["rat"], ai = "wander", count = [2, 3] }}
+            items = {{ archetypes = ["coin"], count = [2, 4] }}
+            {groups}
+            "#
+        ))
+        .unwrap();
+        let generate = def.generate.clone().unwrap();
+        (def, generate)
+    }
+
+    const PACKS: &str = r#"groups = [
+        { archetypes = ["wolf", "wolf", "alpha"], ai = "hunt", count = [3, 4], pack = true, patrol = 4 },
+        { archetypes = ["sentry"], ai = "guard", count = [1, 1], patrol = 3 },
+    ]"#;
+
+    #[test]
+    fn groups_leave_geometry_the_pool_and_loot_where_they_were() {
+        let (def, plain) = den("");
+        let (_, grouped) = den(PACKS);
+        for seed in [0, 1, 7, 42, u64::MAX] {
+            let before = materialize(&def, &plain, seed, 100, 200).unwrap();
+            let after = materialize(&def, &grouped, seed, 100, 200).unwrap();
+            assert_eq!(before.walls, after.walls, "geometry, seed {seed}");
+            assert_eq!(
+                serde_json::to_value(&before.items).unwrap(),
+                serde_json::to_value(&after.items).unwrap(),
+                "loot, seed {seed}"
+            );
+            let pool = before.actors.len();
+            assert_eq!(
+                serde_json::to_value(&before.actors).unwrap(),
+                serde_json::to_value(&after.actors[..pool]).unwrap(),
+                "pool, seed {seed}"
+            );
+            assert!(after.actors.len() >= pool + 4);
+        }
+    }
+
+    #[test]
+    fn a_pack_group_starts_together_and_its_first_member_patrols() {
+        let (def, generate) = den(PACKS);
+        for seed in [0, 1, 7, 42, u64::MAX] {
+            let region = materialize(&def, &generate, seed, 100, 200).unwrap();
+            assert_eq!(
+                json(&region),
+                json(&materialize(&def, &generate, seed, 100, 200).unwrap())
+            );
+            let open = |[x, y, z]: [i32; 3]| z == 0 && !region.walls.contains(&[x, y, 0]);
+            let pack: Vec<_> = region
+                .actors
+                .iter()
+                .filter(|actor| actor.ai.as_deref() == Some("hunt"))
+                .collect();
+            assert!((3..=4).contains(&pack.len()), "seed {seed}");
+            // Identities follow the pool, in placement order.
+            let first = region.actors.len() - pack.len() - 1;
+            for (n, wolf) in pack.iter().enumerate() {
+                assert_eq!(wolf.id, 100 + (first + n) as u64);
+                assert_eq!(wolf.pack, Some(GENERATED_PACKS + 5 * 64));
+                assert!(open(wolf.at), "seed {seed}: {:?}", wolf.at);
+                assert!(["wolf", "alpha"].contains(&wolf.archetype.as_deref().unwrap()));
+            }
+            // Members take the free cells nearest one room's centre, so they
+            // stand close together.
+            let spread = |axis: usize| {
+                let values: Vec<_> = pack.iter().map(|wolf| wolf.at[axis]).collect();
+                values.iter().max().unwrap() - values.iter().min().unwrap()
+            };
+            assert!(spread(0) <= 6 && spread(1) <= 6, "seed {seed}: {pack:?}");
+            // The leader walks from where it stands through other rooms.
+            let patrol = &pack[0].patrol;
+            assert!((2..=4).contains(&patrol.len()), "seed {seed}");
+            assert_eq!(patrol[0], pack[0].at);
+            assert!(patrol.iter().all(|&point| open(point)));
+            assert_eq!(patrol.iter().collect::<BTreeSet<_>>().len(), patrol.len());
+            assert!(pack[1..].iter().all(|wolf| wolf.patrol.is_empty()));
+            // A group without `pack` is no pack, and its one member patrols.
+            let sentry = region.actors.last().unwrap();
+            assert_eq!(sentry.ai.as_deref(), Some("guard"));
+            assert_eq!(sentry.pack, None);
+            assert!((2..=3).contains(&sentry.patrol.len()));
+            assert_eq!(sentry.patrol[0], sentry.at);
+            let cells: BTreeSet<_> = region.actors.iter().map(|actor| actor.at).collect();
+            assert_eq!(cells.len(), region.actors.len(), "seed {seed}: shared cell");
+            let items: BTreeSet<_> = region.items.iter().map(|item| item.at).collect();
+            assert!(cells.is_disjoint(&items));
+        }
+    }
+
+    #[test]
+    fn editing_a_later_group_leaves_earlier_groups_in_place() {
+        let (def, generate) = den(PACKS);
+        let mut edited = generate.clone();
+        edited.groups[1].archetypes = vec!["owl".into()];
+        edited.groups[1].count = [2, 2];
+        for seed in [0, 42] {
+            let before = materialize(&def, &generate, seed, 100, 200).unwrap();
+            let after = materialize(&def, &edited, seed, 100, 200).unwrap();
+            let hunters = |region: &RegionDef| {
+                serde_json::to_value(
+                    region
+                        .actors
+                        .iter()
+                        .filter(|actor| actor.ai.as_deref() != Some("guard"))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap()
+            };
+            assert_eq!(hunters(&before), hunters(&after), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn group_shapes_are_checked_before_generation() {
+        let rejected = |groups: &str| {
+            let (def, generate) = den(groups);
+            check(&def, &generate).is_err()
+        };
+        assert!(!rejected(PACKS));
+        for group in [
+            r#"groups = [{ archetypes = [], ai = "hunt", count = [1, 1] }]"#,
+            r#"groups = [{ archetypes = ["wolf"], ai = "hunt", count = [0, 0] }]"#,
+            r#"groups = [{ archetypes = ["wolf"], ai = "hunt", count = [2, 1] }]"#,
+            r#"groups = [{ archetypes = ["wolf"], ai = "hunt", count = [1, 65] }]"#,
+            r#"groups = [{ archetypes = ["wolf"], ai = "hunt", count = [1, 1], patrol = 1 }]"#,
+            r#"groups = [{ archetypes = ["wolf"], ai = "hunt", count = [1, 1], patrol = 17 }]"#,
+            r#"groups = [{ archetypes = ["wolf"], ai = "hunt", count = [1, 1], packs = true }]"#,
+        ] {
+            let parsed = toml::from_str::<RegionDef>(&format!(
+                "id = 5\nname = \"Den\"\nsize = [30, 16, 2]\nanchors = {{ west = [0, 8, 0] }}\n[generate]\ngenerator = \"rooms\"\nversion = 2\nrooms = [5, 8]\n{group}\n"
+            ));
+            let refused = parsed.map_or(true, |def| {
+                check(&def, def.generate.as_ref().unwrap()).is_err()
+            });
+            assert!(refused, "{group}");
+        }
+        let many = (0..=MAX_GROUPS)
+            .map(|_| r#"{ archetypes = ["wolf"], ai = "hunt", count = [1, 1] }"#)
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(rejected(&format!("groups = [{many}]")));
+        // Every placed creature and item needs an identity in the region's range.
+        let crowded = (0..4)
+            .map(|_| r#"{ archetypes = ["wolf"], ai = "hunt", count = [1, 64] }"#)
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(rejected(&format!("groups = [{crowded}]")));
+    }
+
+    #[test]
+    fn generated_pack_numbers_are_distinct_and_above_authored_ones() {
+        assert_eq!(generated_pack(0, 0), Some(GENERATED_PACKS));
+        assert_eq!(generated_pack(5, 1), Some(GENERATED_PACKS + 321));
+        assert_ne!(generated_pack(5, 63), generated_pack(6, 0));
+        assert!(generated_pack(65_536, 63).is_some());
+        assert_eq!(generated_pack(u64::MAX, 0), None);
     }
 }

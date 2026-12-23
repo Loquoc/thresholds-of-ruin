@@ -3037,6 +3037,21 @@ struct Generate {
     actors: Option<crate::generator::ActorPool>,
     #[serde(with = "mapped")]
     items: Option<crate::generator::ItemPool>,
+    #[serde(
+        serialize_with = "mapped::serialize",
+        deserialize_with = "bounded_stored::<_, crate::generator::ActorGroup, { crate::generator::MAX_GROUPS }>"
+    )]
+    groups: Vec<crate::generator::ActorGroup>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "crate::generator::ActorGroup", deny_unknown_fields)]
+struct ActorGroup {
+    archetypes: Vec<String>,
+    ai: String,
+    count: [u32; 2],
+    pack: bool,
+    patrol: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -4558,6 +4573,7 @@ remote!(
     Actor => source::Actor,
     Generate => crate::generator::Generate,
     ActorPool => crate::generator::ActorPool,
+    ActorGroup => crate::generator::ActorGroup,
     ItemPool => crate::generator::ItemPool,
     WorldFamily => crate::procedural_world::WorldFamily,
     PlaceDef => source::PlaceDef,
@@ -4746,7 +4762,7 @@ struct RegionInput {
     #[serde(with = "mapped")]
     region: source::RegionDef,
 }
-const REGION_INPUT_FORMAT: u32 = 11;
+const REGION_INPUT_FORMAT: u32 = 12;
 pub(crate) fn encode_region_input(region: &source::RegionDef) -> Result<String, crate::Failure> {
     #[derive(Serialize)]
     struct Input<'a> {

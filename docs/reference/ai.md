@@ -651,7 +651,9 @@ range, a bound that never admits a farther cell. Beyond its range, as after a
 chase, it walks home by its remembered route; with no known route it wanders
 as if unbounded. A `home_range` of 0 lets it wander anywhere.
 
-**Packs.** Creatures with the same authored `pack` number form a pack. An idle
+**Packs.** Creatures with the same `pack` number form a pack: a region
+actor's authored number, below 2³¹; a [generated group](generation.md#independent-rooms-regions)
+with `pack = true`, numbered from 2³¹ up; or a script's `ctx:set_pack`. An idle
 exploring member follows the lowest-numbered pack-mate it can see whose number
 is below its own, if that one is alive and allied: farther than 3 steps,
 measured as for home, it walks toward it, and nearer it wanders within 3 of
@@ -707,6 +709,10 @@ reads through the stages above.
 - `ctx:set_home(actor, cell)` moves its [home](#home-packs-and-patrols).
 - `ctx:set_patrol(actor, cells)` gives it a patrol of up to 16 cells, starting
   at the first; an empty list or `nil` ends its patrol.
+- `ctx:set_pack(actor, number)` puts it in a [pack](#home-packs-and-patrols),
+  any whole number from 0 to 2³² − 1, and `nil` takes it out. `ctx:pack(actor)`
+  reads the number, or nil. A script may join any numbers, generated ones
+  included, so it can gather survivors into a new pack.
 
 The `alerted`, `engaged`, `fled`, `lost_target` and `heard`
 [hooks](scripting.md#hook-kinds) report the matching moments: a new alert, a

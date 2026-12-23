@@ -743,6 +743,34 @@ fn a_script_moves_a_creatures_home_and_sets_and_ends_its_patrol() {
 }
 
 #[test]
+fn a_pack_effect_puts_a_creature_in_a_pack_or_none() {
+    let Arena {
+        mut game,
+        heroes,
+        foes,
+    } = arena(test_creatures::species(), &[], &[], &[(1, 3)], &[(7, 3)]);
+    let host = scripted(&mut game, vec![]);
+    let creature = foes[0];
+    let before = untouched_turn(&game, creature);
+    let pack = |actor, pack| ScriptEffect::SetPack { actor, pack };
+    assert!(apply(&mut game, &host, vec![pack(creature, Some(7))]).is_empty());
+    // Like the other AI effects, it changes what the creature wants, not its turn.
+    assert_eq!(untouched_turn(&game, creature), before);
+    assert_eq!(game.actors[&creature].behavior.haunt.pack, Some(7));
+    let view = crate::scripting::ScriptView {
+        game: &game,
+        state: game.script.as_ref().unwrap(),
+    };
+    assert_eq!((view.pack(creature), view.pack(heroes[0])), (Some(7), None));
+    assert!(apply(&mut game, &host, vec![pack(creature, None)]).is_empty());
+    assert_eq!(game.actors[&creature].behavior.haunt.pack, None);
+    assert_eq!(
+        apply(&mut game, &host, vec![pack(heroes[0], Some(7))]),
+        rejected("actor has no AI")
+    );
+}
+
+#[test]
 fn home_and_patrol_effects_need_a_creature_and_known_cells() {
     let Arena {
         mut game,

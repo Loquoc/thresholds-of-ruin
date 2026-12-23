@@ -310,6 +310,13 @@ fn register_queries<'scope>(
                 tor_simulation::ai::State::Flee => "flee",
             }))
     });
+    method!(ctx, scope, "pack", |lua, a| {
+        b.query()?;
+        match b.view.pack(values::actor(&arg(&a, 0))?) {
+            Some(pack) => values::exact(lua, u64::from(pack)),
+            None => Ok(LuaValue::Nil),
+        }
+    });
     method!(ctx, scope, "carried", |lua, a| {
         b.query()?;
         let actor = values::actor(&arg(&a, 0))?;
@@ -657,6 +664,17 @@ fn register_effects<'scope>(
             )));
         }
         b.effect(ScriptEffect::SetPatrol { actor, points })
+    });
+    method!(ctx, scope, "set_pack", |_lua, a| {
+        let actor = values::actor(&arg(&a, 0))?;
+        let pack = match arg(&a, 1) {
+            LuaValue::Nil => None,
+            value => Some(
+                u32::try_from(values::count(&value, "pack")?)
+                    .map_err(|_| mlua::Error::runtime("a pack is a number from 0 to 4294967295"))?,
+            ),
+        };
+        b.effect(ScriptEffect::SetPack { actor, pack })
     });
     method!(ctx, scope, "win", |_lua, a| {
         let actor = optional_actor(&arg(&a, 0))?;

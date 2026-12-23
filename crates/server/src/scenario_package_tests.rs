@@ -3586,6 +3586,77 @@ fn region_actors_carry_their_pack_home_and_patrol() {
             failure.message
         );
     }
+    // Generated groups own the numbers from GENERATED_PACKS up.
+    let highest = crate::generator::GENERATED_PACKS - 1;
+    assert!(build(&|actor| actor.pack = Some(highest)).is_ok());
+    let failure = build(&|actor| actor.pack = Some(highest + 1)).unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains("authored pack number must be below"),
+        "{}",
+        failure.message
+    );
+}
+
+#[test]
+fn generated_groups_enter_the_game_as_packs_with_a_patrolling_leader() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/tests/generated-filler");
+    let template = read_package(&root).unwrap();
+    let mut manifest = template.manifest.clone();
+    manifest
+        .characters
+        .iter_mut()
+        .find(|c| c.id == 1)
+        .unwrap()
+        .anchor = "2/west".into();
+    let mut regions = template.region_defs().unwrap();
+    let cave = regions.iter_mut().find(|region| region.id == 2).unwrap();
+    cave.generate.as_mut().unwrap().groups = vec![crate::generator::ActorGroup {
+        archetypes: vec!["rat".into()],
+        ai: "wander".into(),
+        count: [3, 3],
+        pack: true,
+        patrol: 3,
+    }];
+    let package = Package::from_parts_scripted(
+        manifest,
+        regions,
+        &template.rules_source,
+        template.scripts.clone(),
+    )
+    .unwrap();
+    let index = package.index(42).unwrap();
+    let generated = index.region(&package, 2).unwrap();
+    let pack = crate::generator::generated_pack(2, 0).unwrap();
+    let members: Vec<_> = generated
+        .actors
+        .iter()
+        .filter(|actor| actor.pack == Some(pack))
+        .collect();
+    assert_eq!(members.len(), 3);
+    assert!(members[0].patrol.len() >= 2);
+    let game = package.build(42, true).unwrap();
+    let mut shared = tor_simulation::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+    let shared = serde_json::to_value(shared).unwrap();
+    let table = snapshot["actors"].as_u64().unwrap() as usize;
+    let cell = |[x, y, z]: [i32; 3]| serde_json::to_value(super::loc(2, [x, y, z])).unwrap();
+    for (n, member) in members.iter().enumerate() {
+        let haunt = &crate::checkpoint_fixture::actor(&shared, table, &member.id.to_string())
+            ["behavior"]["haunt"];
+        assert_eq!(haunt["pack"], pack, "member {n}");
+        assert_eq!(haunt["home"], cell(member.at), "member {n}");
+        if n == 0 {
+            let points: Vec<_> = member.patrol.iter().map(|&at| cell(at)).collect();
+            assert_eq!(
+                haunt["patrol"],
+                serde_json::json!({ "points": points, "next": 0 })
+            );
+        } else {
+            assert!(haunt.get("patrol").is_none(), "member {n}: {haunt}");
+        }
+    }
 }
 
 #[test]

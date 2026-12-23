@@ -1053,6 +1053,7 @@ impl Game {
             }
             ScriptEffect::SetHome { actor, at } => self.script_set_home(*actor, *at)?,
             ScriptEffect::SetPatrol { actor, points } => self.script_set_patrol(*actor, points)?,
+            ScriptEffect::SetPack { actor, pack } => self.script_set_pack(*actor, *pack)?,
         }
         Ok(())
     }
