@@ -4425,6 +4425,13 @@ fn place_segments(rig: &Rig, a: &Anim, joints: &mut Query<&mut Transform, Withou
                 };
                 (flare, gather, reach)
             });
+            // The rare dramatic death has one last surge before the same
+            // extinguishing/scattering pose. Reuse the existing core, aura
+            // and flame charge rather than replaying a gameplay effect.
+            let last_surge = a
+                .dead
+                .map_or(0.0, |phase| 2.0 * a.death_motion.beats(phase).1);
+            let flare = flare.max(last_surge);
             // The core braces instead of lunging with the reaching fan.
             let body_strike = if freezing_touch { 0.34 * reach } else { strike };
             let live_core = Vec3::new(

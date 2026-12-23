@@ -353,6 +353,79 @@ mod tests {
     }
 
     #[test]
+    fn dramatic_floaters_surge_then_rejoin_the_shared_settled_pose() {
+        use crate::creatures::animation::DeathMotion;
+        use crate::creatures::rogue_tests::animate_look;
+
+        for model in [CreatureModel::Ice, CreatureModel::Wisp] {
+            let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+            let rig = app.world().get::<Rig>(root).unwrap();
+            let core = rig.joint(J::Core).unwrap();
+            let motes = rig.segments.clone();
+            let mut parts = vec![core];
+            parts.extend(motes.iter().copied());
+            if let Some(flames) = &rig.wisp_flames {
+                parts.extend(flames.iter().copied());
+            }
+            for arm in [J::ArmL, J::ArmR] {
+                parts.extend(rig.joint(arm));
+            }
+            let sample = |app: &App| {
+                let center = app.world().get::<Transform>(core).unwrap();
+                let radius = motes
+                    .iter()
+                    .map(|m| {
+                        let offset = app.world().get::<Transform>(*m).unwrap().translation
+                            - center.translation;
+                        offset.with_y(0.0).length()
+                    })
+                    .sum::<f32>()
+                    / motes.len() as f32;
+                (center.scale, radius)
+            };
+            let snapshot = |app: &App| {
+                parts
+                    .iter()
+                    .map(|part| *app.world().get::<Transform>(*part).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let live = sample(&app);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.preview_death(DeathMotion::Dramatic);
+                anim.dead = Some(0.37);
+            }
+            app.update();
+            let surge = sample(&app);
+            assert!(
+                surge.0.min_element() > live.0.min_element() * 1.10,
+                "{model:?}: the core should swell"
+            );
+            assert!(
+                surge.1 > live.1 + 0.14,
+                "{model:?}: the aura should fan outward"
+            );
+            app.world_mut().get_mut::<Anim>(root).unwrap().dead = Some(1.0);
+            app.update();
+            let settled = snapshot(&app);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.preview_death(DeathMotion::Collapse);
+                anim.dead = Some(1.0);
+            }
+            app.update();
+            for (actual, expected) in snapshot(&app).iter().zip(&settled) {
+                assert!(
+                    actual.translation.abs_diff_eq(expected.translation, 1e-5)
+                        && actual.scale.abs_diff_eq(expected.scale, 1e-5)
+                        && actual.rotation.abs_diff_eq(expected.rotation, 1e-5),
+                    "{model:?}: dramatic energy must fully dissipate"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn floater_motes_form_an_aura_before_the_first_update() {
         for model in [CreatureModel::Ice, CreatureModel::Wisp] {
             let (world, rig, _, _) = spawn_one(&Look::of(model, 42));
