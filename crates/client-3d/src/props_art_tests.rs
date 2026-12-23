@@ -531,3 +531,32 @@ fn persistent_surface_is_part_of_ground_and_held_cache_keys_not_a_display_label(
         assert_ne!(amber.parts[0].mesh.id(), crimson.parts[0].mesh.id());
     }
 }
+
+#[test]
+fn uniform_tube_omits_only_unneeded_pigment_samples_on_straight_surface() {
+    let path = [Vec3::ZERO, Vec3::Y * 0.12, Vec3::Y * 0.24];
+    let radii = [Vec2::new(0.025, 0.018); 3];
+    let color = Vec3::new(0.35, 0.5, 0.65);
+    let mut mapped = Builder {
+        smooth: true,
+        ..default()
+    };
+    let mut uniform = mapped.empty_like();
+    mapped.tube(&path, &radii, 16, &|_, _, _| color);
+    uniform.tube_uniform(&path, &radii, 16, color);
+    assert!(uniform.surface_triangles().count() < mapped.surface_triangles().count());
+    let (min_a, max_a) = mapped.bounds();
+    let (min_b, max_b) = uniform.bounds();
+    assert!(min_a.abs_diff_eq(min_b, 1e-6) && max_a.abs_diff_eq(max_b, 1e-6));
+    for i in 1..24 {
+        for dir in [Vec3::X, Vec3::Z, Vec3::new(1.0, 0.0, 1.0).normalize()] {
+            let origin = Vec3::Y * (i as f32 * 0.01);
+            let old = mapped.outer_surface(origin, dir).unwrap();
+            let new = uniform.outer_surface(origin, dir).unwrap();
+            assert!(
+                old.abs_diff_eq(new, 1e-6),
+                "{origin:?}/{dir:?}: {old:?}/{new:?}"
+            );
+        }
+    }
+}

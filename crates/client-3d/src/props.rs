@@ -3064,6 +3064,25 @@ impl Builder {
         self.tube_framed(path, radii, sides, paint, None);
     }
 
+    /// Uniform pigment needs only the geometric curvature samples. Keep
+    /// the same default carried frame as a painted tube.
+    pub(crate) fn tube_uniform(
+        &mut self,
+        path: &[Vec3],
+        radii: &[Vec2],
+        sides: usize,
+        color: Vec3,
+    ) {
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Linear([color; 2]),
+            None,
+            TubeStyle::Closed,
+        );
+    }
+
     /// A tube whose first radius (across) starts along `across` rather than
     /// the world's x axis, for flat shapes that must lie a particular way.
     pub(crate) fn tube_framed(
