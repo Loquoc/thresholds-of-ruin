@@ -17,6 +17,6 @@
     "scripts/lessons.luau": "e8d275d9831b5183316c5885568692af1cf7ea4c346405fedf0d9ce70ec46c6e"
   },
   "regions": 6,
-  "model_hash": "a55bf5e06775b2ca112e2d8522d0975f9fb748e3aa8ee9297501d17750afa25e",
+  "model_hash": "0f5030f7cd526f9413071d4d3a9890094db8b658b300de8a1cd68b4d01615d7d",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

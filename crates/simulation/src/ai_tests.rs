@@ -254,6 +254,9 @@ pub(super) fn paid_fixture(magical: bool, fear: bool) -> Game {
             },
         });
     }
+    // These tests pin paid attack selection from range; the fixture's ray
+    // deals less than its melee attack, so the combat lookahead would close in.
+    foe.behavior.lookahead = false;
     configured_game(hero, foe, paid_probe_rules())
 }
 pub(super) fn basic(target: ActorId) -> Action {
@@ -348,6 +351,10 @@ fn ranged_specialist_fixture_with_modifiers(
         }
     }
     foe.modifiers.extend(modifiers);
+    // These tests pin the reposition step itself. The fixture's ray deals less
+    // than its melee attack, so the combat lookahead would keep it in melee
+    // (see `ai_lookahead_arena_tests.rs`).
+    foe.behavior.lookahead = false;
     configured_game(test_creatures::species(), foe, paid_probe_rules())
 }
 
@@ -1748,6 +1755,9 @@ fn data_ability_game(reverse: bool) -> Game {
     if reverse {
         document.abilities.reverse();
     }
+    // Authored priority picks the attack from range here; the combat
+    // lookahead would close in for the stronger melee attack instead.
+    foe.behavior.lookahead = false;
     configured_game(
         test_creatures::species(),
         foe,

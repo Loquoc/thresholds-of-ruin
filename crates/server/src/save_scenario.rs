@@ -2131,6 +2131,8 @@ struct BehaviorPolicy {
     #[serde(deserialize_with = "stored_home_range")]
     home_range: u32,
     pack: bool,
+    lookahead: bool,
+    hoard: bool,
 }
 
 fn stored_home_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -4780,7 +4782,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 42;
+const CONTENT_PACKAGE_FORMAT: u32 = 43;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.
@@ -4933,7 +4935,7 @@ mod ordered_strike_save_tests {
             tor_simulation::limits::NUMERIC as u64 + 1,
             u64::MAX,
         ] {
-            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true, "threat_targeting":true, "bravery":50, "danger_percent":30, "use_ground":true, "ambush":false, "ranged_style":"keep_distance", "home_range":12, "pack":true});
+            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true, "threat_targeting":true, "bravery":50, "danger_percent":30, "use_ground":true, "ambush":false, "ranged_style":"keep_distance", "home_range":12, "pack":true, "lookahead":true, "hoard":true});
             assert_eq!(
                 crate::storage::codec::strict::<Owned<crate::creature_authoring::BehaviorPolicy>>(
                     &serde_json::to_vec(&value).unwrap()

@@ -224,7 +224,57 @@ cell, and preserves the admitted ability's effective range. Unsupported cases
 fall back to the ordinary policy rather than reading hidden topology. The actor
 replans next turn; this is not a route planner or guaranteed safety. A
 keep-distance creature repeats the step while its target closes in; see
-[keeping range](#judgment).
+[keeping range](#judgment). With the [combat lookahead](#combat-lookahead), the
+step out is taken only when the ranged attack pays for it.
+
+## Combat lookahead
+
+A species' `lookahead` (default on) lets an engaged creature weigh attacking
+now against stepping to a cell where a better attack becomes usable. It
+compares at most two options, with no recursion and no draw:
+
+- **In melee**, when the [ranged positioning](#conservative-ranged-positioning)
+  step out is on offer, the melee attack it would make now against the step
+  followed by the ranged attack.
+- **Out of melee**, when it can attack its target from where it stands with a
+  sight-range attack, that attack against closing in on the same region and
+  level to its first affordable melee ability, in authored priority order.
+
+Each attack is valued by its expected damage per use, estimated from the
+creature's own frozen plan: its own check bonus and damage dice, against the
+ruleset's `base_defense` wherever the target's defense takes part, and
+against an unmodified 3d6 roll in an opposed check; edges are ignored. The
+target's real defenses, resistances, health and inventory are never read. The
+moving option is valued as three uses of the better attack after the steps
+there; the attack usable now is valued over the same time, and a tie keeps it.
+Only an attack whose every effect is damage, with no riders, can be valued.
+Any other attack, such as a fright or a theft, a check the target rolls, a
+thrown or fired projectile or a device, leaves the ordinary choice unchanged,
+so the lookahead never trades away an effect it cannot weigh against damage.
+
+Closing in takes the first step of the creature's remembered route, or of a
+free-side approach when [group tactics](#group-tactics) assign one, and never
+leaves a narrow passage the creature is holding while outnumbered. A
+keep-distance step from a target that is closing in, or from a remembered
+dangerous foe, comes before the lookahead; that is the style's choice.
+
+## Hoarding
+
+A greedy species that collects Gold (`disposition = "greedy"` and `gold`)
+hoards it when its `hoard` setting is on (the default). Its hoard is its
+[home](#home-packs-and-patrols) cell.
+
+- While idle and unthreatened, after collecting the Gold it knows of, a
+  hoarder carrying Gold walks home by its remembered route and leaves the Gold
+  there, one stack per turn. It does not step next to a visible foe to do so.
+- It leaves Gold lying on its own hoard where it is, rather than collecting it
+  again.
+- It fights a visible foe within 4 king moves of the hoard even while other
+  Gold is in view; elsewhere a greedy creature still goes for Gold first.
+
+The hoard is a fact about the creature itself, and the Gold it carries is its
+own inventory, so hoarding reads nothing undisclosed. Nothing new is saved:
+home and inventory already are.
 
 ## Limited two-step retreat
 
@@ -679,7 +729,11 @@ reports their totals. The bench also counts the decisions each
 `ai_line_sidesteps` and `ai_ally_retreats`; and the [judgment](#judgment)
 decisions: `ai_doors_closed`, `ai_choke_holds`, `ai_ambush_waits`,
 `ai_kite_steps`, `ai_target_changes` (an engagement moved from one foe to
-another) and `ai_morale_flights` (flight that only morale caused). Two event
+another) and `ai_morale_flights` (flight that only morale caused); the
+[combat lookahead](#combat-lookahead) decisions `ai_lookahead_holds` (a melee
+attack preferred to stepping out) and `ai_lookahead_closes` (a step toward a
+target preferred to attacking from range); and `ai_hoard_drops`, Gold left at a
+[hoard](#hoarding). Two event
 counts complete them: `ai_deaths_witnessed`, per witness, and
 `ai_dangerous_foes`. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
 judge small maps by them.

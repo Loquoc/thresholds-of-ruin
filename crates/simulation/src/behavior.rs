@@ -103,6 +103,12 @@ pub struct BehaviorPolicy {
     pub home_range: u32,
     /// When idle, keep near the pack's leader, if it belongs to a pack.
     pub pack: bool,
+    /// In combat, weigh attacking now against stepping to a cell with a
+    /// better attack, by the expected damage of its own attacks.
+    pub lookahead: bool,
+    /// A greedy creature carries the gold it collects home, leaves it
+    /// there, and fights a foe that comes near the hoard.
+    pub hoard: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -129,6 +135,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             ranged_style: RangedStyle,
             home_range: u32,
             pack: bool,
+            lookahead: bool,
+            hoard: bool,
         }
         let fields: Fields = crate::bounded::named_map(d)?;
         let policy = Self {
@@ -152,6 +160,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             ranged_style: fields.ranged_style,
             home_range: fields.home_range,
             pack: fields.pack,
+            lookahead: fields.lookahead,
+            hoard: fields.hoard,
         };
         if !policy.valid() {
             return Err(serde::de::Error::custom("invalid behavior policy"));
@@ -182,6 +192,8 @@ impl Default for BehaviorPolicy {
             ranged_style: RangedStyle::KeepDistance,
             home_range: DEFAULT_HOME_RANGE,
             pack: true,
+            lookahead: true,
+            hoard: true,
         }
     }
 }

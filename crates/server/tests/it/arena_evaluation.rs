@@ -266,6 +266,13 @@ fn funded_ranged_positioning_reopens_exact_actor_states_and_next_decision() {
     });
     edit("scenario.toml", &|value| {
         value["arena"]["participants"] = toml::Value::Array(vec![1.into(), 4.into()]);
+        // The arcanist's melee (1d6 per 100 ticks) outdoes its spark lance
+        // (1d6+1 per 200), so the combat lookahead would keep it in melee;
+        // this replay pins the step out and the paid cast.
+        value["creatures"]["species"]["human"]["behavior"]
+            .as_table_mut()
+            .unwrap()
+            .insert("lookahead".into(), false.into());
     });
     // Compile the authored fixture through the genuine validator, not edited
     // certificates or a private runtime mutation of the behavior under test.

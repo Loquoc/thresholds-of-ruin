@@ -639,6 +639,9 @@ fn ranged_caster(style: crate::behavior::RangedStyle) -> Arena {
     use crate::rules::{Modifier, ModifierOp, Scope};
     let mut species = test_creatures::species();
     species.behavior.ranged_style = style;
+    // The ray deals less than the melee attack; these tests pin the style's
+    // step, not the combat lookahead's choice to close in.
+    species.behavior.lookahead = false;
     for op in [
         ModifierOp::GrantAbility {
             ability: AbilityId::new("fixture_mana_ray").unwrap(),

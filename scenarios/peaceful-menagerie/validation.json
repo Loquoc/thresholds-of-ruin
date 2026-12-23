@@ -16,6 +16,6 @@
     "scenario.toml": "22d94aa157b807d9c2dc07db1c94f195a1547751bbba4251c45c0fadc8de092c"
   },
   "regions": 1,
-  "model_hash": "028808de39fdee3e8c9b8445a509d971b5f954ab403d3806aff494b2b77ff544",
+  "model_hash": "7b187f26631f7d2fa722c5488aeaadd7aba32e6de00c799a83635cb64560fdd6",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

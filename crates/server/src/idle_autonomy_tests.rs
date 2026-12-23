@@ -240,6 +240,8 @@ fn all_fifteen_rogue_species_compile_exact_defaults_and_only_named_flee_override
             expected_behavior["ranged_style"] = json!("keep_distance");
             expected_behavior["home_range"] = json!(12);
             expected_behavior["pack"] = json!(true);
+            expected_behavior["lookahead"] = json!(true);
+            expected_behavior["hoard"] = json!(true);
             assert_eq!(
                 serde_json::to_value(package.manifest.creatures.species[&species].behavior)
                     .unwrap(),

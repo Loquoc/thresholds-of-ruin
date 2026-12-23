@@ -284,6 +284,14 @@ work_counters! {
     ai_ambush_waits,
     /// Steps back from an approaching target that keep it in range.
     ai_kite_steps,
+    /// Melee attacks the combat lookahead preferred to stepping out for a
+    /// ranged attack.
+    ai_lookahead_holds,
+    /// Steps toward a target the combat lookahead preferred to attacking
+    /// from range.
+    ai_lookahead_closes,
+    /// Gold a greedy creature left at its hoard.
+    ai_hoard_drops,
     /// Decisions that moved an engagement from one foe to another.
     ai_target_changes,
     /// Flee decisions that only morale caused, not the authored threshold.
@@ -305,6 +313,9 @@ pub(crate) enum Tactic {
     ChokeHold,
     Ambush,
     KeepDistance,
+    MeleeHold,
+    CloseIn,
+    HoardDrop,
 }
 
 fn add(counter: impl FnOnce(&Counters) -> &Cell<usize>, amount: usize) {
@@ -381,6 +392,9 @@ pub(crate) fn ai_committed(decision: AiCommitted) {
         Some(Tactic::ChokeHold) => add(|c| &c.ai_choke_holds, 1),
         Some(Tactic::Ambush) => add(|c| &c.ai_ambush_waits, 1),
         Some(Tactic::KeepDistance) => add(|c| &c.ai_kite_steps, 1),
+        Some(Tactic::MeleeHold) => add(|c| &c.ai_lookahead_holds, 1),
+        Some(Tactic::CloseIn) => add(|c| &c.ai_lookahead_closes, 1),
+        Some(Tactic::HoardDrop) => add(|c| &c.ai_hoard_drops, 1),
     }
     add(|c| &c.ai_target_changes, usize::from(target_changed));
     add(|c| &c.ai_morale_flights, usize::from(morale_flight));

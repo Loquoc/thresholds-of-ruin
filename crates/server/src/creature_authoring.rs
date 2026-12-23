@@ -506,6 +506,8 @@ pub struct BehaviorPolicy {
     pub ranged_style: RangedStyle,
     pub home_range: u32,
     pub pack: bool,
+    pub lookahead: bool,
+    pub hoard: bool,
 }
 impl<'de> Deserialize<'de> for BehaviorPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -552,6 +554,10 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             home_range: u32,
             #[serde(default = "default_true")]
             pack: bool,
+            #[serde(default = "default_true")]
+            lookahead: bool,
+            #[serde(default = "default_true")]
+            hoard: bool,
         }
         let fields: Fields = named_map(d)?;
         if fields.memory_ticks > s::limits::NUMERIC as u64 || fields.flee_percent > 100 {
@@ -590,6 +596,8 @@ impl<'de> Deserialize<'de> for BehaviorPolicy {
             ranged_style: fields.ranged_style,
             home_range: fields.home_range,
             pack: fields.pack,
+            lookahead: fields.lookahead,
+            hoard: fields.hoard,
         })
     }
 }
@@ -643,6 +651,8 @@ impl Default for BehaviorPolicy {
             ranged_style: default_ranged_style(),
             home_range: default_home_range(),
             pack: true,
+            lookahead: true,
+            hoard: true,
         }
     }
 }
@@ -679,6 +689,8 @@ impl BehaviorPolicy {
             },
             home_range: self.home_range,
             pack: self.pack,
+            lookahead: self.lookahead,
+            hoard: self.hoard,
         }
     }
 }
@@ -2077,6 +2089,34 @@ mod awareness_authoring_tests {
             (256, true)
         );
         assert!(compiled(Some(json!({ "home_range": 257 }))).is_err());
+    }
+
+    #[test]
+    fn lookahead_and_hoard_default_on_and_compile_authored_opt_outs() {
+        let compiled = |behavior: Option<serde_json::Value>| {
+            let mut source = super::ordered_strike_authoring_tests::source();
+            if let Some(behavior) = behavior {
+                source["species"]["sequence_test"]["behavior"] = behavior;
+            }
+            let authored: Catalog = serde_json::from_value(source)?;
+            let id = SpeciesId::new("sequence_test").unwrap();
+            let catalog = authored
+                .compile(super::ordered_strike_authoring_tests::rules())
+                .unwrap();
+            let policy = catalog.content.catalog().species[&id].behavior;
+            Ok::<_, serde_json::Error>((policy.lookahead, policy.hoard))
+        };
+        assert_eq!(compiled(None).unwrap(), (true, true));
+        assert_eq!(
+            compiled(Some(json!({ "lookahead": false }))).unwrap(),
+            (false, true)
+        );
+        assert_eq!(
+            compiled(Some(json!({ "hoard": false }))).unwrap(),
+            (true, false)
+        );
+        assert!(compiled(Some(json!({ "hoard": "yes" }))).is_err());
+        assert!(compiled(Some(json!({ "lookahead": 1 }))).is_err());
     }
 
     #[test]

@@ -772,3 +772,38 @@ defaults. The remaining open decisions take the proposed values:
     run's relations; RegionInput records the region actor fields. The scenario
     format stays 39 and the ruleset is unchanged, as in the earlier steps:
     older builds' strict parsers already refuse the new fields.
+- **Step 6, combat lookahead and hoarding (3e, 4e):** implemented and on by
+  default ([combat lookahead](../reference/ai.md#combat-lookahead),
+  [hoarding](../reference/ai.md#hoarding)). An engaged creature weighs its
+  attack now against stepping to a better attack cell by its own attacks'
+  expected damage, and a greedy creature carries the Gold it collects home,
+  leaves it there and fights a foe near it. On `active-mobs` the AI command
+  median rose 2.7%, within the 5% budget and not separated from noise, with
+  every count unchanged
+  ([performance](../development/performance.md#combat-lookahead-and-hoarding-december-23-2026)).
+  The Rogue study is unchanged: 109 of 130 ratios within ±35%, the same
+  results as step 5. Rogue's ranged monster attacks are a gaze that confuses
+  and a breath the target dodges, neither of which the estimate values, and
+  the study's arena holds no Gold to hoard.
+  Needs (4d) wait, as the proposal advises, until homes, patrols and packs
+  have been seen in play. Departures from the proposal:
+  - The lookahead compares two options, not three. In melee it weighs the
+    attack now against the existing step out to a ranged attack; out of melee
+    it weighs a sight-range attack now against closing in to melee. Stepping
+    back stays the `keep_distance` style's and the dangerous-foe rule's call,
+    which come first, since the estimate values nothing about the foe.
+  - Assumed defenses are the ruleset's `base_defense`, and an opposed roll an
+    unmodified 3d6; edges are ignored. Only attacks made wholly of damage,
+    with no riders, are valued. Any other attack (a fright, a check the target
+    rolls, a projectile or a device) leaves the earlier choice unchanged: a
+    first version valued a fright's damage as nothing and dropped it to close
+    in, which existing arena tests caught.
+  - A melee attack that is not yet in reach is valued from a plan compiled
+    without the reach check, used only for the estimate and never admitted.
+  - The hoard is the creature's home cell, so hoarding saves nothing new.
+    Defending it means fighting a visible foe within 4 king moves of the
+    hoard even while other Gold is in view; walking back after a chase is home
+    range's work from step 5.
+  - Compatibility: the save and ContentPackage formats record the species'
+    `lookahead` and `hoard`. The scenario format stays 39 and the ruleset is
+    unchanged, as in the earlier steps.

@@ -169,6 +169,7 @@ impl Game {
                     crate::behavior::Disposition::Mean => true,
                     crate::behavior::Disposition::Greedy => {
                         self.exposed_to_visible_hostile(id, view.location, view)
+                            || candidate.is_some_and(|foe| self.near_hoard(id, foe.location))
                             || !gold_choice.has_action_or_choose(|| {
                                 self.choose_known_gold(id, view, &ai.profile, route)
                             })
@@ -298,6 +299,9 @@ impl Game {
                                 )
                             })
                     });
+                let lookahead = self.actors[&id]
+                    .behavior_policy()
+                    .is_some_and(|policy| policy.lookahead);
                 if let Some((direction, kept)) = self.ai_ranged_reposition(
                     id,
                     target,
@@ -306,6 +310,22 @@ impl Game {
                     view,
                     keep,
                 ) {
+                    // A step out of melee only for a ranged attack that pays
+                    // for the step; kiting a closing foe is the style's call.
+                    if lookahead && !kept {
+                        if let Some(AiChoice::Frozen(plan)) = self.lookahead_melee_instead(
+                            id,
+                            target,
+                            direction,
+                            &snapshot.sight,
+                            view,
+                        ) {
+                            return Some(AiChoice::TacticFrozen(
+                                plan,
+                                crate::diagnostics::Tactic::MeleeHold,
+                            ));
+                        }
+                    }
                     return Some(if kept {
                         AiChoice::Tactic(
                             Action::Move(direction),
@@ -322,6 +342,18 @@ impl Game {
                     view,
                     super::AttackSelectionMode::Engage,
                 ) {
+                    if lookahead && !keep {
+                        if let Some(step) = self.lookahead_close_in(
+                            id,
+                            ai,
+                            target,
+                            &ability,
+                            view,
+                            search.as_deref_mut(),
+                        ) {
+                            return Some(step);
+                        }
+                    }
                     return Some(ability);
                 }
                 if let Some(direction) =

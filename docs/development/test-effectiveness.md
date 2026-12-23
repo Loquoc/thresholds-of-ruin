@@ -3557,3 +3557,32 @@ exhausted search sweep). After both fixes, seeds 8 and 11 still fail one way:
 a step the server executed as asked reached a different cell key than the
 walkthrough's recorded floor graph expected. That is unresolved, and it is
 not counted as a defect.
+
+## A combat estimate that valued a fright as nothing
+
+Step 6 of the [AI behavior plan](../plans/ai-behavior.md) lets an engaged
+creature weigh attacking now against closing in, by its attacks' expected
+damage. The first version counted effects other than damage as nothing, so a
+creature whose ranged attack was a fright valued it at zero and always closed
+in to melee instead. Two existing methods caught it during development, before
+anything was published:
+`arena_run::stopping_cancels_paid_preparation_without_refunding_its_start_charge`
+in the simulation integration tests, which expects a creature at range to start
+its paid fright, and
+`wizard::privileged_creature_inspection_is_authorized_readonly_and_reconstructed`
+in the server integration tests, which inspects a creature during that
+preparation. Both saw a move instead. This is a production defect caught during
+development, with one root cause behind two distinct methods. The estimate now
+values only attacks made wholly of damage, with no riders, and leaves any other
+attack to the earlier choice. Both methods pass unchanged, and
+`ai::judgment::lookahead_tests::a_caster_keeps_a_fright_the_estimate_cannot_weigh`
+owns the rule; it failed before the fix with the creature moving instead of
+frightening. Each original method failed once before the fix.
+
+In the same change, one existing server method,
+`arena_evaluation::funded_ranged_positioning_reopens_exact_actor_states_and_next_decision`,
+failed because its arcanist's melee attack outdoes its spark lance, so the
+lookahead rightly kept it in melee. The method exists to replay a step out
+and a paid cast, so its authored fixture now switches the lookahead off. Five
+simulation fixtures were pinned the same way for the same reason. These are
+stale tests under an approved behavior change, not defects.

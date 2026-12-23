@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (113, 39, "interactions-v74", 27, 11, 42, "tor-arena-run-v7")
+        (114, 39, "interactions-v74", 27, 11, 43, "tor-arena-run-v7")
     );
 }
 
@@ -560,7 +560,7 @@ fn phase5_stored_supply_definition_requires_a_named_object() {
 fn stored_behavior_names_every_disposition_and_compiles_it() {
     use tor_simulation::behavior::Disposition;
     let decode = |name: &str| {
-        let value = serde_json::json!({"disposition":name,"idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":true,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance","home_range":12,"pack":true});
+        let value = serde_json::json!({"disposition":name,"idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":true,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance","home_range":12,"pack":true,"lookahead":true,"hoard":true});
         serde_json::from_slice::<super::Owned<crate::creature_authoring::BehaviorPolicy>>(
             &serde_json::to_vec(&value).unwrap(),
         )
@@ -579,7 +579,7 @@ fn stored_behavior_names_every_disposition_and_compiles_it() {
 
 #[test]
 fn stored_behavior_and_interaction_have_independent_required_shapes() {
-    let behavior = serde_json::json!({"disposition":"passive","idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":false,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance","home_range":12,"pack":true});
+    let behavior = serde_json::json!({"disposition":"passive","idle":"wait","memory_ticks":1000,"doors":false,"care":false,"equipment":false,"loot":false,"gold":false,"flee_percent":25,"investigate":true,"alarm":true,"group_tactics":true,"threat_targeting":true,"bravery":50,"danger_percent":30,"use_ground":true,"ambush":false,"ranged_style":"keep_distance","home_range":12,"pack":true,"lookahead":true,"hoard":true});
     let decode = |value: &serde_json::Value| {
         serde_json::from_slice::<super::Owned<crate::creature_authoring::BehaviorPolicy>>(
             &serde_json::to_vec(value).unwrap(),
@@ -617,6 +617,8 @@ fn stored_behavior_and_interaction_have_independent_required_shapes() {
         "ranged_style",
         "home_range",
         "pack",
+        "lookahead",
+        "hoard",
     ] {
         let mut missing = behavior.clone();
         missing.as_object_mut().unwrap().remove(field);
@@ -1855,6 +1857,8 @@ fn scenario_species_gender_preserves_legacy_absence_and_new_authored_choices() {
         behavior["ranged_style"] = serde_json::json!("keep_distance");
         behavior["home_range"] = serde_json::json!(12);
         behavior["pack"] = Value::Bool(true);
+        behavior["lookahead"] = Value::Bool(true);
+        behavior["hoard"] = Value::Bool(true);
     }
     let Owned(old) =
         strict::<Owned<crate::Scenario>>(&serde_json::to_vec(&legacy).unwrap()).unwrap();

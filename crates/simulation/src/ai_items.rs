@@ -136,11 +136,11 @@ impl Game {
         let occupied = crate::ai_approach::disclosed_bodies(actor, view);
         let mut blocked_targets = Vec::new();
         let mut direct = Vec::new();
-        for item in view
-            .ground_items
-            .iter()
-            .filter(|item| item.known_currency == Some(crate::CurrencyKind::Gold))
-        {
+        // A hoarder leaves the gold on its own hoard where it lies.
+        let hoard = self.hoard(actor);
+        for item in view.ground_items.iter().filter(|item| {
+            item.known_currency == Some(crate::CurrencyKind::Gold) && Some(item.location) != hoard
+        }) {
             if self.exposed_to_visible_hostile(actor, item.location, view)
                 || (profile.idle == crate::behavior::IdleBehavior::Wait
                     && item.location != view.location)

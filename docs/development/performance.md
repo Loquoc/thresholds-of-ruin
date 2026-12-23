@@ -3279,6 +3279,36 @@ plausible from the added checks but is not separated from round-to-round
 noise. Saved bytes again varied by one 4 KiB page between rounds, as at step 4.
 Not in the ledger, since it is a behavior change rather than an optimization.
 
+### Combat lookahead and hoarding, December 23, 2026
+
+Step 6 of the [AI behavior plan](../plans/ai-behavior.md) lets an engaged
+creature weigh attacking now against stepping to a better attack, and lets a
+greedy creature hoard Gold (see [combat lookahead](../reference/ai.md#combat-lookahead)
+and [hoarding](../reference/ai.md#hoarding)). In `active-mobs` every creature
+fights hand to hand, so the lookahead's options never arise: each attack
+decision pays only for the checks that rule them out. Hoarding runs only for
+an idle greedy creature, which this benchmark has none of.
+
+`scripts/perf_compare.py 6523ac85 --case active-mobs --rounds 5 --order balanced`
+on December 23, 2026 in a Linux cloud container (`r20-ai100-s64`). The container
+was faster than for step 5, so compare only within this table:
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.228 / 0.564 ms | 0.235 / 0.568 ms (+2.7% / +0.6%) |
+| Player command | 320 | 0.925 / 5.102 ms | 0.934 / 5.069 ms (+0.9% / -0.6%) |
+| Player cycle | 320 | 72.6 / 82.9 ms | 73.6 / 84.5 ms (+1.3% / +2.0%) |
+| Workload | 5 | 4,669 / 4,705 ms | 4,694 / 4,874 ms (+0.5% / +3.6%) |
+
+All 114 behavior and work counts matched the base, and the new
+`ai_lookahead_holds`, `ai_lookahead_closes` and `ai_hoard_drops` stayed at 0,
+so these creatures made the same decisions. The rounds' AI command p95 ranges
+overlap (base 0.549–0.571 ms, change 0.561–0.587 ms). The p50 rise is within
+the plan's 5% budget but is not separated from round-to-round noise. One slow
+save round raised save p95 by 20% (n = 5; p50 +3.9%), and saved bytes again
+varied by one 4 KiB page between rounds on both sides. Not in the ledger,
+since it is a behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

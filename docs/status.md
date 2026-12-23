@@ -24,21 +24,20 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **97**, save format **113**, scenario format **39**,
+**Current formats:** protocol **97**, save format **114**, scenario format **39**,
 ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
-Unsupported identities are rejected rather than migrated. Save format 113
-records each species' `home_range` and `pack` behavior, each creature's home,
-pack and patrol, and the run's faction relations. Scenario format 39 supports
-named item recipes, accepts the `investigate`, `alarm`, `group_tactics`,
-judgment and home behavior fields, each with a default, the creature script
-hooks, faction `relations` and region actors' `pack`, `home` and `patrol`.
-Protocol 97 marks visibly worn weapons that shoot. Finish existing
-format-112 games with the
-[format-112 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b028c31e1136c1fd9df47a44cc0ac7f651d911ac/README.md#play-from-source).
+Unsupported identities are rejected rather than migrated. Save format 114
+records each species' `lookahead` and `hoard` behavior. Scenario format 39
+supports named item recipes, accepts the `investigate`, `alarm`,
+`group_tactics`, judgment, home, `lookahead` and `hoard` behavior fields, each
+with a default, the creature script hooks, faction `relations` and region
+actors' `pack`, `home` and `patrol`. Protocol 97 marks visibly worn weapons
+that shoot. Finish existing format-113 games with the
+[format-113 build](https://github.com/Loquoc/thresholds-of-ruin/blob/6523ac8509d51c81b2581078d1b1e1a1abb7b837/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **27**, ContentPackage **42** and
+Independent compiled inputs are RulesInput **27**, ContentPackage **43** and
 RegionInput **11**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v7`**. Other guides link here instead of duplicating version lists.

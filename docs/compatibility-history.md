@@ -4,6 +4,10 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 113 records each species' `home_range` and `pack` behavior, each
+creature's home, pack and patrol, and the run's faction relations. Finish
+existing format-112 games with the [format-112 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b028c31e1136c1fd9df47a44cc0ac7f651d911ac/README.md#play-from-source).
+
 Save format 112 records a fright that a script gave a creature. Finish
 existing format-111 games with the [format-111 build](https://github.com/Loquoc/thresholds-of-ruin/blob/4b1ba7913ddbde18941b4474fe6a8c3746ba6977/README.md#play-from-source).
 

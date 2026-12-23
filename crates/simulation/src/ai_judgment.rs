@@ -282,6 +282,12 @@ impl Game {
 #[path = "ai_haunt_tests.rs"]
 mod haunt_tests;
 #[cfg(test)]
+#[path = "ai_hoard_tests.rs"]
+mod hoard_tests;
+#[cfg(test)]
+#[path = "ai_lookahead_arena_tests.rs"]
+mod lookahead_tests;
+#[cfg(test)]
 #[path = "ai_script_tests.rs"]
 mod script_tests;
 #[cfg(test)]

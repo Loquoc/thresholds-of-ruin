@@ -223,6 +223,8 @@ enum AiChoice {
     Blocked,
     /// An action a group tactic chose.
     Tactic(Action, crate::diagnostics::Tactic),
+    /// An attack a tactic chose over its alternative.
+    TacticFrozen(crate::abilities::Plan, crate::diagnostics::Tactic),
 }
 impl From<crate::abilities::Plan> for AiChoice {
     fn from(plan: crate::abilities::Plan) -> Self {
@@ -241,6 +243,10 @@ impl AiChoice {
             Self::Tactic(action, tactic) => AiDecision {
                 tactic: Some(tactic),
                 ..AiDecision::action(action, ai, behavior)
+            },
+            Self::TacticFrozen(plan, tactic) => AiDecision {
+                tactic: Some(tactic),
+                ..AiDecision::ability(plan, ai, behavior)
             },
         }
     }
@@ -262,8 +268,12 @@ mod flight_safety;
 mod group_tactics;
 #[path = "ai_haunt.rs"]
 pub(crate) mod haunt;
+#[path = "ai_hoard.rs"]
+pub(crate) mod hoard;
 #[path = "ai_judgment.rs"]
 mod judgment;
+#[path = "ai_lookahead.rs"]
+mod lookahead;
 #[path = "ai_projectiles.rs"]
 mod projectiles;
 #[path = "ai_search.rs"]
@@ -587,6 +597,26 @@ impl Game {
             self.choose_safe_acquisition(id, &ai, &snapshot, &mut route, &mut gold_choice)
         {
             return Some(AiDecision::action(action, ai, behavior));
+        }
+        if ai.state == State::Search
+            && threat.is_none()
+            && alert.is_none()
+            && behavior.engagement.is_none()
+            && retained.is_none()
+            && self.condition_allows_voluntary_input(id)
+        {
+            match self.choose_hoarding(id, &mut ai, view, &mut route) {
+                Some(hoard::AiHoarding::Drop(action)) => {
+                    return Some(AiDecision {
+                        tactic: Some(crate::diagnostics::Tactic::HoardDrop),
+                        ..AiDecision::action(action, ai, behavior)
+                    });
+                }
+                Some(hoard::AiHoarding::Step(action)) => {
+                    return Some(AiDecision::action(action, ai, behavior));
+                }
+                None => {}
+            }
         }
         if ai.state == State::Search && self.condition_allows_voluntary_input(id) {
             if let Some(action) = ai.search_door(view) {

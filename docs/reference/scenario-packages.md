@@ -1495,14 +1495,14 @@ A species may author a `behavior` record. Its resolved policy contains
 `disposition`, `idle`, `memory_ticks`, `doors`, `care`, `equipment`, `loot`,
 `gold`, `flee_percent`, `investigate`, `alarm`, `group_tactics`,
 `threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush`,
-`ranged_style`, `home_range` and `pack`. Omitting behavior gives conservative passive acquisition with
+`ranged_style`, `home_range`, `pack`, `lookahead` and `hoard`. Omitting behavior gives conservative passive acquisition with
 exploration, a 1,000-tick memory, no door use, care, equipment, looting or Gold
 interest, a 25% Health flee threshold, and investigation of heard sounds, alarm
 shouts, group tactics, threat targeting and ground use left on, bravery 50,
-dangerous foes at 30%, keep-distance ranged positioning, a home range of 12
-and packs followed. Omitted
-`investigate`, `alarm`, `group_tactics`, `threat_targeting` and `use_ground`
-fields default to on, and an omitted `ambush` to off. Disposition and the actor-active memory bound remain species-owned
+dangerous foes at 30%, keep-distance ranged positioning, a home range of 12,
+packs followed, and the combat lookahead and hoarding on. Omitted
+`investigate`, `alarm`, `group_tactics`, `threat_targeting`, `use_ground`,
+`lookahead` and `hoard` fields default to on, and an omitted `ambush` to off. Disposition and the actor-active memory bound remain species-owned
 through controller changes; see
 [behavior and provocation](creature-rules.md#creature-behavior-and-provocation).
 
@@ -1538,6 +1538,8 @@ same way.
 | `ambush` | On an alert with no foe in view, wait beside a door on the sound's side instead of investigating; default off |
 | `home_range` | 0 through 256; idle wandering keeps within this many king moves of home, and a creature farther away walks back; 0 wanders anywhere; default 12. See [home, packs and patrols](ai.md#home-packs-and-patrols) |
 | `pack` | While idle, follow the pack's leader if the creature belongs to a pack; default on |
+| `lookahead` | In combat, weigh attacking now against stepping to a cell with a better attack, by its own attacks' expected damage; default on. See [combat lookahead](ai.md#combat-lookahead) |
+| `hoard` | A greedy creature that collects Gold carries it home, leaves it there and fights a foe near it; default on. See [hoarding](ai.md#hoarding) |
 | `ranged_style` | `keep_distance` steps back from a target closing in while a ray keeps it in range; `default` steps out of melee once; default `keep_distance` |
 
 `wait` still permits useful care, equipment changes, pickup underfoot and
