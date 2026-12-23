@@ -282,7 +282,7 @@ fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
 
     for woman in [false, true] {
         for build in 0..3 {
-            let look = Look::with_choice(
+            let mut look = Look::with_choice(
                 CreatureModel::Hobgoblin,
                 22,
                 Some(Variant {
@@ -291,6 +291,17 @@ fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
                     ..default()
                 }),
             );
+            // The female native vest now has an opening. This test still
+            // measures the original closed-shell optimization on both bodies.
+            let mut closed = Outfit::native(&look);
+            closed.bodice.cut = Neckline::Closed;
+            if let Some(Outer::Shell {
+                ref mut opening, ..
+            }) = closed.outer
+            {
+                *opening = ShellOpening::Closed;
+            }
+            look.outfit = Some(closed);
             let body = HumanoidBody::resolve(&look);
             let mut figure = Figure::resolve(body, &look);
             // Keep the native shell and its peplum. Isolate the satin surface

@@ -495,6 +495,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
             opening: match style {
                 _ if waist_leather => ShellOpening::Closed,
                 Style::Hero | Style::Scout | Style::Orc => ShellOpening::ShapedNeck,
+                Style::Hobgoblin if fem => ShellOpening::ShapedNeck,
                 Style::Vampire | Style::Wraith if fem => ShellOpening::PlungingCoat,
                 Style::Leprechaun => ShellOpening::OpenCoat,
                 _ => ShellOpening::Closed,
@@ -676,10 +677,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         bodice: Bodice {
             cover: Cover::Full,
             cut: Neckline::fitted(
-                fem && !matches!(
-                    style,
-                    Style::Guardian | Style::Yeti | Style::Hobgoblin | Style::Zombie
-                ),
+                fem && !matches!(style, Style::Guardian | Style::Yeti),
                 // Each kind's sheet sets how low her own garment plunges;
                 // a mage's robe is the open-front court plunge.
                 match style {
@@ -690,6 +688,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     // The ghosts' shrouds cross over, knotted at the waist.
                     Style::Phantom | Style::Wraith => Neckline::WRAP,
                     Style::Leprechaun | Style::Troll => Neckline::SPLIT,
+                    Style::Hobgoblin => Neckline::COURT,
                     _ => Neckline::DEEP,
                 },
             ),

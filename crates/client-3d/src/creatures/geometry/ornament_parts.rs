@@ -216,22 +216,31 @@ pub(super) fn emit(
             buttons,
             belt,
         } => {
-            // A cream stock at the throat and gilt buttons down the waistcoat.
-            fitted_ribbon(
-                &mut p.matte,
-                skin,
-                &[
-                    (Vec2::new(0.0, 0.5), 0.03 * b),
-                    (Vec2::new(0.0, 0.43), 0.024 * b),
-                    (Vec2::new(0.0, 0.37), 0.012 * b),
-                ],
-                true,
-                0.012,
-                stock,
-            );
+            // A stock closes the throat of a closed-front waistcoat. An
+            // authored opening owns that area instead; buttons stay on cloth.
+            if neckline.is_none() {
+                fitted_ribbon(
+                    &mut p.matte,
+                    skin,
+                    &[
+                        (Vec2::new(0.0, 0.5), 0.03 * b),
+                        (Vec2::new(0.0, 0.43), 0.024 * b),
+                        (Vec2::new(0.0, 0.37), 0.012 * b),
+                    ],
+                    true,
+                    0.012,
+                    stock,
+                );
+            }
+            let low = 0.12;
+            let high = neckline.map_or(0.315, |cut| 0.315_f32.min(cut.bottom - 0.022));
             for k in 0..4 {
-                let (at, normal) =
-                    torso_surface_frame(skin, Vec2::new(0.0, 0.12 + k as f32 * 0.065), true);
+                let y = if neckline.is_some() {
+                    low + (high - low) * k as f32 / 3.0
+                } else {
+                    low + k as f32 * 0.065
+                };
+                let (at, normal) = torso_surface_frame(skin, Vec2::new(0.0, y), true);
                 p.metal
                     .blob(at + normal * 0.012, Vec3::splat(0.012), 0, 0.0, buttons);
             }
