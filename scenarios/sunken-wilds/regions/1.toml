@@ -1,0 +1,11 @@
+# The delvers' camp, where every run starts and ends.
+id = 1
+name = "Delvers' Camp"
+zone = "camp"
+size = [12, 9, 2]
+gravity = [0, 0, -1]
+anchors = { start = [3, 4, 0], east = [11, 4, 0] }
+portals = [{ at = [11, 4, 0], direction = "east", to = "2/west", height = 2 }]
+places = [{ at = [3, 4, 0], name = "Delvers' camp" }]
+walls = [[6, 2, 0], [6, 2, 1], [6, 6, 0], [6, 6, 1]]
+items = [{ id = 10, at = [2, 2, 0], archetype = "rogue.ration", quantity = 2 }, { id = 11, at = [2, 6, 0], archetype = "rogue.clean_bandage", quantity = 2 }, { id = 12, at = [4, 6, 0], archetype = "rogue.healing" }]

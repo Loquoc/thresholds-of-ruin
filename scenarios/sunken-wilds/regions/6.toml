@@ -1,0 +1,18 @@
+# Generated: only bounds, entries and links are authored here.
+id = 6
+name = "Rime Hollow"
+zone = "frost"
+size = [32, 18, 2]
+anchors = { west = [0, 9, 0], north = [16, 0, 0] }
+portals = [{ at = [0, 9, 0], direction = "west", to = "3/east", height = 2 }, { at = [16, 0, 0], direction = "north", to = "7/south", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [7, 10]
+items = { archetypes = ["rogue.gold", "rogue.ring_mail", "rogue.wand_fire", "rogue.extra_healing"], count = [2, 3] }
+groups = [
+  { archetypes = ["rogue.yeti"], ai = "wild", count = [2, 3], pack = true, patrol = 4 },
+  { archetypes = ["rogue.ice_monster"], ai = "wild", count = [2, 3] },
+  { archetypes = ["rogue.jabberwock"], ai = "fearless", count = [1, 1], patrol = 3 },
+]
