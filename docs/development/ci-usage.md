@@ -219,6 +219,20 @@ workflow commands, runners, triggers, permissions, dependencies, caches,
 retention or budgets change. Updated only the reviewed `ci_test_contracts.py`
 hash after this source review.
 
+## December 23 Sunken Wilds test registration
+
+The Sunken Wilds register one planner owner in `scripts/ci_test_contracts.py`:
+`test_sunken_wilds` (class `SunkenWilds`). Reviewed its source: it reads the
+checked-in `sunken-wilds` package and its Luau script, and imports
+`scripts/generate_sunken_wilds.py`, which writes the generated package files
+into a temporary directory for comparison. It starts no process, server,
+renderer or benchmark, reaches no network destination and produces no
+artifact. The scenario's server behaviour is owned by the existing Rust
+integration binary. No workflow commands, runners, triggers, permissions,
+dependencies, caches, retention or budgets change. Updated only the reviewed
+`ci_test_contracts.py` hash after this source review, with the maintainer's
+approval.
+
 ## Python SDK and bot launch selection
 
 Changes to the five reviewed Python SDK modules select the tests of the
