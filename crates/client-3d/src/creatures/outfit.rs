@@ -204,7 +204,24 @@ pub(crate) enum Headwear {
 }
 
 impl Headwear {
-    /// The face, unlike the scalp and ears, remains exposed under open hats.
+    /// Coverage around the sides of the head is independent of the crown
+    /// and face. Open hats can leave the pinnae exposed below the brim.
+    pub(crate) const fn covers_ears(self) -> bool {
+        match self {
+            Self::Equipment(kind) => kind.covers_ears(),
+            Self::Hood { .. } | Self::Helm | Self::WingedHelm { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// An opaque helm uses its own eye-slit surface. Visored headwear
+    /// has a real opening and preserves the wearer's eye appearance.
+    pub(crate) const fn covers_eyes(self) -> bool {
+        matches!(self, Self::Helm)
+    }
+
+    /// A closed lower-face guard owns the visible face silhouette, even
+    /// if it leaves an eye slit. Open hats and cheek guards do not.
     pub(crate) const fn covers_face(self) -> bool {
         match self {
             Self::Helm => true,

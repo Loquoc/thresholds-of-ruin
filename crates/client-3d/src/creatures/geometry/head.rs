@@ -609,11 +609,7 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
     let skin = look.skin;
     // Scalp coverage belongs to the crest. It does not tell the ears whether
     // the hat closes around them or leaves a side opening beneath the brim.
-    let folded = match headwear {
-        Headwear::Equipment(kind) => kind.covers_ears(),
-        Headwear::Hood { .. } | Headwear::Helm | Headwear::WingedHelm { .. } => true,
-        _ => false,
-    };
+    let folded = headwear.covers_ears();
     let under_hat = matches!(headwear, Headwear::Equipment(_)) && !folded;
     for side in [-1.0f32, 1.0] {
         let to_side = |v: Vec3| Vec3::new(v.x * side, v.y, v.z);
@@ -1655,6 +1651,44 @@ mod native_helm_rim_controls {
             }
         }
     }
+    #[test]
+    fn dungeon_closed_helmets_clear_retained_face_geometry() {
+        for species in [CreatureModel::BileDemon, CreatureModel::Goblin] {
+            let look = Look::preview_adjusted(species, 31, |_| {});
+            let mut face = Parts::default();
+            dungeon_parts::head(&mut face, &look, Headwear::Helm);
+            human_face(&mut face, &look, look.style != Style::Troll);
+            rogue::head_details(&mut face, &look);
+            for helmet in ["helm", "visored-helmet"] {
+                let mut equipment = Equipment::default();
+                equipment.select(helmet).unwrap();
+                let equipped = look.clone().equipped(equipment);
+                let mut worn = Parts::default();
+                Recipe::resolve(&equipped).emit(
+                    &mut worn, &equipped, HumanoidBody::resolve(&equipped),
+                );
+                for x in [-0.025, 0.0, 0.025] {
+                    for y in [0.105, 0.12, 0.132] {
+                        let origin = Vec3::new(x, y, -0.25);
+                        let face_z = [&face.skin, &face.matte]
+                            .into_iter()
+                            .filter_map(|part| part.outer_surface(origin, Vec3::Z))
+                            .map(|at| at.z)
+                            .fold(0.0_f32, f32::max);
+                        let helmet_z = [&worn.metal, &worn.steel, &worn.gold]
+                            .into_iter()
+                            .filter_map(|part| part.outer_surface(origin, Vec3::Z))
+                            .map(|at| at.z)
+                            .reduce(f32::max)
+                            .expect("closed face plate");
+                        assert!(helmet_z > face_z + 0.001,
+                            "{species:?} {helmet} ({x},{y}): helmet {helmet_z}, face {face_z}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn native_helm_shell_recipe_is_unchanged() {
         let mut actual = Parts::default().metal;

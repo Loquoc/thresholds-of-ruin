@@ -192,10 +192,7 @@ impl GearPiece {
             }
             Self::Head(item) => {
                 let mut result = Claims::new(&[Head], &[Head], &[Veil, HoodCollar]);
-                if match item {
-                    HeadItem::SteelHelm => true,
-                    HeadItem::Appearance(kind) => kind.covers_ears(),
-                } {
+                if item.wear().covers_ears() {
                     result.covers.add(Earrings);
                 }
                 if item.wear().covers_face() {

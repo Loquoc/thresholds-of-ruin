@@ -861,6 +861,85 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
     }
 }
 
+/// Species facial geometry is separate from crown and ear coverage. An
+/// open hat preserves the entire face; closed face protection owns the
+/// covered lower-face silhouette, just as a breastplate owns its covered
+/// torso surface. Eyes and brows can still appear through a visor opening.
+fn dungeon_face_anatomy(p: &mut Parts, l: &Look, side: f32, wear: Headwear) {
+    let v = |x, y, z| V::new(x * side, y, z);
+    match l.model {
+        Goblin => {
+            if wear.covers_eyes() {
+                return;
+            }
+            oval(
+                &mut p.satin,
+                v(0.049, 0.144, 0.111),
+                V::new(0.041, 0.026, 0.018),
+                V::new(1., 0.9, 0.51),
+            );
+            oval(
+                &mut p.chitin,
+                v(0.041, 0.143, 0.128),
+                V::new(0.009, 0.014, 0.005),
+                INK,
+            );
+            claw(
+                &mut p.skin,
+                v(0.009, 0.156, 0.13),
+                v(0.056, 0.177, 0.119),
+                v(0.112, 0.183, 0.054),
+                0.017,
+                l.skin * 0.67,
+            );
+            if wear.covers_face() {
+                return;
+            }
+            claw(
+                &mut p.matte,
+                v(0.055, 0.052, 0.111),
+                v(0.059, 0.075, 0.136),
+                v(0.045, 0.093, 0.134),
+                0.013,
+                BONE,
+            );
+            if side > 0. {
+                claw(
+                    &mut p.skin,
+                    v(0., 0.128, 0.117),
+                    v(0., 0.105, 0.234),
+                    v(0., 0.073, 0.225),
+                    0.027,
+                    l.skin,
+                );
+            }
+        }
+        BileDemon if !wear.covers_face() => {
+            claw(
+                &mut p.chitin,
+                v(0.074, 0.045, 0.125),
+                v(0.127, 0.052, 0.192),
+                v(0.114, 0.149, 0.183),
+                0.034,
+                BONE,
+            );
+            oval(
+                &mut p.skin,
+                v(0.046, 0.116, 0.15),
+                V::new(0.068, 0.052, 0.049),
+                l.skin * 0.85,
+            );
+            oval(
+                &mut p.matte,
+                v(0.035, 0.115, 0.195),
+                V::new(0.016, 0.013, 0.007),
+                INK,
+            );
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
     let custom = matches!(l.model, Skeleton | Imp | Salamander);
     let uncovered = matches!(wear, Headwear::Bare | Headwear::HoodDown(_));
@@ -995,10 +1074,10 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         );
     }
     for s in [-1.0_f32, 1.] {
+        dungeon_face_anatomy(p, l, s, wear);
         let v = |x, y, z| V::new(x * s, y, z);
         match l.model {
-            DarkElf | Goblin | Fairy | Drider if !matches!(wear,Headwear::Equipment(kind) if kind.covers_ears()) =>
-            {
+            DarkElf | Goblin | Fairy | Drider if !wear.covers_ears() => {
                 let x = if l.model == Goblin { 0.33 } else { 0.237 };
                 let tip = v(x, 0.224, -0.053);
                 claw(
@@ -1022,46 +1101,8 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                         .torus(v(0.151, 0.11, 0.), V::Z, 0.029, 0.006, 12, 4, GILT);
                 }
                 if l.model == Goblin {
-                    oval(
-                        &mut p.satin,
-                        v(0.049, 0.144, 0.111),
-                        V::new(0.041, 0.026, 0.018),
-                        V::new(1., 0.9, 0.51),
-                    );
-                    oval(
-                        &mut p.chitin,
-                        v(0.041, 0.143, 0.128),
-                        V::new(0.009, 0.014, 0.005),
-                        INK,
-                    );
-                    claw(
-                        &mut p.skin,
-                        v(0.009, 0.156, 0.13),
-                        v(0.056, 0.177, 0.119),
-                        v(0.112, 0.183, 0.054),
-                        0.017,
-                        l.skin * 0.67,
-                    );
-                    claw(
-                        &mut p.matte,
-                        v(0.055, 0.052, 0.111),
-                        v(0.059, 0.075, 0.136),
-                        v(0.045, 0.093, 0.134),
-                        0.013,
-                        BONE,
-                    );
                     p.gold
                         .torus(v(0.155, 0.109, 0.006), V::Z, 0.025, 0.005, 12, 4, GILT);
-                }
-                if l.model == Goblin && s > 0. {
-                    claw(
-                        &mut p.skin,
-                        v(0., 0.128, 0.117),
-                        v(0., 0.105, 0.234),
-                        v(0., 0.073, 0.225),
-                        0.027,
-                        l.skin,
-                    );
                 }
             }
             HornedReaper if uncovered => reaper_crown(p, l, s),
@@ -1079,26 +1120,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                 );
                 p.gold
                     .torus(v(0.178, 0.216, 0.), V::X, 0.055, 0.009, 14, 5, GILT);
-                claw(
-                    &mut p.chitin,
-                    v(0.074, 0.045, 0.125),
-                    v(0.127, 0.052, 0.192),
-                    v(0.114, 0.149, 0.183),
-                    0.034,
-                    BONE,
-                );
-                oval(
-                    &mut p.skin,
-                    v(0.046, 0.116, 0.15),
-                    V::new(0.068, 0.052, 0.049),
-                    l.skin * 0.85,
-                );
-                oval(
-                    &mut p.matte,
-                    v(0.035, 0.115, 0.195),
-                    V::new(0.016, 0.013, 0.007),
-                    INK,
-                );
             }
             Skeleton => oval(
                 &mut p.matte,
@@ -1189,6 +1210,51 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         }
     }
     custom
+}
+
+#[test]
+fn dungeon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
+    use equipment_headwear::HeadwearKind;
+
+    for model in [Goblin, BileDemon] {
+        let look = Look::preview_adjusted(model, 31, |_| {});
+        let mut bare = Parts::default();
+        head(&mut bare, &look, Headwear::Bare);
+        let front = |parts: &Parts| {
+            // Measure only the actual mouth/nose anatomy, independent of ears,
+            // fabric crowns, horns or jewelry.
+            [0.085, 0.105, 0.125]
+                .map(|y| parts.skin.outer_surface(V::new(0.0, y, -0.25), V::Z))
+        };
+        let bare_front = front(&bare);
+        assert!(bare_front.iter().any(Option::is_some), "{model:?}");
+        for wear in [
+            Headwear::Equipment(HeadwearKind::Fedora),
+            Headwear::Equipment(HeadwearKind::Plumed),
+            Headwear::Equipment(HeadwearKind::Visored),
+            Headwear::Helm,
+        ] {
+            let mut worn = Parts::default();
+            head(&mut worn, &look, wear);
+            if wear.covers_face() {
+                // The closed face plate replaces the lower facial silhouette;
+                // the underlying common head is assembled by the head recipe.
+                assert!(front(&worn).iter().all(Option::is_none), "{model:?}: {wear:?}");
+            } else {
+                assert_eq!(front(&worn), bare_front, "{model:?}: {wear:?}");
+            }
+            if model == Goblin {
+                assert_eq!(
+                    worn.satin.surface_triangles().next().is_none(),
+                    wear.covers_eyes(),
+                    "{wear:?}: only an opaque eye plate owns exposed eye detail"
+                );
+            }
+            if model == Goblin && wear.covers_ears() {
+                assert!(worn.skin.surface_triangles().flatten().all(|at| at.x.abs() < 0.20));
+            }
+        }
+    }
 }
 
 pub(super) fn native_bones(l: &Look) -> bool {
