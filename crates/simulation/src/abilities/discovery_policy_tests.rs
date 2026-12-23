@@ -4,9 +4,7 @@ use crate::rules::{
     Against, AmountExpr, CheckActor, CheckDef, Effect, Interaction, Reach, SkillSelector,
     StrikeSource,
 };
-use crate::{
-    ActorId, ChargeRange, ConsumableSpec, DeviceSpec, ItemDiscovery, ItemSpec, ReadableSpec, Work,
-};
+use crate::{ActorId, ConsumableSpec, DeviceSpec, ItemDiscovery, ItemSpec, ReadableSpec, Work};
 
 fn heal() -> Effect {
     Effect::Heal {
@@ -16,10 +14,7 @@ fn heal() -> Effect {
 fn device() -> DeviceSpec {
     DeviceSpec {
         ability: crate::content_ids::AbilityId::new("fixture_ray").unwrap(),
-        initial_charges: ChargeRange {
-            minimum: 1,
-            maximum: 1,
-        },
+        capacity: 1,
         discovery: ItemDiscovery::OnUse,
     }
 }

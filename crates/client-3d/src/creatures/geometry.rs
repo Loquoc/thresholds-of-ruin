@@ -1,4 +1,5 @@
 mod arm_drape;
+mod dungeon_parts;
 use super::anatomy::{
     storybook_part, BootLast, BootShape, Bust, HumanoidBody, LimbShape, ReptileHead,
 };
@@ -55,6 +56,7 @@ pub(in crate::creatures) mod equipment_gloves;
 pub(in crate::creatures) mod equipment_headwear;
 mod equipment_outerwear;
 mod equipment_shirts;
+mod expression;
 mod face;
 mod feather_parts;
 mod fringe_parts;
@@ -1102,7 +1104,7 @@ impl Kit<'_, '_, '_> {
             format!(
                 "creature/{}/{part}",
                 match part {
-                    "head" => &self.head_key,
+                    "head" | "brow-l" | "brow-r" | "eyelids" => &self.head_key,
                     _ if hair_part => &self.hair_key,
                     _ => self.keys.for_part(part),
                 }
@@ -1459,6 +1461,7 @@ pub(super) fn spawn_with_mount(
         library,
         meshes,
         rig: Rig {
+            model: look.model,
             plan: look.plan,
             detail: default(),
             humanoid: (look.plan == Plan::Biped).then(|| HumanoidBody::resolve(look)),
@@ -1525,6 +1528,13 @@ pub(super) fn spawn_with_mount(
     kit.commands.entity(parent).add_child(lift);
     kit.rig.joints[J::Lift as usize] = Some(lift);
     match look.plan {
+        Plan::Arthropod => dungeon_parts::arthropod(&mut kit, lift, look),
+        Plan::Rooted if look.model == CreatureModel::Tentacle => {
+            dungeon_parts::tentacle(&mut kit, lift, look)
+        }
+        Plan::Floater if look.model == CreatureModel::MagicEye => {
+            dungeon_parts::eye(&mut kit, lift, look)
+        }
         Plan::Biped => biped(&mut kit, lift, look),
         Plan::Bird if look.style.flies() => rogue::flier(&mut kit, lift, look),
         Plan::Bird => bird(&mut kit, lift, look),

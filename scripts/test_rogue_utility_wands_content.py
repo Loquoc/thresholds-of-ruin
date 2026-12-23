@@ -17,10 +17,10 @@ class RogueUtilityWandsContent(unittest.TestCase):
                 identity = "rogue.wand_" + kind
                 self.assertIn(identity, set(catalog["items"]))
                 self.assertEqual(catalog["items"][identity], {
-                    "asset": "item.wand", "name": "wand of " + name, "identity": IDENTITIES[identity],
+                    "asset": "item.focus.wand", "name": "wand of " + name, "identity": IDENTITIES[identity],
                     "magical": True, "class": "wand", "stackable": False, "appearance_pool": "rogue.wands",
                     "forms": expected_forms(name),
-                    "device": {"ability": identity, "initial_charges": {"minimum": 3, "maximum": 7},
+                    "device": {"ability": identity, "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7},
                                "discovery": "never"}})
                 ability = overrides[("abilities", identity)]
                 self.assertEqual(ability["interaction"], "non_hostile" if kind == "invisibility" else "hostile_to_target")

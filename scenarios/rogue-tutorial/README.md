@@ -44,7 +44,7 @@ for the final ascent.
 | --- | --- |
 | Practice Hall | Move, open a door, pick up and eat a ration when hungry, and use Search to feel for a secret door in a dark doorway. |
 | Trial Cellar | Open a doorway, fight or retreat, check Health, and recover at the cost of food. |
-| Optional firing line | Wield the stock bow, cancel without spending ammunition, then aim and fire. A normal Remove Curse scroll is available if the bow sticks. |
+| Optional firing line | Wield the rolled practice bow, cancel without spending ammunition, then aim and fire. A normal Remove Curse scroll is available if the bow sticks. |
 | Supply bench | Identify a potion by exact choice. The name changes but the bottle doesn't; declining does not refund the scroll or block the route. |
 | Optional equipment rack and ring tray | Remove and re-equip carried armor and weapons. Wear and remove a known ring; weigh its benefit against extra hunger. |
 | Optional Lamp Practice | Compare reversible torchlight with a real Room Light wand or staff (both use `z`). Identify the charge count of one device, not its identical-type companion. Try blindness in safety and use the labeled remedy. |
@@ -54,6 +54,9 @@ for the final ascent.
 Standing at the final stairs is not victory. An early trip outside is
 reversible. In procedural Rogue, the Amulet can relocate when re-entering
 a deep floor after dropping it.
+
+The cellar guard stays downstairs so you can practice recovering safely.
+In regular Rogue, monsters can follow you up or down stairs.
 
 The catalog matches stock Rogue except that the practice light devices start
 with a fixed charge count, which players still have to learn. The rules

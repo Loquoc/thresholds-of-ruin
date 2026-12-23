@@ -32,11 +32,15 @@ fn projectile_archetype_reaches_stackable_item_without_equipment() {
         compiled.projectile.as_ref().unwrap().family.as_str(),
         "fixture.arrow"
     );
-    assert!(compiled.equipment_generation.unwrap().valid_for(
-        compiled.class,
-        compiled.equipment.as_ref(),
-        compiled.projectile.as_ref()
-    ));
+    assert!(compiled
+        .initialization
+        .equipment_generation
+        .unwrap()
+        .valid_for(
+            compiled.class,
+            compiled.equipment.as_ref(),
+            compiled.projectile.as_ref()
+        ));
 }
 #[test]
 fn authored_supply_identity_compiles_and_rejects_unknown_or_equipment_supplies() {
@@ -56,7 +60,7 @@ fn authored_supply_identity_compiles_and_rejects_unknown_or_equipment_supplies()
         serde_json::from_value(serde_json::json!({"id":100, "at":[1,1,0], "archetype":"bandage"}))
             .unwrap();
     let compiled = definitions.item(&item, 42, &Default::default()).unwrap();
-    assert_eq!(compiled.supply.unwrap().as_str(), "bandage");
+    assert_eq!(compiled.supply.as_ref().unwrap().as_str(), "bandage");
     manifest.archetypes.get_mut("bandage").unwrap().supply = Some("unknown".into());
     assert!(super::PreparedDefinitions::new(&manifest, 1).is_err());
     let author = manifest.archetypes.get_mut("bandage").unwrap();
@@ -588,10 +592,13 @@ fn assigned_appearance_keeps_label_and_key_paired_including_explicit_absence() {
     let prepared = PreparedDefinitions::new(&manifest, 1).unwrap();
     let item: Item = toml::from_str("id = 99\nat = [1, 1, 0]\narchetype = 'healing'\n").unwrap();
     for (name, asset) in [
-        ("translated amber label", Some("item.potion.amber")),
+        (
+            "translated amber label",
+            Some("item.consumable.potion.amber"),
+        ),
         (
             "same identity different public appearance",
-            Some("item.potion.crimson"),
+            Some("item.consumable.potion.crimson"),
         ),
         ("unmarked", None),
     ] {

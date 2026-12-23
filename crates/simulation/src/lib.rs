@@ -192,7 +192,9 @@ mod item_transfer;
 pub use item_transfer::{TransferBatch, TransferOperand, TransferTarget};
 mod auto_pickup;
 pub use auto_pickup::PickupLanding;
+mod item_recipe;
 mod items;
+pub use item_recipe::{ItemInitialization, ItemOrigin, ItemRecipe};
 mod projectile_recovery;
 pub use equipment_generation::EquipmentGeneration;
 mod equipment_magic;
@@ -700,6 +702,48 @@ enum ItemLocation {
     Carried(ActorId),
 }
 
+/// Authoritative remains. The private death clock is never part of
+/// the appearance sent to an observer or of an immutable item definition.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+struct CorpseState {
+    actor: ActorId,
+    death_tick: u64,
+    asset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gender: Option<creatures::Gender>,
+}
+
+impl CorpseState {
+    fn appearance(&self) -> CorpseAppearance {
+        CorpseAppearance {
+            actor: self.actor,
+            asset: self.asset.clone(),
+            gender: self.gender,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CorpseState {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            actor: ActorId,
+            death_tick: u64,
+            #[serde(deserialize_with = "crate::bounded::required_option")]
+            asset: Option<String>,
+            gender: Option<creatures::Gender>,
+        }
+        let fields: Fields = crate::bounded::named_map(d)?;
+        Ok(Self {
+            actor: fields.actor,
+            death_tick: fields.death_tick,
+            asset: fields.asset,
+            gender: fields.gender,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
@@ -708,7 +752,7 @@ struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     projectile_claims: projectile_recovery::Claims,
     /// Captured at death; authored item properties cannot create this provenance.
-    corpse: Option<CorpseAppearance>,
+    corpse: Option<CorpseState>,
     condition: armor::ItemCondition,
     #[serde(deserialize_with = "crate::bounded::required_option")]
     charges: Option<u16>,
@@ -718,6 +762,7 @@ struct Item {
     fuel: Option<portable_light::FuelState>,
     motion: MotionState,
     orientation: u8,
+    origin: ItemOrigin,
     spec: Shared<ItemSpec>,
     quantity: u64,
     #[serde(deserialize_with = "supplies::read_holds")]
@@ -732,7 +777,7 @@ impl<'de> serde::Deserialize<'de> for Item {
             ward: Option<items::GroundWard>,
             projectile_claims: projectile_recovery::Claims,
             #[serde(deserialize_with = "crate::bounded::required_option")]
-            corpse: Option<CorpseAppearance>,
+            corpse: Option<CorpseState>,
             condition: armor::ItemCondition,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             charges: Option<u16>,
@@ -742,6 +787,7 @@ impl<'de> serde::Deserialize<'de> for Item {
             fuel: Option<portable_light::FuelState>,
             motion: MotionState,
             orientation: u8,
+            origin: ItemOrigin,
             spec: Shared<ItemSpec>,
             quantity: u64,
             #[serde(deserialize_with = "supplies::read_holds")]
@@ -759,6 +805,7 @@ impl<'de> serde::Deserialize<'de> for Item {
             fuel: fields.fuel,
             motion: fields.motion,
             orientation: fields.orientation,
+            origin: fields.origin,
             spec: fields.spec,
             quantity: fields.quantity,
             holds: fields.holds,
@@ -1297,6 +1344,7 @@ impl Game {
                 holds: vec![],
                 motion: MotionState::default(),
                 orientation: 0,
+                origin: ItemOrigin::Direct,
                 spec: Shared::new(ItemSpec::ordinary(identity, name)),
                 quantity: 1,
                 location: ItemLocation::Ground(location),
@@ -1723,17 +1771,45 @@ impl Game {
         }
         self.actors
             .iter()
-            .filter(|(id, a)| {
-                a.alive()
-                    && a.pending.as_ref().is_none_or(|p| !p.active)
-                    && !self.actor_frozen(**id)
-                    && a.natural_rest
-                        .as_ref()
-                        .is_none_or(|rest| !rest.phase.sleeping())
-                    && self.condition_allows_voluntary_input(**id)
-            })
+            .filter(|(id, actor)| self.schedulable(**id, actor))
             .min_by_key(|(id, actor)| (actor.ready_at, **id))
             .map(|(id, _)| *id)
+    }
+
+    /// Whether the scheduler may choose `actor` by its ready time.
+    fn schedulable(&self, id: ActorId, actor: &Actor) -> bool {
+        actor.alive()
+            && actor.pending.as_ref().is_none_or(|p| !p.active)
+            && !self.actor_frozen(id)
+            && actor
+                .natural_rest
+                .as_ref()
+                .is_none_or(|rest| !rest.phase.sleeping())
+            && self.condition_allows_voluntary_input(id)
+    }
+
+    /// The actors the scheduler would choose for the next `count` turns if
+    /// no turn changed anyone's readiness: [`Game::next_scheduled_actor`],
+    /// then the other schedulable actors by ready time and identity. For
+    /// measurement: a turn usually changes its own actor's readiness, and can
+    /// change others', so later entries are only a prediction.
+    pub fn predicted_turns(&self, count: usize) -> Vec<ActorId> {
+        crate::read_set::schedule(|| {
+            let Some(first) = self.next_scheduled_actor().filter(|_| count > 0) else {
+                return Vec::new();
+            };
+            let mut rest: Vec<(u64, ActorId)> = self
+                .actors
+                .iter()
+                .filter(|(id, actor)| **id != first && self.schedulable(**id, actor))
+                .map(|(id, actor)| (actor.ready_at, *id))
+                .collect();
+            rest.sort_unstable();
+            std::iter::once(first)
+                .chain(rest.into_iter().map(|(_, id)| id))
+                .take(count)
+                .collect()
+        })
     }
 
     fn occupied(&self, location: Location) -> bool {

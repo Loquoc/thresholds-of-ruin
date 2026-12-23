@@ -4,6 +4,7 @@ Production effects, conditions, species, appearances and assets remain unchanged
 A distinct human-derived speed-zero fixture species and exempt external owners
 isolate ordinary paid clocks. This module launches no process on import.
 """
+from rogue_item_table import resolve_item_recipes
 import copy
 import json
 import sqlite3
@@ -21,9 +22,9 @@ PRODUCTION = ROOT / "scenarios/rogue-exploration"
 DOSES = {"monsters": (30, "monster_detection", 6), "food": (31, "food_detection", 5),
          "magic": (32, "magic_detection", 4), "hallucination": (33, "hallucination", 9),
          "extra": (35, "extra_healing", 8)}
-VISUAL = {0: ("emu", "creature.bird.emu"), 1: ("bat", "creature.bat")}
-MONSTER_SENSE = {0: ("snake", "creature.serpent.snake"),
-                 1: ("leprechaun", "creature.fey.leprechaun")}
+VISUAL = {0: ("emu", "creature.rogue.emu"), 1: ("bat", "creature.rogue.bat")}
+MONSTER_SENSE = {0: ("snake", "creature.rogue.snake"),
+                 1: ("leprechaun", "creature.rogue.leprechaun")}
 # Seed42, observer1, peer2, hallucination generation1 (detection was applied first).
 # Independently derived from the selector seed and unbiased SplitMix d10 draws.
 FIRST_SENSE_DISGUISE_TICKS = 1200
@@ -35,7 +36,7 @@ def fixture(*, paging=False, mapping=False, certified=True, production=PRODUCTIO
     def read(name):
         return tomllib.loads((production / name).read_text(encoding="utf-8"))
     source = read("scenario.toml")
-    items = read("catalog/items.toml")
+    items = resolve_item_recipes(read("catalog/items.toml"))
     species = read("catalog/creatures.toml")["creatures"]["species"]
     actors = read("catalog/actors.toml")["actors"]
     bodies = read("catalog/bodies.toml")["creatures"]["body_packages"]

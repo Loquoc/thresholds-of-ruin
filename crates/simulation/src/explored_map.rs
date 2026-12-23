@@ -1258,6 +1258,7 @@ impl Game {
                 // Exhaustive field inventory: a new item field must be classified,
                 // rather than silently inheriting this narrowly optical exception.
                 let crate::Item {
+                    origin,
                     corpse,
                     condition,
                     charges,
@@ -1273,6 +1274,7 @@ impl Game {
                     location,
                 } = item;
                 corpse == &old.corpse
+                    && origin == &old.origin
                     && condition == &old.condition
                     && charges == &old.charges
                     && ward == &old.ward
@@ -2088,10 +2090,19 @@ impl ExploredMap {
                 omitted = true;
             }
         }
+        // A remembered room can re-enter the viewport before its connecting
+        // corridor. Follow only saved links around nearby bends. Keep live
+        // seeds, output clipping and all work limits independent of this margin.
+        const BEND_MARGIN: i32 = 16;
+        let mut traversal = halo;
+        traversal.min.x = domain.min.x.saturating_sub(BEND_MARGIN);
+        traversal.min.y = domain.min.y.saturating_sub(BEND_MARGIN);
+        traversal.max.x = domain.max.x.saturating_add(BEND_MARGIN);
+        traversal.max.y = domain.max.y.saturating_add(BEND_MARGIN);
         let mut projection = Projection {
             map: self,
             window,
-            halo,
+            halo: traversal,
             current,
             states: Vec::new(),
             ids: BTreeMap::new(),
@@ -2131,7 +2142,7 @@ impl Game {
     }
 
     /// Project a subwindow using the containing domain's current scene anchors
-    /// and one-cell traversal halo. Output clipping never narrows the evidence
+    /// and bounded offscreen traversal. Output clipping never narrows the evidence
     /// used to resolve placements, aliases or ambiguity. Both windows retain
     /// the ordinary bounds and all projection work limits remain in force.
     pub fn project_explored_map_region(

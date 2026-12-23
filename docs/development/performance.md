@@ -1476,7 +1476,16 @@ end of the simulation's execution: `host_scans_by_site` and
 which the estimate doesn't count as conflicts. `units` divides each recorded
 execution into framing, the action, clock advances and preparation visits;
 `speedup_in_units` schedules those units as commits of their own, and
-`unit_waits_ms_4_workers` names what held them. Recording slows the run, so these
+`unit_waits_ms_4_workers` names what held them. `speedup_forwarding` and
+`speedup_in_units_forwarding` let an execution read an earlier commit's
+writes once that commit has executed, not committed, and
+`speedup_in_units_host_on_workers` moves the host's work, timed as
+`timing_ms.host`, onto the workers. `speculation` schedules whole commits as
+a runtime that forwards writes and redoes stale executions would: eagerly or
+lazily, with each observer's event receipts as keyed state, starting a turn
+only once an earlier schedule named its actor (`turn_prediction`), and
+charging the merge of uncommitted predecessors into each view, estimated from
+`diff_ms`, the time each commit's write set took to find. Recording slows the run, so these
 builds are for the parallel-regions measurements only, never for latency.
 The [parallel-regions plan](../plans/parallel-regions.md) records the results.
 
@@ -2909,6 +2918,215 @@ mostly land at command commits, where the tick changes, so the same-tick skip
 rarely meets them. A ledger flag, a second footprint stamp and parallel
 awareness-ignoring APIs were not worth that. The attempt is commit `88c725e`,
 reverted.
+
+### Scare contacts and eye-scene storage, December 19, 2026
+
+A callgrind profile of the 16-step bench on `3c0bf61` named two small, exact
+savings. Both keep every result unchanged:
+
+- **Scare contacts with no ground scare.** After a commit, the contact pass
+  visited each candidate actor's contact cells, eight neighbours per body cell,
+  even with no ground scare anywhere. The item store now keeps an index of
+  active ground scares, a keyed world read like the fuel index (see the
+  [parallel regions plan](../plans/parallel-regions.md)). When it is empty, a
+  candidate's contacts can only clear, so the pass clears them and checks that
+  the body resolves, without its cells. Candidates beside a vacated scare are
+  still chosen by their cells. The full sweep consults the index before
+  scanning loaded items.
+- **Eye-scene storage.** Each eye scene allocated and zeroed four arrays the
+  size of its reach cube, about 350 KB at radius 16. The scene's cells now
+  share one array of per-cell entries that a thread reuses across scenes. A
+  generation stamp marks earlier scenes' entries stale, so a new scene starts
+  without clearing it (see [perception](../architecture/perception.md)).
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+5.41B to 5.19B instructions (−4.1%). Scare contacts fell from 0.20B to 0.04B
+and eye scenes from 0.50B to 0.42B, of which zeroing had been 0.08B.
+
+`scripts/perf_compare.py 3c0bf617 --case active-mobs --rounds 5 --order balanced`
+on December 19, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.348 / 0.768 ms | 0.332 / 0.732 ms (−4.4% / −4.7%) |
+| Player command | 320 | 1.425 / 6.338 ms | 1.182 / 5.971 ms (−17.1% / −5.8%) |
+| Player cycle | 320 | 102.9 / 115.7 ms | 98.3 / 110.2 ms (−4.4% / −4.8%) |
+| Workload | 5 | 6,521 / 6,581 ms | 6,218 / 6,357 ms (−4.6% / −3.4%) |
+
+Every gameplay and work count matched except two. Contact-cell probes fell from
+143,968 to none, and body-cell resolutions from 1,067,164 to 1,049,168. These
+results are not in the [ledger](../../perf/ledger.jsonl): a ledger line needs
+an uploaded raw bundle.
+
+### Awareness candidates as one merge, December 20, 2026
+
+After the scare-contact change, choosing awareness candidates was the AI loop's
+largest single function: 0.50B of 5.19B instructions on the 16-step bench, over
+4,691 calls. Each call collected the actors to read into a B-tree map. Then, for
+every observer the record held as eligible, it searched that map, the AI
+directory and the footprint index, and intersected two region sets. The
+answers stay the same; the work is now:
+
+- **One merge.** The actors to read form a sorted list. It is merged with the
+  record's eligible observers, which are already in identity order, so each
+  observer is visited once, without a map or a search.
+- **Stepped footprints.** The footprint proofs step through the index entries
+  in that order instead of searching for each observer. A small-set
+  disjointness test probes the larger set with the smaller one: the changed
+  regions are usually one or two.
+- **One directory diff.** A reconciliation compared the AI directory with its
+  record twice, once to skip a settled pass and once to choose candidates. It
+  now compares once. That diff, and every write-set key diff, steps through
+  both maps together rather than collecting their keys into a set and
+  searching each map for each key.
+
+Debug builds compare every merged answer with the per-observer definition. A
+test with a doctored record gives the engagement clause a witness of its own:
+it cannot differ while an observer's record stamp and the tick match.
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+5.19B to 4.89B instructions (−5.8%). Candidate choice fell from 0.50B to 0.20B,
+and the AI directory diff from 0.064B to 0.025B.
+
+`scripts/perf_compare.py 1aa48cbf --case active-mobs --rounds 5 --order balanced`
+on December 20, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.343 / 0.764 ms | 0.309 / 0.716 ms (−9.8% / −6.2%) |
+| Player command | 320 | 1.222 / 6.185 ms | 1.181 / 5.838 ms (−3.3% / −5.6%) |
+| Player cycle | 320 | 101.5 / 115.0 ms | 92.2 / 105.5 ms (−9.1% / −8.3%) |
+| Workload | 5 | 6,426 / 6,495 ms | 5,880 / 5,934 ms (−8.5% / −8.6%) |
+
+Every gameplay and work count matched. The time saved is larger than the
+instruction count suggests, which fits removing pointer-chasing searches. The
+bench's `state_sha256` differs between two runs of the same binary, so it is
+not a determinism check; the counts are. These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Saving under continuous play, December 20, 2026
+
+Watching the Rogue bot, "Saving is behind schedule" appeared about once a
+minute. The writer was not slow. With the default policy, a background write
+waited for a 750-ms pause in admissions after the 30-second target age, or
+else for the 60-second maximum age. A bot, or monsters acting between its
+moves, never pauses that long. Every write therefore started at the maximum
+age, the same moment the session counts saving as overdue. Play was held, and
+fresh commands were refused with `save_behind`, until the batch committed.
+
+A target-age write now waits for a pause only until halfway to the maximum age
+(45 seconds by default). Under continuous play the write starts with half the
+window left, so "behind schedule" now means storage really cannot keep up. The
+policy, flags and save format are unchanged.
+
+The release Rogue bot played the default scenario against each server with the
+default save policy until its game ended. Both servers were built from
+`8a0cdb31`, one of them with this change. The table counts the server's
+behind-schedule warnings, which are written to its standard error.
+
+| Seed | Decisions | Main: warnings | Main: seconds | Change: warnings | Change: seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4,464 | 1 | 91.5 | 0 | 92.9 |
+| 2 | 7,125 | 2 | 154.6 | 0 | 148.9 |
+| 3 | 2,859 | 0 | 54.5 | 0 | 53.1 |
+
+Seed 3 ended before its first minute, so neither server reached a deadline. An
+earlier pair, with the change on the previous main, matched it: 1 and 2 warnings
+on main, none with the change. At these save sizes (1–3 MB) in a release build,
+each hold was short. Wall-clock differences stayed within run-to-run noise,
+which was 14 seconds between two runs of main on seed 1. Larger saves and debug
+builds write more slowly; those holds would last longer. Batch and checkpoint
+timings were not separately measured here.
+
+### Preparation candidates as one merge, December 20, 2026
+
+A clean profile of the 16-step bench's AI turns put choosing preparation
+candidates at 0.32B of 4.44B instructions, over 5,179 calls and about 320,000
+owners. Each call collected the owners into a B-tree map. Then, for every owner
+the previous pass had noted, it searched that pass's notes, the changed owners
+(twice: owner and target), the displaced set and the footprint index. A skipped
+owner's note was then searched for again. The answers stay the same; the work is
+now:
+
+- **One merge.** The record's noted, frozen and carried owners are already in
+  identity order. They are merged with the few changed owners that have work,
+  without a map. A pass that restarts after a change starts after that owner by
+  a binary search, rather than filtering the whole record.
+- **Stepped proofs.** The skip proofs run in that order, so membership among
+  the changed owners and footprint entries are found by stepping forward. Each
+  distinct target is checked once; most noted work aims at one.
+- **One lookup per skip.** A candidate carries the note its skip proof used, so
+  recording the skip searches nothing.
+
+Debug builds compare every list with the owner-by-owner rule, and every proof
+with the canonical one. Two tests start work for three owners with three
+targets, and check that an owner after a change keeps its skip and that a
+changed owner between two others is visited alone.
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+4.44B to 4.27B instructions (−3.9%). Candidate choice fell from 0.32B to 0.18B.
+What remains there is measuring the changes since the previous pass (0.07B) and
+the footprint entry lookups the proofs need for their stamp check.
+
+`scripts/perf_compare.py 1e80620b --case active-mobs --rounds 5 --order balanced`
+on December 20, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.292 / 0.752 ms | 0.286 / 0.711 ms (−1.9% / −5.4%) |
+| Player command | 320 | 1.119 / 5.371 ms | 1.153 / 5.602 ms (+3.0% / +4.3%) |
+| Player cycle | 320 | 86.2 / 104.4 ms | 83.5 / 112.4 ms (−3.2% / +7.7%) |
+| Workload | 5 | 5,509 / 5,999 ms | 5,456 / 6,036 ms (−1.0% / +0.6%) |
+
+Every gameplay and work count matched. The AI command gain is small, and the
+player and workload differences are within this container's round-to-round
+spread (workload p50 ranged over 5.07–6.04 s). These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
+
+### Route search with numbered cells, December 20, 2026
+
+After the preparation merge, bounded route search was the largest remaining
+part of the AI loop, at 0.42B of 4.27B instructions. Each settled node cost
+several hash lookups keyed by `(Location, orientation)`: one each for its
+distance, its predecessor and whether it was settled, and one for each edge's
+end. A diagonal step also looked up both side rows. The frontier was a B-tree
+set. The search returns the same routes; the work is now:
+
+- **Numbered cells.** The first time the search reaches a location, it numbers
+  the location and stores the location's openness, its cached row of edges and
+  the frame it settled in beside the number. Edges name their end cells by
+  number, so following an edge or reading a diagonal's side rows is an index,
+  not a hash lookup.
+- **One entry per node.** A node's best cost and predecessor share one entry.
+- **A heap frontier.** Entries order by cost, then by insertion, and no two
+  share that pair. A binary heap therefore pops exactly the sequence the B-tree
+  set did, and a budget shared by several searches is spent node for node the
+  same.
+
+A new test searches an 8 × 8 grid with closed cells from one actor to every
+destination. It checks each result and settled count against the test-only
+reference search, and that a budget one node short of that count finds no
+route. Every work count in the bench matched.
+
+Under callgrind with only the per-command AI loop collected, the loop fell from
+4.27B to 4.14B instructions (−3.0%). Bounded route search fell from 0.42B to
+0.29B (−30%). Of what remains, stepping along edges is 0.22B and building and reading
+rows 0.15B, of which numbering locations is 0.06B.
+
+`scripts/perf_compare.py e055bcaa --case active-mobs --rounds 5 --order balanced`
+on December 20, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.266 / 0.635 ms | 0.252 / 0.608 ms (−5.3% / −4.3%) |
+| Player command | 320 | 1.076 / 5.112 ms | 1.073 / 5.011 ms (−0.3% / −2.0%) |
+| Player cycle | 320 | 79.2 / 91.3 ms | 75.9 / 88.1 ms (−4.1% / −3.6%) |
+| Workload | 5 | 5,104 / 5,269 ms | 4,785 / 5,145 ms (−6.2% / −2.4%) |
+
+Every gameplay and work count matched. The AI command and workload medians both
+improved, though the workload rounds still overlap (base 4.90–5.27 s, change
+4.75–5.14 s). These results are not in the
+[ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
 ### Not yet investigated
 

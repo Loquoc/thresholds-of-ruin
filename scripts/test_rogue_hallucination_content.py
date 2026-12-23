@@ -14,7 +14,7 @@ class RogueHallucinationContent(unittest.TestCase):
     def test_dose_uses_base_turn_recipe_and_on_use_recognition(self):
         self.assertEqual(source("catalog/items.toml")["items"].get("rogue.hallucination"), {
             "name": "potion of hallucination", "identity": "item.potion.hallucination",
-            "asset": "item.potion", "magical": True, "class": "potion", "stackable": True,
+            "asset": "item.consumable.potion", "magical": True, "class": "potion", "stackable": True,
             "appearance_pool": "rogue.potions", "consumable": {"discovery": "on_use", "effects": [
                 {"kind": "apply_condition_for_turns", "condition": "rogue.hallucinating",
                  "duration": {"kind": "rolled", "dice": {"count": 1, "sides": 85, "bonus": 807}}}]}})

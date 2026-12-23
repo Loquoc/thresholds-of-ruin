@@ -308,7 +308,15 @@ fn slow_lineup_readbacks_preserve_each_view_and_render_new_families_before_captu
 #[test]
 fn every_bestiary_creature_has_a_model_and_families_filter_the_line_ups() {
     let names = everyone();
-    assert_eq!(names.len(), 34, "people, beasts and both Rogue rows");
+    assert_eq!(
+        names.len(),
+        55,
+        "original roster plus all 21 Dungeon Hall forms"
+    );
+    assert_eq!(
+        names.iter().collect::<std::collections::HashSet<_>>().len(),
+        names.len()
+    );
     for name in &names {
         assert_ne!(
             crate::showcase::creature(name),

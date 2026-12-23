@@ -1204,6 +1204,42 @@ fn idle_opportunities_never_starve_deadline_or_pressure() {
     assert!(p.due(Duration::ZERO, Duration::ZERO, p.max_pending_bytes, false));
     assert!(p.due(Duration::ZERO, Duration::ZERO, 0, true));
 }
+#[test]
+fn a_target_age_write_waits_for_quiet_only_until_halfway_to_the_maximum_age() {
+    let p = SavePolicy::default();
+    assert_eq!(p.latest_start(), Duration::from_secs(45));
+    assert!(!p.due(Duration::from_millis(44_999), Duration::ZERO, 0, false));
+    assert!(p.due(Duration::from_secs(45), Duration::ZERO, 0, false));
+    // Equal target and maximum ages leave no quiet-time wait at all.
+    let strict = SavePolicy {
+        target_interval: Duration::from_secs(5),
+        max_unsaved_age: Duration::from_secs(5),
+        ..SavePolicy::default()
+    };
+    assert_eq!(strict.latest_start(), Duration::from_secs(5));
+    // A due batch is ready now; an undue one waits for the earlier of its
+    // quiet opportunity and the latest start.
+    assert_eq!(
+        p.until_due(Duration::from_secs(45), Duration::ZERO),
+        Duration::ZERO
+    );
+    assert_eq!(
+        p.until_due(Duration::from_secs(10), Duration::from_secs(5)),
+        Duration::from_secs(20)
+    );
+    assert_eq!(
+        p.until_due(Duration::from_secs(40), Duration::from_millis(500)),
+        Duration::from_millis(250)
+    );
+    let patient = SavePolicy {
+        idle_interval: Duration::from_secs(30),
+        ..SavePolicy::default()
+    };
+    assert_eq!(
+        patient.until_due(Duration::from_secs(40), Duration::ZERO),
+        Duration::from_secs(5)
+    );
+}
 
 /// A journal record at sequence 5 copying region 1's file. Its frame is
 /// never decoded here; these tests look at the tables.

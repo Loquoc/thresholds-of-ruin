@@ -51,6 +51,7 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     // full lower cheeks, a small chin and full lips. The undead keep their
     // hollows and the brutes their heavy planes.
     let soft = fem && !gaunt && !brute;
+    let reaper = l.model == CreatureModel::HornedReaper && !fem;
     let mut jaw = if fem {
         Vec3::new(0.069, 0.066, 0.075)
     } else {
@@ -63,7 +64,10 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     if fem {
         jaw.x *= [0.96, 1.0, 1.06][l.v.build as usize];
     }
-    if gaunt {
+    if reaper {
+        jaw.x *= 1.14;
+        jaw.y *= 1.12;
+    } else if gaunt {
         jaw *= Vec3::new(0.87, 1.0, 0.95);
     } else if brute {
         jaw *= Vec3::new(1.12, 0.96, 1.04);
@@ -79,7 +83,9 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
                 // the chin's forward plane, width, or lower extent.
                 Vec3::new(0.0, 0.065, if soft { 0.07 } else { 0.068 }),
                 Vec3::new(0.037, 0.031, 0.027)
-                    * if soft {
+                    * if reaper {
+                        Vec3::new(1.52, 1.44, 1.21)
+                    } else if soft {
                         Vec3::new(0.8, 0.88, 0.95)
                     } else if fem {
                         Vec3::splat(0.9)
@@ -250,7 +256,9 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     );
     // Lip heights exceed the surface-net spacing; narrow carved slits below
     // that spacing produce alternating normals and dark, broken mouth corners.
-    let mouth_width = if brute {
+    let mouth_width = if reaper {
+        0.046
+    } else if brute {
         0.032
     } else if gaunt {
         0.027
@@ -264,7 +272,13 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     } else {
         1.0
     };
-    let pout = if soft { 0.0055 } else { 0.0 };
+    let pout = if reaper {
+        0.003
+    } else if soft {
+        0.0055
+    } else {
+        0.0
+    };
     head.add(
         Ellipsoid(
             Vec3::new(0.0, 0.098, 0.093 + pout * 0.5),
@@ -306,6 +320,7 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         Style::Zombie => (-0.006, -0.006, 0.0),
         _ => (0.0, 0.0, 0.0),
     };
+    let (smile, smirk) = portrait(l).map_or((smile, smirk), |paint| (paint.smile, 0.0035));
     // The expression follows the continuous lip surface. Its narrow seam is
     // explicit fitted geometry below, independent of the face mesh grid.
     if smile > 0.0 {
@@ -370,8 +385,8 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     FaceShape {
         form: head,
         mouth_width,
-        smile,
-        smirk,
+        smile: if reaper { -0.006 } else { smile },
+        smirk: if reaper { 0.001 } else { smirk },
         front_bound,
     }
 }
@@ -491,6 +506,68 @@ fn facial_pigment_marks_follow_the_front_surface_without_back_bleed() {
     }
 }
 
+/// Pigment and expression belong to the wearer. Changing armor or livery
+/// leaves the eye opening, lip line and brow fit unchanged.
+#[derive(Clone, Copy)]
+struct Portrait {
+    lip: Vec3,
+    shadow: Vec3,
+    smile: f32,
+    arch: f32,
+}
+
+fn portrait(l: &Look) -> Option<Portrait> {
+    if !l.v.woman {
+        return None;
+    }
+    use CreatureModel::*;
+    let (lip, shadow, smile, arch) = match l.model {
+        Giant => (
+            Vec3::new(0.56, 0.107, 0.093),
+            Vec3::new(0.31, 0.103, 0.051),
+            0.003,
+            0.004,
+        ),
+        Fairy => (
+            Vec3::new(0.81, 0.19, 0.174),
+            Vec3::new(0.24, 0.31, 0.096),
+            0.006,
+            0.003,
+        ),
+        DarkElf => (
+            Vec3::new(0.34, 0.067, 0.109),
+            Vec3::new(0.145, 0.077, 0.12),
+            -0.001,
+            0.008,
+        ),
+        Drider => (
+            Vec3::new(0.46, 0.059, 0.084),
+            Vec3::new(0.25, 0.063, 0.055),
+            0.002,
+            0.006,
+        ),
+        DarkAngel => (
+            Vec3::new(0.30, 0.038, 0.124),
+            Vec3::new(0.107, 0.038, 0.14),
+            0.,
+            0.007,
+        ),
+        HornedReaper => (
+            Vec3::new(0.26, 0.019, 0.035),
+            Vec3::new(0.16, 0.012, 0.016),
+            0.001,
+            0.009,
+        ),
+        _ => return None,
+    };
+    Some(Portrait {
+        lip,
+        shadow,
+        smile,
+        arch,
+    })
+}
+
 pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     let fem = l.v.woman;
     let face = l.skin;
@@ -511,7 +588,10 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     };
     // Women's lips are full and rose-coloured, their cheeks warmly flushed;
     // the undead keep a cold, dark mouth either way.
-    let lips = if gaunt {
+    let paint = portrait(l);
+    let lips = if let Some(paint) = paint {
+        paint.lip.lerp(face, 0.12)
+    } else if gaunt {
         (face * 0.6).lerp(Vec3::new(0.42, 0.18, 0.3), if fem { 0.3 } else { 0.12 })
     } else if fem {
         (face * 0.78).lerp(Vec3::new(0.78, 0.3, 0.36), 0.5)
@@ -558,7 +638,20 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                     ))
                     * 0.6,
             );
-            let base = face.lerp(flush, cheek.max(warm * 0.6)).lerp(lips, lip);
+            let skin = face.lerp(flush, cheek.max(warm * 0.6));
+            let base = if let Some(paint) = paint {
+                // Follow the outer eye corner up toward the temple and fade
+                // into the cheek before the ear. Keep the far side unpainted.
+                let x = at.x.abs() - 0.048;
+                let y = at.y - 0.169 - 0.27 * x;
+                let shade = (1. - (x / 0.039).powi(2) - (y / 0.021).powi(2)).clamp(0., 1.) * front;
+                let base = skin.lerp(paint.shadow, shade * 0.68);
+                let lower = ((mouth_y - at.y) / 0.007).clamp(0., 1.);
+                let tint = lips * (0.85 + 0.29 * lower);
+                base.lerp(tint, (1.6 * lip).min(1.))
+            } else {
+                skin.lerp(lips, lip)
+            };
             let base = match l.style {
                 Style::Zombie => base.lerp(
                     Vec3::new(0.32, 0.15, 0.12),
@@ -614,6 +707,8 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         &mouth_path,
         if slack {
             0.009
+        } else if l.model == CreatureModel::HornedReaper && !fem {
+            0.0034
         } else if fem {
             0.00155
         } else {
@@ -622,7 +717,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         &|at| torso_surface_frame(&head, at, true),
         if slack { DARK * 2.0 } else { lips * 0.6 },
     );
-    if l.style == Style::Vampire {
+    if l.style == Style::Vampire || (l.model == CreatureModel::HornedReaper && !fem) {
         fitted_upper_canines(&mut p.matte, &head, mouth_width, mouth_height);
     }
     let iris = [
@@ -643,21 +738,26 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         l,
         &head,
     );
-    face_brows(p, l, &head);
+    if !expression::animated(l) {
+        face_brows(p, l, &head);
+    }
 }
 
 pub(super) fn face_brows(p: &mut Parts, l: &Look, head: &crate::sdf::Sculpt) {
-    let brow = hair_color(l) * 0.85;
     for side in [-1.0f32, 1.0] {
-        let profile = brow_profile(l, side);
-        if l.v.woman || l.style == Style::Hobgoblin {
-            fitted_brow(&mut p.matte, head, &profile, brow);
-            continue;
-        }
-        let points: Vec<Vec3> = profile.iter().map(|(at, _)| *at).collect();
-        let radii: Vec<(f32, f32)> = profile.iter().map(|(_, r)| *r).collect();
-        tube(&mut p.matte, &points, &radii, brow);
+        single_brow(p, l, head, side);
     }
+}
+pub(super) fn single_brow(p: &mut Parts, l: &Look, head: &crate::sdf::Sculpt, side: f32) {
+    let brow = hair_color(l) * if portrait(l).is_some() { 0.50 } else { 0.85 };
+    let profile = brow_profile(l, side);
+    if l.v.woman || l.style == Style::Hobgoblin {
+        fitted_brow(&mut p.matte, head, &profile, brow);
+        return;
+    }
+    let points: Vec<Vec3> = profile.iter().map(|(at, _)| *at).collect();
+    let radii: Vec<(f32, f32)> = profile.iter().map(|(_, r)| *r).collect();
+    tube(&mut p.matte, &points, &radii, brow);
 }
 
 /// A shallow tapered brow band. Fit every edge to the forehead, rather than
@@ -741,6 +841,8 @@ pub(in crate::creatures) fn brow_profile(l: &Look, side: f32) -> Vec<(Vec3, (f32
         _ => -0.002,
     } * if fem { 0.6 } else { 1.0 };
     if fem {
+        let lift = portrait(l).map_or(0., |paint| paint.arch);
+        let scowl = scowl + lift * 0.78;
         let (w, h) = (0.0048, 0.0025);
         vec![
             (
@@ -748,7 +850,10 @@ pub(in crate::creatures) fn brow_profile(l: &Look, side: f32) -> Vec<(Vec3, (f32
                 (w * 0.65, h * 0.65),
             ),
             (Vec3::new(side * 0.033, 0.196 - scowl * 0.3, 0.1), (w, h)),
-            (Vec3::new(side * 0.051, 0.197, 0.097), (w * 0.85, h * 0.85)),
+            (
+                Vec3::new(side * 0.051, 0.197 + lift * 0.47, 0.097),
+                (w * 0.85, h * 0.85),
+            ),
             (
                 Vec3::new(side * 0.068, 0.191 + scowl * 0.2, 0.089),
                 (w * 0.25, h * 0.25),
@@ -885,12 +990,14 @@ pub(super) struct EyeSurface<'a> {
 #[derive(Clone, Copy)]
 enum EyeOpening {
     Almond,
+    Swept,
     Squint,
 }
 
 impl EyeOpening {
     fn arch(self) -> Vec2 {
         match self {
+            Self::Swept => Vec2::new(-0.375, 0.49),
             Self::Almond => Vec2::new(-0.39, 0.58),
             Self::Squint => Vec2::new(-0.30, 0.43),
         }
@@ -898,6 +1005,7 @@ impl EyeOpening {
 
     fn slant(self) -> f32 {
         match self {
+            Self::Swept => 0.28,
             Self::Almond => 0.10,
             Self::Squint => 0.18,
         }
@@ -905,6 +1013,23 @@ impl EyeOpening {
 }
 
 impl<'a> EyeSurface<'a> {
+    pub(super) fn fitted(
+        head: &'a crate::sdf::Sculpt,
+        at: Vec3,
+        size: f32,
+        side: f32,
+        l: &Look,
+    ) -> Self {
+        let opening = if portrait(l).is_some() {
+            EyeOpening::Swept
+        } else if l.style == Style::Hobgoblin {
+            EyeOpening::Squint
+        } else {
+            EyeOpening::Almond
+        };
+        Self::new(head, at, size, side, opening)
+    }
+
     pub(super) const COLUMNS: usize = 32;
 
     fn new(
@@ -1101,7 +1226,11 @@ fn fitted_eye(
         &mut p.skin,
         eye,
         true,
-        face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12),
+        if matches!(eye.opening, EyeOpening::Swept) {
+            face * 0.56
+        } else {
+            face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12)
+        },
     );
     eye_lid(&mut p.skin, eye, false, face * 0.98);
     let mut line = Vec::new();
@@ -1114,6 +1243,23 @@ fn fitted_eye(
         radii.push((radius, radius));
     }
     tube(&mut p.matte, &line, &radii, DARK);
+    if matches!(eye.opening, EyeOpening::Swept) {
+        let x = eye.at.x + eye.side * eye.half_width();
+        let y = eye.opening(x).1;
+        let wing = [0., 0.25, 0.5, 0.75, 1.].map(|u: f32| {
+            Vec2::new(
+                x + eye.side * eye.size * 0.74 * u,
+                y + eye.size * (0.28 * u + 0.34 * u * u),
+            )
+        });
+        surface_stroke(
+            &mut p.matte,
+            &wing,
+            0.0023,
+            &|at| torso_surface_frame(eye.head, at, true),
+            DARK,
+        );
+    }
     if lashes {
         for u in [0.65, 0.88, 1.0] {
             let x = eye.at.x + eye.side * eye.half_width() * u;
@@ -1157,11 +1303,6 @@ pub(super) fn soft_eyes(
     for side in [-1.0f32, 1.0] {
         let at = center + Vec3::X * side * spread;
         if lashes || l.style == Style::Hobgoblin {
-            let opening = if l.style == Style::Hobgoblin {
-                EyeOpening::Squint
-            } else {
-                EyeOpening::Almond
-            };
             let pupil = if l.style == Style::Medusa {
                 Vec2::new(0.26, 0.43)
             } else {
@@ -1169,7 +1310,7 @@ pub(super) fn soft_eyes(
             } * size;
             fitted_eye(
                 p,
-                &EyeSurface::new(head, at, size, side, opening),
+                &EyeSurface::fitted(head, at, size, side, l),
                 iris,
                 pupil,
                 face,
@@ -1275,6 +1416,30 @@ mod hobgoblin_portrait_tests {
     }
 
     #[test]
+    fn dungeon_portraits_lift_both_outer_corners_and_keep_the_iris_visible() {
+        use CreatureModel::*;
+        for model in [Giant, Fairy, Drider, DarkAngel, DarkElf, HornedReaper] {
+            let l = Look::preview_adjusted(model, 7, |v| v.woman = true);
+            assert!(portrait(&l).is_some());
+            assert!(portrait(&Look::preview_adjusted(model, 7, |v| v.woman = false)).is_none());
+            let head = face_shape(&l, true).form;
+            for side in [-1., 1.] {
+                let eye = EyeSurface::new(
+                    &head,
+                    Vec3::new(side * 0.038, 0.16, 0.088),
+                    0.0158,
+                    side,
+                    EyeOpening::Swept,
+                );
+                let (bottom, top) = eye.opening(eye.at.x);
+                assert!(bottom < eye.at.y - 0.3 * eye.size && top > eye.at.y + 0.3 * eye.size);
+                let dx = side * eye.half_width();
+                assert!(eye.opening(eye.at.x + dx).1 > eye.opening(eye.at.x - dx).1);
+            }
+        }
+    }
+
+    #[test]
     fn hobgoblin_nose_is_part_of_the_face_and_below_the_helm_front() {
         for woman in [false, true] {
             for build in 0..3 {
@@ -1362,5 +1527,31 @@ mod fitted_canine_tests {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn dungeon_reaper_fangs_stay_at_the_corners_of_the_closed_mouth() {
+    for build in 0..3 {
+        let l = Look::preview_adjusted(CreatureModel::HornedReaper, 7, |v| {
+            v.woman = false;
+            v.build = build;
+        });
+        let face = face_shape(&l, true);
+        assert!(face.smile < 0. && face.mouth_width < 0.05);
+        let mut p = Parts::default();
+        human_face(&mut p, &l, true);
+        let teeth: Vec<_> = p
+            .matte
+            .surface_triangles()
+            .flatten()
+            .filter(|v| v.z > 0.08 && v.y > 0.058 && v.y < 0.098)
+            .collect();
+        for side in [-1., 1.] {
+            assert!(teeth
+                .iter()
+                .any(|v| v.x * side > 0.02 && v.x * side < 0.033));
+        }
+        assert!(teeth.iter().all(|v| v.x.abs() > 0.013));
     }
 }

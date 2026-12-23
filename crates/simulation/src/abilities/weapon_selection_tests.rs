@@ -5292,10 +5292,7 @@ fn homogeneous_melee_stack_keeps_armor_device_and_modifier_exclusions() {
             6 => {
                 spec.device = Some(crate::magic_items::DeviceSpec {
                     ability: basic(),
-                    initial_charges: crate::magic_items::ChargeRange {
-                        minimum: 1,
-                        maximum: 1,
-                    },
+                    capacity: 1,
                     discovery: crate::ItemDiscovery::OnUse,
                 })
             }

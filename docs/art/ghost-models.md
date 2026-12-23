@@ -4,8 +4,8 @@ The 3D client has two appearances for the same legless ghost rig:
 
 | Asset disclosed by the scenario | Appearance |
 | --- | --- |
-| `creature.undead.ghost` | Translucent linen and vapor, with a fading train |
-| `creature.undead.ghost-solid` | Opaque linen and train |
+| `creature.undead.incorporeal.ghost` | Translucent linen and vapor, with a fading train |
+| `creature.undead.incorporeal.ghost.solid` | Opaque linen and train |
 
 Both appearances resolve the same body variant for a given individual. The
 bearded pilgrim wears loose, staggered wraps; the woman's crossed linen and
@@ -82,7 +82,7 @@ and crown should stay attached. Compare the held reach to `06-death-entry`
 and `08-settled` for the release into the fall.
 
 The two model names use fixed optics. The haunted chapel instead declares
-`creature.undead.ghost.haunted-chapel`: the 3D client draws a disclosed ghost
+`creature.undead.incorporeal.ghost.chapel`: the 3D client draws a disclosed ghost
 translucent from the Material Plane and solid from the chapel's Ethereal Plane,
 even before the pilgrim learns the latter's name. Both looks preserve the same
 appearance seed. The rule does not create an actor from an echo or reveal a

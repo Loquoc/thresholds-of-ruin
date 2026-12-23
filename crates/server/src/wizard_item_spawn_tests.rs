@@ -94,7 +94,16 @@ fn authored_item_birth(by_recipe: bool, relative: bool) {
     let saved = authority(&engine);
     let pool = saved["game"]["items"].as_u64().unwrap() as usize;
     let record = &saved["shared"]["items"][pool][item.to_string()];
-    assert_eq!(record["spec"], serde_json::to_value(&expected).unwrap());
+    assert_eq!(
+        record["spec"],
+        serde_json::to_value(&expected.definition).unwrap()
+    );
+    assert_eq!(
+        record["origin"],
+        serde_json::to_value(&expected.origin).unwrap()
+    );
+    assert!(record.get("initialization").is_none());
+    assert!(record["spec"]["device"].get("initial_charges").is_none());
     assert_eq!(record["charges"], 3);
     assert_eq!(found.quantity, 1);
     assert_eq!(engine.game.tick(), before.tick);
@@ -298,7 +307,16 @@ fn wizard_item_give_uses_real_recipe_and_carried_ownership_without_teaching_iden
         let saved = authority(&engine);
         let pool = saved["game"]["items"].as_u64().unwrap() as usize;
         let record = &saved["shared"]["items"][pool][item.to_string()];
-        assert_eq!(record["spec"], serde_json::to_value(&expected).unwrap());
+        assert_eq!(
+            record["spec"],
+            serde_json::to_value(&expected.definition).unwrap()
+        );
+        assert_eq!(
+            record["origin"],
+            serde_json::to_value(&expected.origin).unwrap()
+        );
+        assert!(record.get("initialization").is_none());
+        assert!(record["spec"]["device"].get("initial_charges").is_none());
         assert_eq!(record["location"]["Carried"], json!(recipient.0));
         assert_eq!(record["charges"], 3);
     }

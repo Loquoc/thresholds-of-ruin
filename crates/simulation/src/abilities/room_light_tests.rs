@@ -87,10 +87,7 @@ fn fixture(passage: bool, lit: bool) -> (Game, ItemId) {
     spec.class = crate::ItemClass::Tool;
     spec.device = Some(crate::DeviceSpec {
         ability: crate::content_ids::AbilityId::new("fixture_ray").unwrap(),
-        initial_charges: crate::ChargeRange {
-            minimum: 2,
-            maximum: 2,
-        },
+        capacity: 2,
         discovery: ItemDiscovery::OnUse,
     });
     let item = game

@@ -1,4 +1,5 @@
 """Pure fixture/page/relay contracts; no applications or sockets are launched."""
+from rogue_item_table import resolve_item_recipes
 import copy
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ def public_pages(count=513, kind="food"):
              "chart": "chart-token", "cursor": None}
     mark = {"kind": kind}
     if kind == "monsters":
-        mark = {"kind": "monster", "name": "snake", "asset": "creature.serpent.snake"}
+        mark = {"kind": "monster", "name": "snake", "asset": "creature.rogue.snake"}
     if kind == "mapping":
         mark = {"kind": "mapping", "fact": {"kind": "wall_face", "normal": [-1, 0, 0]}}
     records = [{"record": "component", "component": "0", "alignment": "aligned"}] + [
@@ -391,7 +392,7 @@ class DetectionAuthoredFixtureContracts(unittest.TestCase):
         root = self.source()
         with patch("subprocess.run", side_effect=AssertionError("pure fixture must not compile")):
             fixture = detection.fixture(production=root)
-        source_items = tomllib.loads((root / "catalog/items.toml").read_text())["items"]
+        source_items = resolve_item_recipes(tomllib.loads((root / "catalog/items.toml").read_text()))["items"]
         source_species = tomllib.loads((root / "catalog/creatures.toml").read_text())["creatures"]["species"]
         self.assertEqual({key: fixture["manifest"]["archetypes"][key] for key in source_items}, source_items)
         self.assertEqual({key: fixture["manifest"]["creatures"]["species"][key] for key in source_species}, source_species)

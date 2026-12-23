@@ -1687,6 +1687,7 @@ impl OutcomeFacts {
         }
         fn motion(view: &Option<MotionView>) -> Option<([i64; 3], u32)> {
             let MotionView {
+                airborne: _,
                 velocity,
                 units_per_cell,
                 displaced: _,
@@ -2125,7 +2126,7 @@ mod tests {
         after.visible_actors.push(OutcomeActorName {
             id: ActorTarget::from_digest([93; 32]),
             name: String::new(),
-            asset: Some("creature.jabberwock".into()),
+            asset: Some("creature.dragon.fantastic.jabberwock".into()),
             position: Position { x: 1, y: 0, z: 0 },
         });
         // Already visible, so no newcomer fact; only an anonymous receipt.

@@ -1003,6 +1003,42 @@ mod writer_wake_tests {
     }
 
     #[test]
+    fn continuous_play_is_saved_before_its_records_become_overdue() {
+        // A record every few milliseconds never leaves the quiet interval, as
+        // with a bot or autonomous monsters. The writer must not wait for the
+        // maximum age: by then the session already holds play.
+        let max = Duration::from_secs(6);
+        let (_directory, engine) = open(SavePolicy {
+            checkpoint_interval: 0,
+            target_interval: Duration::from_millis(100),
+            max_unsaved_age: max,
+            idle_interval: max,
+            ..SavePolicy::default()
+        });
+        let store = engine.flush_handle().unwrap();
+        store.flush().unwrap();
+        let saved = store.status().durable_sequence;
+        let started = Instant::now();
+        append(&store);
+        let first = store.status().accepted_sequence;
+        while store.status().durable_sequence < first {
+            assert!(!store.status().overdue, "continuous records became overdue");
+            assert!(started.elapsed() < 2 * max, "the batch was never written");
+            append(&store);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A small batch commits within milliseconds, so the overdue window
+        // above is easily missed; what matters is when the write ran. A real
+        // batch takes long enough to hold play for most of that window.
+        let waited = started.elapsed();
+        assert!(
+            waited < max,
+            "continuous records waited {waited:?} for a write; play is held at {max:?}"
+        );
+        assert!(store.status().durable_sequence > saved);
+    }
+
+    #[test]
     fn records_that_did_not_wake_the_writer_still_become_durable_on_schedule() {
         let (_directory, engine) = open(SavePolicy {
             checkpoint_interval: 0,

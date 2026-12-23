@@ -1,6 +1,7 @@
 """Independent physical-form and unchanged effect-family authoring contracts."""
 from pathlib import Path
 import tomllib
+from rogue_item_table import resolve_item_recipes
 import unittest
 
 from rogue_staves_package import METALS, WOODS, expected_forms
@@ -18,7 +19,7 @@ EFFECTS = {
 
 
 def source(name):
-    return tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8"))
+    return resolve_item_recipes(tomllib.loads((PRODUCTION / name).read_text(encoding="utf-8")))
 
 
 class RogueStavesContent(unittest.TestCase):
@@ -45,8 +46,8 @@ class RogueStavesContent(unittest.TestCase):
 
     def test_separate_metal_and_wood_pools_cover_every_possible_effect_assignment(self):
         pools = source("catalog/items.toml")["appearance_pools"]
-        self.assertEqual(pools["rogue.wands"], {"appearances": [{"name": metal + " wand", "asset": "item.wand." + metal} for metal in METALS]})
-        self.assertEqual(pools["rogue.staves"], {"appearances": [{"name": wood + " staff", "asset": "item.wand.staff." + wood} for wood in WOODS]})
+        self.assertEqual(pools["rogue.wands"], {"appearances": [{"name": metal + " wand", "asset": "item.focus.wand." + metal} for metal in METALS]})
+        self.assertEqual(pools["rogue.staves"], {"appearances": [{"name": wood + " staff", "asset": "item.focus.staff." + wood} for wood in WOODS]})
         self.assertEqual(len(set(METALS)), len(EFFECTS))
         self.assertEqual(len(set(WOODS)), len(EFFECTS))
 

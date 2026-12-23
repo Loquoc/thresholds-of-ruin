@@ -57,6 +57,52 @@ failure. Record errors, cancellations, waivers and not-run checks separately.
 Define the evidence window and deduplicate before adding totals; never extrapolate
 a repository-lifetime count from a partial set of logs.
 
+## Distinguish a perceived cue from its consequences
+
+**Gameplay and presentation.** A secret door can conceal its identity yet
+advertise its position through a lit wall. Check the view from the dark side
+and compare it with the lit side. For a sleep scroll check the end of the
+condition as well as its onset. For enchant weapon, start with unknown floor
+stock and inspect a surviving copy. Starter inventory already knows the type,
+and a correct glow alone did not establish identification under the previous
+policy. Blindness, no eligible weapon and explicit never-identify content
+are separate controls.
+
+## Returning rooms need an offscreen path
+
+**Projection defect.** A straight run and reversal can pass using retained
+client placements. Reattach a fresh ASCII client across a U-shaped path and
+verify the starting stair as grey memory at the far edge. Before the fix the
+server reported complete coverage but omitted it. Independently compare a
+single-column request and the full projection using only recorded links.
+Longer detours beyond the bounded search can still be omitted.
+
+## Wake-up and combat engagement
+
+**Gameplay defect.** A successful wake contest and a saved detection record
+did not prove that a passive resident could acquire a target. The seed 1
+single-room process test reproduced an empty engagement after a quiet player
+wait for all nine species. Check the committed target as well as the awake
+phase and detected subject. An adjacent decision test separately checks melee
+selection for mobile and stationary residents before and after the minimum
+awake interval expires. Acquiring a target does not guarantee a hit or a
+successful theft.
+
+## Item creation and stacking
+
+The same pickup defect was visible through two independent boundaries.
+A simulation fixture identified the combined 11 and 14 arrows and repeated
+the drop and pickup against 26 starting arrows. The old transfer returned
+the ground ID. A real client instead used equally unexamined stacks and
+saw 26 and 11 after the second pickup. Both isolate the recipe difference.
+The second witness alone cannot establish identified pickup behavior.
+
+An initial generation vector used the wrong seed for the expected magnitude.
+Pin both the sampled state and the next random word for each owner, including
+failed placement and restore. Compare the catalog tools with actual compiled
+packages too. Reading only definitions lost generated aliases in the model
+review and omitted authored bonuses in the utility encounter.
+
 ## Named action receipts need their own item-knowledge witness
 
 A known wand's label could retain its charges while both Text pickup paths
@@ -2036,8 +2082,8 @@ Two production defects and one class of stale pins, counted by root cause:
   combat view, so clients cannot see a scripted victory; that was tutorial
   content, fixed by giving its character a build. One method, one root cause.
 - **Stale version pins (stale tests, expected with the format change).**
-  The then-new wire revision (73), archive revision (72), scenario format 38 and validator
-  `tor-scenario-52` failed the explicit pin and golden tests until the
+  The then-new wire revision (73), archive revision (72), scenario format 38
+  and validator revision 52 failed the explicit pin and golden tests until the
   matching wire samples and the archive 72 scenario golden were
   recorded and the pins updated. These are deliberate first-red pins, not defects.
 
@@ -3433,3 +3479,14 @@ the campaign, one command after the transition. No test had a kept-only
 observer next to a region the same transition loaded. The new regression
 failed at the intended assertion before the fix. One root cause, one method,
 found in published code.
+
+## Weighted route cost and a step allowance are independent
+
+A published Python client route could discard a more expensive path reaching
+the same cell in fewer steps. An ordinary observed map with one destination
+has a cheapest eleven-step route and a feasible ten-step route; the latter
+was reported unreachable before the fix. Keep all three assertions (uncapped,
+ten-step and impossible nine-step) to distinguish the two constraints.
+One production defect and one newly failing regression method. A separate local
+seeded exact-step oracle checks constrained minimum costs. Matched campaign
+replays are a compatibility control, not evidence of a higher win rate.

@@ -154,3 +154,25 @@ fn membership_changes_name_added_and_removed_keys_but_not_edits() {
     assert_eq!(removed, canonical(&base, &now));
     assert_eq!(base.membership_changes(&now), (removed, added));
 }
+
+#[test]
+fn changed_keys_name_edits_insertions_and_removals_in_unshared_chunks() {
+    let (base, _) = sample();
+    assert!(base.changed_keys(&base.clone()).is_empty());
+    let mut now = base.clone();
+    // An edit, an insertion in a new chunk, and a removal that empties its
+    // chunk; chunk 0 stays shared and is not compared.
+    *now.get_mut(&actor(1, 1025)).unwrap() += "!";
+    now.insert(actor(5, 7), "new".into());
+    now.remove(&actor(3, 1));
+    let changed = now.changed_keys(&base);
+    assert_eq!(changed, vec![actor(1, 1025), actor(3, 1), actor(5, 7)]);
+    // The canonical answer: compare every key of both maps.
+    let keys: std::collections::BTreeSet<_> = now.keys().chain(base.keys()).cloned().collect();
+    let canonical: Vec<_> = keys
+        .into_iter()
+        .filter(|key| now.get(key) != base.get(key))
+        .collect();
+    assert_eq!(changed, canonical);
+    assert_eq!(base.changed_keys(&now), changed);
+}

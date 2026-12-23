@@ -392,9 +392,29 @@ impl Game {
                 .any(|(at, _)| self.world.gravity(*at).is_some())
         })
     }
+    /// A movement capability alone is not a pose. Test the unsuppressed
+    /// gravity axes against terrain only, never against hidden occupants.
+    pub(crate) fn airborne(&self, id: ActorId) -> bool {
+        let a = &self.actors[&id];
+        if !a.locomotion().flying {
+            return false;
+        }
+        let gravity = self.gravity_sum(a.location, a.orientation, &a.body);
+        (0..3).all(|axis| {
+            if gravity[axis] == 0 {
+                return true;
+            }
+            let mut delta = [0; 3];
+            delta[axis] = gravity[axis].signum();
+            self.translate_body_leg_geometry(a.location, a.orientation, &a.body, delta)
+                .is_ok()
+        })
+    }
+
     pub(crate) fn motion_view_active(&self, id: ActorId) -> bool {
         let a = &self.actors[&id];
         a.body.cells.len() > 1
+            || self.airborne(id)
             || a.motion.velocity != [0; 3]
             || self.effective_gravity(PhysicsEntity::Actor(id), a.location, a.orientation, &a.body)
                 != [0; 3]

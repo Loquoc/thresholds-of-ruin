@@ -10,6 +10,8 @@ use tor_client_common::items::{
 use tor_client_common::ClientState;
 use tor_protocol::*;
 
+mod auto_pickup;
+pub use auto_pickup::PickupOptions;
 mod controls;
 mod input;
 mod rogue_results;
@@ -242,6 +244,8 @@ pub enum Key {
     /// Unshifted period; unlike Space, it can confirm a map square.
     Period,
     Pickup,
+    ToggleAutoPickup,
+    PickupOptions,
     Drop,
     Equip,
     Unequip,
@@ -482,6 +486,10 @@ pub struct App {
     choosing_secondary_weapon: bool,
     weapon_swap: Option<PendingWeaponSwap>,
     pub help_page: Option<HelpPage>,
+    pub pickup_options: Option<PickupOptions>,
+    pub auto_pickup_on: bool,
+    pickup_filters: AutoPickupPolicy,
+    pickup_revision: u64,
     pub discovery_rows: Option<Vec<String>>,
     pub discovery_scroll: usize,
     pub stats_open: bool,
@@ -596,6 +604,10 @@ impl App {
             choosing_secondary_weapon: false,
             weapon_swap: None,
             help_page: None,
+            pickup_options: None,
+            auto_pickup_on: false,
+            pickup_filters: AutoPickupPolicy::default(),
+            pickup_revision: 1,
             discovery_rows: None,
             discovery_scroll: 0,
             stats_open: false,
@@ -1119,6 +1131,10 @@ impl App {
 
     fn state_changed(&mut self, old: Option<(BranchId, u64)>, refresh_transfer: bool) {
         if let Some(state) = &self.state {
+            if !state.has_control() {
+                self.auto_pickup_on = false;
+                self.pickup_options = None;
+            }
             self.charts.observe(state);
             if old
                 .as_ref()
@@ -2042,6 +2058,7 @@ impl App {
                     targets.insert(
                         0,
                         ActorView {
+                            airborne: false,
                             gender: None,
                             appearance_seed: None,
                             worn: Vec::new(),
@@ -5298,6 +5315,7 @@ impl HelpPage {
                 "; or /       Look around without taking a turn",
                 "s            Search nearby for hidden features",
                 ",            Pick up items underfoot",
+                "@ / O        Toggle auto-pickup / choose filters",
                 "i            Open your inventory",
                 "o or c       Open or close a door, then choose a direction",
                 "Space or .   Wait",
@@ -5597,6 +5615,67 @@ mod weapon_swap_admission_tests {
         app.secondary_weapon = secondary;
         app.ready();
         app
+    }
+
+    #[test]
+    fn auto_pickup_requires_confirmation_and_restores_projectile_only_filters() {
+        let mut app = swap_app(None, None);
+        let press = |app: &mut App, key| app.input(Input::Key { key });
+        let request = |effect| {
+            let Effect::Request(request) = effect else {
+                panic!("missing request")
+            };
+            let Request::SetAutoPickup {
+                policy, revision, ..
+            } = *request
+            else {
+                panic!("wrong request")
+            };
+            (policy, revision)
+        };
+        let (all, revision) = request(press(&mut app, Key::ToggleAutoPickup));
+        assert_eq!(all.categories.len(), MAX_AUTO_PICKUP_CATEGORIES);
+        assert_eq!(revision, 2);
+        assert!(!app.auto_pickup_on);
+        app.refused("stale".into());
+        app.ready();
+        assert!(!app.auto_pickup_on);
+        press(&mut app, Key::PickupOptions);
+        press(&mut app, Key::Tab);
+        for _ in 0..MAX_AUTO_PICKUP_CATEGORIES {
+            press(&mut app, Key::Down);
+        }
+        press(&mut app, Key::Wait);
+        let (only, revision) = request(press(&mut app, Key::Enter));
+        assert_eq!(revision, 3);
+        assert!(only.recover_own && only.categories.is_empty());
+        app.pickup_applied(only.clone());
+        app.ready();
+        press(&mut app, Key::PickupOptions);
+        press(&mut app, Key::Tab);
+        press(&mut app, Key::Escape);
+        let (off, revision) = request(press(&mut app, Key::ToggleAutoPickup));
+        assert_eq!((off.clone(), revision), (AutoPickupPolicy::default(), 4));
+        assert!(app.auto_pickup_on);
+        app.pickup_applied(off);
+        app.ready();
+        assert_eq!(request(press(&mut app, Key::ToggleAutoPickup)), (only, 5));
+    }
+
+    #[test]
+    fn auto_pickup_options_are_local_and_require_control() {
+        let mut app = swap_app(None, None);
+        app.role = AccessRole::Spectator;
+        for key in [Key::ToggleAutoPickup, Key::PickupOptions] {
+            assert!(matches!(app.input(Input::Key { key }), Effect::None));
+            assert!(app.pickup_options.is_none());
+        }
+        app.role = AccessRole::Player;
+        app.input(Input::Key { key: Key::Commands });
+        app.command_line = Some("autopickup".into());
+        app.input(Input::Key { key: Key::Enter });
+        assert!(app.pickup_options.is_some());
+        assert!(!app.busy);
     }
 
     #[test]

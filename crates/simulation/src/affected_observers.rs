@@ -162,6 +162,31 @@ struct Footprint {
     heard: Arc<BTreeSet<tor_world::Location>>,
 }
 
+impl Footprint {
+    /// Whether this entry was noted for the observer's record at `stamp`,
+    /// with its current selection.
+    fn noted_at(&self, stamp: MutationStamp, selected: bool) -> bool {
+        self.stamp == stamp && self.selected == selected
+    }
+
+    /// See [`FootprintView::unseen`].
+    fn unseen(&self, regions: &BTreeSet<RegionId>) -> bool {
+        disjoint(&self.seen, regions)
+    }
+
+    /// See [`AscendingFootprints::unreached`].
+    fn unreached(&self, bodies: &BTreeSet<RegionId>, sounds: &[tor_world::Location]) -> bool {
+        disjoint(&self.seen, bodies) && sounds.iter().all(|at| !self.heard.contains(at))
+    }
+}
+
+/// Whether `a` and `b` share no member, probing the larger set with each
+/// member of the smaller: changed regions are usually one or two.
+fn disjoint<T: Ord>(a: &BTreeSet<T>, b: &BTreeSet<T>) -> bool {
+    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    small.iter().all(|member| !large.contains(member))
+}
+
 /// Observers a footprint view excluded, in identity order.
 #[derive(Debug, Default)]
 pub(crate) struct Excluded(Vec<ActorId>);
@@ -293,18 +318,13 @@ impl FootprintView<'_> {
         stamp: MutationStamp,
         regions: &BTreeSet<RegionId>,
     ) -> bool {
-        self.current
-            && self.index.entries.get(&observer).is_some_and(|entry| {
-                entry.stamp == stamp
-                    && entry.selected == (self.game.combat.selected == Some(observer))
-                    && entry.seen.is_disjoint(regions)
-            })
+        self.noted(observer, stamp, self.index.entries.get(&observer))
+            .is_some_and(|entry| entry.unseen(regions))
     }
 
-    /// Whether `observer`'s recorded footprint, noted when its record bore
-    /// `stamp`, proves that it can see no body standing in `bodies` and hear
-    /// none of `sounds`: an attack's source body regions and the cells its
-    /// sound comes from. Reads no actor, like [`FootprintView::unseen`].
+    /// The canonical per-observer check behind
+    /// [`AscendingFootprints::unreached`].
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn unreached(
         &self,
         observer: ActorId,
@@ -312,13 +332,28 @@ impl FootprintView<'_> {
         bodies: &BTreeSet<RegionId>,
         sounds: &[tor_world::Location],
     ) -> bool {
-        self.current
-            && self.index.entries.get(&observer).is_some_and(|entry| {
-                entry.stamp == stamp
-                    && entry.selected == (self.game.combat.selected == Some(observer))
-                    && entry.seen.is_disjoint(bodies)
-                    && sounds.iter().all(|at| !entry.heard.contains(at))
-            })
+        self.noted(observer, stamp, self.index.entries.get(&observer))
+            .is_some_and(|entry| entry.unreached(bodies, sounds))
+    }
+
+    /// `entry`, if it is `observer`'s current footprint noted at `stamp`.
+    fn noted<'e>(
+        &self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        entry: Option<&'e Footprint>,
+    ) -> Option<&'e Footprint> {
+        let selected = self.game.combat.selected == Some(observer);
+        entry.filter(|entry| self.current && entry.noted_at(stamp, selected))
+    }
+
+    /// Footprint proofs for observers asked about in ascending order: each
+    /// entry is found by stepping forward, not by a search.
+    pub(crate) fn ascending(&self) -> AscendingFootprints<'_, '_> {
+        AscendingFootprints {
+            view: self,
+            entries: OrderedProbe::new(&self.index.entries),
+        }
     }
 
     /// The canonical per-observer check behind [`FootprintView::excluded`].
@@ -333,6 +368,45 @@ impl FootprintView<'_> {
             && self.game.actors.get(&observer).is_some_and(|actor| {
                 crate::hallucination_clock::hallucination_instance(actor).is_none()
             })
+    }
+}
+
+/// Footprint proofs for observers in ascending order; see
+/// [`FootprintView::ascending`].
+pub(crate) struct AscendingFootprints<'v, 'g> {
+    view: &'v FootprintView<'g>,
+    entries: OrderedProbe<'v, Footprint>,
+}
+
+impl AscendingFootprints<'_, '_> {
+    /// [`FootprintView::unseen`]; `observer` must not precede the last one
+    /// asked about.
+    pub(crate) fn unseen(
+        &mut self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        regions: &BTreeSet<RegionId>,
+    ) -> bool {
+        self.view
+            .noted(observer, stamp, self.entries.get(observer))
+            .is_some_and(|entry| entry.unseen(regions))
+    }
+
+    /// Whether `observer`'s recorded footprint, noted when its record bore
+    /// `stamp`, proves that it can see no body standing in `bodies` and hear
+    /// none of `sounds`: an attack's source body regions and the cells its
+    /// sound comes from. Reads no actor, like [`FootprintView::unseen`].
+    /// `observer` must not precede the last one asked about.
+    pub(crate) fn unreached(
+        &mut self,
+        observer: ActorId,
+        stamp: MutationStamp,
+        bodies: &BTreeSet<RegionId>,
+        sounds: &[tor_world::Location],
+    ) -> bool {
+        self.view
+            .noted(observer, stamp, self.entries.get(observer))
+            .is_some_and(|entry| entry.unreached(bodies, sounds))
     }
 }
 

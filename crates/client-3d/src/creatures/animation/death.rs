@@ -305,7 +305,7 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
                 tilt(0.15 * brace + 0.45 * wobble) * Quat::from_rotation_y(side * 0.64 * flourish),
             );
         }
-        Plan::Marker => {
+        Plan::Arthropod | Plan::Marker => {
             p.r(J::Lift, tilt(0.23 * brace + 0.29 * wobble));
             p.o(J::Lift, Vec3::Y * (0.04 * brace + 0.20 * flourish));
         }

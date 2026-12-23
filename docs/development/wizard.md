@@ -92,8 +92,8 @@ Create one item on a walkable ground cell (region, x, y, z):
 
 ```text
 wizard item spawn 1 3 2 0 identity item.potion.hallucination
-wizard item spawn 1 3 2 0 appearance item.potion.saffron
-wizard item spawn 1 3 2 0 identity item.potion.hallucination appearance item.potion.saffron
+wizard item spawn 1 3 2 0 appearance item.consumable.potion.saffron
+wizard item spawn 1 3 2 0 identity item.potion.hallucination appearance item.consumable.potion.saffron
 wizard item spawn 1 3 2 0 recipe rogue.mace
 wizard item spawn 1 3 2 0 recipe rogue.generated_mace identity item.weapon.mace appearance item.weapon.mace
 ```
@@ -392,7 +392,10 @@ the list does not roll an item or change anyone's discoveries.
 
 `wizard item inspect <item-id>` reads an **actual loaded instance**, not a new
 catalog recipe. Obtain its exact numeric ID from `wizard inspect tile ...` or a
-private item-give receipt. It shows recipe/true identity, name and allocated
+private item-give receipt. A single recipe reports `recipe=<key>`. Direct
+placement reports `origin=direct` and combining distinct origins reports
+`origin=mixed`. Splitting preserves this tag. It has no effect on compatibility
+or player knowledge. The report also shows true identity, name and allocated
 appearance, quantity, remaining charges, current curse/protection/corrosion and
 equipment modifiers, ground location or carrier, equipped slots, and portable
 fuel when present. Inspecting does not identify the item to its owner, spend a

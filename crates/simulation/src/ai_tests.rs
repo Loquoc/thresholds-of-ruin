@@ -896,6 +896,60 @@ fn hidden_movement_does_not_update_target_memory_and_memory_expires() {
     assert!(expired.engagement.is_none());
     assert_eq!(ai.state, State::Search);
 }
+#[test]
+fn pursuit_search_continues_past_the_sighting_without_tracking_hidden_movement() {
+    let mut game = fixture();
+    let (hunter, prey) = (ActorId(2), ActorId(1));
+    game.combat.ai.get_mut(&hunter).unwrap().profile.idle = crate::behavior::IdleBehavior::Wait;
+    game.teleport(hunter, at(1, 4, 1)).unwrap();
+    game.teleport(prey, at(1, 2, 1)).unwrap();
+    for x in 0..=4 {
+        for y in [0, 2] {
+            game.set_wall(at(1, x, y), true).unwrap();
+        }
+    }
+    game.refresh_navigation();
+    let lead = game.choose_ai(hunter).unwrap().behavior.engagement.unwrap();
+    for x in [4, 3, 2, 1] {
+        let before = game.clone();
+        let choice = game.choose_ai(hunter).unwrap();
+        assert_eq!(game, before);
+        assert_eq!(choice.behavior.engagement, Some(lead));
+        assert_eq!(choice.action, Action::Move(Direction::West), "x={x}");
+        if x <= 2 {
+            assert_eq!(choice.ai.state, State::Search);
+            let mut alternate = game.clone();
+            alternate.teleport(prey, at(2, 4, 0)).unwrap();
+            let other = alternate.choose_ai(hunter).unwrap();
+            assert_eq!(other.action, choice.action);
+            assert_eq!(other.ai, choice.ai);
+            assert_eq!(other.behavior.engagement, Some(lead));
+        }
+        game.install_behavior(hunter, choice.behavior).unwrap();
+        game.combat.ai.insert(hunter, choice.ai);
+        if x == 4 {
+            game.set_region_light(RegionId(2), false).unwrap();
+            game.teleport(prey, at(2, 4, 2)).unwrap();
+        }
+        game.teleport(hunter, at(1, x - 1, 1)).unwrap();
+        game.refresh_navigation();
+        game.tick += 5;
+    }
+    let mut expired = game.clone();
+    expired.tick = 50;
+    let idle = expired.choose_ai(hunter).unwrap();
+    assert_eq!(idle.action, Action::Wait);
+    assert!(idle.behavior.engagement.is_none());
+    game.teleport(prey, at(1, 3, 1)).unwrap();
+    let acquired = game.choose_ai(hunter).unwrap();
+    assert_eq!(acquired.ai.state, State::Attack);
+    let refreshed = acquired.behavior.engagement.unwrap();
+    assert_eq!(
+        (refreshed.target, refreshed.location, refreshed.last_seen),
+        (prey, at(1, 3, 1), game.tick)
+    );
+}
+
 fn blocked_pursuit_fixture(
     goal_occupied: bool,
     narrow: bool,

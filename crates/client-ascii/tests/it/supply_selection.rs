@@ -1511,6 +1511,7 @@ fn elevated_launch(
     view.visible_actors.clear();
     for (index, &(x, y, z)) in actors.iter().enumerate() {
         view.visible_actors.push(ActorView {
+            airborne: false,
             id: super::actor_target(index as u64 + 50),
             position: Position { x, y, z },
             name: "kestrel".into(),

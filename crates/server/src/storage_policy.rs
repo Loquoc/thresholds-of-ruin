@@ -4,8 +4,9 @@ use super::*;
 /// Background write scheduling and admission bounds for one open save.
 ///
 /// These are host resource policies, not simulation clocks. A write becomes due
-/// at the maximum age, at 75% queue capacity, after the target age and quiet
-/// interval, or on an explicit save request. A due write is not yet durable.
+/// after the target age and quiet interval, at the [latest start](Self::latest_start)
+/// even without a quiet interval, at 75% queue capacity, or on an explicit save
+/// request. A due write is not yet durable.
 /// [`Engine::open_with_policy`](crate::Engine::open_with_policy) validates the
 /// policy before opening the save.
 #[derive(Clone, Debug)]
@@ -16,9 +17,9 @@ pub struct SavePolicy {
     pub checkpoint_interval: u64,
     /// Positive age of the oldest unsaved entry before a quiet-time write is due.
     pub target_interval: Duration,
-    /// Maximum age before a write is due and session backpressure applies.
-    /// Must be at least `target_interval` and at most one day. This is not an
-    /// upper bound on completion time for slow or failed storage.
+    /// Maximum age before session backpressure applies. Must be at least
+    /// `target_interval` and at most one day. This is not an upper bound on
+    /// completion time for slow or failed storage.
     pub max_unsaved_age: Duration,
     /// Quiet time since the last admission needed for a target-age write.
     /// May be zero; must not exceed `max_unsaved_age`.
@@ -64,11 +65,30 @@ impl SavePolicy {
         }
         Ok(())
     }
+    /// Age of the oldest unsaved entry at which a write starts even while
+    /// admissions continue: halfway from the target age to the maximum age.
+    ///
+    /// Continuous play, such as a bot or autonomous monsters, never leaves a
+    /// quiet interval. Waiting for one until the maximum age would start every
+    /// such write exactly when backpressure holds play, for the whole batch.
+    pub fn latest_start(&self) -> Duration {
+        self.target_interval + self.max_unsaved_age.saturating_sub(self.target_interval) / 2
+    }
     pub(super) fn due(&self, age: Duration, idle: Duration, bytes: usize, forced: bool) -> bool {
         forced
-            || age >= self.max_unsaved_age
+            || age >= self.latest_start()
             || bytes >= self.max_pending_bytes.saturating_mul(3) / 4
             || (age >= self.target_interval && idle >= self.idle_interval)
+    }
+    /// Time until a pending batch is due by age and quiet time alone, or zero
+    /// if it is already due: the earlier of its quiet opportunity and the
+    /// latest start. Later admissions can only defer the quiet opportunity.
+    pub(super) fn until_due(&self, age: Duration, idle: Duration) -> Duration {
+        let quiet = self
+            .target_interval
+            .saturating_sub(age)
+            .max(self.idle_interval.saturating_sub(idle));
+        quiet.min(self.latest_start().saturating_sub(age))
     }
 }
 /// A point-in-time view of one save writer, not a durability promise for future work.

@@ -92,7 +92,7 @@ fn palette_only_changes_reach_the_ui_once_including_stale_and_recovery() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.equine.quagga".into()].into(),
+            assets: ["creature.animal.equine.quagga".into()].into(),
         },
     });
     changed(&palette);
@@ -108,7 +108,7 @@ fn palette_only_changes_reach_the_ui_once_including_stale_and_recovery() {
     palette.apply(&PaletteUpdate {
         revision: 4,
         body: PaletteBody::Full {
-            assets: ["creature.equine.quagga".into()].into(),
+            assets: ["creature.animal.equine.quagga".into()].into(),
         },
     });
     changed(&palette);
@@ -120,7 +120,7 @@ fn palette_publication_survives_mutation_before_reentry_and_failed_delivery() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.equine.quagga".into()].into(),
+            assets: ["creature.animal.equine.quagga".into()].into(),
         },
     });
     let mut shown = (Some(1), false);
@@ -465,7 +465,7 @@ async fn startup_pickup_preferences(refuse: bool) {
     loop {
         match received.recv_timeout(Duration::from_secs(2)).unwrap() {
             Event::Ready => break,
-            Event::Status(status) if status == "Auto-pickup settings applied." => applied = true,
+            Event::PickupApplied(_) => applied = true,
             Event::Refused(reason) => assert!(refusal.replace(reason).is_none()),
             _ => {}
         }
@@ -473,7 +473,7 @@ async fn startup_pickup_preferences(refuse: bool) {
     assert_eq!(applied, !refuse);
     assert_eq!(
         refusal.as_deref(),
-        refuse.then_some("Auto-pickup settings were not applied. The game changed. Restart the client to try again.")
+        refuse.then_some("Auto-pickup settings were not applied. The game changed. Try again.")
     );
     commands
         .send(Command::Request {

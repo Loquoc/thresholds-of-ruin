@@ -94,7 +94,9 @@ impl App {
 
     /// The full-screen or prompt mode that currently owns every other input.
     fn modal_screen(&self) -> Option<fn(&mut App, Input) -> Effect> {
-        let screen: fn(&mut App, Input) -> Effect = if self.discovery_rows.is_some() {
+        let screen: fn(&mut App, Input) -> Effect = if self.pickup_options.is_some() {
+            App::pickup_options_input
+        } else if self.discovery_rows.is_some() {
             App::discovery_input
         } else if self.command_line.is_some() {
             App::command_input
@@ -1414,6 +1416,7 @@ impl App {
             Key::Release => self.request(Request::ReleaseControl),
             Key::ResumeIntention | Key::CancelIntention => self.resume_or_cancel_intention(key),
             Key::OpenDoor | Key::CloseDoor => self.open_door_prompt(key == Key::OpenDoor),
+            Key::ToggleAutoPickup | Key::PickupOptions => self.auto_pickup_key(key),
             Key::Pickup | Key::Drop => self.open_pickup(key == Key::Drop),
             Key::Places => {
                 self.places_open = true;

@@ -2021,6 +2021,7 @@ struct HeldLightSpec {
 #[serde(remote = "source::DeviceSpec", deny_unknown_fields)]
 struct DeviceSpec {
     ability: String,
+    capacity: u16,
     #[serde(with = "mapped")]
     initial_charges: source::ChargeRange,
     #[serde(with = "mapped")]
@@ -4725,7 +4726,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 36;
+const CONTENT_PACKAGE_FORMAT: u32 = 37;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.

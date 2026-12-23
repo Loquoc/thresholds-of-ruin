@@ -3,7 +3,9 @@
 use crate::navigation_map::RegionMap;
 use crate::{ActorId, Game, GameError};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use tor_world::{Direction, Location, Position};
 
 const DIRECTIONS: [Direction; 6] = [
@@ -204,36 +206,197 @@ impl ProjectedCells {
     }
 }
 
-/// One remembered edge as a route reads it: whether it lands on a known open
-/// cell is fixed for the search, because the knowledge it borrows cannot change.
+/// A remembered cell's identity within one search: an index into its graph.
+type CellId = u32;
+
+/// A search node: a cell and the body frame the actor holds there.
+type Slot = (CellId, u8);
+
+/// One remembered edge as a route reads it. Whether it lands on a known open
+/// cell is its end cell's [`Cell::open`], fixed for the search because the
+/// knowledge it borrows cannot change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RowEdge {
-    to: Location,
+struct Edge {
+    to: CellId,
     rotation: u8,
-    open: bool,
 }
 
 /// A cell's traversable edges in [`DIRECTIONS`] order.
-type Row = [Option<RowEdge>; 6];
+type Row = [Option<Edge>; 6];
+
+/// A remembered cell reached by the search.
+struct Cell {
+    at: Location,
+    /// Whether the knowledge holds the cell as open, read once.
+    open: bool,
+    /// Its row, read from the knowledge maps on first use.
+    row: Option<Row>,
+    /// The frame it was first settled in, if it has been.
+    settled: Option<u8>,
+}
+
+/// The remembered cells one search has reached, each read from the knowledge
+/// maps once. Edges name their end cells by index, so following one, as a
+/// diagonal step does through its side cells, needs no lookup.
+struct Graph<'a> {
+    knowledge: &'a Navigation,
+    flying: bool,
+    overhead: usize,
+    cells: Vec<Cell>,
+    /// Probed by key, never iterated: the queue alone orders the search.
+    ids: SearchMap<Location, CellId>,
+}
+
+impl Graph<'_> {
+    fn id(&mut self, at: Location) -> CellId {
+        if let Some(id) = self.ids.get(&at) {
+            return *id;
+        }
+        let id =
+            CellId::try_from(self.cells.len()).expect("a search reaches fewer than 2^32 cells");
+        self.cells.push(Cell {
+            at,
+            open: self.knowledge.cells.get(&at) == Some(&false),
+            row: None,
+            settled: None,
+        });
+        self.ids.insert(at, id);
+        id
+    }
+
+    fn row(&mut self, id: CellId) -> Row {
+        if let Some(row) = self.cells[id as usize].row {
+            return row;
+        }
+        let row = self.read_row(self.cells[id as usize].at);
+        self.cells[id as usize].row = Some(row);
+        row
+    }
+
+    /// Every [`DIRECTIONS`] edge leaving `at`, as [`Self::read_edge`] reads
+    /// each. A cell's edges are adjacent in key order, since `North` is the
+    /// least direction, so one ordered range replaces a lookup per direction.
+    fn read_row(&mut self, at: Location) -> Row {
+        let mut row = [None; DIRECTIONS.len()];
+        let knowledge = self.knowledge;
+        let Some(bucket) = knowledge.edges.region(at.region) else {
+            return row;
+        };
+        let leaving = bucket
+            .range((at, Direction::North)..)
+            .take_while(|((from, _), _)| *from == at);
+        for (&(_, direction), &edge) in leaving {
+            if let Some(index) = DIRECTIONS.iter().position(|known| *known == direction) {
+                row[index] = self.edge_of(edge);
+            }
+        }
+        row
+    }
+
+    fn read_edge(&mut self, at: Location, direction: Direction) -> Option<Edge> {
+        let edge = *self.knowledge.edges.get(&(at, direction))?;
+        self.edge_of(edge)
+    }
+
+    fn edge_of(&mut self, edge: KnownEdge) -> Option<Edge> {
+        let (to, rotation) = edge.traversable(self.flying)?;
+        Some(Edge {
+            to: self.id(to),
+            rotation,
+        })
+    }
+
+    /// The remembered edge leaving `id` toward `direction`, from its row.
+    fn edge(&mut self, id: CellId, direction: Direction) -> Option<Edge> {
+        match DIRECTIONS.iter().position(|known| *known == direction) {
+            Some(index) => self.row(id)[index],
+            None => self.read_edge(self.cells[id as usize].at, direction),
+        }
+    }
+
+    /// Check the entire known vertical column in the arriving body frame.
+    /// Never probe current terrain while searching remembered topology.
+    fn open_for_body(&mut self, mut id: CellId, mut frame: u8) -> bool {
+        if !self.cells[id as usize].open {
+            return false;
+        }
+        for _ in 0..self.overhead {
+            let Some(edge) = self.edge(id, Direction::Up.rotated(frame)) else {
+                return false;
+            };
+            if !self.cells[edge.to as usize].open {
+                return false;
+            }
+            id = edge.to;
+            frame = tor_world::compose_rotation(frame, edge.rotation);
+        }
+        true
+    }
+
+    /// The node one step from `from`, whose row is `row`, toward `direction`.
+    fn step(&mut self, row: &Row, from: Slot, direction: Direction) -> Option<Slot> {
+        let local = direction.rotated(from.1);
+        let edge = if let Some((a, b)) = local.components() {
+            let mut path = |first: Direction, second: Direction| {
+                let side = self.own(row, from.0, first)?;
+                if !self.open_for_body(side.to, tor_world::compose_rotation(from.1, side.rotation))
+                {
+                    return None;
+                }
+                let end = self.edge(side.to, second.rotated(side.rotation))?;
+                Some(Edge {
+                    rotation: tor_world::compose_rotation(side.rotation, end.rotation),
+                    ..end
+                })
+            };
+            match (path(a, b), path(b, a)) {
+                (Some(a), Some(b)) if a == b => Some(a),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                _ => None,
+            }
+        } else {
+            self.own(row, from.0, local)
+        };
+        // Both orders must agree before the shared end is checked for being open.
+        let edge = edge?;
+        let frame = tor_world::compose_rotation(from.1, edge.rotation);
+        self.open_for_body(edge.to, frame)
+            .then_some((edge.to, frame))
+    }
+
+    /// An edge leaving `id`, whose row is `row`.
+    fn own(&mut self, row: &Row, id: CellId, direction: Direction) -> Option<Edge> {
+        match DIRECTIONS.iter().position(|known| *known == direction) {
+            Some(index) => row[index],
+            None => self.read_edge(self.cells[id as usize].at, direction),
+        }
+    }
+
+    fn node(&self, (id, frame): Slot) -> Node {
+        (self.cells[id as usize].at, frame)
+    }
+}
+
+/// A node's best known cost and how the search reached it.
+#[derive(Clone, Copy)]
+struct Reached {
+    cost: u128,
+    from: Option<(Slot, Direction)>,
+}
 
 /// One ordered search shared by targets in a single read-only decision.
 pub(crate) struct RouteSearch<'a> {
-    knowledge: &'a Navigation,
     /// The actor's locomotion and step costs, fixed for the borrowed search.
-    flying: bool,
     stationary: bool,
     steps: Vec<(Direction, Option<u64>)>,
-    /// Each visited cell's row, read from the knowledge maps once per search.
-    /// A diagonal step reads its own row and both side cells' rows.
-    ///
-    /// These maps are only probed by key, never iterated: the queue alone
-    /// orders the search, so they need no ordered keys.
-    rows: RefCell<SearchMap<Location, Row>>,
+    /// Interior mutability lets [`Self::remembered_steps_from`] read rows
+    /// through a shared borrow.
+    graph: RefCell<Graph<'a>>,
     start: Node,
-    queue: BTreeSet<(u128, u64, Node)>,
-    distances: SearchMap<Node, u128>,
-    previous: SearchMap<Node, (Node, Direction)>,
-    settled: SearchMap<Location, Node>,
+    /// Least cost first, then first queued: an order with no ties, so a
+    /// binary heap pops exactly the sequence an ordered set would.
+    queue: BinaryHeap<Reverse<(u128, u64, Slot)>>,
+    reached: SearchMap<Slot, Reached>,
     order: u64,
     started: bool,
 }
@@ -241,9 +404,23 @@ pub(crate) struct RouteSearch<'a> {
 impl<'a> RouteSearch<'a> {
     fn new(actor: &'a crate::Actor, knowledge: &'a Navigation, start: Node) -> Self {
         let locomotion = actor.locomotion();
-        Self {
+        let mut graph = Graph {
             knowledge,
             flying: locomotion.flying,
+            // The upright part of a flier needs air above its anchor, too.
+            // Other shapes still get the full rigid-body check on execution.
+            overhead: if locomotion.flying {
+                (1..)
+                    .take_while(|&z| actor.body.cells.contains(&[0, 0, z]))
+                    .count()
+            } else {
+                0
+            },
+            cells: Vec::new(),
+            ids: SearchMap::default(),
+        };
+        let start_slot = (graph.id(start.0), start.1);
+        Self {
             stationary: locomotion.stationary,
             steps: DIRECTIONS
                 .into_iter()
@@ -254,12 +431,16 @@ impl<'a> RouteSearch<'a> {
                 )
                 .map(|direction| (direction, actor.movement_duration(direction).ok()))
                 .collect(),
-            rows: RefCell::default(),
+            graph: RefCell::new(graph),
             start,
-            queue: BTreeSet::from([(0, 0, start)]),
-            distances: SearchMap::from_iter([(start, 0)]),
-            previous: SearchMap::default(),
-            settled: SearchMap::default(),
+            queue: BinaryHeap::from([Reverse((0, 0, start_slot))]),
+            reached: SearchMap::from_iter([(
+                start_slot,
+                Reached {
+                    cost: 0,
+                    from: None,
+                },
+            )]),
             order: 0,
             started: false,
         }
@@ -288,34 +469,70 @@ impl<'a> RouteSearch<'a> {
         remaining: &mut usize,
         allows: impl Fn(Node, Direction, Node) -> bool,
     ) -> Result<Option<Vec<TravelStep>>, GameError> {
-        if self.knowledge.cells.get(&destination) != Some(&false) {
+        let graph = self.graph.get_mut();
+        if graph.knowledge.cells.get(&destination) != Some(&false) {
             return Err(GameError::Blocked);
         }
         if !self.started {
             crate::diagnostics::route_search();
             self.started = true;
         }
-        while !self.settled.contains_key(&destination) {
+        let target = graph.id(destination);
+        while graph.cells[target as usize].settled.is_none() {
             if *remaining == 0 {
                 return Ok(None);
             }
-            let Some((cost, _, node)) = self.queue.pop_first() else {
+            let Some(Reverse((cost, _, slot))) = self.queue.pop() else {
                 return Err(GameError::Blocked);
             };
-            if self.distances[&node] != cost {
+            if self.reached[&slot].cost != cost {
                 continue;
             }
             *remaining -= 1;
-            self.settled.entry(node.0).or_insert(node);
-            self.expand(cost, node, &allows);
+            let cell = &mut graph.cells[slot.0 as usize];
+            cell.settled.get_or_insert(slot.1);
+            if self.stationary {
+                continue;
+            }
+            // Every step leaves from this node's own row: read it once.
+            let row = graph.row(slot.0);
+            for &(direction, duration) in &self.steps {
+                let Some(next) = graph.step(&row, slot, direction) else {
+                    continue;
+                };
+                if !allows(graph.node(slot), direction, graph.node(next)) {
+                    continue;
+                }
+                let Some(duration) = duration else {
+                    continue;
+                };
+                let next_cost = cost + u128::from(duration);
+                let reached = Reached {
+                    cost: next_cost,
+                    from: Some((slot, direction)),
+                };
+                match self.reached.entry(next) {
+                    Entry::Occupied(mut old) if next_cost < old.get().cost => {
+                        old.insert(reached);
+                    }
+                    Entry::Occupied(_) => continue,
+                    Entry::Vacant(new) => {
+                        new.insert(reached);
+                    }
+                }
+                self.order += 1;
+                self.queue.push(Reverse((next_cost, self.order, next)));
+            }
         }
         let mut route = Vec::new();
-        let mut cursor = self.settled[&destination];
-        while cursor != self.start {
-            let (parent, direction) = self.previous[&cursor];
+        let mut cursor = (
+            target,
+            graph.cells[target as usize].settled.expect("settled"),
+        );
+        while let Some((parent, direction)) = self.reached[&cursor].from {
             route.push(TravelStep {
                 direction,
-                destination: cursor.0,
+                destination: graph.cells[cursor.0 as usize].at,
             });
             cursor = parent;
         }
@@ -324,130 +541,33 @@ impl<'a> RouteSearch<'a> {
     }
 
     /// The same remembered transitions used by routing, without reading terrain.
-    pub(crate) fn remembered_steps(&self) -> Vec<(Direction, Location, u8)> {
-        self.steps
-            .iter()
-            .filter_map(|&(direction, duration)| {
-                duration?;
-                self.step(self.start, direction)
-                    .map(|(at, orientation)| (direction, at, orientation))
-            })
-            .collect()
+    pub(crate) fn remembered_steps(
+        &self,
+    ) -> impl Iterator<Item = (Direction, Location, u8)> + use<'_, 'a> {
+        self.remembered_steps_from(self.start.0, self.start.1)
     }
 
-    fn expand(&mut self, cost: u128, node: Node, allows: &impl Fn(Node, Direction, Node) -> bool) {
-        if self.stationary {
-            return;
-        }
-        // Every step leaves from this node's own row: read it once.
-        let row = self.row(node.0);
-        for index in 0..self.steps.len() {
-            let (direction, duration) = self.steps[index];
-            if let Some(next) = self.step_from(&row, node, direction) {
-                if !allows(node, direction, next) {
+    pub(crate) fn remembered_steps_from(
+        &self,
+        at: Location,
+        frame: u8,
+    ) -> impl Iterator<Item = (Direction, Location, u8)> + use<'_, 'a> {
+        let mut steps = Vec::new();
+        if !self.stationary {
+            let mut graph = self.graph.borrow_mut();
+            let from = (graph.id(at), frame);
+            let row = graph.row(from.0);
+            for &(direction, duration) in &self.steps {
+                if duration.is_none() {
                     continue;
                 }
-                let Some(duration) = duration else {
-                    continue;
-                };
-                let next_cost = cost + u128::from(duration);
-                if self.distances.get(&next).is_none_or(|old| next_cost < *old) {
-                    self.distances.insert(next, next_cost);
-                    self.previous.insert(next, (node, direction));
-                    self.order += 1;
-                    self.queue.insert((next_cost, self.order, next));
+                if let Some(next) = graph.step(&row, from, direction) {
+                    let (at, orientation) = graph.node(next);
+                    steps.push((direction, at, orientation));
                 }
             }
         }
-    }
-    fn step(&self, node: Node, direction: Direction) -> Option<Node> {
-        if self.stationary {
-            return None;
-        }
-        self.step_from(&self.row(node.0), node, direction)
-    }
-
-    /// [`Self::step`] given `node`'s own row, as [`Self::row`] reads it.
-    fn step_from(&self, row: &Row, node: Node, direction: Direction) -> Option<Node> {
-        if self.stationary {
-            return None;
-        }
-        let own =
-            |direction: Direction| match DIRECTIONS.iter().position(|known| *known == direction) {
-                Some(index) => row[index],
-                None => self.read_edge(node.0, direction),
-            };
-        let local = direction.rotated(node.1);
-        let edge = if let Some((a, b)) = local.components() {
-            let path = |first, second: Direction| {
-                let side = own(first).filter(|side| side.open)?;
-                let end = self.edge(side.to, second.rotated(side.rotation))?;
-                Some(RowEdge {
-                    rotation: tor_world::compose_rotation(side.rotation, end.rotation),
-                    ..end
-                })
-            };
-            match (path(a, b), path(b, a)) {
-                (Some(a), Some(b)) if a == b => Some(a),
-                (Some(a), None) | (None, Some(a)) => Some(a),
-                _ => None,
-            }
-        } else {
-            own(local)
-        };
-        // Both orders must agree before the shared end is checked for being open.
-        let edge = edge.filter(|edge| edge.open)?;
-        Some((edge.to, tor_world::compose_rotation(node.1, edge.rotation)))
-    }
-
-    /// The remembered edge leaving `at` toward `direction`, from its row.
-    fn edge(&self, at: Location, direction: Direction) -> Option<RowEdge> {
-        let Some(index) = DIRECTIONS.iter().position(|known| *known == direction) else {
-            return self.read_edge(at, direction);
-        };
-        self.row(at)[index]
-    }
-
-    /// `at`'s row, read from the knowledge maps on its first use in this search.
-    fn row(&self, at: Location) -> Row {
-        if let Some(row) = self.rows.borrow().get(&at) {
-            return *row;
-        }
-        let row = self.read_row(at);
-        self.rows.borrow_mut().insert(at, row);
-        row
-    }
-
-    /// Every [`DIRECTIONS`] edge leaving `at`, as [`Self::read_edge`] reads
-    /// each. A cell's edges are adjacent in key order, since `North` is the
-    /// least direction, so one ordered range replaces a lookup per direction.
-    fn read_row(&self, at: Location) -> Row {
-        let mut row = [None; DIRECTIONS.len()];
-        let Some(bucket) = self.knowledge.edges.region(at.region) else {
-            return row;
-        };
-        let leaving = bucket
-            .range((at, Direction::North)..)
-            .take_while(|((from, _), _)| *from == at);
-        for (&(_, direction), &edge) in leaving {
-            if let Some(index) = DIRECTIONS.iter().position(|known| *known == direction) {
-                row[index] = self.row_edge(edge);
-            }
-        }
-        row
-    }
-
-    fn read_edge(&self, at: Location, direction: Direction) -> Option<RowEdge> {
-        self.row_edge(*self.knowledge.edges.get(&(at, direction))?)
-    }
-
-    fn row_edge(&self, edge: KnownEdge) -> Option<RowEdge> {
-        let (to, rotation) = edge.traversable(self.flying)?;
-        Some(RowEdge {
-            to,
-            rotation,
-            open: self.knowledge.cells.get(&to) == Some(&false),
-        })
+        steps.into_iter()
     }
 }
 
@@ -731,6 +851,27 @@ impl Game {
         actor: ActorId,
         destination: Location,
     ) -> Result<Vec<TravelStep>, GameError> {
+        self.reference_search(actor, destination).0
+    }
+
+    /// [`Game::reference_travel_route`], and how many nodes it settled, the
+    /// destination's included: the budget a fresh search spends reaching it.
+    fn reference_search(
+        &self,
+        actor: ActorId,
+        destination: Location,
+    ) -> (Result<Vec<TravelStep>, GameError>, usize) {
+        let mut settled = 0;
+        let route = self.reference_route_counting(actor, destination, &mut settled);
+        (route, settled)
+    }
+
+    fn reference_route_counting(
+        &self,
+        actor: ActorId,
+        destination: Location,
+        settled: &mut usize,
+    ) -> Result<Vec<TravelStep>, GameError> {
         let actor_state = self.actors.get(&actor).ok_or(GameError::UnknownActor)?;
         let knowledge = self.navigation.get(&actor).ok_or(GameError::Blocked)?;
         if knowledge.cells.get(&destination) != Some(&false) {
@@ -745,6 +886,7 @@ impl Game {
             if distances[&node] != cost {
                 continue;
             }
+            *settled += 1;
             if node.0 == destination {
                 let mut route = Vec::new();
                 let mut cursor = node;
@@ -1347,6 +1489,84 @@ mod refresh_tests {
         }
     }
 
+    /// The budget a search spends is the number of nodes it settles, so a
+    /// route must settle exactly the reference's nodes, in its order: a
+    /// budget one short of them runs out, and the full budget reaches the
+    /// destination with nothing left over.
+    #[test]
+    fn a_fresh_search_spends_the_references_budget_on_each_destination() {
+        let mut world = tor_world::World::new(vec![], vec![]).unwrap();
+        world
+            .add_region(tor_world::Region {
+                id: RegionId(1),
+                name: "budget".into(),
+                bounds: tor_world::Extent::new(8, 8, 1).unwrap(),
+            })
+            .unwrap();
+        let mut game = Game::new(world, 42, crate::test_creatures::content());
+        let cell = |x: i32, y: i32| Location {
+            region: RegionId(1),
+            position: Position { x, y, z: 0 },
+        };
+        let actor = game
+            .spawn_actor(cell(0, 0), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        // A grid with a few closed cells, so diagonals cut some corners and
+        // not others, and equal-cost paths tie.
+        let mut knowledge = Navigation::default();
+        for x in 0..8 {
+            for y in 0..8 {
+                knowledge
+                    .cells
+                    .insert(cell(x, y), (x * 3 + y * 5) % 11 == 7);
+                for direction in Direction::HORIZONTAL {
+                    if direction.components().is_some() {
+                        continue;
+                    }
+                    let (dx, dy, _) = direction.delta();
+                    if (0..8).contains(&(x + dx)) && (0..8).contains(&(y + dy)) {
+                        knowledge.edges.insert(
+                            (cell(x, y), direction),
+                            KnownEdge::ordinary(cell(x + dx, y + dy), 0),
+                        );
+                    }
+                }
+            }
+        }
+        game.navigation
+            .insert(actor, tor_world::Shared::new(knowledge));
+        let mut reached = 0;
+        for x in 0..8 {
+            for y in 0..8 {
+                let destination = cell(x, y);
+                let (expected, settled) = game.reference_search(actor, destination);
+                let mut full = game.route_search(actor).unwrap();
+                match expected {
+                    Ok(expected) => {
+                        reached += 1;
+                        let mut remaining = settled;
+                        let route = full.route_bounded(destination, &mut remaining);
+                        assert_eq!(route, Ok(Some(expected)), "{destination:?}");
+                        assert_eq!(remaining, 0, "{destination:?}");
+                        let mut short = game.route_search(actor).unwrap();
+                        let mut remaining = settled - 1;
+                        assert_eq!(short.route_bounded(destination, &mut remaining), Ok(None));
+                    }
+                    // Exhausting the frontier settles every reachable node.
+                    Err(error) => {
+                        let mut remaining = usize::MAX;
+                        let route = full.route_bounded(destination, &mut remaining);
+                        assert_eq!(route, Err(error), "{destination:?}");
+                        if !matches!(game.navigation[&actor].cells.get(&destination), Some(true)) {
+                            assert_eq!(usize::MAX - remaining, settled, "{destination:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(reached > 40, "most of the grid is reachable: {reached}");
+    }
+
     /// Rows read once per search keep the per-step rules: a diagonal needs an
     /// open side cell, both orders must agree before the end is checked, and
     /// flight-only edges stay closed to walkers.
@@ -1633,17 +1853,22 @@ mod row_tests {
         game.navigation
             .insert(actor, tor_world::Shared::new(knowledge));
         let search = game.route_search(actor).unwrap();
+        let mut graph = search.graph.borrow_mut();
         for cell in [middle, around[0], around[1], around[2], at(1, 3), at(3, 15)] {
-            let expected = DIRECTIONS.map(|direction| search.read_edge(cell, direction));
-            assert_eq!(search.read_row(cell), expected, "{cell:?}");
+            let expected = DIRECTIONS.map(|direction| graph.read_edge(cell, direction));
+            assert_eq!(graph.read_row(cell), expected, "{cell:?}");
         }
         // Positive witnesses: open, solid, unknown and flight-only edges.
-        let row = search.read_row(middle);
-        assert!(row[0].is_some_and(|edge| edge.open && edge.to == at(1, 14)));
-        assert!(row[1].is_some_and(|edge| !edge.open && edge.to == at(1, 16)));
-        assert!(row[2].is_some_and(|edge| edge.open && edge.to == at(2, 15)));
+        let row = graph.read_row(middle);
+        let end = |edge: Edge| {
+            let cell = &graph.cells[edge.to as usize];
+            (cell.at, cell.open)
+        };
+        assert_eq!(row[0].map(end), Some((at(1, 14), true)));
+        assert_eq!(row[1].map(end), Some((at(1, 16), false)));
+        assert_eq!(row[2].map(end), Some((at(2, 15), true)));
         assert!(row[4].is_some(), "Up is traversable without flight");
         assert_eq!(row[5], None, "Down requires flight");
-        assert!(search.read_row(at(1, 3)).iter().all(Option::is_none));
+        assert!(graph.read_row(at(1, 3)).iter().all(Option::is_none));
     }
 }

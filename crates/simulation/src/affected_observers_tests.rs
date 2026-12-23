@@ -435,3 +435,80 @@ fn membership_since_a_base_names_births_and_removals_without_reads() {
         (vec![actors[2]], vec![born])
     );
 }
+
+#[test]
+fn disjointness_probes_the_smaller_set_either_way() {
+    for (a, b) in [
+        (vec![], vec![]),
+        (vec![1], vec![]),
+        (vec![2], vec![1, 3, 5, 7]),
+        (vec![5], vec![1, 3, 5, 7]),
+        (vec![1, 3], vec![3, 4]),
+        (vec![0, 9], vec![1, 2, 3]),
+    ] {
+        let (a, b): (BTreeSet<u64>, BTreeSet<u64>) =
+            (a.into_iter().collect(), b.into_iter().collect());
+        assert_eq!(disjoint(&a, &b), a.is_disjoint(&b), "{a:?} {b:?}");
+        assert_eq!(disjoint(&b, &a), a.is_disjoint(&b), "{b:?} {a:?}");
+    }
+}
+
+#[test]
+fn ascending_footprint_proofs_match_each_check() {
+    let places: Vec<_> = (0..12)
+        .map(|n| (if n < 4 { 1 } else { 5 }, 1 + n % 8))
+        .collect();
+    let (mut game, actors) = corridor(&places);
+    // Only some observers have footprints; the others are never proven.
+    note_all(&game, &actors[..10]);
+    let changed = regions(&[1]);
+    let sound = [Location {
+        region: RegionId(5),
+        position: Position { x: 3, y: 1, z: 0 },
+    }];
+    let any_stamp = game.actors.mutation_stamp(&actors[0]).unwrap();
+    let check = |game: &Game, observers: &[ActorId]| {
+        let view = game.footprint_view();
+        let mut ascending = view.ascending();
+        let mut proven = BTreeSet::new();
+        for &observer in observers {
+            let stamp = game.actors.mutation_stamp(&observer).unwrap_or(any_stamp);
+            let unseen = view.unseen(observer, stamp, &changed);
+            assert_eq!(ascending.unseen(observer, stamp, &changed), unseen);
+            let unreached = view.unreached(observer, stamp, &changed, &sound);
+            assert_eq!(
+                ascending.unreached(observer, stamp, &changed, &sound),
+                unreached
+            );
+            if unseen {
+                proven.insert(observer);
+            }
+        }
+        proven
+    };
+    let far: BTreeSet<_> = actors[4..10].iter().copied().collect();
+    assert_eq!(
+        check(&game, &actors),
+        far,
+        "near and unnoted observers stay"
+    );
+    let sparse = [
+        actors[0],
+        actors[4],
+        actors[9],
+        actors[11],
+        ActorId(u64::MAX),
+    ];
+    assert_eq!(
+        check(&game, &sparse),
+        BTreeSet::from([actors[4], actors[9]])
+    );
+    // A republished observer no longer matches its footprint's stamp, and
+    // selection is part of the footprint.
+    drop(game.actors.get_mut(&actors[6]));
+    game.combat.selected = Some(actors[7]);
+    let mut expected = far;
+    expected.remove(&actors[6]);
+    expected.remove(&actors[7]);
+    assert_eq!(check(&game, &actors), expected);
+}

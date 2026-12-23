@@ -280,6 +280,36 @@ fn capture(game: &mut Game, actor: ActorId, witness: &EventObservationWitness) -
 }
 
 #[test]
+fn receipts_are_read_and_written_by_observer() {
+    let mut game = fixture();
+    let before = game.clone();
+    host_damage(&mut game, 1);
+    assert_eq!(
+        game.receipts_written_since(&before),
+        BTreeSet::from([ActorId(1), ActorId(2)]),
+        "the event's participants receive receipts"
+    );
+    assert!(game.receipts_written_since(&game.clone()).is_empty());
+
+    let sealed = game.clone();
+    let witness = game.event_observation_witness();
+    capture(&mut game, ActorId(3), &witness);
+    assert_eq!(
+        game.receipts_written_since(&sealed),
+        BTreeSet::from([ActorId(3)]),
+        "a witness's observation writes only its own receipts"
+    );
+
+    let recording = crate::read_set::Recording::start();
+    let _ = game.owns_event_receipt(ActorId(1), 0);
+    let _ = events(&game, ActorId(2));
+    assert_eq!(
+        recording.finish().receipts,
+        BTreeSet::from([ActorId(1), ActorId(2)])
+    );
+}
+
+#[test]
 fn observing_a_host_event_suffix_before_final_sealing_preserves_participant_receipts() {
     let mut game = fixture();
     game.host_region_continuation = true;

@@ -792,6 +792,14 @@ replay every skipped visit on a copy and assert that it changes nothing. In the
 `active-mobs` benchmark this skips 69% of owner visits and cuts the preparation
 pass's instructions by 16%.
 
+The owners a pass considers form one ordered merge of the record's noted,
+frozen and carried owners with the changed owners that have work. The skip
+proofs run in that order, so each steps forward through the changed owners and
+the footprint index instead of searching them, and checks each distinct target
+once. A skipped owner keeps the note it was skipped by, and a pass that
+restarts after a change starts after that owner. Debug builds compare each list
+with the owner-by-owner rule.
+
 Awareness stages compact, identity-ordered subjects rather than body-cell rows.
 It retains a copied previous contact per subject, then performs live hostility,
 location, stealth, capacity and contest checks in their original order. This

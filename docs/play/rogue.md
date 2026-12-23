@@ -21,7 +21,8 @@ scenario being tuned toward Rogue's experience; see the
 [tuning plan](../plans/rogue-tuning.md). It shares this package's dungeon,
 roster and items but keeps only Rogue's mechanics active. You play one
 adventurer with Rogue's kit (mace, ring mail, shortbow, 25–39 arrows, one ration)
-and no bandages. Each new Hit Die applies the next row of the authored build
+and no bandages. The starting shortbow is uncursed with +1 to hit and +0
+damage. Dungeon shortbows still roll their bonuses and curses. Each new Hit Die applies the next row of the authored build
 automatically; the advancement screen shows the build as locked, and purchases,
 source choices and respec are refused. Bind Wounds is not granted, and the dead
 leave no corpses, though what they carried still drops. Load it with
@@ -41,6 +42,7 @@ attacks can cross a ward. Wandering monsters have no living-count cap in Rogue.
 
 Sleeping gas retains its poison immunity and resistance check. On failed resistance,
 it puts the creature to sleep for a uniformly rolled 400–600 active ticks.
+When this sleep or a sleep scroll wears off, you see “You wake up.”
 
 Carrying the Amulet cancels baseline hunger while food remains positive. Worn
 rings still affect digestion.
@@ -70,12 +72,17 @@ The up and down staircases occupy different present rooms on each floor.
 Creatures follow explicit species defaults before engaging a foe, using only
 their own senses and known surroundings. Most explore and prefer less-visited
 cells; the ice monster, stationary flytrap and guised xeroc wait. Their separate door, care,
-equipment, useful-loot and Gold-interest permissions are in the [mechanics guide](rogue-mechanics.md#species-idle-policy). Passive
-acquisition requires ordinary hostile provocation, except Xeroc’s readied actual-touch
-guise ambush. Mean acquisition is direct for an eligible visible opponent;
+equipment, useful-loot and Gold-interest permissions are in the [mechanics guide](rogue-mechanics.md#species-idle-policy). Ordinary
+bats, centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms,
+wraiths and yetis start asleep in their lairs. Once awake they can engage a
+hostile they detect without waiting for the first blow. Quiet, idle residents
+can return to their room and sleep again. Other passive creatures normally
+need provocation, with separate rules for wanderers and the xeroc’s touch ambush. Mean acquisition is direct for an eligible visible opponent;
 continual Stealth still gates awareness. See [AI decision order](../reference/ai.md).
-Idle policy does not change remembered pursuit or combat. Rogue's NPC stair
-restriction remains in force.
+Idle policy does not change remembered pursuit or combat. If a pursuer
+loses sight of you, it checks where it last saw you, then searches nearby
+passages until it finds you or forgets the sighting. Even a monster that
+normally stands still when idle can search if it can move.
 Only active creatures take turns, and waiting for player input still pauses the
 adventure. Frozen floors do not accumulate missed roaming turns.
 
@@ -179,8 +186,9 @@ Preparing nearby geometry does not populate it. Successful first entry does,
 before subsequent simulation time advances. Supplies must be reached and taken
 through normal actions. Slain foes remain dead and picked-up or consumed supplies
 remain gone on revisits. Floors persist, and the return stair pairs with its
-original endpoint. Rogue's NPCs cannot voluntarily use the abstract stairs;
-physical pushes, falls and physical portals retain the shared physics rules.
+original endpoint. Monsters can follow you up or down stairs and can
+also wander between floors on their own. A pursuer that last saw you on the
+stairs can check the other landing. Leaving a floor no longer guarantees escape.
 
 Ordinary and treasure actors use `racial_after` depth 26: each birth appends one
 actual racial HD per effective birth depth beyond 26, preserving its base rows,

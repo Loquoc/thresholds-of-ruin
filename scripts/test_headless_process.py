@@ -11,7 +11,7 @@ from scalar_wire import u64
 
 class HeadlessProcesses(ProcessTestCase):
     def test_chapel_glimpse_discloses_hostility_for_the_visible_ghost(self):
-        ghost_asset = "creature.undead.ghost.haunted-chapel"
+        ghost_asset = "creature.undead.incorporeal.ghost.chapel"
 
         def glimpse(frame, target=None):
             return next((actor for actor in frame["state"]["observation"]["visible_actors"]

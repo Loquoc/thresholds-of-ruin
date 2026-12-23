@@ -1,4 +1,13 @@
 use super::*;
+mod angel;
+mod brutes;
+mod champions;
+mod fairy;
+mod giant;
+mod miner;
+mod rangers;
+mod reaper;
+mod salamander;
 
 const PLATE_KNEE_COP_RADII: Vec3 = Vec3::new(0.07, 0.07, 0.06);
 const PLATE_KNEE_WING_RADII: Vec3 = Vec3::new(0.015, 0.05, 0.04);
@@ -85,6 +94,16 @@ pub(super) struct Figure {
 
 impl Figure {
     fn has_tabard(&self) -> bool {
+        if self.look.wardrobe == Wardrobe::Native
+            && matches!(
+                self.look.model,
+                CreatureModel::HornedReaper | CreatureModel::DarkAngel
+            )
+            && self.uniform.emblem.is_none()
+            && self.uniform.primary.is_none()
+        {
+            return false;
+        }
         self.cuirass && self.outfit.regalia.is_none() && !self.furry
     }
 
@@ -130,6 +149,7 @@ impl Figure {
     /// equipment shirt replaces it. This is not always bare anatomy.
     fn body_support(&self) -> crate::sdf::Sculpt {
         let mut skin = torso_shape(self.body, None, self.trim_neck);
+        champions::sculpt(&mut skin, self);
         if let (None, Some(bust), Some(share)) = (
             self.look.equipment.shirt,
             self.body.bust,
@@ -472,27 +492,51 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     let figure = Figure::resolve_with_surfaces(body, look, kit.library.surfaces.clone());
     let &Figure { body, outfit, .. } = &figure;
     kit.rig.scalp_exposed = matches!(outfit.head, Headwear::Bare | Headwear::HoodDown(_));
+    if look.model == CreatureModel::BileDemon {
+        brutes::bile(kit, lift, &figure);
+        return;
+    }
+    if look.model == CreatureModel::Salamander {
+        salamander::build(kit, lift, &figure);
+        return;
+    }
     let trailing = look.style.trailing_ghost();
+    let bones = dungeon_parts::native_bones(look);
     let hips = kit.joint(J::Hips, lift, body.hips, "hips", |p| {
-        if !trailing {
+        if bones {
+            dungeon_parts::pelvis(p, look);
+        } else if !trailing {
             hip_parts(p, &figure);
         }
     });
     let detail_support = if trailing {
         ghost::train(kit, hips, body, &figure.look);
         Vec::new()
+    } else if bones {
+        Vec::new()
     } else {
         skirts(kit, &figure, hips)
     };
     let torso = kit.joint(J::Torso, hips, body.torso, "torso", |p| {
-        torso_parts(p, &figure)
+        if bones {
+            dungeon_parts::ribs(p, look);
+        } else {
+            torso_parts(p, &figure);
+        }
     });
     let head_recipe = kit.head_recipe;
     let head = kit.joint(J::Head, torso, body.head, "head", |p| {
         head_recipe.emit(p, look, body)
     });
+    expression::attach(kit, head, look, body.woman, outfit.head);
     if let Some(recipe) = outfit.veil {
         veil::spawn(kit, head, torso, body, recipe);
+    }
+    dungeon_parts::horn_weights(kit, head, look, outfit.head);
+    dungeon_parts::extras(kit, look, hips, torso);
+    if bones && look.equipment.hands.is_none() && look.equipment.feet.is_none() {
+        dungeon_parts::limbs(kit, look, body, hips, torso);
+        return;
     }
     arms(kit, &figure, torso);
     if trailing {
@@ -502,7 +546,28 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         loose_hair(kit, &figure, head);
         return; // No thighs, knees, shoes or hidden lower-body geometry.
     }
-    legs(kit, &figure, hips);
+    if look.model != CreatureModel::Drider {
+        legs(kit, &figure, hips);
+        if look.model == CreatureModel::Giant && look.wardrobe == Wardrobe::Native {
+            giant::attach(kit, &figure, hips, torso);
+        }
+    }
+    if look.model == CreatureModel::Fairy && look.wardrobe == Wardrobe::Native {
+        fairy::attach(kit, &figure, hips, torso, head);
+    }
+    if look.wardrobe == Wardrobe::Native {
+        match look.model {
+            CreatureModel::Imp => miner::attach(kit, &figure, hips),
+            CreatureModel::Goblin | CreatureModel::DarkElf => {
+                rangers::attach(kit, &figure, hips, torso)
+            }
+            _ => {}
+        }
+    }
+    reaper::attach(kit, &figure);
+    if look.model == CreatureModel::DarkAngel && look.wardrobe == Wardrobe::Native {
+        angel::attach(kit, &figure, hips, torso);
+    }
     loose_hair(kit, &figure, head);
     garment_details::spawn(
         kit,
@@ -581,6 +646,10 @@ fn hip_parts(p: &mut Parts, figure: &Figure) {
         ..
     } = figure;
     if blocky {
+        if l.model == CreatureModel::MagicColossus {
+            brutes::girdle(p, l);
+            return;
+        }
         stone(
             &mut p.matte,
             Vec3::ZERO,
@@ -958,6 +1027,10 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         ..
     } = figure;
     match style {
+        Style::Guardian if l.model == CreatureModel::MagicColossus => {
+            brutes::mantle(p, l);
+            return;
+        }
         Style::Guardian => {
             stone(
                 &mut p.matte,
@@ -1019,6 +1092,22 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     use crate::sdf::Sculpt;
     let (sh, w) = (shoulders * b, waist * b);
     let neckline = NecklineCut::resolve(outfit.bodice.cut, body);
+    let fitted_hide = l.wardrobe == Wardrobe::Native
+        && matches!(
+            l.model,
+            CreatureModel::Giant
+                | CreatureModel::Goblin
+                | CreatureModel::Imp
+                | CreatureModel::HornedReaper
+        )
+        && l.equipment.shirt.is_none();
+    let coverage = |at| {
+        if fitted_hide {
+            study_binding(body, l.model, at)
+        } else {
+            bikini_cover(body, at)
+        }
+    };
     let body_shape = figure.body_support();
     let bare_shoulders = figure.bare_shoulders();
     let wrap = neckline.filter(|cut| cut.wrap && style == Style::Phantom && body.woman);
@@ -1077,7 +1166,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             &|at, normal| {
                 if outfit.bodice.cover == Cover::Bikini {
                     // Each cup's rim is bound in a darker edge.
-                    return match bikini_cover(body, at) {
+                    return match coverage(at) {
                         Some(rim) if rim > 0.86 => outfit.bodice.edge,
                         Some(_) => tunic * Sculpt::weave(at) * cloth_value(at, normal),
                         None => skin_shade(at, normal),
@@ -1118,7 +1207,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             },
             Some(&|at| {
                 if outfit.bodice.cover == Cover::Bikini {
-                    bikini_cover(body, at).is_some()
+                    coverage(at).is_some()
                 } else {
                     bodice_covers(body, outfit.bodice, bare_shoulders, at)
                         && !neckline.is_some_and(|cut| cut.open(at))
@@ -1218,19 +1307,51 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         // Halter strings rise from the top of each cup to the neck.
         for side in [-1.0f32, 1.0] {
             let (center, radii) = bust.mass(side, 0.0);
-            let cup = Vec2::new(
-                side * (center.x - 0.15 * radii.x),
-                center.y + radii.y * 1.15,
-            );
-            let neck = Vec2::new(side * 0.055 * b, 0.53);
-            fitted_ribbon(
-                &mut p.matte,
-                &body_shape,
-                &[0.0, 0.33, 0.66, 1.0].map(|t| (cup.lerp(neck, t), 0.007)),
-                true,
-                0.003,
-                tunic * 0.8,
-            );
+            // The giant's pelt carries its own straps. The miner's pack
+            // sits on broad shoulder bands instead of halter ties.
+            if !fitted_hide
+                || l.model == CreatureModel::Imp
+                || (l.model == CreatureModel::Giant && l.equipment.back.is_some())
+            {
+                let pack = l.model == CreatureModel::Imp && l.wardrobe == Wardrobe::Native;
+                let cup = Vec2::new(
+                    if pack {
+                        center.x + side * 0.48 * radii.x
+                    } else {
+                        center.x - side * 0.15 * radii.x
+                    },
+                    center.y + radii.y * if fitted_hide { 0.41 } else { 1.15 },
+                );
+                let neck = Vec2::new(side * if pack { 0.149 } else { 0.055 } * b, 0.53);
+                fitted_ribbon(
+                    &mut p.matte,
+                    &body_shape,
+                    &[0.0, 0.33, 0.66, 1.0]
+                        .map(|t| (cup.lerp(neck, t), if pack { 0.024 } else { 0.007 })),
+                    true,
+                    0.003,
+                    tunic * 0.8,
+                );
+            }
+            if fitted_hide {
+                // A single sweeping edge joins the shoulder straps to the sternum.
+                let rim: Vec<_> = (0..=24)
+                    .map(|i| {
+                        let x = side * i as f32 / 24. * (center.x.abs() + radii.x * 0.91);
+                        let (_, top) = study_edges(&bust, l.model, x, 1.);
+                        (Vec2::new(x, top - 0.004), 0.006)
+                    })
+                    .collect();
+                fitted_ribbon(
+                    &mut p.matte,
+                    &body_shape,
+                    &rim,
+                    true,
+                    0.006,
+                    outfit.bodice.edge,
+                );
+                continue;
+            }
             // A bound rim traced round the cup's own outline.
             let rim: Vec<(Vec2, f32)> = (0..=16)
                 .map(|k| {
@@ -1556,10 +1677,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 fitted_ribbon(surface, &support, &path, true, 0.003, trim);
             }
         }
-        for front in [true, false]
-            .into_iter()
-            .filter(|_| outfit.regalia.is_none())
-        {
+        for front in [true, false].into_iter().filter(|_| figure.has_tabard()) {
             // Below a low-cut front the tabard rises only to a point
             // beneath the plunge.
             let top = match neckline.filter(|_| front) {
@@ -1649,7 +1767,21 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         );
     }
     if let Some(ornament) = outfit.torso_ornament {
-        if let TorsoOrnament::RivetedVest { strap, rivets } = ornament {
+        if let (
+            CreatureModel::Drider,
+            Wardrobe::Native,
+            TorsoOrnament::Harness { strap, ring, .. },
+        ) = (l.model, l.wardrobe, ornament)
+        {
+            dungeon_parts::drider_harness(p, body, garment, strap, ring);
+        } else if let (
+            CreatureModel::DarkAngel,
+            Wardrobe::Native,
+            TorsoOrnament::Harness { strap, ring, .. },
+        ) = (l.model, l.wardrobe, ornament)
+        {
+            champions::cross_belts(p, body, garment, strap, ring);
+        } else if let TorsoOrnament::RivetedVest { strap, rivets } = ornament {
             let mut shoulders = plate.as_ref().or(shell).map_or_else(
                 || body_shape.clone(),
                 |layer| torso_layer_transition_support(&body_shape, layer),
@@ -1721,6 +1853,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             );
         }
     }
+    reaper::gorget(p, figure);
 }
 
 /// The head, face, hair and headwear.
@@ -2499,6 +2632,20 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 build_forearm,
             )
         };
+        if l.model == CreatureModel::MagicColossus {
+            kit.attach(lower, Transform::IDENTITY, "runic-bracer", |p| {
+                dungeon_parts::runic_guard(p, l, 0.295, 0.148);
+                for digit in 0..4 {
+                    stone(
+                        &mut p.stone,
+                        Vec3::new((digit as f32 - 1.5) * 0.056, -0.364, 0.098),
+                        Vec3::new(0.026, 0.057, 0.034),
+                        l.skin,
+                        45 + digit,
+                    );
+                }
+            });
+        }
         let grip = kit
             .commands
             .spawn((
@@ -2623,6 +2770,10 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
     ] {
         let build = |p: &mut Parts| {
             if blocky {
+                if l.model == CreatureModel::MagicColossus {
+                    dungeon_parts::runic_guard(p, l, 0.40, 0.103);
+                    return;
+                }
                 stone(
                     &mut p.matte,
                     Vec3::Y * -0.22,
@@ -2683,6 +2834,10 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 || boots.is_some_and(|boot| boot.buckles),
         );
         let lower_leg = kit.joint(shin, thigh, body.knee(), &shin_key, |p| {
+            if l.model == CreatureModel::MagicColossus {
+                dungeon_parts::runic_guard(p, l, 0.40, 0.112);
+                return;
+            }
             if blocky {
                 stone(
                     &mut p.matte,
@@ -2879,8 +3034,23 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             .footwear()
             .map(|kind| (kind, kind.colors(l.equipment.finishes.feet).1));
         let build = |p: &mut Parts| {
+            if reaper::boots(figure) {
+                reaper::foot(p, figure);
+                return;
+            }
             p.set_transform(Affine3A::from_translation(Vec3::Y * 0.4));
             if blocky {
+                if l.model == CreatureModel::MagicColossus {
+                    for i in 0..3 {
+                        stone(
+                            &mut p.stone,
+                            Vec3::new((i as f32 - 1.) * 0.076, -0.428, 0.188),
+                            Vec3::new(0.036, 0.042, 0.062),
+                            l.skin,
+                            64 + i,
+                        );
+                    }
+                }
                 // The same stone foot, now articulated at the ankle
                 // so its broad sole can stay level during support.
                 stone(
@@ -3043,6 +3213,7 @@ fn loose_hair(kit: &mut Kit, figure: &Figure, head: Entity) {
             })
             .collect();
         let mut support = torso_shape(body, None, trim_neck);
+        champions::sculpt(&mut support, figure);
         if let Some(shirt) = &figure.shirt_support {
             support.union(shirt.clone(), 0.0);
         } else if let (Some(bust), Some(share)) = (body.bust, outfit.bodice.support.share()) {

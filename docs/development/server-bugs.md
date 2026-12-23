@@ -21,6 +21,76 @@ procedural Rogue or altering the ownership of gameplay draws.
 
 ## Server fixes
 
+### Continuous play fell behind on every background save
+
+Watching the Rogue bot, the server warned "Saving is behind schedule"
+about once a minute, even with a fast disk and small saves. Campaign runs
+had also logged delayed saves (see seed 4108 below and the
+[Rogue tuning notes](../plans/rogue-tuning.md)). The writer was not the
+cause. With the default policy a background write waited for a 750-ms pause
+after the 30-second target age, or else for the 60-second maximum age. A bot,
+or autonomous monsters, never pauses that long. Every write therefore started
+exactly when saving counted as overdue, and the session held play until the
+batch committed.
+
+The writer-level regression `continuous_play_is_saved_before_its_records_become_overdue`
+appends a record every 5 ms against a 6-second maximum age and a quiet
+interval that never elapses. On the old policy, its records became overdue at
+6 seconds.
+
+**Fixed in the save policy.** A target-age write waits for a pause only until
+halfway to the maximum age, 45 seconds by default. In paired release bot games
+on seeds 1 and 2, main warned 1 and 2 times; the fixed server never did
+([measurements](performance.md#saving-under-continuous-play-december-20-2026)).
+
+### A lit room gives away a closed secret entrance in darkness
+
+Ambient lighting on the room side was attached to the entire door. From
+the corridor, the hidden entrance appeared as an isolated lit stone wall.
+The discovery process witness looks from two squares away, then moves
+adjacent. Room light now follows the visible side of the door. Local sensing
+and portable lighting remain available.
+
+### The starter shortbow can roll a curse
+
+Seed 42 in the December 18 ASCII run started with a cursed −2 shortbow.
+The kit used the random loot recipe. The Rogue starter now references its
+own fixed recipe using the same weapon definition. The initial inventory
+test checks the known uncursed state, +1 hit and +0 damage.
+
+### No feedback when magical sleep ends
+
+On December 18 the player read a sleep scroll at tick 337472 and next moved
+at tick 338372. The player received a drowsiness cue but no wake message.
+The sleep-scroll process test checks one wake message across expiry and the
+following wait. Condition removal on a living actor supplies the cue.
+
+### Remembered rooms disappear in vertical strips
+
+The December 18 ASCII run reported gaps on floors 3–6. On floor 5 at tick
+156984 the player had visited the northern hall, then returned east along the
+southern hall. The connecting bend lay beyond the projection's one-cell margin
+when the northern hall first re-entered view. The server returned empty columns
+that the client treated as complete.
+
+`AsciiMemoryProcesses.test_reopen_projects_known_room_through_offscreen_corridor`
+starts a fresh client after walking a U-shaped corridor. Its remembered stair
+depends on a bend eight rows offscreen. The server now follows saved links up
+to 16 cells beyond each horizontal edge, keeping output and work limits intact.
+
+### Awake lair residents ignore detected hostiles
+
+The December 18 ASCII save from the wardrobe build contained two awake
+centaurs in regions 67 and 79. Each detected the adjacent player and had no
+engagement even after the minimum awake interval expired. The passive
+disposition still required provocation during fresh AI target selection.
+
+Reproduce with the single-room seed 1 cases in
+`FloorActivationProcess.test_awake_lair_foes_engage_without_provocation`.
+Wait once without attacking. Each of the nine enrolled species should acquire
+the detected player. The fix checks the resident’s awake phase during ordinary
+target selection, preserving the perception, hostility and memory checks.
+
 ### Natural bite narration repeats the same contact
 
 [Issue #127](https://github.com/Loquoc/thresholds-of-ruin/issues/127). In the
@@ -496,6 +566,24 @@ region loads region 3 as well. A control step that changes no pin still
 takes the shortcut, and the shortcut agrees with the full plan.
 
 ## Investigated reports
+
+### Starting and found arrows stay separate
+
+**Fixed on the item refactoring branch.** On desktop ASCII build `81efdad74443`, Rogue seed 42, the player
+carried 26 starting arrows. The 11 and 14 found arrows combined. After
+identification at entry 5814, dropping and taking the 25 at entries 5820
+and 5822 kept them separate from the 26. The report is at tick 212210.
+Both stacks were uncursed with zero hit and damage bonuses. The saved
+equipment facts match. The two specifications differ in archetype and
+equipment generation policy, both included in that build’s physical stack key.
+
+The [item refactoring milestone](../plans/item-generation.md) separates
+creation inputs from the resolved stack key. The simulation regression
+repeats identification, drop and pickup and gets 51 under the carried ID.
+The process regression exercises three equally unexamined stacks through
+the real client and server. Matching units merge without revealing bonuses,
+while mismatched knowledge keeps the stacks separate. The original desktop
+save remains tied to its original build.
 
 ### A purchase's resolution seemed to precede its changed observation
 

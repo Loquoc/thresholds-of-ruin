@@ -166,7 +166,10 @@ the resolved catalogs, which have deterministic key ordering.
 Includes must name distinct package-local TOML files, cannot traverse parent
 paths or use symlinks, and cannot refer to the root manifest or region files.
 A source closure allows at most 64 module files, 8 MiB per file and 32 MiB total
-including the manifest. Resolved rules and manifest metadata must also fit the
+including the manifest. Item recipe expansion has a separate 32 MiB allowance
+shared by the manifest and every module. Each recipe counts one serialized
+copy of its referenced definition, even when several recipes share it.
+Resolved rules and manifest metadata must also fit the
 compiled snapshot metadata budget (960 KiB); raw source limits do not override
 that checked save-frame budget. Every module is part of the raw integrity closure, so a
 comment edit requires recertification. Resolved manifests contain their merged
@@ -493,7 +496,9 @@ yetis. Orc behavior and the xeroc's hidden ambush are unchanged.
 A naturally sleeping creature wakes on expiry, a successful perception check
 against a hostile, a successful check when hearing combat, or a direct attack
 even if it misses. Each sleep lasts 4,500–9,000 ticks; each wake starts a minimum
-awake interval of 1,200–2,400 ticks. After that interval, an idle creature may
+awake interval of 1,200–2,400 ticks. While awake, even a passive resident can
+engage a perceived hostile on its ordinary turn without being attacked first.
+After that interval, an idle creature may
 return to its original room and sleep again. Saves retain its lair, state, and
 remaining time.
 
@@ -1059,7 +1064,7 @@ The manifest’s `ruleset = "rules.toml"` names a relative TOML file inside the
 package. Ordinary scenarios import the general rules rather than copy them:
 
 ```toml
-import = "interactions-v73"
+import = "interactions-v74"
 
 [[overrides]]
 op = "set"
@@ -1220,8 +1225,8 @@ reproduce this choice on reload.
 
 The native clothing of humanoids, goblins, trolls, centaurs, medusae,
 leprechauns, nymphs and clothed undead takes the assigned colors. Wildlife
-keeps its natural appearance. Use `creature.humanoid.sentinel` for a guard,
-`creature.humanoid.scout` for an outrider or `creature.humanoid.mage` for
+keeps its natural appearance. Use `creature.humanoid.human.sentinel` for a guard,
+`creature.humanoid.human.scout` for an outrider or `creature.humanoid.human.mage` for
 a caster. Give equipment its ordinary public asset, such as
 `item.armor.plate`, `item.armor.cloak.robe` or `item.weapon.sword.long`.
 
@@ -1235,10 +1240,25 @@ describes visible artwork and carries no allegiance or ownership claim.
 
 ## Assets
 
+See [mob visual names](mob-visuals.md) for the full model list and Rogue aliases.
+
+Use `creature.<type>.<family>.<archetype>[.<variant>]` for creature models.
+The type follows the D&D 3.5 creature categories. Use lowercase segments
+with hyphens inside multiword names. For example,
+`creature.magical-beast.equine.unicorn.black` selects the black variant
+of the unicorn. A client missing a variant can fall back to the archetype,
+then the family, type and generic creature.
+
+Rogue's 26 monsters also have aliases of the form `creature.rogue.<name>`.
+For example, the species `rogue.black_unicorn` uses
+`creature.rogue.black-unicorn`. Use the same public identifier in the actor,
+its detection appearance and the theme palette. Creature species, factions
+and item identities keep their own identifiers.
+
 Assets are optional. A manifest may give:
 
 - `[assets]`: for each theme, the asset identifiers a client near a region
-  with that theme may need (`caves = ["terrain.floor.cave", "creature.rat"]`).
+  with that theme may need (`caves = ["terrain.floor.cave", "creature.animal.rodent.rat"]`).
   Identifiers are dotted lowercase names.
 - `terrain = { floor, wall, door }` for the world, and per zone
   (`zones.<name>.terrain`), naming the assets of a region's cells and doors.
@@ -1392,6 +1412,26 @@ journeys, hidden changes, and wizard authorization/rewind operations stay in the
 test harness. Rewind now returns to the package start, retaining its geometry;
 tests assert restoration of runtime mutations and clearing of later knowledge.
 
+## Named item recipes
+
+A typed catalog can give an item additional creation policies in the same
+source file. The following recipe references an existing arrow definition.
+
+```toml
+[item_recipes."rogue.generated_arrow"]
+definition = "rogue.arrow"
+equipment_generation = { kind = "weapon", curse_percent = 10, enchant_percent = 5, minimum = 1, maximum = 3 }
+```
+
+The base key remains available for ordinary creation. An explicit recipe
+under the base key can replace that default. A recipe references a definition
+directly and cannot chain through another recipe or replace physical fields.
+For devices, set `capacity` on the device and `initial_charges` on a recipe.
+Typed item definitions reject inline roll policies. Low-level archetypes
+retain their combined authoring syntax and infer capacity from the upper
+charge bound when unspecified.
+The recipe range must fit the device even when a particular draw would fit.
+
 ## Item quantities and knowledge
 
 See [items and character knowledge](items.md) for quantity-aware pickup/drop,
@@ -1464,7 +1504,7 @@ Unknown names and invalid values are rejected.
 
 | Field | Meaning |
 | --- | --- |
-| `disposition` | `passive` requires ordinary hostile provocation; `mean` directly acquires an eligible visible foe; `greedy` collects known Gold it can safely reach and otherwise acquires as `mean` does; continual-Stealth awareness can gate eligibility |
+| `disposition` | `passive` normally requires hostile provocation, with direct acquisition for awake lair residents; `mean` directly acquires an eligible visible foe; `greedy` collects known Gold it can safely reach and otherwise acquires as `mean` does; continual-Stealth awareness can gate eligibility |
 | `idle` | `explore` permits autonomous exploration and useful-item detours; `wait` forbids all idle movement |
 | `memory_ticks` | Actor-active engagement memory, from 0 through 1000000 inclusive |
 | `doors` | Permit opening reachable known doors; anatomy or creature kind never infers this permission |

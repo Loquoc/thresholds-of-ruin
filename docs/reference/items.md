@@ -8,6 +8,26 @@ Inventory carrying-weight limits and containers remain deferred; authored
 [shared equipment capacity](equipment.md#shared-equipment-capacity) is implemented. NetHack informs the interaction style;
 these are this project's explicit rules, not a claim of exact NetHack behavior.
 
+## Creation and stacking
+
+A recipe chooses a resolved definition and supplies initialization rules.
+Creating a stack samples its condition and any charges once. A live item
+retains the definition, actual state and a diagnostic origin. Pending loot
+still needs its recipe. Restoring, moving and splitting existing units never
+rerolls them.
+
+Stacking compares resolved properties, per-unit state and relevant knowledge.
+A shared name or identity alone is insufficient. Eligible pickups keep the
+carried stack ID. A split keeps its origin and merging different origins
+produces a mixed origin. Wizard inspection can report this distinction.
+Ordinary observation continues to respect identification.
+
+The death of a creature captures its source actor, death tick and body
+appearance on the corpse instance. The appearance follows existing visibility
+rules. Its private death clock stays out of inventory and ground reports.
+Recoverable trap arrows keep the ordinary ammunition recipe key, so a trap
+cannot introduce a random enchantment.
+
 ## Ordinary play
 
 After setting the server token as described in the [README](../../README.md), run

@@ -64,17 +64,11 @@ pub(super) fn run_worker(shared: Arc<Shared>, conn: Connection, path: PathBuf) {
             if s.pending.is_empty() || s.status.error.is_some() {
                 drop(shared.wake.wait(s).unwrap());
             } else {
-                let deadline = shared.policy.max_unsaved_age.saturating_sub(age);
-                let opportunity = shared.policy.target_interval.saturating_sub(age).max(
-                    shared
-                        .policy
-                        .idle_interval
-                        .saturating_sub(s.last_activity.elapsed()),
-                );
+                let wait = shared.policy.until_due(age, s.last_activity.elapsed());
                 drop(
                     shared
                         .wake
-                        .wait_timeout(s, deadline.min(opportunity).max(Duration::from_millis(1)))
+                        .wait_timeout(s, wait.max(Duration::from_millis(1)))
                         .unwrap(),
                 );
             }

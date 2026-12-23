@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
-pub const GUARD: &str = "creature.humanoid.sentinel";
+pub const GUARD: &str = "creature.humanoid.human.sentinel";
 pub const SHIELD: &str = "item.armor.shield";
 const TAG: &str = ".liv1-";
 
@@ -14,10 +14,12 @@ fn eligible(base: &str) -> bool {
     let mut components = base.split('.');
     let family = match components.next() {
         Some("creature") => base.contains('.'),
-        Some("item") => matches!(
-            components.next(),
-            Some("armor" | "weapon" | "wand" | "tool" | "amulet" | "ring" | "spellbook" | "pouch")
-        ),
+        Some("item") => match components.next() {
+            Some("armor" | "weapon" | "tool" | "focus" | "jewelry") => true,
+            Some("writing") => components.next() == Some("spellbook"),
+            Some("container") => components.next() == Some("pouch"),
+            _ => false,
+        },
         _ => false,
     };
     family
@@ -441,18 +443,25 @@ mod tests {
         for base in [
             "item.weapon.sword",
             "item.armor.cloak.robe",
-            "item.wand.staff.oak",
-            "creature.centaur",
-            "creature.humanoid.scout",
-            "creature.undead.ghost.haunted-chapel",
+            "item.focus.staff.oak",
+            "item.focus.wand.gold",
+            "item.jewelry.ring.ruby",
+            "item.jewelry.amulet",
+            "item.writing.spellbook",
+            "item.container.pouch",
+            "creature.monstrous-humanoid.equine.centaur",
+            "creature.humanoid.human.scout",
+            "creature.undead.incorporeal.ghost.chapel",
         ] {
             let asset = dye.asset(base).unwrap();
             assert_eq!(Livery::from_asset(&asset), Some(dye));
             assert!(dye.asset(&asset).is_none());
         }
         for base in [
-            "item.potion.amber",
-            "item.corpse",
+            "item.consumable.potion.amber",
+            "item.remains.corpse",
+            "item.writing.scroll.vel-mor",
+            "item.container.chest",
             "item.weaponry",
             "item.weapon.",
             "item.armor..plate",

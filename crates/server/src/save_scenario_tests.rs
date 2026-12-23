@@ -32,7 +32,7 @@ fn stored_seeded_item_pairs_and_appearance_entries_round_trip_independent_schema
     let mut old = serde_json::to_value(Borrowed(&item)).unwrap();
     old["seed_names"] = serde_json::json!(["arbitrary label"]);
     assert!(serde_json::from_value::<Owned<source::Item>>(old).is_err());
-    for asset in [Some("item.potion.amber".to_owned()), None] {
+    for asset in [Some("item.consumable.potion.amber".to_owned()), None] {
         let entry = source::AppearanceEntry {
             name: "public label".into(),
             asset,
@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (107, 38, "interactions-v73", 27, 10, 36, "tor-arena-run-v6")
+        (108, 39, "interactions-v74", 27, 10, 37, "tor-arena-run-v6")
     );
 }
 

@@ -107,7 +107,14 @@
 //! the footprint index, which is derived. Time alone therefore costs a pass
 //! only the owners whose bound it reached: a due preparation is region work,
 //! visited where it is. After a visit that changes something, the rest of
-//! the pass is chosen again from the same record.
+//! the pass is chosen again from the same record, starting after that owner.
+//!
+//! The list is one ordered merge of the record's lists and the changed
+//! owners. Noted owners are proved in ascending order, so each proof steps
+//! forward through the changed owners and the footprint index instead of
+//! searching them, and each distinct target, usually one, is checked once.
+//! A skipped owner keeps the note it was skipped by. Debug builds compare
+//! every list with the owner-by-owner rule.
 //!
 //! A pass whose own visits changed something still settles. When it ends,
 //! its owners noted before a change keep their notes if the pass's changes
@@ -124,7 +131,7 @@
 //! the regions its own changes reach.
 use crate::abilities::Plan;
 use crate::actor_creatures::ProjectionSpan;
-use crate::affected_observers::ChangeBase;
+use crate::affected_observers::{AscendingFootprints, ChangeBase, ChangeScope, FootprintView};
 use crate::combat::Preparation;
 use crate::mutation::MutationStamp;
 use crate::observation::{ActorSceneWitness, SceneWitness};
@@ -243,20 +250,25 @@ struct PreparationPass {
 }
 
 impl PreparationPass {
-    fn waiting(&self, owner: ActorId) -> Option<Option<Waiting>> {
-        self.unchanged
-            .binary_search_by_key(&owner, |(id, _)| *id)
-            .ok()
-            .map(|index| self.unchanged[index].1)
+    /// The noted owners after `after`, ascending.
+    fn unchanged_after(&self, after: Option<ActorId>) -> &[(ActorId, Option<Waiting>)] {
+        &self.unchanged[after_index(&self.unchanged, after, |(owner, _)| *owner)..]
     }
+}
+
+/// The index of the first of `ascending` after `after`.
+fn after_index<T>(ascending: &[T], after: Option<ActorId>, key: impl Fn(&T) -> ActorId) -> usize {
+    after.map_or(0, |after| {
+        ascending.partition_point(|item| key(item) <= after)
+    })
 }
 
 /// Work that stays waiting while its owner, its target and the owner's
 /// footprint are unchanged, until the tick `until`:
 /// [`Game::waiting_preparation_target`] when the owner's record bore
 /// `stamp`. See [`Game::preparation_waits_until`].
-#[derive(Clone, Copy, Debug)]
-struct Waiting {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Waiting {
     target: ActorId,
     stamp: MutationStamp,
     until: u64,
@@ -287,13 +299,8 @@ pub(crate) struct PreparationSkips {
 impl PreparationSkips {
     /// Record that a skipped owner's visit would have changed nothing; it
     /// keeps the proof it was skipped by.
-    pub(crate) fn note_skipped(&mut self, owner: ActorId) {
-        let waiting = self
-            .previous
-            .as_ref()
-            .and_then(|previous| previous.waiting(owner))
-            .expect("a skipped owner was unchanged in the previous pass");
-        self.unchanged.push((owner, waiting));
+    pub(crate) fn note_skipped(&mut self, owner: ActorId, waiting: Waiting) {
+        self.unchanged.push((owner, Some(waiting)));
     }
 
     /// Record that a frozen owner was passed over.
@@ -315,11 +322,80 @@ impl PreparationSkips {
     }
 }
 
-/// One owner of an ordered pass, and whether the skip proof covers it.
-#[derive(Clone, Copy, Debug)]
+/// One owner of an ordered pass, and the noted work the skip proof covers,
+/// if it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {
     pub(crate) owner: ActorId,
-    pub(crate) skip: bool,
+    pub(crate) skip: Option<Waiting>,
+}
+
+/// The skip proof of [`Game::waiting_unaffected`] for owners asked about in
+/// ascending order: membership and footprints are found by stepping
+/// forward, not by searches, and each distinct target is checked once.
+struct AscendingSkips<'a, 'v> {
+    game: &'a Game,
+    changes: &'a ChangeScope,
+    observers: std::iter::Peekable<std::collections::btree_set::Iter<'a, ActorId>>,
+    footprints: AscendingFootprints<'v, 'v>,
+    /// The last target asked about, and whether it is unchanged and not
+    /// frozen. Most noted work aims at one target.
+    target: Option<(ActorId, bool)>,
+    #[cfg(debug_assertions)]
+    view: &'v FootprintView<'v>,
+}
+
+impl<'a, 'v> AscendingSkips<'a, 'v> {
+    fn new(game: &'a Game, changes: &'a ChangeScope, view: &'v FootprintView<'v>) -> Self {
+        Self {
+            game,
+            changes,
+            observers: changes.observers.iter().peekable(),
+            footprints: view.ascending(),
+            target: None,
+            #[cfg(debug_assertions)]
+            view,
+        }
+    }
+
+    /// Whether `owner` changed since the measured pass; `owner` must not
+    /// precede the last one asked about.
+    fn changed(&mut self, owner: ActorId) -> bool {
+        while self.observers.next_if(|other| **other < owner).is_some() {}
+        self.observers.peek() == Some(&&owner)
+    }
+
+    /// [`Game::waiting_unaffected`]; `owner` must not precede the last one
+    /// asked about.
+    fn covers(&mut self, owner: ActorId, waiting: Waiting) -> bool {
+        let game = self.game;
+        let covered = game.tick < waiting.until
+            && !self.changed(owner)
+            && self.target_unaffected(waiting.target)
+            && (game.physics.displaced.is_empty() || !game.physics.displaced.contains(&owner))
+            && self
+                .footprints
+                .unseen(owner, waiting.stamp, &self.changes.regions);
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            covered,
+            game.waiting_unaffected(owner, waiting, self.changes, self.view),
+            "ascending skip proof is canonical for {owner:?}"
+        );
+        covered
+    }
+
+    fn target_unaffected(&mut self, target: ActorId) -> bool {
+        match self.target {
+            Some((last, unaffected)) if last == target => unaffected,
+            _ => {
+                let unaffected =
+                    !self.changes.observers.contains(&target) && !self.game.actor_frozen(target);
+                self.target = Some((target, unaffected));
+                unaffected
+            }
+        }
+    }
 }
 
 /// What the eligible check reads, named before any witness is captured.
@@ -636,63 +712,25 @@ impl Game {
         skips: &PreparationSkips,
         after: Option<ActorId>,
     ) -> Vec<Candidate> {
-        let later = |owner: &ActorId| after.is_none_or(|after| *owner > after);
         let previous = skips.previous.as_deref();
         let changes = previous.and_then(|pass| self.changes_since_base(&pass.base, []));
-        let skippable = |owner: ActorId, view: &crate::affected_observers::FootprintView<'_>| {
-            let (Some(pass), Some(changes)) = (previous, &changes) else {
-                return false;
-            };
-            let Some(Some(waiting)) = pass.waiting(owner) else {
-                return false;
-            };
-            self.waiting_unaffected(owner, waiting, changes, view)
-        };
-        let candidates: Vec<Candidate> = match (previous, &changes) {
+        let candidates = match (previous, &changes) {
             (Some(pass), Some(changes)) if pass.complete => {
-                // Every owner with work now either had it then, and was
-                // noted, or changed since.
-                let mut owners: std::collections::BTreeMap<ActorId, bool> = changes
-                    .observers
-                    .iter()
-                    .copied()
-                    .filter(|owner| later(owner) && self.preparation(*owner).is_some())
-                    .map(|owner| (owner, false))
-                    .collect();
-                let view = self.footprint_view();
-                for &(owner, _) in &pass.unchanged {
-                    if later(&owner) && !changes.observers.contains(&owner) {
-                        owners.insert(owner, skippable(owner, &view));
-                    }
-                }
-                for &owner in pass.frozen.iter().chain(&pass.carried) {
-                    if later(&owner) {
-                        owners.insert(owner, false);
-                    }
-                }
-                owners
-                    .into_iter()
-                    .map(|(owner, skip)| Candidate { owner, skip })
-                    .collect()
+                self.settled_candidates(pass, changes, after)
             }
-            _ => {
-                let view = self.footprint_view();
-                self.actors
-                    .preparation_owners()
-                    .filter(|owner| later(owner))
-                    .map(|owner| Candidate {
-                        owner,
-                        skip: skippable(owner, &view),
-                    })
-                    .collect()
-            }
+            _ => self.scanned_candidates(previous.zip(changes.as_ref()), after),
         };
         #[cfg(debug_assertions)]
         crate::read_set::unrecorded(|| {
             crate::diagnostics::uncounted(|| {
+                assert_eq!(
+                    candidates,
+                    self.canonical_preparation_candidates(previous, changes.as_ref(), after),
+                    "ordered preparation candidates are canonical"
+                );
                 for owner in self.actors.preparation_owners() {
                     assert!(
-                        !later(&owner)
+                        after.is_some_and(|after| owner <= after)
                             || candidates.iter().any(|candidate| candidate.owner == owner),
                         "a preparation owner is missing from its pass: {owner:?}"
                     );
@@ -702,14 +740,156 @@ impl Game {
         candidates
     }
 
+    /// The candidates after a settled pass: every owner with work now
+    /// either had it then, and was noted, frozen or carried, or changed
+    /// since. One ordered merge of those lists; a noted owner that changed
+    /// is visited only if it still has work.
+    fn settled_candidates(
+        &self,
+        pass: &PreparationPass,
+        changes: &ChangeScope,
+        after: Option<ActorId>,
+    ) -> Vec<Candidate> {
+        let later = |owner: &ActorId| after.is_none_or(|after| *owner > after);
+        // Owners visited whatever the proof says: few, merged by a sort.
+        let mut visited: Vec<ActorId> = changes
+            .observers
+            .iter()
+            .copied()
+            .filter(|owner| later(owner) && self.preparation(*owner).is_some())
+            .chain(
+                pass.frozen[after_index(&pass.frozen, after, |owner| *owner)..]
+                    .iter()
+                    .copied(),
+            )
+            .chain(
+                pass.carried[after_index(&pass.carried, after, |owner| *owner)..]
+                    .iter()
+                    .copied(),
+            )
+            .collect();
+        visited.sort_unstable();
+        visited.dedup();
+        let noted = pass.unchanged_after(after);
+        let mut candidates = Vec::with_capacity(noted.len() + visited.len());
+        let view = self.footprint_view();
+        let mut proof = AscendingSkips::new(self, changes, &view);
+        let mut visited = visited.into_iter().peekable();
+        for &(owner, waiting) in noted {
+            while let Some(earlier) = visited.next_if(|other| *other < owner) {
+                candidates.push(Candidate {
+                    owner: earlier,
+                    skip: None,
+                });
+            }
+            if visited.next_if_eq(&owner).is_some() {
+                candidates.push(Candidate { owner, skip: None });
+            } else if !proof.changed(owner) {
+                candidates.push(Candidate {
+                    owner,
+                    skip: waiting.filter(|waiting| proof.covers(owner, *waiting)),
+                });
+            }
+        }
+        candidates.extend(visited.map(|owner| Candidate { owner, skip: None }));
+        candidates
+    }
+
+    /// The candidates from the preparation-owner index, when no settled
+    /// pass accounts for them. `measured` is the previous pass and the
+    /// changes since it, when the ledgers connect them: its noted owners
+    /// keep their skip proofs.
+    fn scanned_candidates(
+        &self,
+        measured: Option<(&PreparationPass, &ChangeScope)>,
+        after: Option<ActorId>,
+    ) -> Vec<Candidate> {
+        let owners = self
+            .actors
+            .preparation_owners()
+            .filter(|owner| after.is_none_or(|after| *owner > after));
+        let Some((pass, changes)) = measured else {
+            return owners
+                .map(|owner| Candidate { owner, skip: None })
+                .collect();
+        };
+        let view = self.footprint_view();
+        let mut proof = AscendingSkips::new(self, changes, &view);
+        let mut noted = pass.unchanged_after(after).iter().peekable();
+        owners
+            .map(|owner| {
+                while noted.next_if(|(other, _)| *other < owner).is_some() {}
+                let skip = noted
+                    .next_if(|(other, _)| *other == owner)
+                    .and_then(|(_, waiting)| *waiting)
+                    .filter(|waiting| proof.covers(owner, *waiting));
+                Candidate { owner, skip }
+            })
+            .collect()
+    }
+
+    /// The candidate rule of the module documentation, owner by owner,
+    /// that debug builds compare the ordered merges with.
+    #[cfg(debug_assertions)]
+    fn canonical_preparation_candidates(
+        &self,
+        previous: Option<&PreparationPass>,
+        changes: Option<&ChangeScope>,
+        after: Option<ActorId>,
+    ) -> Vec<Candidate> {
+        let later = |owner: &ActorId| after.is_none_or(|after| *owner > after);
+        let view = self.footprint_view();
+        let skip = |owner: ActorId| {
+            let (pass, changes) = previous.zip(changes)?;
+            let index = pass
+                .unchanged
+                .binary_search_by_key(&owner, |(id, _)| *id)
+                .ok()?;
+            pass.unchanged[index]
+                .1
+                .filter(|waiting| self.waiting_unaffected(owner, *waiting, changes, &view))
+        };
+        let mut owners: std::collections::BTreeMap<ActorId, Option<Waiting>> =
+            match (previous, changes) {
+                (Some(pass), Some(changes)) if pass.complete => {
+                    let mut owners: std::collections::BTreeMap<_, _> = changes
+                        .observers
+                        .iter()
+                        .copied()
+                        .filter(|owner| self.preparation(*owner).is_some())
+                        .map(|owner| (owner, None))
+                        .collect();
+                    for &(owner, _) in &pass.unchanged {
+                        if !changes.observers.contains(&owner) {
+                            owners.insert(owner, skip(owner));
+                        }
+                    }
+                    for &owner in pass.frozen.iter().chain(&pass.carried) {
+                        owners.insert(owner, None);
+                    }
+                    owners
+                }
+                _ => self
+                    .actors
+                    .preparation_owners()
+                    .map(|owner| (owner, skip(owner)))
+                    .collect(),
+            };
+        owners.retain(|owner, _| later(owner));
+        owners
+            .into_iter()
+            .map(|(owner, skip)| Candidate { owner, skip })
+            .collect()
+    }
+
     /// Whether `owner`'s noted work is still waiting after `changes`: the
     /// skip proof of the module documentation.
     fn waiting_unaffected(
         &self,
         owner: ActorId,
         waiting: Waiting,
-        changes: &crate::affected_observers::ChangeScope,
-        view: &crate::affected_observers::FootprintView<'_>,
+        changes: &ChangeScope,
+        view: &FootprintView<'_>,
     ) -> bool {
         // Unchanged owner and target records keep the work's plan,
         // eligibility and contextual recovery as they were recorded.

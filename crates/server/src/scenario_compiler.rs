@@ -155,6 +155,7 @@ pub(super) struct PreparedArchetype {
     pub drop_ward_ticks: Option<std::num::NonZeroU32>,
     pub suspends_baseline_hunger: bool,
     pub device: Option<tor_simulation::DeviceSpec>,
+    pub initial_charges: Option<tor_simulation::ChargeRange>,
     pub held_light: Option<tor_simulation::HeldLightSpec>,
     pub edible: Option<tor_simulation::EdibleSpec>,
     pub supply: Option<tor_simulation::content_ids::SupplyId>,
@@ -254,6 +255,10 @@ impl PreparedArchetype {
                 .as_ref()
                 .map(|readable| readable.compile(catalog.content().rules()))
                 .transpose()?,
+            initial_charges: author.device.as_ref().map(|d| tor_simulation::ChargeRange {
+                minimum: d.initial_charges.minimum,
+                maximum: d.initial_charges.maximum,
+            }),
             device: author
                 .device
                 .as_ref()
@@ -405,7 +410,7 @@ fn compile_trap_ammunition(
         .map(|key| {
             definitions
                 .population_item(key, 1, 0, &BTreeMap::new())
-                .map(|spec| (key.clone(), spec))
+                .map(|recipe| (key.clone(), recipe.definition.into_inner()))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     definitions.catalog.with_trap_ammunition(ammunition)
@@ -706,8 +711,8 @@ impl PreparedDefinitions {
         recipe: Option<&str>,
         seed: u64,
         appearances: &BTreeMap<tor_simulation::ItemIdentity, AppearanceEntry>,
-    ) -> Result<tor_simulation::ItemSpec, Failure> {
-        let mut selected: Option<tor_simulation::ItemSpec> = None;
+    ) -> Result<tor_simulation::ItemRecipe, Failure> {
+        let mut selected: Option<tor_simulation::ItemRecipe> = None;
         for (key, definition) in &self.archetypes {
             if recipe.is_some_and(|recipe| recipe != key.as_str()) {
                 continue;
@@ -724,7 +729,7 @@ impl PreparedDefinitions {
             }
             let mut spec = self.population_item(key, 1, seed, appearances)?;
             if let Some(prior) = &selected {
-                spec.archetype.clone_from(&prior.archetype);
+                spec.origin.clone_from(&prior.origin);
                 require(
                     &spec == prior,
                     "Ambiguous wizard item; specify an exact recipe",
@@ -744,7 +749,7 @@ impl PreparedDefinitions {
         quantity: u64,
         seed: u64,
         appearances: &BTreeMap<tor_simulation::ItemIdentity, AppearanceEntry>,
-    ) -> Result<tor_simulation::ItemSpec, Failure> {
+    ) -> Result<tor_simulation::ItemRecipe, Failure> {
         self.item(
             &Item {
                 id: 0,
@@ -826,7 +831,7 @@ impl PreparedDefinitions {
         author: &Item,
         seed: u64,
         appearances: &BTreeMap<tor_simulation::ItemIdentity, AppearanceEntry>,
-    ) -> Result<tor_simulation::ItemSpec, Failure> {
+    ) -> Result<tor_simulation::ItemRecipe, Failure> {
         let inherited = self.archetype(&author.archetype).map_err(Failure::from)?;
         require(
             !inherited.concealed
@@ -881,10 +886,6 @@ impl PreparedDefinitions {
                 .is_none_or(|known| known == &identity),
             "Concrete item cannot override its inherited identity",
         )?;
-        let key = author
-            .archetype
-            .clone()
-            .unwrap_or_else(|| identity.to_string());
         require(
             !inherited.concealed || (author.name.is_none() && author.seed_names.is_empty()),
             "Concealed items cannot override their identity name",
@@ -899,7 +900,6 @@ impl PreparedDefinitions {
         let spec = tor_simulation::ItemSpec {
             equipment: inherited.equipment.clone(),
             projectile: inherited.projectile.clone(),
-            equipment_generation: inherited.equipment_generation,
             consumable: inherited.consumable.clone(),
             readable: inherited.readable.clone(),
             ground_scare: inherited.ground_scare.clone(),
@@ -912,7 +912,6 @@ impl PreparedDefinitions {
             magical: inherited.magical,
             currency: inherited.currency,
             class: author.class.map(Into::into).unwrap_or(inherited.class),
-            archetype: key,
             identity,
             name,
             appearance,
@@ -937,7 +936,17 @@ impl PreparedDefinitions {
                     .all(|(k, v)| label(k) && v.len() <= 80 && !v.chars().any(char::is_control)),
             "Invalid item properties",
         )?;
-        Ok(spec)
+        Ok(tor_simulation::ItemRecipe {
+            origin: author.archetype.clone().map_or(
+                tor_simulation::ItemOrigin::Direct,
+                tor_simulation::ItemOrigin::Recipe,
+            ),
+            definition: tor_world::Shared::new(spec),
+            initialization: tor_simulation::ItemInitialization {
+                equipment_generation: inherited.equipment_generation,
+                initial_charges: inherited.initial_charges,
+            },
+        })
     }
 }
 

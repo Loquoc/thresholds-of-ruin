@@ -18,7 +18,7 @@ fn explicit_species_detection_labels_do_not_change_cosmetic_roster_or_get_lost_b
     assert!(original.detection_appearance(&id).is_none());
     let label = CreatureAppearance {
         name: Arc::from("species label, not a personal name"),
-        asset: Some(Arc::from("creature.bat")),
+        asset: Some(Arc::from("creature.animal.bat.common")),
     };
     let decorated =
         Content::with_detection_appearances(&original, [(id.clone(), label.clone())].into())
@@ -40,7 +40,7 @@ fn detection_species_labels_are_source_owned_and_share_strict_cosmetic_grammar()
     let content = content();
     let known = content.catalog.species.keys().next().unwrap().clone();
     for (name, asset, valid) in [
-        ("a".repeat(256), Some("creature.bat"), true),
+        ("a".repeat(256), Some("creature.animal.bat.common"), true),
         ("a".repeat(257), None, false),
         ("bad\nname".into(), None, false),
         ("bat".into(), Some("creature..bat"), false),

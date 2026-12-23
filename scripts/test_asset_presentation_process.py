@@ -27,15 +27,15 @@ def prepare(test):
     # Presentation only: keep the death outcome, drop the seal goal.
     apply(document, package, "death")
     document["themes"] = ["presentation"]
-    document["assets"] = {"presentation": ["creature.equine.quagga", "item.amulet"]}
+    document["assets"] = {"presentation": ["creature.animal.equine.quagga", "item.jewelry.amulet"]}
     manifest.write_text(toml_source(document), encoding="utf-8", newline="\n")
     actors = package / "catalog/actors.toml"
     document = tomllib.loads(actors.read_text(encoding="utf-8"))
-    document["actors"]["dungeon.scout"]["asset"] = "creature.equine.quagga"
+    document["actors"]["dungeon.scout"]["asset"] = "creature.animal.equine.quagga"
     actors.write_text(toml_source(document), encoding="utf-8", newline="\n")
     items = package / "catalog/items.toml"
     document = tomllib.loads(items.read_text(encoding="utf-8"))
-    document["items"]["dungeon.delver_blade"]["asset"] = "item.amulet"
+    document["items"]["dungeon.delver_blade"]["asset"] = "item.jewelry.amulet"
     items.write_text(toml_source(document), encoding="utf-8", newline="\n")
     for region in (package / "regions").glob("*.toml"):
         region.unlink()
@@ -58,7 +58,7 @@ def prepare(test):
 
 class MissingSelfAssetPalette(StreamRelay):
     """Omit one nested-only asset from the first catalog; allow normal repair."""
-    asset = "creature.humanoid.mage"
+    asset = "creature.humanoid.human.mage"
 
     def __init__(self, address):
         self.masked = threading.Event()
@@ -101,14 +101,14 @@ class AssetPresentationProcesses(ProcessTestCase):
         package = prepare(self)
         manifest = package / "scenario.toml"
         scenario = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        scenario["assets"]["presentation"].extend(["item.potion.amber", "item.potion.smoky", "item.scroll.vel-mor"])
+        scenario["assets"]["presentation"].extend(["item.consumable.potion.amber", "item.consumable.potion.smoky", "item.writing.scroll.vel-mor"])
         manifest.write_text(toml_source(scenario), encoding="utf-8", newline="\n")
         path = package / "catalog/items.toml"
         catalog = tomllib.loads(path.read_text(encoding="utf-8"))
         for name, kind, asset in [
-            ("amber potion", "potion", "item.potion.amber"),
-            ("smoky potion", "potion", "item.potion.smoky"),
-            ("scroll titled VEL MOR", "scroll", "item.scroll.vel-mor"),
+            ("amber potion", "potion", "item.consumable.potion.amber"),
+            ("smoky potion", "potion", "item.consumable.potion.smoky"),
+            ("scroll titled VEL MOR", "scroll", "item.writing.scroll.vel-mor"),
         ]:
             key = asset.rsplit(".", 1)[1]
             catalog["items"][f"dungeon.{key}"] = {
@@ -132,7 +132,7 @@ class AssetPresentationProcesses(ProcessTestCase):
                  for tile in frame["map_tiles"] if tile["kind"] == "item"}
         self.assertEqual(tiles[(0, 1)], ("!", 0xFFBF3F))
         self.assertEqual(tiles[(1, 1)], ("!", 0xA6A3AE))
-        self.assertEqual(tiles[(2, 1)], ("?", 0xF4DF9B))
+        self.assertEqual(tiles[(2, 1)], ("?", 0xFFFFFF))
 
     def test_native_client_repairs_an_asset_disclosed_only_in_self_appearance(self):
         package = prepare(self)
@@ -170,7 +170,7 @@ class AssetPresentationProcesses(ProcessTestCase):
         item = next(tile for tile in frame["map_tiles"] if tile["kind"] == "item")
         self.assertEqual(creature["glyph"], "Q")
         self.assertEqual(item["glyph"], '"')
-        self.assertTrue(any(actor.get("asset") == "creature.equine.quagga"
+        self.assertTrue(any(actor.get("asset") == "creature.animal.equine.quagga"
                             for actor in frame["state"]["observation"]["visible_actors"]))
         self.assertEqual(frame["state"]["observation"]["inventory"][0]["name"], "iron greatsword")
 

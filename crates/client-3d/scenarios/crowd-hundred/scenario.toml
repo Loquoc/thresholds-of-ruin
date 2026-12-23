@@ -1,4 +1,4 @@
-format = 38
+format = 39
 id = "crowd-hundred"
 version = "1.0"
 ruleset = "rules.toml"
@@ -15,7 +15,7 @@ ai_profiles = { wander = { care = false, equipment = false, loot = false, flee_p
 [[characters]]
 id = 1
 anchor = "1/start"
-asset = "creature.humanoid.human"
+asset = "creature.humanoid.human.common"
 turn_ticks = 100
 unselected = "omit"
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 80 }
@@ -38,19 +38,19 @@ hit_dice = [{ source = "warrior", purchases = [] }]
 
 [assets]
 dungeon = [
-  "creature.ape.yeti",
-  "creature.bird.emu",
-  "creature.centaur",
-  "creature.elemental.ice",
-  "creature.equine.quagga",
-  "creature.equine.unicorn.black",
-  "creature.goblin.hobgoblin",
-  "creature.humanoid.human",
-  "creature.serpent.snake",
-  "creature.undead.vampire",
-  "creature.undead.zombie",
+  "creature.monstrous-humanoid.ape.yeti",
+  "creature.animal.bird.emu",
+  "creature.monstrous-humanoid.equine.centaur",
+  "creature.elemental.cold.ice-monster",
+  "creature.animal.equine.quagga",
+  "creature.magical-beast.equine.unicorn.black",
+  "creature.humanoid.goblinoid.hobgoblin",
+  "creature.humanoid.human.common",
+  "creature.animal.serpent.snake",
+  "creature.undead.corporeal.vampire",
+  "creature.undead.corporeal.zombie",
   "item.armor.mail",
-  "item.bandage",
+  "item.consumable.bandage",
   "item.food.ration",
   "item.weapon.mace",
 ]

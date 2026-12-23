@@ -431,7 +431,14 @@ pub(super) struct RiderArms {
 
 impl RiderArms {
     pub fn resolve(look: &Look) -> Self {
-        let profile = BuildProfile::resolve(look.style, look.v.build);
+        let mut profile = BuildProfile::resolve(look.style, look.v.build);
+        if !look.v.woman {
+            profile.muscle *= match look.model {
+                super::CreatureModel::HornedReaper => 1.24,
+                super::CreatureModel::DarkAngel => 1.12,
+                _ => 1.,
+            };
+        }
         Self {
             width: profile.width * if look.v.woman { 0.9 } else { 1.0 },
             muscle: profile.muscle,
@@ -774,6 +781,10 @@ impl HumanoidBody {
     pub fn resolve(look: &Look) -> Self {
         let profile = BuildProfile::resolve(look.style, look.v.build);
         let build = match look.style {
+            _ if look.model == super::CreatureModel::Giant => 1.22,
+            _ if look.model == super::CreatureModel::Imp => 1.14,
+            _ if look.model == super::CreatureModel::Goblin => 0.88,
+            _ if look.model == super::CreatureModel::HornedReaper => 1.16,
             Style::Guardian => 1.4,
             Style::Yeti => 1.45,
             Style::Hobgoblin => 1.08,
@@ -803,6 +814,25 @@ impl HumanoidBody {
         } else {
             (1.04, 0.94, 1.0)
         };
+        // Study proportions belong to the wearer. Belts, leg roots and the
+        // shirt support all need the same frame even after changing outfits.
+        use super::CreatureModel::{DarkAngel, DarkElf, Drider, Fairy, Giant, HornedReaper};
+        let (waist, hips_width, shoulders) = if look.v.woman {
+            match look.model {
+                Giant => (waist * 0.93, hips_width * 1.075, shoulders * 1.05),
+                HornedReaper => (waist * 0.89, hips_width * 1.09, shoulders * 1.04),
+                DarkAngel | DarkElf => (waist * 0.88, hips_width * 1.065, shoulders),
+                Fairy => (waist * 0.9, hips_width * 1.045, shoulders * 0.98),
+                Drider => (waist * 0.91, hips_width, shoulders),
+                _ => (waist, hips_width, shoulders),
+            }
+        } else {
+            match look.model {
+                HornedReaper => (waist * 0.91, hips_width, shoulders * 1.13),
+                DarkAngel => (waist * 0.9, hips_width, shoulders * 1.085),
+                _ => (waist, hips_width, shoulders),
+            }
+        };
         // Pelvic breadth places the femurs; it does not multiply muscle volume.
         // Lean, sturdy and muscular thighs follow their own build profile so a
         // feminine pelvis does not inflate the whole upper leg.
@@ -813,6 +843,13 @@ impl HumanoidBody {
             hips_width * profile.hips,
         );
         let arm_length = match look.style {
+            _ if matches!(
+                look.model,
+                super::CreatureModel::Giant | super::CreatureModel::Imp
+            ) =>
+            {
+                1.15
+            }
             Style::Yeti => 1.25,
             // Trolls' long arms hang to their knees.
             Style::Troll => 1.18,
@@ -827,7 +864,12 @@ impl HumanoidBody {
             waist,
             hips_width,
             arm_length,
-            hips: Vec3::Y * 0.95,
+            hips: Vec3::Y
+                * if look.model == super::CreatureModel::Drider {
+                    0.797
+                } else {
+                    0.95
+                },
             torso: Vec3::Y * 0.06,
             // The head sits close on the shoulders on a short neck, as on
             // the concept sheets, not raised on a stalk.

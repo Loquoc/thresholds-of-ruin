@@ -3,6 +3,7 @@
 Backend contracts own outcome permutations. These witnesses own actual input,
 paid-choice UI recovery, spectator presentation and one retained device plan.
 """
+from rogue_item_table import resolve_item_recipes
 from contextlib import closing
 import json
 import re
@@ -348,6 +349,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         mace, = [item for item in items(initial, "weapon")
                  if item["identity"] == "item.weapon.mace"]
         armor, = items(initial, "armor")
+        bow, = [item for item in items(initial, "weapon")
+                if item["identity"] == "item.weapon.shortbow"]
+        self.assertEqual(bow["knowledge"]["buc"], "item.buc.uncursed")
+        self.assertEqual((bow["knowledge"]["enchantments"]["hit"],
+                          bow["knowledge"]["enchantments"]["damage"]), (1, 0))
         self.assertEqual(mace["knowledge"]["buc"], "item.buc.uncursed")
         self.assertEqual((mace["knowledge"]["enchantments"]["hit"],
                           mace["knowledge"]["enchantments"]["damage"]), (1, 1))
@@ -1192,7 +1198,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         package = self.package()
         manifest = package / "scenario.toml"
         document = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        rogue = tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text(encoding="utf-8"))["items"]
+        rogue = resolve_item_recipes(tomllib.loads((ROOT / "scenarios/rogue/catalog/items.toml").read_text(encoding="utf-8")))["items"]
         archetypes = ("ring_add_strength", "ring_sustain_strength", "ring_maintain_armor", "generated_arrow")
         for archetype in archetypes:
             spec = dict(rogue[f"rogue.{archetype}"])
@@ -2591,6 +2597,11 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(final["actors"]["1"]["pending"])
         device = final["items"][str(pending["plan"]["item"])]
         self.assertEqual(device["charges"], 2)
+        self.assertEqual(device["origin"], {"recipe": "ember"})
+        self.assertEqual(device["spec"]["device"]["capacity"], 3)
+        self.assertNotIn("initial_charges", device["spec"]["device"])
+        self.assertNotIn("equipment_generation", device["spec"])
+        self.assertNotIn("initialization", device)
         self.assertEqual(len(items(completed, "wand")), 2)
         self.assertFalse(completed["state"]["wizard_game"])
 
@@ -3852,7 +3863,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(first_saved["game"]["draws"], before["game"]["draws"])
         _, _, factual = self.detection_pages(owner, "monsters")
         self.assertEqual(detection.rows(factual)[0]["mark"],
-                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human"})
+                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human.common"})
         hallucinating = self.detection_use(owner, peer, ids["hallucination"])
         phase0, _, first_chart = self.detection_pages(owner, "monsters")
         detection.assert_monster_sample(self, phase0, first_chart, 0)
@@ -3903,7 +3914,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNotNone(hallucination_condition(cured, "rogue.detecting_monsters"))
         _, _, factual_after_cure = self.detection_pages(owner, "monsters")
         self.assertEqual(detection.rows(factual_after_cure)[0]["mark"],
-                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human"})
+                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human.common"})
         self.assertEqual({row["id"] for row in observation(cured)["visible_actors"]
                           if row["id"] != observation(cured)["self_target"]}, actual)
 

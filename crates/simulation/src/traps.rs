@@ -914,7 +914,11 @@ impl Game {
                         .trap_ammunition(&ammunition)
                         .ok_or(GameError::InvalidLocation)?
                         .clone();
-                    self.spawn_item_stack(at, None, 1, spec)?;
+                    // Trap catalogs admit only ordinary ammunition with no
+                    // equipment roll. Retain the selected key for inspection.
+                    let mut recipe = crate::ItemRecipe::from(spec);
+                    recipe.origin = crate::ItemOrigin::Recipe(ammunition);
+                    self.spawn_item_stack(at, None, 1, recipe)?;
                 }
             }
             TrapKind::PoisonDart {

@@ -369,16 +369,38 @@ impl Content {
         }
         let mut path = base.split('.');
         let source = match (path.next()?, path.next()?) {
-            ("creature", "humanoid" | "goblin" | "centaur" | "medusa" | "troll") => guard,
-            ("creature", "undead")
+            ("creature", "humanoid" | "giant" | "undead" | "fey") => guard,
+            ("creature", "monstrous-humanoid")
+                if matches!(path.next(), Some("equine" | "gorgon")) =>
+            {
+                guard
+            }
+            ("creature", "outsider")
+                if matches!(path.next(), Some("celestial" | "demon" | "devil" | "fire")) =>
+            {
+                guard
+            }
+            ("creature", "aberration") if path.next() == Some("arachnid") => guard,
+            ("creature", "rogue")
                 if matches!(
                     path.next(),
-                    Some("zombie" | "vampire" | "phantom" | "ghost" | "ghost-solid" | "wraith")
+                    Some(
+                        "centaur"
+                            | "medusa"
+                            | "troll"
+                            | "orc"
+                            | "hobgoblin"
+                            | "leprechaun"
+                            | "nymph"
+                            | "phantom"
+                            | "zombie"
+                            | "wraith"
+                            | "vampire"
+                    )
                 ) =>
             {
                 guard
             }
-            ("creature", "fey") if matches!(path.next(), Some("nymph" | "leprechaun")) => guard,
             (
                 "item",
                 "armor" | "weapon" | "wand" | "tool" | "ring" | "amulet" | "spellbook" | "pouch",
@@ -430,7 +452,6 @@ impl Content {
                     || !spec.stackable
                     || spec.concealed
                     || spec.magical
-                    || spec.equipment_generation.is_some()
                     || spec.validate_rules(&content.rules).is_err()
             })
         {

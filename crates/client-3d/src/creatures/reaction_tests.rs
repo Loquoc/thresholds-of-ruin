@@ -49,6 +49,7 @@ fn scene(id: &str, name: &str, show_target: bool, disclose_target: bool) -> (App
         .into_iter()
         .filter(|(id, _)| show_target || *id == caster)
         .map(|(id, x)| Actor {
+            airborne: false,
             appearance_seed: None,
             gender: None,
             model: CreatureModel::Placeholder,

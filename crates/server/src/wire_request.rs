@@ -89,7 +89,11 @@ impl Engine {
                 let value = game.wizard_item_instance(tor_simulation::ItemId(item)).ok_or_else(|| Failure::new(ErrorCode::InvalidAction, "Item must be loaded; use an exact item ID from wizard inspect tile or an item-give receipt"))?;
                 let mut lines = vec![
                     format!("item={item}"),
-                    format!("recipe={}", value.spec.archetype),
+                    match value.origin {
+                        tor_simulation::ItemOrigin::Recipe(key) => format!("recipe={key}"),
+                        tor_simulation::ItemOrigin::Mixed => "origin=mixed".into(),
+                        tor_simulation::ItemOrigin::Direct => "origin=direct".into(),
+                    },
                     format!("identity={}", value.spec.identity.as_str()),
                     format!("name={}", value.spec.name),
                     format!("appearance-name={}", value.spec.appearance),
@@ -694,6 +698,7 @@ mod tests {
             "hidden offers disclose only an opaque relationship token, never holder identity"
         );
         observation.visible_actors.push(sim::ActorView {
+            airborne: false,
             presentation: None,
             disclosure: sim::perception::ActorDisclosure::Creature,
             id: sim::ActorId(99),

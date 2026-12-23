@@ -38,6 +38,245 @@ fn fixture() -> (Game, ActorId, ActorId, ItemId, ItemId) {
 }
 
 #[test]
+fn pending_item_recipe_requires_named_fields_and_a_creation_origin() {
+    let mut recipe = arrows(true);
+    let value = serde_json::to_value(&recipe).unwrap();
+    assert_eq!(
+        serde_json::from_value::<crate::ItemRecipe>(value.clone()).unwrap(),
+        recipe
+    );
+    let mut invalid = value.clone();
+    invalid["initialization"] = serde_json::json!([null, null]);
+    assert!(serde_json::from_value::<crate::ItemRecipe>(invalid).is_err());
+    let positional = serde_json::json!([
+        value["origin"],
+        value["definition"],
+        value["initialization"]
+    ]);
+    assert!(serde_json::from_value::<crate::ItemRecipe>(positional).is_err());
+    recipe.origin = crate::ItemOrigin::Mixed;
+    assert!(!recipe.valid());
+}
+
+fn arrows(generated: bool) -> crate::ItemRecipe {
+    let mut spec = ItemSpec::ordinary("item.weapon.arrow".parse().unwrap(), "arrow".into());
+    spec.class = ItemClass::Weapon;
+    spec.stackable = true;
+    let hit = crate::damage::DamageComponent::fixed(crate::combat::DamageType::Keen, None, 3);
+    let primary = hit.key();
+    spec.projectile = Some(crate::projectile_profiles::ProjectileSpec {
+        family: crate::content_ids::LauncherFamilyId::new("arrow").unwrap(),
+        damage: crate::damage::DamageSpec::new(vec![hit], Some(primary)).unwrap(),
+        recovery: crate::projectile_profiles::HitRecovery::ConsumedOnHit,
+    });
+    let mut spec = crate::ItemRecipe::from(spec);
+    spec.origin = crate::ItemOrigin::Recipe(
+        if generated {
+            "rogue.generated_arrow"
+        } else {
+            "rogue.arrow"
+        }
+        .into(),
+    );
+    if generated {
+        spec.initialization.equipment_generation = Some(crate::EquipmentGeneration::Weapon {
+            curse_percent: 10,
+            enchant_percent: 5,
+            minimum: 1,
+            maximum: 3,
+        });
+    }
+    spec
+}
+
+fn round_trip(game: &Game) -> Game {
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_vec(&game.checkpoint(&mut shared)).unwrap();
+    let shared = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
+    Game::restore_checkpoint(
+        serde_json::from_slice(&snapshot).unwrap(),
+        &shared,
+        game.content().clone(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn repeated_arrow_records_share_one_restored_definition_without_losing_state() {
+    let (mut game, owner, ..) = fixture();
+    let at = game.actors[&owner].location;
+    let recipes = [arrows(false), arrows(true)];
+    let mut current = Vec::new();
+    let mut previous = Vec::new();
+    let mut ids = Vec::new();
+    for i in 0..64 {
+        let recipe = &recipes[i % 2];
+        let id = game
+            .place_item_stack(102 + i as u64, at, None, 3, recipe.clone())
+            .unwrap();
+        ids.push(id);
+        let record = serde_json::to_value(&game.items[&id]).unwrap();
+        assert!(record.get("initialization").is_none());
+        assert!(record["spec"].get("equipment_generation").is_none());
+        current.push(record.clone());
+        // Reconstruct the two pre-split fields for an equal-state size
+        // comparison only. This is not a save reader or a timing benchmark.
+        let mut old = record;
+        let origin = old.as_object_mut().unwrap().remove("origin").unwrap();
+        old["spec"]["archetype"] = origin["recipe"].clone();
+        old["spec"]["equipment_generation"] =
+            serde_json::to_value(recipe.initialization.equipment_generation).unwrap();
+        previous.push(old);
+    }
+    let previous_size = serde_json::to_vec(&previous).unwrap().len();
+    let current_size = serde_json::to_vec(&current).unwrap().len();
+    assert!(current_size < previous_size);
+    assert_ne!(previous[0]["spec"], previous[1]["spec"]);
+    assert_eq!(current[0]["spec"], current[1]["spec"]);
+    let restored = round_trip(&game);
+    assert_eq!(restored, game);
+    let first = &restored.items[&ids[0]].spec;
+    assert!(ids
+        .iter()
+        .all(|id| first.shares_storage(&restored.items[id].spec)));
+    eprintln!(
+        "64 arrow records, compact JSON bytes: previous={previous_size} current={current_size}"
+    );
+}
+
+#[test]
+fn class_alone_does_not_grant_capabilities_or_merge_different_materials() {
+    let (mut game, owner, ..) = fixture();
+    let at = game.actors[&owner].location;
+    let mut ids = Vec::new();
+    for (i, class) in [
+        ItemClass::Misc,
+        ItemClass::Weapon,
+        ItemClass::Armor,
+        ItemClass::Potion,
+        ItemClass::Food,
+        ItemClass::Corpse,
+        ItemClass::Tool,
+        ItemClass::Amulet,
+        ItemClass::Ring,
+        ItemClass::Scroll,
+        ItemClass::Spellbook,
+        ItemClass::Wand,
+        ItemClass::Coin,
+        ItemClass::Gem,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut spec = ItemSpec::ordinary("item.test.sample".parse().unwrap(), "sample".into());
+        spec.class = class;
+        spec.properties.insert("material".into(), "cloth".into());
+        let id = game
+            .place_item_stack(110 + i as u64, at, None, 1, spec.clone())
+            .unwrap();
+        assert_eq!(*game.items[&id].spec, spec);
+        assert_eq!(game.items[&id].origin, crate::ItemOrigin::Direct);
+        assert!(game.items[&id].charges.is_none() && game.items[&id].corpse.is_none());
+        ids.push(id);
+    }
+    let mut gem = (*game.items[ids.last().unwrap()].spec).clone();
+    gem.stackable = true;
+    let first = game
+        .place_item_stack(150, at, Some(owner), 2, gem.clone())
+        .unwrap();
+    gem.properties.insert("material".into(), "glass".into());
+    let other = game.place_item_stack(151, at, None, 1, gem).unwrap();
+    assert_ne!(
+        game.prepare_transfer(owner, other, None, true)
+            .unwrap()
+            .result(),
+        first
+    );
+    assert_eq!(round_trip(&game), game);
+}
+
+#[test]
+fn arrow_generation_pins_owner_draws_retry_and_restore() {
+    let (mut game, owner, ..) = fixture();
+    let at = game.actors[&owner].location;
+    let actor = crate::DrawOwner::Actor(owner);
+    let region = crate::DrawOwner::Region(at.region);
+    game.draws.store(actor, 42);
+    game.draws.store(region, 32);
+    game.place_item_stack(102, at, Some(owner), 26, arrows(false))
+        .unwrap();
+    assert_eq!(game.draws.stream(actor), 42);
+    // Independent SplitMix64 vectors. Actor rolls 14 (+2), region rolls
+    // 2 (cursed -3). Each uses two words for the whole stack.
+    let carried = game
+        .place_item_stack(103, at, Some(owner), 11, arrows(true))
+        .unwrap();
+    assert_eq!(game.items[&carried].condition.hit_enchantment, 2);
+    assert_eq!(game.draws.stream(actor), 0x3c6e_f372_fe94_f854);
+    assert_eq!(game.draws.stream(region), 32);
+    let mut restored = round_trip(&game);
+    assert!(restored
+        .place_item_stack(103, at, None, 14, arrows(true))
+        .is_err());
+    assert_eq!(restored, game);
+    for candidate in [&mut game, &mut restored] {
+        let found = candidate
+            .place_item_stack(104, at, None, 14, arrows(true))
+            .unwrap();
+        assert_eq!(candidate.items[&found].condition.hit_enchantment, -3);
+        assert!(candidate.items[&found].condition.cursed);
+        assert_eq!(candidate.draws.stream(region), 0x3c6e_f372_fe94_f84a);
+        assert_eq!(candidate.draws.stream(actor), 0x3c6e_f372_fe94_f854);
+        assert_eq!(
+            candidate.draws.with(region, crate::dice::random_word),
+            0x48e2_f039_bcd2_f4d9
+        );
+    }
+    assert_eq!(restored, game);
+}
+
+#[test]
+fn arrow_pickup_combines_identified_starter_and_loot_after_drop() {
+    let (mut game, owner, ..) = fixture();
+    let at = game.actors[&owner].location;
+    let starter = game
+        .place_item_stack(102, at, Some(owner), 26, arrows(false))
+        .unwrap();
+    game.identify_item(owner, starter).unwrap();
+    // Begin at the third word in the pinned region stream (59, 65).
+    game.draws
+        .store(crate::DrawOwner::Region(at.region), 0x3c6e_f372_fe94_f854);
+    let mut found = None;
+    for (id, count) in [(103, 11), (104, 14)] {
+        let ground = game
+            .place_item_stack(id, at, None, count, arrows(true))
+            .unwrap();
+        assert_eq!(
+            game.items[&ground].condition,
+            game.items[&starter].condition
+        );
+        let take = game.prepare_transfer(owner, ground, None, true).unwrap();
+        assert_ne!(take.result(), starter, "unknown loot must stay separate");
+        found = Some(take.result());
+        game.apply_prepared_transfer(&take).unwrap();
+    }
+    let found = found.unwrap();
+    assert_eq!(game.items[&found].quantity, 25);
+    game.identify_item(owner, found).unwrap();
+    let drop = game.prepare_transfer(owner, found, None, false).unwrap();
+    game.apply_prepared_transfer(&drop).unwrap();
+    let ground = drop.result();
+    assert!(game.pickup_merge_allowed(owner, ground, starter));
+    let take = game.prepare_transfer(owner, ground, None, true).unwrap();
+    assert_eq!(take.result(), starter, "keep the carried arrow ID");
+    game.apply_prepared_transfer(&take).unwrap();
+    assert_eq!(game.items[&starter].quantity, 51);
+    assert_eq!(game.items[&starter].origin, crate::ItemOrigin::Mixed);
+    assert!(!game.items.contains_key(&ground));
+    assert_eq!(round_trip(&game), game);
+}
+
+#[test]
 fn stack_keys_reject_each_distinct_per_unit_field_and_nonstackable_items() {
     let (game, _, _, source, destination) = fixture();
     let original = &game.items[&source];
@@ -54,7 +293,8 @@ fn stack_keys_reject_each_distinct_per_unit_field_and_nonstackable_items() {
             6 => changed.condition.damage_enchantment = 1,
             7 => changed.charges = Some(1),
             8 => {
-                changed.corpse = Some(crate::CorpseAppearance {
+                changed.corpse = Some(crate::CorpseState {
+                    death_tick: 0,
                     actor: ActorId(9),
                     asset: None,
                     gender: None,
@@ -436,8 +676,8 @@ fn ammunition_damage_references_validate_direct_placement_and_restore() {
 #[test]
 fn ammunition_generation_and_condition_reject_armor_and_unrelated_capabilities() {
     let (mut game, owner, _, source, _) = ammunition_fixture();
-    let mut spec = (*game.items[&source].spec).clone();
-    spec.equipment_generation = Some(crate::EquipmentGeneration::Weapon {
+    let mut spec = crate::ItemRecipe::from((*game.items[&source].spec).clone());
+    spec.initialization.equipment_generation = Some(crate::EquipmentGeneration::Weapon {
         curse_percent: 100,
         enchant_percent: 0,
         minimum: 2,
@@ -470,14 +710,14 @@ fn ammunition_generation_and_condition_reject_armor_and_unrelated_capabilities()
         }
         assert!(!item.condition_valid());
     }
-    spec.equipment_generation = Some(crate::EquipmentGeneration::Armor {
+    spec.initialization.equipment_generation = Some(crate::EquipmentGeneration::Armor {
         curse_percent: 0,
         enchant_percent: 100,
         minimum: 1,
         maximum: 1,
     });
     assert!(!spec.valid());
-    spec.equipment_generation = None;
+    let mut spec = spec.definition.into_inner();
     spec.edible = Some(crate::EdibleSpec {
         nutrition: crate::rules::AmountExpr::Fixed { amount: 1 },
     });

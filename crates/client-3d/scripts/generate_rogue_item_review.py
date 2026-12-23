@@ -27,6 +27,10 @@ def sheet(rows, name):
 def reviews(root):
     expected = json.loads((root / "scripts/fixtures/rogue-item-model-coverage.json").read_text())["items"]
     catalog = tomllib.loads((root / "scenarios/rogue/catalog/items.toml").read_text())
+    # Review every recipe under its own label, sharing the base definition's art.
+    definitions = catalog["items"]
+    for key, recipe in catalog.get("item_recipes", {}).items():
+        definitions[key] = definitions[recipe["definition"]]
     pages, index, forms = {}, [], []
     for identity, variants in expected.items():
         item = catalog["items"][identity]

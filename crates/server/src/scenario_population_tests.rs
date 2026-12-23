@@ -291,18 +291,21 @@ fn activation_items_validate_the_concealed_pool_asset_only() {
         value["archetypes"]["marker"]["asset"] = json!("item.secret");
         value["archetypes"]["marker"]["appearance_pool"] = json!("vials");
         value["appearance_pools"] =
-            json!({"vials":{"appearances":[{"name":"cloudy vial","asset":"item.potion"}]}});
+            json!({"vials":{"appearances":[{"name":"cloudy vial","asset":"item.consumable.potion"}]}});
     })
     .unwrap();
     let error = package.check().unwrap_err();
-    assert!(error.message.contains("asset item.potion"), "{error}");
+    assert!(
+        error.message.contains("asset item.consumable.potion"),
+        "{error}"
+    );
     let complete = changed(&package, |value| {
-        value["assets"]["floor"] = json!(["item.potion"]);
+        value["assets"]["floor"] = json!(["item.consumable.potion"]);
     })
     .unwrap();
     complete.check().unwrap();
     let palette = complete.palette(complete.manifest.themes.iter());
-    assert!(palette.contains("item.potion"));
+    assert!(palette.contains("item.consumable.potion"));
     assert!(!palette.contains("item.secret"));
 }
 
@@ -1199,7 +1202,7 @@ fn actual_rogue_birth_pools_compile_and_round_trip_without_source_files() {
             }
         );
         assert_eq!(
-            arrow.spec.equipment_generation,
+            arrow.spec.initialization.equipment_generation,
             Some(tor_simulation::EquipmentGeneration::Weapon {
                 curse_percent: 10,
                 enchant_percent: 5,

@@ -49,11 +49,13 @@ fn device_with_discovery(
     spec.class = ItemClass::Tool;
     spec.device = Some(DeviceSpec {
         ability: crate::content_ids::AbilityId::new("fixture_ray").unwrap(),
-        initial_charges: ChargeRange {
-            minimum: 0,
-            maximum: 7,
-        },
+        capacity: 7,
         discovery,
+    });
+    let mut spec = crate::ItemRecipe::from(spec);
+    spec.initialization.initial_charges = Some(ChargeRange {
+        minimum: 0,
+        maximum: 7,
     });
     let item = game
         .place_item_stack(id, at(1), Some(ActorId(1)), 1, spec)
@@ -2455,7 +2457,8 @@ fn device_creation_samples_owned_rng_once_and_failed_placement_never_spends_it()
         minimum: 3,
         maximum: 7,
     };
-    spec.device.as_mut().unwrap().initial_charges = range;
+    let mut spec = crate::ItemRecipe::from(spec);
+    spec.initialization.initial_charges = Some(range);
     let mut twin = game.clone();
     let mut expected_rng = game.draw_stream(ActorId(1));
     let expected = range.sample(&mut expected_rng).unwrap();
@@ -2490,11 +2493,11 @@ fn device_creation_samples_owned_rng_once_and_failed_placement_never_spends_it()
         Err(GameError::InvalidQuantity)
     );
     assert_eq!(game, before);
-    spec.identity = "item.test.fixture-empty-device".parse().unwrap();
-    spec.device.as_mut().unwrap().initial_charges = ChargeRange {
+    spec.definition.identity = "item.test.fixture-empty-device".parse().unwrap();
+    spec.initialization.initial_charges = Some(ChargeRange {
         minimum: 0,
         maximum: 0,
-    };
+    });
     let item = game
         .place_item_stack(21, at(1), Some(ActorId(1)), 1, spec)
         .unwrap();
@@ -2988,10 +2991,7 @@ fn empty_self_ability_is_valid_but_device_delivery_requires_self_support() {
     assert!(strikes[0].on_success.is_empty() && strikes[0].on_failure.is_empty());
     let source = DeviceSpec {
         ability: ability.id.clone(),
-        initial_charges: ChargeRange {
-            minimum: 3,
-            maximum: 3,
-        },
+        capacity: 3,
         discovery: ItemDiscovery::Never,
     };
     assert!(source.valid());

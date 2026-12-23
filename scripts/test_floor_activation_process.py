@@ -17,7 +17,9 @@ from process_harness import (
 )
 from scalar_wire import u64
 from status_condition_package import checkpoint
-from rogue_roster_package import unrelated_fallback
+from arena_matrix import toml_source
+from outcome_scripts import apply
+from rogue_roster_package import PRODUCTION, encounter_sources, unrelated_fallback
 
 
 class FloorActivationProcess(ProcessTestCase):
@@ -97,6 +99,58 @@ class FloorActivationProcess(ProcessTestCase):
         self.assertEqual(after_second["location"], bat["location"])
         self.assertEqual(remaining(after_second, continued["tick"]), left - 100)
 
+    def test_awake_lair_foes_engage_without_provocation(self):
+        # Isolate one ordinary birth, retaining production hostility, AI and character.
+        source = encounter_sources()["manifest"]
+        profile = source["floor_activation"]["profiles"]["rogue.low_depth"]
+        self.assertEqual(len(profile["naturally_resting"]), 9)
+        for foe in profile["naturally_resting"]:
+            with self.subTest(foe=foe):
+                self.check_lair_engagement(source, foe)
+
+    def check_lair_engagement(self, source, foe):
+        package = self.directory / foe
+        (package / "catalog").mkdir(parents=True)
+        for module in [*source["modules"], source["ruleset"]]:
+            shutil.copy2(PRODUCTION / module, package / module)
+        manifest = {key: source[key] for key in (
+            "format", "version", "ruleset", "modules", "themes", "assets", "factions", "ai_profiles")}
+        manifest.update(id="lair-witness", default_character=1,
+                        characters=[dict(source["characters"][0], anchor="dungeon/1/start")])
+        manifest["generation_recipes"] = {"room": {"kind": "grid_rooms", "version": 1,
+            "room_width": [7, 7], "room_height": [5, 5], "extra_connections": [0, 0]}}
+        manifest["procedural_worlds"] = {"dungeon": {"kind": "grid_chain", "version": 1,
+            "grid": [1, 1], "size": [9, 7, 2], "recipe": "room",
+            "domain": {"kind": "open", "max_depth": 2}}}
+        manifest["floor_activation"] = {"version": 1, "protagonist": "selected_character",
+            "families": {"dungeon": "witness"}, "profiles": {"witness": {"version": 1,
+                "naturally_resting": [foe], "stages": [{"id": "ordinary_foe", "version": 1,
+                    "kind": "actors", "count": [1, 1], "ai": "rogue_hostile", "bands": [{
+                        "depth": {"kind": "open", "minimum": 1},
+                        "choices": [{"archetype": foe, "weight": 1}]}]}]}}}
+        apply(manifest, package, "death")
+        (package / "scenario.toml").write_text(toml_source(manifest), encoding="utf-8", newline="\n")
+        result = subprocess.run([self.bin / ("tor-scenario" + SUFFIX), "validate", package],
+                                capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.save = self.directory / (foe + ".db")
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=1)
+        player, _ = self.client(omit_memory=True)
+        try:
+            paid = settle_rogue_action(self, player, self.act(player, {"type": "wait"}))
+            self.assertIsNone(paid["error"])
+            saved = checkpoint(self, player)
+            creature, = [actor for actor in saved["actors"].values() if "natural_rest" in actor]
+            self.assertEqual(creature["natural_rest"]["phase"]["phase"], "awake")
+            engagement = creature["behavior"]["engagement"]
+            self.assertTrue(any(contact["subject"] == 1 and contact["detected"]
+                                for contact in creature["awareness"]["contacts"]))
+            self.assertIsNotNone(engagement)
+            self.assertEqual(engagement["target"], 1)
+        finally:
+            player.stop(save=False)
+            server.stop(save=False)
+
     def fixture(self):
         package = self.directory / "activation-package"
         shutil.copytree(ROOT / "scenarios/rogue-exploration", package,
@@ -105,7 +159,7 @@ class FloorActivationProcess(ProcessTestCase):
         # the product receiving the playable starter and population.
         with (package / "scenario.toml").open("w", encoding="utf-8") as output:
             output.write('''
-format = 38
+format = 39
 id = "floor-activation"
 version = "1.0"
 ruleset = "rules.toml"

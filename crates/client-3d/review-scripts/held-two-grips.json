@@ -76,7 +76,7 @@
       "held_grips": [
         {
           "model": "Wand",
-          "asset": "item.wand.copper"
+          "asset": "item.focus.wand.copper"
         },
         {
           "model": "Dagger"

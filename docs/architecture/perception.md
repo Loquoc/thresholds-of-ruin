@@ -399,7 +399,9 @@ rules selectable by a player.
      plane in that exit's direction. Only those steps can be redirected by a
      passage or by rim projection.
    - **Per-scene caches.** Each cell's state and exposed faces are computed
-     once per scene.
+     once per scene. The cache's storage is reused by every scene a thread
+     builds. A generation stamp marks earlier scenes' entries stale, so a new
+     scene starts without clearing it.
    - **Traversal instead of a bounding box.** A sight line tests only the cells
      whose closed cube it meets, found slab by slab along its major axis, rather
      than every cell in its bounding box.
@@ -596,8 +598,12 @@ choose authoritative ordering. Remembered information can remain stale outside
 current perception, so each executed move revalidates current geometry/body fit.
 
 `RouteSearch` is a deterministic Dijkstra-style minimum-tick search over
-`(Location, orientation)` nodes. Its ordered frontier stores accumulated `u128`
-cost, insertion order and node; distances/predecessors are ordered maps. Edge
+`(Location, orientation)` nodes. Its frontier pops least accumulated `u128`
+cost first, then earliest insertion. That order has no ties, so the binary heap
+holding it pops the same sequence an ordered set would, and a shared budget is
+spent node for node the same. The search numbers the cells it reaches; each
+cell's openness, row and settled frame sit beside it, edges name their end
+cells by number, and a node's cost and predecessor share one entry. Edge
 cost is the actor's checked movement duration. Physical link rotations and
 flight-gated vertical edges matter. For a diagonal, the component routes must
 produce a legal agreeing endpoint/frame when both exist; one valid side route
@@ -609,6 +615,9 @@ rows. Both component routes still have to agree before the shared endpoint is
 checked for being open.
 
 Target ranking and pursuit share one search across destinations within a decision.
+After losing sight, a [local sweep](../reference/ai.md) reuses its remembered
+edge rows. The sweep ranks escape paths in breadth-first order and leaves
+the minimum-cost route frontier intact.
 If another creature blocks the usual first step, pursuit can run one bounded
 alternative search. Only its first edge checks current movement legality; later
 edges use remembered topology and avoid disclosed occupied destinations.

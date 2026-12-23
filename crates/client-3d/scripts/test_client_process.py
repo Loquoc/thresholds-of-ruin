@@ -180,7 +180,7 @@ class Native3DProcesses(ProcessTestCase):
         for _ in range(50):
             observation = frame["state"]["observation"]
             ghost = next((actor for actor in observation["visible_actors"]
-                          if actor.get("asset") == "creature.undead.ghost.haunted-chapel"), None)
+                          if actor.get("asset") == "creature.undead.incorporeal.ghost.chapel"), None)
             if ghost is not None:
                 break
             frame = self.act(player, {"type": "wait"})
@@ -891,6 +891,129 @@ class Native3DProcesses(ProcessTestCase):
                               and any(a["is_self"] and a["model_ready"] for a in f["actors"]))
         player = next(a for a in frame["actors"] if a["is_self"])
         self.assertIn(":Human:", player["appearance_key"])
+
+    def test_dungeon_hall_secondary_motion_reaches_the_rendered_pose(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        source = CLIENT / "review-scripts/dungeon-hall.json"
+        scene = json.loads(source.read_text(encoding="utf-8"))
+        # Run every form through the same start, stride and stop, including
+        # floaters and winged bipeds which normally stand in the hall.
+        scene["events"] = [event for event in scene["events"] if event["operation"]["type"] != "velocity"]
+        for actor in scene["actors"]:
+            flying = actor["id"] in {"fairy", "dark-angel", "fly", "firefly", "magic-eye"}
+            if flying:
+                for tick, airborne in ((12, True), (53, False)):
+                    scene["events"].append({"tick": tick, "actor": actor["id"],
+                                            "operation": {"type": "airborne", "value": airborne}})
+                for tick, velocity in ((12, [0, 1.5, 0]), (20, [0, 0, 1.15]), (27, [0, 0, 0]),
+                                       (48, [0, -1.5, 0]), (56, [0, 0, 0])):
+                    scene["events"].append({"tick": tick, "actor": actor["id"],
+                                            "operation": {"type": "velocity", "value": velocity}})
+            for tick, speed in (() if flying else ((12, 1.15), (34, 0.0))):
+                scene["events"].append({"tick": tick, "actor": actor["id"],
+                                        "operation": {"type": "velocity", "value": [0, 0, speed]}})
+            scene["events"].append({"tick": 65, "actor": actor["id"],
+                                    "operation": {"type": "death", "motion": "collapse"}})
+        scene["events"].sort(key=lambda event: event["tick"])
+        scene["captures"].append({"name": "landed", "camera": "wings", "tick": 64})
+        for tick in (78, 103, 113):
+            scene["captures"].append({"name": f"fall-{tick}", "camera": "wings", "tick": tick})
+        source = self.directory / "performance.json"
+        source.write_text(json.dumps(scene), encoding="utf-8")
+        output = self.directory / "dungeon-motion"
+        process = self.launch("tor-client-3d", ["--scene-script", source, "--offscreen", "--capture", output],
+                              executable=executable)
+        self.assertEqual(process.child.wait(timeout=300), 0, process.stdout_path.read_text(encoding="utf-8")[-1500:])
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "complete")
+        frames = {shot["name"]: shot for shot in manifest["captures"]}
+        for group in ("scale", "wings", "brutes", "swarm", "beasts"):
+            samples = [frames[f"{group}-{tick}"] for tick in (10, 31, 42)]
+            self.assertEqual(len({shot["image_fingerprint_fnv1a64"] for shot in samples}), 3)
+
+        def rotation(actor, parent, child):
+            # Compare axes in parent space so walking and camera motion cannot
+            # make a rigidly attached part look independently animated.
+            first, second = actor["joints"][parent], actor["joints"][child]
+            return tuple(sum(u * v for u, v in zip(first[i:i + 3], second[j:j + 3]))
+                         for i in (0, 4, 8) for j in (0, 4, 8))
+
+        states = [{actor["id"]: actor for actor in frames[f"swarm-{tick}"]["actors"]} for tick in (10, 31, 42)]
+        for name, parent, child in (
+            ("bile-demon", "Head", "FlailL"), ("fairy", "Torso", "WingTipR"),
+            ("dark-angel", "WingL", "WingTipL"), ("fly", "Body", "Tail"),
+            ("firefly", "Body", "WingTipL"), ("spider", "Head", "MandibleL"),
+            ("beetle", "Head", "MandibleR"), ("drider", "Crawl0", "Knee0"),
+            ("salamander", "Tail", "TailTip"), ("tentacle", "Head", "Tail"),
+            ("hellhound", "SecondHead", "SecondJaw"),
+        ):
+            axes = [rotation(frame[name], parent, child) for frame in states]
+            self.assertGreater(max(math.dist(axes[0], pose) for pose in axes[1:]), 0.001, name)
+
+        landed = {actor["id"]: actor for actor in frames["landed"]["actors"]}
+        for name, joint in (("fly", "Body"), ("firefly", "Body"), ("magic-eye", "Core"),
+                            ("fairy", "FootL"), ("dark-angel", "FootR")):
+            heights = [frame[name]["joints"][joint][13] for frame in (states[0], states[1], landed)]
+            self.assertGreater(heights[1] - heights[0], 0.45, name)
+            self.assertAlmostEqual(heights[0], heights[2], delta=0.16, msg=name)
+        for name in ("fairy", "dark-angel"):
+            for foot in ("FootL", "FootR"):
+                rest, flight = [frame[name]["joints"][foot][13] for frame in states[:2]]
+                self.assertGreater(flight - rest, 0.18, (name, foot))
+        for name in ("giant", "imp", "goblin", "horned-reaper", "dark-elf", "skeleton", "magic-colossus"):
+            self.assertGreater(math.dist(rotation(states[0][name], "Hips", "Torso"),
+                                         rotation(states[1][name], "Hips", "Torso")), 0.001, name)
+        for name in ("drider", "beetle", "spider"):
+            self.assertGreater(math.dist(rotation(states[0][name], "Crawl0", "Knee0"),
+                                         rotation(states[1][name], "Crawl0", "Knee0")), 0.001, name)
+
+        falling, down, held = [
+            {actor["id"]: actor for actor in frames[f"fall-{tick}"]["actors"]}
+            for tick in (78, 103, 113)
+        ]
+        # A dead Magic Eye should retain its physical bulk on the floor.
+        core = down["magic-eye"]["joints"]["Core"]
+        self.assertGreater(math.hypot(*core[:3]), 0.45)
+        for name in down:
+            self.assertNotEqual(falling[name]["joints"], down[name]["joints"], name)
+            self.assertEqual(down[name]["joints"], held[name]["joints"], name)
+        for name in ("giant", "goblin", "imp", "dark-elf", "dark-angel", "fairy", "drider",
+                     "horned-reaper", "bile-demon", "skeleton"):
+            self.assertGreater(math.dist(rotation(states[2][name], "Head", "BrowL"),
+                                         rotation(down[name], "Head", "BrowL")), 0.001, name)
+            if name != "skeleton":
+                self.assertIn("Lids", down[name]["joints"])
+
+    def test_dungeon_hall_discloses_and_renders_the_full_study_roster(self):
+        hall = CLIENT / "scenarios/dungeon-hall"
+        self.server(scenario=hall, seed=7)
+        observer, frame = self.client()
+        rows = {a["name"]: a for a in frame["state"]["observation"]["visible_actors"]}
+        actors = tomllib.loads((hall / "catalog/actors.toml").read_text(encoding="utf-8"))["actors"]
+        for actor in actors.values():
+            name = actor["creature"]["name"]
+            self.assertEqual(rows[name]["asset"].split(".liv1-")[0], actor["asset"])
+        for wearer in ("goblin", "giant", "fairy", "drider", "skeleton", "horned reaper"):
+            self.assertIn(".liv1-", rows[wearer]["asset"])
+        self.assertNotIn(".liv1-", rows["spider"]["asset"])
+        self.assertEqual(rows["bile demon"]["gender"], "neither")
+        self.assertEqual({p["slot"] for p in rows["skeleton"]["worn"]}, {"weapon", "shield"})
+        for wielder, weapon in (("dark elf", "crossbow"), ("horned reaper", "scythe")):
+            self.assertTrue(any(p["slot"] == "weapon" and weapon in p["asset"]
+                                for p in rows[wielder]["worn"]))
+        observer.stop()
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "dungeon-hall", "--capture-every", "0.5",
+        ], executable=executable)
+        initial = self.captured(window, lambda f: f["has_control"] and not f["busy"]
+                                and len(f["actors"]) == 22 and all(a["model_ready"] for a in f["actors"]))
+        plans = {a["name"]: a["presented_plan"] for a in initial["actors"]}
+        self.assertNotIn("Marker", plans.values())
+        self.assertEqual(plans["spider"], "Arthropod")
+        self.assertEqual(plans["tentacle"], "Rooted")
+        self.assertEqual(plans["magic eye"], "Floater")
+        self.assertEqual(plans["giant"], "Biped")
 
     def test_complete_peaceful_menagerie_renders_and_waits_without_hostility(self):
         self.server(scenario="peaceful-menagerie")
@@ -4737,8 +4860,8 @@ class Native3DProcesses(ProcessTestCase):
         for relative in ("scenario.toml", "catalog/actors.toml"):
             path = package / relative
             text = path.read_text(encoding="utf-8")
-            text = text.replace('"creature.bird.emu"', '"creature.unmodelled"')
-            text = text.replace('"creature.equine.quagga"', '"creature.equine.authored"')
+            text = text.replace('"creature.animal.bird.emu"', '"creature.unmodelled"')
+            text = text.replace('"creature.animal.equine.quagga"', '"creature.animal.equine.authored"')
             path.write_text(text, encoding="utf-8", newline="\n")
         path = package / "catalog/items.toml"
         with path.open("a", encoding="utf-8", newline="\n") as output:
@@ -5846,17 +5969,17 @@ class Native3DProcesses(ProcessTestCase):
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
         manifest["characters"][0]["turn_ticks"] = 100
-        manifest["characters"][0]["asset"] = "creature.humanoid.human"
+        manifest["characters"][0]["asset"] = "creature.humanoid.human.common"
         manifest["factions"] = {"neutral": ["foe"], "foe": ["neutral"]}
         manifest["creatures"]["species"]["human"]["behavior"] = {
             "disposition": "passive", "idle": "wait", "memory_ticks": 1000}
         manifest["ai_profiles"]["practice"] = {"care": False, "equipment": False, "loot": False, "flee_percent": 0}
         for theme in manifest["themes"]:
-            manifest.setdefault("assets", {}).setdefault(theme, []).append("creature.humanoid.human")
+            manifest.setdefault("assets", {}).setdefault(theme, []).append("creature.humanoid.human.common")
         manifest.setdefault("modules", []).append("native-actors.toml")
         path.write_text(toml_source(manifest), encoding="utf-8", newline="\n")
         (package / "native-actors.toml").write_text(
-            'namespace = "native"\n[actors."native.practice"]\nasset = "creature.humanoid.human"\n',
+            'namespace = "native"\n[actors."native.practice"]\nasset = "creature.humanoid.human.common"\n',
             encoding="utf-8", newline="\n")
         path = package / "regions/1.toml"
         region = tomllib.loads(path.read_text(encoding="utf-8"))

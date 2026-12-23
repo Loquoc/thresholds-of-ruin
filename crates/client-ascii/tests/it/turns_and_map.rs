@@ -1533,7 +1533,11 @@ fn bump_app(change: impl FnOnce(&mut Observation)) -> App {
     app.palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.bird.kestrel".into(), "creature.griffin".into()].into(),
+            assets: [
+                "creature.animal.bird.kestrel".into(),
+                "creature.magical-beast.avian.griffin".into(),
+            ]
+            .into(),
         },
     });
     app.ready();
@@ -1543,14 +1547,15 @@ fn bump_app(change: impl FnOnce(&mut Observation)) -> App {
 fn bump_actor(view: &mut Observation, id: u64, z: i32, hostile: bool) {
     let kestrel = id == 2;
     view.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
         asset: Some(
             if kestrel {
-                "creature.bird.kestrel"
+                "creature.animal.bird.kestrel"
             } else {
-                "creature.griffin"
+                "creature.magical-beast.avian.griffin"
             }
             .into(),
         ),
@@ -1758,11 +1763,13 @@ fn a_connected_horizontal_self_body_extension_can_supply_a_local_bump_candidate(
             let own = view.visible_actors[0].clone();
             if connected {
                 view.visible_actors.push(ActorView {
+                    airborne: false,
                     position: Position { x: 1, y: 0, z: 1 },
                     ..own.clone()
                 });
             }
             view.visible_actors.push(ActorView {
+                airborne: false,
                 position: Position { x: 1, y: 0, z: 2 },
                 ..own
             });
@@ -1936,19 +1943,19 @@ fn livery_is_visible_on_guards_and_captured_shields_without_overwriting_the_guar
 fn map_look_and_inventory_share_assets_without_renaming_disclosed_things() {
     let mut snapshot = snapshot();
     let o = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
-    o.visible_actors[1].asset = Some("creature.equine.quagga.unfamiliar".into());
+    o.visible_actors[1].asset = Some("creature.animal.equine.quagga.unfamiliar".into());
     // A deliberate name/class mismatch proves presentation does not infer an
     // identity from either the name or a hidden item archetype.
-    o.ground_items[0].item.asset = Some("item.amulet".into());
-    o.inventory[0].asset = Some("item.amulet".into());
+    o.ground_items[0].item.asset = Some("item.jewelry.amulet".into());
+    o.inventory[0].asset = Some("item.jewelry.amulet".into());
     let mut app = App::new();
     app.set_state(ClientState::from_snapshot(snapshot).unwrap());
     app.palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
             assets: [
-                "creature.equine.quagga.unfamiliar".into(),
-                "item.amulet".into(),
+                "creature.animal.equine.quagga.unfamiliar".into(),
+                "item.jewelry.amulet".into(),
             ]
             .into(),
         },
@@ -2008,8 +2015,8 @@ fn map_look_and_inventory_share_assets_without_renaming_disclosed_things() {
         revision: 4,
         body: PaletteBody::Full {
             assets: [
-                "creature.equine.quagga.unfamiliar".into(),
-                "item.amulet".into(),
+                "creature.animal.equine.quagga.unfamiliar".into(),
+                "item.jewelry.amulet".into(),
             ]
             .into(),
         },
@@ -2038,7 +2045,11 @@ fn unknown_missing_and_unforecast_assets_have_name_independent_safe_fallbacks() 
         render::map_tiles(&before, &palette),
         render::map_tiles(&after, &palette)
     );
-    for asset in [None, Some("unknown.actor"), Some("creature.equine.quagga")] {
+    for asset in [
+        None,
+        Some("unknown.actor"),
+        Some("creature.animal.equine.quagga"),
+    ] {
         assert_eq!(map::creature(&palette, asset).glyph, '&');
     }
 }
@@ -2046,11 +2057,11 @@ fn unknown_missing_and_unforecast_assets_have_name_independent_safe_fallbacks() 
 #[test]
 fn unnamed_actor_look_uses_the_shared_english_indefinite_form() {
     for (asset, phrase) in [
-        ("creature.equine.unicorn", "u - a unicorn"),
-        ("creature.bird.emu", "E - an emu"),
-        ("creature.goblin.hobgoblin", "H - a hobgoblin"),
-        ("creature.humanoid.orc", "O - an orc"),
-        ("creature.serpent.rattlesnake", "R - a rattlesnake"),
+        ("creature.magical-beast.equine.unicorn", "u - a unicorn"),
+        ("creature.animal.bird.emu", "E - an emu"),
+        ("creature.humanoid.goblinoid.hobgoblin", "H - a hobgoblin"),
+        ("creature.humanoid.orc.common", "O - an orc"),
+        ("creature.animal.serpent.rattlesnake", "R - a rattlesnake"),
     ] {
         let mut snapshot = snapshot();
         let actor = &mut Arc::make_mut(&mut snapshot.state)
@@ -2074,15 +2085,19 @@ fn unnamed_actor_look_uses_the_shared_english_indefinite_form() {
 }
 
 #[test]
-fn potion_color_comes_from_disclosed_appearance_and_scrolls_use_parchment() {
+fn potion_color_comes_from_disclosed_appearance_and_scrolls_use_white() {
     let mut potion = snapshot().state.observation.inventory[0].clone();
     potion.class = ItemClass::Potion;
-    potion.asset = Some("item.potion.amber".into());
+    potion.asset = Some("item.consumable.potion.amber".into());
     let mut palette = tor_client_common::Palette::default();
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["item.potion.amber".into(), "item.potion.smoky".into()].into(),
+            assets: [
+                "item.consumable.potion.amber".into(),
+                "item.consumable.potion.smoky".into(),
+            ]
+            .into(),
         },
     });
     let amber = map::item(&palette, &potion);
@@ -2096,7 +2111,7 @@ fn potion_color_comes_from_disclosed_appearance_and_scrolls_use_parchment() {
         &palette,
         &ObjectPresentation {
             name: "smoky potion".into(),
-            asset: Some("item.potion.smoky".into()),
+            asset: Some("item.consumable.potion.smoky".into()),
             kind: ObjectPresentationKind::Item {
                 class: ItemClass::Potion,
             },
@@ -2107,7 +2122,7 @@ fn potion_color_comes_from_disclosed_appearance_and_scrolls_use_parchment() {
     potion.class = ItemClass::Scroll;
     potion.asset = None;
     let scroll = map::item(&palette, &potion);
-    assert_eq!((scroll.glyph, scroll.color), ('?', 0xf4df9b));
+    assert_eq!((scroll.glyph, scroll.color), ('?', 0xffffff));
 }
 
 #[test]

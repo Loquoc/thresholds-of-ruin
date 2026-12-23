@@ -204,6 +204,7 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
     assert!(!game.actors.has_contextual_recovery());
     assert_eq!(game.actors.hallucination_clock_owners().count(), 0);
     assert_eq!(game.items.fuel_candidates().count(), 0);
+    assert!(!game.items.has_ground_scares());
     assert_eq!(game.actors.preparation_owners().count(), 0);
     let reads = recording.finish();
     assert!(!reads.scanned() && reads.regions.is_empty(), "{reads:?}");
@@ -214,6 +215,7 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
             WorldState::ContextualRecoveryOwners,
             WorldState::HallucinationClockOwners,
             WorldState::FuelledItems,
+            WorldState::GroundScares,
             WorldState::PreparationOwners,
         ])
     );
@@ -258,6 +260,28 @@ fn owner_indexes_are_keyed_reads_written_only_when_their_members_change() {
     let recording = Recording::start();
     assert_eq!(lit.items.fuel_candidates().count(), 1);
     assert_eq!(recording.finish().regions, regions(&[5]));
+
+    // A ground scare is active only while it lies on the ground.
+    let mut scared = placed.clone();
+    scared.items.edit(token, |item| {
+        let mut spec = (*item.spec).clone();
+        spec.ground_scare = Some(crate::control_scrolls::ScareSpec {
+            condition: crate::content_ids::ConditionId::new("fixture.scared").unwrap(),
+            duration: 10,
+        });
+        item.spec = tor_world::Shared::new(spec);
+    });
+    let writes = scared.write_set_since(&placed);
+    assert_eq!(writes.regions, regions(&[5]), "{writes:?}");
+    assert_eq!(writes.world, BTreeSet::from([WorldState::GroundScares]));
+    let mut lifted = scared.clone();
+    lifted.items.edit(token, |item| {
+        item.location = ItemLocation::Carried(actors[0])
+    });
+    assert_eq!(
+        lifted.write_set_since(&scared).world,
+        BTreeSet::from([WorldState::GroundScares])
+    );
 }
 
 #[test]
@@ -268,6 +292,7 @@ fn only_world_state_with_recorded_readers_is_keyed() {
         WorldState::GuiseOwners,
         WorldState::HallucinationClockOwners,
         WorldState::FuelledItems,
+        WorldState::GroundScares,
         WorldState::PreparationOwners,
         WorldState::PreparationSettlement,
     ] {
@@ -281,4 +306,42 @@ fn only_world_state_with_recorded_readers_is_keyed() {
     ] {
         assert!(!state.reads_recorded(), "{state:?}");
     }
+}
+
+#[test]
+fn an_outer_join_visits_each_key_once_with_its_value_on_each_side() {
+    let a = BTreeMap::from([(1, "a1"), (3, "a3"), (4, "a4")]);
+    let b = BTreeMap::from([(0, "b0"), (3, "b3"), (5, "b5")]);
+    let joined: Vec<_> = super::outer_join(&a, &b)
+        .map(|(key, a, b)| (*key, a.copied(), b.copied()))
+        .collect();
+    assert_eq!(
+        joined,
+        [
+            (0, None, Some("b0")),
+            (1, Some("a1"), None),
+            (3, Some("a3"), Some("b3")),
+            (4, Some("a4"), None),
+            (5, None, Some("b5")),
+        ]
+    );
+    let empty = BTreeMap::new();
+    assert_eq!(super::outer_join(&empty, &empty).count(), 0);
+    assert_eq!(super::outer_join(&a, &empty).count(), 3);
+    assert_eq!(super::outer_join(&empty, &b).count(), 3);
+}
+
+#[test]
+fn changed_keys_are_the_keys_whose_values_differ_in_key_order() {
+    let base = BTreeMap::from([(1, 10), (2, 20), (3, 30), (7, 70)]);
+    let now = BTreeMap::from([(0, 0), (2, 20), (3, 31), (8, 80)]);
+    // The canonical answer: look every key of either map up in both.
+    let keys: BTreeSet<_> = now.keys().chain(base.keys()).copied().collect();
+    let canonical: Vec<_> = keys
+        .into_iter()
+        .filter(|key| now.get(key) != base.get(key))
+        .collect();
+    assert_eq!(super::changed_keys(&now, &base), [0, 1, 3, 7, 8]);
+    assert_eq!(super::changed_keys(&now, &base), canonical);
+    assert!(super::changed_keys(&now, &now.clone()).is_empty());
 }

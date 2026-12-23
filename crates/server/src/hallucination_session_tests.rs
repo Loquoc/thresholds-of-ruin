@@ -142,9 +142,9 @@ fn assert_initial_sample(view: &Observation) {
     // observer1, peer2/item40 from the production cosmetic catalog.
     let (name, asset, object, object_asset, class) = (
         "emu",
-        "creature.bird.emu",
+        "creature.rogue.emu",
         "gold wand",
-        Some("item.wand.gold"),
+        Some("item.focus.wand.gold"),
         ItemClass::Wand,
     );
     let peer = true_peer(view);

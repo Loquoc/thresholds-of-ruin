@@ -131,6 +131,91 @@ pub struct AssetTable<V> {
     entries: BTreeMap<&'static str, V>,
 }
 
+/// Scenario-local monster names. Palette authorization uses the original wire key.
+pub const ROGUE_CREATURE_ALIASES: &[(&str, &str)] = &[
+    ("creature.rogue.aquator", "creature.aberration.rust.aquator"),
+    ("creature.rogue.bat", "creature.animal.bat.common"),
+    (
+        "creature.rogue.black-unicorn",
+        "creature.magical-beast.equine.unicorn.black",
+    ),
+    (
+        "creature.rogue.centaur",
+        "creature.monstrous-humanoid.equine.centaur",
+    ),
+    ("creature.rogue.dragon", "creature.dragon.true.adult"),
+    ("creature.rogue.emu", "creature.animal.bird.emu"),
+    (
+        "creature.rogue.griffin",
+        "creature.magical-beast.avian.griffin",
+    ),
+    (
+        "creature.rogue.hobgoblin",
+        "creature.humanoid.goblinoid.hobgoblin",
+    ),
+    (
+        "creature.rogue.ice-monster",
+        "creature.elemental.cold.ice-monster",
+    ),
+    (
+        "creature.rogue.jabberwock",
+        "creature.dragon.fantastic.jabberwock",
+    ),
+    ("creature.rogue.kestrel", "creature.animal.bird.kestrel"),
+    (
+        "creature.rogue.leprechaun",
+        "creature.fey.sprite.leprechaun",
+    ),
+    (
+        "creature.rogue.medusa",
+        "creature.monstrous-humanoid.gorgon.medusa",
+    ),
+    ("creature.rogue.nymph", "creature.fey.spirit.nymph"),
+    ("creature.rogue.orc", "creature.humanoid.orc.common"),
+    (
+        "creature.rogue.phantom",
+        "creature.undead.incorporeal.phantom",
+    ),
+    ("creature.rogue.quagga", "creature.animal.equine.quagga"),
+    (
+        "creature.rogue.rattlesnake",
+        "creature.animal.serpent.rattlesnake",
+    ),
+    ("creature.rogue.snake", "creature.animal.serpent.snake"),
+    ("creature.rogue.troll", "creature.giant.troll.common"),
+    (
+        "creature.rogue.vampire",
+        "creature.undead.corporeal.vampire",
+    ),
+    (
+        "creature.rogue.venus-flytrap",
+        "creature.plant.carnivorous.venus-flytrap",
+    ),
+    (
+        "creature.rogue.wraith",
+        "creature.undead.incorporeal.wraith",
+    ),
+    ("creature.rogue.xeroc", "creature.aberration.mimic.xeroc"),
+    (
+        "creature.rogue.yeti",
+        "creature.monstrous-humanoid.ape.yeti",
+    ),
+    ("creature.rogue.zombie", "creature.undead.corporeal.zombie"),
+];
+
+fn canonical_asset(asset: &str) -> std::borrow::Cow<'_, str> {
+    if asset.starts_with("creature.rogue.") {
+        for &(alias, recipe) in ROGUE_CREATURE_ALIASES {
+            match asset.strip_prefix(alias) {
+                Some("") => return recipe.into(),
+                Some(tail) if tail.starts_with('.') => return format!("{recipe}{tail}").into(),
+                _ => {}
+            }
+        }
+    }
+    asset.into()
+}
+
 impl<V> AssetTable<V> {
     pub fn new(entries: impl IntoIterator<Item = (&'static str, V)>) -> Self {
         Self {
@@ -140,7 +225,8 @@ impl<V> AssetTable<V> {
 
     /// The entry for the asset or its longest dotted prefix.
     pub fn get(&self, asset: &str) -> Option<&V> {
-        let mut key = asset;
+        let canonical = canonical_asset(asset);
+        let mut key = canonical.as_ref();
         loop {
             if let Some(value) = self.entries.get(key) {
                 return Some(value);
@@ -312,7 +398,7 @@ mod tests {
             description: String::new(),
             id: ItemTarget::from_digest([id; 32]),
             name: "remains".into(),
-            asset: Some("item.corpse".into()),
+            asset: Some("item.remains.corpse".into()),
             known_supply: None,
             known_currency: None,
         };
@@ -334,7 +420,7 @@ mod tests {
             BTreeSet::from([
                 "creature.self-only",
                 "creature.visible",
-                "item.corpse",
+                "item.remains.corpse",
                 "creature.ground-remains",
                 "creature.carried-remains"
             ])
@@ -349,7 +435,7 @@ mod tests {
         observation.inventory[0].corpse = None;
         assert_eq!(
             observation_assets(&observation).collect::<BTreeSet<_>>(),
-            BTreeSet::from(["creature.visible", "item.corpse"]),
+            BTreeSet::from(["creature.visible", "item.remains.corpse"]),
             "absent appearance must not invent an asset"
         );
     }
@@ -381,27 +467,41 @@ mod tests {
     #[test]
     fn a_full_palette_then_following_deltas_are_applied() {
         let mut palette = Palette::default();
-        assert!(!palette.apply(&full(1, &["creature.rat", "terrain.floor.stone"])));
-        assert!(!palette.apply(&delta(2, 1, &["item.coin"], &["creature.rat"])));
+        assert!(!palette.apply(&full(
+            1,
+            &["creature.animal.rodent.rat", "terrain.floor.stone"]
+        )));
+        assert!(!palette.apply(&delta(
+            2,
+            1,
+            &["item.currency.coin"],
+            &["creature.animal.rodent.rat"]
+        )));
         assert_eq!(palette.revision(), Some(2));
-        assert_eq!(held(&palette), ["item.coin", "terrain.floor.stone"]);
+        assert_eq!(
+            held(&palette),
+            ["item.currency.coin", "terrain.floor.stone"]
+        );
         assert!(!palette.stale());
     }
 
     #[test]
     fn a_missed_revision_asks_once_and_stops_resolving_until_a_full_palette() {
         let mut palette = Palette::default();
-        palette.apply(&full(1, &["creature.rat"]));
+        palette.apply(&full(1, &["creature.animal.rodent.rat"]));
         // Revision 2 never arrived.
-        assert!(palette.apply(&delta(3, 2, &["item.coin"], &[])));
+        assert!(palette.apply(&delta(3, 2, &["item.currency.coin"], &[])));
         assert!(palette.stale());
-        assert!(!palette.holds("creature.rat"));
+        assert!(!palette.holds("creature.animal.rodent.rat"));
         // Already asked: later deltas and missing assets wait for the answer.
         assert!(!palette.apply(&delta(4, 3, &[], &[])));
         assert!(!palette.notice(["terrain.floor.cave"]));
-        assert!(!palette.apply(&full(5, &["creature.rat", "item.coin"])));
+        assert!(!palette.apply(&full(
+            5,
+            &["creature.animal.rodent.rat", "item.currency.coin"]
+        )));
         assert!(!palette.stale());
-        assert!(palette.holds("item.coin"));
+        assert!(palette.holds("item.currency.coin"));
         // A gap after the answer asks again.
         assert!(palette.apply(&delta(7, 6, &[], &[])));
     }
@@ -409,12 +509,12 @@ mod tests {
     #[test]
     fn a_delta_before_any_full_palette_or_with_a_wrong_revision_is_a_gap() {
         let mut palette = Palette::default();
-        assert!(palette.apply(&delta(2, 1, &["creature.rat"], &[])));
-        assert!(!palette.holds("creature.rat"));
+        assert!(palette.apply(&delta(2, 1, &["creature.animal.rodent.rat"], &[])));
+        assert!(!palette.holds("creature.animal.rodent.rat"));
         let mut palette = Palette::default();
         palette.apply(&full(1, &[]));
         // The right base, but a revision that skips one.
-        assert!(palette.apply(&delta(3, 1, &["creature.rat"], &[])));
+        assert!(palette.apply(&delta(3, 1, &["creature.animal.rodent.rat"], &[])));
         // No revision follows the last one.
         let mut palette = Palette::default();
         palette.apply(&full(u64::MAX, &[]));
@@ -424,24 +524,44 @@ mod tests {
     #[test]
     fn an_older_full_palette_is_ignored() {
         let mut palette = Palette::default();
-        palette.apply(&full(3, &["creature.rat"]));
-        assert!(!palette.apply(&full(2, &["item.coin"])));
+        palette.apply(&full(3, &["creature.animal.rodent.rat"]));
+        assert!(!palette.apply(&full(2, &["item.currency.coin"])));
         assert_eq!(palette.revision(), Some(3));
-        assert_eq!(held(&palette), ["creature.rat"]);
+        assert_eq!(held(&palette), ["creature.animal.rodent.rat"]);
     }
 
     #[test]
     fn a_missing_asset_asks_once_per_asset_and_only_after_a_palette() {
         let mut palette = Palette::default();
         // The attach palette is still on its way.
-        assert!(!palette.notice(["creature.rat"]));
-        palette.apply(&full(1, &["creature.rat"]));
-        assert!(!palette.notice(["creature.rat"]));
-        assert!(palette.notice(["creature.rat", "item.coin"]));
+        assert!(!palette.notice(["creature.animal.rodent.rat"]));
+        palette.apply(&full(1, &["creature.animal.rodent.rat"]));
+        assert!(!palette.notice(["creature.animal.rodent.rat"]));
+        assert!(palette.notice(["creature.animal.rodent.rat", "item.currency.coin"]));
         // The answer still lacks it: no second request for the same asset.
-        palette.apply(&full(2, &["creature.rat"]));
-        assert!(!palette.notice(["item.coin"]));
-        assert!(palette.notice(["item.gem"]));
+        palette.apply(&full(2, &["creature.animal.rodent.rat"]));
+        assert!(!palette.notice(["item.currency.coin"]));
+        assert!(palette.notice(["item.gem.common"]));
+    }
+
+    #[test]
+    fn rogue_aliases_respect_boundaries_suffixes_and_palette_authority() {
+        let table = AssetTable::new([
+            ("creature", 0),
+            ("creature.animal.bird.emu", 1),
+            ("creature.animal.bird.emu.white", 2),
+        ]);
+        let alias = "creature.rogue.emu.white.winter";
+        let mut palette = Palette::default();
+        palette.apply(&full(1, &[alias]));
+        assert_eq!(palette.resolve(&table, Some(alias)), Some(&2));
+        assert_eq!(
+            palette.resolve(&table, Some("creature.animal.bird.emu.white")),
+            None
+        );
+        assert_eq!(palette.resolve(&table, Some("creature.rogue.emu")), None);
+        assert_eq!(table.get("creature.rogue.emu.liv1-test"), Some(&1));
+        assert_eq!(table.get("creature.rogue.emulator"), Some(&0));
     }
 
     #[test]
@@ -450,19 +570,25 @@ mod tests {
         assert_eq!(table.get("terrain.floor.cave"), Some(&"flagstone"));
         assert_eq!(table.get("terrain.floor"), Some(&"flagstone"));
         assert_eq!(table.get("terrain.wall.cave"), Some(&"rock"));
-        assert_eq!(table.get("creature.rat"), None);
+        assert_eq!(table.get("creature.animal.rodent.rat"), None);
         // A prefix must end at a dot.
         assert_eq!(table.get("terrainx"), None);
         assert_eq!(table.get(""), None);
 
         let mut palette = Palette::default();
         assert_eq!(palette.resolve(&table, Some("terrain.floor.cave")), None);
-        palette.apply(&full(1, &["terrain.floor.cave", "creature.rat"]));
+        palette.apply(&full(
+            1,
+            &["terrain.floor.cave", "creature.animal.rodent.rat"],
+        ));
         assert_eq!(
             palette.resolve(&table, Some("terrain.floor.cave")),
             Some(&"flagstone")
         );
-        assert_eq!(palette.resolve(&table, Some("creature.rat")), None);
+        assert_eq!(
+            palette.resolve(&table, Some("creature.animal.rodent.rat")),
+            None
+        );
         // Not in the palette: the default look, even though the table has it.
         assert_eq!(palette.resolve(&table, Some("terrain.wall.cave")), None);
         assert_eq!(palette.resolve(&table, None), None);
@@ -482,10 +608,10 @@ mod tests {
             "object_presentation":null
         }))
         .unwrap();
-        cell.object_presentation = Some(presentation("item.potion.false"));
+        cell.object_presentation = Some(presentation("item.consumable.potion.false"));
         o.visible_cells.push(cell);
         o.ground_items.push(GroundItemView {
-            presentation: Some(presentation("item.wand.false")),
+            presentation: Some(presentation("item.focus.wand.false")),
             reachable: false,
             supply_reachable: false,
             position: o.position,
@@ -508,7 +634,7 @@ mod tests {
         let found: BTreeSet<_> = observation_assets(&o).collect();
         assert_eq!(
             found,
-            BTreeSet::from(["item.potion.false", "item.wand.false"])
+            BTreeSet::from(["item.consumable.potion.false", "item.focus.wand.false"])
         );
         let remembered =
             crate::map_memory::appearance(&o, &o.visible_cells[0], &[&o.ground_items[0]]);
@@ -517,7 +643,10 @@ mod tests {
         let mut palette = Palette::default();
         palette.apply(&full(1, &[]));
         assert!(palette.notice(map_assets(&rows)));
-        palette.apply(&full(2, &["item.potion.false", "item.wand.false"]));
+        palette.apply(&full(
+            2,
+            &["item.consumable.potion.false", "item.focus.wand.false"],
+        ));
         assert!(!palette.notice(observation_assets(&o)));
     }
     #[test]

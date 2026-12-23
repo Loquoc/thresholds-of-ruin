@@ -118,6 +118,26 @@ class BotApiTests(unittest.TestCase):
         self.assertIsNone(memory.distance("start", {"different-exit"}))
         self.assertEqual(memory.distance("start", {"exit"}), 2)
 
+    def test_reobserved_diagonal_uses_replacement_corners_not_stale_ones(self):
+        cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": False}
+                 for key, x, y in (("start", 0, 0), ("gate", 1, 0), ("hall", 0, 1), ("exit", 1, 1))]
+        memory = FloorMap()
+
+        def observe(visible):
+            memory.observe(Turn({"readiness": {}, "state": {"observation": {"visible_cells": visible}}}))
+
+        observe(cells)
+        observe(cells)
+        self.assertEqual(memory.distance("start", {"exit"}), 1)
+
+        # A replacement at the same offset must update both cardinal and diagonal edges.
+        replacement = {**cells[1], "key": "new-gate", "wall": True}
+        observe([cells[0], replacement, cells[2], cells[3]])
+        self.assertEqual(memory.distance("start", {"exit"}), 2)
+        observe([{**replacement, "wall": False}])
+        self.assertEqual(memory.distance("start", {"exit"}), 1)
+        self.assertEqual(memory.distance("exit", {"start"}), 1)
+
     def test_revealed_door_reconnects_both_remembered_sides_outside_the_current_view(self):
         cells = [{"key": key, "position": {"x": x, "y": 0, "z": 0}, "wall": key == "door",
                   "stairs_up": False, "stairs_down": False} for x, key in enumerate(("west", "door", "east"))]
@@ -253,6 +273,27 @@ class BotApiTests(unittest.TestCase):
         memory.observe(turn)
         self.assertIsNone(memory.toward(turn, {"2,1"}, max_steps=2))
         self.assertEqual(memory.toward(turn, {"2,1"}, max_steps=3), Move(Direction.EAST))
+
+    def test_bounded_route_keeps_costlier_paths_that_use_fewer_steps(self):
+        rows = (".##....#G",
+                "#...#..#.",
+                "S....#...",
+                "...#.....",
+                "....#....",
+                ".........",
+                "...#..##.")
+        # The cheapest route takes eleven steps, but a ten-step detour exists.
+        cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y - 2, "z": 0},
+                  "wall": tile == "#"}
+                 for y, row in enumerate(rows) for x, tile in enumerate(row)]
+        turn = Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": [],
+                                               "self_target": "player"}}, "readiness": {}})
+        memory = FloorMap()
+        memory.observe(turn)
+        goals = {"8,0"}
+        self.assertEqual(memory.toward(turn, goals), Move(Direction.EAST))
+        self.assertIsNone(memory.toward(turn, goals, max_steps=9))
+        self.assertEqual(memory.toward(turn, goals, max_steps=10), Move(Direction.SOUTH_EAST))
 
     def test_exploration_prefers_a_frontier_and_respects_excluded_routes(self):
         cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": wall,

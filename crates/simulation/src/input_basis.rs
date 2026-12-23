@@ -134,6 +134,7 @@ mod tests {
     }
     fn item(owner: ActorId) -> Item {
         Item {
+            origin: crate::ItemOrigin::Direct,
             condition: crate::armor::ItemCondition::default(),
             charges: None,
             ward: None,

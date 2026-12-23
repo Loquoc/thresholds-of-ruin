@@ -27,6 +27,24 @@ def source(name):
 
 
 class RogueRosterContent(unittest.TestCase):
+    def test_rogue_aliases_cover_the_same_26_models_for_sight_and_detection(self):
+        for name in ("rogue", "rogue-exploration", "rogue-tutorial", "peaceful-menagerie"):
+            with self.subTest(package=name):
+                package = ROOT / "scenarios" / name
+
+                def read(path):
+                    return tomllib.loads((package / path).read_text(encoding="utf-8"))
+
+                actors = read("catalog/actors.toml")["actors"]
+                species = read("catalog/creatures.toml")["creatures"]["species"]
+                declared = set(read("scenario.toml")["assets"]["dungeon"])
+                self.assertEqual(len(actors), 26)
+                for key, actor in actors.items():
+                    alias = "creature." + key.replace("_", "-")
+                    self.assertEqual(actor["asset"], alias, key)
+                    self.assertEqual(species[key]["detection_appearance"]["asset"], alias, key)
+                    self.assertIn(alias, declared)
+
     def test_dragon_partitions_only_approved_personal_acquisitions(self):
         actor = source("catalog/actors.toml")["actors"]["rogue.dragon"]
         recipe = actor["creature"]
@@ -196,7 +214,7 @@ class RogueRosterContent(unittest.TestCase):
         self.assertEqual(build["restoration"], "authored")
         self.assertEqual(build["nutrition"], {"kind": "exempt"})
         self.assertEqual(build["future_growth"], {"kind": "disabled"})
-        self.assertEqual(actor["asset"], "creature.jabberwock")
+        self.assertEqual(actor["asset"], "creature.rogue.jabberwock")
         self.assertEqual(actor["body"], {"cells": [[0, 0, 0], [0, 0, 1]], "eye": [0, 0, 1], "mass": 250})
         self.assertEqual(actor["turn_ticks"], 100)
         self.assertEqual(build["starting_skills"], ["heavy_weaponry", "athletics"])
@@ -231,7 +249,7 @@ class RogueRosterContent(unittest.TestCase):
         actor, vampire = actors["rogue.wraith"], actors["rogue.vampire"]
         self.assertEqual(actor["body"], vampire["body"])
         self.assertEqual(actor["turn_ticks"], 100)
-        self.assertEqual(actor.get("asset"), "creature.undead.wraith")
+        self.assertEqual(actor.get("asset"), "creature.rogue.wraith")
         manifest = source("scenario.toml")
         self.assertIn(actor["asset"], {asset for theme in manifest["themes"]
                                      for asset in manifest["assets"][theme]})
@@ -410,6 +428,8 @@ class RogueRosterContent(unittest.TestCase):
                             ("jabberwock", 21)):
             with self.subTest(species=name):
                 fixture = generated_carrier_manifest(name)
+                self.assertFalse(fixture["capabilities"]["npc_stair_traversal"])
+                self.assertTrue(manifest["capabilities"]["npc_stair_traversal"])
                 self.assertEqual(fixture["modules"], manifest["modules"])
                 self.assertEqual(fixture["ai_profiles"], manifest["ai_profiles"])
                 stage = fixture["floor_activation"]["profiles"]["rogue.low_depth"]["stages"][0]
