@@ -617,6 +617,14 @@ surfaces, moving shoulder caps and spear grip with fixed cameras. Native
 acceptance checks presentation, motion, build-dependent shoulder spacing and
 preserved reach; mesh tests own arm volume and bent-joint coverage.
 
+## Shared uniform tube surfaces
+
+[Uniform tube outfits](uniform-tube-outfits.json) and [uniform tube creatures](uniform-tube-creatures.json)
+review the common constant-pigment tube sampler across garment trim, claws,
+horns, hair and different body plans. Authored knots, curvature tolerance,
+carried frames and animation are retained; only paint-only spacing is omitted.
+Fitted embroidery and other mapped-color paths use their separate sampler.
+
 ## Equipment conflicts and bounded sampling
 
 [Head slot body cache](head-slot-body-cache.json) swaps headwear on a Hobgoblin, Orc and a Human with a hooded cloak. Unchanged rigid body recipes reuse their meshes, while the Human's hood collar still changes with the head slot. Check restoration from front and oblique views.
