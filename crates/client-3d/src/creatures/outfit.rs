@@ -1055,6 +1055,22 @@ pub(crate) enum HipDecoration {
     },
 }
 
+impl HipDecoration {
+    /// An overlapping foliage panel hangs from the pelvis independently of
+    /// the cloth beneath it. That cloth may tuck into the fitted torso belt.
+    /// Keep the existing independent seam for other fitted hip details.
+    pub(super) fn permits_tucked_skirt(self) -> bool {
+        match self {
+            Self::Leaves { .. } => true,
+            Self::TunicTatters { .. }
+            | Self::Loincloth { .. }
+            | Self::RaggedApron { .. }
+            | Self::BucklePouch { .. }
+            | Self::TornHem { .. } => false,
+        }
+    }
+}
+
 /// Independent sheer head-to-back drape; crown selection is separate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Veil {

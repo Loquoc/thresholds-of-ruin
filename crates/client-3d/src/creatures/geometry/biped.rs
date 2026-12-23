@@ -123,7 +123,11 @@ impl Figure {
         self.outfit.belt
             && self.outfit.robe.is_none()
             && self.look.equipment.outerwear().is_none()
-            && self.outfit.details.hip.is_none()
+            && self
+                .outfit
+                .details
+                .hip
+                .is_none_or(outfit::HipDecoration::permits_tucked_skirt)
             && !self.fitted_robe
             && self.tassets.is_none()
             && self.outfit.skirt.is_some_and(|skirt| {
