@@ -615,6 +615,8 @@ preserved reach; mesh tests own arm volume and bent-joint coverage.
 
 ## Equipment conflicts and bounded sampling
 
+[Head slot body cache](head-slot-body-cache.json) swaps headwear on a Hobgoblin, Orc and a Human with a hooded cloak. Unchanged rigid body recipes reuse their meshes, while the Human's hood collar still changes with the head slot. Check restoration from front and oblique views.
+
 `equipment-conflicts.json` reviews four fixed conflicts in one native process:
 long hair with a breastplate, a princess crown under a helm, a mage robe with a
 cloak, and a red mage robe with boots. It captures each model while equipped,
