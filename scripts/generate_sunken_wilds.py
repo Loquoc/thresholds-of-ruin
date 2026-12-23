@@ -208,7 +208,7 @@ def manifest(rogue, chapel, ruin_species):
         "wilds.heartstone": {
             "identity": "item.amulet.heartstone",
             "name": "heartstone",
-            "asset": "item.amulet",
+            "asset": "item.jewelry.amulet",
             "class": "amulet",
             "magical": True,
             "stackable": False,
