@@ -532,7 +532,6 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     if let Some(recipe) = outfit.veil {
         veil::spawn(kit, head, torso, body, recipe);
     }
-    dungeon_parts::horn_weights(kit, head, look, outfit.head);
     dungeon_parts::extras(kit, look, hips, torso);
     if bones && look.equipment.hands.is_none() && look.equipment.feet.is_none() {
         dungeon_parts::limbs(kit, look, body, hips, torso);

@@ -321,6 +321,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             if l.model == BileDemon {
                 o.cuffs = Some(hide);
                 o.trimmings.bracelets = Some(brass);
+                o.trimmings.horn_adornment = Some(HornAdornment {
+                    band: GILT,
+                    weight: STEEL,
+                });
                 o.trimmings.face_jewelry = Some(FaceJewelry::NoseRing {
                     metal: GILT,
                     radius: 0.048,

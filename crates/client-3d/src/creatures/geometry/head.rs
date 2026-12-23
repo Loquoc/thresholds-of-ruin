@@ -1,7 +1,7 @@
 //! A resolved head component owns both its cache dependencies and its geometry.
 //! Unrelated garments reuse the head; neck adornments cannot inherit an older
 //! outfit merely because it selected the same headwear.
-use super::super::outfit::{Earrings, FaceJewelry, Neck};
+use super::super::outfit::{Earrings, FaceJewelry, HornAdornment, Neck};
 use super::*;
 
 #[path = "sentinel_helm.rs"]
@@ -13,6 +13,7 @@ struct Finish {
     neck_band: Option<Neck>,
     earrings: Option<Earrings>,
     face_jewelry: Option<FaceJewelry>,
+    horn_adornment: Option<HornAdornment>,
     cuirass: bool,
     hood_binding: Option<Vec3>,
     seat_hood_locks: bool,
@@ -53,12 +54,19 @@ impl Recipe {
                     .trimmings
                     .face_jewelry
                     .filter(|_| !outfit.head.covers_face()),
+                horn_adornment: outfit.trimmings.horn_adornment.filter(|_| {
+                    outfit.head.exposes_horn_mounts() && dungeon_parts::horn_mount(look).is_some()
+                }),
                 cuirass: outfit.outer == Some(Outer::Cuirass),
                 hood_binding: equipped_hood
                     .map(|kind| kind.recipe_dyed(look.equipment.finishes.back).trim),
                 seat_hood_locks: equipped_hood.is_some(),
             },
         }
+    }
+
+    pub(super) fn horn_adornment(&self) -> Option<HornAdornment> {
+        self.finish.horn_adornment
     }
 
     pub(super) fn key(&self, look: &Look) -> String {
@@ -87,6 +95,7 @@ impl Recipe {
             neck_band,
             earrings,
             face_jewelry,
+            horn_adornment,
             cuirass,
             hood_binding,
             seat_hood_locks,
@@ -288,6 +297,9 @@ impl Recipe {
                 let fit_face_before_headwear = headwear.covers_face();
                 if fit_face_before_headwear {
                     rogue::head_details(p, l);
+                }
+                if let Some(recipe) = horn_adornment {
+                    dungeon_parts::horn_bands(p, l, recipe);
                 }
                 if let Some(recipe) = face_jewelry {
                     accessory_parts::face_jewelry(p, recipe);
@@ -1514,6 +1526,59 @@ mod earring_tests {
     }
 
     #[test]
+    fn dungeon_horn_adornment_follows_outfit_and_mount_coverage() {
+        use crate::creatures::rogue_tests::spawn_one;
+        for woman in [false, true] {
+            let base = Look::preview_adjusted(CreatureModel::BileDemon, 31, |v| v.woman = woman);
+            let native = Recipe::resolve(&base);
+            let decoration = native.horn_adornment().expect("native horn ornaments");
+            let mut without = base.clone();
+            let mut outfit = Outfit::native(&without);
+            outfit.trimmings.horn_adornment = None;
+            without.outfit = Some(outfit);
+            assert!(head_count(&base) > head_count(&without));
+            assert_ne!(native.key(&base), Recipe::resolve(&without).key(&without));
+            let (world, rig, _, _) = spawn_one(&base);
+            for joint in [J::FlailL, J::FlailR] {
+                assert_eq!(
+                    world
+                        .get::<ChildOf>(rig.joint(joint).unwrap())
+                        .unwrap()
+                        .parent(),
+                    rig.joint(J::Head).unwrap()
+                );
+            }
+            // Anatomy alone does not create an animated accessory.
+            for look in [without.clone(), base.clone().dressed(Wardrobe::Commoner)] {
+                assert!(Recipe::resolve(&look).horn_adornment().is_none());
+                let (_, rig, _, _) = spawn_one(&look);
+                assert!(rig.joint(J::FlailL).is_none() && rig.joint(J::FlailR).is_none());
+            }
+            for name in ["helm", "fedora", "plumed-helmet"] {
+                let mut gear = Equipment::default();
+                gear.select(name).unwrap();
+                let worn = base.clone().equipped(gear);
+                let control = without.clone().equipped(gear);
+                assert!(Recipe::resolve(&worn).horn_adornment().is_none());
+                assert_eq!(head_count(&worn), head_count(&control));
+                let (_, rig, _, _) = spawn_one(&worn);
+                assert!(rig.joint(J::FlailL).is_none() && rig.joint(J::FlailR).is_none());
+                assert!(!super::super::super::outfit::Composition::head_slot_changes_body(&worn));
+                let restored = worn.equipped(Equipment::default());
+                assert_eq!(
+                    Recipe::resolve(&restored).horn_adornment(),
+                    Some(decoration)
+                );
+            }
+            let mut incompatible = Look::preview_adjusted(CreatureModel::Goblin, 31, |_| {});
+            let mut outfit = Outfit::native(&incompatible);
+            outfit.trimmings.horn_adornment = Some(decoration);
+            incompatible.outfit = Some(outfit);
+            assert!(Recipe::resolve(&incompatible).horn_adornment().is_none());
+        }
+    }
+
+    #[test]
     fn diadem_and_reaper_hoops_obey_their_resolved_outfit_slots() {
         for woman in [false, true] {
             let angel = Look::preview_adjusted(CreatureModel::DarkAngel, 31, |v| v.woman = woman);
@@ -1768,7 +1833,9 @@ mod native_helm_rim_controls {
                 let equipped = look.clone().equipped(equipment);
                 let mut worn = Parts::default();
                 Recipe::resolve(&equipped).emit(
-                    &mut worn, &equipped, HumanoidBody::resolve(&equipped),
+                    &mut worn,
+                    &equipped,
+                    HumanoidBody::resolve(&equipped),
                 );
                 for x in [-0.025, 0.0, 0.025] {
                     for y in [0.105, 0.12, 0.132] {
@@ -1784,8 +1851,10 @@ mod native_helm_rim_controls {
                             .map(|at| at.z)
                             .reduce(f32::max)
                             .expect("closed face plate");
-                        assert!(helmet_z > face_z + 0.001,
-                            "{species:?} {helmet} ({x},{y}): helmet {helmet_z}, face {face_z}");
+                        assert!(
+                            helmet_z > face_z + 0.001,
+                            "{species:?} {helmet} ({x},{y}): helmet {helmet_z}, face {face_z}"
+                        );
                     }
                 }
             }

@@ -165,6 +165,7 @@ impl Composition {
             composition.outfit.veil = None;
             composition.outfit.trimmings.earrings = None;
             composition.outfit.trimmings.face_jewelry = None;
+            composition.outfit.trimmings.horn_adornment = None;
             composition
         };
         body(look) != body(&uncovered)

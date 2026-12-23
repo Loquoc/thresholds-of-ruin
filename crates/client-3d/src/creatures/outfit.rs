@@ -213,6 +213,11 @@ pub(crate) enum Headwear {
 }
 
 impl Headwear {
+    /// Crown coverings leave no exposed horn mount in the current head fits.
+    pub(crate) const fn exposes_horn_mounts(self) -> bool {
+        matches!(self, Self::Bare | Self::HoodDown(_))
+    }
+
     /// Coverage around the sides of the head is independent of the crown
     /// and face. Open hats can leave the pinnae exposed below the brim.
     pub(crate) const fn covers_ears(self) -> bool {
@@ -814,6 +819,13 @@ pub(crate) enum FaceJewelry {
     },
 }
 
+/// Removable horn ornaments; anatomy supplies the actual mount.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HornAdornment {
+    pub band: Vec3,
+    pub weight: Vec3,
+}
+
 /// One thigh tie, with a lower profile available under close skirts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Garter {
@@ -859,6 +871,7 @@ pub(crate) struct Trimmings {
     pub calf_bindings: Option<Vec3>,
     pub earrings: Option<Earrings>,
     pub face_jewelry: Option<FaceJewelry>,
+    pub horn_adornment: Option<HornAdornment>,
     pub waist: Option<Waist>,
     /// Stiff pointed shoulders standing up over the arms.
     pub peaks: Option<Vec3>,
@@ -878,6 +891,7 @@ impl Trimmings {
         calf_bindings: None,
         earrings: None,
         face_jewelry: None,
+        horn_adornment: None,
         waist: None,
         peaks: None,
         garter: None,

@@ -1,4 +1,5 @@
 //! Modular surfaces mounted to the shared rig. Forward is +Z.
+use super::super::outfit::HornAdornment;
 use super::*;
 use bevy::prelude::Vec3 as V;
 use CreatureModel::*;
@@ -177,7 +178,9 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
                 let edge = |k: usize| {
                     let f = k as f32 / 15.;
                     let notch = match k {
-                        7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => 0.36,
+                        7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => {
+                            0.36
+                        }
                         _ => 1.,
                     };
                     let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
@@ -812,12 +815,11 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
             Vec3::new(0.66, 0.406, 0.234),
             !woman,
         );
-        assert!(
-            band.metal
-                .surface_triangles()
-                .flatten()
-                .all(|q| q.y >= 0.161)
-        );
+        assert!(band
+            .metal
+            .surface_triangles()
+            .flatten()
+            .all(|q| q.y >= 0.161));
     }
 }
 
@@ -912,7 +914,7 @@ pub(super) fn ear_lobe_site(l: &Look) -> Option<Vec2> {
 
 pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
     let custom = matches!(l.model, Skeleton | Imp | Salamander);
-    let uncovered = matches!(wear, Headwear::Bare | Headwear::HoodDown(_));
+    let uncovered = wear.exposes_horn_mounts();
     if custom {
         let radius = if l.model == Imp && uncovered {
             0.168
@@ -1051,8 +1053,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                     [0.067, 0.052, 0.037, 0.003],
                     BONE,
                 );
-                p.gold
-                    .torus(v(0.178, 0.216, 0.), V::X, 0.055, 0.009, 14, 5, GILT);
             }
             Skeleton => oval(
                 &mut p.matte,
@@ -1178,12 +1178,11 @@ fn dungeon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
                 );
             }
             if model == Goblin && wear.covers_ears() {
-                assert!(
-                    worn.skin
-                        .surface_triangles()
-                        .flatten()
-                        .all(|at| at.x.abs() < 0.20)
-                );
+                assert!(worn
+                    .skin
+                    .surface_triangles()
+                    .flatten()
+                    .all(|at| at.x.abs() < 0.20));
             }
         }
     }
@@ -1433,14 +1432,45 @@ fn cut_stone(b: &mut Builder, center: V, half: V, tint: V, key: u64) {
     });
 }
 
-pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look, wear: Headwear) {
-    if l.model != BileDemon || !matches!(wear, Headwear::Bare | Headwear::HoodDown(_)) {
-        return;
+/// Authored in the local horn geometry frame. A species with no compatible
+/// socket cannot acquire ornament geometry from an unrelated wardrobe.
+pub(super) struct HornMount {
+    band_center: V,
+    band_radius: f32,
+    weight_pivot: V,
+}
+
+pub(super) fn horn_mount(l: &Look) -> Option<HornMount> {
+    match l.model {
+        BileDemon => Some(HornMount {
+            band_center: V::new(0.178, 0.216, 0.),
+            band_radius: 0.055,
+            weight_pivot: V::new(0.29, 0.146, 0.),
+        }),
+        _ => None,
     }
+}
+
+pub(super) fn horn_bands(p: &mut Parts, l: &Look, recipe: HornAdornment) {
+    let Some(mount) = horn_mount(l) else { return };
+    for side in [1., -1.] {
+        let at = mount.band_center * V::new(side, 1., 1.);
+        p.gold
+            .torus(at, V::X, mount.band_radius, 0.009, 14, 5, recipe.band);
+    }
+}
+
+pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look) {
+    let (Some(mount), Some(recipe)) = (horn_mount(l), kit.head_recipe.horn_adornment()) else {
+        return;
+    };
     let scale = if l.v.woman { 1.1 } else { 1.14 };
     for (side, j) in [(1., J::FlailL), (-1., J::FlailR)] {
-        let pivot = V::new(0.29 * side, 0.146, 0.) * scale + V::Y * 0.08;
-        kit.joint(j, head, pivot, "horn-weight", |p| {
+        let pivot = mount.weight_pivot * V::new(side, 1., 1.) * scale + V::Y * 0.08;
+        // The rigid hanging surface depends only on the resolved finish.
+        // The side-specific mount and pose belong to the rig.
+        let key = JointSource::Ordinary(format!("creature/horn-weight/{recipe:?}"));
+        kit.shared_joint(j, head, pivot, key, |p| {
             for k in 0..5 {
                 p.metal.torus(
                     -V::Y * (0.011 + 0.035 * k as f32),
@@ -1449,12 +1479,13 @@ pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look, wear: Headwear
                     0.007,
                     12,
                     5,
-                    STEEL * 0.66,
+                    recipe.weight * 0.66,
                 );
             }
             let center = -V::Y * 0.218;
-            oval(&mut p.metal, center, V::splat(0.071), STEEL * 0.41);
-            p.gold.torus(center, V::Y, 0.07, 0.007, 12, 4, GILT * 0.68);
+            oval(&mut p.metal, center, V::splat(0.071), recipe.weight * 0.41);
+            p.gold
+                .torus(center, V::Y, 0.07, 0.007, 12, 4, recipe.band * 0.68);
             for i in 0..9 {
                 let t = i as f32 * 2.4;
                 let d = V::new(t.cos(), 0.69 - i as f32 * 0.27, t.sin()).normalize();
@@ -1464,7 +1495,7 @@ pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look, wear: Headwear
                     0.026,
                     0.002,
                     5,
-                    STEEL,
+                    recipe.weight,
                     t,
                 );
             }

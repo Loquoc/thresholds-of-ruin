@@ -145,6 +145,9 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         _ => {}
     }
     dye_trimmings(&mut outfit.trimmings, field, lining, trim, leather);
+    if let Some(horns) = &mut outfit.trimmings.horn_adornment {
+        horns.weight = dye.metal.map_or(horns.weight, metal);
+    }
     if outfit.trimmings.plate_shoulder_mount {
         tint(&mut outfit.trimmings.peaks, dye.metal.map(metal));
     }
@@ -336,6 +339,9 @@ fn dye_trimmings(
     }
     if let Some(FaceJewelry::NoseRing { metal, .. }) = &mut pieces.face_jewelry {
         *metal = trim.unwrap_or(*metal);
+    }
+    if let Some(horns) = &mut pieces.horn_adornment {
+        horns.band = trim.unwrap_or(horns.band);
     }
     match &mut pieces.neck {
         Some(

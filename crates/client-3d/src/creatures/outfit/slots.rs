@@ -32,6 +32,7 @@ pub(super) enum Slot {
     Scarf,
     Earrings,
     FaceJewelry,
+    HornAdornment,
     Necklace,
     Hands,
     Feet,
@@ -195,6 +196,9 @@ impl GearPiece {
                 if item.wear().covers_ears() {
                     result.covers.add(Earrings);
                 }
+                if !item.wear().exposes_horn_mounts() {
+                    result.covers.add(HornAdornment);
+                }
                 if item.wear().covers_face() {
                     result.covers.add(FaceJewelry);
                 }
@@ -260,9 +264,11 @@ pub(super) fn admit_hood(primary: Claims, hood: OuterwearHood) -> Claims {
         claims: match hood {
             OuterwearHood::None => Claims::default(),
             OuterwearHood::Lowered => Claims::new(&[HoodCollar], &[HoodCollar], &[]),
-            OuterwearHood::Raised => {
-                Claims::new(&[Head, HoodCollar], &[Head, HoodCollar], &[Veil, Earrings])
-            }
+            OuterwearHood::Raised => Claims::new(
+                &[Head, HoodCollar],
+                &[Head, HoodCollar],
+                &[Veil, Earrings, HornAdornment],
+            ),
         },
     }
     .admit(primary)
@@ -323,6 +329,7 @@ fn inventory(o: &Outfit) -> Slots {
         (Scarf, o.neck_drape.is_some_and(|d| d.hood_mount.is_none())),
         (Earrings, o.trimmings.earrings.is_some()),
         (FaceJewelry, o.trimmings.face_jewelry.is_some()),
+        (HornAdornment, o.trimmings.horn_adornment.is_some()),
         (Necklace, o.trimmings.neck.is_some()),
         (Hands, matches!(o.hands, Pigment::Fixed(_))),
         (Feet, !matches!(o.feet, super::Feet::Bare(_))),
@@ -457,6 +464,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(FaceJewelry) {
         o.trimmings.face_jewelry = None;
+    }
+    if removed.has(HornAdornment) {
+        o.trimmings.horn_adornment = None;
     }
     if removed.has(BootTrim) {
         o.trimmings.boot_tops = None;
