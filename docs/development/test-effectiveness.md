@@ -3622,3 +3622,16 @@ numbers as the guise roll. These are stale fixtures under the corrected
 behavior, not defects. A search found seed 321 with the same premise (an
 ambush miss, then a hit after reopening). Only the seed changed, and every
 assertion stands. Of the 18-hit-point seeds tried before it, each ambush hit.
+
+## Home ranges and the bundled seed-47 bot campaign
+
+`test_rogue_bot_process.RogueBotProcess.test_bundled_seed_47_replays_the_bots_decisions_and_projectile_receipts`
+failed once: its 110-action campaign produced no confirmed projectile action.
+A bisection over the unpublished AI steps found the first failing commit to be
+step 5 (home ranges, packs and patrols); the test passes on main. The hobgoblin
+the bot first sights at distance 8 now keeps to its home range, so the bot
+swaps back to its melee weapon and the run's first volley comes at action 129.
+This is a stale fixture under the intended behaviour, not a defect: one root
+cause, one distinct method. The budget rose to 160 actions, and every assertion
+about the shots, their recorded projectile choices and the fresh-memory replay
+stands.
