@@ -962,11 +962,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             );
             // Enough rings keep the small cover inside its silhouette margin.
             // The original offset knee/hock landmark remains visible below.
-            let resolution = p.matte.res;
-            p.matte.res = (18, 32);
-            p.matte
-                .blob(upper_at / upper_scale, joint_radii, 1, 0.0, l.skin);
-            p.matte.res = resolution;
+            p.matte.with_blob_resolution((18, 32), |surface| {
+                surface.blob(upper_at / upper_scale, joint_radii, 1, 0.0, l.skin);
+            });
             p.matte.blob(
                 upper_at / upper_scale,
                 Vec3::new(0.048, 0.054, 0.05),

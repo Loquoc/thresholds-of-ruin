@@ -2968,6 +2968,19 @@ impl Builder {
         }
     }
 
+    /// Scope ellipsoid sampling to the detail of one attachment, without
+    /// changing how neighboring parts are tessellated or shaded.
+    pub(crate) fn with_blob_resolution(
+        &mut self,
+        resolution: (usize, usize),
+        emit: impl FnOnce(&mut Self),
+    ) {
+        assert!(resolution.0 >= 2 && resolution.1 >= 3);
+        let previous = std::mem::replace(&mut self.res, resolution);
+        emit(self);
+        self.res = previous;
+    }
+
     /// A lumpy low-poly ellipsoid.
     pub(crate) fn blob(&mut self, center: Vec3, radii: Vec3, key: u64, jitter: f32, color: Vec3) {
         self.blob_painted(center, radii, key, jitter, &|_, _| color);
