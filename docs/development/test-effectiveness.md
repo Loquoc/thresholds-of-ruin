@@ -3695,3 +3695,18 @@ This is a stale fixture under the intended behaviour, not a defect: one root
 cause, one distinct method. The budget rose to 160 actions, and every assertion
 about the shots, their recorded projectile choices and the fresh-memory replay
 stands.
+
+## RegionInput format literals in the compiled-input process tests
+
+Hosted CI on the AI steps' pull request failed three process methods on every
+platform's second Python shard:
+`test_streaming_process.StreamingProcesses.test_saved_inputs_without_a_bundle_resume_after_sources_are_deleted`,
+`test_compiled_inputs_process.CompiledInputProcesses.test_previous_saved_region_envelope_fails_closed_without_rewriting_save`
+and
+`test_compiled_inputs_process.CompiledInputProcesses.test_unvisited_halls_use_relocated_compiled_inputs_without_source`,
+each with `12 != 10`. They pin the compiled RegionInput format, which step 5's
+region actor fields moved to 11 and generated groups moved to 12. These are
+stale tests, not defects: one root cause, three distinct methods, counted once
+each, not per platform or profile. The local process selection for those steps
+did not include these two modules, so CI was the first to run them. The pins
+now read 12, and both modules pass in full.
