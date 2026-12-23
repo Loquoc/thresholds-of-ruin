@@ -3250,6 +3250,35 @@ the work counts stay identical, so its file occasionally crosses a page
 boundary. Step 3's head showed the same extra page in one round.
 Not in the ledger, since it is a behavior change rather than an optimization.
 
+### Homes, packs and patrols, December 23, 2026
+
+Step 5 of the [AI behavior plan](../plans/ai-behavior.md) keeps idle creatures
+near home, lets packs follow a leader, walks patrols and adds wary relations
+(see [home, packs and patrols](../reference/ai.md#home-packs-and-patrols)). The
+haunt stage runs only for an idle, unthreatened creature. `active-mobs` keeps
+every creature engaged, so it never reaches that stage there. What the
+benchmark does pay for is each decision's wariness and pack-morale checks. The
+same change made the residency shortcut check a pinned region's traps, which
+this benchmark, having no traps, only touches through empty lookups.
+
+`scripts/perf_compare.py b028c31e --case active-mobs --rounds 5 --order balanced`
+on December 23, 2026 in a Linux cloud container (`r20-ai100-s64`). The container
+was faster than for step 4, so compare only within this table:
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.241 / 0.598 ms | 0.244 / 0.613 ms (+1.3% / +2.5%) |
+| Player command | 320 | 0.970 / 5.347 ms | 0.979 / 5.463 ms (+0.9% / +2.2%) |
+| Player cycle | 320 | 76.1 / 88.1 ms | 78.2 / 89.8 ms (+2.8% / +2.0%) |
+| Workload | 5 | 4,858 / 5,044 ms | 4,972 / 5,131 ms (+2.3% / +1.7%) |
+
+All 114 behavior and work counts matched the base, so these creatures made
+the same decisions. The rounds' AI command p95 ranges overlap (base
+0.582–0.664 ms, change 0.593–0.685 ms). A cost of about 1% per AI command is
+plausible from the added checks but is not separated from round-to-round
+noise. Saved bytes again varied by one 4 KiB page between rounds, as at step 4.
+Not in the ledger, since it is a behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

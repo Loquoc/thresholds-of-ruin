@@ -732,9 +732,17 @@ defaults. The remaining open decisions take the proposed values:
   moves of where it was spawned while idle and walks back after a chase;
   authored packs follow their leader; patrols loop through authored or
   script-set cells; and `relations` declare allied and wary factions. On
-  `active-mobs` the AI command median is PERF_RESULT
-  ([performance](../development/performance.md#homes-packs-and-patrols-december-22-2026)).
-  ROGUE_RESULT
+  `active-mobs` the AI command median is 1.3% slower than step 4, within the
+  round spread, with identical work counts; its creatures stay engaged, so only
+  the new per-decision checks run there
+  ([performance](../development/performance.md#homes-packs-and-patrols-december-23-2026)).
+  The Rogue encounter study over seeds 0–15 again judged 130 ratios with 109
+  within ±35%, and no species measured differently: its arena encounters begin
+  in contact, where home range has no say. Rogue's fixed-population process
+  walkthrough moved from seed 1 to seed 2, because seed 1's fourth foe now keeps
+  to a room behind an undiscovered secret entrance. The seed scan also found two
+  older server defects, now fixed (see the
+  [server bug register](../development/server-bugs.md)).
   Departures from the proposal:
   - Home range applies to Rogue too, since the maintainer made the new
     behaviors the defaults; Rogue keeps its single faction, so packs and
