@@ -1,0 +1,453 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    740,
+    620
+  ],
+  "actors": [
+    {
+      "id": "sarong-masculine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "sarong",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sarong-feminine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "sarong",
+      "equipment": [],
+      "position": [
+        4,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "tavern-masculine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "tavern",
+      "equipment": [],
+      "position": [
+        8,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "tavern-feminine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "tavern",
+      "equipment": [],
+      "position": [
+        12,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "juliet-masculine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "juliet",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        5
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "juliet-feminine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "juliet",
+      "equipment": [],
+      "position": [
+        4,
+        -0.5,
+        5
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "pirate-masculine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "pirate",
+      "equipment": [],
+      "position": [
+        8,
+        -0.5,
+        5
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "pirate-feminine",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "pirate",
+      "equipment": [],
+      "position": [
+        12,
+        -0.5,
+        5
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "sarong-masculine",
+      "position": [
+        0.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        0,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "sarong-feminine",
+      "position": [
+        4.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        4,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "tavern-masculine",
+      "position": [
+        8.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        8,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "tavern-feminine",
+      "position": [
+        12.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        12,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "juliet-masculine",
+      "position": [
+        0.16,
+        1.0,
+        7.45
+      ],
+      "target": [
+        0,
+        0.38,
+        5.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "juliet-feminine",
+      "position": [
+        4.16,
+        1.0,
+        7.45
+      ],
+      "target": [
+        4,
+        0.38,
+        5.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "pirate-masculine",
+      "position": [
+        8.16,
+        1.0,
+        7.45
+      ],
+      "target": [
+        8,
+        0.38,
+        5.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "pirate-feminine",
+      "position": [
+        12.16,
+        1.0,
+        7.45
+      ],
+      "target": [
+        12,
+        0.38,
+        5.22
+      ],
+      "fov_degrees": 41
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "sarong-masculine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "sarong-feminine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "tavern-masculine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "tavern-feminine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "juliet-masculine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "juliet-feminine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "pirate-masculine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "pirate-feminine",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "sarong-masculine",
+      "name": "sarong-masculine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "sarong-feminine",
+      "name": "sarong-feminine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "tavern-masculine",
+      "name": "tavern-masculine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "tavern-feminine",
+      "name": "tavern-feminine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "juliet-masculine",
+      "name": "juliet-masculine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "juliet-feminine",
+      "name": "juliet-feminine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "pirate-masculine",
+      "name": "pirate-masculine-8"
+    },
+    {
+      "tick": 8,
+      "camera": "pirate-feminine",
+      "name": "pirate-feminine-8"
+    },
+    {
+      "tick": 25,
+      "camera": "sarong-masculine",
+      "name": "sarong-masculine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "sarong-feminine",
+      "name": "sarong-feminine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "tavern-masculine",
+      "name": "tavern-masculine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "tavern-feminine",
+      "name": "tavern-feminine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "juliet-masculine",
+      "name": "juliet-masculine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "juliet-feminine",
+      "name": "juliet-feminine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "pirate-masculine",
+      "name": "pirate-masculine-25"
+    },
+    {
+      "tick": 25,
+      "camera": "pirate-feminine",
+      "name": "pirate-feminine-25"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

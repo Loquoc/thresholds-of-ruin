@@ -1961,7 +1961,7 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
                     .flat_map(|j| placed(rig.joint(j).expect("legs")))
                     .collect();
                 // The tunic's skirt: longer than any jerkin's peplum over it.
-                let skirt = rig
+                let (skirt_root, _) = rig
                     .drapes
                     .iter()
                     .filter_map(|&(e, kind)| match kind {
@@ -1969,8 +1969,8 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
                         Drape::Cloak | Drape::Hair => None,
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(e, _)| placed(e).collect::<Vec<_>>())
                     .expect("a skirt");
+                let skirt: Vec<_> = placed(skirt_root).collect();
                 // The pelvis's own meshes, without the legs and drapes it carries.
                 let hips = rig.joint(J::Hips).expect("hips");
                 let pelvis: Vec<Vec3> = world
@@ -1985,20 +1985,29 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
                             .map(move |p| at.transform_point3(p))
                     })
                     .collect();
-                // The waistband sits on the hips, not standing off them.
-                for k in 0..sectors {
-                    let band = |points: &[Vec3]| {
-                        points
-                            .iter()
-                            .filter(|p| (0.025..0.045).contains(&p.y) && in_sector(p, k))
-                            .map(|p| Vec2::new(p.x, p.z).length())
-                            .reduce(f32::max)
-                    };
-                    if let (Some(cloth), Some(body)) = (band(&skirt), band(&pelvis)) {
-                        assert!(
-                            cloth < body + 0.015,
-                            "{model:?} woman {woman} build {build}: waistband {cloth:.3} stands off the hips {body:.3}, sector {k}"
-                        );
+                // The support owns the waist fit: ordinary skirts hang
+                // on the hips, while a tucked belt seam meets the torso.
+                if rig
+                    .hip_garments
+                    .iter()
+                    .any(|panel| panel.follows_belt(skirt_root))
+                {
+                    assert_skirt_meets_emitted_belt(&world, &rig, &meshes, &skirt);
+                } else {
+                    for k in 0..sectors {
+                        let band = |points: &[Vec3]| {
+                            points
+                                .iter()
+                                .filter(|p| (0.025..0.045).contains(&p.y) && in_sector(p, k))
+                                .map(|p| Vec2::new(p.x, p.z).length())
+                                .reduce(f32::max)
+                        };
+                        if let (Some(cloth), Some(body)) = (band(&skirt), band(&pelvis)) {
+                            assert!(
+                                cloth < body + 0.015,
+                                "{model:?} woman {woman} build {build}: waistband {cloth:.3} stands off the hips {body:.3}, sector {k}"
+                            );
+                        }
                     }
                 }
                 // Cloth flares only as far as it needs to: never into a bell.
@@ -2042,6 +2051,77 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
             }
         }
     }
+}
+
+/// Compare the actual sewn edge to the emitted torso shell at the same
+/// height and direction. A lower hip-band sample is not a belt seam.
+fn assert_skirt_meets_emitted_belt(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    skirt: &[Vec3],
+) {
+    use bevy::mesh::VertexAttributeValues;
+    let torso = rig.joint(J::Torso).unwrap();
+    let torso_frame = world.get::<Transform>(torso).unwrap().compute_affine();
+    let seam_y = (geometry::BELT_BOTTOM_Y + 0.012) * anatomy::HIP_SCALE.y;
+    let mut triangles = Vec::new();
+    for child in world.get::<Children>(torso).unwrap().iter() {
+        let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("torso vertices")
+        };
+        let at = torso_frame * world.get::<Transform>(child).unwrap().compute_affine();
+        let indices: Vec<_> = mesh.indices().expect("torso triangles").iter().collect();
+        for tri in indices.as_chunks::<3>().0 {
+            let triangle = tri.map(|i| at.transform_point3(Vec3::from(points[i])));
+            if triangle.iter().any(|p| p.y < seam_y + 0.003)
+                && triangle.iter().any(|p| p.y > seam_y - 0.003)
+            {
+                triangles.push(triangle);
+            }
+        }
+    }
+    let ray = |[a, b, c]: [Vec3; 3], origin: Vec3, dir: Vec3| {
+        let e1 = b - a;
+        let e2 = c - a;
+        let h = dir.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-8 {
+            return None;
+        }
+        let q = origin - a;
+        let u = q.dot(h) / det;
+        let cross = q.cross(e1);
+        let v = dir.dot(cross) / det;
+        let t = e2.dot(cross) / det;
+        (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t > 0.0).then_some(t)
+    };
+    let mut witnessed = [false; 18];
+    for &point in skirt.iter().filter(|p| (p.y - seam_y).abs() < 0.002) {
+        let dir = point.with_y(0.0).normalize_or(Vec3::Z);
+        let reach = point.xz().length();
+        let origin = Vec3::Y * point.y;
+        let nearest = triangles
+            .iter()
+            .filter_map(|triangle| ray(*triangle, origin, dir))
+            .map(|hit| (hit - reach).abs())
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            nearest < 0.015,
+            "sewn edge {point:?} is separated from belt by {nearest:.3}"
+        );
+        let sector = ((point.x.atan2(point.z) + PI) / TAU * 18.0).floor() as usize;
+        witnessed[sector.min(17)] = true;
+    }
+    assert!(
+        witnessed.iter().all(|seen| *seen),
+        "inspect every waist sector"
+    );
 }
 
 /// Every mesh vertex under `root`, in `root`'s own space.
@@ -4670,6 +4750,194 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
 }
 
 #[test]
+fn head_slot_reuses_unchanged_body_and_preserves_hood_collar_changes() {
+    let joints = [J::Torso, J::Hips, J::ArmL, J::ArmR, J::ForeL, J::ForeR];
+    for (model, back, body_changes) in [
+        (CreatureModel::Hobgoblin, None, false),
+        (CreatureModel::Orc, None, false),
+        (CreatureModel::Human, Some("hooded-cloak"), true),
+    ] {
+        let mut gear = Equipment::default();
+        if let Some(item) = back {
+            gear.select(item).unwrap();
+        }
+        let base = Look::with_choice(
+            model,
+            31,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .equipped(gear);
+        gear.select("helm").unwrap();
+        let covered = base.clone().equipped(gear);
+        let signatures = |world: &World, rig: &Rig, meshes: &Assets<Mesh>| {
+            joints.map(|joint| {
+                surface_signature(joint_surface_samples_in(world, rig, meshes, joint, false))
+            })
+        };
+        let looks = [&base, &covered];
+        let fresh = looks.map(|look| {
+            let (world, rig, _, meshes) = spawn_one(look);
+            signatures(&world, &rig, &meshes)
+        });
+        assert_eq!(fresh[0] != fresh[1], body_changes, "{model:?}");
+        for order in [[0, 1], [1, 0]] {
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            let mut meshes = Assets::<Mesh>::default();
+            let mut world = World::new();
+            let mut draw = |index: usize| {
+                let parent = world.spawn(Transform::default()).id();
+                let mut queue = bevy::ecs::world::CommandQueue::default();
+                let rig = spawn(
+                    &mut Commands::new(&mut queue, &world),
+                    &mut library,
+                    &mut meshes,
+                    parent,
+                    looks[index],
+                );
+                queue.apply(&mut world);
+                assert_eq!(
+                    signatures(&world, &rig, &meshes),
+                    fresh[index],
+                    "{model:?} order {order:?}: body must match its fresh recipe"
+                );
+                joints.map(|joint| {
+                    world
+                        .get::<Children>(rig.joint(joint).unwrap())
+                        .unwrap()
+                        .iter()
+                        .filter_map(|child| world.get::<Mesh3d>(child).map(|m| m.0.id()))
+                        .collect::<Vec<_>>()
+                })
+            };
+            let first = draw(order[0]);
+            let second = draw(order[1]);
+            assert_eq!(first != second, body_changes, "{model:?} order {order:?}");
+        }
+    }
+}
+
+#[test]
+fn head_body_projection_tracks_back_slot_changes_in_one_warm_cache() {
+    let base = Look::with_choice(
+        CreatureModel::Human,
+        31,
+        Some(Variant {
+            woman: true,
+            ..default()
+        }),
+    );
+    let looks = [
+        [].as_slice(),
+        ["helm"].as_slice(),
+        ["hooded-cloak"].as_slice(),
+        ["hooded-cloak", "helm"].as_slice(),
+    ]
+    .map(|items| {
+        let mut gear = Equipment::default();
+        for item in items {
+            gear.select(item).unwrap();
+        }
+        base.clone().equipped(gear)
+    });
+    let draw = |look: &Look,
+                world: &mut World,
+                library: &mut PropLibrary,
+                meshes: &mut Assets<Mesh>,
+                materials: &Assets<StandardMaterial>| {
+        let parent = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let rig = spawn(
+            &mut Commands::new(&mut queue, world),
+            library,
+            meshes,
+            parent,
+            look,
+        );
+        queue.apply(world);
+        let surface = surface_signature(joint_surface_samples_in(
+            world,
+            &rig,
+            meshes,
+            J::Torso,
+            false,
+        ));
+        let mut bindings = Vec::new();
+        let mut handles = Vec::new();
+        for child in world
+            .get::<Children>(rig.joint(J::Torso).unwrap())
+            .unwrap()
+            .iter()
+        {
+            if rig.drapes.iter().any(|(entity, _)| *entity == child) {
+                continue;
+            }
+            if let (Some(mesh), Some(material)) = (
+                world.get::<Mesh3d>(child),
+                world.get::<MeshMaterial3d<StandardMaterial>>(child),
+            ) {
+                let m = materials.get(&material.0).expect("torso material");
+                bindings.push((
+                    m.base_color,
+                    m.emissive,
+                    m.metallic,
+                    m.perceptual_roughness,
+                    m.alpha_mode,
+                    m.double_sided,
+                    m.unlit,
+                    m.cull_mode,
+                ));
+                handles.push((mesh.0.id(), material.0.id()));
+            }
+        }
+        assert!(!bindings.is_empty());
+        (surface, bindings, handles)
+    };
+    let fresh = looks.each_ref().map(|look| {
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let (surface, bindings, _) = draw(
+            look,
+            &mut World::new(),
+            &mut library,
+            &mut Assets::<Mesh>::default(),
+            &materials,
+        );
+        (surface, bindings)
+    });
+    assert_eq!(
+        fresh[0], fresh[1],
+        "helm without a hood must not alter the torso"
+    );
+    assert_ne!(fresh[2], fresh[3], "helm must disown the hood collar");
+    let mut materials = Assets::<StandardMaterial>::default();
+    let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+    let mut meshes = Assets::<Mesh>::default();
+    let mut world = World::new();
+    let mut handles = [None, None, None, None];
+    for index in [1, 3, 2, 3, 1, 0, 2, 0] {
+        let (surface, bindings, ids) = draw(
+            &looks[index],
+            &mut world,
+            &mut library,
+            &mut meshes,
+            &materials,
+        );
+        assert_eq!((surface, bindings), fresh[index], "warm outfit {index}");
+        if let Some(before) = &handles[index] {
+            assert_eq!(&ids, before, "returning outfit should reuse rigid surfaces");
+        } else {
+            handles[index] = Some(ids);
+        }
+    }
+    assert_eq!(handles[0], handles[1]);
+    assert_ne!(handles[2], handles[3]);
+}
+
+#[test]
 fn equipment_head_cache_restores_crown_and_reuses_head_when_only_boots_change() {
     let mut materials = Assets::<StandardMaterial>::default();
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
@@ -5089,12 +5357,17 @@ fn explicit_walking_carriage_retains_contact_across_outfits_and_turns() {
 #[test]
 fn ordinary_skirts_clear_the_pelvis_between_waist_and_thighs() {
     use bevy::mesh::VertexAttributeValues;
-    for wardrobe in [Wardrobe::Courtier, Wardrobe::Tavern, Wardrobe::Juliet] {
+    for (model, wardrobe) in [
+        (CreatureModel::Human, Wardrobe::Courtier),
+        (CreatureModel::Human, Wardrobe::Tavern),
+        (CreatureModel::Human, Wardrobe::Juliet),
+        (CreatureModel::Medusa, Wardrobe::Native),
+    ] {
         for woman in [false, true] {
             for build in 0..3 {
                 for figure in 0..3 {
                     let look = Look::with_choice(
-                        CreatureModel::Human,
+                        model,
                         7,
                         Some(Variant {
                             woman,
@@ -5153,7 +5426,7 @@ fn ordinary_skirts_clear_the_pelvis_between_waist_and_thighs() {
                     assert!(witnesses > 100, "exercise actual cloth below waist");
                     assert!(
                     lowest > 0.0,
-                    "{wardrobe:?} woman {woman} build {build} figure {figure}: cloth penetrates pelvis by {}",
+                    "{model:?}/{wardrobe:?} woman {woman} build {build} figure {figure}: cloth penetrates pelvis by {}",
                     -lowest
                 );
                 }
@@ -7212,6 +7485,64 @@ fn medusa_crown_releases_the_gaze_smoothly_when_death_interrupts_it() {
                 *control_world.get::<Transform>(other).unwrap(),
                 "{death:?}: interrupted gaze must settle like any other death"
             );
+        }
+    }
+}
+
+#[test]
+fn medusa_death_braces_and_fans_its_crown_without_moving_attachments() {
+    let mut terminal = Vec::new();
+    for (motion, phase) in [
+        (DeathMotion::Collapse, 0.5),
+        (DeathMotion::Stagger, 0.12),
+        (DeathMotion::Dramatic, 0.37),
+    ] {
+        let (mut app, root) = animate_look(Look::of(CreatureModel::Medusa, 42), 12, |_| Vec3::ZERO);
+        let crown = |app: &App| {
+            let world = app.world();
+            world
+                .get::<Rig>(root)
+                .unwrap()
+                .segments
+                .iter()
+                .map(|segment| *world.get::<Transform>(*segment).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let native = crown(&app);
+        {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.preview_death(motion);
+            anim.dead = Some(phase);
+        }
+        app.update();
+        let beat = crown(&app);
+        for (a, b) in native.iter().zip(&beat) {
+            assert_eq!(
+                a.translation, b.translation,
+                "serpent root must stay seated"
+            );
+            assert!(b.rotation.is_finite());
+        }
+        let radial_tilt = beat
+            .iter()
+            .map(|t| {
+                let radial = t.translation.with_y(0.0).normalize_or(Vec3::Z);
+                (t.rotation * Vec3::Y).dot(radial)
+            })
+            .sum::<f32>()
+            / beat.len() as f32;
+        match motion {
+            DeathMotion::Stagger => assert!(radial_tilt < -0.06, "crown brace {radial_tilt}"),
+            DeathMotion::Dramatic => assert!(radial_tilt > 0.25, "crown fan {radial_tilt}"),
+            DeathMotion::Collapse => {}
+        }
+        app.world_mut().get_mut::<Anim>(root).unwrap().dead = Some(1.0);
+        app.update();
+        let settled = crown(&app);
+        if terminal.is_empty() {
+            terminal = settled;
+        } else {
+            assert_eq!(settled, terminal, "variants must reach one corpse pose");
         }
     }
 }

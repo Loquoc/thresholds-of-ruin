@@ -1377,6 +1377,17 @@ pub(super) fn place(
                     }
                     _ => (gather, strike, m == Some(Move::Gaze)),
                 };
+            // The crown participates in the same timed death performance
+            // as the body: a quick recoil on collapse, a contraction on
+            // the brace, then an outward fan on the theatrical flourish.
+            let (brace, flourish) = a
+                .dead
+                .map_or((0.0, 0.0), |phase| a.death_motion.beats(phase));
+            let recoil = if a.dead.is_some() && a.death_motion == DeathMotion::Collapse {
+                0.18 * 4.0 * d * (1.0 - d)
+            } else {
+                0.0
+            };
             for (i, e) in rig.segments.iter().enumerate() {
                 let f = i as f32;
                 if let Ok(mut transform) = joints.get_mut(*e) {
@@ -1388,13 +1399,24 @@ pub(super) fn place(
                     let focus = turn(-at.x.signum() * 0.92 * aim);
                     // Let the rest of the crown keep its individual weave
                     // while the four front heads momentarily hold their aim.
-                    let sway = alive * (1.0 - 0.65 * aim);
+                    let sway = alive * (1.0 - 0.65 * aim) * (1.0 - 0.35 * brace);
                     let weave = Quat::from_rotation_x((time * 1.3 + f * 0.9).sin() * 0.22 * sway)
                         * Quat::from_rotation_z((time * 1.1 + f * 1.7).cos() * 0.25 * sway)
                         * Quat::from_rotation_y((time * 2.1 + f).sin() * 0.3 * fun);
                     let rear = Quat::from_rotation_x(-0.35 * gather + 0.5 * strike - 0.32 * aim);
+                    // Rotate around each actual attachment, so the serpents
+                    // fan radially instead of all sweeping across the face.
+                    // The terminal slump stays the same for every variant.
+                    let reaction = if recoil == 0.0 && brace == 0.0 && flourish == 0.0 {
+                        Quat::IDENTITY
+                    } else {
+                        let radial = at.with_y(0.0).normalize_or(Vec3::Z);
+                        let death_fan = recoil - 0.15 * brace
+                            + flourish * (0.40 + 0.045 * (time * 9.0 + f * 1.7).sin());
+                        Quat::from_axis_angle(Vec3::Y.cross(radial), death_fan)
+                    };
                     let slump = Quat::from_rotation_x(1.1 * d);
-                    transform.rotation = slump * focus * rear * weave;
+                    transform.rotation = slump * focus * rear * reaction * weave;
                 }
             }
             true

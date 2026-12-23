@@ -1,0 +1,357 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    740,
+    620
+  ],
+  "actors": [
+    {
+      "id": "man-slender",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 0,
+        "hair": 2
+      },
+      "outfit": "maiden",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "man-sturdy",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "maiden",
+      "equipment": [],
+      "position": [
+        4,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "woman-slender",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "hair": 2
+      },
+      "outfit": "maiden",
+      "equipment": [],
+      "position": [
+        8,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "woman-sturdy",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "maiden",
+      "equipment": [],
+      "position": [
+        12,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "man-slender",
+      "position": [
+        0.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        0,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "man-sturdy",
+      "position": [
+        4.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        4,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "woman-slender",
+      "position": [
+        8.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        8,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "woman-sturdy",
+      "position": [
+        12.16,
+        1.0,
+        2.45
+      ],
+      "target": [
+        12,
+        0.38,
+        0.22
+      ],
+      "fov_degrees": 41
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "man-slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "man-sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "woman-slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "woman-sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "man-slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "man-sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "woman-slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "woman-sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 60,
+      "actor": "man-slender",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    },
+    {
+      "tick": 60,
+      "actor": "man-sturdy",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    },
+    {
+      "tick": 60,
+      "actor": "woman-slender",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    },
+    {
+      "tick": 60,
+      "actor": "woman-sturdy",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "man-slender",
+      "name": "man-slender-8"
+    },
+    {
+      "tick": 8,
+      "camera": "man-sturdy",
+      "name": "man-sturdy-8"
+    },
+    {
+      "tick": 8,
+      "camera": "woman-slender",
+      "name": "woman-slender-8"
+    },
+    {
+      "tick": 8,
+      "camera": "woman-sturdy",
+      "name": "woman-sturdy-8"
+    },
+    {
+      "tick": 25,
+      "camera": "man-slender",
+      "name": "man-slender-25"
+    },
+    {
+      "tick": 25,
+      "camera": "man-sturdy",
+      "name": "man-sturdy-25"
+    },
+    {
+      "tick": 25,
+      "camera": "woman-slender",
+      "name": "woman-slender-25"
+    },
+    {
+      "tick": 25,
+      "camera": "woman-sturdy",
+      "name": "woman-sturdy-25"
+    },
+    {
+      "tick": 48,
+      "camera": "man-slender",
+      "name": "man-slender-48"
+    },
+    {
+      "tick": 48,
+      "camera": "man-sturdy",
+      "name": "man-sturdy-48"
+    },
+    {
+      "tick": 48,
+      "camera": "woman-slender",
+      "name": "woman-slender-48"
+    },
+    {
+      "tick": 48,
+      "camera": "woman-sturdy",
+      "name": "woman-sturdy-48"
+    },
+    {
+      "tick": 117,
+      "camera": "man-slender",
+      "name": "man-slender-117"
+    },
+    {
+      "tick": 117,
+      "camera": "man-sturdy",
+      "name": "man-sturdy-117"
+    },
+    {
+      "tick": 117,
+      "camera": "woman-slender",
+      "name": "woman-slender-117"
+    },
+    {
+      "tick": 117,
+      "camera": "woman-sturdy",
+      "name": "woman-sturdy-117"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

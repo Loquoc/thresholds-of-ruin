@@ -980,7 +980,7 @@ fn present_pose(
         let pressure = rig
             .hip_garments
             .iter()
-            .filter_map(|panel| panel.leg_relief)
+            .filter_map(skirt_motion::Panel::leg_relief)
             .map(|profile| profile.pose_weight(cloth_travel))
             .fold(0.0_f32, f32::max);
         let relief = (anim.dead.is_none() && pressure > 0.0).then(|| {
@@ -1047,6 +1047,7 @@ fn present_pose(
             &mut rig.aprons,
             rig.robe.as_ref(),
             &support,
+            &rig.hip_garments,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
         );
@@ -4506,6 +4507,13 @@ fn place_segments(
                 };
                 (flare, gather, reach)
             });
+            // The rare dramatic death has one last surge before the same
+            // extinguishing/scattering pose. Reuse the existing core, aura
+            // and flame charge rather than replaying a gameplay effect.
+            let last_surge = a
+                .dead
+                .map_or(0.0, |phase| 2.0 * a.death_motion.beats(phase).1);
+            let flare = flare.max(last_surge);
             // The core braces instead of lunging with the reaching fan.
             let body_strike = if freezing_touch { 0.34 * reach } else { strike };
             let live_core = Vec3::new(

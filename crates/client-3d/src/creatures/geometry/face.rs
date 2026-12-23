@@ -27,7 +27,12 @@ pub(in crate::creatures) struct FaceShape {
     /// How far the mouth corners lift, and how far one side does.
     pub smile: f32,
     pub smirk: f32,
+    /// Front meshing limit follows the anatomical projection of the nose.
+    front_bound: f32,
 }
+
+const TROLL_NOSE_CENTER: Vec3 = Vec3::new(0.0, 0.126, 0.122);
+const TROLL_NOSE_RADII: Vec3 = Vec3::new(0.034, 0.025, 0.036);
 
 pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     let fem = l.v.woman;
@@ -68,6 +73,7 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         jaw *= Vec3::new(1.12, 0.96, 1.04);
     }
     let mut head = Sculpt::default();
+    let mut front_bound = 0.14_f32;
     let cranium = super::super::anatomy::HumanoidCranium::STANDARD;
     head.add(Ellipsoid(cranium.center, cranium.radii), 0.0)
         .add(Ellipsoid(Vec3::new(0.0, 0.112, 0.025), jaw), 0.022)
@@ -143,7 +149,38 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         ),
         0.012,
     );
-    if l.style == Style::Hobgoblin {
+    if l.style == Style::Troll {
+        // A broad bulb still gives the troll its recognizable ruddy nose,
+        // but the bridge and wings grow out of the sculpted face. The same
+        // surface now supports the nostrils, skin pigment and headwear fit.
+        front_bound = front_bound.max(TROLL_NOSE_CENTER.z + TROLL_NOSE_RADII.z + 0.012);
+        head.add(
+            Capsule(
+                Vec3::new(0.0, 0.176, 0.092),
+                Vec3::new(0.0, 0.137, 0.114),
+                0.009,
+                0.015,
+            ),
+            0.014,
+        )
+        .add(Ellipsoid(TROLL_NOSE_CENTER, TROLL_NOSE_RADII), 0.013);
+        for side in [-1.0f32, 1.0] {
+            head.add(
+                Ellipsoid(
+                    Vec3::new(side * 0.025, 0.120, 0.113),
+                    Vec3::new(0.017, 0.012, 0.022),
+                ),
+                0.009,
+            )
+            .carve(
+                Ellipsoid(
+                    Vec3::new(side * 0.018, 0.117, 0.146),
+                    Vec3::new(0.009, 0.006, 0.012),
+                ),
+                0.003,
+            );
+        }
+    } else if l.style == Style::Hobgoblin {
         // A low, broad bridge is part of the cheek and brow sculpt, not a
         // separate ball in front of the face. Keep it under the visor.
         head.add(
@@ -350,6 +387,7 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         mouth_width,
         smile: if reaper { -0.006 } else { smile },
         smirk: if reaper { 0.001 } else { smirk },
+        front_bound,
     }
 }
 
@@ -382,13 +420,57 @@ fn fitted_upper_canines(
     }
 }
 
+/// A feathered mark in the head's face plane. The mesh supplies the actual
+/// skin surface; the recipe describes only the pigment's location, shape
+/// and tilt. This avoids floating pieces on different jaw or cheek builds.
+fn face_patch(at: Vec2, center: Vec2, radii: Vec2, shear: f32) -> f32 {
+    let d = at - center;
+    let span = Vec2::new(d.x - shear * d.y, d.y) / radii;
+    1.0 - super::surface::pigment_edge(span.length_squared(), 0.85, 0.40)
+}
+
 fn weathered_brow(at: Vec3, normal: Vec3) -> f32 {
     use super::surface::pigment_edge;
     // A thin angled mark on the same forehead surface as the rest of the
     // skin. Facing limits the pigment to the temple rather than the scalp.
-    let y = at.y - 0.199;
-    let span = Vec2::new((at.x + 0.058 - 0.50 * y) / 0.015, y / 0.029);
-    (1.0 - pigment_edge(span.length_squared(), 0.85, 0.40)) * pigment_edge(normal.z, 0.23, 0.17)
+    face_patch(
+        at.truncate(),
+        Vec2::new(-0.058, 0.199),
+        Vec2::new(0.015, 0.029),
+        0.50,
+    ) * pigment_edge(normal.z, 0.23, 0.17)
+}
+
+fn troll_nose_pigment(at: Vec3) -> f32 {
+    face_patch(
+        at.truncate(),
+        TROLL_NOSE_CENTER.truncate(),
+        Vec2::new(0.042, 0.035),
+        0.0,
+    ) * super::surface::pigment_edge(at.z, 0.119, 0.021)
+}
+
+fn leprechaun_blush(at: Vec3, normal: Vec3) -> f32 {
+    let face = Vec2::new(at.x.abs(), at.y);
+    face_patch(face, Vec2::new(0.060, 0.125), Vec2::new(0.023, 0.018), 0.20)
+        * super::surface::pigment_edge(normal.z, 0.23, 0.17)
+}
+
+fn medusa_scale_markings(at: Vec3, normal: Vec3) -> f32 {
+    use super::surface::pigment_edge;
+    let face = Vec2::new(at.x.abs(), at.y);
+    // Short staggered scales taper down the temple, with a softer edge
+    // than a separate flat piece. Side-facing cheek skin is included,
+    // but not the back of the head or the ear's rear surface.
+    let pattern = (0..6).fold(0.0f32, |mask, k| {
+        mask.max(face_patch(
+            face,
+            Vec2::new(0.074 + 0.006 * (k % 2) as f32, 0.202 - 0.018 * k as f32),
+            Vec2::new(0.010, 0.0075),
+            -0.22,
+        ))
+    });
+    pattern * pigment_edge(at.z, 0.025, 0.02) * pigment_edge(normal.z, 0.05, 0.20)
 }
 
 #[cfg(test)]
@@ -403,6 +485,25 @@ fn zombie_brow_mark_is_angled_local_and_front_facing() {
             > weathered_brow(center + Vec3::new(-0.010, 0.020, 0.0), Vec3::Z)
     );
     assert!((0.1..0.9).contains(&weathered_brow(center + Vec3::X * 0.014, Vec3::Z)));
+}
+
+#[cfg(test)]
+#[test]
+fn facial_pigment_marks_follow_the_front_surface_without_back_bleed() {
+    for side in [-1.0f32, 1.0] {
+        let cheek = Vec3::new(side * 0.060, 0.125, 0.085);
+        let temple = Vec3::new(side * 0.074, 0.202, 0.055);
+        assert_eq!(leprechaun_blush(cheek, Vec3::Z), 1.0);
+        assert_eq!(leprechaun_blush(cheek, -Vec3::Z), 0.0);
+        assert!((0.1..0.9).contains(&leprechaun_blush(cheek + Vec3::X * side * 0.021, Vec3::Z,)));
+        assert_eq!(leprechaun_blush(Vec3::new(0.0, 0.125, 0.085), Vec3::Z), 0.0);
+        assert!(medusa_scale_markings(temple, Vec3::Z) > 0.9);
+        assert_eq!(medusa_scale_markings(temple.with_z(-0.055), -Vec3::Z), 0.0);
+        assert_eq!(
+            medusa_scale_markings(Vec3::new(0.0, 0.202, 0.085), Vec3::Z),
+            0.0
+        );
+    }
 }
 
 /// Pigment and expression belong to the wearer. Changing armor or livery
@@ -479,6 +580,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         mouth_width,
         smile,
         smirk,
+        front_bound,
     } = face_shape(l, nose);
     let mouth_height = |x: f32| {
         let span = (x.abs() / mouth_width).min(1.0);
@@ -507,7 +609,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         &mut p.skin,
         Vec3::new(-0.125, 0.0, -0.13)
             .min(EarAnatomy::default().center(-1.0) - EarAnatomy::default().radii),
-        Vec3::new(0.125, 0.3, 0.14)
+        Vec3::new(0.125, 0.3, front_bound)
             .max(EarAnatomy::default().center(1.0) + EarAnatomy::default().radii),
         0.0055,
         &|at, normal| {
@@ -550,13 +652,24 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
             } else {
                 skin.lerp(lips, lip)
             };
-            let base = if l.style == Style::Zombie {
-                base.lerp(
+            let base = match l.style {
+                Style::Zombie => base.lerp(
                     Vec3::new(0.32, 0.15, 0.12),
                     weathered_brow(at, normal) * 0.78,
-                )
-            } else {
-                base
+                ),
+                Style::Leprechaun => base.lerp(
+                    face.lerp(Vec3::new(0.85, 0.42, 0.38), 0.58),
+                    leprechaun_blush(at, normal),
+                ),
+                Style::Medusa => base.lerp(
+                    face * Vec3::new(0.70, 0.79, 0.65),
+                    medusa_scale_markings(at, normal) * 0.86,
+                ),
+                Style::Troll => base.lerp(
+                    face.lerp(Vec3::new(0.82, 0.36, 0.28), 0.74),
+                    troll_nose_pigment(at),
+                ),
+                _ => base,
             };
             base * mottle
         },
@@ -1275,6 +1388,32 @@ pub(super) fn face_support(look: &Look) -> Builder {
 #[cfg(test)]
 mod hobgoblin_portrait_tests {
     use super::*;
+
+    #[test]
+    fn troll_nose_is_a_connected_broad_sculpt_with_local_pigment() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Troll,
+                    31,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let shape = face_shape(&look, false);
+                let (tip, _) = torso_surface_frame(&shape.form, Vec2::new(0.0, 0.13), true);
+                let (bridge, _) = torso_surface_frame(&shape.form, Vec2::new(0.0, 0.148), true);
+                assert!((0.148..0.166).contains(&tip.z), "tip: {tip:?}");
+                assert!(bridge.z > 0.113, "bridge: {bridge:?}");
+                assert!(shape.front_bound > tip.z + 0.0055);
+                assert!(shape.form.distance(Vec3::new(0.0, 0.143, 0.103)) < 0.0);
+                assert!(troll_nose_pigment(tip) > 0.9);
+                assert_eq!(troll_nose_pigment(Vec3::new(0.075, 0.13, 0.06)), 0.0);
+            }
+        }
+    }
 
     #[test]
     fn dungeon_portraits_lift_both_outer_corners_and_keep_the_iris_visible() {

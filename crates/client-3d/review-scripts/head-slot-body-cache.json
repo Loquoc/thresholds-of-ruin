@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    960,
+    650
+  ],
+  "actors": [
+    {
+      "id": "hobgoblin",
+      "model": "Hobgoblin",
+      "seed": 31,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.82,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "orc",
+      "model": "Orc",
+      "seed": 31,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "hooded",
+      "model": "Human",
+      "seed": 31,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [
+        "hooded-cloak"
+      ],
+      "position": [
+        0.82,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.86,
+        3.15
+      ],
+      "target": [
+        0,
+        0.45,
+        0
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.4,
+        0.98,
+        2.9
+      ],
+      "target": [
+        0,
+        0.45,
+        0
+      ],
+      "fov_degrees": 35
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "hobgoblin",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "orc",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "hooded",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "hooded-cloak",
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "hobgoblin",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "orc",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 25,
+      "actor": "hooded",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "hooded-cloak",
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 40,
+      "actor": "hobgoblin",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 40,
+      "actor": "orc",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 40,
+      "actor": "hooded",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "hooded-cloak"
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "native-front",
+      "camera": "front"
+    },
+    {
+      "tick": 0,
+      "name": "native-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 14,
+      "name": "helm-front",
+      "camera": "front"
+    },
+    {
+      "tick": 14,
+      "name": "helm-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 29,
+      "name": "fedora-front",
+      "camera": "front"
+    },
+    {
+      "tick": 29,
+      "name": "fedora-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 44,
+      "name": "restored-front",
+      "camera": "front"
+    },
+    {
+      "tick": 44,
+      "name": "restored-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

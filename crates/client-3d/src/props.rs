@@ -2975,6 +2975,19 @@ impl Builder {
         }
     }
 
+    /// Scope ellipsoid sampling to the detail of one attachment, without
+    /// changing how neighboring parts are tessellated or shaded.
+    pub(crate) fn with_blob_resolution(
+        &mut self,
+        resolution: (usize, usize),
+        emit: impl FnOnce(&mut Self),
+    ) {
+        assert!(resolution.0 >= 2 && resolution.1 >= 3);
+        let previous = std::mem::replace(&mut self.res, resolution);
+        emit(self);
+        self.res = previous;
+    }
+
     /// A lumpy low-poly ellipsoid.
     pub(crate) fn blob(&mut self, center: Vec3, radii: Vec3, key: u64, jitter: f32, color: Vec3) {
         self.blob_painted(center, radii, key, jitter, &|_, _| color);
@@ -3056,6 +3069,25 @@ impl Builder {
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
     ) {
         self.tube_framed(path, radii, sides, paint, None);
+    }
+
+    /// Uniform pigment needs only the geometric curvature samples. Keep
+    /// the same default carried frame as a painted tube.
+    pub(crate) fn tube_uniform(
+        &mut self,
+        path: &[Vec3],
+        radii: &[Vec2],
+        sides: usize,
+        color: Vec3,
+    ) {
+        self.tube_ends(
+            path,
+            radii,
+            sides,
+            TubePaint::Linear([color; 2]),
+            None,
+            TubeStyle::Closed,
+        );
     }
 
     /// A tube whose first radius (across) starts along `across` rather than

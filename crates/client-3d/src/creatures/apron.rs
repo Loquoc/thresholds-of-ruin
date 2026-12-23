@@ -59,59 +59,133 @@ impl Panel {
 
 /// Clip an actual support face to one projected cloth face. Interpolated Z is
 /// retained: a distant vertex of a crossing knee triangle cannot inflate cloth.
-fn intersection(mut polygon: Vec<Vec3>, cloth: [Vec3; 3]) -> Vec<Vec3> {
+fn intersection(support: [Vec3; 3], cloth: [Vec3; 3]) -> impl Iterator<Item = Vec3> {
+    // Three clipping edges; even if degenerate or coincident points double
+    // at every edge, three initial vertices can yield at most 24 entries.
+    // Preserve the old winding, interpolation and point order without
+    // allocating a polygon per overlapping triangle pair.
+    let mut polygon = [Vec3::ZERO; 24];
+    polygon[..3].copy_from_slice(&support);
+    let mut len = 3;
     let winding = (cloth[1] - cloth[0])
         .truncate()
         .perp_dot((cloth[2] - cloth[0]).truncate())
         .signum();
     if winding == 0.0 {
-        return Vec::new();
+        return polygon.into_iter().take(0);
     }
     for edge in 0..3 {
         let a = cloth[edge].truncate();
         let b = cloth[(edge + 1) % 3].truncate();
         let distance = |p: Vec3| (b - a).perp_dot(p.truncate() - a) * winding;
-        let mut out = Vec::new();
-        for i in 0..polygon.len() {
+        let mut out = [Vec3::ZERO; 24];
+        let mut count = 0;
+        for i in 0..len {
             let p = polygon[i];
-            let q = polygon[(i + 1) % polygon.len()];
+            let q = polygon[(i + 1) % len];
             let dp = distance(p);
             let dq = distance(q);
             if dp >= 0.0 {
-                out.push(p);
+                out[count] = p;
+                count += 1;
             }
             if (dp >= 0.0) != (dq >= 0.0) {
-                out.push(p.lerp(q, dp / (dp - dq)));
+                out[count] = p.lerp(q, dp / (dp - dq));
+                count += 1;
             }
         }
         polygon = out;
-        if polygon.is_empty() {
+        len = count;
+        if len == 0 {
             break;
         }
     }
-    polygon
+    polygon.into_iter().take(len)
 }
-fn plane_depth(tri: [Vec3; 3], xy: Vec2) -> Option<f32> {
-    let [a, b, c] = tri;
-    let v = (b - a).truncate();
-    let w = (c - a).truncate();
-    let q = xy - a.truncate();
-    let d = v.perp_dot(w);
-    (d.abs() > 1e-10)
-        .then(|| a.z + q.perp_dot(w) / d * (b.z - a.z) + v.perp_dot(q) / d * (c.z - a.z))
+/// The projected plane is invariant during a single cloth-face query.
+/// Keep the same arithmetic/order as the scalar depth calculation.
+struct ContactPlane {
+    a: Vec3,
+    v: Vec2,
+    w: Vec2,
+    det: f32,
+    dz_b: f32,
+    dz_c: f32,
 }
-fn cells(tri: [Vec3; 3]) -> impl Iterator<Item = (i32, i32)> {
-    let lo = tri
-        .into_iter()
-        .fold(Vec2::splat(f32::INFINITY), |a, p| a.min(p.truncate()));
-    let hi = tri
-        .into_iter()
-        .fold(Vec2::splat(f32::NEG_INFINITY), |a, p| a.max(p.truncate()));
-    let x0 = (lo.x / CELL).floor() as i32;
-    let x1 = (hi.x / CELL).floor() as i32;
-    let y0 = (lo.y / CELL).floor() as i32;
-    let y1 = (hi.y / CELL).floor() as i32;
-    (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+
+impl ContactPlane {
+    fn new(tri: [Vec3; 3]) -> Option<Self> {
+        let [a, b, c] = tri;
+        let v = (b - a).truncate();
+        let w = (c - a).truncate();
+        let det = v.perp_dot(w);
+        (det.abs() > 1e-10).then_some(Self {
+            a,
+            v,
+            w,
+            det,
+            dz_b: b.z - a.z,
+            dz_c: c.z - a.z,
+        })
+    }
+
+    fn depth(&self, xy: Vec2) -> f32 {
+        let q = xy - self.a.truncate();
+        self.a.z
+            + q.perp_dot(self.w) / self.det * self.dz_b
+            + self.v.perp_dot(q) / self.det * self.dz_c
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FaceBounds {
+    low: Vec3,
+    high: Vec3,
+}
+
+impl FaceBounds {
+    fn new(tri: [Vec3; 3]) -> Self {
+        let [a, b, c] = tri;
+        Self {
+            low: a.min(b).min(c),
+            high: a.max(b).max(c),
+        }
+    }
+
+    fn may_contact(self, support: Self) -> bool {
+        // A projected support point is a convex combination of its
+        // triangle vertices; it cannot exceed the support's max Z.
+        // Likewise the apron plane within its own triangle cannot be
+        // shallower than min Z. Leave a conservative rounding allowance.
+        const EPS: f32 = 0.00001;
+        support.high.x + EPS >= self.low.x
+            && self.high.x + EPS >= support.low.x
+            && support.high.y + EPS >= self.low.y
+            && self.high.y + EPS >= support.low.y
+            && support.high.z + GAP + EPS >= self.low.z
+    }
+
+    fn cells(self) -> impl Iterator<Item = (i32, i32)> {
+        let x0 = (self.low.x / CELL).floor() as i32;
+        let x1 = (self.high.x / CELL).floor() as i32;
+        let y0 = (self.low.y / CELL).floor() as i32;
+        let y1 = (self.high.y / CELL).floor() as i32;
+        (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+    }
+}
+fn slope_majorant(xy: &[Vec2], required: &[f32]) -> Vec<f32> {
+    // Zero-demand nodes can never improve the outward-only maximum (it
+    // starts at zero). Most resting or lightly moving aprons have very few
+    // active contacts, so avoid distance calculations for every pair.
+    let active: Vec<_> = xy.iter().zip(required).filter(|(_, d)| **d > 0.0).collect();
+    xy.iter()
+        .map(|point| {
+            active
+                .iter()
+                .map(|(q, d)| **d - 1.25 * point.distance(**q))
+                .fold(0.0, f32::max)
+        })
+        .collect()
 }
 fn solve(
     base: &[Vec3],
@@ -140,20 +214,34 @@ fn solve(
         });
         group.push(index);
     }
+    // Dynamic inner panels may cover the entire hips. Only broad-phase cells
+    // inside the displayed apron projection can contribute to this solve.
+    let low = xy.iter().fold(Vec2::splat(f32::INFINITY), |a, p| a.min(*p));
+    let high = xy
+        .iter()
+        .fold(Vec2::splat(f32::NEG_INFINITY), |a, p| a.max(*p));
+    let low = (low / CELL).floor().as_ivec2();
+    let high = (high / CELL).floor().as_ivec2();
+    let support_bounds: Vec<_> = support.iter().copied().map(FaceBounds::new).collect();
     let mut bins: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    for (i, tri) in support.iter().enumerate() {
-        for cell in cells(*tri) {
+    for (i, bounds) in support_bounds.iter().copied().enumerate() {
+        for cell in bounds
+            .cells()
+            .filter(|&(x, y)| x >= low.x && x <= high.x && y >= low.y && y <= high.y)
+        {
             bins.entry(cell).or_default().push(i);
         }
     }
     let mut required = vec![0.0f32; xy.len()];
+    let mut candidates = Vec::new();
     for face in faces {
         let tri = face.map(|i| base[i]);
-        if plane_depth(tri, tri[0].truncate()).is_none() {
+        let Some(plane) = ContactPlane::new(tri) else {
             continue;
-        }
-        let mut candidates = Vec::new();
-        for cell in cells(tri) {
+        };
+        let bounds = FaceBounds::new(tri);
+        candidates.clear();
+        for cell in bounds.cells() {
             if let Some(v) = bins.get(&cell) {
                 candidates.extend(v.iter().copied());
             }
@@ -161,10 +249,12 @@ fn solve(
         candidates.sort_unstable();
         candidates.dedup();
         let mut shift = 0.0f32;
-        for index in candidates {
-            for p in intersection(support[index].to_vec(), tri) {
-                shift = shift
-                    .max(p.z + GAP - plane_depth(tri, p.truncate()).expect("nondegenerate face"));
+        for &index in &candidates {
+            if !bounds.may_contact(support_bounds[index]) {
+                continue;
+            }
+            for p in intersection(support[index], tri) {
+                shift = shift.max(p.z + GAP - plane.depth(p.truncate()));
             }
         }
         if shift > 0.0 {
@@ -176,15 +266,7 @@ fn solve(
     // An outward-only slope-limited majorant spreads a local knee demand
     // without averaging below contact, translating the whole apron or moving
     // its waist/hem. Shared XY nodes preserve seams and front/back thickness.
-    let smooth: Vec<_> = xy
-        .iter()
-        .map(|p| {
-            xy.iter()
-                .zip(&required)
-                .map(|(q, d)| d - 1.25 * p.distance(*q))
-                .fold(0.0f32, f32::max)
-        })
-        .collect();
+    let smooth = slope_majorant(&xy, &required);
     if pinned.iter().zip(&smooth).any(|(pin, d)| *pin && *d > 1e-6) {
         return Err("posed support conflicts with pinned apron waist");
     }
@@ -202,6 +284,7 @@ pub(super) fn place(
     panels: &mut [Panel],
     robe: Option<&super::robe::RobeRig>,
     support: &[visual_contact::PosedTriangles],
+    inner: &[super::skirt_motion::Panel],
     frame: impl Fn(Entity) -> Option<Affine3A>,
     meshes: &mut Assets<Mesh>,
 ) {
@@ -210,7 +293,7 @@ pub(super) fn place(
             continue;
         };
         let inverse = transform.inverse();
-        let posed: Vec<_> = support
+        let mut posed: Vec<_> = support
             .iter()
             .flat_map(|part| {
                 let xf = inverse * part.transform;
@@ -219,6 +302,11 @@ pub(super) fn place(
                     .map(move |tri| tri.map(|p| xf.transform_point3(p)))
             })
             .collect();
+        // The hip fit has already published its rendered points. Add the
+        // inner garment contact before borrowing the independent apron mesh.
+        for garment in inner {
+            garment.append_relief_contact(&frame, inverse, meshes, &mut posed);
+        }
         let Some(mut mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
         };
@@ -398,6 +486,213 @@ mod tests {
         assert!(results.iter().all(|(_,gap,_)| *gap<=-0.003),"rendered knee must remain behind apron back face with3mm directional clearance: {results:?}");
     }
     #[test]
+    fn apron_follows_actual_retained_skirt_faces_through_walk_and_strike() {
+        use crate::creatures::skirt_contact_tests::{paired_walk_strike_poses, spawn_fixture};
+        let mut failures = Vec::new();
+        for wardrobe in [
+            Wardrobe::Maiden,
+            Wardrobe::Sarong,
+            Wardrobe::Tavern,
+            Wardrobe::Juliet,
+            Wardrobe::Pirate,
+        ] {
+            let mut equipment = Equipment::default();
+            equipment.select("apron").unwrap();
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    build: 2,
+                    ..default()
+                }),
+            )
+            .dressed(wardrobe)
+            .equipped(equipment);
+            let (world, root) = spawn_fixture(&look, 42);
+            let (mut control, control_root) = spawn_fixture(&look, 42);
+            let mut control_rig = control.get_mut::<Rig>(control_root).unwrap();
+            control_rig.aprons.clear();
+            control_rig.hip_garments.clear();
+            let mut samples = Vec::new();
+            paired_walk_strike_poses(
+                (world, root),
+                (control, control_root),
+                "apron over skirt",
+                |world, root, tick| {
+                    let rig = world.get::<Rig>(root).unwrap();
+                    assert!(rig.hip_garments.iter().any(|p| p.leg_relief().is_some()));
+                    let panel = rig.aprons[0].entity;
+                    let inverse = world
+                        .get::<GlobalTransform>(panel)
+                        .unwrap()
+                        .affine()
+                        .inverse();
+                    let apron = triangles(world, panel, inverse);
+                    let inner: Vec<_> = rig
+                        .skirt_layers
+                        .iter()
+                        .copied()
+                        .filter(|e| *e != panel)
+                        .flat_map(|e| triangles(world, e, inverse))
+                        .collect();
+                    assert!(inner.len() > 100);
+                    let mut worst = f32::NEG_INFINITY;
+                    let mut overlap = 0;
+                    for tri in inner {
+                        for point in [tri[0], tri[1], tri[2], (tri[0] + tri[1] + tri[2]) / 3.0] {
+                            // The upper sewn attachment has its own static fit.
+                            if point.y >= super::PIN_Y {
+                                continue;
+                            }
+                            if let Some(back) = apron
+                                .iter()
+                                .filter_map(|face| depth(*face, point.truncate()))
+                                .reduce(f32::min)
+                            {
+                                overlap += 1;
+                                worst = worst.max(point.z - back);
+                            }
+                        }
+                    }
+                    assert!(overlap > 100, "{wardrobe:?}: actual inner cloth overlap");
+                    samples.push((tick, worst, rig.aprons[0].rejected(), overlap));
+                },
+            );
+            if !samples
+                .iter()
+                .all(|(_, gap, rejected, _)| *gap <= -0.003 && *rejected == 0)
+            {
+                failures.push(format!("{wardrobe:?}: {samples:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn bounded_face_clipping_and_sparse_majorant_match_the_dense_oracles() {
+        fn reference_clip(mut polygon: Vec<Vec3>, cloth: [Vec3; 3]) -> Vec<Vec3> {
+            let winding = (cloth[1] - cloth[0])
+                .truncate()
+                .perp_dot((cloth[2] - cloth[0]).truncate())
+                .signum();
+            if winding == 0.0 {
+                return Vec::new();
+            }
+            for edge in 0..3 {
+                let a = cloth[edge].truncate();
+                let b = cloth[(edge + 1) % 3].truncate();
+                let distance = |p: Vec3| (b - a).perp_dot(p.truncate() - a) * winding;
+                let mut out = Vec::new();
+                for i in 0..polygon.len() {
+                    let p = polygon[i];
+                    let q = polygon[(i + 1) % polygon.len()];
+                    let dp = distance(p);
+                    let dq = distance(q);
+                    if dp >= 0.0 {
+                        out.push(p);
+                    }
+                    if (dp >= 0.0) != (dq >= 0.0) {
+                        out.push(p.lerp(q, dp / (dp - dq)));
+                    }
+                }
+                polygon = out;
+                if polygon.is_empty() {
+                    break;
+                }
+            }
+            polygon
+        }
+        let mut state = 0x42u32;
+        let mut component = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((state >> 24) as f32 - 128.0) / 128.0
+        };
+        for _ in 0..1024 {
+            let support = std::array::from_fn(|_| Vec3::new(component(), component(), component()));
+            let cloth = std::array::from_fn(|_| Vec3::new(component(), component(), component()));
+            let expected = reference_clip(support.to_vec(), cloth);
+            let actual: Vec<_> = super::intersection(support, cloth).collect();
+            assert_eq!(actual, expected);
+        }
+        // Exact vertices on the clip edges and degenerate faces matter as
+        // much as random triangles, especially for shared garment seams.
+        let shape = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        for cloth in [shape, [shape[0], shape[2], shape[1]], [Vec3::ZERO; 3]] {
+            assert_eq!(
+                super::intersection(shape, cloth).collect::<Vec<_>>(),
+                reference_clip(shape.to_vec(), cloth),
+            );
+        }
+        let xy: Vec<_> = (0..48)
+            .map(|i| Vec2::new(i as f32 * 0.007, (i % 7) as f32 * 0.022))
+            .collect();
+        for stride in [1, 3, 19, 100] {
+            let required: Vec<_> = (0..xy.len())
+                .map(|i| {
+                    if i % stride == 0 {
+                        (i % 5) as f32 * 0.02
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            let expected: Vec<_> = xy
+                .iter()
+                .map(|p| {
+                    xy.iter()
+                        .zip(&required)
+                        .map(|(q, d)| d - 1.25 * p.distance(*q))
+                        .fold(0.0_f32, f32::max)
+                })
+                .collect();
+            assert_eq!(super::slope_majorant(&xy, &required), expected);
+        }
+    }
+
+    #[test]
+    fn face_bounds_only_cull_noncontributing_support_and_plane_depth_stays_exact() {
+        fn reference_depth(tri: [Vec3; 3], xy: Vec2) -> Option<f32> {
+            let [a, b, c] = tri;
+            let v = (b - a).truncate();
+            let w = (c - a).truncate();
+            let q = xy - a.truncate();
+            let d = v.perp_dot(w);
+            (d.abs() > 1e-10)
+                .then(|| a.z + q.perp_dot(w) / d * (b.z - a.z) + v.perp_dot(q) / d * (c.z - a.z))
+        }
+        let mut state = 0x8772u32;
+        let mut component = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((state >> 24) as f32 - 128.0) / 128.0
+        };
+        let mut culled = 0;
+        let mut contributing = 0;
+        for _ in 0..4096 {
+            let support = std::array::from_fn(|_| Vec3::new(component(), component(), component()));
+            let cloth = std::array::from_fn(|_| Vec3::new(component(), component(), component()));
+            let Some(plane) = super::ContactPlane::new(cloth) else {
+                continue;
+            };
+            let mut shift = 0.0_f32;
+            for point in super::intersection(support, cloth) {
+                let expected = reference_depth(cloth, point.truncate()).unwrap();
+                assert_eq!(plane.depth(point.truncate()), expected);
+                shift = shift.max(point.z + super::GAP - expected);
+            }
+            if !super::FaceBounds::new(cloth).may_contact(super::FaceBounds::new(support)) {
+                culled += 1;
+                assert_eq!(shift, 0.0, "nonconservative contact bound");
+            }
+            contributing += usize::from(shift > 0.0);
+        }
+        assert!(
+            culled > 100 && contributing > 100,
+            "both branches exercised"
+        );
+    }
+
+    #[test]
     fn face_interior_support_preserves_duplicates_back_thickness_and_pins() {
         let base = vec![
             Vec3::new(-0.1, -0.2, 0.2),
@@ -516,6 +811,7 @@ mod tests {
                         &mut rig.aprons,
                         rig.robe.as_ref(),
                         supports,
+                        &[],
                         |_| Some(Affine3A::IDENTITY),
                         &mut meshes,
                     );
@@ -585,6 +881,7 @@ mod tests {
             &mut first.aprons,
             None,
             std::slice::from_ref(&support),
+            &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
         );
@@ -610,6 +907,7 @@ mod tests {
             &mut first.aprons,
             None,
             std::slice::from_ref(&support),
+            &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
         );
@@ -622,6 +920,7 @@ mod tests {
             &mut first.aprons,
             None,
             std::slice::from_ref(&support),
+            &[],
             |e| (e == entity).then_some(Affine3A::from_translation(Vec3::NEG_Z * 0.03)),
             &mut meshes,
         );
@@ -633,6 +932,7 @@ mod tests {
         super::place(
             &mut first.aprons,
             None,
+            &[],
             &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
@@ -701,6 +1001,7 @@ mod tests {
             &mut rig.aprons,
             rig.robe.as_ref(),
             std::slice::from_ref(&support),
+            &[],
             |e| (e == entity).then_some(frame),
             &mut meshes,
         );
@@ -744,6 +1045,7 @@ mod tests {
         super::place(
             &mut rig.aprons,
             rig.robe.as_ref(),
+            &[],
             &[],
             |e| (e == entity).then_some(frame),
             &mut meshes,

@@ -418,31 +418,25 @@ fn authored_topknot(p: &mut Parts, l: &Look, wild: bool) {
     authored_topknot_tail(p, l, wild);
 }
 
+const TOPKNOT_SCALP_CENTER: Vec3 = Vec3::new(0.0, 0.205, -0.02);
+const TOPKNOT_SCALP_RADII: Vec3 = Vec3::new(0.104, 0.093, 0.109);
+const TOPKNOT_TIE: Vec3 = Vec3::new(0.0, 0.31, -0.08);
+const TOPKNOT_TIE_RADII: Vec3 = Vec3::new(0.04, 0.035, 0.04);
+
 fn authored_topknot_crown(p: &mut Parts, l: &Look) {
     let c = hair_color(l);
     // Close-cropped stubble over the crown and sides.
     p.matte.blob(
-        Vec3::new(0.0, 0.205, -0.02),
-        Vec3::new(0.104, 0.093, 0.109),
+        TOPKNOT_SCALP_CENTER,
+        TOPKNOT_SCALP_RADII,
         2,
         0.0,
         c.lerp(l.skin, 0.55),
     );
-    // A crest from the brow back to the knot.
-    for k in 0..5 {
-        let z = 0.06 - k as f32 * 0.04;
-        let root = Vec3::new(0.0, 0.29 - (k as f32 - 1.5).powi(2) * 0.004, z);
-        tube(
-            &mut p.matte,
-            &[root, root + Vec3::new(0.0, 0.035, -0.02)],
-            &[(0.03, 0.028), (0.012, 0.012)],
-            c,
-        );
-    }
-    let knot = Vec3::new(0.0, 0.31, -0.08);
-    p.matte.blob(knot, Vec3::new(0.04, 0.035, 0.04), 1, 0.0, c);
+    topknot_crest(&mut p.matte, c);
+    p.matte.blob(TOPKNOT_TIE, TOPKNOT_TIE_RADII, 1, 0.0, c);
     p.matte.torus(
-        knot + Vec3::new(0.0, -0.01, -0.025),
+        TOPKNOT_TIE + Vec3::new(0.0, -0.01, -0.025),
         Vec3::new(0.0, 0.4, -1.0).normalize(),
         0.026,
         0.007,
@@ -452,9 +446,36 @@ fn authored_topknot_crown(p: &mut Parts, l: &Look) {
     );
 }
 
+fn topknot_crest(b: &mut Builder, c: Vec3) {
+    // Three combed locks rise from buried roots and gather into the tie.
+    // Both ends are seated in hair, rather than exposed thick tube caps.
+    for lane in [-1.0_f32, 0.0, 1.0] {
+        let side = lane.abs();
+        let x = lane * 0.021;
+        hair::scalp_lock(
+            b,
+            &[
+                Vec3::new(x, 0.252 - side * 0.004, 0.047),
+                Vec3::new(x, 0.286 - side * 0.004, 0.047),
+                Vec3::new(x, 0.312 - side * 0.006, 0.008),
+                Vec3::new(x * 0.75, 0.319 - side * 0.005, -0.041),
+                TOPKNOT_TIE + Vec3::new(x * 0.32, 0.0, -0.004),
+            ],
+            &[
+                Vec2::new(0.009, 0.006),
+                Vec2::new(0.014, 0.011),
+                Vec2::new(0.018, 0.017),
+                Vec2::new(0.015, 0.012),
+                Vec2::new(0.006, 0.006),
+            ],
+            c * (1.0 + lane * 0.055),
+        );
+    }
+}
+
 fn authored_topknot_tail(p: &mut Parts, l: &Look, wild: bool) {
     let c = hair_color(l);
-    let knot = Vec3::new(0.0, 0.31, -0.08);
+    let knot = TOPKNOT_TIE;
     let strands = if wild { 4 } else { 1 };
     for k in 0..strands {
         let spread = (k as f32 - (strands - 1) as f32 * 0.5) * 0.035;
@@ -500,14 +521,6 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
                 pointed_ear(p, l, side, Vec3::new(0.24, 0.2, -0.08), 0.03);
                 tusk(p, side, 0.04, 0.012);
             }
-            // A big ruddy nose.
-            p.matte.blob(
-                Vec3::new(0.0, 0.13, 0.118),
-                Vec3::new(0.038, 0.034, 0.044),
-                2,
-                0.0,
-                Vec3::new(0.82, 0.36, 0.28),
-            );
             if l.model != CreatureModel::BileDemon && hair_shows(l) {
                 topknot(p, l, true);
             }
@@ -515,14 +528,6 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         Style::Leprechaun => {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.16, 0.235, -0.04), 0.022);
-                // Rosy cheeks.
-                p.matte.blob(
-                    Vec3::new(side * 0.06, 0.125, 0.085),
-                    Vec3::new(0.018, 0.012, 0.008),
-                    0,
-                    0.0,
-                    l.skin.lerp(Vec3::new(0.85, 0.42, 0.38), 0.45),
-                );
             }
         }
         Style::Nymph => {
@@ -533,19 +538,6 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
         Style::Medusa => {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.14, 0.21, -0.04), 0.02);
-                // Scales over the temples and down the cheeks.
-                for k in 0..6 {
-                    let y = 0.2 - k as f32 * 0.018;
-                    let x = side * (0.075 + 0.006 * (k % 2) as f32);
-                    // Flat scales lying in the skin, not raised bumps.
-                    p.matte.blob(
-                        Vec3::new(x, y, 0.052 - k as f32 * 0.004),
-                        Vec3::new(0.007, 0.005, 0.0015),
-                        0,
-                        0.0,
-                        l.skin * 0.82,
-                    );
-                }
             }
             // A dark scaled scalp from which the serpents grow.
             p.matte.blob(
@@ -639,11 +631,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 Vec2::splat(0.012),
             ];
             p.matte.tube(&path, &radii, 8, &|dir, _, _| {
-                if dir.y < -0.4 {
-                    belly
-                } else {
-                    skin
-                }
+                medusa_serpent_pigment(skin, belly, dir)
             });
             // A gilt band near the root.
             p.metal.torus(
@@ -655,7 +643,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 3,
                 gold,
             );
-            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin);
+            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin, belly);
             p.accent = Some(Accent::Amber);
         });
         let e = kit
@@ -668,9 +656,15 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
     }
 }
 
+/// Carry the same pale underside through the curling neck and skull,
+/// using the anatomical down direction rather than each part's local axis.
+fn medusa_serpent_pigment(skin: Vec3, belly: Vec3, normal: Vec3) -> Vec3 {
+    skin.lerp(belly, ventral_pigment(normal))
+}
+
 /// Fit the terminal skull in its own forward/up frame, rather than attaching
 /// an axis-aligned ball and independent mouth to a curling neck.
-fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
+fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3, belly: Vec3) {
     let across = Vec3::Y.cross(ahead).normalize_or(Vec3::X);
     let up = ahead.cross(across);
     let frame = Mat3::from_cols(across, up, ahead);
@@ -688,7 +682,8 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
         Vec3::new(0.028, 0.028, 0.060),
         0.0055,
         &|at, normal| {
-            let shade = skin * (0.92 + 0.08 * normal.y);
+            let shade =
+                medusa_serpent_pigment(skin, belly, frame * normal) * (0.92 + 0.08 * normal.y);
             shade.lerp(
                 Vec3::new(0.55, 0.19, 0.25),
                 super::surface::carved_surface_weight(
@@ -716,6 +711,23 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3) {
 #[cfg(test)]
 mod medusa_scalp_tests {
     use super::*;
+
+    #[test]
+    fn miniature_serpents_have_a_soft_connected_ventral_pigment() {
+        let skin = Vec3::new(0.22, 0.42, 0.24);
+        let belly = Vec3::new(0.78, 0.74, 0.5);
+        let paint = |normal| medusa_serpent_pigment(skin, belly, normal);
+        assert_eq!(paint(Vec3::Y), skin);
+        assert_eq!(paint(Vec3::X), skin);
+        assert!(paint(Vec3::NEG_Y).distance(belly) < 1e-6);
+        let at_edge = paint(Vec3::new(0.0, -0.35, 0.93675).normalize());
+        assert!(at_edge.distance(skin) > 0.1 && at_edge.distance(belly) > 0.1);
+        for i in 0..100 {
+            let angle = i as f32 * PI / 100.0;
+            let direction = |a: f32| Vec3::new(0.0, a.cos(), a.sin());
+            assert!(paint(direction(angle)).distance(paint(direction(angle + 0.001))) < 0.01);
+        }
+    }
     use crate::creatures::rogue_tests::spawn_one;
 
     #[test]
@@ -726,7 +738,13 @@ mod medusa_scalp_tests {
             let up = ahead.cross(across);
             let mut p = Parts::default();
             p.soften();
-            medusa_serpent_head(&mut p, root, ahead, Vec3::new(0.22, 0.42, 0.24));
+            medusa_serpent_head(
+                &mut p,
+                root,
+                ahead,
+                Vec3::new(0.22, 0.42, 0.24),
+                Vec3::new(0.78, 0.74, 0.5),
+            );
             for side in [-1.0, 1.0] {
                 let outward = across * side;
                 let origin = root + up * 0.012 + ahead * 0.026 - outward * 0.060;
@@ -1768,17 +1786,18 @@ fn profiled_segment(b: &mut Builder, end: Vec3, root: f32, belly: f32, joint: f3
     // Flesh terminates in shallow elliptical domes. When a bent joint exposes
     // either end, it reveals a rounded surface instead of a flat tube disk.
     // Keep the authored muscle/joint rings and all rig landmarks unchanged.
-    for i in (1..=4).rev() {
-        let angle = i as f32 * FRAC_PI_2 / 4.0;
-        path.push(core_path[0] - axis * root * 0.55 * angle.sin());
-        radii.push(core_radii[0] * angle.cos().max(0.0));
+    for (center, radius) in profile_cap(core_path[0], -axis, core_radii[0], root * 0.55)
+        .into_iter()
+        .rev()
+    {
+        path.push(center);
+        radii.push(radius);
     }
     path.extend(core_path);
     radii.extend(core_radii);
-    for i in 1..=4 {
-        let angle = i as f32 * FRAC_PI_2 / 4.0;
-        path.push(core_path[4] + axis * joint * 0.55 * angle.sin());
-        radii.push(core_radii[4] * angle.cos().max(0.0));
+    for (center, radius) in profile_cap(core_path[4], axis, core_radii[4], joint * 0.55) {
+        path.push(center);
+        radii.push(radius);
     }
     // This muscle profile has uniform pigment. Keep the authored rings
     // and curvature tolerance, without extra samples for a paint map.
@@ -3655,14 +3674,10 @@ pub(super) fn flytrap(kit: &mut Kit, lift: Entity, look: &Look) {
         }
     });
     let lower = kit.joint(J::Neck, base, Vec3::Y * 0.08, "stem", |p| {
-        stem(p, &l, Vec3::new(0.0, 0.38, 0.04), 0.085);
+        stem(p, &l, Vec3::new(0.0, 0.38, 0.04), 0.085, false);
     });
     let upper = kit.joint(J::Torso, lower, Vec3::new(0.0, 0.38, 0.04), "stalk", |p| {
-        stem(p, &l, Vec3::new(0.0, 0.34, 0.1), 0.06);
-        // Cover both tube ends at their shared pivot so the stalk stays
-        // continuous when the upper segment bends sharply into a lunge.
-        p.matte
-            .blob(Vec3::ZERO, Vec3::splat(0.071), 0, 0.0, l.skin * 0.93);
+        stem(p, &l, Vec3::new(0.0, 0.34, 0.1), 0.06, true);
     });
     let trap = kit.joint(J::Head, upper, Vec3::new(0.0, 0.34, 0.1), "trap", |p| {
         trap_lobe(p, &l, 1.0);
@@ -3670,17 +3685,34 @@ pub(super) fn flytrap(kit: &mut Kit, lift: Entity, look: &Look) {
     kit.joint(J::Jaw, trap, Vec3::ZERO, "lobe", |p| trap_lobe(p, &l, -1.0));
 }
 
-fn stem(p: &mut Parts, l: &Look, top: Vec3, root_radius: f32) {
-    p.matte.tube(
-        &[Vec3::ZERO, top * 0.5 + Vec3::Z * 0.02, top],
-        &[
-            Vec2::splat(root_radius),
-            Vec2::splat(0.076),
-            Vec2::splat(0.06),
-        ],
-        14,
-        &|_, _, t| l.skin * (0.88 + 0.12 * (t * 9.0).sin().abs()),
-    );
+fn stem(p: &mut Parts, l: &Look, top: Vec3, root_radius: f32, cap_root: bool) {
+    let middle = top * 0.5 + Vec3::Z * 0.02;
+    let hinge_radius = Vec2::splat(0.06);
+    let mut path = Vec::with_capacity(7);
+    let mut radii = Vec::with_capacity(7);
+    // Both articulating ends have a rounded profile with their full-radius
+    // ring at the same pivot. The cap overlaps its partner through a bend;
+    // no separate bulb or flat tube face needs to sit outside the stalk.
+    if cap_root {
+        for (center, radius) in profile_cap(Vec3::ZERO, -middle.normalize(), hinge_radius, 0.06)
+            .into_iter()
+            .rev()
+        {
+            path.push(center);
+            radii.push(radius);
+        }
+    }
+    path.extend([Vec3::ZERO, middle, top]);
+    radii.extend([Vec2::splat(root_radius), Vec2::splat(0.076), hinge_radius]);
+    if !cap_root {
+        for (center, radius) in profile_cap(top, (top - middle).normalize(), hinge_radius, 0.06) {
+            path.push(center);
+            radii.push(radius);
+        }
+    }
+    let pigment = l.skin * 0.94;
+    p.matte
+        .tube_framed_gradient(&path, &radii, 14, [pigment; 2], Vec3::X);
     // Small leaves sprout from the stem.
     for side in [-1.0f32, 1.0] {
         LeafBlade {
@@ -4130,6 +4162,38 @@ mod limb_parts_tests {
 #[cfg(test)]
 mod topknot_fit_tests {
     use super::*;
+
+    #[test]
+    fn topknot_crest_cap_fans_are_buried_at_both_ends() {
+        let mut crest = Builder::default();
+        topknot_crest(&mut crest, Vec3::ONE);
+        let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
+        for [a, b, c] in crest.surface_triangles() {
+            fans.entry(a.to_array().map(f32::to_bits))
+                .or_default()
+                .extend([a, b, c]);
+        }
+        let mut scalp_caps = 0;
+        let mut tie_caps = 0;
+        for points in fans.values().filter(|points| points.len() >= 24) {
+            let center = points[0];
+            let (envelope_center, envelope_radii) = if center.z > 0.0 {
+                scalp_caps += 1;
+                (TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII)
+            } else {
+                tie_caps += 1;
+                (TOPKNOT_TIE, TOPKNOT_TIE_RADII)
+            };
+            for point in points {
+                let extent = ((*point - envelope_center) / envelope_radii).length();
+                assert!(
+                    extent < 0.95,
+                    "exposed crest cap: {point:?}, extent {extent:.3}"
+                );
+            }
+        }
+        assert_eq!((scalp_caps, tie_caps), (3, 3));
+    }
 
     #[test]
     fn topknot_refinement_matches_shared_transition_edges() {

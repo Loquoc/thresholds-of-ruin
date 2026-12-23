@@ -116,11 +116,10 @@ impl Figure {
                 .is_some_and(|skirt| !skirt.sheer && skirt.length <= self.body.thigh.length)
     }
 
-    /// Only a single opaque, continuous waistband can hide the upper trousers.
-    /// Cutaways, layered skirts and custom seams keep their own attachments.
-    fn belted_tunic(&self) -> bool {
-        self.trousered
-            && self.outfit.belt
+    /// A plain continuous lower garment can hang from the fitted torso belt.
+    /// Separate overlays, custom seams and layered gowns own their attachments.
+    fn fitted_belt_skirt(&self) -> bool {
+        self.outfit.belt
             && self.outfit.robe.is_none()
             && self.outfit.outer.is_none()
             && self.look.equipment.outerwear().is_none()
@@ -132,8 +131,16 @@ impl Figure {
                     && !skirt.cutaway
                     && skirt.waistline.is_none()
                     && skirt.center_panel.is_none()
-                    && skirt.leg_relief.is_none()
                     && skirt.layers.iter().all(Option::is_none)
+            })
+    }
+
+    /// Hiding upper trousers is a separate, short tunic coverage rule.
+    fn belted_tunic(&self) -> bool {
+        self.trousered
+            && self.fitted_belt_skirt()
+            && self.outfit.skirt.is_some_and(|skirt| {
+                skirt.leg_relief.is_none()
                     && (0.18..=self.body.thigh.length).contains(&skirt.length)
             })
     }
@@ -1910,9 +1917,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 .collect();
             surface.seam = Some(std::sync::Arc::new(seam));
         }
-        // Every skirt crosses the full pelvis below its waist, not only
-        // raised gowns. A waist ring and thigh clearance miss the belly.
-        surface.fit_pelvis(body)
+        surface
     };
     let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
     let outfit_base = u8::from(armor_panel.is_some());
@@ -1927,21 +1932,91 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             }
         }
     }
+    if let Some(panel) = armor_panel {
+        skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0)));
+    }
+    // A shared thigh deformation only applies while every layer ends above
+    // the knee. Aprons and robes already have separate contact ownership.
+    let thigh_following = outfit.robe.is_none()
+        && !fit_details
+        && l.equipment.outerwear() != Some(outfit::outerwear::OuterwearAppearance::Apron)
+        && skirt_stack
+            .iter()
+            .all(|(_, skirt, _)| skirt.length <= body.thigh.length)
+        && l.equipment
+            .outerwear()
+            .and_then(equipment_outerwear::lower_length)
+            .is_none_or(|length| length <= body.thigh.length);
+    // A sewn seam follows its belt independently of the lower cloth's
+    // length or pressure profile. An independent tasset owns that separate
+    // attachment even over a long retained skirt. The inner cloth keeps
+    // its authored seam instead of being sewn onto armour it replaces.
+    let belted_ordinary = figure.fitted_belt_skirt();
+    let belted_armor = outfit.belt
+        && !figure.fitted_robe
+        && figure
+            .armor_item
+            .and_then(outfit::BodyItem::tassets)
+            .is_some()
+        && (thigh_following
+            || (armor_panel.is_some()
+                && outfit.robe.is_none()
+                && !fit_details
+                && l.equipment
+                    .outerwear()
+                    .and_then(equipment_outerwear::lower_length)
+                    .is_none()));
+    let follows_belt = |layer| {
+        if armor_panel.is_some() {
+            belted_armor && layer == 0
+        } else {
+            belted_ordinary || belted_armor
+        }
+    };
+    if belted_ordinary || belted_armor {
+        // Sew the tunic to the body inside the belt. A separate shirt
+        // expands the belt, but must not reshape the underlying panel.
+        let inner_waist = (belted_ordinary && figure.shirt_support.is_some())
+            .then(|| torso_shape(body, None, figure.trim_neck));
+        let waist_support = inner_waist.as_ref().unwrap_or(waist_support);
+        for (layer, _, surface) in &mut skirt_stack {
+            if !follows_belt(*layer) {
+                continue; // Keep the original cloth's authored waist.
+            }
+            let edge = (0..=64)
+                .map(|k| {
+                    let angle = k as f32 * TAU / 64.0;
+                    let h = BELT_BOTTOM_Y + if *layer == 0 { 0.012 } else { 0.015 };
+                    let at = waist_parts::point(body, waist_support, h, angle, 0.003);
+                    // Keep the lining behind the leather/metal edge, not as
+                    // a colored bead on the visible face of the belt.
+                    at - at.with_y(0.0).normalize_or_zero() * (0.006 * f32::from(*layer))
+                })
+                .collect();
+            surface.tuck_waist(edge);
+        }
+    }
+    // Fix the seam first, then fit the free material to the actual pelvis.
+    // A fitted waistband must not pull the clearance back through the belly.
+    for (_, _, surface) in &mut skirt_stack {
+        *surface = surface.clone().fit_pelvis(body);
+    }
     // A paired gown's lining can graze its sculpted bare thigh at rest.
     // Resolve that fit before the shell samples the lining, not as a pose
     // displacement. Other silhouettes retain their own fit contracts.
     if matches!(outfit.legs, Legs::Bare(_))
         && body.thigh.contour.is_some()
         && skirt_stack
-            .first()
+            .iter()
+            .find(|(index, _, _)| *index == outfit_base)
             .is_some_and(|(_, skirt, _)| skirt.center_panel.is_some())
     {
-        for (_, _, lining) in skirt_stack.iter_mut().skip(1) {
+        for (_, _, lining) in skirt_stack
+            .iter_mut()
+            .filter(|(index, _, _)| *index > outfit_base)
+        {
             lining.fit_bare_thigh_sides(body);
         }
-    }
-    if let Some(panel) = armor_panel {
-        skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0)));
     }
     // Resolve the stack from the innermost garment outward. Each outer
     // layer clears every lower layer, including through another layer's slit.
@@ -1956,49 +2031,6 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                     .2
                     .clone()
                     .fit_over(under, Affine3A::IDENTITY, raised_trim);
-        }
-    }
-    // A shared thigh deformation only applies while every layer ends above
-    // the knee. Aprons and robes already have separate contact ownership.
-    let thigh_following = outfit.robe.is_none()
-        && !fit_details
-        && l.equipment.outerwear() != Some(outfit::outerwear::OuterwearAppearance::Apron)
-        && skirt_stack
-            .iter()
-            .all(|(_, skirt, _)| skirt.length <= body.thigh.length)
-        && l.equipment
-            .outerwear()
-            .and_then(equipment_outerwear::lower_length)
-            .is_none_or(|length| length <= body.thigh.length);
-    let belted = thigh_following
-        && outfit.belt
-        && !figure.fitted_robe
-        && (figure.belted_tunic()
-            || figure
-                .armor_item
-                .and_then(outfit::BodyItem::tassets)
-                .is_some());
-    if belted {
-        // Sew the tunic to the body inside the belt. A separate shirt
-        // expands the belt, but must not reshape the underlying panel.
-        let inner_waist = (figure.belted_tunic() && figure.shirt_support.is_some())
-            .then(|| torso_shape(body, None, figure.trim_neck));
-        let waist_support = inner_waist.as_ref().unwrap_or(waist_support);
-        for (layer, _, surface) in &mut skirt_stack {
-            if armor_panel.is_some() && *layer != 0 {
-                continue; // Keep the original cloth's authored waist.
-            }
-            let edge = (0..=64)
-                .map(|k| {
-                    let angle = k as f32 * TAU / 64.0;
-                    let h = BELT_BOTTOM_Y + if *layer == 0 { 0.012 } else { 0.015 };
-                    let at = waist_parts::point(body, waist_support, h, angle, 0.003);
-                    // Keep the lining behind the leather/metal edge, not as
-                    // a colored bead on the visible face of the belt.
-                    at - at.with_y(0.0).normalize_or_zero() * (0.006 * f32::from(*layer))
-                })
-                .collect();
-            surface.tuck_waist(edge);
         }
     }
     let skirt_layer = skirt_stack.first().map(|(_, _, surface)| surface.clone());
@@ -2099,6 +2131,10 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             kit.rig.skirt_layers.push(entity);
         }
     }
+    // Independent overlapping layers, including a tasset over a retained
+    // long skirt, must yield together. The static fit already gives the
+    // outer layer clearance; a divergent pressure profile would undo it.
+    let shared_relief = outfit.skirt.and_then(|skirt| skirt.leg_relief);
     for (index, skirt, surface) in skirt_stack {
         let name = if index == 0 {
             "skirt".to_owned()
@@ -2158,33 +2194,38 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             ) {
             Some(skirt_motion::LegRelief::SHROUD)
         } else if outfit.robe.is_none()
-            && l.equipment
-                .outerwear()
-                .and_then(equipment_outerwear::lower_length)
-                .is_none()
+            && l.equipment.outerwear().is_none_or(|outer| {
+                // A front apron is fitted over the displayed inner skirt;
+                // a fully surrounding lower layer still owns the contact.
+                matches!(
+                    outer.recipe().cut,
+                    outfit::outerwear::OuterwearCut::Apron { .. }
+                ) || equipment_outerwear::lower_length(outer).is_none()
+            })
         {
-            skirt.leg_relief
+            shared_relief.or(skirt.leg_relief)
         } else {
-            // A separately fitted overlay owns its own contact surface.
             None
         };
-        let entity = if let Some(relief) = leg_relief {
-            kit.leg_relief_panel(
-                hips,
-                Drape::Skirt(skirt.length),
-                &name,
-                skirt_scale,
-                relief,
-                build,
-            )
+        let fit = if let Some(relief) = leg_relief {
+            Some(skirt_motion::PanelFit::relief(relief, follows_belt(index)))
         } else if thigh_following {
-            kit.short_garment(
+            Some(skirt_motion::PanelFit::thigh(
+                follows_belt(index),
+                skirt.swing_ease,
+            ))
+        } else if follows_belt(index) {
+            Some(skirt_motion::PanelFit::belt_drape())
+        } else {
+            None
+        };
+        let entity = if let Some(fit) = fit {
+            kit.hip_garment(
                 hips,
                 Drape::Skirt(skirt.length),
                 &name,
                 skirt_scale,
-                belted && (index == 0 || armor_panel.is_none()),
-                skirt.swing_ease,
+                fit,
                 build,
             )
         } else {

@@ -297,8 +297,8 @@ impl ClothSurface {
         Self { hem, ..self }
     }
 
-    /// An equipment panel's top edge is buried inside a fitted belt. Apply
-    /// that stitch after the free panel is fitted so the fit cannot unseat it.
+    /// A plain panel's top edge is buried inside its fitted belt. Resolve
+    /// this seam before fitting the pelvis below it; its top row stays fixed.
     pub(super) fn tuck_waist(&mut self, edge: Vec<Vec3>) {
         self.tucked_waist = Some(std::sync::Arc::new(edge));
     }
@@ -351,6 +351,18 @@ impl ClothSurface {
             );
             point += (target - original) * (1.0 - ease(t / 0.25));
         }
+        if let Some(edge) = &self.tucked_waist {
+            let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
+            let low = (column.floor() as usize).min(63);
+            let mut sewn = edge[low].lerp(edge[low + 1], column - low as f32);
+            if inner {
+                sewn -= sewn.with_y(0.0).normalize_or_zero() * 0.007;
+            }
+            // Bound the transition by a physical upper-hip distance.
+            // A floor-length skirt need not narrow all the way to the thigh.
+            let span = (0.10 / (self.length + 0.04)).min(0.24);
+            point = point.lerp(sewn, 1.0 - ease(t / span));
+        }
         if let Some(fit) = &self.fit {
             let row = t.clamp(0.0, 1.0) * fit.rows as f32;
             let low = (row.floor() as usize).min(fit.rows - 1);
@@ -365,15 +377,6 @@ impl ClothSurface {
             let lift = at(low) + (at(low + 1) - at(low)) * (row - low as f32);
             let direction = Vec3::new(point.x, 0.0, point.z).normalize_or_zero();
             point += direction * lift;
-        }
-        if let Some(edge) = &self.tucked_waist {
-            let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
-            let low = (column.floor() as usize).min(63);
-            let mut sewn = edge[low].lerp(edge[low + 1], column - low as f32);
-            if inner {
-                sewn -= sewn.with_y(0.0).normalize_or_zero() * 0.007;
-            }
-            point = point.lerp(sewn, 1.0 - ease(t / 0.24));
         }
         point
     }
@@ -390,7 +393,7 @@ impl ClothSurface {
         for row in 0..=rows {
             // Ordinary skirts already anchor to a fitted waist ring. Keep
             // that attachment exact; only the transition below it needs lift.
-            if row == 0 && self.seam.is_none() {
+            if row == 0 && (self.seam.is_none() || self.tucked_waist.is_some()) {
                 continue;
             }
             for column in 0..=64 {
@@ -408,7 +411,7 @@ impl ClothSurface {
                 }
             }
         }
-        if self.seam.is_none() {
+        if self.seam.is_none() || self.tucked_waist.is_some() {
             // The fixed waist and first free ring form a sloping triangle.
             // Fit its upper interior too: checking only the free ring can
             // leave the inner cloth wall crossing the belly near the seam.
@@ -647,6 +650,11 @@ impl ClothSurface {
                 fit.lift[row * 65] = lift;
                 fit.lift[row * 65 + 64] = lift;
             }
+        }
+        // The sewn belt edge owns its exact first row. Fit free cloth
+        // around the next layers rather than pulling the stitch off its belt.
+        if self.tucked_waist.is_some() {
+            fit.lift[..65].fill(0.0);
         }
         // This pass measures additional clearance from the already fitted
         // surface. Keep earlier supports when fitting a stack of underlayers.

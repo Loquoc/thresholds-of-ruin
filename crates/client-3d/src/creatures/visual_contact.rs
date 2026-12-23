@@ -1,6 +1,6 @@
 //! Visual contact profiles derived from composed geometry, in joint-local space.
 use super::*;
-use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::{Indices, VertexAttributeValues};
 use std::sync::{Arc, OnceLock};
 
 mod topology;
@@ -203,6 +203,39 @@ pub(super) fn posed_triangles(
         .collect()
 }
 
+/// Append the triangles of a CPU-readable rendered mesh, without allocating
+/// an intermediate index buffer. The mapping owns the contact coordinate frame.
+pub(super) fn append_mesh_faces(
+    mesh: &Mesh,
+    map: impl Fn(Vec3) -> Vec3,
+    faces: &mut Vec<[Vec3; 3]>,
+) {
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return;
+    };
+    let mut append = |indices: [usize; 3]| {
+        faces.push(indices.map(|i| map(Vec3::from_array(points[i]))));
+    };
+    match mesh.indices() {
+        Some(Indices::U16(indices)) => {
+            for tri in indices.as_chunks::<3>().0 {
+                append(tri.map(usize::from));
+            }
+        }
+        Some(Indices::U32(indices)) => {
+            for tri in indices.as_chunks::<3>().0 {
+                append(tri.map(|i| i as usize));
+            }
+        }
+        None => {
+            for i in (0..points.len() / 3).map(|i| i * 3) {
+                append([i, i + 1, i + 2]);
+            }
+        }
+    }
+}
+
 impl Part {
     pub fn from_model(
         path: Vec<J>,
@@ -214,18 +247,7 @@ impl Part {
         let mut triangles = Vec::new();
         for part in &model.parts {
             let mesh = retained_mesh(meshes, &part.mesh);
-            let Some(VertexAttributeValues::Float32x3(points)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                continue;
-            };
-            let indices: Vec<_> = mesh
-                .indices()
-                .map(|i| i.iter().collect())
-                .unwrap_or_else(|| (0..points.len()).collect());
-            for tri in indices.as_chunks::<3>().0 {
-                triangles.push(tri.map(|i| Vec3::from_array(points[i]) * scale));
-            }
+            append_mesh_faces(mesh, |point| point * scale, &mut triangles);
         }
         Self {
             path,
@@ -632,6 +654,31 @@ mod tests {
         assert_eq!(legacy_pose[0].closed_component_count(), 0);
         assert_eq!(study.triangles.len(), 1);
         assert_eq!(study.triangles[0][1], Vec3::new(0.1, -0.2, 0.0) * scale);
+    }
+
+    #[test]
+    fn rendered_mesh_face_extraction_preserves_index_order_and_mapping() {
+        let points = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let make = || {
+            Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.clone())
+        };
+        let map = |point: Vec3| point * Vec3::new(2.0, 3.0, 4.0) + Vec3::Z;
+        for indices in [Indices::U16(vec![2, 0, 1]), Indices::U32(vec![2, 0, 1])] {
+            let mesh = make().with_inserted_indices(indices);
+            let mut faces = Vec::new();
+            append_mesh_faces(&mesh, map, &mut faces);
+            assert_eq!(
+                faces,
+                vec![[2, 0, 1].map(|i| map(Vec3::from_array(points[i])))]
+            );
+        }
+        let mut faces = Vec::new();
+        append_mesh_faces(&make(), map, &mut faces);
+        assert_eq!(
+            faces,
+            vec![[0, 1, 2].map(|i| map(Vec3::from_array(points[i])))]
+        );
     }
 
     #[test]
