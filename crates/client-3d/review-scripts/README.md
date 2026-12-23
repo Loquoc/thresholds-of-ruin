@@ -311,6 +311,11 @@ mesh, changing their tip silhouette while remaining rooted in the heart.
 Their motion diminishes with the existing fall; the ember aura and core
 path retain their original timing.
 
+[Floater deaths](floater-deaths.json) compares ordinary and dramatic deaths
+for Wisp and Ice. [Floater death surge](floater-death-surge.json) isolates
+the rare final surge: the core swells and aura spreads before rejoining
+the ordinary extinguished or scattered pose.
+
 [Guardian motion](guardian-motion.json) compares slender and sturdy stone
 builds at rest, in travel and in combat. The moss and mineral bands remain
 part of the original blocks, with fitted fractures on broad stone surfaces

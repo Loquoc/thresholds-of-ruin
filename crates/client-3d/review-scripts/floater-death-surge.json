@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    740,
+    620
+  ],
+  "actors": [
+    {
+      "id": "wisp",
+      "model": "Wisp",
+      "seed": 42,
+      "body": {
+        "build": 1,
+        "woman": false
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0.15
+    },
+    {
+      "id": "ice",
+      "model": "Ice",
+      "seed": 42,
+      "body": {
+        "build": 1,
+        "woman": false
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        5,
+        -0.5,
+        0
+      ],
+      "yaw": 0.15
+    }
+  ],
+  "cameras": [
+    {
+      "id": "wisp",
+      "position": [
+        0.55,
+        1.45,
+        3.0
+      ],
+      "target": [
+        0,
+        0.72,
+        0.0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "ice",
+      "position": [
+        5.55,
+        1.45,
+        3.0
+      ],
+      "target": [
+        5,
+        0.72,
+        0.0
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 20,
+      "actor": "wisp",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "ice",
+      "operation": {
+        "type": "death",
+        "motion": "dramatic"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 19,
+      "camera": "wisp",
+      "name": "wisp-19"
+    },
+    {
+      "tick": 19,
+      "camera": "ice",
+      "name": "ice-19"
+    },
+    {
+      "tick": 44,
+      "camera": "wisp",
+      "name": "wisp-44"
+    },
+    {
+      "tick": 44,
+      "camera": "ice",
+      "name": "ice-44"
+    },
+    {
+      "tick": 79,
+      "camera": "wisp",
+      "name": "wisp-79"
+    },
+    {
+      "tick": 79,
+      "camera": "ice",
+      "name": "ice-79"
+    },
+    {
+      "tick": 120,
+      "camera": "wisp",
+      "name": "wisp-120"
+    },
+    {
+      "tick": 120,
+      "camera": "ice",
+      "name": "ice-120"
+    },
+    {
+      "tick": 186,
+      "camera": "wisp",
+      "name": "wisp-186"
+    },
+    {
+      "tick": 186,
+      "camera": "ice",
+      "name": "ice-186"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}
