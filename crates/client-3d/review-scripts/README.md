@@ -320,7 +320,7 @@ the ordinary extinguished or scattered pose.
 builds at rest, in travel and in combat. The moss and mineral bands remain
 part of the original blocks, with fitted fractures on broad stone surfaces
 away from the glowing rune. Check the rune, shoulder joints and silhouette
-from the front and oblique angles as the arms move.
+from the front and oblique angles as the arms move. [Guardian face](guardian-face.json) checks the fitted stone smile from front, oblique and near-profile views.
 
 [Aquator corrosion](aquator-corrosion.json) shows both tendrils reaching
 at contact. Look at their orange tips in the recovery frame: they curl back
