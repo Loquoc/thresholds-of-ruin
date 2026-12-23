@@ -3586,3 +3586,39 @@ lookahead rightly kept it in melee. The method exists to replay a step out
 and a paid cast, so its authored fixture now switches the lookahead off. Five
 simulation fixtures were pinned the same way for the same reason. These are
 stale tests under an approved behavior change, not defects.
+
+## Regions built on demand and the draws their build made
+
+A region loaded on demand is built in a scratch game and handed over as a
+record. The record held no rules draw streams, so the streams its build
+advanced (item condition and charges, a creature's guise) were lost, and the
+region's next draw repeated numbers already used. This was a production
+defect in published code, already open in the
+[server bug register](server-bugs.md) after the tutorial exposed it. The
+tutorial then worked around it with a fixed charge count. Authoring the
+Sunken Wilds brought it back: the existing method
+`scenario_package::region_lifecycle_tests::every_package_selected_regions_match_their_reference_in_any_order`
+failed once, with the lazily loaded game holding four draw streams where the
+whole build held seven. That is one root cause behind one distinct method.
+
+The independent witness is the comparison with a game built whole, which the
+package test already made; a print of each scratch game's streams showed
+exactly the missing values. Records now carry their build's streams and the
+game adopts them at first attach. The simulation regressions
+`streaming::tests::a_built_region_hands_its_build_draws_to_the_game` and
+`streaming::tests::build_draws_never_replace_a_games_own_streams` failed
+before the fix, as deliberate first-red work rather than natural detection.
+The evidence does not show any procedural Rogue floor build advancing a
+stream: a probe over every package's selected regions and the Rogue roster
+tests found none, so Rogue's generated floors play as before.
+
+Two process methods,
+`test_rogue_perception_process.RoguePerceptionProcesses.test_tuned_xeroc_continues_hostile_touch_after_recovery_and_reopen`
+and
+`test_rogue_perception_process.RoguePerceptionProcesses.test_tuned_xeroc_hostile_touch_journal_replays_without_source`,
+failed once each after the fix: the authored xeroc's ambush now hit at seed 42.
+Their tuned miss came from the defect itself, because the strike drew the same
+numbers as the guise roll. These are stale fixtures under the corrected
+behavior, not defects. A search found seed 321 with the same premise (an
+ambush miss, then a hit after reopening). Only the seed changed, and every
+assertion stands. Of the 18-hit-point seeds tried before it, each ambush hit.

@@ -7,19 +7,33 @@ fix when available. A workaround belongs in the same entry. Keep the entry
 open until a server-side explanation or fix has been checked against the
 reproduction. If the cause proves to be elsewhere, record that finding here.
 
-## Open: region RNG for authored items with rolled starting charges
+## Server fixes
+
+### Regions built on demand lost the draws their build made
 
 PR #243 exposed a difference in the seed-0 authored tutorial between an eager
 build and loading all six regions individually. The placed Room Light devices in
 region 3 advanced its draw stream in the eager build, but the lazy result lacked
-that advanced stream. The revealing assertion is
-`every_package_selected_regions_match_their_reference_in_any_order` with the
-tutorial light device authored at 10–19 starting charges.
-The tutorial uses a fixed initial count as a content workaround. A server fix
-should make both build paths preserve the same draw state without changing
-procedural Rogue or altering the ownership of gameplay draws.
+that advanced stream. The Sunken Wilds hit the same difference in five regions:
+weapons, armor and a wand rolled their condition and charges, and the xeroc
+drew its guise. The revealing assertion was
+`every_package_selected_regions_match_their_reference_in_any_order`.
 
-## Server fixes
+Each region loaded on demand is built in a scratch game and handed over as a
+record, and the record held no draw streams. The streams advanced by the build
+were dropped, so the region's next draw repeated numbers already used. A built
+record now carries those streams, for its region and its actors only, in its
+stored form too. The game takes them over when it first attaches the record,
+and refuses streams from another root or for an owner it has already advanced.
+Ownership of gameplay draws is unchanged. No procedural Rogue floor build
+advances a stream, so Rogue's generated floors play as before. An authored
+xeroc keeps the stream its guise roll advanced, so its first strike no longer
+repeats that roll's numbers; the tuned xeroc process fixture moved from seed 42
+to seed 321 to keep a missed ambush. The regressions
+`streaming::tests::a_built_region_hands_its_build_draws_to_the_game` and
+`streaming::tests::build_draws_never_replace_a_games_own_streams` failed before
+the fix. The tutorial still uses its fixed initial count, which it no longer
+needs.
 
 ### Continuous play fell behind on every background save
 
