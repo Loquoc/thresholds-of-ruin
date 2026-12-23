@@ -108,6 +108,12 @@ apron attachment; these are visual inspections, not image-golden assertions.
 plate mail into an apron, walking and stopping. Inspect the front and side
 for inner-skirt contact, an anchored apron waist and settling when stopped.
 
+[Ground-bird deaths](ground-bird-deaths.json) compares the three Emu
+death performances against flying Kestrel controls. The rare dramatic
+flightless performance braces on its feet before the shared fall.
+[Ground-bird death handoff](ground-bird-death-handoff.json) isolates the
+side view of the planted-to-falling transition and settled pose.
+
 [Orc held idle](orc-held-idle.json) compares a two-handed idle fidget with
 empty hands, a primary weapon, two weapons, and a shield.
 [One-hand idle](one-hand-idle.json) compares a Wraith's reaching palm and
