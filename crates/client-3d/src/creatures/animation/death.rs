@@ -247,10 +247,15 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
                 bow(-0.22 * brace + 0.19 * flourish) * tilt(-0.16 * wobble),
             );
             p.r(J::Body, tilt(0.045 * brace + 0.07 * wobble));
+            if anim.death_motion == DeathMotion::Dramatic {
+                // A flightless bird can recoil and lose its balance without
+                // abandoning its supported feet during the performance.
+                grounded_brace(p, rig, anim, phase, side);
+            }
         }
         Plan::Quadruped | Plan::Centaur => {
             if anim.death_motion == DeathMotion::Dramatic {
-                quadruped_brace(p, rig, anim, phase, side);
+                grounded_brace(p, rig, anim, phase, side);
             }
             p.r(
                 J::Neck,
@@ -308,9 +313,9 @@ pub(super) fn perform(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32) {
 }
 
 /// The rare fall starts with a backward recoil and a failed sideways
-/// recovery. Keep the supported paws and hooves down as the weight shifts;
+/// recovery. Keep the supported feet, paws and hooves down as weight shifts;
 /// unsupported grasping limbs and wings retain their own motion.
-fn quadruped_brace(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, side: f32) {
+fn grounded_brace(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, side: f32) {
     let recoil = envelope(phase, 0.02, 0.13, 0.17, 0.29);
     let falter = envelope(phase, 0.23, 0.40, 0.54, 0.68);
     let load = recoil.max(falter);
@@ -411,10 +416,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dramatic_four_footed_actors_shift_weight_without_moving_their_support() {
+    fn dramatic_grounded_actors_shift_weight_without_moving_their_support() {
         use crate::creatures::rogue_tests::spawn_one;
 
         for model in [
+            CreatureModel::Emu,
             CreatureModel::Xeroc,
             CreatureModel::Quagga,
             CreatureModel::Griffin,
@@ -513,6 +519,84 @@ mod tests {
         assert_eq!(Collapse.beats(0.42), (0.0, 0.0));
         assert_eq!(Stagger.beats(0.42), (0.0, 0.0));
         assert!(Dramatic.beats(0.42).1 > 0.9);
+    }
+
+    #[test]
+    fn dramatic_ground_bird_braces_both_feet_before_the_shared_fall() {
+        use crate::creatures::rogue_tests::spawn_one;
+
+        for build in [0, 1, 2] {
+            let look = Look::preview_adjusted(CreatureModel::Emu, 42, |v| v.build = build);
+            let (_, rig, _, _) = spawn_one(&look);
+            for seed in [2.0, 7.0] {
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.seed = seed;
+                anim.preview_death(DeathMotion::Dramatic);
+                for phase in [0.13, 0.40] {
+                    anim.dead = Some(phase);
+                    let performance = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    assert!(
+                        performance.off[J::Lift as usize].y < -0.10,
+                        "ground bird needs a visible recoil/falter: {build}/{seed}/{phase}"
+                    );
+                    let [Some(left), Some(right), ..] = walk_legs(&rig, &anim) else {
+                        panic!("ground bird needs both support limbs");
+                    };
+                    for leg in [left, right] {
+                        let actual = posed_ankle(&performance, &rig, leg);
+                        let planted = leg.rest.with_y(leg.floor);
+                        assert!(
+                            actual.distance(planted) < 0.005,
+                            "{build}/{seed}/{phase}: ankle must stay planted {actual:?} vs {planted:?}"
+                        );
+                        let sole = sole_parent(&performance, leg.body, leg.thigh, leg.shin)
+                            * performance.rot[leg.foot as usize];
+                        assert!((sole * Vec3::Y).distance(Vec3::Y) < 0.001);
+                    }
+                }
+                // Sample the handoff to the shared fall at finer than a
+                // normal 50Hz frame. Feet cease being planted, but should
+                // not pop between the supported and falling poses.
+                let feet: Vec<_> = walk_legs(&rig, &anim).into_iter().flatten().collect();
+                let mut previous: Option<Vec<_>> = None;
+                for step in 100..=128 {
+                    anim.dead = Some(step as f32 / 200.0);
+                    let performance = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                    let samples: Vec<_> = feet
+                        .iter()
+                        .map(|leg| {
+                            let sole = sole_parent(&performance, leg.body, leg.thigh, leg.shin)
+                                * performance.rot[leg.foot as usize];
+                            (posed_ankle(&performance, &rig, *leg), sole)
+                        })
+                        .collect();
+                    if let Some(previous) = previous.as_ref() {
+                        for ((point, sole), (old_point, old_sole)) in samples.iter().zip(previous) {
+                            assert!(
+                                point.distance(*old_point) < 0.06,
+                                "ankle pop at phase {}",
+                                step as f32 / 200.0
+                            );
+                            assert!(
+                                sole.angle_between(*old_sole) < 0.25,
+                                "sole flick at phase {}",
+                                step as f32 / 200.0
+                            );
+                        }
+                    }
+                    previous = Some(samples);
+                }
+                anim.dead = Some(1.0);
+                let settled = pose(&rig, &mut anim, 0.0, 0.0, false, false);
+                let mut ordinary = Anim::new(42, Vec3::ZERO);
+                ordinary.seed = seed;
+                ordinary.preview_death(DeathMotion::Collapse);
+                ordinary.dead = Some(1.0);
+                let expected = pose(&rig, &mut ordinary, 0.0, 0.0, false, false);
+                assert_eq!(settled.rot, expected.rot);
+                assert_eq!(settled.off, expected.off);
+            }
+        }
     }
 
     #[test]
