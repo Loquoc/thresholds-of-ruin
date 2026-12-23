@@ -13,7 +13,7 @@ def source(name):
 class RogueHasteContent(unittest.TestCase):
     def test_haste_potion_uses_shared_condition_and_dedicated_rest_on_use(self):
         self.assertEqual(source("catalog/items.toml")["items"]["rogue.haste"], {
-            "name": "potion of haste", "identity": "item.potion.haste", "asset": "item.potion",
+            "name": "potion of haste", "identity": "item.potion.haste", "asset": "item.consumable.potion",
             "magical": True, "class": "potion", "stackable": True,
             "appearance_pool": "rogue.potions", "consumable": {
                 "discovery": "on_use", "effects": [{"kind": "haste_dose",

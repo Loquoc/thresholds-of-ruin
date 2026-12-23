@@ -162,6 +162,7 @@ fn ability_verbs_select_disclosed_figures_and_keep_unfunded_admission_possible()
     ]));
     let target = super::actor_target(42);
     s.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -322,6 +323,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add player's own multi-cell body (ActorId(1), height 2, cells (0,0,0) and (0,0,1))
     s.observation.visible_actors.extend([
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -329,9 +331,10 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             name: "delver".into(),
             description: "Your own physical body.".into(),
             position: Position { x: 0, y: 0, z: 0 },
-            asset: Some("creature.delver".into()),
+            asset: Some("creature.humanoid.human.delver".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -339,12 +342,13 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             name: "delver".into(),
             description: "Your own physical body.".into(),
             position: Position { x: 0, y: 0, z: 1 },
-            asset: Some("creature.delver".into()),
+            asset: Some("creature.humanoid.human.delver".into()),
         },
     ]);
     // Add 2-cell humanoid (ActorId(2), height 2, cells (3,0,0) and (3,0,1))
     s.observation.visible_actors.extend([
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -355,6 +359,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.scout".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -368,6 +373,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add 3-cell high giant (ActorId(3), height 3, cells at (5,0,0), (5,0,1), (5,0,2))
     s.observation.visible_actors.extend([
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -378,6 +384,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.giant".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -388,6 +395,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.giant".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -401,6 +409,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
     // Add 2-cell wide beast (ActorId(4), width 2, height 1, cells at (0,3,0) and (1,3,0))
     s.observation.visible_actors.extend([
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -411,6 +420,7 @@ fn actors_occupying_several_cells_are_described_once_by_size() {
             asset: Some("creature.beast".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -442,6 +452,7 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
     // Player local body cells at (0,0,0) and (0,0,1)
     s.observation.visible_actors.extend([
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -449,9 +460,10 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
             name: "delver".into(),
             description: "Your own body.".into(),
             position: Position { x: 0, y: 0, z: 0 },
-            asset: Some("creature.delver".into()),
+            asset: Some("creature.humanoid.human.delver".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -459,12 +471,13 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
             name: "delver".into(),
             description: "Your own body.".into(),
             position: Position { x: 0, y: 0, z: 1 },
-            asset: Some("creature.delver".into()),
+            asset: Some("creature.humanoid.human.delver".into()),
         },
     ]);
     // Portal self-observation cells seen at (4, 0, 0) and (4, 0, 1)
     s.observation.visible_actors.extend([
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -472,9 +485,10 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
             name: "delver".into(),
             description: "You recognize your own appearance from another angle.".into(),
             position: Position { x: 4, y: 0, z: 0 },
-            asset: Some("creature.delver".into()),
+            asset: Some("creature.humanoid.human.delver".into()),
         },
         ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -482,7 +496,7 @@ fn your_own_body_is_omitted_but_seen_through_a_portal() {
             name: "delver".into(),
             description: "You recognize your own appearance from another angle.".into(),
             position: Position { x: 4, y: 0, z: 1 },
-            asset: Some("creature.delver".into()),
+            asset: Some("creature.humanoid.human.delver".into()),
         },
     ]);
 
@@ -528,6 +542,7 @@ fn carrying(s: &mut StateView) {
 
 fn goblin(s: &mut StateView) {
     s.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -683,6 +698,7 @@ fn attacks_choose_figures_and_never_an_unseen_id() {
     let mut s = state();
     for id in [2, 3] {
         s.observation.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -746,6 +762,7 @@ fn surfaces_and_unnamed_figures_use_asset_words_the_palette_holds() {
         ),
     ]);
     s.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -756,7 +773,7 @@ fn surfaces_and_unnamed_figures_use_asset_words_the_palette_holds() {
             x: 3,
             ..here.position
         },
-        asset: Some("creature.rat".into()),
+        asset: Some("creature.animal.rodent.rat".into()),
     });
     let plain = describe(&s);
     assert!(plain.contains("passage of stone."), "{plain}");
@@ -765,9 +782,13 @@ fn surfaces_and_unnamed_figures_use_asset_words_the_palette_holds() {
     held.apply(&palette(
         1,
         PaletteBody::Full {
-            assets: ["terrain.floor.cave", "terrain.wall.stone", "creature.rat"]
-                .map(String::from)
-                .into(),
+            assets: [
+                "terrain.floor.cave",
+                "terrain.wall.stone",
+                "creature.animal.rodent.rat",
+            ]
+            .map(String::from)
+            .into(),
         },
     ));
     let worded = describe_with(&s, &held);
@@ -789,6 +810,7 @@ fn surfaces_and_unnamed_figures_use_asset_words_the_palette_holds() {
 fn shared_asset_nouns_preserve_authored_names_and_parser_handles() {
     let mut s = state();
     s.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -796,13 +818,13 @@ fn shared_asset_nouns_preserve_authored_names_and_parser_handles() {
         description: String::new(),
         id: super::actor_target(2),
         position: Position { x: 3, y: 0, z: 0 },
-        asset: Some("creature.equine.quagga.unfamiliar".into()),
+        asset: Some("creature.animal.equine.quagga.unfamiliar".into()),
     });
     let mut held = Palette::default();
     held.apply(&palette(
         1,
         PaletteBody::Full {
-            assets: ["creature.equine.quagga.unfamiliar".into()].into(),
+            assets: ["creature.animal.equine.quagga.unfamiliar".into()].into(),
         },
     ));
     assert!(describe_with(&s, &held).contains("a quagga"));
@@ -1726,6 +1748,7 @@ fn an_arbitrary_disclosed_ability_needs_no_lexicon_entry() {
     ]));
     let target = super::actor_target(42);
     s.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -1783,6 +1806,7 @@ fn phase5_supportive_verbs_select_self_or_an_explicit_disclosed_ally() {
     let neutral = super::actor_target(43);
     for (id, name) in [(ally, "companion"), (neutral, "stranger")] {
         s.observation.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -2600,6 +2624,7 @@ fn examining_a_figure_names_only_its_disclosed_visible_equipment() {
         asset: None,
     };
     s.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: vec![

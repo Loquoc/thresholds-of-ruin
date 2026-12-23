@@ -12,7 +12,7 @@ fn explicit_detection_species_label_compiles_without_personal_name_or_cosmetic_r
         .detection_appearance(&id)
         .is_none());
     value["species"]["sequence_test"]["detection_appearance"] =
-        serde_json::json!({"name":"a bat","asset":"creature.bat"});
+        serde_json::json!({"name":"a bat","asset":"creature.animal.bat.common"});
     let compiled: Catalog = serde_json::from_value(value.clone()).unwrap();
     let label = compiled
         .compile(rules())
@@ -22,7 +22,7 @@ fn explicit_detection_species_label_compiles_without_personal_name_or_cosmetic_r
         .unwrap()
         .clone();
     assert_eq!(label.name.as_ref(), "a bat");
-    assert_eq!(label.asset.as_deref(), Some("creature.bat"));
+    assert_eq!(label.asset.as_deref(), Some("creature.animal.bat.common"));
     value["species"]["sequence_test"]["detection_appearance"] = serde_json::json!({"name":""});
     assert!(serde_json::from_value::<Catalog>(value)
         .unwrap()

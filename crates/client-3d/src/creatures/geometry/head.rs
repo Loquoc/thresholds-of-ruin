@@ -112,6 +112,9 @@ impl Recipe {
             }
         }
         match style {
+            Style::Guardian if l.model == CreatureModel::MagicColossus => {
+                dungeon_parts::stone_face(p, l)
+            }
             Style::Guardian => {
                 stone(
                     &mut p.matte,
@@ -255,7 +258,9 @@ impl Recipe {
                         * Affine3A::from_scale(Vec3::splat(size))
                         * Affine3A::from_translation(Vec3::Y * -0.08),
                 );
-                human_face(p, l, !matches!(style, Style::Hobgoblin | Style::Troll));
+                if !dungeon_parts::head(p, l, headwear) {
+                    human_face(p, l, !matches!(style, Style::Hobgoblin | Style::Troll));
+                }
                 if shows_hair(l) {
                     hair(p, l, !loose_fall(l));
                 }

@@ -1,0 +1,1773 @@
+//! Modular surfaces mounted to the shared rig. Forward is +Z.
+use super::*;
+use bevy::prelude::Vec3 as V;
+use CreatureModel::*;
+const BONE: V = V::new(0.94, 0.82, 0.62);
+const INK: V = V::new(0.09, 0.045, 0.07);
+fn oval(b: &mut Builder, c: V, r: V, tint: V) {
+    b.blob(c, r, 7, 0., tint);
+}
+fn sweep<const N: usize>(b: &mut Builder, path: [V; N], r: [f32; N], c: V) {
+    b.tube(&path, &r.map(Vec2::splat), 9, &|_, _, t| {
+        c * (0.82 + 0.22 * t)
+    });
+}
+fn claw(b: &mut Builder, a: V, mid: V, end: V, r: f32, c: V) {
+    sweep(
+        b,
+        [a, a.lerp(mid, 0.7), mid.lerp(end, 0.3), end],
+        [r, r * 0.88, r * 0.53, 0.002],
+        c,
+    );
+}
+fn gaze(p: &mut Parts, at: V, r: f32, color: V) {
+    oval(&mut p.chitin, at, V::new(1., 0.88, 0.76) * r, INK);
+    oval(
+        &mut p.satin,
+        at + V::Z * r * 0.34,
+        V::splat(r * 0.61),
+        color,
+    );
+    oval(
+        &mut p.satin,
+        at + V::new(-0.24, 0.26, 0.87) * r,
+        V::splat(r * 0.13),
+        V::ONE,
+    );
+}
+mod arthropods;
+pub(super) use arthropods::arthropod;
+pub(super) use arthropods::drider::drider_harness;
+fn wings(kit: &mut Kit, parent: Entity, l: &Look, at: V) {
+    for (side, root, tip) in [(1_f32, J::WingL, J::WingTipL), (-1., J::WingR, J::WingTipR)] {
+        let v = |x, y, z| V::new(side * x, y, z);
+        let shoulder = v(at.x, at.y, at.z);
+        if l.model == DarkAngel {
+            let mantle = INK.lerp(V::new(0.26, 0.149, 0.218), 0.61);
+            let wrist = v(0.454, 0.536, -0.121);
+            let arm = kit.joint(root, parent, shoulder, &format!("mantle{side}"), |p| {
+                sweep(
+                    &mut p.matte,
+                    [
+                        V::ZERO,
+                        v(0.154, 0.143, -0.043),
+                        v(0.324, 0.472, -0.088),
+                        wrist,
+                    ],
+                    [0.062, 0.065, 0.054, 0.04],
+                    mantle,
+                );
+                plumage(p, l, side, V::ZERO, 0..7);
+            });
+            kit.joint(tip, arm, wrist, &format!("primaries{side}"), |p| {
+                sweep(
+                    &mut p.matte,
+                    [
+                        V::ZERO,
+                        v(0.159, -0.056, -0.014),
+                        v(0.298, -0.212, -0.035),
+                        v(0.403, -0.446, -0.061),
+                    ],
+                    [0.048, 0.044, 0.035, 0.007],
+                    mantle,
+                );
+                plumage(p, l, side, wrist, 7..14);
+                // Narrow swept quills break the rounded contour over the wrist.
+                for (k, reach) in [0.32, 0.49, 0.615].into_iter().enumerate() {
+                    let drop = k as f32 * 0.137;
+                    let color = INK.lerp(V::new(0.31, 0.215, 0.27), 0.54 - 0.094 * k as f32);
+                    sweep(
+                        &mut p.satin,
+                        [
+                            v(0.02, 0.009 - drop * 0.28, 0.023),
+                            v(reach * 0.39, 0.025 - drop * 0.33, 0.032),
+                            v(reach * 0.76, -0.021 - drop * 0.68, 0.017),
+                            v(reach, -0.117 - drop, -0.018),
+                        ],
+                        [0.033, 0.042, 0.025, 0.002],
+                        color,
+                    );
+                }
+                claw(
+                    &mut p.chitin,
+                    v(0.036, 0.01, 0.),
+                    v(-0.104, 0.087, 0.035),
+                    v(-0.107, -0.073, 0.052),
+                    0.043,
+                    INK,
+                );
+            });
+        } else {
+            kit.joint(root, parent, shoulder, &format!("forewing{side}"), |p| {
+                membrane_wing(p, l, side, false);
+            });
+            if l.model != Fly {
+                kit.joint(
+                    tip,
+                    parent,
+                    shoulder + V::new(0., -0.045, -0.044),
+                    &format!("hindwing{side}"),
+                    |p| {
+                        membrane_wing(p, l, side, true);
+                    },
+                );
+            }
+        }
+    }
+}
+fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<usize>) {
+    let v = |x, y, z| V::new(x * side, y, z);
+    let ember = V::new(0.64, 0.10, 0.129);
+    for i in range {
+        let seed = i as u32;
+        let t = i as f32 / 13.;
+        let outer = i >= 7;
+        let u = if outer { (t - 0.5) * 2. } else { t * 2. };
+        // Anchor each shaft on its own side of the wrist. Stagger the
+        // coverts so the primaries slip behind them as the wing folds.
+        let at = if outer {
+            v(
+                0.454 + 0.403 * u,
+                0.536 - 0.446 * u.powf(1.68),
+                -0.121 - 0.061 * u,
+            )
+        } else {
+            v(0.05 + 0.404 * u, 0.043 + 0.493 * u, -0.014 - 0.107 * u)
+        };
+        for row in 0..4 {
+            let layer = row as f32 / 3.;
+            let base = at - pivot
+                + v(
+                    -0.026 * layer,
+                    0.019 * layer,
+                    0.16 * layer - 0.061 + 0.012 * t,
+                );
+            // The longest flight feather sits inside the leading edge.
+            // Its neighbours break off in steps, exposing the hooked tip.
+            let trailing = [
+                -0.35, -0.44, -0.58, -0.48, -0.75, -0.67, -0.85, -0.72, -0.98, -0.87, -1.09, -1.28,
+                -1.02, -0.76,
+            ][i];
+            let length = (at.y - trailing)
+                * [1., 0.73, 0.49, 0.25][row as usize]
+                * (1. - 0.065 * layer * rand(90 + row as u64, seed));
+            let width = (0.098 - 0.031 * layer) * (0.95 + 0.09 * rand(24, seed));
+            let reach = if outer {
+                0.224 + 0.227 * layer - 0.083 * u
+            } else {
+                0.016 + 0.121 * u + layer * 0.084
+            };
+            let curve = |f: f32| {
+                let hook = if outer { 0.33 } else { 0.074 };
+                let bend = hook * (1. - layer) * (0.24 + 0.76 * u);
+                base + v(
+                    reach * f + bend * (PI * f).sin() - 0.122 * u * f.powi(3) * (1. - layer),
+                    -length * f,
+                    -0.108 * f + 0.049 * (PI * f).sin(),
+                )
+            };
+            let dark = INK.lerp(l.cloth, 0.18 + 0.16 * layer);
+            let hue = dark.lerp(V::new(0.27, 0.231, 0.334), 0.49 * layer)
+                * (0.86 + 0.35 * rand(38, seed));
+            let tint =
+                |f: f32| hue.lerp(ember, (1. - 0.84 * layer) * f.powi(3) * (0.53 + 0.47 * t));
+            // Separate swept vanes share the shaft. Split notches, a raised
+            // centre and turned edges remain visible from either side.
+            for sign in [-1., 1.] {
+                let edge = |k: usize| {
+                    let f = k as f32 / 15.;
+                    let notch = match k {
+                        7 | 11 | 13 if (seed + row + u32::from(sign > 0.)) % 3 != 0 => 0.36,
+                        _ => 1.,
+                    };
+                    let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
+                    curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f))
+                };
+                for k in 0..15 {
+                    let a = k as f32 / 15.;
+                    let b = (k + 1) as f32 / 15.;
+                    let c = tint(a) * (if sign > 0. { 1.27 } else { 0.84 });
+                    for face in [-1., 1.] {
+                        let inside = curve(a) - V::Z * face;
+                        let color = if face > 0. { c } else { c * 0.85 };
+                        if k == 14 {
+                            // Both vanes meet at a single sharp point.
+                            p.matte
+                                .tri_out([curve(a), edge(k), curve(b)], inside, color);
+                        } else {
+                            p.matte.quad_out(
+                                [curve(a), edge(k), edge(k + 1), curve(b)],
+                                inside,
+                                color,
+                            );
+                        }
+                    }
+                }
+            }
+            let spine: [V; 8] = std::array::from_fn(|k| curve(k as f32 / 8.));
+            let widths: [Vec2; 8] =
+                std::array::from_fn(|k| Vec2::splat(0.005 - 0.00057 * k as f32));
+            p.satin.tube(&spine, &widths, 5, &|_, _, f| tint(f) * 1.6);
+        }
+    }
+}
+
+#[test]
+fn dungeon_primaries_have_a_torn_trailing_edge_and_flame_tips() {
+    let look = Look::of(DarkAngel, 42);
+    for s in [-1., 1.] {
+        let mut p = Parts::default();
+        plumage(&mut p, &look, s, V::ZERO, 7..14);
+        let vertices = p.matte.surface_triangles().flatten().collect::<Vec<_>>();
+        assert!(vertices.iter().all(|v| v.is_finite() && v.x * s > 0.38));
+        assert!(vertices.iter().any(|v| v.y < -0.89));
+    }
+}
+
+#[test]
+fn dungeon_angel_crest_and_recurved_flight_feathers() {
+    for woman in [false, true] {
+        let look = Look::preview_adjusted(DarkAngel, 7, |v| v.woman = woman);
+        for side in [-1., 1.] {
+            let mut p = Parts::default();
+            plumage(&mut p, &look, side, V::ZERO, 11..12);
+            let points = p.matte.surface_triangles().flatten().collect::<Vec<_>>();
+            let tip = points.iter().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            assert!((-1.34..-1.21).contains(&tip.y));
+            assert!(points.iter().any(|v| (v.x - tip.x) * side > 0.17));
+            assert!(points.iter().all(|v| v.is_finite()));
+            let mut crest = Parts::default();
+            plumage(&mut crest, &look, side, V::ZERO, 7..8);
+            assert!(crest
+                .matte
+                .surface_triangles()
+                .flatten()
+                .any(|v| v.y > 0.53));
+        }
+    }
+}
+
+// A translucent cambered surface and its veins use the same parameterization.
+// The hind pair tapers into long recurved streamers below the waist.
+fn petal_wing(p: &mut Parts, l: &Look, side: f32, hind: bool) {
+    let tip = if hind {
+        V::new(side * 0.933, -0.723, -0.121)
+    } else {
+        V::new(side * 0.89, 0.737, -0.124)
+    };
+    let across = V::new(-tip.y * side, tip.x * side, 0.).normalize();
+    let at = |t: f32, u: f32| {
+        let swell = (PI * t).sin().max(0.).powf(0.84);
+        let arch = if hind {
+            0.17 * (t * PI).sin()
+        } else {
+            0.044 * (t * TAU).sin()
+        };
+        let width = if hind { 0.252 - 0.22 * t } else { 0.204 };
+        tip * t + across * (arch + width * swell * u) + V::Z * (0.084 * swell * (1. - u * u))
+    };
+    let gold = l.trim.lerp(IVORY_WING, 0.46);
+    for i in 0..26 {
+        let t = i as f32 / 26.;
+        let next = (i + 1) as f32 / 26.;
+        for k in 0..8 {
+            let u = k as f32 / 4. - 1.;
+            let q = [at(t, u), at(next, u), at(next, u + 0.25), at(t, u + 0.25)];
+            let glass =
+                V::new(0.52, 0.888, 0.827).lerp(IVORY_WING, (t - 0.43).abs() + 0.23 * u.abs());
+            if i != 0 {
+                p.sheer.tri([q[0], q[2], q[3]], glass);
+            }
+            if i != 25 {
+                p.sheer.tri([q[0], q[1], q[2]], glass);
+            }
+        }
+        for u in [-1., 0., 1.] {
+            p.satin
+                .prism(at(t, u), at(next, u), 0.006, 0.005, 5, gold, 0.);
+        }
+    }
+    for s in [-1., 1.] {
+        for k in 0..4 {
+            let base = 0.059 + 0.172 * k as f32;
+            let path: [V; 9] = std::array::from_fn(|i| {
+                let t = i as f32 / 8.;
+                at(base + t * 0.284, s * (1. - (1. - t).powi(2)))
+            });
+            sweep(&mut p.satin, path, [0.0037; 9], gold);
+            for j in 0..3 {
+                let u = 0.32 + j as f32 * 0.194;
+                let seat = at(base + 0.014 + u * 0.12, s * u);
+                oval(
+                    &mut p.satin,
+                    seat,
+                    V::splat(0.006 + 0.003 * j as f32),
+                    IVORY_WING,
+                );
+            }
+        }
+    }
+}
+const IVORY_WING: V = V::new(1., 0.914, 0.713);
+
+fn membrane_wing(p: &mut Parts, l: &Look, side: f32, hind: bool) {
+    if l.model == Fairy {
+        petal_wing(p, l, side, hind);
+        return;
+    }
+    let v = |x, y, z| V::new(side * x, y, z);
+    let c = if l.model == Firefly {
+        V::new(1., 0.54, 0.086)
+    } else {
+        BONE
+    };
+    let dir = if hind {
+        v(0.493, 0.04, -0.759)
+    } else {
+        v(0.874, 0.163, -0.346)
+    };
+    let across = v(dir.z, 0., -dir.x * side);
+    let point = |u: f32, w: f32| dir * u + across * w;
+    let rim = [
+        V::ZERO,
+        point(0.29, 0.147),
+        point(0.51, 0.188),
+        point(0.78, 0.135),
+        dir,
+        point(0.906, -0.088),
+        point(0.76, -0.146),
+        point(0.582, -0.173),
+        point(0.392, -0.133),
+        point(0.2, -0.085),
+    ];
+    rogue::membrane(&mut p.sheer, point(0.52, 0.), &rim, V::Y, c);
+    let gold = l.trim.lerp(c, 0.24);
+    for i in 0..rim.len() {
+        let a = rim[i];
+        let b = rim[(i + 1) % rim.len()];
+        sweep(&mut p.satin, [a, b], [0.007, 0.007], gold);
+        if i > 1 {
+            let mid = point(if i < 6 { 0.53 } else { 0.32 }, 0.);
+            sweep(
+                &mut p.satin,
+                [mid, mid.lerp(a, 0.56) + across * 0.025, a],
+                [0.006, 0.004, 0.002],
+                gold,
+            );
+        }
+    }
+    sweep(
+        &mut p.satin,
+        [V::ZERO, point(0.32, 0.), point(0.53, 0.), dir],
+        [0.017, 0.012, 0.008, 0.002],
+        gold,
+    );
+}
+
+pub(super) fn eye(kit: &mut Kit, lift: Entity, l: &Look) {
+    let core = kit.joint(J::Core, lift, V::Y * 1.1, "orb", |p| {
+        oval(&mut p.chitin, V::ZERO, V::splat(0.405), l.skin);
+        p.gold
+            .torus(V::Z * 0.225, V::Z, 0.322, 0.033, 32, 7, l.trim);
+        for i in 0..12 {
+            let a = TAU * i as f32 / 12.;
+            let axis = V::new(a.cos(), a.sin(), 0.);
+            p.gold.prism(
+                axis * 0.305 + V::Z * 0.221,
+                axis * 0.475 + V::Z * 0.23,
+                0.062,
+                0.003,
+                4,
+                l.trim,
+                a,
+            );
+        }
+    });
+    kit.joint(J::Head, core, V::Z * 0.193, "iris", |p| {
+        oval(&mut p.satin, V::ZERO, V::new(0.306, 0.307, 0.275), BONE);
+        oval(
+            &mut p.satin,
+            V::Z * 0.201,
+            V::new(0.189, 0.208, 0.105),
+            V::new(0.86, 0.29, 0.052),
+        );
+        for i in 0..32 {
+            let a = i as f32 * TAU / 32.;
+            let d = V::new(a.cos(), a.sin(), 0.);
+            sweep(
+                &mut p.satin,
+                [
+                    d * 0.05 + V::Z * 0.306,
+                    d * 0.11 + V::Z * 0.29,
+                    d * 0.17 + V::Z * 0.25,
+                ],
+                [0.011, 0.008, 0.001],
+                if i % 2 == 0 {
+                    V::new(1., 0.71, 0.11)
+                } else {
+                    V::new(0.94, 0.43, 0.06)
+                },
+            );
+        }
+        oval(
+            &mut p.chitin,
+            V::Z * 0.302,
+            V::new(0.037, 0.166, 0.025),
+            INK,
+        );
+        oval(
+            &mut p.satin,
+            V::new(-0.04, 0.067, 0.314),
+            V::splat(0.025),
+            V::ONE,
+        );
+    });
+    for (i, &(j, _)) in dungeon::LEGS.iter().enumerate() {
+        let a = i as f32 * TAU / 8.;
+        let d = V::new(a.cos(), a.sin(), 0.);
+        let t = V::Z.cross(d);
+        kit.joint(j, core, d * 0.28 - V::Z * 0.13, &format!("stalk{i}"), |p| {
+            let tip = d * 0.432 + t * 0.086 + V::Z * 0.169;
+            sweep(
+                &mut p.skin,
+                [
+                    V::ZERO,
+                    d * 0.145 - t * 0.08,
+                    d * 0.33 - t * 0.107,
+                    d * 0.48 - t * 0.045,
+                    tip,
+                ],
+                [0.122, 0.094, 0.067, 0.047, 0.037],
+                l.skin,
+            );
+            oval(&mut p.skin, tip, V::splat(0.087), l.skin);
+            gaze(p, tip + V::Z * 0.052, 0.067, l.trim);
+        });
+    }
+}
+pub(super) fn tentacle(kit: &mut Kit, lift: Entity, l: &Look) {
+    let root = kit.joint(J::Body, lift, V::ZERO, "roots", |p| {
+        for i in 0..7 {
+            let a = i as f32 * TAU / 7.;
+            let d = V::new(a.cos(), 0., a.sin());
+            claw(
+                &mut p.skin,
+                V::Y * 0.16,
+                d * 0.31 + V::Y * 0.12,
+                d * 0.425 + V::Y * 0.02,
+                0.122,
+                l.skin,
+            );
+        }
+    });
+    let mut parent = root;
+    for (i, j) in [J::Neck, J::Torso, J::Head, J::Tail]
+        .into_iter()
+        .enumerate()
+    {
+        let r = [0.254, 0.225, 0.168, 0.103, 0.004];
+        let at = if i == 0 {
+            V::ZERO
+        } else {
+            V::Y * dungeon::COIL
+        };
+        parent = kit.joint(j, parent, at, &format!("coil{i}"), |p| {
+            if i == 3 {
+                oval(&mut p.skin, V::ZERO, V::splat(r[i]), l.skin);
+                sweep(
+                    &mut p.chitin,
+                    [
+                        V::ZERO,
+                        V::Y * 0.111,
+                        V::new(0., 0.264, 0.052),
+                        V::new(0., 0.367, 0.153),
+                        V::new(0., 0.414, 0.278),
+                    ],
+                    [0.103, 0.097, 0.072, 0.041, 0.002],
+                    l.trim,
+                );
+                for k in 0..4 {
+                    p.chitin.torus(
+                        V::Y * (0.029 + k as f32 * 0.024),
+                        V::Y,
+                        0.101 - k as f32 * 0.002,
+                        0.008,
+                        16,
+                        5,
+                        l.trim * 0.81,
+                    );
+                }
+                return;
+            }
+            let c = l.skin;
+            sweep(
+                &mut p.skin,
+                [V::ZERO, V::Y * (dungeon::COIL * 0.5), V::Y * dungeon::COIL],
+                [r[i], (r[i] + r[i + 1]) * 0.51, r[i + 1]],
+                c,
+            );
+            if i > 0 {
+                oval(&mut p.skin, V::ZERO, V::splat(r[i]), l.skin);
+            }
+            for k in 0..4 {
+                let t = (k as f32 + 0.5) * 0.25;
+                let width = r[i] * (1. - t) + r[i + 1] * t;
+                let center = V::Y * (dungeon::COIL * t) + V::Z * width * 0.84;
+                for k in 0..9 {
+                    let a = 1.07 + 0.511 * k as f32 + t * 0.26;
+                    let d = V::new(a.sin(), 0., a.cos());
+                    let start = V::Y * (dungeon::COIL * t) + d * width * 0.84;
+                    let shade = l.skin * (0.83 + 0.43 * rand(i as u64, k));
+                    claw(
+                        &mut p.skin,
+                        start - V::Y * 0.054,
+                        start + d * 0.024,
+                        start + V::Y * 0.078 + d * 0.024,
+                        0.029,
+                        shade,
+                    );
+                }
+                oval(
+                    &mut p.matte,
+                    center,
+                    V::new(width * 0.74, 0.067, width * 0.26),
+                    l.cloth * (0.86 + 0.04 * k as f32),
+                );
+                for s in [-1., 1.] {
+                    oval(
+                        &mut p.chitin,
+                        center + V::new(width * 0.84 * s, 0.018, -width * 0.423),
+                        V::splat(0.13 * width),
+                        l.skin * 1.25,
+                    );
+                }
+            }
+        });
+    }
+}
+/// Copper forelocks and a three-pointed beard. The plaits taper into
+/// ferrules whose axes follow the locks, then open into small fanned ends.
+fn giant_hair(p: &mut Parts, l: &Look) {
+    let copper = hair_color(l);
+    let strand = |b: &mut Builder, path: &[V], widths: &[f32], seed: u64, tint: f32| {
+        let radii: Vec<_> = widths.iter().map(|r| Vec2::new(*r, r * 0.82)).collect();
+        b.tube(path, &radii, 9, &|n, at, t| {
+            copper * (tint + 0.13 * t) * hair_sheen(at, n, seed)
+        });
+    };
+    for s in [-1.0_f32, 1.] {
+        let v = |x: f32, y, z| V::new(s * x, y, z);
+        if l.v.woman {
+            p.gold
+                .torus(v(0.116, 0.096, 0.011), V::Z, 0.032, 0.006, 14, 5, GILT);
+        }
+        // Rise at the parting and follow the temple back behind the ear.
+        for i in 0..6 {
+            let t = i as f32 / 5.;
+            let lift = if s > 0. { 0.011 } else { 0. };
+            strand(
+                &mut p.matte,
+                &[
+                    v(0.006, 0.236, 0.047),
+                    v(
+                        0.023 + t * 0.045,
+                        0.282 + lift - 0.045 * t,
+                        0.065 - 0.062 * t,
+                    ),
+                    v(
+                        0.074 + t * 0.043,
+                        0.284 + lift - 0.107 * t,
+                        0.023 - 0.054 * t,
+                    ),
+                    v(0.109 + t * 0.028, 0.249 - 0.118 * t, -0.042),
+                    v(0.12 + t * 0.039, 0.207 - 0.127 * t, -0.115),
+                    v(0.093 + t * 0.061, 0.131 - 0.143 * t, -0.19),
+                ],
+                &[0.017, 0.026, 0.036, 0.031, 0.026, 0.003],
+                i,
+                0.8 + 0.25 * rand(54, i as u32),
+            );
+        }
+        if !l.v.beard {
+            continue;
+        }
+        // The moustache sweeps around the mouth into the cheek locks.
+        strand(
+            &mut p.matte,
+            &[
+                v(0.001, 0.101, 0.109),
+                v(0.026, 0.095, 0.128),
+                v(0.048, 0.084, 0.133),
+                v(0.068, 0.064, 0.127),
+                v(0.092, 0.066, 0.107),
+            ],
+            &[0.011, 0.019, 0.016, 0.011, 0.002],
+            2,
+            1.04,
+        );
+        for i in 0..7 {
+            let t = i as f32 / 6.;
+            strand(
+                &mut p.matte,
+                &[
+                    v(0.095 - 0.067 * t, 0.104 - 0.046 * t, 0.035 + 0.052 * t),
+                    v(0.10 - 0.074 * t, 0.061 - 0.011 * t, 0.062 + 0.047 * t),
+                    v(0.104 - 0.072 * t, 0.027 - 0.018 * t, 0.091 + 0.06 * t),
+                    v(0.091 - 0.067 * t, -0.011 - 0.05 * t, 0.139 + 0.038 * t),
+                    v(0.077 - 0.059 * t, -0.046 - 0.051 * t, 0.151 + 0.037 * t),
+                ],
+                &[0.015, 0.026, 0.034, 0.023, 0.003],
+                i,
+                0.68 + 0.39 * rand(67, i as u32),
+            );
+        }
+    }
+    if !l.v.beard {
+        return;
+    }
+    for lane in [-1.0_f32, 0., 1.] {
+        let c = 1. - lane.abs();
+        let axis = V::new(-0.075 * lane, -1., 0.29).normalize();
+        let bead = V::new(0.079 * lane, -0.043 - 0.046 * c, 0.159 + 0.032 * c);
+        let r = 0.019 + c * 0.004;
+        for i in 0..3 {
+            let phase = TAU * i as f32 / 3.;
+            let path: [V; 12] = std::array::from_fn(|j| {
+                let t = j as f32 / 11.;
+                let a = phase + TAU * t;
+                let swirl = V::new(a.cos(), 0., a.sin()) * (0.014 - 0.008 * t);
+                V::new(lane * 0.064, 0.055, 0.112).lerp(bead, t)
+                    + swirl
+                    + V::Z * (PI * t).sin() * 0.019
+            });
+            let width: [f32; 12] = std::array::from_fn(|j| r * (1.03 - 0.47 * j as f32 / 11.));
+            strand(&mut p.matte, &path, &width, i, 0.74 + 0.136 * i as f32);
+        }
+        p.gold.prism(
+            bead - axis * 0.012,
+            bead + axis * 0.012,
+            r * 1.17,
+            r * 1.05,
+            12,
+            GILT * 0.76,
+            0.,
+        );
+        for h in [-0.01, 0.01] {
+            p.gold
+                .torus(bead + axis * h, axis, r * 1.11, 0.003, 12, 4, GILT);
+        }
+        for i in -1..=1 {
+            let off = V::X * i as f32;
+            strand(
+                &mut p.matte,
+                &[
+                    bead,
+                    bead + axis * 0.025 + off * 0.009,
+                    bead + axis * 0.041 + off * 0.012,
+                    bead + axis * (0.073 - 0.016 * off.length()) + off * 0.014 - V::Z * 0.012,
+                ],
+                &[0.011, 0.012, 0.009, 0.001],
+                (i + 1) as u64,
+                0.9,
+            );
+        }
+    }
+}
+
+// Cut both the ivory and the fine annular growth lines on a common sweep.
+// The roots continue into a second, red crest across the brows.
+fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
+    let v = |x, y, z| V::new(x * side, y, z);
+    let fem = l.v.woman;
+    let skin = l.skin;
+    let reach = if fem { 0.217 } else { 0.298 };
+    let r = if fem { 0.042 } else { 0.058 };
+    let axis = |t: f32| {
+        v(
+            0.126 + reach * t,
+            0.208 + 0.044 * t + (if fem { 0.076 } else { 0.103 }) * t * t,
+            0.015 - 0.046 * t,
+        )
+    };
+    let radius = |t: f32| r * (1. - 0.52 * t - 0.46 * t * t);
+    let path: Vec<_> = (0..=24).map(|i| axis(i as f32 / 24.)).collect();
+    let radii: Vec<_> = (0..=24)
+        .map(|i| Vec2::splat(radius(i as f32 / 24.)))
+        .collect();
+    p.chitin.tube(&path, &radii, 14, &|_, _, t| {
+        V::new(0.62, 0.312, 0.139).lerp(BONE, t.sqrt())
+    });
+    for i in 0..7 {
+        let t = 0.21 + 0.097 * i as f32;
+        p.chitin.torus(
+            axis(t),
+            (axis(t + 0.01) - axis(t - 0.01)).normalize(),
+            radius(t),
+            0.0027 - 0.0017 * t,
+            14,
+            4,
+            V::new(0.56, 0.313, 0.146).lerp(BONE, t * 0.68),
+        );
+    }
+    let root = v(0.124, 0.209, 0.014);
+    oval(&mut p.skin, root, V::splat(r * 1.24), skin * 0.83);
+    for i in 0..2 {
+        let t = 0.047 + 0.067 * i as f32;
+        p.skin.torus(
+            axis(t),
+            (axis(0.2) - axis(0.)).normalize(),
+            r * 1.04,
+            r * (0.29 - 0.05 * i as f32),
+            16,
+            7,
+            skin * (0.86 + 0.15 * i as f32),
+        );
+    }
+    let brow = if fem { 0.026 } else { 0.043 };
+    let path = [
+        v(0., 0.192, 0.118),
+        v(0.031, 0.203, 0.121),
+        v(0.067, 0.215, 0.109),
+        v(0.098, 0.217, 0.087),
+        root,
+    ];
+    sweep(
+        &mut p.skin,
+        path,
+        [brow * 0.86, brow, brow * 1.1, brow * 1.06, brow * 1.26],
+        skin,
+    );
+    for i in 1..4 {
+        p.skin.torus(
+            path[i],
+            (path[i + 1] - path[i - 1]).normalize(),
+            brow,
+            0.0038,
+            12,
+            5,
+            skin * 0.89,
+        );
+    }
+    if fem {
+        p.gold
+            .torus(v(0.13, 0.089, 0.026), V::Z, 0.036, 0.007, 14, 5, GILT);
+        for i in 0..5 {
+            let t = i as f32 / 4.;
+            claw(
+                &mut p.matte,
+                v(0.067, 0.264, -0.024),
+                v(0.154 + t * 0.034, 0.25 - t * 0.136, -0.116),
+                v(0.197, 0.068 - t * 0.32, -0.253),
+                0.044,
+                hair_color(l) * (1. + t * 0.37),
+            );
+        }
+        return;
+    }
+    // The jaw, lips and canines belong to the continuous face surface.
+    let eye = v(0.049, 0.152, 0.126);
+    oval(
+        &mut p.chitin,
+        eye + V::Z * 0.018,
+        V::new(0.0031, 0.0078, 0.0017),
+        INK,
+    );
+    oval(&mut p.matte, eye, V::new(0.035, 0.016, 0.013), INK);
+    oval(
+        &mut p.glow,
+        eye + V::Z * 0.012,
+        V::new(0.016, 0.008, 0.006),
+        GILT,
+    );
+    sweep(
+        &mut p.skin,
+        [
+            v(0., 0.166, 0.142),
+            v(0.045, 0.18, 0.136),
+            v(0.088, 0.186, 0.109),
+            root,
+        ],
+        [0.018, 0.023, 0.028, 0.045],
+        skin,
+    );
+}
+
+fn angel_diadem(p: &mut Parts, woman: bool, side: f32) {
+    let bronze = V::new(0.66, 0.406, 0.234);
+    let iron = V::new(0.207, 0.151, 0.184);
+    for row in 0..if woman { 1 } else { 2 } {
+        let edge = |i: usize, k: f32| {
+            let t = i as f32 / 14.;
+            let a = 1.71 * t;
+            let y = 0.179
+                + 0.015 * (t * 4.1).sin()
+                + if row == 1 {
+                    0.037 + 0.014 * (1. - t)
+                } else {
+                    0.
+                };
+            V::new(
+                side * 0.143 * a.sin(),
+                y + 0.027 * k,
+                0.143 * a.cos() + 0.005,
+            )
+        };
+        for i in 0..14 {
+            p.metal.quad_out(
+                [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, 1.), edge(i, 1.)],
+                V::Y * 0.19,
+                iron,
+            );
+            for k in [0., 1.] {
+                p.gold
+                    .prism(edge(i, k), edge(i + 1, k), 0.0028, 0.0028, 5, bronze, 0.);
+            }
+        }
+    }
+    let tip = V::new(0., 0.162, 0.163);
+    let top = V::new(0., if woman { 0.219 } else { 0.246 }, 0.15);
+    let mid = V::new(0., 0.196, 0.169);
+    let corner = V::new(side * 0.022, 0.205, 0.15);
+    p.metal.tri_out([tip, mid, corner], V::ZERO, iron * 1.45);
+    p.metal.tri_out([mid, top, corner], V::ZERO, iron * 1.84);
+    for end in [top, tip] {
+        p.gold.prism(corner, end, 0.0035, 0.003, 6, bronze, 0.);
+    }
+}
+
+#[test]
+fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
+    for woman in [false, true] {
+        let mut p = Parts::default();
+        let l = Look::preview_adjusted(HornedReaper, 7, |v| v.woman = woman);
+        for side in [-1., 1.] {
+            reaper_crown(&mut p, &l, side);
+            let x = p
+                .chitin
+                .surface_triangles()
+                .flatten()
+                .map(|q| side * q.x)
+                .fold(0., f32::max);
+            assert!((x - if woman { 0.343 } else { 0.424 }).abs() < 0.005);
+            angel_diadem(&mut p, woman, side);
+        }
+        let mut band = Parts::default();
+        angel_diadem(&mut band, woman, 1.);
+        assert!(band
+            .metal
+            .surface_triangles()
+            .flatten()
+            .all(|q| q.y >= 0.161));
+    }
+}
+
+pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
+    let custom = matches!(l.model, Skeleton | Imp | Salamander);
+    let uncovered = matches!(wear, Headwear::Bare | Headwear::HoodDown(_));
+    if custom {
+        let radius = if l.model == Imp && uncovered {
+            0.168
+        } else {
+            0.124
+        };
+        oval(
+            &mut p.skin,
+            V::Y * 0.147,
+            V::new(radius, 0.132, radius),
+            l.skin,
+        );
+    }
+    // The folded cap is a native garment. An explicit helmet or alternate
+    // wardrobe owns the crown instead.
+    if l.model == Goblin && uncovered && l.wardrobe == Wardrobe::Native {
+        let linen = V::new(0.91, 0.79, 0.48);
+        let path = [
+            V::Y * 0.211,
+            V::Y * 0.27,
+            V::new(-0.026, 0.307, -0.017),
+            V::new(-0.097, 0.352, -0.046),
+            V::new(-0.074, 0.412, -0.081),
+        ];
+        sweep(
+            &mut p.matte,
+            path,
+            [0.139, 0.127, 0.11, 0.067, 0.013],
+            linen,
+        );
+        for k in 0..3 {
+            p.matte.torus(
+                V::Y * (0.216 + k as f32 * 0.018),
+                V::Y,
+                0.135 - k as f32 * 0.004,
+                0.014,
+                22,
+                5,
+                linen * (0.9 + k as f32 * 0.04),
+            );
+        }
+    }
+    if l.model == Giant && uncovered {
+        giant_hair(p, l);
+    }
+    if l.model == BileDemon {
+        p.gold
+            .torus(V::new(0., 0.084, 0.18), V::Z, 0.048, 0.009, 14, 5, GILT);
+    }
+    if l.model == Imp {
+        oval(
+            &mut p.skin,
+            V::new(0., 0.069, 0.093),
+            V::new(0.091, 0.054, 0.074),
+            l.skin * 0.92,
+        );
+        oval(
+            &mut p.skin,
+            V::new(0., 0.107, 0.16),
+            V::new(0.026, 0.017, 0.018),
+            l.skin,
+        );
+        sweep(
+            &mut p.matte,
+            [
+                V::new(-0.046, 0.062, 0.155),
+                V::new(0., 0.068, 0.168),
+                V::new(0.046, 0.062, 0.155),
+            ],
+            [0.002, 0.005, 0.002],
+            INK,
+        );
+    }
+    if l.model == Skeleton {
+        oval(
+            &mut p.matte,
+            V::new(0., 0.064, 0.074),
+            V::new(0.083, 0.053, 0.068),
+            l.skin,
+        );
+        oval(
+            &mut p.matte,
+            V::new(0., 0.087, 0.139),
+            V::new(0.016, 0.023, 0.009),
+            INK,
+        );
+        for k in -3..=3 {
+            let x = k as f32 * 0.016;
+            p.matte.prism(
+                V::new(x, 0.026, 0.132),
+                V::new(x, 0.061, 0.132),
+                0.006,
+                0.009,
+                5,
+                BONE,
+                0.,
+            );
+        }
+    }
+    if l.model == Salamander {
+        // Flatten the paired jaw plates into a broad, tapered reptile muzzle.
+        oval(
+            &mut p.skin,
+            V::new(0., 0.114, 0.195),
+            V::new(0.092, 0.061, 0.162),
+            l.skin,
+        );
+        oval(
+            &mut p.matte,
+            V::new(0., 0.051, 0.186),
+            V::new(0.084, 0.042, 0.157),
+            l.trim,
+        );
+        sweep(
+            &mut p.skin,
+            [
+                V::Y * 0.148,
+                V::new(0., 0.122, 0.14),
+                V::new(0., 0.091, 0.331),
+            ],
+            [0.111, 0.081, 0.042],
+            l.skin,
+        );
+        sweep(
+            &mut p.matte,
+            [
+                V::Y * 0.073,
+                V::new(0., 0.057, 0.14),
+                V::new(0., 0.042, 0.308),
+            ],
+            [0.068, 0.052, 0.025],
+            l.trim,
+        );
+    }
+    for s in [-1.0_f32, 1.] {
+        let v = |x, y, z| V::new(x * s, y, z);
+        match l.model {
+            DarkElf | Goblin | Fairy | Drider if !matches!(wear,Headwear::Equipment(kind) if kind.covers_ears()) =>
+            {
+                let x = if l.model == Goblin { 0.33 } else { 0.237 };
+                let tip = v(x, 0.224, -0.053);
+                claw(
+                    &mut p.skin,
+                    v(0.088, 0.13, 0.0),
+                    v(0.164, 0.154, -0.014),
+                    tip,
+                    0.047,
+                    l.skin,
+                );
+                claw(
+                    &mut p.matte,
+                    v(0.124, 0.139, 0.031),
+                    v(0.161, 0.16, 0.025),
+                    tip,
+                    0.02,
+                    l.skin * 0.69,
+                );
+                if l.model == Drider {
+                    p.gold
+                        .torus(v(0.151, 0.11, 0.), V::Z, 0.029, 0.006, 12, 4, GILT);
+                }
+                if l.model == Goblin {
+                    oval(
+                        &mut p.satin,
+                        v(0.049, 0.144, 0.111),
+                        V::new(0.041, 0.026, 0.018),
+                        V::new(1., 0.9, 0.51),
+                    );
+                    oval(
+                        &mut p.chitin,
+                        v(0.041, 0.143, 0.128),
+                        V::new(0.009, 0.014, 0.005),
+                        INK,
+                    );
+                    claw(
+                        &mut p.skin,
+                        v(0.009, 0.156, 0.13),
+                        v(0.056, 0.177, 0.119),
+                        v(0.112, 0.183, 0.054),
+                        0.017,
+                        l.skin * 0.67,
+                    );
+                    claw(
+                        &mut p.matte,
+                        v(0.055, 0.052, 0.111),
+                        v(0.059, 0.075, 0.136),
+                        v(0.045, 0.093, 0.134),
+                        0.013,
+                        BONE,
+                    );
+                    p.gold
+                        .torus(v(0.155, 0.109, 0.006), V::Z, 0.025, 0.005, 12, 4, GILT);
+                }
+                if l.model == Goblin && s > 0. {
+                    claw(
+                        &mut p.skin,
+                        v(0., 0.128, 0.117),
+                        v(0., 0.105, 0.234),
+                        v(0., 0.073, 0.225),
+                        0.027,
+                        l.skin,
+                    );
+                }
+            }
+            HornedReaper if uncovered => reaper_crown(p, l, s),
+            BileDemon if uncovered => {
+                sweep(
+                    &mut p.chitin,
+                    [
+                        v(0.083, 0.197, 0.),
+                        v(0.193, 0.219, 0.),
+                        v(0.305, 0.248, 0.),
+                        v(0.329, 0.344, 0.056),
+                    ],
+                    [0.067, 0.052, 0.037, 0.003],
+                    BONE,
+                );
+                p.gold
+                    .torus(v(0.178, 0.216, 0.), V::X, 0.055, 0.009, 14, 5, GILT);
+                claw(
+                    &mut p.chitin,
+                    v(0.074, 0.045, 0.125),
+                    v(0.127, 0.052, 0.192),
+                    v(0.114, 0.149, 0.183),
+                    0.034,
+                    BONE,
+                );
+                oval(
+                    &mut p.skin,
+                    v(0.046, 0.116, 0.15),
+                    V::new(0.068, 0.052, 0.049),
+                    l.skin * 0.85,
+                );
+                oval(
+                    &mut p.matte,
+                    v(0.035, 0.115, 0.195),
+                    V::new(0.016, 0.013, 0.007),
+                    INK,
+                );
+            }
+            Skeleton => oval(
+                &mut p.matte,
+                v(0.051, 0.15, 0.106),
+                V::new(0.046, 0.049, 0.026),
+                INK,
+            ),
+            Imp => {
+                let z = if uncovered { 0.14 } else { 0.097 };
+                oval(
+                    &mut p.chitin,
+                    v(0.078, 0.15, z),
+                    V::new(0.071, 0.046, 0.035),
+                    INK,
+                );
+                oval(
+                    &mut p.satin,
+                    v(0.066, 0.165, z + 0.033),
+                    V::new(0.016, 0.006, 0.004),
+                    BONE,
+                );
+                sweep(
+                    &mut p.skin,
+                    [
+                        v(0.017, 0.134, z + 0.016),
+                        v(0.074, 0.101, z + 0.008),
+                        v(0.145, 0.133, z - 0.014),
+                    ],
+                    [0.005, 0.012, 0.005],
+                    l.skin * 0.69,
+                );
+                if uncovered {
+                    claw(
+                        &mut p.skin,
+                        v(0.134, 0.123, 0.),
+                        v(0.172, 0.129, 0.),
+                        v(0.194, 0.17, -0.043),
+                        0.029,
+                        l.skin,
+                    );
+                }
+                p.gold.torus(
+                    v(if uncovered { 0.153 } else { 0.12 }, 0.093, 0.013),
+                    V::Z,
+                    0.023,
+                    0.005,
+                    10,
+                    4,
+                    GILT,
+                );
+            }
+            Salamander => {
+                gaze(p, v(0.087, 0.172, 0.084), 0.034, GILT);
+                sweep(
+                    &mut p.skin,
+                    [
+                        v(0.112, 0.176, 0.032),
+                        v(0.095, 0.211, 0.081),
+                        v(0.056, 0.174, 0.16),
+                    ],
+                    [0.019, 0.026, 0.01],
+                    l.skin * 0.83,
+                );
+                sweep(
+                    &mut p.matte,
+                    [
+                        v(0.105, 0.087, 0.057),
+                        v(0.089, 0.084, 0.203),
+                        v(0.058, 0.077, 0.305),
+                        v(0., 0.074, 0.353),
+                    ],
+                    [0.009, 0.008, 0.006, 0.004],
+                    INK,
+                );
+                for k in 0..5 {
+                    let t = k as f32 / 5.;
+                    oval(
+                        &mut p.skin,
+                        v(0.078 - 0.026 * t, 0.136, 0.17 + 0.132 * t),
+                        V::splat(0.012 - 0.005 * t),
+                        l.skin * 0.71,
+                    );
+                }
+                oval(&mut p.matte, v(0.028, 0.114, 0.341), V::splat(0.009), INK);
+            }
+            DarkAngel if uncovered => angel_diadem(p, l.v.woman, s),
+            _ => {}
+        }
+    }
+    custom
+}
+
+pub(super) fn native_bones(l: &Look) -> bool {
+    l.model == Skeleton
+        && l.wardrobe == Wardrobe::Native
+        && l.equipment.body.is_none()
+        && l.equipment.shirt.is_none()
+        && l.equipment.back.is_none()
+}
+pub(super) fn pelvis(p: &mut Parts, l: &Look) {
+    for s in [-1., 1.] {
+        oval(
+            &mut p.matte,
+            V::new(0.075 * s, 0.02, 0.),
+            V::new(0.089, 0.087, 0.065),
+            l.skin,
+        );
+        p.matte.torus(
+            V::new(s * 0.057, -0.036, 0.031),
+            V::Z,
+            0.044,
+            0.016,
+            12,
+            6,
+            l.skin,
+        );
+    }
+}
+pub(super) fn ribs(p: &mut Parts, l: &Look) {
+    for k in 0..13 {
+        let t = k as f32 / 12.;
+        oval(
+            &mut p.matte,
+            V::new(0., t * 0.5, -0.047 * (PI * t).sin()),
+            V::new(0.038, 0.026, 0.041),
+            l.skin * (0.92 + 0.08 * (k % 2) as f32),
+        );
+    }
+    for s in [-1., 1.] {
+        sweep(
+            &mut p.matte,
+            [
+                V::Y * 0.43,
+                V::new(0.11 * s, 0.472, 0.027),
+                V::new(0.218 * s, 0.453, 0.),
+            ],
+            [0.025, 0.021, 0.031],
+            l.skin,
+        );
+        for k in 0..7 {
+            let t = k as f32 / 6.;
+            let y = 0.167 + t * 0.247;
+            let r = 0.143 + 0.042 * (PI * t).sin();
+            let path: [V; 10] = std::array::from_fn(|i| {
+                let a = i as f32 * PI / 9.;
+                V::new(
+                    s * r * a.sin(),
+                    y - 0.029 * a.sin(),
+                    -0.046 * a.cos() + 0.061 * (a * 0.5).sin(),
+                )
+            });
+            sweep(&mut p.matte, path, [0.014; 10], l.skin);
+        }
+    }
+    sweep(
+        &mut p.matte,
+        [
+            V::new(0., 0.16, 0.105),
+            V::new(0., 0.37, 0.102),
+            V::new(0., 0.44, 0.085),
+        ],
+        [0.012, 0.025, 0.023],
+        l.skin,
+    );
+}
+fn bone(p: &mut Parts, end: V, r: f32, twin: bool, c: V) {
+    for k in 0..if twin { 2 } else { 1 } {
+        let shift = if twin {
+            V::X * (k as f32 - 0.5) * r * 1.51
+        } else {
+            V::ZERO
+        };
+        sweep(
+            &mut p.matte,
+            [shift, shift + end * 0.18, shift + end * 0.72, shift + end],
+            [r * 1.5, r * 0.79, r * 0.63, r * 1.32],
+            c,
+        );
+        for a in [shift, shift + end] {
+            oval(&mut p.matte, a, V::splat(r * 1.31), c);
+        }
+    }
+}
+pub(super) fn limbs(kit: &mut Kit, l: &Look, b: HumanoidBody, hips: Entity, torso: Entity) {
+    for (s, a, f, h, u, k, t) in [
+        (1., J::ArmL, J::ForeL, J::HandL, J::LegL, J::ShinL, J::FootL),
+        (
+            -1.,
+            J::ArmR,
+            J::ForeR,
+            J::HandR,
+            J::LegR,
+            J::ShinR,
+            J::FootR,
+        ),
+    ] {
+        let arm = kit.joint(a, torso, b.shoulder(s), "humerus", |p| {
+            bone(p, b.elbow(), 0.028, false, l.skin)
+        });
+        let fore = kit.joint(f, arm, b.elbow(), "radius", |p| {
+            bone(p, b.hand, 0.017, true, l.skin)
+        });
+        let grip = kit.joint(h, fore, b.hand, &format!("digits{s}"), |p| {
+            for i in 0..4 {
+                let z = (i as f32 - 1.5) * 0.022;
+                sweep(
+                    &mut p.matte,
+                    [
+                        V::ZERO,
+                        V::new(0.031 * s, -0.039, z),
+                        V::new(0.013 * s, -0.095, z),
+                        V::new(-0.02 * s, -0.083, z),
+                    ],
+                    [0.014, 0.012, 0.01, 0.007],
+                    l.skin,
+                );
+            }
+        });
+        if s > 0. {
+            super::shield::mount(kit, grip, s, l);
+        }
+        let thigh = kit.joint(u, hips, b.leg_root(s), "femur", |p| {
+            bone(p, b.knee(), 0.036, false, l.skin)
+        });
+        let shin = kit.joint(k, thigh, b.knee(), "tibia", |p| {
+            bone(p, b.ankle(), 0.021, true, l.skin)
+        });
+        kit.joint(t, shin, b.ankle(), "toes", |p| {
+            for i in 0..5 {
+                let x = (i as f32 - 2.) * 0.022;
+                sweep(
+                    &mut p.matte,
+                    [
+                        V::ZERO,
+                        V::new(x, -0.037, 0.074),
+                        V::new(x, -0.042, 0.149 - x.abs() * 0.5),
+                    ],
+                    [0.028, 0.013, 0.009],
+                    l.skin,
+                );
+            }
+        });
+    }
+}
+/// Stepped sandstone scales separated by inset metallic seams.
+pub(super) fn runic_guard(p: &mut Parts, l: &Look, span: f32, width: f32) {
+    p.accent = Some(Accent::Violet);
+    for i in 0..3 {
+        let t = i as f32 / 3.;
+        let r = width * (1. - 0.17 * t);
+        let at = V::Y * (-span * (t + 0.16));
+        cut_stone(
+            &mut p.stone,
+            at,
+            V::new(r, span * 0.158, r),
+            l.skin * (0.83 + 0.23 * t),
+            82 + i,
+        );
+        let band = at - V::Y * span * 0.134;
+        p.gold.torus(band, V::Y, r * 1.12, 0.013, 8, 4, GILT * 0.77);
+        for side in [-1., 1.] {
+            let a = at + V::new(0., -0.021, r + 0.006);
+            let b = at + V::new(0.058 * side, 0.026, r + 0.006);
+            p.gold.prism(a, b, 0.012, 0.009, 4, GILT, 0.);
+            p.glow.prism(
+                a + V::Z * 0.009,
+                b + V::Z * 0.009,
+                0.005,
+                0.003,
+                4,
+                V::ONE,
+                0.,
+            );
+        }
+    }
+}
+pub(super) fn stone_face(p: &mut Parts, l: &Look) {
+    // Keep the head socket for aim and attachments. The core is the only face.
+    for (k, y, width) in [(91, 0.005, 0.181), (92, 0.061, 0.121)] {
+        cut_stone(
+            &mut p.stone,
+            V::Y * y,
+            V::new(width, 0.04, 0.132),
+            l.skin,
+            k,
+        );
+    }
+    p.gold
+        .prism(V::Y * 0.028, V::Y * 0.047, 0.166, 0.169, 8, GILT, 0.);
+}
+
+fn cut_stone(b: &mut Builder, center: V, half: V, tint: V, key: u64) {
+    b.slab(center, half, Quat::IDENTITY, key, 0.06, &|dir, at| {
+        let vein = (at.x * 37. + at.z * 21. + at.y * 53. + key as f32).sin();
+        tint * (0.91 + dir.y * 0.09 + vein * 0.056)
+    });
+}
+
+pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look, wear: Headwear) {
+    if l.model != BileDemon || !matches!(wear, Headwear::Bare | Headwear::HoodDown(_)) {
+        return;
+    }
+    let scale = if l.v.woman { 1.1 } else { 1.14 };
+    for (side, j) in [(1., J::FlailL), (-1., J::FlailR)] {
+        let pivot = V::new(0.29 * side, 0.146, 0.) * scale + V::Y * 0.08;
+        kit.joint(j, head, pivot, "horn-weight", |p| {
+            for k in 0..5 {
+                p.metal.torus(
+                    -V::Y * (0.011 + 0.035 * k as f32),
+                    if k % 2 == 0 { V::Z } else { V::X },
+                    0.022,
+                    0.007,
+                    12,
+                    5,
+                    STEEL * 0.66,
+                );
+            }
+            let center = -V::Y * 0.218;
+            oval(&mut p.metal, center, V::splat(0.071), STEEL * 0.41);
+            p.gold.torus(center, V::Y, 0.07, 0.007, 12, 4, GILT * 0.68);
+            for i in 0..9 {
+                let t = i as f32 * 2.4;
+                let d = V::new(t.cos(), 0.69 - i as f32 * 0.27, t.sin()).normalize();
+                p.metal.prism(
+                    center + d * 0.052,
+                    center + d * 0.117,
+                    0.026,
+                    0.002,
+                    5,
+                    STEEL,
+                    t,
+                );
+            }
+        });
+    }
+}
+
+pub(super) fn extras(kit: &mut Kit, l: &Look, hips: Entity, torso: Entity) {
+    match l.model {
+        DarkAngel | Fairy => wings(kit, torso, l, V::new(0.115, 0.383, -0.085)),
+        Drider => arthropods::drider::spawn(kit, hips, l),
+        Salamander => {
+            let bend = V::new(0.052, -0.36, -0.726);
+            let tail = kit.joint(J::Tail, hips, V::new(0., 0.018, -0.094), "tail", |p| {
+                sweep(
+                    &mut p.skin,
+                    [V::ZERO, V::new(0.02, -0.139, -0.341), bend],
+                    [0.153, 0.123, 0.081],
+                    l.skin,
+                );
+                for k in 0..9 {
+                    let t = k as f32 / 9.;
+                    let a = V::new(0.03, -0.33 * t, -0.74 * t);
+                    claw(
+                        &mut p.skin,
+                        a,
+                        a + V::Y * 0.097,
+                        a + V::new(0., 0.206 - 0.105 * t, -0.097),
+                        0.048,
+                        l.cloth,
+                    );
+                }
+            });
+            kit.joint(J::TailTip, tail, bend, "tail-tip", |p| {
+                oval(&mut p.skin, V::ZERO, V::splat(0.082), l.skin);
+                sweep(
+                    &mut p.skin,
+                    [
+                        V::ZERO,
+                        V::new(-0.018, -0.038, -0.26),
+                        V::new(-0.077, 0.009, -0.54),
+                        V::new(-0.155, 0.129, -0.793),
+                    ],
+                    [0.081, 0.067, 0.041, 0.003],
+                    l.skin,
+                );
+                for i in 0..7 {
+                    let t = i as f32 / 7.;
+                    let root = V::new(-0.085 * t * t, -0.013, -0.57 * t);
+                    claw(
+                        &mut p.skin,
+                        root,
+                        root + V::Y * 0.062,
+                        root + V::new(0., 0.14 - 0.079 * t, -0.078),
+                        0.026,
+                        l.cloth,
+                    );
+                }
+            });
+        }
+        Imp if l.wardrobe == Wardrobe::Native && l.equipment.back.is_none() => {
+            kit.attach(
+                torso,
+                Transform::from_xyz(0., 0.236, -0.213),
+                "miner-pack",
+                |p| {
+                    let leather = l
+                        .livery
+                        .and_then(|f| f.leather)
+                        .map_or(LEATHER, insignia::rgb);
+                    oval(&mut p.matte, V::ZERO, V::new(0.245, 0.287, 0.192), leather);
+                    // Saddler's stitches lie on the rounded back of the sack.
+                    for i in 0..11 {
+                        let a = (i as f32 - 5.) * 0.171;
+                        let seam = V::new(0., 0.287 * a.sin(), -0.192 * a.cos());
+                        p.matte.prism(
+                            seam - V::X * 0.019,
+                            seam + V::X * 0.019,
+                            0.005,
+                            0.005,
+                            5,
+                            BONE * 0.83,
+                            0.,
+                        );
+                    }
+                    for s in [-1., 1.] {
+                        sweep(
+                            &mut p.matte,
+                            [
+                                V::new(0.087 * s, -0.167, -0.12),
+                                V::new(0.14 * s, 0., -0.13),
+                                V::new(0.124 * s, 0.235, 0.),
+                                V::new(0.122 * s, 0.206, 0.185),
+                            ],
+                            [0.022, 0.019, 0.025, 0.024],
+                            leather * 0.62,
+                        );
+                    }
+                    p.metal
+                        .torus(V::new(0., 0.19, -0.018), V::Y, 0.126, 0.015, 15, 5, GILT);
+                    for k in 0..6 {
+                        let a = k as f32 * TAU / 6.;
+                        feather(
+                            p,
+                            V::new(a.cos() * 0.08, 0.237, a.sin() * 0.075),
+                            V::new(a.cos(), 0., a.sin()),
+                            0.145,
+                            0.117,
+                            leather * 1.29,
+                        );
+                    }
+                },
+            );
+        }
+        MagicColossus => kit.attach(
+            torso,
+            Transform::from_xyz(0., 0.32, 0.154),
+            "keystone",
+            |p| {
+                p.accent = Some(Accent::Violet);
+                // Stepped shoulder caps and inlaid luminous seams flank the core.
+                for s in [-1.0_f32, 1.] {
+                    for k in 0..3 {
+                        let t = k as f32;
+                        let c = V::new(s * (0.329 + t * 0.027), 0.233 - t * 0.077, -0.15);
+                        let r = 0.13 + t * 0.015;
+                        cut_stone(
+                            &mut p.stone,
+                            c,
+                            V::new(r, 0.05, r * 1.32),
+                            l.skin * (1.05 - t * 0.1),
+                            10 + k,
+                        );
+                        p.gold
+                            .torus(c - V::Y * 0.033, V::Y, r * 1.32, 0.016, 8, 4, GILT);
+                    }
+                    let line = [
+                        V::new(s * 0.099, 0.087, 0.059),
+                        V::new(s * 0.195, 0.171, 0.047),
+                        V::new(s * 0.27, 0.171, 0.05),
+                    ];
+                    sweep(&mut p.gold, line, [0.031, 0.028, 0.023], GILT * 0.74);
+                    sweep(
+                        &mut p.glow,
+                        line.map(|v| v + V::Z * 0.024),
+                        [0.011, 0.01, 0.009],
+                        V::ONE,
+                    );
+                }
+                for i in 0..8 {
+                    let a = TAU * i as f32 / 8.;
+                    let d = V::new(a.cos(), a.sin(), 0.);
+                    cut_stone(
+                        &mut p.stone,
+                        d * 0.147,
+                        V::new(0.064, 0.061, 0.074),
+                        l.skin,
+                        i,
+                    );
+                    p.gold.prism(
+                        d * 0.102 + V::Z * 0.058,
+                        d * 0.166 + V::Z * 0.08,
+                        0.017,
+                        0.019,
+                        4,
+                        GILT,
+                        a,
+                    );
+                }
+                p.glow
+                    .torus(V::Z * 0.066, V::Z, 0.108, 0.009, 22, 5, V::ONE);
+                for s in [-1., 1.] {
+                    p.glow.prism(
+                        V::Z * 0.089,
+                        V::Z * 0.089 + V::Y * s * 0.092,
+                        0.069,
+                        0.002,
+                        5,
+                        V::ONE,
+                        0.,
+                    );
+                }
+            },
+        ),
+        _ => {}
+    }
+}
+pub(super) fn hound(kit: &mut Kit, body: Entity, l: &Look) {
+    for (s, j, k) in [(1., J::Head, J::Jaw), (-1., J::SecondHead, J::SecondJaw)] {
+        let v = |x, y, z| V::new(x * s, y, z);
+        let at = v(0.186, 0.252, 0.439);
+        kit.attach(body, Transform::IDENTITY, &format!("ruff{s}"), |p| {
+            sweep(
+                &mut p.skin,
+                [v(0.07, 0.029, 0.25), v(0.135, 0.163, 0.34), at],
+                [0.165, 0.149, 0.124],
+                l.skin,
+            );
+            // Hackles sweep into the withers. Separate tips fan along each cheek.
+            for i in 0..8 {
+                let t = i as f32 / 7.;
+                let root = v(0.189 + 0.067 * (t * PI).sin(), 0.259 - 0.229 * t, 0.39);
+                let reach = if l.v.woman { 0.133 } else { 0.193 };
+                claw(
+                    &mut p.skin,
+                    root,
+                    root + v(0.084, 0.017, -reach * 0.47),
+                    root + v(0.079, -0.063 - t * 0.071, -reach),
+                    0.051,
+                    l.skin.lerp(l.cloth, 0.22 + 0.36 * t),
+                );
+            }
+            for i in 0..6 {
+                let a = v(0.121 + 0.021 * i as f32, 0.178, 0.318);
+                claw(
+                    &mut p.skin,
+                    a,
+                    a + V::Y * 0.119,
+                    a + v(0.041, 0.143, -0.18),
+                    0.055,
+                    l.cloth,
+                );
+            }
+        });
+        let skull = kit.joint(j, body, at, &format!("muzzle{s}"), |p| {
+            oval(&mut p.skin, V::ZERO, V::new(0.161, 0.157, 0.164), l.skin);
+            sweep(
+                &mut p.skin,
+                [V::ZERO, v(0.018, -0.008, 0.159), v(0.041, -0.021, 0.322)],
+                [0.119, 0.082, 0.06],
+                l.skin,
+            );
+            oval(
+                &mut p.chitin,
+                v(0.041, -0.008, 0.317),
+                V::new(0.072, 0.047, 0.038),
+                INK,
+            );
+            for sign in [-1., 1.] {
+                let a = V::X * sign;
+                claw(
+                    &mut p.skin,
+                    a * 0.086 + V::Y * 0.087,
+                    a * 0.115 + V::Y * 0.217,
+                    a * 0.134 + V::Y * 0.263 - V::Z * 0.05,
+                    0.065,
+                    l.cloth,
+                );
+                // Angular brow, inner ear and whisker pad give each head a canine profile.
+                claw(
+                    &mut p.matte,
+                    a * 0.084 + V::new(0., 0.119, 0.043),
+                    a * 0.11 + V::new(0., 0.166, 0.038),
+                    a * 0.129 + V::new(0., 0.231, -0.016),
+                    0.037,
+                    l.skin * 0.78,
+                );
+                let eye = a * 0.085 + V::new(0., 0.043, 0.12);
+                gaze(p, eye, 0.034, l.trim);
+                p.accent = Some(Accent::Ember);
+                oval(
+                    &mut p.glow,
+                    eye + a * 0.007 + V::Z * 0.025,
+                    V::new(0.019, 0.011, 0.009),
+                    V::ONE,
+                );
+                claw(
+                    &mut p.skin,
+                    a * 0.036 + V::new(0., 0.065, 0.139),
+                    a * 0.093 + V::new(0., 0.098, 0.114),
+                    a * 0.167 + V::new(0., 0.124, 0.032),
+                    0.032,
+                    l.cloth,
+                );
+                oval(
+                    &mut p.skin,
+                    a * 0.036 + v(0.038, -0.042, 0.268),
+                    V::new(0.048, 0.042, 0.058),
+                    l.skin * 0.84,
+                );
+                for i in 0..3 {
+                    let at = a * 0.059 + v(0.021, -0.073, 0.114 + 0.029 * i as f32);
+                    claw(
+                        &mut p.matte,
+                        at,
+                        at - V::Y * 0.022,
+                        at - V::Y * 0.041,
+                        0.012,
+                        BONE,
+                    );
+                }
+                claw(
+                    &mut p.matte,
+                    a * 0.056 + v(0.026, -0.055, 0.231),
+                    a * 0.056 + v(0.026, -0.101, 0.238),
+                    a * 0.054 + v(0.026, -0.144, 0.209),
+                    0.02,
+                    BONE,
+                );
+            }
+        });
+        kit.joint(
+            k,
+            skull,
+            V::new(0., -0.071, 0.04),
+            &format!("jaw{s}"),
+            |p| {
+                sweep(
+                    &mut p.skin,
+                    [V::ZERO, v(0.023, -0.076, 0.134), v(0.043, -0.083, 0.243)],
+                    [0.079, 0.05, 0.037],
+                    l.cloth,
+                );
+                for sign in [-1., 1.] {
+                    let a = v(0.04, -0.071, 0.197) + V::X * 0.032 * sign;
+                    claw(
+                        &mut p.matte,
+                        a,
+                        a + V::Y * 0.048,
+                        a + V::Y * 0.075 - V::Z * 0.011,
+                        0.016,
+                        BONE,
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn dungeon_reaper_ornaments_leave_fitted_eyes_visible() {
+    for woman in [true, false] {
+        let look = Look::preview_adjusted(HornedReaper, 7, |v| v.woman = woman);
+        let mut accents = Parts::default();
+        assert!(!head(&mut accents, &look, Headwear::Bare));
+        assert_eq!(accents.glow.surface_triangles().next().is_none(), woman);
+    }
+}

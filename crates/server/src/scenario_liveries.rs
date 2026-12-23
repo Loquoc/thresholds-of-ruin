@@ -231,14 +231,14 @@ mod tests {
     fn livery_forecast_covers_outfits_and_weapons_without_wildlife_or_nested_finishes() {
         let m = example();
         let shapes = [
-            "creature.centaur",
-            "creature.undead.ghost",
+            "creature.monstrous-humanoid.equine.centaur",
+            "creature.undead.incorporeal.ghost",
             "item.armor.head.fedora",
             "item.weapon.sword.long",
             "item.armor.cloak.robe",
         ];
         let mut assets: BTreeSet<_> = shapes.into_iter().map(str::to_owned).collect();
-        assets.insert("creature.bird.emu".into());
+        assets.insert("creature.animal.bird.emu".into());
         forecast(&m, &mut assets);
         for pair in compile(&m).unwrap().into_values().flatten() {
             let finish = Livery::from_asset(&pair.0).unwrap();
@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(
             assets
                 .iter()
-                .filter(|s| s.starts_with("creature.bird"))
+                .filter(|s| s.starts_with("creature.animal.bird"))
                 .count(),
             1
         );

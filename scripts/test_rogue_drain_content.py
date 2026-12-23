@@ -16,7 +16,7 @@ def source(name):
 class RogueDrainContent(unittest.TestCase):
     def test_drain_life_is_paid_self_device_with_never_discovery(self):
         self.assertEqual(source("catalog/items.toml")["items"]["rogue.wand_drain_life"], {
-            "asset": "item.wand", "name": "wand of drain life", "identity": "item.wand.wand-drain-life",
+            "asset": "item.focus.wand", "name": "wand of drain life", "identity": "item.wand.wand-drain-life",
             "magical": True, "class": "wand", "stackable": False, "appearance_pool": "rogue.wands",
             "forms": expected_forms("drain life"),
             "device": {"ability": "rogue.wand_drain_life", "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"}})

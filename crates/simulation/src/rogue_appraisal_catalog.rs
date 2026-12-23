@@ -109,15 +109,18 @@ fn rule(identity: &str) -> Option<Rule> {
 // gemstone premium: they still receive the ring's identity price and discount.
 fn stone_value(asset: &str) -> Option<u32> {
     Some(match asset {
-        "item.ring.agate" => 25,
-        "item.ring.amethyst" | "item.ring.garnet" => 50,
-        "item.ring.diamond" | "item.ring.emerald" => 300,
-        "item.ring.jade" => 150,
-        "item.ring.opal" => 200,
-        "item.ring.ruby" => 350,
-        "item.ring.sapphire" => 285,
-        "item.ring.topaz" => 60,
-        "item.ring.bronze" | "item.ring.coral" | "item.ring.ivory" | "item.ring.quartz" => 0,
+        "item.jewelry.ring.agate" => 25,
+        "item.jewelry.ring.amethyst" | "item.jewelry.ring.garnet" => 50,
+        "item.jewelry.ring.diamond" | "item.jewelry.ring.emerald" => 300,
+        "item.jewelry.ring.jade" => 150,
+        "item.jewelry.ring.opal" => 200,
+        "item.jewelry.ring.ruby" => 350,
+        "item.jewelry.ring.sapphire" => 285,
+        "item.jewelry.ring.topaz" => 60,
+        "item.jewelry.ring.bronze"
+        | "item.jewelry.ring.coral"
+        | "item.jewelry.ring.ivory"
+        | "item.jewelry.ring.quartz" => 0,
         _ => return None,
     })
 }
@@ -229,24 +232,24 @@ mod tests {
     fn ring_gem_prices_are_per_game_and_discount_is_per_instance() {
         let mut facts = FrozenFacts {
             units: 1,
-            appearance_asset: "item.ring.diamond",
+            appearance_asset: "item.jewelry.ring.diamond",
             identity_known: true,
             instance_known: false,
             ring_potency: 1,
             ..FrozenFacts::default()
         };
         assert_price("item.ring.ring-protection", facts, 400);
-        facts.appearance_asset = "item.ring.agate";
+        facts.appearance_asset = "item.jewelry.ring.agate";
         assert_price("item.ring.ring-protection", facts, 262);
         facts.instance_known = true;
         assert_price("item.ring.ring-protection", facts, 525);
-        facts.appearance_asset = "item.ring.quartz";
+        facts.appearance_asset = "item.jewelry.ring.quartz";
         assert_price("item.ring.ring-protection", facts, 500);
         assert_eq!(
             row(
                 "item.ring.ring-protection",
                 FrozenFacts {
-                    appearance_asset: "item.ring.imaginary",
+                    appearance_asset: "item.jewelry.ring.imaginary",
                     ..facts
                 }
             ),
@@ -294,10 +297,18 @@ mod tests {
             }
         }
         for (identity, appearance_asset, base) in [
-            ("item.ring.ring-aggravation", "item.ring.coral", 10),
-            ("item.ring.ring-teleportation", "item.ring.bronze", 30),
-            ("item.ring.ring-adornment", "item.ring.ivory", 10),
-            ("item.ring.ring-slow-digestion", "item.ring.quartz", 240),
+            ("item.ring.ring-aggravation", "item.jewelry.ring.coral", 10),
+            (
+                "item.ring.ring-teleportation",
+                "item.jewelry.ring.bronze",
+                30,
+            ),
+            ("item.ring.ring-adornment", "item.jewelry.ring.ivory", 10),
+            (
+                "item.ring.ring-slow-digestion",
+                "item.jewelry.ring.quartz",
+                240,
+            ),
         ] {
             let facts = FrozenFacts {
                 units: 1,

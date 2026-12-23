@@ -32,7 +32,7 @@
       "yaw": 25,
       "disclosed_name": "gold coin",
       "quantity": 1,
-      "asset": "item.coin"
+      "asset": "item.currency.coin"
     },
     {
       "model": "Ring",
@@ -44,7 +44,7 @@
       "yaw": 25,
       "disclosed_name": "agate ring",
       "quantity": 1,
-      "asset": "item.ring.agate"
+      "asset": "item.jewelry.ring.agate"
     },
     {
       "model": "Scroll",
@@ -56,7 +56,7 @@
       "yaw": 25,
       "disclosed_name": "scroll titled VEL MOR",
       "quantity": 1,
-      "asset": "item.scroll.vel-mor"
+      "asset": "item.writing.scroll.vel-mor"
     },
     {
       "model": "Potion",
@@ -68,7 +68,7 @@
       "yaw": 25,
       "disclosed_name": "amber potion",
       "quantity": 1,
-      "asset": "item.potion.amber"
+      "asset": "item.consumable.potion.amber"
     },
     {
       "model": "Fruit",
@@ -116,7 +116,7 @@
       "yaw": 25,
       "disclosed_name": "gold coin",
       "quantity": 27,
-      "asset": "item.coin"
+      "asset": "item.currency.coin"
     },
     {
       "model": "Ring",
@@ -128,7 +128,7 @@
       "yaw": 25,
       "disclosed_name": "agate ring",
       "quantity": 1,
-      "asset": "item.ring.agate"
+      "asset": "item.jewelry.ring.agate"
     },
     {
       "model": "Scroll",
@@ -140,7 +140,7 @@
       "yaw": 25,
       "disclosed_name": "scroll titled VEL MOR",
       "quantity": 1,
-      "asset": "item.scroll.vel-mor"
+      "asset": "item.writing.scroll.vel-mor"
     },
     {
       "model": "Potion",
@@ -152,7 +152,7 @@
       "yaw": 25,
       "disclosed_name": "amber potion",
       "quantity": 1,
-      "asset": "item.potion.amber"
+      "asset": "item.consumable.potion.amber"
     },
     {
       "model": "Coins",
@@ -164,7 +164,7 @@
       "yaw": 25,
       "disclosed_name": "gold coin",
       "quantity": 143,
-      "asset": "item.coin"
+      "asset": "item.currency.coin"
     },
     {
       "model": "Ring",
@@ -176,7 +176,7 @@
       "yaw": 25,
       "disclosed_name": "agate ring",
       "quantity": 2,
-      "asset": "item.ring.agate"
+      "asset": "item.jewelry.ring.agate"
     },
     {
       "model": "Scroll",
@@ -188,7 +188,7 @@
       "yaw": 25,
       "disclosed_name": "scroll titled VEL MOR",
       "quantity": 3,
-      "asset": "item.scroll.vel-mor"
+      "asset": "item.writing.scroll.vel-mor"
     },
     {
       "model": "Potion",
@@ -200,7 +200,7 @@
       "yaw": 25,
       "disclosed_name": "amber potion",
       "quantity": 4,
-      "asset": "item.potion.amber"
+      "asset": "item.consumable.potion.amber"
     },
     {
       "model": "Fruit",
@@ -224,7 +224,7 @@
       "yaw": 25,
       "disclosed_name": "agate ring",
       "quantity": 6,
-      "asset": "item.ring.agate"
+      "asset": "item.jewelry.ring.agate"
     },
     {
       "model": "Scroll",
@@ -236,7 +236,7 @@
       "yaw": 25,
       "disclosed_name": "scroll titled VEL MOR",
       "quantity": 7,
-      "asset": "item.scroll.vel-mor"
+      "asset": "item.writing.scroll.vel-mor"
     }
   ],
   "floor_color": [

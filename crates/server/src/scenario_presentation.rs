@@ -237,7 +237,7 @@ mod tests {
                     appearances: (0..4096)
                         .map(|index| AppearanceEntry {
                             name: format!("{prefix} {index}"),
-                            asset: Some("item.potion".into()),
+                            asset: Some("item.consumable.potion".into()),
                         })
                         .collect(),
                     confounding: false,
@@ -293,7 +293,7 @@ mod tests {
                 Archetype {
                     name: Some("token".into()),
                     class: ItemClass::Gem,
-                    asset: Some("item.gem".into()),
+                    asset: Some("item.gem.common".into()),
                     ..Default::default()
                 },
             );
@@ -305,7 +305,7 @@ mod tests {
             vec![],
             vec![ObjectPresentation {
                 name: Arc::from("token"),
-                asset: Some(Arc::from("item.gem")),
+                asset: Some(Arc::from("item.gem.common")),
                 kind: ObjectPresentationKind::Item {
                     class: tor_simulation::ItemClass::Gem,
                 },
@@ -341,14 +341,14 @@ mod tests {
         );
         assert_eq!(
             preflight(&source).unwrap().text_bytes,
-            256 + "creature.bird.emu".len()
+            256 + "creature.rogue.emu".len()
         );
         assert_eq!(
             compile(&source).unwrap(),
             PresentationCatalog::new(
                 vec![CreatureAppearance {
                     name: Arc::from(long_name),
-                    asset: Some(Arc::from("creature.bird.emu")),
+                    asset: Some(Arc::from("creature.rogue.emu")),
                 }],
                 vec![]
             )

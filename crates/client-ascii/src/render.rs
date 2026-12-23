@@ -1524,6 +1524,7 @@ mod borrowed_map_tests {
         let overlaid = map::appearance_tiles(&o, &prepared, &Default::default(), &is_current);
         assert_eq!(overlaid[1].glyph, '/');
         o.visible_actors.push(tor_protocol::ActorView {
+            airborne: false,
             id: tor_protocol::ActorTarget::from_digest([45; 32]),
             name: "disclosed creature".into(),
             description: String::new(),

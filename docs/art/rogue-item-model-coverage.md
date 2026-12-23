@@ -21,7 +21,7 @@ The added alias changes generation policy, not geometry.
   surface variants refine their disclosed color/material/markings rather than
   revealing magical identity, enchantment, charges, curse, or value.
 - Item `appearance` is human-readable text; the existing wire `asset` is the
-  persistent machine-readable appearance key, such as `item.potion.amber`.
+  persistent machine-readable appearance key, such as `item.consumable.potion.amber`.
   Both stay unchanged after identification. Surface recipes use the asset key,
   never display `name`, internal identity, or localized appearance text.
 - Known identity is a separate semantic hierarchy from appearance, template
@@ -30,7 +30,7 @@ The added alias changes generation policy, not geometry.
 - Worn equipment exposes only public cosmetic information. Sampled object
   presentations use their own cosmetic asset/kind, never the underlying item.
 - Hierarchical appearance fallback walks complete dot-separated segments:
-  `item.potion.amber.cloudy` may use the amber recipe; an unknown color falls
+  `item.consumable.potion.amber.cloudy` may use the amber recipe; an unknown color falls
   back to the neutral potion recipe. Missing palette authority stays neutral.
 - Authored appearance records explicitly pair `{ name, asset }`; no runtime
   slugging of human labels or compatibility decoding of old string entries.
@@ -69,35 +69,35 @@ items retain their physical form and appearance-surface selection.
 |---|---|---|
 | `rogue.mace` | `item.weapon.mace` | `Mace` |
 | `rogue.ring_mail` | `item.armor.mail.ring` | `RingMail` |
-| `rogue.clean_bandage` | `item.bandage` | `Bandage` |
+| `rogue.clean_bandage` | `item.consumable.bandage` | `Bandage` |
 | `rogue.ration` | `item.food.ration` | `Ration` |
 | `rogue.fruit` | `item.food.fruit` | `Fruit` |
-| `rogue.amulet_of_yendor` | `item.amulet` | `Amulet` |
-| `rogue.restore_strength` | `item.potion` | `Potion` |
-| `rogue.gold` | `item.coin` | `Coins` |
-| `rogue.healing` | `item.potion` | `Potion` |
-| `rogue.extra_healing` | `item.potion` | `Potion` |
-| `rogue.confusion` | `item.potion` | `Potion` |
-| `rogue.blindness` | `item.potion` | `Potion` |
-| `rogue.poison` | `item.potion` | `Potion` |
-| `rogue.see_invisible` | `item.potion` | `Potion` |
-| `rogue.identify_potion` | `item.scroll` | `Scroll` |
-| `rogue.sleep` | `item.scroll` | `Scroll` |
-| `rogue.identify_scroll` | `item.scroll` | `Scroll` |
-| `rogue.identify_wand` | `item.scroll` | `Scroll` |
-| `rogue.wand_fire` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_cold` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_lightning` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_invisibility` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_haste` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_slow` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
+| `rogue.amulet_of_yendor` | `item.jewelry.amulet` | `Amulet` |
+| `rogue.restore_strength` | `item.consumable.potion` | `Potion` |
+| `rogue.gold` | `item.currency.coin` | `Coins` |
+| `rogue.healing` | `item.consumable.potion` | `Potion` |
+| `rogue.extra_healing` | `item.consumable.potion` | `Potion` |
+| `rogue.confusion` | `item.consumable.potion` | `Potion` |
+| `rogue.blindness` | `item.consumable.potion` | `Potion` |
+| `rogue.poison` | `item.consumable.potion` | `Potion` |
+| `rogue.see_invisible` | `item.consumable.potion` | `Potion` |
+| `rogue.identify_potion` | `item.writing.scroll` | `Scroll` |
+| `rogue.sleep` | `item.writing.scroll` | `Scroll` |
+| `rogue.identify_scroll` | `item.writing.scroll` | `Scroll` |
+| `rogue.identify_wand` | `item.writing.scroll` | `Scroll` |
+| `rogue.wand_fire` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_cold` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_lightning` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_invisibility` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_haste` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_slow` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
 | `rogue.generated_mace` | `item.weapon.mace` | `Mace` |
 | `rogue.long_sword` | `item.weapon.sword.long` | `LongSword` |
 | `rogue.dagger` | `item.weapon.dagger` | `Dagger` |
 | `rogue.shortbow` | `item.weapon.bow.short` | `Shortbow` |
 | `rogue.arrow` | `item.weapon.arrow` | `Arrow` |
 | `rogue.generated_arrow` | `item.weapon.arrow` | `Arrow` |
-| `rogue.two_handed_sword` | `item.weapon.greatsword` | `Greatsword` |
+| `rogue.two_handed_sword` | `item.weapon.sword.great` | `Greatsword` |
 | `rogue.spear` | `item.weapon.spear` | `Spear` |
 | `rogue.leather_armor` | `item.armor.leather` | `LeatherArmor` |
 | `rogue.generated_ring_mail` | `item.armor.mail.ring` | `RingMail` |
@@ -107,50 +107,50 @@ items retain their physical form and appearance-surface selection.
 | `rogue.splint_mail` | `item.armor.plate.splint` | `SplintMail` |
 | `rogue.banded_mail` | `item.armor.plate.banded` | `BandedMail` |
 | `rogue.plate_mail` | `item.armor.plate` | `PlateMail` |
-| `rogue.enchant_armor` | `item.scroll` | `Scroll` |
-| `rogue.protect_armor` | `item.scroll` | `Scroll` |
-| `rogue.enchant_weapon` | `item.scroll` | `Scroll` |
-| `rogue.remove_curse` | `item.scroll` | `Scroll` |
-| `rogue.identify_weapon` | `item.scroll` | `Scroll` |
-| `rogue.identify_armor` | `item.scroll` | `Scroll` |
-| `rogue.ring_protection` | `item.ring` | `Ring` |
-| `rogue.ring_add_strength` | `item.ring` | `Ring` |
-| `rogue.ring_sustain_strength` | `item.ring` | `Ring` |
-| `rogue.ring_see_invisible` | `item.ring` | `Ring` |
-| `rogue.ring_adornment` | `item.ring` | `Ring` |
-| `rogue.ring_dexterity` | `item.ring` | `Ring` |
-| `rogue.ring_increase_damage` | `item.ring` | `Ring` |
-| `rogue.ring_regeneration` | `item.ring` | `Ring` |
-| `rogue.ring_slow_digestion` | `item.ring` | `Ring` |
-| `rogue.ring_maintain_armor` | `item.ring` | `Ring` |
-| `rogue.ring_searching` | `item.ring` | `Ring` |
-| `rogue.levitation` | `item.potion` | `Potion` |
-| `rogue.teleportation` | `item.scroll` | `Scroll` |
-| `rogue.ring_teleportation` | `item.ring` | `Ring` |
-| `rogue.wand_teleport_away` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_teleport_to` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.ring_stealth` | `item.ring` | `Ring` |
-| `rogue.ring_aggravation` | `item.ring` | `Ring` |
-| `rogue.aggravate_monster` | `item.scroll` | `Scroll` |
-| `rogue.create_monster` | `item.scroll` | `Scroll` |
-| `rogue.hold_monster` | `item.scroll` | `Scroll` |
-| `rogue.monster_confusion` | `item.scroll` | `Scroll` |
-| `rogue.scare_monster` | `item.scroll` | `Scroll` |
-| `rogue.wand_nothing` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_light` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_drain_life` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_cancellation` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
-| `rogue.wand_magic_missile` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
+| `rogue.enchant_armor` | `item.writing.scroll` | `Scroll` |
+| `rogue.protect_armor` | `item.writing.scroll` | `Scroll` |
+| `rogue.enchant_weapon` | `item.writing.scroll` | `Scroll` |
+| `rogue.remove_curse` | `item.writing.scroll` | `Scroll` |
+| `rogue.identify_weapon` | `item.writing.scroll` | `Scroll` |
+| `rogue.identify_armor` | `item.writing.scroll` | `Scroll` |
+| `rogue.ring_protection` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_add_strength` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_sustain_strength` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_see_invisible` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_adornment` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_dexterity` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_increase_damage` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_regeneration` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_slow_digestion` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_maintain_armor` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_searching` | `item.jewelry.ring` | `Ring` |
+| `rogue.levitation` | `item.consumable.potion` | `Potion` |
+| `rogue.teleportation` | `item.writing.scroll` | `Scroll` |
+| `rogue.ring_teleportation` | `item.jewelry.ring` | `Ring` |
+| `rogue.wand_teleport_away` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_teleport_to` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.ring_stealth` | `item.jewelry.ring` | `Ring` |
+| `rogue.ring_aggravation` | `item.jewelry.ring` | `Ring` |
+| `rogue.aggravate_monster` | `item.writing.scroll` | `Scroll` |
+| `rogue.create_monster` | `item.writing.scroll` | `Scroll` |
+| `rogue.hold_monster` | `item.writing.scroll` | `Scroll` |
+| `rogue.monster_confusion` | `item.writing.scroll` | `Scroll` |
+| `rogue.scare_monster` | `item.writing.scroll` | `Scroll` |
+| `rogue.wand_nothing` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_light` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_drain_life` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_cancellation` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
+| `rogue.wand_magic_missile` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
 | `rogue.torch` | `item.tool.torch` | `Torch` |
-| `rogue.haste` | `item.potion` | `Potion` |
-| `rogue.gain_strength` | `item.potion` | `Potion` |
-| `rogue.raise_level` | `item.potion` | `Potion` |
-| `rogue.hallucination` | `item.potion` | `Potion` |
-| `rogue.monster_detection` | `item.potion` | `Potion` |
-| `rogue.food_detection` | `item.scroll` | `Scroll` |
-| `rogue.magic_detection` | `item.potion` | `Potion` |
-| `rogue.magic_mapping` | `item.scroll` | `Scroll` |
-| `rogue.wand_polymorph` | `item.wand` / `item.wand.staff` | `Wand` / `Staff` |
+| `rogue.haste` | `item.consumable.potion` | `Potion` |
+| `rogue.gain_strength` | `item.consumable.potion` | `Potion` |
+| `rogue.raise_level` | `item.consumable.potion` | `Potion` |
+| `rogue.hallucination` | `item.consumable.potion` | `Potion` |
+| `rogue.monster_detection` | `item.consumable.potion` | `Potion` |
+| `rogue.food_detection` | `item.writing.scroll` | `Scroll` |
+| `rogue.magic_detection` | `item.consumable.potion` | `Potion` |
+| `rogue.magic_mapping` | `item.writing.scroll` | `Scroll` |
+| `rogue.wand_polymorph` | `item.focus.wand` / `item.focus.staff` | `Wand` / `Staff` |
 | `rogue.dart` | `item.weapon.dart` | `Dart` |
 | `rogue.shuriken` | `item.weapon.shuriken` | `Shuriken` |
 
@@ -164,100 +164,100 @@ magical identities across seeded worlds; identification never changes it.
 
 | Human appearance | Persistent asset key |
 |---|---|
-| amber potion | `item.potion.amber` |
-| smoky potion | `item.potion.smoky` |
-| violet potion | `item.potion.violet` |
-| azure potion | `item.potion.azure` |
-| crimson potion | `item.potion.crimson` |
-| silver potion | `item.potion.silver` |
-| pearl potion | `item.potion.pearl` |
-| teal potion | `item.potion.teal` |
-| ochre potion | `item.potion.ochre` |
-| indigo potion | `item.potion.indigo` |
-| copper potion | `item.potion.copper` |
-| chartreuse potion | `item.potion.chartreuse` |
-| saffron potion | `item.potion.saffron` |
-| cerulean potion | `item.potion.cerulean` |
+| amber potion | `item.consumable.potion.amber` |
+| smoky potion | `item.consumable.potion.smoky` |
+| violet potion | `item.consumable.potion.violet` |
+| azure potion | `item.consumable.potion.azure` |
+| crimson potion | `item.consumable.potion.crimson` |
+| silver potion | `item.consumable.potion.silver` |
+| pearl potion | `item.consumable.potion.pearl` |
+| teal potion | `item.consumable.potion.teal` |
+| ochre potion | `item.consumable.potion.ochre` |
+| indigo potion | `item.consumable.potion.indigo` |
+| copper potion | `item.consumable.potion.copper` |
+| chartreuse potion | `item.consumable.potion.chartreuse` |
+| saffron potion | `item.consumable.potion.saffron` |
+| cerulean potion | `item.consumable.potion.cerulean` |
 
 ### `rogue.scrolls` (18 entries)
 
 | Human appearance | Persistent asset key |
 |---|---|
-| scroll titled VEL MOR | `item.scroll.vel-mor` |
-| scroll titled ELAM TOR | `item.scroll.elam-tor` |
-| scroll titled NAR SHEN | `item.scroll.nar-shen` |
-| scroll titled HETH ARA | `item.scroll.heth-ara` |
-| scroll titled TAL ION | `item.scroll.tal-ion` |
-| scroll titled UR SEK | `item.scroll.ur-sek` |
-| scroll titled KEL RAN | `item.scroll.kel-ran` |
-| scroll titled AN DOR | `item.scroll.an-dor` |
-| scroll titled IV MEM | `item.scroll.iv-mem` |
-| scroll titled OS THAL | `item.scroll.os-thal` |
-| scroll titled VEL TOR | `item.scroll.vel-tor` |
-| scroll titled SAH REN | `item.scroll.sah-ren` |
-| scroll titled OR VETH | `item.scroll.or-veth` |
-| scroll titled NEM AL | `item.scroll.nem-al` |
-| scroll titled TIR OS | `item.scroll.tir-os` |
-| scroll titled KHA MER | `item.scroll.kha-mer` |
-| scroll titled LOR NEV | `item.scroll.lor-nev` |
-| scroll titled MIR VEL | `item.scroll.mir-vel` |
+| scroll titled VEL MOR | `item.writing.scroll.vel-mor` |
+| scroll titled ELAM TOR | `item.writing.scroll.elam-tor` |
+| scroll titled NAR SHEN | `item.writing.scroll.nar-shen` |
+| scroll titled HETH ARA | `item.writing.scroll.heth-ara` |
+| scroll titled TAL ION | `item.writing.scroll.tal-ion` |
+| scroll titled UR SEK | `item.writing.scroll.ur-sek` |
+| scroll titled KEL RAN | `item.writing.scroll.kel-ran` |
+| scroll titled AN DOR | `item.writing.scroll.an-dor` |
+| scroll titled IV MEM | `item.writing.scroll.iv-mem` |
+| scroll titled OS THAL | `item.writing.scroll.os-thal` |
+| scroll titled VEL TOR | `item.writing.scroll.vel-tor` |
+| scroll titled SAH REN | `item.writing.scroll.sah-ren` |
+| scroll titled OR VETH | `item.writing.scroll.or-veth` |
+| scroll titled NEM AL | `item.writing.scroll.nem-al` |
+| scroll titled TIR OS | `item.writing.scroll.tir-os` |
+| scroll titled KHA MER | `item.writing.scroll.kha-mer` |
+| scroll titled LOR NEV | `item.writing.scroll.lor-nev` |
+| scroll titled MIR VEL | `item.writing.scroll.mir-vel` |
 
 ### `rogue.wands` (14 entries)
 
 | Human appearance | Persistent asset key |
 |---|---|
-| aluminum wand | `item.wand.aluminum` |
-| bronze wand | `item.wand.bronze` |
-| copper wand | `item.wand.copper` |
-| electrum wand | `item.wand.electrum` |
-| gold wand | `item.wand.gold` |
-| iron wand | `item.wand.iron` |
-| lead wand | `item.wand.lead` |
-| magnesium wand | `item.wand.magnesium` |
-| nickel wand | `item.wand.nickel` |
-| platinum wand | `item.wand.platinum` |
-| silver wand | `item.wand.silver` |
-| steel wand | `item.wand.steel` |
-| tin wand | `item.wand.tin` |
-| zinc wand | `item.wand.zinc` |
+| aluminum wand | `item.focus.wand.aluminum` |
+| bronze wand | `item.focus.wand.bronze` |
+| copper wand | `item.focus.wand.copper` |
+| electrum wand | `item.focus.wand.electrum` |
+| gold wand | `item.focus.wand.gold` |
+| iron wand | `item.focus.wand.iron` |
+| lead wand | `item.focus.wand.lead` |
+| magnesium wand | `item.focus.wand.magnesium` |
+| nickel wand | `item.focus.wand.nickel` |
+| platinum wand | `item.focus.wand.platinum` |
+| silver wand | `item.focus.wand.silver` |
+| steel wand | `item.focus.wand.steel` |
+| tin wand | `item.focus.wand.tin` |
+| zinc wand | `item.focus.wand.zinc` |
 
 ### `rogue.staves` (14 entries)
 
 | Human appearance | Persistent asset key |
 |---|---|
-| ash staff | `item.wand.staff.ash` |
-| birch staff | `item.wand.staff.birch` |
-| cedar staff | `item.wand.staff.cedar` |
-| cherry staff | `item.wand.staff.cherry` |
-| elm staff | `item.wand.staff.elm` |
-| hazel staff | `item.wand.staff.hazel` |
-| mahogany staff | `item.wand.staff.mahogany` |
-| maple staff | `item.wand.staff.maple` |
-| oak staff | `item.wand.staff.oak` |
-| pine staff | `item.wand.staff.pine` |
-| teak staff | `item.wand.staff.teak` |
-| walnut staff | `item.wand.staff.walnut` |
-| willow staff | `item.wand.staff.willow` |
-| yew staff | `item.wand.staff.yew` |
+| ash staff | `item.focus.staff.ash` |
+| birch staff | `item.focus.staff.birch` |
+| cedar staff | `item.focus.staff.cedar` |
+| cherry staff | `item.focus.staff.cherry` |
+| elm staff | `item.focus.staff.elm` |
+| hazel staff | `item.focus.staff.hazel` |
+| mahogany staff | `item.focus.staff.mahogany` |
+| maple staff | `item.focus.staff.maple` |
+| oak staff | `item.focus.staff.oak` |
+| pine staff | `item.focus.staff.pine` |
+| teak staff | `item.focus.staff.teak` |
+| walnut staff | `item.focus.staff.walnut` |
+| willow staff | `item.focus.staff.willow` |
+| yew staff | `item.focus.staff.yew` |
 
 ### `rogue.rings` (14 entries)
 
 | Human appearance | Persistent asset key |
 |---|---|
-| agate ring | `item.ring.agate` |
-| bronze ring | `item.ring.bronze` |
-| coral ring | `item.ring.coral` |
-| diamond ring | `item.ring.diamond` |
-| emerald ring | `item.ring.emerald` |
-| ivory ring | `item.ring.ivory` |
-| jade ring | `item.ring.jade` |
-| opal ring | `item.ring.opal` |
-| ruby ring | `item.ring.ruby` |
-| sapphire ring | `item.ring.sapphire` |
-| topaz ring | `item.ring.topaz` |
-| amethyst ring | `item.ring.amethyst` |
-| garnet ring | `item.ring.garnet` |
-| quartz ring | `item.ring.quartz` |
+| agate ring | `item.jewelry.ring.agate` |
+| bronze ring | `item.jewelry.ring.bronze` |
+| coral ring | `item.jewelry.ring.coral` |
+| diamond ring | `item.jewelry.ring.diamond` |
+| emerald ring | `item.jewelry.ring.emerald` |
+| ivory ring | `item.jewelry.ring.ivory` |
+| jade ring | `item.jewelry.ring.jade` |
+| opal ring | `item.jewelry.ring.opal` |
+| ruby ring | `item.jewelry.ring.ruby` |
+| sapphire ring | `item.jewelry.ring.sapphire` |
+| topaz ring | `item.jewelry.ring.topaz` |
+| amethyst ring | `item.jewelry.ring.amethyst` |
+| garnet ring | `item.jewelry.ring.garnet` |
+| quartz ring | `item.jewelry.ring.quartz` |
 
 ## Compatibility and validation boundary
 

@@ -335,7 +335,7 @@ fn own_body_and_corpses_use_disclosed_appearance_without_parsing_names() {
         gender: Some(AppearanceGender::Neither),
         seed: AppearanceSeed::from_digest([23; 32]),
         worn: Vec::new(),
-        asset: Some("creature.equine.authored".into()),
+        asset: Some("creature.animal.equine.authored".into()),
     };
     let mut observed = observation();
     let mut other = observed.visible_actors[0].clone();
@@ -359,7 +359,7 @@ fn own_body_and_corpses_use_disclosed_appearance_without_parsing_names() {
             identified: true,
             identity: "item.corpse.fixture".parse().unwrap(),
             knowledge: Default::default(),
-            asset: Some("item.corpse".into()),
+            asset: Some("item.remains.corpse".into()),
             known_currency: None,
             known_supply: None,
         },
@@ -371,9 +371,12 @@ fn own_body_and_corpses_use_disclosed_appearance_without_parsing_names() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.equine.authored".into(), "item.corpse".into()]
-                .into_iter()
-                .collect(),
+            assets: [
+                "creature.animal.equine.authored".into(),
+                "item.remains.corpse".into(),
+            ]
+            .into_iter()
+            .collect(),
         },
     });
     let projected = view(&from_observation(observed), &palette);
@@ -644,7 +647,7 @@ fn false_corpse_and_stair_models_keep_real_handles_and_item_mechanics() {
             gender: None,
             seed: AppearanceSeed::from_digest([28; 32]),
             worn: Vec::new(),
-            asset: Some("creature.equine".into()),
+            asset: Some("creature.animal.equine.horse".into()),
         }),
         id: ItemTarget::from_digest([29; 32]),
         name: "true corpse".into(),
@@ -655,7 +658,7 @@ fn false_corpse_and_stair_models_keep_real_handles_and_item_mechanics() {
         identified: true,
         identity: "item.corpse.fixture".parse().unwrap(),
         knowledge: Default::default(),
-        asset: Some("item.corpse".into()),
+        asset: Some("item.remains.corpse".into()),
         known_currency: None,
         known_supply: None,
     };
@@ -720,7 +723,7 @@ fn actual_stair_cosmetic_models_use_the_palette_and_cure_to_factual_art() {
     o.visible_cells.push(CellView {
         object_presentation: Some(ObjectPresentation {
             name: "silver flask".into(),
-            asset: Some("item.wand.authored".into()),
+            asset: Some("item.focus.wand.authored".into()),
             kind: ObjectPresentationKind::Item {
                 class: ItemClass::Potion,
             },
@@ -747,7 +750,7 @@ fn actual_stair_cosmetic_models_use_the_palette_and_cure_to_factual_art() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["item.wand.authored".into()].into(),
+            assets: ["item.focus.wand.authored".into()].into(),
         },
     });
     let projected = view(&state, &palette);
@@ -808,7 +811,7 @@ fn hydrated_stair_art_repairs_with_palette_then_current_none_overrides_only_that
     client.bind_map_query(&query, "historical-stairs").unwrap();
     let sample = ObjectPresentation {
         name: "silver flask".into(),
-        asset: Some("item.wand.authored".into()),
+        asset: Some("item.focus.wand.authored".into()),
         kind: ObjectPresentationKind::Item {
             class: ItemClass::Potion,
         },
@@ -868,7 +871,7 @@ fn hydrated_stair_art_repairs_with_palette_then_current_none_overrides_only_that
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["item.wand.authored".into()].into(),
+            assets: ["item.focus.wand.authored".into()].into(),
         },
     });
     let repaired = view(&client, &palette);
@@ -952,9 +955,9 @@ fn persistent_public_appearance_survives_identification_and_sampled_disguise() {
         revision: 1,
         body: PaletteBody::Full {
             assets: [
-                "item.potion.amber".into(),
-                "item.potion.crimson".into(),
-                "item.potion.unknown".into(),
+                "item.consumable.potion.amber".into(),
+                "item.consumable.potion.crimson".into(),
+                "item.consumable.potion.unknown".into(),
             ]
             .into_iter()
             .collect(),
@@ -974,7 +977,7 @@ fn persistent_public_appearance_survives_identification_and_sampled_disguise() {
         identified: false,
         identity: "item.potion.unknown".parse().unwrap(),
         knowledge: Default::default(),
-        asset: Some("item.potion.amber".into()),
+        asset: Some("item.consumable.potion.amber".into()),
         known_supply: None,
         known_currency: None,
     };
@@ -1015,7 +1018,7 @@ fn persistent_public_appearance_survives_identification_and_sampled_disguise() {
     observed.ground_items[0].item.asset = None;
     observed.ground_items[0].presentation = Some(ObjectPresentation {
         name: "arbitrary sampled display".into(),
-        asset: Some("item.potion.crimson".into()),
+        asset: Some("item.consumable.potion.crimson".into()),
         kind: ObjectPresentationKind::Item {
             class: ItemClass::Potion,
         },
@@ -1023,7 +1026,7 @@ fn persistent_public_appearance_survives_identification_and_sampled_disguise() {
     let sampled = view(&from_observation(observed.clone()), &palette);
     assert_eq!(sampled.items[0].surface, ItemSurface::Potion(4));
     observed.ground_items[0].item.appearance = "violet potion".into();
-    observed.ground_items[0].item.asset = Some("item.potion.amber".into());
+    observed.ground_items[0].item.asset = Some("item.consumable.potion.amber".into());
     assert!(
         serde_json::from_value::<GroundItemView>(
             serde_json::to_value(&observed.ground_items[0]).unwrap()
@@ -1041,7 +1044,7 @@ fn persistent_public_appearance_survives_identification_and_sampled_disguise() {
         .presentation
         .as_mut()
         .unwrap()
-        .asset = Some("item.potion.unknown".into());
+        .asset = Some("item.consumable.potion.unknown".into());
     assert_eq!(
         view(&from_observation(observed), &palette).items[0].surface,
         ItemSurface::Neutral
@@ -1221,15 +1224,15 @@ fn chapel_ghost_optics_use_the_observers_plane_without_inventing_targets() {
         AppearanceSeed, EchoActor, PaletteBody, PaletteUpdate, PlaneEcho, PlaneRef, PlaneView,
     };
 
-    let asset = "creature.undead.ghost.haunted-chapel";
+    let asset = "creature.undead.incorporeal.ghost.chapel";
     let mut palette = Palette::default();
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
             assets: [
                 asset,
-                "creature.undead.ghost",
-                "creature.undead.ghost-solid",
+                "creature.undead.incorporeal.ghost",
+                "creature.undead.incorporeal.ghost.solid",
             ]
             .into_iter()
             .map(str::to_owned)
@@ -1309,9 +1312,9 @@ fn chapel_ghost_optics_use_the_observers_plane_without_inventing_targets() {
         CreatureModel::Placeholder,
         "never substitute a model for an unapproved asset",
     );
-    observed.visible_actors[0].asset = Some("creature.undead.ghost".into());
+    observed.visible_actors[0].asset = Some("creature.undead.incorporeal.ghost".into());
     check(observed.clone(), CreatureModel::Ghost);
-    observed.visible_actors[0].asset = Some("creature.undead.ghost-solid".into());
+    observed.visible_actors[0].asset = Some("creature.undead.incorporeal.ghost.solid".into());
     observed.plane.as_mut().unwrap().plane = material;
     check(observed.clone(), CreatureModel::SolidGhost);
     observed.visible_actors[0].asset = Some(asset.into());

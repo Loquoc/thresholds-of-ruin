@@ -112,12 +112,12 @@ class RogueRestorationContent(unittest.TestCase):
         bound = re.search(r"pub const DERIVED_ATTRIBUTE: u16 = (\d+);",
             (ROOT / "crates/simulation/src/limits.rs").read_text()).group(1)
         self.assertEqual(item, {"name": "potion of restore strength", "identity": IDENTITIES[POTION],
-            "class": "potion", "asset": "item.potion", "stackable": True, "magical": True,
+            "class": "potion", "asset": "item.consumable.potion", "stackable": True, "magical": True,
             "appearance_pool": "rogue.potions",
             "consumable": {"discovery": "self_effect", "effects": [{"kind": "restore_attribute", "attribute": "strength",
                 "amount": {"kind": "fixed", "amount": int(bound)}}]}})
         self.assertEqual(catalog["appearance_pools"]["rogue.potions"], {
-            "appearances": [{"name": name, "asset": "item.potion." + name.removesuffix(" potion")} for name in ["amber potion", "smoky potion", "violet potion", "azure potion", "crimson potion", "silver potion", "pearl potion", "teal potion", "ochre potion", "indigo potion", "copper potion", "chartreuse potion", "saffron potion", "cerulean potion"]]})
+            "appearances": [{"name": name, "asset": "item.consumable.potion." + name.removesuffix(" potion")} for name in ["amber potion", "smoky potion", "violet potion", "azure potion", "crimson potion", "silver potion", "pearl potion", "teal potion", "ochre potion", "indigo potion", "copper potion", "chartreuse potion", "saffron potion", "cerulean potion"]]})
         for character in source("scenario.toml")["characters"]:
             self.assertNotIn(IDENTITIES[POTION], character["known_identities"])
             self.assertNotIn(POTION, [row["archetype"] for row in character["loadout"]])

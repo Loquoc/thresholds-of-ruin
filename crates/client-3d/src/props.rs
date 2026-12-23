@@ -1336,6 +1336,11 @@ pub(crate) fn held_transform_for(kind: Kind, side: crate::creatures::GripSide) -
     // Both grips keep the authored weapon shaft aimed along local +Z.
     let rotation = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
         * Quat::from_rotation_x(sign * std::f32::consts::FRAC_PI_2);
+    let rotation = if kind == Kind::Crossbow {
+        Quat::from_rotation_z(std::f32::consts::FRAC_PI_2) * rotation
+    } else {
+        rotation
+    };
     if let Some(handle) = sword_handle_frame(kind)
         .or_else(|| mace_handle_frame(kind))
         .or_else(|| rogue_weapons::grip_frame(kind))
@@ -1381,6 +1386,8 @@ fn build_finished(kind: Kind, name: &str, dye: Finish) -> Parts {
         ),
         Kind::LongSword
         | Kind::Dagger
+        | Kind::Scythe
+        | Kind::Crossbow
         | Kind::Shortbow
         | Kind::Arrow
         | Kind::Spear

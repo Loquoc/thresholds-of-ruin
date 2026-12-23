@@ -333,19 +333,19 @@ fn appearance_entries_reject_legacy_strings_and_identity_fields() {
     for value in [
         json!({"appearances":["amber potion"]}),
         json!({"appearances":[{"name":"amber potion","identity":"item.potion.healing"}]}),
-        json!({"appearances":[{"name":"amber potion"}],"asset":"item.potion"}),
+        json!({"appearances":[{"name":"amber potion"}],"asset":"item.consumable.potion"}),
     ] {
         assert!(serde_json::from_value::<AppearancePool>(value).is_err());
     }
     let pool: AppearancePool = serde_json::from_value(json!({"appearances":[
-        {"name":"amber potion","asset":"item.potion.amber"},
+        {"name":"amber potion","asset":"item.consumable.potion.amber"},
         {"name":"unmarked vial"}
     ]}))
     .unwrap();
     assert_eq!(pool.appearances[0].name, "amber potion");
     assert_eq!(
         pool.appearances[0].asset.as_deref(),
-        Some("item.potion.amber")
+        Some("item.consumable.potion.amber")
     );
     assert_eq!(pool.appearances[1].name, "unmarked vial");
     assert!(pool.appearances[1].asset.is_none());
@@ -356,10 +356,10 @@ fn seeded_public_name_asset_pairs_survive_source_free_reopening() {
     let original = fixture();
     let mut manifest = original.manifest.clone();
     let pairs = [
-        ("copper wand", "item.wand.copper"),
-        ("iron wand", "item.wand.iron"),
-        ("ash staff", "item.wand.staff.ash"),
-        ("oak staff", "item.wand.staff.oak"),
+        ("copper wand", "item.focus.wand.copper"),
+        ("iron wand", "item.focus.wand.iron"),
+        ("ash staff", "item.focus.staff.ash"),
+        ("oak staff", "item.focus.staff.oak"),
     ];
     for pool in ["wands", "staves"] {
         for entry in &mut manifest.appearance_pools.get_mut(pool).unwrap().appearances {

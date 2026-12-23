@@ -1144,7 +1144,7 @@ ordinary-map knowledge from its rows.
 
 ## Asset palettes
 
-A palette-approved `creature.humanoid.sentinel` or `item.armor.shield`
+A palette-approved `creature.humanoid.human.sentinel` or `item.armor.shield`
 can have a public finish suffix, for example
 `item.armor.shield.liv1-aa162c-201d23-1-efbf56-201d23-1`.
 The six fields carry primary and secondary sRGB colors, metal finish,
@@ -1158,7 +1158,7 @@ different marks. Forecast all eligible finishes together, regardless of
 which ones the seed selects.
 
 A scenario can name assets: dotted lowercase identifiers such as
-`creature.rat` (see [scenario packages](scenario-packages.md#assets)). Two
+`creature.animal.rodent.rat` (see [scenario packages](scenario-packages.md#assets)). Two
 things then reach clients:
 
 - **Assets on disclosed things.** Cells, doors, items and actors in an
@@ -1244,10 +1244,11 @@ hold always gets the client's own look, even when the table knows it.
 The minimal built-in vocabulary contains semantic IDs, stable English noun-group
 message keys with singular/plural/indefinite forms, and default ASCII glyph/RGB
 values. The [registry](../../crates/client-common/src/presentation.rs) is the shared
-source, with dotted-prefix fallback: `creature.equine.quagga` uses `u`, an unknown
-equine descendant can say "horse-like beast", and an unknown creature can say
-"creature". These are common defaults, with no scenario-name matching or Rogue
-letter exceptions. Traits, scenario extensions/overrides, appearance seeds,
+source. `creature.rogue.quagga` resolves to `creature.animal.equine.quagga`.
+Both use `Q` on the ASCII map. Unknown descendants of `creature.animal.equine`
+fall back to "horse-like beast" and `u`. An unknown creature can still say
+"creature". The client resolves the identifier independently of scenario name.
+Traits, scenario extensions/overrides, appearance seeds,
 player choices and locale switching remain deferred. Cosmetic text atmosphere
 and unseen extents do not infer lighting from an observation's visibility limit.
 

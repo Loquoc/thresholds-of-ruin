@@ -1225,8 +1225,8 @@ reproduce this choice on reload.
 
 The native clothing of humanoids, goblins, trolls, centaurs, medusae,
 leprechauns, nymphs and clothed undead takes the assigned colors. Wildlife
-keeps its natural appearance. Use `creature.humanoid.sentinel` for a guard,
-`creature.humanoid.scout` for an outrider or `creature.humanoid.mage` for
+keeps its natural appearance. Use `creature.humanoid.human.sentinel` for a guard,
+`creature.humanoid.human.scout` for an outrider or `creature.humanoid.human.mage` for
 a caster. Give equipment its ordinary public asset, such as
 `item.armor.plate`, `item.armor.cloak.robe` or `item.weapon.sword.long`.
 
@@ -1240,10 +1240,25 @@ describes visible artwork and carries no allegiance or ownership claim.
 
 ## Assets
 
+See [mob visual names](mob-visuals.md) for the full model list and Rogue aliases.
+
+Use `creature.<type>.<family>.<archetype>[.<variant>]` for creature models.
+The type follows the D&D 3.5 creature categories. Use lowercase segments
+with hyphens inside multiword names. For example,
+`creature.magical-beast.equine.unicorn.black` selects the black variant
+of the unicorn. A client missing a variant can fall back to the archetype,
+then the family, type and generic creature.
+
+Rogue's 26 monsters also have aliases of the form `creature.rogue.<name>`.
+For example, the species `rogue.black_unicorn` uses
+`creature.rogue.black-unicorn`. Use the same public identifier in the actor,
+its detection appearance and the theme palette. Creature species, factions
+and item identities keep their own identifiers.
+
 Assets are optional. A manifest may give:
 
 - `[assets]`: for each theme, the asset identifiers a client near a region
-  with that theme may need (`caves = ["terrain.floor.cave", "creature.rat"]`).
+  with that theme may need (`caves = ["terrain.floor.cave", "creature.animal.rodent.rat"]`).
   Identifiers are dotted lowercase names.
 - `terrain = { floor, wall, door }` for the world, and per zone
   (`zones.<name>.terrain`), naming the assets of a region's cells and doors.

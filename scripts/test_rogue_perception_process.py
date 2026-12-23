@@ -480,7 +480,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
         self.assertEqual(observation(frame)["inventory"], [], "A guise is never a carried item")
         rows = other_actors(frame)
         self.assertTrue(rows)
-        self.assertTrue(all(row["name"] == "xeroc" and row.get("asset") == "creature.xeroc" for row in rows))
+        self.assertTrue(all(row["name"] == "xeroc" and row.get("asset") == "creature.rogue.xeroc" for row in rows))
 
     def test_production_cancellation_suppresses_active_phantom_and_xeroc_sources(self):
         # Three isolated exact production recipes, not a full roster/balance claim.
@@ -547,7 +547,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
                     self.assertTrue(all(row["name"] == species for row in rows))
                     if species == "xeroc":
                         self.assertEqual(observation(completed[0])["ground_items"], [])
-                        self.assertTrue(all(row.get("asset") == "creature.xeroc" for row in rows))
+                        self.assertTrue(all(row.get("asset") == "creature.rogue.xeroc" for row in rows))
                 retained, = observation(completed[0])["inventory"]
                 self.assertEqual(retained["id"], wand["id"])
                 self.assertFalse(retained["identified"])

@@ -363,6 +363,7 @@ fn only_the_same_cosmetic_identity_in_the_same_3d_cell_reuses_a_fallen_body() {
 
 fn app(model: CreatureModel) -> App {
     let actor = Actor {
+        airborne: false,
         appearance_seed: None,
         gender: None,
         id: ActorTarget::from_digest([4; 32]),
@@ -3085,7 +3086,7 @@ fn haunted_chapel_ghost_uses_the_same_disclosed_body_on_both_planes() {
     let scenario = scenario_package::load(&path, 7, None, false).unwrap();
     let mut engine = Engine::memory(scenario).unwrap();
     let pilgrim = ActorId(1);
-    let asset = "creature.undead.ghost.haunted-chapel";
+    let asset = "creature.undead.incorporeal.ghost.chapel";
     let project = |engine: &Engine| {
         let state = engine.state(pilgrim).unwrap();
         let mut palette = Palette::default();
@@ -3306,5 +3307,18 @@ fn basic_melee_uses_a_ghost_touch_only_with_no_disclosed_weapon() {
                 .map(|(action, _)| action),
             Some(expected)
         );
+    }
+}
+
+#[test]
+fn dungeon_flight_tracks_a_cached_body_without_a_refit() {
+    let mut app = app(CreatureModel::Fairy);
+    update(&mut app);
+    let id = app.world().resource::<Fixture>().0.actors[0].id;
+    let entity = app.world().resource::<Game>().actors[&id];
+    for flying in [true, false] {
+        app.world_mut().resource_mut::<Fixture>().0.actors[0].airborne = flying;
+        update(&mut app);
+        assert_eq!(app.world().get::<Anim>(entity).unwrap().airborne, flying);
     }
 }

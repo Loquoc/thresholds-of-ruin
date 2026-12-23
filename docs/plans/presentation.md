@@ -92,8 +92,8 @@ Invariants:
 
 A built-in tree of asset identifiers. Each entry has:
 
-- a **parent**, for fallback (`creature.equine.quagga` falls back to
-  `creature.equine`, then `creature`);
+- a **parent**, for fallback (`creature.animal.equine.quagga` falls back to
+  `creature.animal.equine`, then `creature.animal`, then `creature`);
 - **traits** from the fixed trait list below;
 - **words**: a noun with its forms (singular, plural, article) and adjectives,
   each as a message key with English text;
@@ -187,7 +187,7 @@ show cues only as the server discloses them.
 A package may:
 
 - add entries under existing parents, with traits, words and a glyph (for
-  example `item.seal.dawn`: parent `item.seal`; gold, sunburst motif, amber
+  example `item.writing.seal.dawn`: parent `item.writing.seal`; gold, sunburst motif, amber
   glow; "a gold medallion stamped with a sunburst");
 - add trait values with a fallback parent value;
 - narrow or widen variation specs;
@@ -208,10 +208,10 @@ Resolution, highest first:
 4. the common vocabulary's default;
 5. the client's built-in fallback.
 
-The Rogue scenario keeps the common TOR creatures and adds an ASCII override
-mapping them to Rogue's capital letters (`creature.equine.quagga` to `Q`,
-`creature.bird.emu` to `E`). Other scenarios get the NetHack-inspired
-defaults.
+Rogue uses aliases for common TOR creatures. Their ASCII letters already
+come from the shared vocabulary (`creature.rogue.quagga` uses `Q` and
+`creature.rogue.emu` uses `E`). A future scenario override could choose a
+different glyph for the same creature.
 
 ## Delivery over the palette channel
 
@@ -301,7 +301,7 @@ graphical clients then agree on what a thing is.
 2. Minimal keyed noun/glyph vocabulary implemented; the composable trait list
    and broader vocabulary remain to be implemented.
 3. With format approval: scenario descriptions, value extensions and per-client
-   overrides on the palette channel; then the Rogue ASCII letters.
+   overrides on the palette channel.
 4. Appearance seeds and variation specs, with corpse inheritance.
 5. State cues.
 6. Place atmosphere traits with deterministic defaults; authored scenario lines.

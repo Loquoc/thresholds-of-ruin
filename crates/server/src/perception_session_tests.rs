@@ -674,7 +674,7 @@ fn encoded_service_preserves_contact_and_apparent_object_authority() {
             .visible_actors
             .iter()
             .any(|row| row.name == "xeroc"
-                && row.asset.as_deref() == Some("creature.xeroc")
+                && row.asset.as_deref() == Some("creature.rogue.xeroc")
                 && row.appearance_seed.is_some()));
     }
     assert!(revealed

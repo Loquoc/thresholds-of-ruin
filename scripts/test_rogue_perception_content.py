@@ -124,8 +124,8 @@ class RoguePerceptionContent(unittest.TestCase):
     def test_assets_are_authored_and_guise_uses_existing_item_asset(self):
         actors = source("catalog/actors.toml")["actors"]
         assets = source("scenario.toml")["assets"]["dungeon"]
-        for name, expected in (("medusa", "creature.medusa"), ("phantom", "creature.undead.phantom"),
-                               ("xeroc", "creature.xeroc")):
+        for name, expected in (("medusa", "creature.rogue.medusa"), ("phantom", "creature.rogue.phantom"),
+                               ("xeroc", "creature.rogue.xeroc")):
             asset = actors["rogue." + name]["asset"]
             self.assertEqual(asset, expected)
             self.assertLessEqual(len(asset), 80)

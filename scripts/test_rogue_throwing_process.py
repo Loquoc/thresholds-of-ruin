@@ -499,7 +499,7 @@ class RogueThrowingProcesses(ProcessTestCase):
         initial = self.ascii_frame(window, lambda frame: frame["state"] is not None and not frame["busy"])
         self.assertTrue(initial["window_open"])
         emus = [actor["position"] for actor in observation(initial)["visible_actors"]
-                if actor.get("asset") == "creature.bird.emu"]
+                if actor.get("asset") == "creature.rogue.emu"]
         glyphs = {tile["glyph"] for tile in initial["map_tiles"]
                   if tile["position"] in emus and tile["kind"] == "creature"}
         self.assertEqual(glyphs, {"E"})

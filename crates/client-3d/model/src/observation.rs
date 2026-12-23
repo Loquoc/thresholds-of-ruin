@@ -10,6 +10,7 @@ use tor_protocol::*;
 /// One creature in view.
 #[derive(Clone)]
 pub struct Actor {
+    pub airborne: bool,
     pub appearance_seed: Option<AppearanceSeed>,
     /// Assigned to a disclosed real body. Absent is not an explicit Neither.
     pub gender: Option<AppearanceGender>,
@@ -228,7 +229,7 @@ pub struct Carried {
 /// How much retained history the history screen shows.
 pub const HISTORY_LINES: usize = 40;
 
-const CHAPEL_GHOST: &str = "creature.undead.ghost.haunted-chapel";
+const CHAPEL_GHOST: &str = "creature.undead.incorporeal.ghost.chapel";
 
 /// The chapel publishes both descriptions of its Ethereal Plane. Keys are
 /// opaque; neither whether the pilgrim knows its name nor any echo decides
@@ -338,6 +339,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         .visible_actors
         .iter()
         .map(|a| Actor {
+            airborne: a.airborne,
             appearance_seed: a.appearance_seed,
             gender: a.gender,
             model: observed_creature(palette, a.asset.as_deref(), chapel_ethereal),
@@ -370,6 +372,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
             actors.remove(index)
         } else {
             Actor {
+                airborne: o.motion.as_ref().is_some_and(|m| m.airborne),
                 appearance_seed: o.self_appearance.as_ref().map(|appearance| appearance.seed),
                 gender: o
                     .self_appearance

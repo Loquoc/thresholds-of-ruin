@@ -2,518 +2,518 @@
   {
     "pool": "rogue.potions",
     "appearance": "amber potion",
-    "asset": "item.potion.amber",
+    "asset": "item.consumable.potion.amber",
     "surface_index": 0,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "smoky potion",
-    "asset": "item.potion.smoky",
+    "asset": "item.consumable.potion.smoky",
     "surface_index": 1,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "violet potion",
-    "asset": "item.potion.violet",
+    "asset": "item.consumable.potion.violet",
     "surface_index": 2,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "azure potion",
-    "asset": "item.potion.azure",
+    "asset": "item.consumable.potion.azure",
     "surface_index": 3,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "crimson potion",
-    "asset": "item.potion.crimson",
+    "asset": "item.consumable.potion.crimson",
     "surface_index": 4,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "silver potion",
-    "asset": "item.potion.silver",
+    "asset": "item.consumable.potion.silver",
     "surface_index": 5,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "pearl potion",
-    "asset": "item.potion.pearl",
+    "asset": "item.consumable.potion.pearl",
     "surface_index": 6,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "teal potion",
-    "asset": "item.potion.teal",
+    "asset": "item.consumable.potion.teal",
     "surface_index": 7,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "ochre potion",
-    "asset": "item.potion.ochre",
+    "asset": "item.consumable.potion.ochre",
     "surface_index": 8,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "indigo potion",
-    "asset": "item.potion.indigo",
+    "asset": "item.consumable.potion.indigo",
     "surface_index": 9,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "copper potion",
-    "asset": "item.potion.copper",
+    "asset": "item.consumable.potion.copper",
     "surface_index": 10,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "chartreuse potion",
-    "asset": "item.potion.chartreuse",
+    "asset": "item.consumable.potion.chartreuse",
     "surface_index": 11,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "saffron potion",
-    "asset": "item.potion.saffron",
+    "asset": "item.consumable.potion.saffron",
     "surface_index": 12,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.potions",
     "appearance": "cerulean potion",
-    "asset": "item.potion.cerulean",
+    "asset": "item.consumable.potion.cerulean",
     "surface_index": 13,
     "surface_family": "Potion"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled VEL MOR",
-    "asset": "item.scroll.vel-mor",
+    "asset": "item.writing.scroll.vel-mor",
     "surface_index": 0,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled ELAM TOR",
-    "asset": "item.scroll.elam-tor",
+    "asset": "item.writing.scroll.elam-tor",
     "surface_index": 1,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled NAR SHEN",
-    "asset": "item.scroll.nar-shen",
+    "asset": "item.writing.scroll.nar-shen",
     "surface_index": 2,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled HETH ARA",
-    "asset": "item.scroll.heth-ara",
+    "asset": "item.writing.scroll.heth-ara",
     "surface_index": 3,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled TAL ION",
-    "asset": "item.scroll.tal-ion",
+    "asset": "item.writing.scroll.tal-ion",
     "surface_index": 4,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled UR SEK",
-    "asset": "item.scroll.ur-sek",
+    "asset": "item.writing.scroll.ur-sek",
     "surface_index": 5,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled KEL RAN",
-    "asset": "item.scroll.kel-ran",
+    "asset": "item.writing.scroll.kel-ran",
     "surface_index": 6,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled AN DOR",
-    "asset": "item.scroll.an-dor",
+    "asset": "item.writing.scroll.an-dor",
     "surface_index": 7,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled IV MEM",
-    "asset": "item.scroll.iv-mem",
+    "asset": "item.writing.scroll.iv-mem",
     "surface_index": 8,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled OS THAL",
-    "asset": "item.scroll.os-thal",
+    "asset": "item.writing.scroll.os-thal",
     "surface_index": 9,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled VEL TOR",
-    "asset": "item.scroll.vel-tor",
+    "asset": "item.writing.scroll.vel-tor",
     "surface_index": 10,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled SAH REN",
-    "asset": "item.scroll.sah-ren",
+    "asset": "item.writing.scroll.sah-ren",
     "surface_index": 11,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled OR VETH",
-    "asset": "item.scroll.or-veth",
+    "asset": "item.writing.scroll.or-veth",
     "surface_index": 12,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled NEM AL",
-    "asset": "item.scroll.nem-al",
+    "asset": "item.writing.scroll.nem-al",
     "surface_index": 13,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled TIR OS",
-    "asset": "item.scroll.tir-os",
+    "asset": "item.writing.scroll.tir-os",
     "surface_index": 14,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled KHA MER",
-    "asset": "item.scroll.kha-mer",
+    "asset": "item.writing.scroll.kha-mer",
     "surface_index": 15,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled LOR NEV",
-    "asset": "item.scroll.lor-nev",
+    "asset": "item.writing.scroll.lor-nev",
     "surface_index": 16,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.scrolls",
     "appearance": "scroll titled MIR VEL",
-    "asset": "item.scroll.mir-vel",
+    "asset": "item.writing.scroll.mir-vel",
     "surface_index": 17,
     "surface_family": "Scroll"
   },
   {
     "pool": "rogue.wands",
     "appearance": "aluminum wand",
-    "asset": "item.wand.aluminum",
+    "asset": "item.focus.wand.aluminum",
     "surface_index": 0,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "bronze wand",
-    "asset": "item.wand.bronze",
+    "asset": "item.focus.wand.bronze",
     "surface_index": 1,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "copper wand",
-    "asset": "item.wand.copper",
+    "asset": "item.focus.wand.copper",
     "surface_index": 2,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "electrum wand",
-    "asset": "item.wand.electrum",
+    "asset": "item.focus.wand.electrum",
     "surface_index": 3,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "gold wand",
-    "asset": "item.wand.gold",
+    "asset": "item.focus.wand.gold",
     "surface_index": 4,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "iron wand",
-    "asset": "item.wand.iron",
+    "asset": "item.focus.wand.iron",
     "surface_index": 5,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "lead wand",
-    "asset": "item.wand.lead",
+    "asset": "item.focus.wand.lead",
     "surface_index": 6,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "magnesium wand",
-    "asset": "item.wand.magnesium",
+    "asset": "item.focus.wand.magnesium",
     "surface_index": 7,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "nickel wand",
-    "asset": "item.wand.nickel",
+    "asset": "item.focus.wand.nickel",
     "surface_index": 8,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "platinum wand",
-    "asset": "item.wand.platinum",
+    "asset": "item.focus.wand.platinum",
     "surface_index": 9,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "silver wand",
-    "asset": "item.wand.silver",
+    "asset": "item.focus.wand.silver",
     "surface_index": 10,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "steel wand",
-    "asset": "item.wand.steel",
+    "asset": "item.focus.wand.steel",
     "surface_index": 11,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "tin wand",
-    "asset": "item.wand.tin",
+    "asset": "item.focus.wand.tin",
     "surface_index": 12,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.wands",
     "appearance": "zinc wand",
-    "asset": "item.wand.zinc",
+    "asset": "item.focus.wand.zinc",
     "surface_index": 13,
     "surface_family": "Wand"
   },
   {
     "pool": "rogue.staves",
     "appearance": "ash staff",
-    "asset": "item.wand.staff.ash",
+    "asset": "item.focus.staff.ash",
     "surface_index": 0,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "birch staff",
-    "asset": "item.wand.staff.birch",
+    "asset": "item.focus.staff.birch",
     "surface_index": 1,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "cedar staff",
-    "asset": "item.wand.staff.cedar",
+    "asset": "item.focus.staff.cedar",
     "surface_index": 2,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "cherry staff",
-    "asset": "item.wand.staff.cherry",
+    "asset": "item.focus.staff.cherry",
     "surface_index": 3,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "elm staff",
-    "asset": "item.wand.staff.elm",
+    "asset": "item.focus.staff.elm",
     "surface_index": 4,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "hazel staff",
-    "asset": "item.wand.staff.hazel",
+    "asset": "item.focus.staff.hazel",
     "surface_index": 5,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "mahogany staff",
-    "asset": "item.wand.staff.mahogany",
+    "asset": "item.focus.staff.mahogany",
     "surface_index": 6,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "maple staff",
-    "asset": "item.wand.staff.maple",
+    "asset": "item.focus.staff.maple",
     "surface_index": 7,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "oak staff",
-    "asset": "item.wand.staff.oak",
+    "asset": "item.focus.staff.oak",
     "surface_index": 8,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "pine staff",
-    "asset": "item.wand.staff.pine",
+    "asset": "item.focus.staff.pine",
     "surface_index": 9,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "teak staff",
-    "asset": "item.wand.staff.teak",
+    "asset": "item.focus.staff.teak",
     "surface_index": 10,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "walnut staff",
-    "asset": "item.wand.staff.walnut",
+    "asset": "item.focus.staff.walnut",
     "surface_index": 11,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "willow staff",
-    "asset": "item.wand.staff.willow",
+    "asset": "item.focus.staff.willow",
     "surface_index": 12,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.staves",
     "appearance": "yew staff",
-    "asset": "item.wand.staff.yew",
+    "asset": "item.focus.staff.yew",
     "surface_index": 13,
     "surface_family": "Staff"
   },
   {
     "pool": "rogue.rings",
     "appearance": "agate ring",
-    "asset": "item.ring.agate",
+    "asset": "item.jewelry.ring.agate",
     "surface_index": 0,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "bronze ring",
-    "asset": "item.ring.bronze",
+    "asset": "item.jewelry.ring.bronze",
     "surface_index": 1,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "coral ring",
-    "asset": "item.ring.coral",
+    "asset": "item.jewelry.ring.coral",
     "surface_index": 2,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "diamond ring",
-    "asset": "item.ring.diamond",
+    "asset": "item.jewelry.ring.diamond",
     "surface_index": 3,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "emerald ring",
-    "asset": "item.ring.emerald",
+    "asset": "item.jewelry.ring.emerald",
     "surface_index": 4,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "ivory ring",
-    "asset": "item.ring.ivory",
+    "asset": "item.jewelry.ring.ivory",
     "surface_index": 5,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "jade ring",
-    "asset": "item.ring.jade",
+    "asset": "item.jewelry.ring.jade",
     "surface_index": 6,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "opal ring",
-    "asset": "item.ring.opal",
+    "asset": "item.jewelry.ring.opal",
     "surface_index": 7,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "ruby ring",
-    "asset": "item.ring.ruby",
+    "asset": "item.jewelry.ring.ruby",
     "surface_index": 8,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "sapphire ring",
-    "asset": "item.ring.sapphire",
+    "asset": "item.jewelry.ring.sapphire",
     "surface_index": 9,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "topaz ring",
-    "asset": "item.ring.topaz",
+    "asset": "item.jewelry.ring.topaz",
     "surface_index": 10,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "amethyst ring",
-    "asset": "item.ring.amethyst",
+    "asset": "item.jewelry.ring.amethyst",
     "surface_index": 11,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "garnet ring",
-    "asset": "item.ring.garnet",
+    "asset": "item.jewelry.ring.garnet",
     "surface_index": 12,
     "surface_family": "Ring"
   },
   {
     "pool": "rogue.rings",
     "appearance": "quartz ring",
-    "asset": "item.ring.quartz",
+    "asset": "item.jewelry.ring.quartz",
     "surface_index": 13,
     "surface_family": "Ring"
   }

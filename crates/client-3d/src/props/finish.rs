@@ -63,6 +63,8 @@ mod tests {
         let ids = |model: Model| model.parts.iter().map(|p| p.mesh.id()).collect::<Vec<_>>();
         for (kind, surface) in [
             Kind::Mace,
+            Kind::Crossbow,
+            Kind::Scythe,
             Kind::LongSword,
             Kind::Dagger,
             Kind::Greatsword,

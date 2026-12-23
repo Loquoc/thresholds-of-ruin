@@ -1300,6 +1300,9 @@ fn build_actors(
                         record_props(actor, grips);
                     }
                     body.wearing = actor.wearing;
+                    if let Ok((_, mut anim, _, _)) = actor_states.get_mut(entity) {
+                        anim.set_flight(actor.airborne, from_dormant || snap);
+                    }
                     body.goal = goal;
                     body.own = actor.is_self;
                     if body.name != actor.name || body.hostile != actor.hostile {
@@ -1387,7 +1390,12 @@ fn build_actors(
                     name: actor.name.clone(),
                     height: look.height(),
                 },
-                carried_anim.unwrap_or_else(|| Anim::new(individual, at)),
+                {
+                    let fresh = carried_anim.is_none();
+                    let mut anim = carried_anim.unwrap_or_else(|| Anim::new(individual, at));
+                    anim.set_flight(actor.airborne, fresh || snap);
+                    anim
+                },
                 Transform::from_translation(at),
                 Visibility::default(),
             ))
@@ -2331,7 +2339,7 @@ pub(super) struct SuppressLateCosmetic;
 pub(crate) struct FallenGrip;
 
 #[derive(Component)]
-pub(crate) struct HeldItemProp(ItemModel);
+pub(crate) struct HeldItemProp(pub(crate) ItemModel);
 
 /// Shared attachment for disclosed equipped props and bounded review fixtures.
 pub(crate) fn spawn_held_item(
@@ -2384,6 +2392,7 @@ mod residency_tests {
 
     fn actor(id: u8, model: CreatureModel, pos: Position, is_self: bool) -> Actor {
         Actor {
+            airborne: false,
             appearance_seed: None,
             gender: None,
             model,

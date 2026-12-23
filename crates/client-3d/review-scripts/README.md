@@ -304,7 +304,7 @@ weapon a server-selected action actually uses.
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,
-for example `"item.wand.copper"` with `"held_item": "Wand"`. The held prop stays
+for example `"item.focus.wand.copper"` with `"held_item": "Wand"`. The held prop stays
 in hand when a `dress` or `equipment` event rebuilds the rig. Live playlists do
 not support these fields. Each captured actor's `held_transform` is the
 equipped model's world matrix in column-major order, or null when absent.
@@ -360,6 +360,10 @@ on the actor.
   chance, and may first turn to fit the corridor. This does not affect
   gameplay death or corpse placement. `death-variants.json` compares all
   three motions from left to right with the same body and outfit.
+- `airborne` takes a boolean `value` matching the flight state disclosed by
+  the server. Set it on departure and clear it on approach. The root still
+  follows the specified velocity, so a stationary actor can hover over a gap.
+  See `dungeon-flight.json` for takeoff, crossing, hover and landing poses.
 - `velocity`: `value` is a world-space vector in units per second. It persists
   until changed; use `[0, 0, 0]` to stop. Root displacement drives the usual gait.
 - `teleport`: `position` and `yaw` place the actor and reset animation state.

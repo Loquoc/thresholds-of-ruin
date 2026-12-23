@@ -136,14 +136,17 @@ fn an_actors_asset_is_disclosed_with_it_and_to_itself() {
     let ticks = NonZeroU64::new(100).unwrap();
     let me = game.spawn_actor(cell(1, 1, 1, 0), ticks).unwrap();
     let other = game.spawn_actor(cell(1, 3, 1, 0), ticks).unwrap();
-    game.set_actor_asset(me, Some("creature.delver".into()))
+    game.set_actor_asset(me, Some("creature.humanoid.human.delver".into()))
         .unwrap();
-    game.set_actor_asset(other, Some("creature.rat".into()))
+    game.set_actor_asset(other, Some("creature.animal.rodent.rat".into()))
         .unwrap();
     let mine = game.observe(me).unwrap();
-    assert_eq!(mine.asset.as_deref(), Some("creature.delver"));
+    assert_eq!(
+        mine.asset.as_deref(),
+        Some("creature.humanoid.human.delver")
+    );
     let seen = mine.visible_actors.iter().find(|a| a.id == other).unwrap();
-    assert_eq!(seen.asset.as_deref(), Some("creature.rat"));
+    assert_eq!(seen.asset.as_deref(), Some("creature.animal.rodent.rat"));
     assert_eq!(
         game.set_actor_asset(tor_simulation::ActorId(999), None),
         Err(GameError::UnknownActor)

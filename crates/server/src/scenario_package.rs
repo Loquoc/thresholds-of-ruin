@@ -114,7 +114,7 @@ fn in_declaration(mut failure: Failure, declaration: impl AsRef<str>) -> Failure
     failure.message = format!("{}: {}", declaration.as_ref(), failure.message);
     failure
 }
-/// Asset identifiers are dotted lowercase names, like `creature.rat`.
+/// Asset identifiers are dotted lowercase names, like `creature.animal.rodent.rat`.
 fn asset_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 80

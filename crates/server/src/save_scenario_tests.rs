@@ -32,7 +32,7 @@ fn stored_seeded_item_pairs_and_appearance_entries_round_trip_independent_schema
     let mut old = serde_json::to_value(Borrowed(&item)).unwrap();
     old["seed_names"] = serde_json::json!(["arbitrary label"]);
     assert!(serde_json::from_value::<Owned<source::Item>>(old).is_err());
-    for asset in [Some("item.potion.amber".to_owned()), None] {
+    for asset in [Some("item.consumable.potion.amber".to_owned()), None] {
         let entry = source::AppearanceEntry {
             name: "public label".into(),
             asset,

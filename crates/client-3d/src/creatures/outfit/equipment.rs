@@ -246,7 +246,12 @@ impl Equipment {
     /// The centaur has a humanoid head but no boot-shaped feet. Other adapters
     /// can add supported regions without granting simulation capabilities.
     pub fn for_body(self, look: &Look) -> Self {
-        if super::dresses(look) {
+        if matches!(look.model, CreatureModel::Drider | CreatureModel::BileDemon) {
+            let mut gear = self;
+            gear.feet = None;
+            gear.finishes.feet = None;
+            gear
+        } else if super::dresses(look) {
             self
         } else if look.plan == Plan::Centaur {
             Self {

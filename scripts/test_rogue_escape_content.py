@@ -18,7 +18,7 @@ class RogueEscapeContent(unittest.TestCase):
         catalog = source("catalog/items.toml")
         self.assertIn("rogue.levitation", catalog["items"])
         self.assertEqual(catalog["items"]["rogue.levitation"], {
-            "asset": "item.potion", "name": "potion of levitation", "identity": "item.potion.levitation",
+            "asset": "item.consumable.potion", "name": "potion of levitation", "identity": "item.potion.levitation",
             "magical": True, "class": "potion", "stackable": True, "appearance_pool": "rogue.potions",
             "consumable": {"discovery": "on_use", "effects": [
                 {"kind": "apply_condition_for_turns", "condition": "rogue.levitation",
