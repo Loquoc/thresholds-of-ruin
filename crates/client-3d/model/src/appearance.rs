@@ -214,80 +214,82 @@ fn base_surface(kind: ItemModel, asset: &str) -> ItemSurface {
     let mut key = asset;
     loop {
         let surface = match (kind, key) {
-            (ItemModel::Potion, "item.potion.amber") => Some(ItemSurface::Potion(0)),
-            (ItemModel::Potion, "item.potion.smoky") => Some(ItemSurface::Potion(1)),
-            (ItemModel::Potion, "item.potion.violet") => Some(ItemSurface::Potion(2)),
-            (ItemModel::Potion, "item.potion.azure") => Some(ItemSurface::Potion(3)),
-            (ItemModel::Potion, "item.potion.crimson") => Some(ItemSurface::Potion(4)),
-            (ItemModel::Potion, "item.potion.silver") => Some(ItemSurface::Potion(5)),
-            (ItemModel::Potion, "item.potion.pearl") => Some(ItemSurface::Potion(6)),
-            (ItemModel::Potion, "item.potion.teal") => Some(ItemSurface::Potion(7)),
-            (ItemModel::Potion, "item.potion.ochre") => Some(ItemSurface::Potion(8)),
-            (ItemModel::Potion, "item.potion.indigo") => Some(ItemSurface::Potion(9)),
-            (ItemModel::Potion, "item.potion.copper") => Some(ItemSurface::Potion(10)),
-            (ItemModel::Potion, "item.potion.chartreuse") => Some(ItemSurface::Potion(11)),
-            (ItemModel::Potion, "item.potion.saffron") => Some(ItemSurface::Potion(12)),
-            (ItemModel::Potion, "item.potion.cerulean") => Some(ItemSurface::Potion(13)),
-            (ItemModel::Scroll, "item.scroll.vel-mor") => Some(ItemSurface::Scroll(0)),
-            (ItemModel::Scroll, "item.scroll.elam-tor") => Some(ItemSurface::Scroll(1)),
-            (ItemModel::Scroll, "item.scroll.nar-shen") => Some(ItemSurface::Scroll(2)),
-            (ItemModel::Scroll, "item.scroll.heth-ara") => Some(ItemSurface::Scroll(3)),
-            (ItemModel::Scroll, "item.scroll.tal-ion") => Some(ItemSurface::Scroll(4)),
-            (ItemModel::Scroll, "item.scroll.ur-sek") => Some(ItemSurface::Scroll(5)),
-            (ItemModel::Scroll, "item.scroll.kel-ran") => Some(ItemSurface::Scroll(6)),
-            (ItemModel::Scroll, "item.scroll.an-dor") => Some(ItemSurface::Scroll(7)),
-            (ItemModel::Scroll, "item.scroll.iv-mem") => Some(ItemSurface::Scroll(8)),
-            (ItemModel::Scroll, "item.scroll.os-thal") => Some(ItemSurface::Scroll(9)),
-            (ItemModel::Scroll, "item.scroll.vel-tor") => Some(ItemSurface::Scroll(10)),
-            (ItemModel::Scroll, "item.scroll.sah-ren") => Some(ItemSurface::Scroll(11)),
-            (ItemModel::Scroll, "item.scroll.or-veth") => Some(ItemSurface::Scroll(12)),
-            (ItemModel::Scroll, "item.scroll.nem-al") => Some(ItemSurface::Scroll(13)),
-            (ItemModel::Scroll, "item.scroll.tir-os") => Some(ItemSurface::Scroll(14)),
-            (ItemModel::Scroll, "item.scroll.kha-mer") => Some(ItemSurface::Scroll(15)),
-            (ItemModel::Scroll, "item.scroll.lor-nev") => Some(ItemSurface::Scroll(16)),
-            (ItemModel::Scroll, "item.scroll.mir-vel") => Some(ItemSurface::Scroll(17)),
-            (ItemModel::Wand, "item.wand.aluminum") => Some(ItemSurface::Wand(0)),
-            (ItemModel::Wand, "item.wand.bronze") => Some(ItemSurface::Wand(1)),
-            (ItemModel::Wand, "item.wand.copper") => Some(ItemSurface::Wand(2)),
-            (ItemModel::Wand, "item.wand.electrum") => Some(ItemSurface::Wand(3)),
-            (ItemModel::Wand, "item.wand.gold") => Some(ItemSurface::Wand(4)),
-            (ItemModel::Wand, "item.wand.iron") => Some(ItemSurface::Wand(5)),
-            (ItemModel::Wand, "item.wand.lead") => Some(ItemSurface::Wand(6)),
-            (ItemModel::Wand, "item.wand.magnesium") => Some(ItemSurface::Wand(7)),
-            (ItemModel::Wand, "item.wand.nickel") => Some(ItemSurface::Wand(8)),
-            (ItemModel::Wand, "item.wand.platinum") => Some(ItemSurface::Wand(9)),
-            (ItemModel::Wand, "item.wand.silver") => Some(ItemSurface::Wand(10)),
-            (ItemModel::Wand, "item.wand.steel") => Some(ItemSurface::Wand(11)),
-            (ItemModel::Wand, "item.wand.tin") => Some(ItemSurface::Wand(12)),
-            (ItemModel::Wand, "item.wand.zinc") => Some(ItemSurface::Wand(13)),
-            (ItemModel::Staff, "item.wand.staff.ash") => Some(ItemSurface::Staff(0)),
-            (ItemModel::Staff, "item.wand.staff.birch") => Some(ItemSurface::Staff(1)),
-            (ItemModel::Staff, "item.wand.staff.cedar") => Some(ItemSurface::Staff(2)),
-            (ItemModel::Staff, "item.wand.staff.cherry") => Some(ItemSurface::Staff(3)),
-            (ItemModel::Staff, "item.wand.staff.elm") => Some(ItemSurface::Staff(4)),
-            (ItemModel::Staff, "item.wand.staff.hazel") => Some(ItemSurface::Staff(5)),
-            (ItemModel::Staff, "item.wand.staff.mahogany") => Some(ItemSurface::Staff(6)),
-            (ItemModel::Staff, "item.wand.staff.maple") => Some(ItemSurface::Staff(7)),
-            (ItemModel::Staff, "item.wand.staff.oak") => Some(ItemSurface::Staff(8)),
-            (ItemModel::Staff, "item.wand.staff.pine") => Some(ItemSurface::Staff(9)),
-            (ItemModel::Staff, "item.wand.staff.teak") => Some(ItemSurface::Staff(10)),
-            (ItemModel::Staff, "item.wand.staff.walnut") => Some(ItemSurface::Staff(11)),
-            (ItemModel::Staff, "item.wand.staff.willow") => Some(ItemSurface::Staff(12)),
-            (ItemModel::Staff, "item.wand.staff.yew") => Some(ItemSurface::Staff(13)),
-            (ItemModel::Ring, "item.ring.agate") => Some(ItemSurface::Ring(0)),
-            (ItemModel::Ring, "item.ring.bronze") => Some(ItemSurface::Ring(1)),
-            (ItemModel::Ring, "item.ring.coral") => Some(ItemSurface::Ring(2)),
-            (ItemModel::Ring, "item.ring.diamond") => Some(ItemSurface::Ring(3)),
-            (ItemModel::Ring, "item.ring.emerald") => Some(ItemSurface::Ring(4)),
-            (ItemModel::Ring, "item.ring.ivory") => Some(ItemSurface::Ring(5)),
-            (ItemModel::Ring, "item.ring.jade") => Some(ItemSurface::Ring(6)),
-            (ItemModel::Ring, "item.ring.opal") => Some(ItemSurface::Ring(7)),
-            (ItemModel::Ring, "item.ring.ruby") => Some(ItemSurface::Ring(8)),
-            (ItemModel::Ring, "item.ring.sapphire") => Some(ItemSurface::Ring(9)),
-            (ItemModel::Ring, "item.ring.topaz") => Some(ItemSurface::Ring(10)),
-            (ItemModel::Ring, "item.ring.amethyst") => Some(ItemSurface::Ring(11)),
-            (ItemModel::Ring, "item.ring.garnet") => Some(ItemSurface::Ring(12)),
-            (ItemModel::Ring, "item.ring.quartz") => Some(ItemSurface::Ring(13)),
+            (ItemModel::Potion, "item.consumable.potion.amber") => Some(ItemSurface::Potion(0)),
+            (ItemModel::Potion, "item.consumable.potion.smoky") => Some(ItemSurface::Potion(1)),
+            (ItemModel::Potion, "item.consumable.potion.violet") => Some(ItemSurface::Potion(2)),
+            (ItemModel::Potion, "item.consumable.potion.azure") => Some(ItemSurface::Potion(3)),
+            (ItemModel::Potion, "item.consumable.potion.crimson") => Some(ItemSurface::Potion(4)),
+            (ItemModel::Potion, "item.consumable.potion.silver") => Some(ItemSurface::Potion(5)),
+            (ItemModel::Potion, "item.consumable.potion.pearl") => Some(ItemSurface::Potion(6)),
+            (ItemModel::Potion, "item.consumable.potion.teal") => Some(ItemSurface::Potion(7)),
+            (ItemModel::Potion, "item.consumable.potion.ochre") => Some(ItemSurface::Potion(8)),
+            (ItemModel::Potion, "item.consumable.potion.indigo") => Some(ItemSurface::Potion(9)),
+            (ItemModel::Potion, "item.consumable.potion.copper") => Some(ItemSurface::Potion(10)),
+            (ItemModel::Potion, "item.consumable.potion.chartreuse") => {
+                Some(ItemSurface::Potion(11))
+            }
+            (ItemModel::Potion, "item.consumable.potion.saffron") => Some(ItemSurface::Potion(12)),
+            (ItemModel::Potion, "item.consumable.potion.cerulean") => Some(ItemSurface::Potion(13)),
+            (ItemModel::Scroll, "item.writing.scroll.vel-mor") => Some(ItemSurface::Scroll(0)),
+            (ItemModel::Scroll, "item.writing.scroll.elam-tor") => Some(ItemSurface::Scroll(1)),
+            (ItemModel::Scroll, "item.writing.scroll.nar-shen") => Some(ItemSurface::Scroll(2)),
+            (ItemModel::Scroll, "item.writing.scroll.heth-ara") => Some(ItemSurface::Scroll(3)),
+            (ItemModel::Scroll, "item.writing.scroll.tal-ion") => Some(ItemSurface::Scroll(4)),
+            (ItemModel::Scroll, "item.writing.scroll.ur-sek") => Some(ItemSurface::Scroll(5)),
+            (ItemModel::Scroll, "item.writing.scroll.kel-ran") => Some(ItemSurface::Scroll(6)),
+            (ItemModel::Scroll, "item.writing.scroll.an-dor") => Some(ItemSurface::Scroll(7)),
+            (ItemModel::Scroll, "item.writing.scroll.iv-mem") => Some(ItemSurface::Scroll(8)),
+            (ItemModel::Scroll, "item.writing.scroll.os-thal") => Some(ItemSurface::Scroll(9)),
+            (ItemModel::Scroll, "item.writing.scroll.vel-tor") => Some(ItemSurface::Scroll(10)),
+            (ItemModel::Scroll, "item.writing.scroll.sah-ren") => Some(ItemSurface::Scroll(11)),
+            (ItemModel::Scroll, "item.writing.scroll.or-veth") => Some(ItemSurface::Scroll(12)),
+            (ItemModel::Scroll, "item.writing.scroll.nem-al") => Some(ItemSurface::Scroll(13)),
+            (ItemModel::Scroll, "item.writing.scroll.tir-os") => Some(ItemSurface::Scroll(14)),
+            (ItemModel::Scroll, "item.writing.scroll.kha-mer") => Some(ItemSurface::Scroll(15)),
+            (ItemModel::Scroll, "item.writing.scroll.lor-nev") => Some(ItemSurface::Scroll(16)),
+            (ItemModel::Scroll, "item.writing.scroll.mir-vel") => Some(ItemSurface::Scroll(17)),
+            (ItemModel::Wand, "item.focus.wand.aluminum") => Some(ItemSurface::Wand(0)),
+            (ItemModel::Wand, "item.focus.wand.bronze") => Some(ItemSurface::Wand(1)),
+            (ItemModel::Wand, "item.focus.wand.copper") => Some(ItemSurface::Wand(2)),
+            (ItemModel::Wand, "item.focus.wand.electrum") => Some(ItemSurface::Wand(3)),
+            (ItemModel::Wand, "item.focus.wand.gold") => Some(ItemSurface::Wand(4)),
+            (ItemModel::Wand, "item.focus.wand.iron") => Some(ItemSurface::Wand(5)),
+            (ItemModel::Wand, "item.focus.wand.lead") => Some(ItemSurface::Wand(6)),
+            (ItemModel::Wand, "item.focus.wand.magnesium") => Some(ItemSurface::Wand(7)),
+            (ItemModel::Wand, "item.focus.wand.nickel") => Some(ItemSurface::Wand(8)),
+            (ItemModel::Wand, "item.focus.wand.platinum") => Some(ItemSurface::Wand(9)),
+            (ItemModel::Wand, "item.focus.wand.silver") => Some(ItemSurface::Wand(10)),
+            (ItemModel::Wand, "item.focus.wand.steel") => Some(ItemSurface::Wand(11)),
+            (ItemModel::Wand, "item.focus.wand.tin") => Some(ItemSurface::Wand(12)),
+            (ItemModel::Wand, "item.focus.wand.zinc") => Some(ItemSurface::Wand(13)),
+            (ItemModel::Staff, "item.focus.staff.ash") => Some(ItemSurface::Staff(0)),
+            (ItemModel::Staff, "item.focus.staff.birch") => Some(ItemSurface::Staff(1)),
+            (ItemModel::Staff, "item.focus.staff.cedar") => Some(ItemSurface::Staff(2)),
+            (ItemModel::Staff, "item.focus.staff.cherry") => Some(ItemSurface::Staff(3)),
+            (ItemModel::Staff, "item.focus.staff.elm") => Some(ItemSurface::Staff(4)),
+            (ItemModel::Staff, "item.focus.staff.hazel") => Some(ItemSurface::Staff(5)),
+            (ItemModel::Staff, "item.focus.staff.mahogany") => Some(ItemSurface::Staff(6)),
+            (ItemModel::Staff, "item.focus.staff.maple") => Some(ItemSurface::Staff(7)),
+            (ItemModel::Staff, "item.focus.staff.oak") => Some(ItemSurface::Staff(8)),
+            (ItemModel::Staff, "item.focus.staff.pine") => Some(ItemSurface::Staff(9)),
+            (ItemModel::Staff, "item.focus.staff.teak") => Some(ItemSurface::Staff(10)),
+            (ItemModel::Staff, "item.focus.staff.walnut") => Some(ItemSurface::Staff(11)),
+            (ItemModel::Staff, "item.focus.staff.willow") => Some(ItemSurface::Staff(12)),
+            (ItemModel::Staff, "item.focus.staff.yew") => Some(ItemSurface::Staff(13)),
+            (ItemModel::Ring, "item.jewelry.ring.agate") => Some(ItemSurface::Ring(0)),
+            (ItemModel::Ring, "item.jewelry.ring.bronze") => Some(ItemSurface::Ring(1)),
+            (ItemModel::Ring, "item.jewelry.ring.coral") => Some(ItemSurface::Ring(2)),
+            (ItemModel::Ring, "item.jewelry.ring.diamond") => Some(ItemSurface::Ring(3)),
+            (ItemModel::Ring, "item.jewelry.ring.emerald") => Some(ItemSurface::Ring(4)),
+            (ItemModel::Ring, "item.jewelry.ring.ivory") => Some(ItemSurface::Ring(5)),
+            (ItemModel::Ring, "item.jewelry.ring.jade") => Some(ItemSurface::Ring(6)),
+            (ItemModel::Ring, "item.jewelry.ring.opal") => Some(ItemSurface::Ring(7)),
+            (ItemModel::Ring, "item.jewelry.ring.ruby") => Some(ItemSurface::Ring(8)),
+            (ItemModel::Ring, "item.jewelry.ring.sapphire") => Some(ItemSurface::Ring(9)),
+            (ItemModel::Ring, "item.jewelry.ring.topaz") => Some(ItemSurface::Ring(10)),
+            (ItemModel::Ring, "item.jewelry.ring.amethyst") => Some(ItemSurface::Ring(11)),
+            (ItemModel::Ring, "item.jewelry.ring.garnet") => Some(ItemSurface::Ring(12)),
+            (ItemModel::Ring, "item.jewelry.ring.quartz") => Some(ItemSurface::Ring(13)),
             _ => None,
         };
         if let Some(surface) = surface {
@@ -315,77 +317,195 @@ pub(crate) fn surface_for_asset(
 // Also used by offline reviews. Public assets may alias the same visual form.
 const CREATURE_RECIPES: &[(&str, CreatureModel)] = &[
     ("creature", CreatureModel::Placeholder),
-    ("creature.insect.beetle", CreatureModel::Beetle),
-    ("creature.humanoid.bile-demon", CreatureModel::BileDemon),
-    ("creature.humanoid.dark-angel", CreatureModel::DarkAngel),
-    ("creature.humanoid.dark-elf", CreatureModel::DarkElf),
-    ("creature.dragon.whelp", CreatureModel::DragonWhelp),
-    ("creature.humanoid.drider", CreatureModel::Drider),
-    ("creature.humanoid.fairy", CreatureModel::Fairy),
-    ("creature.insect.firefly", CreatureModel::Firefly),
-    ("creature.insect.fly", CreatureModel::Fly),
-    ("creature.humanoid.giant", CreatureModel::Giant),
-    ("creature.goblin.common", CreatureModel::Goblin),
-    ("creature.canine.hellhound", CreatureModel::Hellhound),
+    ("creature.aberration", CreatureModel::MagicEye),
+    ("creature.aberration.appendage", CreatureModel::Tentacle),
     (
-        "creature.humanoid.horned-reaper",
-        CreatureModel::HornedReaper,
+        "creature.aberration.appendage.tentacle",
+        CreatureModel::Tentacle,
     ),
-    ("creature.humanoid.imp", CreatureModel::Imp),
-    ("creature.construct.magic", CreatureModel::MagicColossus),
-    ("creature.aberration.eye", CreatureModel::MagicEye),
-    ("creature.humanoid.salamander", CreatureModel::Salamander),
-    ("creature.humanoid.skeleton", CreatureModel::Skeleton),
-    ("creature.arachnid.spider", CreatureModel::Spider),
-    ("creature.aberration.tentacle", CreatureModel::Tentacle),
-    ("creature.humanoid", CreatureModel::Humanoid),
-    ("creature.humanoid.human", CreatureModel::Human),
-    ("creature.humanoid.human.warrior", CreatureModel::Human),
-    ("creature.humanoid.human.mage", CreatureModel::Mage),
-    ("creature.humanoid.sentinel", CreatureModel::Sentinel),
-    ("creature.humanoid.sentinel.red", CreatureModel::RedSentinel),
+    ("creature.aberration.arachnid", CreatureModel::Drider),
+    ("creature.aberration.arachnid.drider", CreatureModel::Drider),
+    ("creature.aberration.mimic", CreatureModel::Xeroc),
+    ("creature.aberration.mimic.xeroc", CreatureModel::Xeroc),
+    ("creature.aberration.ocular", CreatureModel::MagicEye),
     (
-        "creature.humanoid.sentinel.blue",
+        "creature.aberration.ocular.magic-eye",
+        CreatureModel::MagicEye,
+    ),
+    ("creature.aberration.rust", CreatureModel::Aquator),
+    ("creature.aberration.rust.aquator", CreatureModel::Aquator),
+    ("creature.animal", CreatureModel::Equine),
+    ("creature.animal.bat", CreatureModel::Bat),
+    ("creature.animal.bat.common", CreatureModel::Bat),
+    ("creature.animal.bird", CreatureModel::Bird),
+    ("creature.animal.bird.common", CreatureModel::Bird),
+    ("creature.animal.bird.emu", CreatureModel::Emu),
+    ("creature.animal.bird.kestrel", CreatureModel::Kestrel),
+    ("creature.animal.equine", CreatureModel::Equine),
+    ("creature.animal.equine.horse", CreatureModel::Equine),
+    ("creature.animal.equine.quagga", CreatureModel::Quagga),
+    ("creature.animal.rodent", CreatureModel::Placeholder),
+    ("creature.animal.rodent.rat", CreatureModel::Placeholder),
+    ("creature.animal.serpent", CreatureModel::Serpent),
+    ("creature.animal.serpent.common", CreatureModel::Serpent),
+    (
+        "creature.animal.serpent.rattlesnake",
+        CreatureModel::Rattlesnake,
+    ),
+    ("creature.animal.serpent.snake", CreatureModel::Snake),
+    ("creature.construct", CreatureModel::Guardian),
+    ("creature.construct.colossus", CreatureModel::MagicColossus),
+    (
+        "creature.construct.colossus.magic",
+        CreatureModel::MagicColossus,
+    ),
+    ("creature.construct.guardian", CreatureModel::Guardian),
+    ("creature.construct.guardian.stone", CreatureModel::Guardian),
+    ("creature.dragon", CreatureModel::DragonWhelp),
+    ("creature.dragon.fantastic", CreatureModel::Jabberwock),
+    (
+        "creature.dragon.fantastic.jabberwock",
+        CreatureModel::Jabberwock,
+    ),
+    ("creature.dragon.true", CreatureModel::DragonWhelp),
+    ("creature.dragon.true.adult", CreatureModel::Dragon),
+    ("creature.dragon.true.whelp", CreatureModel::DragonWhelp),
+    ("creature.elemental", CreatureModel::Wisp),
+    ("creature.elemental.cold", CreatureModel::Ice),
+    ("creature.elemental.cold.ice-monster", CreatureModel::Ice),
+    ("creature.elemental.fire", CreatureModel::Wisp),
+    ("creature.elemental.fire.ember", CreatureModel::Wisp),
+    ("creature.fey", CreatureModel::Fairy),
+    ("creature.fey.spirit", CreatureModel::Nymph),
+    ("creature.fey.spirit.nymph", CreatureModel::Nymph),
+    ("creature.fey.sprite", CreatureModel::Fairy),
+    ("creature.fey.sprite.fairy", CreatureModel::Fairy),
+    ("creature.fey.sprite.leprechaun", CreatureModel::Leprechaun),
+    ("creature.giant", CreatureModel::Giant),
+    ("creature.giant.troll", CreatureModel::Troll),
+    ("creature.giant.troll.common", CreatureModel::Troll),
+    ("creature.giant.true", CreatureModel::Giant),
+    ("creature.giant.true.common", CreatureModel::Giant),
+    ("creature.humanoid", CreatureModel::Humanoid),
+    ("creature.humanoid.elf", CreatureModel::DarkElf),
+    ("creature.humanoid.elf.dark-elf", CreatureModel::DarkElf),
+    ("creature.humanoid.goblinoid", CreatureModel::Goblin),
+    ("creature.humanoid.goblinoid.goblin", CreatureModel::Goblin),
+    (
+        "creature.humanoid.goblinoid.hobgoblin",
+        CreatureModel::Hobgoblin,
+    ),
+    ("creature.humanoid.human", CreatureModel::Human),
+    ("creature.humanoid.human.common", CreatureModel::Human),
+    ("creature.humanoid.human.delver", CreatureModel::Human),
+    ("creature.humanoid.human.mage", CreatureModel::Mage),
+    ("creature.humanoid.human.mage.red", CreatureModel::RedMage),
+    ("creature.humanoid.human.scout", CreatureModel::Scout),
+    ("creature.humanoid.human.sentinel", CreatureModel::Sentinel),
+    (
+        "creature.humanoid.human.sentinel.blue",
         CreatureModel::BlueSentinel,
     ),
-    ("creature.humanoid.mage", CreatureModel::Mage),
-    ("creature.humanoid.mage.red", CreatureModel::RedMage),
-    ("creature.humanoid.scout", CreatureModel::Scout),
-    ("creature.construct.stone", CreatureModel::Guardian),
-    ("creature.goblin", CreatureModel::Hobgoblin),
-    ("creature.goblin.hobgoblin", CreatureModel::Hobgoblin),
-    ("creature.undead.zombie", CreatureModel::Zombie),
-    ("creature.undead.vampire", CreatureModel::Vampire),
-    ("creature.ape.yeti", CreatureModel::Yeti),
-    ("creature.troll", CreatureModel::Troll),
-    ("creature.bird", CreatureModel::Bird),
-    ("creature.bird.emu", CreatureModel::Emu),
-    ("creature.equine", CreatureModel::Equine),
-    ("creature.equine.quagga", CreatureModel::Quagga),
-    ("creature.equine.unicorn", CreatureModel::Unicorn),
-    ("creature.equine.unicorn.black", CreatureModel::BlackUnicorn),
-    ("creature.centaur", CreatureModel::Centaur),
-    ("creature.serpent", CreatureModel::Serpent),
-    ("creature.serpent.snake", CreatureModel::Snake),
-    ("creature.elemental.ember", CreatureModel::Wisp),
-    ("creature.elemental.ice", CreatureModel::Ice),
+    (
+        "creature.humanoid.human.sentinel.red",
+        CreatureModel::RedSentinel,
+    ),
+    ("creature.humanoid.human.warrior", CreatureModel::Human),
     ("creature.humanoid.orc", CreatureModel::Orc),
-    ("creature.fey.leprechaun", CreatureModel::Leprechaun),
-    ("creature.fey.nymph", CreatureModel::Nymph),
-    ("creature.medusa", CreatureModel::Medusa),
-    ("creature.undead.phantom", CreatureModel::Phantom),
-    ("creature.undead.ghost", CreatureModel::Ghost),
-    ("creature.undead.ghost-solid", CreatureModel::SolidGhost),
-    ("creature.undead.wraith", CreatureModel::Wraith),
-    ("creature.bat", CreatureModel::Bat),
-    ("creature.bird.kestrel", CreatureModel::Kestrel),
-    ("creature.griffin", CreatureModel::Griffin),
-    ("creature.dragon", CreatureModel::Dragon),
-    ("creature.jabberwock", CreatureModel::Jabberwock),
-    ("creature.aquator", CreatureModel::Aquator),
-    ("creature.xeroc", CreatureModel::Xeroc),
-    ("creature.plant.venus.flytrap", CreatureModel::Flytrap),
-    ("creature.serpent.rattlesnake", CreatureModel::Rattlesnake),
+    ("creature.humanoid.orc.common", CreatureModel::Orc),
+    ("creature.humanoid.person", CreatureModel::Humanoid),
+    ("creature.humanoid.person.common", CreatureModel::Humanoid),
+    ("creature.magical-beast", CreatureModel::Unicorn),
+    ("creature.magical-beast.avian", CreatureModel::Griffin),
+    (
+        "creature.magical-beast.avian.griffin",
+        CreatureModel::Griffin,
+    ),
+    ("creature.magical-beast.equine", CreatureModel::Unicorn),
+    (
+        "creature.magical-beast.equine.unicorn",
+        CreatureModel::Unicorn,
+    ),
+    (
+        "creature.magical-beast.equine.unicorn.black",
+        CreatureModel::BlackUnicorn,
+    ),
+    ("creature.monstrous-humanoid", CreatureModel::Yeti),
+    ("creature.monstrous-humanoid.ape", CreatureModel::Yeti),
+    ("creature.monstrous-humanoid.ape.yeti", CreatureModel::Yeti),
+    ("creature.monstrous-humanoid.equine", CreatureModel::Centaur),
+    (
+        "creature.monstrous-humanoid.equine.centaur",
+        CreatureModel::Centaur,
+    ),
+    ("creature.monstrous-humanoid.gorgon", CreatureModel::Medusa),
+    (
+        "creature.monstrous-humanoid.gorgon.medusa",
+        CreatureModel::Medusa,
+    ),
+    ("creature.outsider", CreatureModel::Humanoid),
+    ("creature.outsider.canine", CreatureModel::Hellhound),
+    (
+        "creature.outsider.canine.hellhound",
+        CreatureModel::Hellhound,
+    ),
+    ("creature.outsider.celestial", CreatureModel::DarkAngel),
+    (
+        "creature.outsider.celestial.dark-angel",
+        CreatureModel::DarkAngel,
+    ),
+    ("creature.outsider.demon", CreatureModel::BileDemon),
+    (
+        "creature.outsider.demon.bile-demon",
+        CreatureModel::BileDemon,
+    ),
+    (
+        "creature.outsider.demon.horned-reaper",
+        CreatureModel::HornedReaper,
+    ),
+    ("creature.outsider.devil", CreatureModel::Imp),
+    ("creature.outsider.devil.imp", CreatureModel::Imp),
+    ("creature.outsider.fire", CreatureModel::Salamander),
+    (
+        "creature.outsider.fire.salamander",
+        CreatureModel::Salamander,
+    ),
+    ("creature.plant", CreatureModel::Flytrap),
+    ("creature.plant.carnivorous", CreatureModel::Flytrap),
+    (
+        "creature.plant.carnivorous.venus-flytrap",
+        CreatureModel::Flytrap,
+    ),
+    ("creature.undead", CreatureModel::Skeleton),
+    ("creature.undead.corporeal", CreatureModel::Skeleton),
+    (
+        "creature.undead.corporeal.skeleton",
+        CreatureModel::Skeleton,
+    ),
+    ("creature.undead.corporeal.vampire", CreatureModel::Vampire),
+    ("creature.undead.corporeal.zombie", CreatureModel::Zombie),
+    ("creature.undead.incorporeal", CreatureModel::Ghost),
+    ("creature.undead.incorporeal.ghost", CreatureModel::Ghost),
+    (
+        "creature.undead.incorporeal.ghost.chapel",
+        CreatureModel::Ghost,
+    ),
+    (
+        "creature.undead.incorporeal.ghost.solid",
+        CreatureModel::SolidGhost,
+    ),
+    (
+        "creature.undead.incorporeal.phantom",
+        CreatureModel::Phantom,
+    ),
+    ("creature.undead.incorporeal.wraith", CreatureModel::Wraith),
+    ("creature.vermin", CreatureModel::Beetle),
+    ("creature.vermin.arachnid", CreatureModel::Spider),
+    ("creature.vermin.arachnid.spider", CreatureModel::Spider),
+    ("creature.vermin.insect", CreatureModel::Beetle),
+    ("creature.vermin.insect.beetle", CreatureModel::Beetle),
+    ("creature.vermin.insect.firefly", CreatureModel::Firefly),
+    ("creature.vermin.insect.fly", CreatureModel::Fly),
 ];
 
 impl CreatureModel {
@@ -408,19 +528,32 @@ fn items() -> &'static AssetTable<ItemModel> {
     TABLE.get_or_init(|| {
         AssetTable::new([
             ("item.weapon", ItemModel::ShortSword),
+            ("item.weapon.sword", ItemModel::ShortSword),
+            ("item.weapon.sword.short", ItemModel::ShortSword),
+            ("item.weapon.bow", ItemModel::Shortbow),
             ("item.weapon.mace", ItemModel::Mace),
             ("item.weapon.scythe", ItemModel::Scythe),
-            ("item.weapon.crossbow", ItemModel::Crossbow),
+            ("item.weapon.bow.crossbow", ItemModel::Crossbow),
             ("item.weapon.sword.long", ItemModel::LongSword),
             ("item.weapon.bow.short", ItemModel::Shortbow),
             ("item.weapon.arrow", ItemModel::Arrow),
             ("item.weapon.spear", ItemModel::Spear),
             ("item.weapon.dart", ItemModel::Dart),
             ("item.weapon.shuriken", ItemModel::Shuriken),
+            ("item.food.ration", ItemModel::Ration),
             ("item.food.fruit", ItemModel::Fruit),
+            ("item.tool.pick", ItemModel::Pick),
+            ("item.gem", ItemModel::Gem),
+            ("item.currency", ItemModel::Coins),
+            ("item.container", ItemModel::Pouch),
+            ("item.remains", ItemModel::Corpse),
+            ("item.focus", ItemModel::Wand),
+            ("item.writing", ItemModel::Scroll),
+            ("item.consumable", ItemModel::Potion),
+            ("item.jewelry", ItemModel::Amulet),
             ("item.tool.torch", ItemModel::Torch),
-            ("item.wand.staff", ItemModel::Staff),
-            ("item.weapon.greatsword", ItemModel::Greatsword),
+            ("item.focus.staff", ItemModel::Staff),
+            ("item.weapon.sword.great", ItemModel::Greatsword),
             ("item.weapon.dagger", ItemModel::Dagger),
             (tor_protocol::livery::SHIELD, ItemModel::Shield),
             ("item.armor", ItemModel::RingMail),
@@ -433,21 +566,21 @@ fn items() -> &'static AssetTable<ItemModel> {
             ("item.armor.plate", ItemModel::PlateMail),
             ("item.armor.plate.splint", ItemModel::SplintMail),
             ("item.armor.plate.banded", ItemModel::BandedMail),
-            ("item.bandage", ItemModel::Bandage),
+            ("item.consumable.bandage", ItemModel::Bandage),
             ("item.food", ItemModel::Ration),
-            ("item.corpse", ItemModel::Corpse),
-            ("item.seal", ItemModel::Seal),
-            ("item.coin", ItemModel::Coins),
-            ("item.tablet", ItemModel::Tablet),
-            ("item.potion", ItemModel::Potion),
-            ("item.ring", ItemModel::Ring),
-            ("item.amulet", ItemModel::Amulet),
-            ("item.scroll", ItemModel::Scroll),
-            ("item.spellbook", ItemModel::Spellbook),
-            ("item.wand", ItemModel::Wand),
-            ("item.gem", ItemModel::Gem),
+            ("item.remains.corpse", ItemModel::Corpse),
+            ("item.writing.seal", ItemModel::Seal),
+            ("item.currency.coin", ItemModel::Coins),
+            ("item.writing.tablet", ItemModel::Tablet),
+            ("item.consumable.potion", ItemModel::Potion),
+            ("item.jewelry.ring", ItemModel::Ring),
+            ("item.jewelry.amulet", ItemModel::Amulet),
+            ("item.writing.scroll", ItemModel::Scroll),
+            ("item.writing.spellbook", ItemModel::Spellbook),
+            ("item.focus.wand", ItemModel::Wand),
+            ("item.gem.common", ItemModel::Gem),
             ("item.tool", ItemModel::Pick),
-            ("item.pouch", ItemModel::Pouch),
+            ("item.container.pouch", ItemModel::Pouch),
         ])
     })
 }
@@ -478,7 +611,8 @@ pub(crate) fn palette_creatures(palette: &Palette, chapel_ethereal: bool) -> Vec
             continue;
         };
         let model = if chapel_ethereal
-            && Livery::split_asset(asset).map_or(asset, |(base, _)| base) == "creature.undead.ghost"
+            && Livery::split_asset(asset).map_or(asset, |(base, _)| base)
+                == "creature.undead.incorporeal.ghost.chapel"
             && base == CreatureModel::Ghost
         {
             CreatureModel::SolidGhost
@@ -724,6 +858,22 @@ mod tests {
     use tor_protocol::{PaletteBody, PaletteUpdate};
 
     #[test]
+    fn item_variants_inherit_the_nearest_public_shape() {
+        for (asset, shape) in [
+            ("item.weapon.bow.unfamiliar", ItemModel::Shortbow),
+            ("item.weapon.sword.great.unfamiliar", ItemModel::Greatsword),
+            ("item.focus.staff.obsidian", ItemModel::Staff),
+            ("item.focus.unfamiliar", ItemModel::Wand),
+            ("item.writing.unfamiliar", ItemModel::Scroll),
+            ("item.consumable.potion.unfamiliar", ItemModel::Potion),
+            ("item.jewelry.ring.unfamiliar", ItemModel::Ring),
+        ] {
+            assert_eq!(items().get(asset), Some(&shape), "{asset}");
+        }
+        assert_eq!(items().get("item.unfamiliar"), None);
+    }
+
+    #[test]
     fn rogue_distinct_physical_shapes_resolve_without_names_or_identity() {
         let cases = [
             (
@@ -734,7 +884,7 @@ mod tests {
             ("item.weapon.dagger", ItemClass::Weapon, ItemModel::Dagger),
             ("item.weapon.scythe", ItemClass::Weapon, ItemModel::Scythe),
             (
-                "item.weapon.crossbow",
+                "item.weapon.bow.crossbow",
                 ItemClass::Weapon,
                 ItemModel::Crossbow,
             ),
@@ -745,7 +895,7 @@ mod tests {
             ),
             ("item.weapon.arrow", ItemClass::Weapon, ItemModel::Arrow),
             (
-                "item.weapon.greatsword",
+                "item.weapon.sword.great",
                 ItemClass::Weapon,
                 ItemModel::Greatsword,
             ),
@@ -758,8 +908,8 @@ mod tests {
             ),
             ("item.food.fruit", ItemClass::Food, ItemModel::Fruit),
             ("item.tool.torch", ItemClass::Tool, ItemModel::Torch),
-            ("item.wand.staff", ItemClass::Wand, ItemModel::Staff),
-            ("item.wand", ItemClass::Wand, ItemModel::Wand),
+            ("item.focus.staff", ItemClass::Wand, ItemModel::Staff),
+            ("item.focus.wand", ItemClass::Wand, ItemModel::Wand),
         ];
         let mut palette = Palette::default();
         palette.apply(&PaletteUpdate {
@@ -799,23 +949,23 @@ mod tests {
     #[test]
     fn hierarchical_surfaces_are_family_bounded_and_worn_devices_use_public_assets() {
         assert_eq!(
-            item_surface(ItemModel::Potion, "item.potion.amber"),
+            item_surface(ItemModel::Potion, "item.consumable.potion.amber"),
             ItemSurface::Potion(0)
         );
         assert_eq!(
-            item_surface(ItemModel::Potion, "item.potion.amber.cloudy"),
+            item_surface(ItemModel::Potion, "item.consumable.potion.amber.cloudy"),
             ItemSurface::Potion(0)
         );
         assert_eq!(
-            item_surface(ItemModel::Ring, "item.ring.ruby"),
+            item_surface(ItemModel::Ring, "item.jewelry.ring.ruby"),
             ItemSurface::Ring(8)
         );
         assert_eq!(
-            item_surface(ItemModel::Potion, "item.ring.ruby"),
+            item_surface(ItemModel::Potion, "item.jewelry.ring.ruby"),
             ItemSurface::Neutral
         );
         assert_eq!(
-            item_surface(ItemModel::Potion, "item.potion.unknown"),
+            item_surface(ItemModel::Potion, "item.consumable.potion.unknown"),
             ItemSurface::Neutral
         );
         assert_eq!(
@@ -826,14 +976,17 @@ mod tests {
         palette.apply(&PaletteUpdate {
             revision: 1,
             body: PaletteBody::Full {
-                assets: ["item.wand.silver".into(), "item.wand.staff.oak".into()]
-                    .into_iter()
-                    .collect(),
+                assets: [
+                    "item.focus.wand.silver".into(),
+                    "item.focus.staff.oak".into(),
+                ]
+                .into_iter()
+                .collect(),
             },
         });
-        let mut wand = piece("weapon", 0, ItemClass::Wand, "item.wand.silver");
+        let mut wand = piece("weapon", 0, ItemClass::Wand, "item.focus.wand.silver");
         wand.appearance = "arbitrary translated public label".into();
-        let mut staff = piece("weapon", 1, ItemClass::Wand, "item.wand.staff.oak");
+        let mut staff = piece("weapon", 1, ItemClass::Wand, "item.focus.staff.oak");
         staff.appearance = "unrelated display label".into();
         let result = wearing(&palette, &[wand, staff]);
         assert_eq!(
@@ -848,7 +1001,7 @@ mod tests {
             surface_for_asset(
                 &Palette::default(),
                 ItemModel::Potion,
-                Some("item.potion.amber")
+                Some("item.consumable.potion.amber")
             ),
             ItemSurface::Neutral
         );
@@ -907,7 +1060,7 @@ mod tests {
             ),
             piece("cloak", 0, ItemClass::Armor, "item.armor.cloak.robe"),
             piece("weapon", 0, ItemClass::Weapon, "item.weapon.mace"),
-            piece("weapon", 1, ItemClass::Wand, "item.wand.staff.oak"),
+            piece("weapon", 1, ItemClass::Wand, "item.focus.staff.oak"),
         ];
         let mut palette = Palette::default();
         for (piece, (_, finish)) in worn.iter_mut().zip(Livery::PRESETS) {
@@ -1020,7 +1173,10 @@ mod tests {
     #[test]
     fn ghost_optics_are_explicit_disclosed_appearances() {
         let mut palette = Palette::default();
-        let assets = ["creature.undead.ghost", "creature.undead.ghost-solid"];
+        let assets = [
+            "creature.undead.incorporeal.ghost",
+            "creature.undead.incorporeal.ghost.solid",
+        ];
         assert_eq!(
             creature_model(&palette, Some(assets[0])),
             CreatureModel::Placeholder
@@ -1039,6 +1195,34 @@ mod tests {
             creature_model(&palette, Some(assets[1])),
             CreatureModel::SolidGhost
         );
+    }
+
+    #[test]
+    fn canonical_models_have_unique_keys_and_explicit_parent_fallbacks() {
+        let keys: BTreeSet<_> = CREATURE_RECIPES.iter().map(|&(key, _)| key).collect();
+        assert_eq!(keys.len(), CREATURE_RECIPES.len());
+        for key in &keys {
+            if let Some((parent, _)) = key.rsplit_once('.') {
+                assert!(keys.contains(parent), "missing parent of {key}");
+            }
+        }
+        let aliases = tor_client_common::ROGUE_CREATURE_ALIASES;
+        assert_eq!(aliases.len(), 26);
+        let assets = rogue_creature_assets();
+        for &(alias, key) in aliases {
+            assert!(
+                assets.contains(alias) && keys.contains(key),
+                "{alias} -> {key}"
+            );
+            assert_eq!(creatures().get(alias), creatures().get(key));
+        }
+        for (key, expected) in [
+            ("creature.humanoid.goblinoid.unknown", CreatureModel::Goblin),
+            ("creature.giant.unknown.guard", CreatureModel::Giant),
+            ("creature.unknown", CreatureModel::Placeholder),
+        ] {
+            assert_eq!(creatures().get(key), Some(&expected));
+        }
     }
 
     #[test]

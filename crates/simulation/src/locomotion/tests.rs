@@ -1015,3 +1015,63 @@ fn oblique_descent_arrest_keeps_motion_valid_without_translating_the_body() {
         }
     }
 }
+
+#[test]
+fn dungeon_flight_routes_clear_the_whole_body_at_a_ceiling() {
+    let (mut game, actor) = fixture(&[LocomotionValue::Flying { enabled: true }]);
+    game.set_body(
+        actor,
+        crate::BodySpec {
+            cells: vec![[0, 0, 0], [0, 0, 1]],
+            eye: [0, 0, 1],
+            mass: 80,
+        },
+    )
+    .unwrap();
+    game.set_wall(at(2, 3), true).unwrap();
+    game.refresh_navigation();
+    assert!(game.actor_translation(actor, Direction::Up).is_none());
+    assert!(game.travel_route(actor, at(2, 2)).is_err());
+    game.set_wall(at(2, 3), false).unwrap();
+    game.refresh_navigation();
+    let route = game.travel_route(actor, at(2, 2)).unwrap();
+    assert_eq!(route.len(), 1);
+    assert_eq!(route[0].direction, Direction::Up);
+}
+
+#[test]
+fn dungeon_flight_climbs_over_a_ridge_crosses_a_gap_and_lands() {
+    let (mut game, actor) = fixture(&[LocomotionValue::Flying { enabled: true }]);
+    game.set_gravity(RegionId(1), [0, 0, -1]).unwrap();
+    for x in [2, 5] {
+        game.set_wall(at(x, 0), true).unwrap();
+    }
+    for y in 0..5 {
+        for z in 0..=1 {
+            let mut wall = at(3, z);
+            wall.position.y = y;
+            game.set_wall(wall, true).unwrap();
+        }
+    }
+    // Survey both sides. Planning may use only what the flier has seen.
+    for place in [at(5, 1), at(4, 2), at(2, 2), at(2, 1)] {
+        game.teleport(actor, place).unwrap();
+        game.refresh_navigation();
+    }
+    assert!(game.actor_translation(actor, Direction::East).is_none());
+    assert!(!game.airborne(actor));
+    let route = game.travel_route(actor, at(5, 1)).unwrap();
+    assert_eq!(route[0].direction, Direction::Up);
+    assert!(route.iter().any(|step| step.direction == Direction::Down));
+    for step in route {
+        game.act(actor, Action::Move(step.direction)).unwrap();
+        let place = game.actors[&actor].location;
+        if place.position.x == 4 {
+            assert!(game.airborne(actor));
+            game.act(actor, Action::Wait).unwrap();
+            assert_eq!(game.actors[&actor].location, place);
+        }
+    }
+    assert_eq!(game.actors[&actor].location, at(5, 1));
+    assert!(!game.airborne(actor));
+}

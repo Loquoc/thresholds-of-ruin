@@ -592,10 +592,13 @@ fn assigned_appearance_keeps_label_and_key_paired_including_explicit_absence() {
     let prepared = PreparedDefinitions::new(&manifest, 1).unwrap();
     let item: Item = toml::from_str("id = 99\nat = [1, 1, 0]\narchetype = 'healing'\n").unwrap();
     for (name, asset) in [
-        ("translated amber label", Some("item.potion.amber")),
+        (
+            "translated amber label",
+            Some("item.consumable.potion.amber"),
+        ),
         (
             "same identity different public appearance",
-            Some("item.potion.crimson"),
+            Some("item.consumable.potion.crimson"),
         ),
         ("unmarked", None),
     ] {

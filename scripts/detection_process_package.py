@@ -22,9 +22,9 @@ PRODUCTION = ROOT / "scenarios/rogue-exploration"
 DOSES = {"monsters": (30, "monster_detection", 6), "food": (31, "food_detection", 5),
          "magic": (32, "magic_detection", 4), "hallucination": (33, "hallucination", 9),
          "extra": (35, "extra_healing", 8)}
-VISUAL = {0: ("emu", "creature.bird.emu"), 1: ("bat", "creature.bat")}
-MONSTER_SENSE = {0: ("snake", "creature.serpent.snake"),
-                 1: ("leprechaun", "creature.fey.leprechaun")}
+VISUAL = {0: ("emu", "creature.rogue.emu"), 1: ("bat", "creature.rogue.bat")}
+MONSTER_SENSE = {0: ("snake", "creature.rogue.snake"),
+                 1: ("leprechaun", "creature.rogue.leprechaun")}
 # Seed42, observer1, peer2, hallucination generation1 (detection was applied first).
 # Independently derived from the selector seed and unbiased SplitMix d10 draws.
 FIRST_SENSE_DISGUISE_TICKS = 1200

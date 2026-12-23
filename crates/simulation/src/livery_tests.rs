@@ -7,7 +7,7 @@ use crate::progression::{HdLedger, HdSource, HitDie};
 use std::num::NonZeroU64;
 use tor_world::{Location, Position, RegionId};
 
-const GUARD: &str = "creature.humanoid.sentinel";
+const GUARD: &str = "creature.humanoid.human.sentinel";
 const SHIELD: &str = "item.armor.shield";
 const CRIMSON: &str = ".liv1-aa162c-201d23-1-efbf56-201d23-1";
 const ROYAL: &str = ".liv1-224aa7-faf8ee-2-d7e0e8-814427-2";
@@ -148,10 +148,10 @@ fn livery_keeps_native_models_and_capture_preserves_issued_armor() {
     let issuer = guard(&mut game, 1, "east", false);
     let wearer = guard(&mut game, 2, "west", true);
     for base in [
-        "creature.humanoid.scout",
-        "creature.centaur",
-        "creature.medusa",
-        "creature.undead.ghost",
+        "creature.humanoid.human.scout",
+        "creature.monstrous-humanoid.equine.centaur",
+        "creature.monstrous-humanoid.gorgon.medusa",
+        "creature.undead.incorporeal.ghost",
         "creature.humanoid.human.mage",
     ] {
         game.set_actor_asset(issuer, Some(base.into())).unwrap();
@@ -162,10 +162,10 @@ fn livery_keeps_native_models_and_capture_preserves_issued_armor() {
     }
     for base in [
         "creature.centaurian",
-        "creature.bird.emu",
-        "creature.ape.yeti",
-        "creature.elemental.ice",
-        "creature.plant.venus.flytrap",
+        "creature.animal.bird.emu",
+        "creature.monstrous-humanoid.ape.yeti",
+        "creature.elemental.cold.ice-monster",
+        "creature.plant.carnivorous.venus-flytrap",
     ] {
         game.set_actor_asset(issuer, Some(base.into())).unwrap();
         assert_eq!(

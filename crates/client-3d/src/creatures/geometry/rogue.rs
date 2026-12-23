@@ -2767,7 +2767,7 @@ fn whelp_head(p: &mut Parts, l: &Look) {
             Ellipsoid(Vec3::new(0., 0.035, 0.136), Vec3::new(0.097, 0.062, 0.092)),
             0.034,
         );
-    let size = if l.v.woman { 0.049 } else { 0.046 };
+    let size = if l.v.woman { 0.058 } else { 0.054 };
     let eyes = animal_eye_sockets(
         &mut skull,
         Vec3::new(0., 0.113, 0.075),
@@ -2786,15 +2786,57 @@ fn whelp_head(p: &mut Parts, l: &Look) {
         Vec3::new(-0.18, -0.084, -0.18),
         Vec3::new(0.18, 0.25, 0.25),
         0.006,
-        &|at, normal| scaled(l.skin, l.cloth, at, normal).lerp(DARK, nostrils.coverage(at)),
+        &|at, normal| {
+            let hide = scaled(l.skin, l.cloth, at, normal);
+            // Warm gold freckles are part of the cheek surface.
+            let cheek = Vec2::new(at.z, at.y);
+            let mut shade = hide.lerp(l.cloth, 0.84 * pigment_edge(-at.y, -0.013, 0.013));
+            if at.x.abs() > 0.063 {
+                for (z, y, r) in [
+                    (0.064, 0.048, 0.014),
+                    (0.087, 0.029, 0.011),
+                    (0.105, 0.045, 0.009),
+                    (0.047, 0.026, 0.009),
+                ] {
+                    let mask = pigment_edge(-cheek.distance(Vec2::new(z, y)), -r, 0.004);
+                    shade = shade.lerp(Vec3::new(1., 0.62, 0.093), mask);
+                }
+            }
+            shade.lerp(DARK, nostrils.coverage(at))
+        },
     );
     animal_eyes(p, eyes, size, Vec3::new(1., 0.65, 0.035), l.skin, None);
     for side in [-1.0f32, 1.] {
         let v = |x: f32, y, z| Vec3::new(side * x, y, z);
-        for i in 0..3 {
-            let root = v(0.058, -0.005, 0.09 + i as f32 * 0.038);
-            p.matte
-                .prism(root, root - Vec3::Y * 0.039, 0.011, 0.001, 5, BONE, 0.);
+        // The scalloped cheek fan shares its roots and tips with the three
+        // ear rays. The amber membrane bows slightly towards the viewer.
+        let ray = |i: f32, t: f32| {
+            v(
+                0.099 + 0.119 * t,
+                0.122 - 0.044 * i + (0.071 - 0.059 * i) * t + 0.014 * (PI * t).sin(),
+                -0.003 - 0.151 * t,
+            )
+        };
+        for row in 0..2 {
+            let point = |i: usize, k: usize| {
+                let u = i as f32 / 8.;
+                let t = k as f32 / 5.;
+                let bend = (PI * u).sin() * t;
+                ray(row as f32 + u, t - 0.238 * bend) + v(0.009 * bend, 0., 0.)
+            };
+            for i in 0..8 {
+                for k in 0..5 {
+                    let face = [
+                        point(i, k),
+                        point(i + 1, k),
+                        point(i + 1, k + 1),
+                        point(i, k + 1),
+                    ];
+                    let pigment = l.skin.lerp(l.cloth, 0.24 + 0.103 * k as f32);
+                    p.satin.quad_out(face, Vec3::ZERO, pigment);
+                    p.satin.quad_out(face, v(0.45, 0.07, 0.2), pigment * 0.81);
+                }
+            }
         }
         // Swept ivory horns on males, a shorter coral crown on females.
         let horn = if l.v.woman {
@@ -2832,15 +2874,17 @@ fn whelp_head(p: &mut Parts, l: &Look) {
         );
         for i in 0..3 {
             let t = i as f32;
-            let root = v(0.104, 0.124 - t * 0.055, -0.006);
             tube(
                 &mut p.matte,
+                &std::array::from_fn::<_, 6, _>(|k| ray(t, k as f32 / 5.)),
                 &[
-                    root,
-                    root + v(0.057, 0.01, -0.055),
-                    root + v(0.091, 0.043 - 0.031 * t, -0.157),
+                    (0.037, 0.032),
+                    (0.032, 0.029),
+                    (0.026, 0.018),
+                    (0.018, 0.013),
+                    (0.01, 0.008),
+                    (0.001, 0.001),
                 ],
-                &[(0.041, 0.046), (0.036, 0.03), (0.001, 0.002)],
                 l.trim.lerp(l.skin, 0.26 * t),
             );
         }
@@ -3096,11 +3140,33 @@ fn beast_jaw(p: &mut Parts, l: &Look) {
         _ => {
             let shape = ReptileHead::resolve(l.style);
             p.set_transform(Affine3A::from_scale(shape.rendered_scale()));
-            let length = if l.model == CreatureModel::DragonWhelp {
-                0.8
-            } else {
-                shape.muzzle
-            };
+            if l.model == CreatureModel::DragonWhelp {
+                // A rounded, pale chin carries through to the cream throat.
+                // Keep the central tongue inside the lip as the hinge opens.
+                let mut chin = Sculpt::default();
+                chin.add(
+                    Ellipsoid(Vec3::new(0., 0.004, 0.032), Vec3::new(0.101, 0.047, 0.089)),
+                    0.,
+                )
+                .add(
+                    Ellipsoid(Vec3::new(0., 0.006, 0.119), Vec3::new(0.084, 0.038, 0.086)),
+                    0.025,
+                );
+                chin.mesh(
+                    &mut p.matte,
+                    Vec3::new(-0.12, -0.057, -0.073),
+                    Vec3::new(0.12, 0.067, 0.222),
+                    0.007,
+                    &|at, normal| {
+                        belly.lerp(
+                            Vec3::new(0.52, 0.147, 0.092),
+                            pigment_edge(normal.y, 0.57, 0.15) * pigment_edge(at.y, 0.012, 0.008),
+                        )
+                    },
+                );
+                return;
+            }
+            let length = shape.muzzle;
             p.matte.tube(
                 &[
                     Vec3::new(0.0, -0.01, -0.02),
@@ -3350,7 +3416,12 @@ fn folded_wing(kit: &mut Kit, l: &Look, body: Entity, side: f32, wing: J, tip: J
     };
     let trail = Vec3::new(side * 0.19, -0.12, -0.05);
     let tag = if side > 0.0 { "l" } else { "r" };
-    let (bone, skin, coverts, quills) = (l.skin, l.trim, l.cloth, l.trim);
+    let skin = if l.model == CreatureModel::DragonWhelp {
+        l.skin.lerp(l.cloth, 0.52)
+    } else {
+        l.trim
+    };
+    let (bone, coverts, quills) = (l.skin, l.cloth, l.trim);
     let arm = kit.joint(wing, body, root, &format!("wing{tag}"), |p| {
         if dragon {
             tube(
@@ -3718,6 +3789,25 @@ mod limb_parts_tests {
                 .map(|v| v.z)
                 .fold(0_f32, f32::min);
             assert!((0.21..0.25).contains(&front), "{front}");
+            for side in [-1., 1.] {
+                let y = |dx: f32| {
+                    head.matte
+                        .outer_surface(Vec3::new(0.032 * side + dx, -0.2, 0.19), Vec3::Y)
+                        .unwrap()
+                        .y
+                };
+                assert!(
+                    0.5 * (y(0.016) + y(-0.016)) - y(0.) > 0.002,
+                    "whelp nostril lost its rim"
+                );
+            }
+            assert!(
+                head.satin
+                    .surface_triangles()
+                    .flatten()
+                    .any(|at| at.x.abs() > 0.205 && at.z < -0.12),
+                "cheek fan absent"
+            );
             assert_eq!(rear < -0.18, !woman, "{rear}");
         }
     }

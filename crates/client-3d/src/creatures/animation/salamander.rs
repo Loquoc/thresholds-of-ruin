@@ -54,6 +54,16 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, gather: f32, hit: f32) 
         p.rot[upper as usize] = q;
         p.rot[lower as usize] = q.inverse() * r;
         p.rot[foot as usize] = r.inverse() * bow(0.64 * y * travel);
+        if side > 0. && rig.shield.is_some() {
+            // Lead with the shield rim. Cancel the elbow arc at the wrist so
+            // the face stays toward the attacker throughout the weight shift.
+            let guard = bow(-0.24 * live + 0.39 * fall - 0.23 * gather);
+            let elbow = bow(-0.08 * live - 0.09 * hit);
+            p.rot[arm as usize] = guard;
+            p.rot[fore as usize] = elbow;
+            p.rot[hand as usize] = (guard * elbow).inverse() * yaw(0.18 * live);
+            continue;
+        }
         p.rot[arm as usize] = bow(0.243 * step * side + 0.14 * gather - 0.72 * hit + 0.46 * fall);
         p.rot[fore as usize] =
             bow(-0.097 * step * side + 0.031 * breath - 0.245 * gather + 0.41 * hit);

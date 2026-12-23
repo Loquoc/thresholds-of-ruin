@@ -635,9 +635,9 @@ mod item_spawn_tests {
             "recipe rogue.generated_mace",
             "recipe rogue.mace identity item.weapon.mace appearance item.weapon.mace",
             "identity item.potion.hallucination",
-            "appearance item.potion.red",
-            "identity item.potion.hallucination appearance item.potion.red",
-            "appearance item.potion.red identity item.potion.hallucination",
+            "appearance item.consumable.potion.red",
+            "identity item.potion.hallucination appearance item.consumable.potion.red",
+            "appearance item.consumable.potion.red identity item.potion.hallucination",
         ] {
             let operation = parse_wizard(&format!("item spawn 1 2 3 0 {tail}")).unwrap();
             let value = serde_json::to_value(&operation).unwrap();
@@ -654,7 +654,7 @@ mod item_spawn_tests {
             "identity potion",
             "appearance red",
             "identity item.potion.hallucination identity item.potion.healing",
-            "appearance item.potion.red junk",
+            "appearance item.consumable.potion.red junk",
             "quantity 2",
             "recipe rogue.mace recipe rogue.generated_mace",
         ] {

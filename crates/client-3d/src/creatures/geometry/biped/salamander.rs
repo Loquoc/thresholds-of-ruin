@@ -2,29 +2,48 @@
 use super::*;
 use bevy::prelude::Vec3 as V;
 
-pub(super) fn native(l: &Look) -> bool {
-    let e = &l.equipment;
-    l.wardrobe == Wardrobe::Native
-        && l.outfit.is_none()
-        && e.body.is_none()
-        && e.back.is_none()
-        && e.head.is_none()
-        && e.shirt.is_none()
-        && e.feet.is_none()
-        && e.hands.is_none()
+mod wear;
+
+// Seat each overlapping shield in the finished skin of this joint. Sampling
+// only this surface keeps the ridge independent of armor and adjacent bones.
+fn ridge(p: &mut Parts, l: &Look, start: V, end: V, count: u32, outward: V, size: f32) {
+    let sweep = (end - start).normalize();
+    for i in 0..count {
+        let t = (i as f32 + 0.5) / count as f32;
+        let point = start.lerp(end, t);
+        let Some(at) = p.skin.outer_surface(point - outward * 0.36, outward) else {
+            continue;
+        };
+        let r = size * (1. - 0.37 * t);
+        p.chitin.tube_framed(
+            &[
+                at - r * 0.36 * outward,
+                at + sweep * r * 0.35 + outward * r * 0.14,
+                at + sweep * r * 1.84 + outward * r * 0.14,
+            ],
+            &[
+                Vec2::new(1.14, 0.44) * r,
+                Vec2::new(1.02, 0.42) * r,
+                Vec2::splat(0.002),
+            ],
+            8,
+            &|_, _, k| l.skin.lerp(l.cloth, 0.43) * (1.21 - 0.31 * k),
+            Some(V::X),
+        );
+    }
 }
 
 fn hide<const N: usize>(p: &mut Parts, l: &Look, path: [V; N], r: [(f32, f32); N], ventral: V) {
     p.skin
-        .tube(&path, &r.map(|(x, y)| Vec2::new(x, y)), 16, &|n, at, _| {
+        .tube(&path, &r.map(|(x, y)| Vec2::new(x, y)), 20, &|n, at, _| {
             let underside = n.dot(ventral);
             let row = at.y * 81. + at.z * 97.;
             let column = at.x * 122. + at.z * 23. + row.cos();
             let scales = (column.sin() * row.sin()).abs();
             let stripe = (at.z * 37. - at.y * 31. + at.x * 15.).sin();
-            let dorsal =
-                l.skin.lerp(l.cloth, (-underside).max(0.)) * (0.88 + 0.21 * stripe + 0.13 * scales);
-            let belly = l.trim * (0.91 + 0.09 * row.sin() + 0.05 * scales);
+            let dorsal = l.skin.lerp(l.cloth, (-underside).max(0.))
+                * (0.86 + 0.097 * stripe + 0.21 * scales);
+            let belly = l.trim * (0.95 + 0.072 * row.sin() + 0.048 * scales);
             dorsal.lerp(belly, ((underside - 0.24) * 4.1).clamp(0., 1.))
         });
 }
@@ -48,7 +67,7 @@ fn skull(p: &mut Parts, l: &Look) {
             V::Z * 0.085,
             V::new(0., -0.033, 0.25),
             V::new(0., -0.05, 0.357),
-            V::new(0., -0.062, 0.393),
+            V::new(0., -0.062, 0.418),
         ],
         [
             (0.09, 0.081),
@@ -56,7 +75,7 @@ fn skull(p: &mut Parts, l: &Look) {
             (0.119, 0.091),
             (0.068, 0.047),
             (0.046, 0.025),
-            (0.021, 0.012),
+            (0.027, 0.017),
         ],
         V::NEG_Y,
     );
@@ -98,13 +117,26 @@ fn skull(p: &mut Parts, l: &Look) {
             ],
             V::ZERO,
         );
-        p.matte.blob(
-            v(0.037, -0.042, 0.352),
-            V::new(0.009, 0.008, 0.014),
-            6,
-            0.,
-            DARK,
-        );
+        let normal = v(0.89, 0.44, 0.).normalize();
+        if let Some(at) = p.skin.outer_surface(v(0., -0.055, 0.356), normal) {
+            p.chitin
+                .torus(at, normal, 0.012, 0.003, 10, 4, l.skin * 1.21);
+            p.matte.blob(at, V::new(0.007, 0.009, 0.012), 4, 0., DARK);
+        }
+        // Small backward-pointing cheek plates break up the brow.
+        for k in 0..5 {
+            let z = 0.053 - k as f32 * 0.033;
+            let ray = V::X * s;
+            if let Some(at) = p.skin.outer_surface(v(0., -0.014, z), ray) {
+                p.chitin.blob(
+                    at - ray * 0.004,
+                    V::new(0.014, 0.018, 0.025),
+                    4,
+                    0.,
+                    l.skin * 1.12,
+                );
+            }
+        }
         tube(
             &mut p.matte,
             &[
@@ -132,6 +164,9 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
         );
     });
     let chest = kit.joint(J::Torso, hips, V::new(0., 0.058, 0.032), "barrel", |p| {
+        if wear::coat(p, f, mass) {
+            return;
+        }
         hide(
             p,
             l,
@@ -151,6 +186,17 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             ],
             V::new(0., -0.6, 0.8),
         );
+        if f.outfit.cloak.is_none() {
+            ridge(
+                p,
+                l,
+                V::new(0., 0.349, 0.253),
+                V::ZERO,
+                7,
+                V::new(0., 0.576, -0.817).normalize(),
+                0.053,
+            );
+        }
     });
     let neck = kit.joint(J::Neck, chest, V::new(0., 0.329, 0.225), "arch", |p| {
         hide(
@@ -170,22 +216,10 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             ],
             V::new(0., -0.95, 0.31),
         );
-        for k in 0..6 {
-            let t = k as f32 / 5.;
-            let at = V::new(0., 0.148 + 0.099 * (1. - (1. - t).powi(3)), t * 0.317);
-            tube(
-                &mut p.matte,
-                &[
-                    at,
-                    at + V::new(0., 0.025, -0.049),
-                    at + V::new(0., 0.023, -0.103),
-                ],
-                &[(0.039, 0.035), (0.031, 0.017), (0.001, 0.001)],
-                l.cloth,
-            );
-        }
+        ridge(p, l, V::Z * 0.334, -V::Z * 0.012, 7, V::Y, 0.046);
     });
     let head = kit.joint(J::Head, neck, V::new(0., 0.131, 0.378), "wedge", |p| {
+        wear::crown(p, f);
         skull(p, l)
     });
     kit.joint(J::Jaw, head, V::new(0., -0.059, 0.033), "lower jaw", |p| {
@@ -194,8 +228,8 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             &[
                 V::ZERO,
                 V::new(0., -0.025, 0.103),
-                V::new(0., -0.05, 0.314),
-                V::new(0., -0.038, 0.414),
+                V::new(0., -0.043, 0.301),
+                V::new(0., -0.038, 0.384),
             ],
             &[
                 (0.137, 0.065),
@@ -224,6 +258,7 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             ],
             V::NEG_Y,
         );
+        ridge(p, l, -V::Z * 0.085, -V::Z * 0.609, 9, V::Y, 0.035);
     });
     kit.joint(
         J::TailTip,
@@ -287,6 +322,10 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             );
         });
         kit.joint(foot, lower, hock, &format!("tarsus{s}"), |p| {
+            if l.equipment.feet.is_some() || (l.wardrobe != Wardrobe::Native && !f.barefoot) {
+                wear::boot(p, f, s);
+                return;
+            }
             p.skin.blob(V::ZERO, V::splat(0.069), 8, 0., l.skin);
             hide(
                 p,
@@ -325,8 +364,8 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                 );
             }
         });
-        let elbow = v(0.113, -0.209, -0.089);
-        let wrist = v(-0.091, -0.073, 0.239);
+        let elbow = v(0.115, -0.185, -0.103);
+        let wrist = v(-0.067, -0.046, 0.259);
         let shoulder = kit.joint(
             arm,
             chest,
@@ -354,6 +393,18 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             );
         });
         let grip = kit.joint(hand, lower, wrist, &format!("claw{s}"), |p| {
+            if let Some(glove) = l.equipment.hands {
+                equipment_gloves::emit_hand(
+                    p,
+                    (glove, l.equipment.finishes.hands),
+                    V::new(0., 0.029, 0.047),
+                    s,
+                    1.36,
+                    true,
+                    true,
+                );
+                return;
+            }
             p.skin.blob(
                 v(0., -0.012, 0.03),
                 V::new(0.071, 0.052, 0.071),
@@ -374,8 +425,8 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                 talon(
                     p,
                     tip,
-                    tip + v(0., -0.041, 0.018),
-                    tip + v(-0.009, -0.101, -0.02),
+                    tip + v(0., -0.041, 0.029),
+                    tip + v(-0.009, -0.119, -0.023),
                     0.023,
                 );
             }
@@ -398,7 +449,22 @@ fn dungeon_salamander_has_digitigrade_feet_and_an_equippable_body() {
         .sum::<V>();
     assert!((hock.y - 0.287).abs() < 0.001);
     let mut gear = crate::creatures::outfit::Equipment::default();
-    gear.select("leather").unwrap();
-    let (_, rig, _, _) = spawn_one(&look.equipped(gear));
-    assert!(rig.joint(J::LegL).is_some() && rig.joint(J::Tail).is_some());
+    for item in [
+        "leather",
+        "riding-gloves",
+        "riding-boots",
+        "hooded-cloak",
+        "plumed-helmet",
+        "t-shirt",
+    ] {
+        gear.select(item).unwrap();
+    }
+    for dressed in [look.clone().equipped(gear), look.dressed(Wardrobe::Ranger)] {
+        let (_, covered, _, _) = spawn_one(&dressed);
+        assert!(covered.joint(J::LegL).is_none());
+        for j in [J::Jaw, J::Neck, J::Tail, J::HoofBL, J::HandL] {
+            assert!(covered.joint(j).is_some());
+            assert_eq!(covered.rest[j as usize], rig.rest[j as usize]);
+        }
+    }
 }

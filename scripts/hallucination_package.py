@@ -63,8 +63,8 @@ def assert_sample(test, observation, phase):
     # and canonical production tuple roster: seed42, observer1, peer2/item40.
     # Metal wand and wood staff form pools make 98 object tuples;
     # no combat RNG or actor-HD operand participates in this selector.
-    expected = {0: ("emu", "creature.bird.emu", "gold wand", "item.wand.gold", "wand"),
-                1: ("bat", "creature.bat", "cedar staff", "item.wand.staff.cedar", "wand")}[phase]
+    expected = {0: ("emu", "creature.rogue.emu", "gold wand", "item.focus.wand.gold", "wand"),
+                1: ("bat", "creature.rogue.bat", "cedar staff", "item.focus.staff.cedar", "wand")}[phase]
     name, asset, object_name, object_asset, cosmetic_class = expected
     peers = [row for row in observation["visible_actors"] if row["id"] != observation["self_target"]]
     # One creature may have several genuinely disclosed body-cell occurrences.

@@ -1,7 +1,7 @@
 namespace = "rogue"
 
 [actors."rogue.beetle"]
-asset = "creature.insect.beetle"
+asset = "creature.vermin.insect.beetle"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.beetle".creature]
@@ -17,7 +17,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.bile_demon"]
-asset = "creature.humanoid.bile-demon"
+asset = "creature.outsider.demon.bile-demon"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.bile_demon".creature]
@@ -33,7 +33,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.dark_angel"]
-asset = "creature.humanoid.dark-angel"
+asset = "creature.outsider.celestial.dark-angel"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.dark_angel".creature]
@@ -49,7 +49,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.dark_elf"]
-asset = "creature.humanoid.dark-elf"
+asset = "creature.humanoid.elf.dark-elf"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.dark_elf".creature]
@@ -65,7 +65,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.dragon_whelp"]
-asset = "creature.dragon.whelp"
+asset = "creature.dragon.true.whelp"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.dragon_whelp".creature]
@@ -81,7 +81,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.drider"]
-asset = "creature.humanoid.drider"
+asset = "creature.aberration.arachnid.drider"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.drider".creature]
@@ -97,7 +97,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.fairy"]
-asset = "creature.humanoid.fairy"
+asset = "creature.fey.sprite.fairy"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.fairy".creature]
@@ -113,7 +113,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.firefly"]
-asset = "creature.insect.firefly"
+asset = "creature.vermin.insect.firefly"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.firefly".creature]
@@ -129,7 +129,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.fly"]
-asset = "creature.insect.fly"
+asset = "creature.vermin.insect.fly"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.fly".creature]
@@ -145,7 +145,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.giant"]
-asset = "creature.humanoid.giant"
+asset = "creature.giant.true.common"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1], [0, 0, 2]], eye = [0, 0, 2], mass = 580 }
 [actors."rogue.giant".creature]
@@ -161,7 +161,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.goblin"]
-asset = "creature.goblin.common"
+asset = "creature.humanoid.goblinoid.goblin"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.goblin".creature]
@@ -177,7 +177,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.hellhound"]
-asset = "creature.canine.hellhound"
+asset = "creature.outsider.canine.hellhound"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.hellhound".creature]
@@ -193,7 +193,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.horned_reaper"]
-asset = "creature.humanoid.horned-reaper"
+asset = "creature.outsider.demon.horned-reaper"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.horned_reaper".creature]
@@ -209,7 +209,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.imp"]
-asset = "creature.humanoid.imp"
+asset = "creature.outsider.devil.imp"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.imp".creature]
@@ -225,7 +225,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.magic_colossus"]
-asset = "creature.construct.magic"
+asset = "creature.construct.colossus.magic"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.magic_colossus".creature]
@@ -241,7 +241,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.magic_eye"]
-asset = "creature.aberration.eye"
+asset = "creature.aberration.ocular.magic-eye"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.magic_eye".creature]
@@ -257,7 +257,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.salamander"]
-asset = "creature.humanoid.salamander"
+asset = "creature.outsider.fire.salamander"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.salamander".creature]
@@ -273,7 +273,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.skeleton"]
-asset = "creature.humanoid.skeleton"
+asset = "creature.undead.corporeal.skeleton"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.skeleton".creature]
@@ -289,7 +289,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.spider"]
-asset = "creature.arachnid.spider"
+asset = "creature.vermin.arachnid.spider"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 14 }
 [actors."rogue.spider".creature]
@@ -305,7 +305,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.tentacle"]
-asset = "creature.aberration.tentacle"
+asset = "creature.aberration.appendage.tentacle"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.tentacle".creature]
@@ -321,7 +321,7 @@ future_growth = { kind = "disabled" }
 hit_dice = [{ source = "racial", purchases = [] }]
 
 [actors."rogue.unicorn"]
-asset = "creature.equine.unicorn"
+asset = "creature.magical-beast.equine.unicorn"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.unicorn".creature]

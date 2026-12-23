@@ -43,7 +43,7 @@ the nearest dotted prefix and finally to `CreatureModel::Placeholder`.
 | --- | --- |
 | Own model | Emu, Snake, Hobgoblin, Zombie, Quagga, Centaur, Yeti, Black Unicorn, Ice Monster, Vampire |
 | Borrows a sibling's model | Troll (draws as Hobgoblin), Rattlesnake (draws as Snake) |
-| Borrows an unrelated model | Orc (`creature.humanoid` → generic Common biped), Kestrel (`creature.bird` → Emu) |
+| Borrows an unrelated model | Orc (`creature.humanoid.person.common` → generic Common biped), Kestrel (`creature.animal.bird.common` → Emu) |
 | **Placeholder marker** | Aquator, Bat, Dragon, Griffin, Jabberwock, Leprechaun, Medusa, Nymph, Phantom, Wraith, Xeroc, Venus Flytrap |
 
 **Original implementation scope:** the 12 placeholders, Orc and Kestrel (which looked like a

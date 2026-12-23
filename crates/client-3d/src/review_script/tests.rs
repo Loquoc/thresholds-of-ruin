@@ -735,7 +735,7 @@ fn structured_held_grips_are_explicit_and_cannot_conflict() {
     let mut value = fixture();
     value["actors"][0]["held_grips"] = json!([
         {"model":"Mace"},
-        {"model":"Wand", "asset":"item.wand.copper"}
+        {"model":"Wand", "asset":"item.focus.wand.copper"}
     ]);
     let script = parse(value.clone()).unwrap();
     let grips = script.actors[0].resolved_held_grips().unwrap();
@@ -824,15 +824,14 @@ fn held_item_reattaches_to_the_new_hand_after_equipment_change() {
 #[test]
 fn appearance_assets_are_bounded_capture_inputs_not_display_names() {
     let mut v = fixture();
-    v["ground_items"] =
-        json!([{"model":"Potion", "asset":"item.potion.amber", "position":[0,0,0], "yaw":0}]);
+    v["ground_items"] = json!([{"model":"Potion", "asset":"item.consumable.potion.amber", "position":[0,0,0], "yaw":0}]);
     assert!(parse(v.clone()).is_ok());
     for invalid in ["potion of healing", "item..potion", "Item.Potion", ""] {
         v["ground_items"][0]["asset"] = json!(invalid);
         assert!(parse(v.clone()).is_err());
     }
     let mut v = fixture();
-    v["actors"][0]["held_asset"] = json!("item.wand.copper");
+    v["actors"][0]["held_asset"] = json!("item.focus.wand.copper");
     assert!(
         parse(v.clone()).is_err(),
         "appearance cannot silently imply a held item"

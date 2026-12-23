@@ -144,7 +144,7 @@ class RogueTutorialProcesses(ProcessTestCase):
             if goal(frame) == "Look for supplies beyond the guard.":
                 return frame
             enemies = [row for row in view(frame)["visible_actors"]
-                       if row.get("asset") == "creature.bird.emu"]
+                       if row.get("asset") == "creature.rogue.emu"]
             adjacent = next((row for row in enemies if row["position"]["z"] == 0
                              and max(abs(row["position"][axis]) for axis in ("x", "y")) == 1), None)
             if adjacent:

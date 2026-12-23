@@ -1,4 +1,4 @@
-format = 38
+format = 39
 id = "dungeon-hall"
 version = "1.0"
 ruleset = "rules.toml"
@@ -14,7 +14,7 @@ dungeon_foes = "crimson"
 [[characters]]
 id = 1
 anchor = "1/start"
-asset = "creature.humanoid.human"
+asset = "creature.humanoid.human.common"
 turn_ticks = 100
 unselected = "omit"
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 80 }
@@ -37,34 +37,34 @@ hit_dice = [{ source = "warrior", purchases = [] }]
 
 [assets]
 dungeon = [
-  "creature.aberration.eye",
-  "creature.aberration.tentacle",
-  "creature.humanoid.drider",
-  "creature.arachnid.spider",
-  "creature.canine.hellhound",
-  "creature.humanoid.dark-angel",
-  "creature.construct.magic",
-  "creature.humanoid.bile-demon",
-  "creature.humanoid.horned-reaper",
-  "creature.humanoid.imp",
-  "creature.dragon.whelp",
-  "creature.equine.unicorn",
-  "creature.humanoid.fairy",
-  "creature.goblin.common",
-  "creature.humanoid.dark-elf",
-  "creature.humanoid.giant",
-  "creature.humanoid.human",
-  "creature.insect.beetle",
-  "creature.insect.firefly",
-  "creature.insect.fly",
-  "creature.humanoid.salamander",
-  "creature.humanoid.skeleton",
+  "creature.aberration.ocular.magic-eye",
+  "creature.aberration.appendage.tentacle",
+  "creature.aberration.arachnid.drider",
+  "creature.vermin.arachnid.spider",
+  "creature.outsider.canine.hellhound",
+  "creature.outsider.celestial.dark-angel",
+  "creature.construct.colossus.magic",
+  "creature.outsider.demon.bile-demon",
+  "creature.outsider.demon.horned-reaper",
+  "creature.outsider.devil.imp",
+  "creature.dragon.true.whelp",
+  "creature.magical-beast.equine.unicorn",
+  "creature.fey.sprite.fairy",
+  "creature.humanoid.goblinoid.goblin",
+  "creature.humanoid.elf.dark-elf",
+  "creature.giant.true.common",
+  "creature.humanoid.human.common",
+  "creature.vermin.insect.beetle",
+  "creature.vermin.insect.firefly",
+  "creature.vermin.insect.fly",
+  "creature.outsider.fire.salamander",
+  "creature.undead.corporeal.skeleton",
   "item.armor.mail",
-  "item.bandage",
+  "item.consumable.bandage",
   "item.food.ration",
   "item.weapon.mace",
   "item.weapon.scythe",
-  "item.weapon.crossbow",
+  "item.weapon.bow.crossbow",
   "item.weapon.arrow.bolt",
   "item.weapon.sword.long",
   "item.tool.pick",

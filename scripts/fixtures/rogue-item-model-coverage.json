@@ -17,7 +17,7 @@
     "rogue.clean_bandage": [
       {
         "pool": null,
-        "asset": "item.bandage",
+        "asset": "item.consumable.bandage",
         "model": "Bandage"
       }
     ],
@@ -38,163 +38,163 @@
     "rogue.amulet_of_yendor": [
       {
         "pool": null,
-        "asset": "item.amulet",
+        "asset": "item.jewelry.amulet",
         "model": "Amulet"
       }
     ],
     "rogue.restore_strength": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.gold": [
       {
         "pool": null,
-        "asset": "item.coin",
+        "asset": "item.currency.coin",
         "model": "Coins"
       }
     ],
     "rogue.healing": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.extra_healing": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.confusion": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.blindness": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.poison": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.see_invisible": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.identify_potion": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.sleep": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.identify_scroll": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.identify_wand": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.wand_fire": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_cold": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_lightning": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_invisibility": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_haste": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_slow": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
@@ -236,7 +236,7 @@
     "rogue.two_handed_sword": [
       {
         "pool": null,
-        "asset": "item.weapon.greatsword",
+        "asset": "item.weapon.sword.great",
         "model": "Greatsword"
       }
     ],
@@ -306,273 +306,273 @@
     "rogue.enchant_armor": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.protect_armor": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.enchant_weapon": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.remove_curse": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.identify_weapon": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.identify_armor": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.ring_protection": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_add_strength": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_sustain_strength": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_see_invisible": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_adornment": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_dexterity": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_increase_damage": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_regeneration": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_slow_digestion": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_maintain_armor": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_searching": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.levitation": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.teleportation": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.ring_teleportation": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.wand_teleport_away": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_teleport_to": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.ring_stealth": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.ring_aggravation": [
       {
         "pool": "rogue.rings",
-        "asset": "item.ring",
+        "asset": "item.jewelry.ring",
         "model": "Ring"
       }
     ],
     "rogue.aggravate_monster": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.create_monster": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.hold_monster": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.monster_confusion": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.scare_monster": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.wand_nothing": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_light": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_drain_life": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_cancellation": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
     "rogue.wand_magic_missile": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],
@@ -586,68 +586,68 @@
     "rogue.haste": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.gain_strength": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.raise_level": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.hallucination": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.monster_detection": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.food_detection": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.magic_detection": [
       {
         "pool": "rogue.potions",
-        "asset": "item.potion",
+        "asset": "item.consumable.potion",
         "model": "Potion"
       }
     ],
     "rogue.magic_mapping": [
       {
         "pool": "rogue.scrolls",
-        "asset": "item.scroll",
+        "asset": "item.writing.scroll",
         "model": "Scroll"
       }
     ],
     "rogue.wand_polymorph": [
       {
         "pool": "rogue.wands",
-        "asset": "item.wand",
+        "asset": "item.focus.wand",
         "model": "Wand"
       },
       {
         "pool": "rogue.staves",
-        "asset": "item.wand.staff",
+        "asset": "item.focus.staff",
         "model": "Staff"
       }
     ],

@@ -869,6 +869,7 @@ fn apply_operation(
             *velocity = Vec3::ZERO;
             anim.preview_death(motion.unwrap_or_default());
         }
+        Operation::Airborne { value } => anim.set_flight(*value, false),
         Operation::Velocity { value } => *velocity = Vec3::from_array(*value),
         Operation::Teleport { position, yaw } => {
             transform.translation = Vec3::from_array(*position);
@@ -1011,7 +1012,7 @@ fn capture(
         "joints": ([J::Hips,J::Torso,J::Head,J::HandL,J::HandR,J::LegL,J::LegR,J::ShinL,J::ShinR,J::FootL,J::FootR,J::CentaurSpear,
             J::Body,J::Neck,J::HoofFL,J::HoofFR,J::HoofBL,J::HoofBR,
             J::WingL,J::WingR,J::WingTipL,J::WingTipR,J::Tail,J::TailTip,J::Core,
-            J::MandibleL,J::MandibleR,J::FlailL,J::FlailR,J::Jaw,J::SecondHead,J::SecondJaw,
+            J::BrowL,J::BrowR,J::Lids,J::MandibleL,J::MandibleR,J::FlailL,J::FlailR,J::Jaw,J::SecondHead,J::SecondJaw,
             J::Crawl0,J::Crawl1,J::Crawl2,J::Crawl3,J::Crawl4,J::Crawl5,J::Crawl6,J::Crawl7,
             J::Knee0,J::Knee1,J::Knee2,J::Knee3,J::Knee4,J::Knee5,J::Knee6,J::Knee7].into_iter().filter_map(|joint| {
             let entity=rig.joint(joint)?;

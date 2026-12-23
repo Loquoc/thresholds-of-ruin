@@ -131,8 +131,19 @@ offline modes.
 
 For a lit room containing all 21 dungeon studies, use
 `--scenario crates/client-3d/scenarios/dungeon-hall --seed 7` from the repository
-root. The patrols are peaceful so you can inspect the models up close. To compare
-idle poses, walking and strikes, use
+root. The five passive fliers begin one cell up. Wait a few turns to see the
+Dark Angel, Fairy, Fly, Firefly and Magic Eye explore. They use ordinary
+flight routes and can hover over a gap. A landed flier can still walk across
+supported terrain. The Dragon Whelp runs with wing assistance.
+
+The server reports airborne posture separately from horizontal motion. This
+keeps the wings active when a creature stops over a gap. The client adds
+wing motion and body pitch to the observed elevation. To inspect the five
+takeoff, crossing, hover and landing sequences together, use
+`--scene-script crates/client-3d/review-scripts/dungeon-flight.json --offscreen --capture DIR`
+with a new output directory.
+
+To compare idle poses, walking and strikes, use
 `--scene-script crates/client-3d/review-scripts/dungeon-hall.json --offscreen --capture DIR`
 with a new output directory. The five cameras group the figures by scale,
 wings, heavy builds, small creatures and large beasts. Each camera records
@@ -775,7 +786,7 @@ so reference images do not depend on the environment.
 
 Gameplay selects procedural recipes from disclosed, palette-approved asset IDs.
 It tries the specific ID and then its dotted parents: a new
-`creature.equine.authored` can use the generic equine recipe. Display
+`creature.animal.equine.authored` can use the generic equine recipe. Display
 names do not select anatomy, equipment, or item identity.
 
 When no creature family is supported, a neutral, visible marker stands in for

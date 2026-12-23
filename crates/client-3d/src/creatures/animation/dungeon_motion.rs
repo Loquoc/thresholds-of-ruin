@@ -1,4 +1,103 @@
 use super::*;
+mod gait;
+mod swarm;
+mod swarm_gait;
+mod warriors;
+mod wild;
+mod wild_gait;
+
+#[derive(Clone, Copy)]
+struct Beats {
+    time: f32,
+    idle: f32,
+    wind: f32,
+    hit: f32,
+    recover: f32,
+    dying: f32,
+    fall: f32,
+}
+
+fn carry_weapon(p: &mut Pose, rig: &Rig, a: &Anim, travel: f32) {
+    use CreatureModel::*;
+    let m = rig.model;
+    // Carry the pole upright and the greatsword point down, easing back
+    // into the authored attack. The grip itself stays locked to the palm.
+    if matches!(m, HornedReaper | DarkAngel) && a.dead.is_none() {
+        let weight = a
+            .action
+            .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.21, 0.79, 1.))
+            * (1. - 0.28 * travel);
+        for (side, arm, fore, hand, sign) in [
+            (GripSide::Right, J::ArmR, J::ForeR, J::HandR, 1.),
+            (GripSide::Left, J::ArmL, J::ForeL, J::HandL, -1.),
+        ] {
+            if !a.signature_grips[side.index()] {
+                continue;
+            }
+            let pole = m == HornedReaper;
+            let targets = [
+                (
+                    arm,
+                    Quat::from_rotation_z(-sign * if pole { 0.48 } else { 0.28 }) * fwd(0.09),
+                ),
+                (fore, fwd(if pole { 1.32 } else { 0.37 })),
+                (
+                    hand,
+                    if pole {
+                        Quat::from_rotation_y(-sign * 0.52)
+                            * fwd(0.16)
+                            * Quat::from_rotation_z(1.45)
+                    } else {
+                        Quat::from_rotation_z(sign * 0.24) * bow(1.58) * Quat::from_rotation_z(1.38)
+                    },
+                ),
+            ];
+            for (joint, q) in targets {
+                let r = &mut p.rot[joint as usize];
+                *r = r.slerp(q, weight);
+            }
+        }
+    }
+}
+
+/// Counter the raised hip with an angled shoulder line and a lifted chin.
+/// Stay above the pelvis so planted feet and the Drider platform keep their
+/// solved frames. Held props retain the neutral shoulder frame for aiming.
+pub(super) fn poise(p: &mut Pose, rig: &Rig, a: &Anim, weight: f32) {
+    use CreatureModel::*;
+    let (turn, tilt, chin, pace) = match rig.model {
+        Giant => (0.106, 0.067, 0.075, 0.64),
+        DarkElf => (0.182, 0.074, 0.045, 0.94),
+        DarkAngel => (0.108, 0.048, 0.110, 0.73),
+        HornedReaper => (0.129, 0.066, 0.084, 0.78),
+        Fairy => (0.157, 0.091, 0.048, 1.29),
+        Drider => (0.176, 0.069, 0.072, 0.82),
+        _ => return,
+    };
+    if !rig.humanoid.is_some_and(|body| body.woman) || !a.both_grips_free(rig) {
+        return;
+    }
+    // Match the side change in the shared hip gesture. Shoulders lead the
+    // change of focus, then the head settles back toward the viewer.
+    let time = a.time + a.seed * 3.7;
+    let shift = (time * 0.07 + a.seed).sin();
+    let side = 2. * ease((shift + 0.4) / 0.8) - 1.;
+    let beat = time * pace;
+    let yaw = turn * side * weight;
+    let roll = tilt * side * weight;
+    p.r(
+        J::Torso,
+        Quat::from_rotation_y(yaw * (1. + 0.18 * beat.sin()))
+            * Quat::from_rotation_z(-roll)
+            * bow(-0.023 * weight),
+    );
+    p.r(
+        J::Head,
+        Quat::from_rotation_y(-yaw * (0.88 + 0.18 * (beat - 0.35).sin()))
+            * Quat::from_rotation_z(0.52 * roll)
+            * bow(-(chin + 0.018 * (beat - 0.45).cos()) * weight),
+    );
+}
 
 /// Secondary joints follow the same time, distance and fall clocks as the
 /// primary rig. Hold the final pose when the death clock settles.
@@ -8,6 +107,8 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
     let fall = a.death_fall();
     let live = 1. - fall;
     let time = a.time + a.seed * 2.3;
+    let flight = ease(a.flight);
+    let flare = 4. * flight * (1. - flight);
     let (gather, reach) = a
         .action
         .filter(|(mv, _)| mv.offensive())
@@ -29,15 +130,22 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
     let gather = gather * live;
     let travel = (a.speed * 4.).clamp(0., 1.) * live;
     let sway = (time * 1.74).sin() * live;
+    carry_weapon(p, rig, a, travel);
     // Give heavy bodies a broad base between strides. Lower the pelvis
     // by the lost vertical reach and counter-rotate each ankle. Release
     // the stance as locomotion or action support takes over.
-    if matches!(m, Giant | HornedReaper | MagicColossus) && a.dead.is_none() {
+    if matches!(m, Giant | HornedReaper | MagicColossus | DarkAngel) && a.dead.is_none() {
         let rest = (1. - ease(travel))
             * live
             * a.action
                 .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.17, 0.86, 1.));
-        let spread = rest * if m == Giant { 0.178 } else { 0.137 };
+        let spread = rest
+            * match m {
+                Giant => 0.178,
+                HornedReaper => 0.207,
+                DarkAngel => 0.157,
+                _ => 0.137,
+            };
         p.o(J::Hips, -Vec3::Y * 0.84 * (1. - spread.cos()));
         for (leg, foot, sign) in [(J::LegL, J::FootL, 1.), (J::LegR, J::FootR, -1.)] {
             p.r(leg, Quat::from_rotation_z(sign * spread));
@@ -51,7 +159,6 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
         Beetle | Spider | Drider | Firefly | Fly => {
             let air = dungeon::airborne(m);
             let walk = travel;
-            let spider = matches!(m, Spider | Drider);
             // Transfer weight onto the supporting tripod (or tetrapod).
             // Solve the legs in body space so the transfer doesn't drag the toes.
             let shift = Vec3::new(
@@ -75,7 +182,10 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
                     (q.inverse() * (target - origin) - rig.rest[body]) * live,
                 );
                 p.r(J::Body, Quat::IDENTITY.slerp(q.inverse() * lean, live));
-            } else if !air {
+            } else if air {
+                p.o(J::Body, shift * (1. - flight));
+                p.r(J::Body, Quat::IDENTITY.slerp(lean, 1. - flight));
+            } else {
                 p.o(J::Body, shift);
                 p.r(J::Body, lean);
             }
@@ -92,17 +202,15 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
             for (i, hip, knee, leg) in dungeon::legs(m) {
                 let side = leg.side;
                 let phase = a.walk / TAU + 0.5 * ((i / 2 + i % 2) % 2) as f32;
-                let (upper, lower) = if air {
+                let folded = {
                     let fold = 0.39 + 0.074 * (time * 5. + i as f32).sin() * live;
                     (
                         Quat::from_rotation_z(-side * fold),
                         bow(fold * 0.53) * Quat::from_rotation_z(side * fold),
                     )
-                } else {
-                    let stance = if spider { 0.64 } else { 0.59 };
-                    let (along, lift) =
-                        beast_step(phase, stance, stance / (0.9 * rig.stride), 0.103);
-                    let swing = Vec3::new(0., lift, along) * walk;
+                };
+                let (mut upper, mut lower) = {
+                    let swing = swarm_gait::swing(m, i, phase, rig.stride) * walk;
                     let target = lean.inverse() * (leg.root + leg.bend + leg.foot + swing - shift)
                         - leg.root;
                     let axis = target.normalize_or(Vec3::NEG_Y);
@@ -123,6 +231,10 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
                     );
                     (upper, upper.inverse() * lower)
                 };
+                if air {
+                    upper = upper.slerp(folded.0, flight.max(fall));
+                    lower = lower.slerp(folded.1, flight.max(fall));
+                }
                 p.r(hip, upper * Quat::from_rotation_z(-side * 0.73 * fall));
                 p.r(knee, lower * Quat::from_rotation_z(-side * 0.62 * fall));
             }
@@ -136,13 +248,16 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
                 p.o(
                     J::Body,
                     Vec3::Y
-                        * (0.075 * (time * 4.).sin() * live - 0.985 * fall + 0.12 * gather
-                            - 0.143 * hit)
-                        + Vec3::Z * 0.27 * hit,
+                        * ((0.075 * (time * 4.).sin() * flight - 0.82 * (1. - flight)) * live
+                            - 0.985 * fall
+                            + 0.12 * gather * flight
+                            - 0.143 * hit * flight)
+                        + Vec3::Z * 0.27 * hit * flight,
                 );
                 p.r(
                     J::Body,
-                    bow(0.14 * walk - 0.18 * hit) * Quat::from_rotation_z(PI * fall),
+                    bow((0.14 * walk - 0.27 * a.climb * live) * flight - 0.18 * hit * flight)
+                        * Quat::from_rotation_z(PI * fall),
                 );
             } else if m != Drider {
                 p.o(J::Body, Vec3::new(0., -0.102 * fall, 0.));
@@ -155,6 +270,12 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
             );
         }
         MagicEye => {
+            // Settle the eye near the surface and stream its feelers during lift.
+            p.o(
+                J::Core,
+                Vec3::Y * (-0.39 * (1. - flight) + 0.055 * flare) * live,
+            );
+            p.r(J::Core, fwd(0.26 * a.climb * flight * live));
             p.r(
                 J::Head,
                 Quat::from_rotation_y(0.187 * (time * 1.32).sin() * live)
@@ -325,8 +446,8 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
     }
     if matches!(m, Fairy | DarkAngel | Firefly | Fly) {
         let (freq, amp) = match m {
-            DarkAngel => (2.36, 0.227),
-            Fairy => (14.3, 0.58),
+            DarkAngel => (2.36, 0.168),
+            Fairy => (12.9, 0.388),
             Firefly => (26.4, 0.67),
             _ => (37.2, 0.81),
         };
@@ -337,15 +458,18 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
             if dungeon::airborne(m) {
                 // Rotate the leading edge into the stroke on every reversal.
                 let stroke = |beat: f32, pitch: f32| {
-                    Quat::from_rotation_z(s * (0.38 + beat - 0.48 * fall))
-                        * bow(pitch.cos() * 0.36 * live)
+                    Quat::from_rotation_z(
+                        s * (0.38 + beat * (0.08 + 0.92 * flight + 0.21 * flare) - 0.48 * fall),
+                    ) * bow(pitch.cos() * 0.36 * live * (0.08 + 0.92 * flight))
                 };
                 p.r(j, stroke(flap, phase));
                 if m == Firefly {
                     p.r(tip, stroke(lag, phase - 0.85));
                 }
             } else {
-                let sweep = 0.49 + flap + 0.71 * fall - 0.37 * hit + 0.16 * gather;
+                let sweep = (if m == Fairy { 0.27 } else { 0.30 }) + flap + 0.71 * fall
+                    - 0.37 * hit
+                    + 0.16 * gather;
                 p.r(
                     j,
                     Quat::from_rotation_y(s * sweep)
@@ -354,8 +478,8 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
                 if m == DarkAngel {
                     p.r(
                         tip,
-                        Quat::from_rotation_y(s * (0.13 + lag * 0.82 + 0.26 * fall))
-                            * Quat::from_rotation_z(s * (0.48 * lag + 0.14 * hit)),
+                        Quat::from_rotation_y(s * (0.095 + lag * 0.82 + 0.26 * fall))
+                            * Quat::from_rotation_z(s * (0.27 * lag + 0.14 * hit)),
                     );
                 } else {
                     p.r(
@@ -367,11 +491,164 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
             }
         }
     }
+    let recover = a
+        .action
+        .filter(|(mv, _)| mv.offensive())
+        .map_or(0., |(mv, t)| {
+            let impact = mv.impact();
+            envelope(t, impact, impact + 0.15, impact + 0.21, 1.)
+        })
+        * live;
+    let idle = if a.quiet || a.dead.is_some() {
+        0.
+    } else {
+        (1. - ease(travel))
+            * live
+            * (1. - a.trick.map_or(0., AnticFrame::weight))
+            * a.action
+                .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.22, 0.77, 1.))
+    };
+    let c = Beats {
+        time,
+        idle,
+        wind: gather,
+        hit,
+        recover,
+        dying: 4. * fall * live,
+        fall,
+    };
+    // Footfalls follow distance. Airborne poses persist at rest and through attacks.
+    let moving = if a.dead.is_some() || a.quiet {
+        0.
+    } else {
+        ease(a.speed * 5.0)
+            * live
+            * (1. - a.trick.map_or(0., AnticFrame::weight))
+            * a.action
+                .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.22, 0.77, 1.))
+    };
+    let gait_weight = if matches!(m, Fairy | DarkAngel) {
+        flight * live
+    } else {
+        moving
+    };
+    if gait_weight > 0. {
+        gait::animate(p, rig, a, gait_weight);
+    }
+    if moving > 0. {
+        wild_gait::animate(p, rig, a, moving);
+        swarm_gait::animate(
+            p,
+            rig,
+            a,
+            if dungeon::airborne(m) {
+                moving * flight
+            } else {
+                moving
+            },
+        );
+    }
+    warriors::animate(p, rig, a, c);
+    swarm::animate(p, rig, a, c);
+    wild::animate(p, rig, a, c);
+    if rig.joint(J::Lids).is_some() {
+        let blink = envelope(time.rem_euclid(3.71), 0.85, 0.92, 0.96, 1.08) * idle;
+        p.o(
+            J::Lids,
+            Vec3::Z * (-0.055 * (1. - blink.max(ease(fall * 1.45)))),
+        );
+    }
+    if rig.joint(J::BrowL).is_some() {
+        // Match the attention beat of the head rather than lifting both
+        // brows in unison. Predators narrow their eyes even at rest.
+        let (rate, curiosity, resting) = match m {
+            Goblin => (4.1, 0.91, 0.04),
+            Imp => (5.5, 0.76, -0.13),
+            Fairy => (3.2, 0.65, -0.28),
+            DarkAngel => (1.83, 0.33, 0.34),
+            HornedReaper => (1.35, 0.28, 0.58),
+            DarkElf => (1.44, 0.81, 0.15),
+            Drider => (2.2, 0.36, 0.45),
+            Giant => (1.2, 0.69, 0.13),
+            BileDemon => (1.03, 0.61, 0.31),
+            _ => (2.6, 0.69, 0.12),
+        };
+        let query = (time * rate).sin() * idle * curiosity;
+        let scowl = gather + hit * 0.72 + resting * idle;
+        for (joint, side) in [(J::BrowL, 1.), (J::BrowR, -1.)] {
+            let lift = 0.009 * (side * query - scowl + 0.91 * c.dying);
+            p.o(joint, Vec3::Y * lift);
+            p.r(
+                joint,
+                Quat::from_rotation_z(
+                    side * (0.19 * scowl - 0.16 * c.dying - 0.1 * fall) + 0.09 * query,
+                ),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dungeon_signature_weapons_clear_the_body_and_release_on_strike() {
+        for m in [CreatureModel::HornedReaper, CreatureModel::DarkAngel] {
+            let (_, rig, _, _) = crate::creatures::rogue_tests::spawn_one(&Look::of(m, 7));
+            let mut a = Anim::new(7, Vec3::ZERO);
+            let sample = |a: &Anim| {
+                let mut p = Pose::new();
+                carry_weapon(&mut p, &rig, a, 0.);
+                p.rot[J::ArmR as usize]
+                    * p.rot[J::ForeR as usize]
+                    * p.rot[J::HandR as usize]
+                    * Vec3::Z
+            };
+            assert_eq!(sample(&a), Vec3::Z);
+            a.signature_grips[GripSide::Right.index()] = true;
+            let direction = sample(&a);
+            if m == CreatureModel::HornedReaper {
+                assert!(direction.y > 0.82)
+            } else {
+                assert!(direction.y < -0.81)
+            }
+            a.action = Some((Move::Strike, 0.5));
+            assert!(sample(&a).distance(Vec3::Z) < 0.001);
+        }
+    }
+
+    #[test]
+    fn dungeon_poise_only_moves_the_free_upper_body() {
+        use CreatureModel::*;
+        for model in [Giant, DarkAngel, HornedReaper, Fairy, DarkElf, Drider] {
+            let l = Look::preview_adjusted(model, 7, |v| v.woman = true);
+            let (_, rig, _, _) = crate::creatures::rogue_tests::spawn_one(&l);
+            let sample = |time, occupied, weight| {
+                let mut a = Anim::new(2, Vec3::ZERO);
+                a.seed = 1.;
+                a.time = time;
+                a.held_props = occupied;
+                let mut p = Pose::new();
+                poise(&mut p, &rig, &a, weight);
+                p
+            };
+            let first = sample(0., [false; 2], 1.);
+            let later = sample(1., [false; 2], 1.);
+            for (i, &q) in first.rot.iter().enumerate() {
+                assert_eq!(first.off[i], Vec3::ZERO);
+                if i == J::Torso as usize || i == J::Head as usize {
+                    assert_ne!(q, later.rot[i], "{model:?}");
+                    assert!(q.is_normalized());
+                } else {
+                    assert_eq!(q, Quat::IDENTITY);
+                }
+            }
+            for (held, weight) in [([false; 2], 0.), ([false, true], 1.), ([true, false], 1.)] {
+                assert_eq!(sample(0., held, weight).rot, Pose::new().rot);
+            }
+        }
+    }
+
     #[test]
     fn dungeon_secondary_motion_stops_at_death() {
         use CreatureModel::*;
@@ -450,6 +727,7 @@ mod tests {
         for model in [
             CreatureModel::Giant,
             CreatureModel::HornedReaper,
+            CreatureModel::DarkAngel,
             CreatureModel::MagicColossus,
         ] {
             let (_, rig, _, _) = crate::creatures::rogue_tests::spawn_one(&Look::of(model, 7));

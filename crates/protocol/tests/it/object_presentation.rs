@@ -172,7 +172,7 @@ fn cosmetic_outer_fields_reject_impossible_cells_and_true_identity_siblings() {
         ("name", json!("real coin")),
         ("appearance", json!("real coin")),
         ("description", json!("secret description")),
-        ("asset", json!("item.coin")),
+        ("asset", json!("item.currency.coin")),
     ] {
         let mut bad = g.clone();
         bad["item"][field] = value;
@@ -195,7 +195,7 @@ fn cosmetic_outer_fields_reject_impossible_cells_and_true_identity_siblings() {
         ("name", json!("coin")),
         ("appearance", json!("coin")),
         ("description", json!("secret")),
-        ("asset", json!("item.coin")),
+        ("asset", json!("item.currency.coin")),
     ] {
         let mut bad = m.clone();
         bad["ground_items"][0][field] = value;

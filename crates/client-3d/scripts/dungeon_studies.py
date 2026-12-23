@@ -15,12 +15,12 @@ FRAMING = {
     "beetle": (1.62, 0.62, 31), "bile-demon": (2.4, 1.50, 15),
     "dark-angel": (2.90, 1.88, 19), "dark-elf": (1.10, 1.42, 14),
     "dragon-whelp": (1.67, 1.08, 48), "drider": (1.89, 1.44, 26),
-    "fairy": (1.31, 1.31, 11), "firefly": (1.26, 0.97, 77),
+    "fairy": (1.52, 1.31, 11), "firefly": (1.26, 0.97, 77),
     "fly": (1.35, 0.99, 58), "giant": (2.36, 3.18, 16),
     "goblin": (0.91, 1.16, 15), "hellhound": (1.91, 1.11, 42),
     "horned-reaper": (1.50, 1.87, 14), "imp": (0.88, 1.01, 30),
     "magic-colossus": (1.57, 1.83, 20), "magic-eye": (1.98, 1.49, 24),
-    "salamander": (2.43, 1.44, 53), "skeleton": (1.12, 1.40, 17),
+    "salamander": (2.18, 1.37, 52), "skeleton": (1.12, 1.40, 17),
     "spider": (1.69, 0.66, 27), "tentacle": (1.66, 1.34, 72),
     "unicorn": (1.98, 1.66, 47),
 }
@@ -40,7 +40,7 @@ def scene(rows, profile=False):
         spacing, height, yaw = FRAMING[name]
         if profile:
             yaw = 90
-            spacing = max(spacing, {"salamander": 3.16, "dragon-whelp": 2.31,
+            spacing = max(spacing, {"salamander": 2.77, "dragon-whelp": 2.31,
                                     "unicorn": 2.43, "drider": 2.17,
                                     "hellhound": 2.43, "spider": 1.91,
                                     "beetle": 1.91, "firefly": 1.79, "fly": 1.79}.get(name, 0))
@@ -93,4 +93,3 @@ def render_groups(args, roster, profile):
 
 if __name__ == "__main__":
     main()
-

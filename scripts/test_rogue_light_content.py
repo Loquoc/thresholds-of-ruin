@@ -16,7 +16,7 @@ def source(name):
 class RogueLightContent(unittest.TestCase):
     def test_room_light_is_paid_self_device_with_on_use_discovery(self):
         self.assertEqual(source("catalog/items.toml")["items"]["rogue.wand_light"], {
-            "asset": "item.wand", "name": "wand of light", "identity": "item.wand.wand-light",
+            "asset": "item.focus.wand", "name": "wand of light", "identity": "item.wand.wand-light",
             "magical": True, "class": "wand", "stackable": False, "appearance_pool": "rogue.wands",
             "forms": expected_forms("light"),
             "device": {"ability": "rogue.wand_light", "capacity": 19, "initial_charges": {"minimum": 10, "maximum": 19}, "discovery": "on_use"}})

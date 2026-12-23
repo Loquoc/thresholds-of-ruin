@@ -1383,6 +1383,9 @@ pub enum J {
     FlailL,
     FlailR,
     TailTip,
+    BrowL,
+    BrowR,
+    Lids,
     /// The Centaur's cosmetic spear pivots independently of its actual grip.
     CentaurSpear,
 }
@@ -2015,6 +2018,10 @@ pub struct Anim {
     action_has_target: bool,
     walk: f32,
     speed: f32,
+    /// Current observation and the presentation blend toward that pose.
+    pub(crate) airborne: bool,
+    flight: f32,
+    climb: f32,
     /// Smoothed visual turn lean, used by the legless ghost rig.
     ghost_bank: f32,
     /// Signed vertical travel of the ghost's root, for the damped cloth links.
@@ -2057,6 +2064,8 @@ pub struct Anim {
     trick: Option<animation::AnticFrame>,
     /// Actual attached props, in grip order (not part of the shape key).
     held_props: [bool; 2],
+    /// Native weapon carriage, selected from actual equipped items.
+    signature_grips: [bool; 2],
 }
 
 impl Anim {
@@ -2099,6 +2108,29 @@ impl Anim {
         carried
     }
 
+    pub(crate) fn set_flight(&mut self, airborne: bool, snap: bool) {
+        self.airborne = airborne;
+        if snap {
+            self.flight = if airborne { 1. } else { 0. };
+            self.climb = 0.;
+        }
+    }
+
+    fn advance_flight(&mut self, elapsed: f32, dy: f32, placed: bool) {
+        if placed {
+            self.set_flight(self.airborne, true);
+            return;
+        }
+        let step = elapsed / 0.22;
+        self.flight = if self.airborne {
+            (self.flight + step).min(1.)
+        } else {
+            (self.flight - step).max(0.)
+        };
+        let rise = (dy / elapsed.max(0.001)).clamp(-1., 1.);
+        self.climb += (rise - self.climb) * (1. - (-elapsed * 14.).exp());
+    }
+
     pub(crate) fn snap(&mut self, at: Vec3) {
         self.idle_cloak_wait = None;
         self.idle_hip_wait = None;
@@ -2117,6 +2149,9 @@ impl Anim {
             action_has_target: false,
             walk: 0.0,
             speed: 0.0,
+            airborne: false,
+            flight: 0.,
+            climb: 0.,
             ghost_bank: 0.0,
             ghost_climb: 0.0,
             contacts: WalkContacts::default(),
@@ -2143,6 +2178,7 @@ impl Anim {
             antic: None,
             trick: None,
             held_props: [false; 2],
+            signature_grips: [false; 2],
         }
     }
 

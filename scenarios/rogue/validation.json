@@ -5,19 +5,19 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "e4b5ea8293aa9ee27214f0d98c121656da9cd7cd37af3c9f4367c37d75b92dc1",
+  "content_hash": "e53ab427d6136fe96d7ddc4217a37f982dadc564c3e3d81763516469bb12be52",
   "files": {
-    "catalog/actors.toml": "260a6343ecff2246d80142d01c8edda6628a33958e47a6c004b693be3e0fffb5",
+    "catalog/actors.toml": "a1a3f02c962cbf6cec6e454c665607f69ba5a675773674947953964cd4a72d69",
     "catalog/bodies.toml": "52555c3c9e589aad0c7f59f0470aa7c4444ac1d87010617dcd92ae4d449534ba",
-    "catalog/creatures.toml": "2b5d58cc6607e711f94b1578b9ce1d0e10ab909d49fce90a662b5f2788b89a50",
-    "catalog/items.toml": "429d38defee872cca4c973c81d08066dd87a6b07e926078103ec3914a59304ec",
+    "catalog/creatures.toml": "b3b7c0ae1f6872f834d8ad4039248f429c4eb0e2c8d7b1f5db6b30c17d7a6bba",
+    "catalog/items.toml": "ce26e2cbf66dc9486d4191cfd2785548f2ce594aca0825b035eb95f18c00062b",
     "index.json": "9bcdcd8e7340350480abf05c4edbe9b8a8ef04e77258d462167b598589354902",
     "rules.toml": "1090c60796161bd336dc291175712a5be81e685b1794942835b792867682375c",
-    "scenario.toml": "e2010102ba8013f63f915c2594be5e27bf36978cc74ecbaab59d4ec88a47e3d4",
+    "scenario.toml": "03fe6e9b4ac90a1697d7f922bf85466b9817b46f8b40bf84816e8d43efb3c133",
     "scripts/biomes.luau": "435cc297a1fabff046506dadc45e65cab15ef7ff1eb46aeb396d9c3cc5b67076",
     "scripts/outcome.luau": "5225e0891b07a3f30f6c5b7c043de901a73e37d62a2a87c7c173ef3b71f2b664"
   },
   "regions": 0,
-  "model_hash": "193b99d7fa4ade84c284f501c5b8bbe651f726898ce95639ed22cca3623b73fe",
+  "model_hash": "1220099480d0caed8b07ffb6cf0be0bf693a5fb29c63498b0dbd49ccc431363c",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

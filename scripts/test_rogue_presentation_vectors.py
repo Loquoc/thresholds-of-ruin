@@ -58,12 +58,12 @@ class RoguePresentationVectors(unittest.TestCase):
     def test_complete_authored_rosters_keep_visual_and_monster_sense_channels_distinct(self):
         self.assertEqual(vectors(PRODUCTION), {
             'creatures': 26, 'objects': 98, 'phases': [
-                {'phase': 0, 'visual': ('emu', 'creature.bird.emu'),
-                 'object': ('gold wand', 'item.wand.gold', 'wand'),
-                 'monster_sense': ('snake', 'creature.serpent.snake')},
-                {'phase': 1, 'visual': ('bat', 'creature.bat'),
-                 'object': ('cedar staff', 'item.wand.staff.cedar', 'wand'),
-                 'monster_sense': ('leprechaun', 'creature.fey.leprechaun')} ]})
+                {'phase': 0, 'visual': ('emu', 'creature.rogue.emu'),
+                 'object': ('gold wand', 'item.focus.wand.gold', 'wand'),
+                 'monster_sense': ('snake', 'creature.rogue.snake')},
+                {'phase': 1, 'visual': ('bat', 'creature.rogue.bat'),
+                 'object': ('cedar staff', 'item.focus.staff.cedar', 'wand'),
+                 'monster_sense': ('leprechaun', 'creature.rogue.leprechaun')} ]})
 
 if __name__ == '__main__':
     unittest.main()

@@ -202,6 +202,70 @@ pub(in crate::creatures::geometry) fn drider_harness(
     hide: V,
     gold: V,
 ) {
+    if let Some(bust) = body.bust {
+        // Follow the fitted cup and fold on each side. The paired cuirass
+        // plates taper to the belt around an open, almond-shaped inset.
+        let w = body.build * body.shoulders;
+        let clasp = bust.fold + 0.038;
+        for side in [-1., 1.] {
+            let (c, r) = bust.mass(side, 0.);
+            let point = |x: f32, y| Vec2::new(side * w * x, y);
+            let peak = Vec2::new(c.x + side * 0.32 * r.x, c.y + r.y * 0.38);
+            let top = point(0.095, 0.501);
+            let strap = [(top, 0.018), (point(0.108, 0.412), 0.016), (peak, 0.027)];
+            fitted_ribbon(&mut p.satin, form, &strap, true, 0.006, hide);
+            let back = [
+                (top, 0.018),
+                (point(0.064, 0.393), 0.017),
+                (point(0., 0.315), 0.023),
+            ];
+            fitted_ribbon(&mut p.satin, form, &back, false, 0.006, hide);
+            let waist = |fraction: f32, y| Vec2::new(side * body.waist * body.build * fraction, y);
+            let plate = [
+                (point(0.138, c.y), 0.027),
+                (point(0.119, bust.fold), 0.042),
+                (waist(0.118, bust.fold * 0.63), 0.022),
+                (waist(0.103, 0.066), 0.024),
+                (point(0.048, 0.014), 0.027),
+            ];
+            for front in [false, true] {
+                fitted_ribbon(&mut p.satin, form, &plate, front, 0.004, hide);
+            }
+            let piping = [
+                (Vec2::new(0., clasp), 0.009),
+                (Vec2::new(c.x * 0.71, bust.fold + 0.012), 0.007),
+                (waist(0.094, bust.fold * 0.63), 0.006),
+                (waist(0.078, 0.067), 0.005),
+                (point(0.024, 0.019), 0.003),
+            ];
+            fitted_ribbon(&mut p.gold, form, &piping, true, 0.014, gold);
+            let thorn = [
+                (Vec2::new(0., clasp), 0.012),
+                (Vec2::new(c.x, c.y - 0.48 * r.y), 0.008),
+                (peak, 0.004),
+            ];
+            fitted_ribbon(&mut p.gold, form, &thorn, true, 0.015, gold);
+            if let Some(at) = torso_surface_hit(form, peak.x, peak.y, true) {
+                p.gold
+                    .torus(at + V::Z * 0.021, V::Z, 0.018, 0.005, 12, 5, gold);
+            }
+        }
+        if let Some(at) = torso_surface_hit(form, 0., clasp, true) {
+            oval(
+                &mut p.gold,
+                at + V::Z * 0.019,
+                V::new(0.03, 0.041, 0.016),
+                gold,
+            );
+            oval(
+                &mut p.satin,
+                at + V::Z * 0.031,
+                V::new(0.02, 0.03, 0.012),
+                V::new(0.76, 0.09, 0.04),
+            );
+        }
+        return;
+    }
     let w = body.build * body.shoulders;
     for front in [true, false] {
         let point = |x: f32, y: f32| Vec2::new(w * x, y);
@@ -211,19 +275,11 @@ pub(in crate::creatures::geometry) fn drider_harness(
                 point(0., 0.31),
                 point(-0.128 * s, 0.15),
             ];
-            let chest = if body.woman {
-                [
-                    point(0.128 * s, 0.49),
-                    point(0.142 * s, 0.33),
-                    point(0.128 * s, 0.236),
-                ]
-            } else {
-                [
-                    point(0.128 * s, 0.49),
-                    point(0.096 * s, 0.34),
-                    point(0.155 * s, 0.222),
-                ]
-            };
+            let chest = [
+                point(0.128 * s, 0.49),
+                point(0.096 * s, 0.34),
+                point(0.155 * s, 0.222),
+            ];
             let path = if front { chest } else { back };
             fitted_ribbon(
                 &mut p.satin,
@@ -242,8 +298,8 @@ pub(in crate::creatures::geometry) fn drider_harness(
             }
         }
         if front {
-            let y = if body.woman { 0.243 } else { 0.34 };
-            let x = if body.woman { 0.127 } else { 0.096 };
+            let y = 0.34;
+            let x = 0.096;
             let band = [point(-x, y), point(0., y - 0.01), point(x, y)];
             fitted_ribbon(
                 &mut p.satin,
@@ -253,22 +309,6 @@ pub(in crate::creatures::geometry) fn drider_harness(
                 0.009,
                 hide,
             );
-            if body.woman {
-                if let Some(at) = torso_surface_hit(form, 0., y - 0.01, true) {
-                    oval(
-                        &mut p.gold,
-                        at + V::Z * 0.011,
-                        V::new(0.03, 0.041, 0.016),
-                        gold,
-                    );
-                    oval(
-                        &mut p.satin,
-                        at + V::Z * 0.023,
-                        V::new(0.02, 0.03, 0.012),
-                        V::new(0.76, 0.09, 0.04),
-                    );
-                }
-            }
         } else if let Some(at) = torso_surface_hit(form, 0., 0.31, false) {
             p.gold
                 .torus(at - V::Z * 0.015, V::Z, 0.034, 0.007, 16, 5, gold);
@@ -293,4 +333,25 @@ fn dungeon_drider_thorax_overlaps_waist_and_coxae() {
             .flatten()
             .any(|v| v.x * side > 0.14 && inside(v + offset)));
     }
+}
+
+#[test]
+fn dungeon_drider_plates_frame_open_waist() {
+    let look = Look::preview_adjusted(Drider, 7, |v| v.woman = true);
+    let body = HumanoidBody::resolve(&look);
+    let form = torso_shape(body, None, false);
+    let mut p = Parts::default();
+    drider_harness(&mut p, body, &form, CARAPACE, TOBACCO);
+    for side in [-1., 1.] {
+        assert!(p
+            .satin
+            .surface_triangles()
+            .flatten()
+            .any(|v| v.z > 0. && v.x * side > 0.055 && (0.07..0.126).contains(&v.y)));
+    }
+    assert!(p
+        .satin
+        .surface_triangles()
+        .flatten()
+        .all(|v| v.is_finite() && (!(0.08..0.115).contains(&v.y) || v.x.abs() > 0.019)));
 }

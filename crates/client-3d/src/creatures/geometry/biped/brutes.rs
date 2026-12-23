@@ -92,6 +92,7 @@ pub(super) fn bile(kit: &mut Kit, lift: Entity, f: &Figure) {
     let head = kit.joint(J::Head, torso, V::new(0., 0.335, 0.263), "head", |p| {
         recipe.emit(p, l, f.body)
     });
+    expression::attach(kit, head, l, f.body.woman, f.outfit.head);
     dungeon_parts::horn_weights(kit, head, l, f.outfit.head);
     for (s, arm, fore, hand) in [
         (1., J::ArmL, J::ForeL, J::HandL),

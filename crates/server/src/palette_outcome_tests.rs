@@ -22,11 +22,11 @@ fn fixture() -> (tempfile::TempDir, Service, Connection, BTreeSet<String>) {
             appearances: vec![
                 crate::scenario_package::AppearanceEntry {
                     name: "grey fur".into(),
-                    asset: Some("creature.rat".into()),
+                    asset: Some("creature.animal.rodent.rat".into()),
                 },
                 crate::scenario_package::AppearanceEntry {
                     name: "black fur".into(),
-                    asset: Some("creature.rat".into()),
+                    asset: Some("creature.animal.rodent.rat".into()),
                 },
             ],
             confounding: false,

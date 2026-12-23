@@ -59,6 +59,20 @@ class ShowcaseAssets(unittest.TestCase):
         self.assertEqual(gear["rogue.skeleton", 0], "rogue.long_sword")
         self.assertEqual(gear["rogue.skeleton", 1], "rogue.shield")
 
+    def test_dungeon_hall_flight_is_innate_to_the_flying_species(self):
+        species = document(HALL, "catalog/creatures.toml")["creatures"]["species"]
+        flight = {"scope": "always", "op": {"kind": "locomotion", "value": {"kind": "flying", "enabled": True}}}
+        self.assertEqual(
+            {name for name, build in species.items() if flight in build.get("modifiers", [])},
+            {"rogue.dark_angel", "rogue.fairy", "rogue.firefly", "rogue.fly", "rogue.magic_eye"},
+        )
+
+        for actor in document(HALL, "regions/1.toml")["actors"]:
+            entry = species[actor["archetype"]]
+            if flight in entry.get("modifiers", []):
+                self.assertEqual(actor["at"][2], 1)
+                self.assertEqual(entry["behavior"]["idle"], "explore")
+
     def test_certificate_matches_normalized_source_bytes(self):
         for package in PACKAGES:
             certificate = json.loads((package / "validation.json").read_text(encoding="utf-8"))

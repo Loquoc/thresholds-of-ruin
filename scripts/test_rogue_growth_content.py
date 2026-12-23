@@ -15,7 +15,7 @@ def source(name):
 class RogueGrowthContent(unittest.TestCase):
     def assert_dose(self, kind, name):
         self.assertEqual(source("catalog/items.toml")["items"]["rogue." + kind], {
-            "name": "potion of " + name, "identity": IDENTITIES["rogue." + kind], "asset": "item.potion",
+            "name": "potion of " + name, "identity": IDENTITIES["rogue." + kind], "asset": "item.consumable.potion",
             "magical": True, "class": "potion", "stackable": True,
             "appearance_pool": "rogue.potions", "consumable": {
                 "discovery": "on_use", "effects": [{"kind": kind}]}})

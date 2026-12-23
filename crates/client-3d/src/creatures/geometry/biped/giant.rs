@@ -34,7 +34,7 @@ fn pelt(p: &mut Parts, f: &Figure, metal: V) {
             for layer in 0..3 {
                 let n = layer * 17 + i;
                 let length = reach * (1.06 - 0.167 * layer as f32 + 0.14 * rand(61, n));
-                let tip = start + dir * length
+                let tip = start + dir * length + dir.cross(V::Y) * (rand(55, n) - 0.5) * 0.034
                     - V::Y * (0.085 + 0.124 * a.sin() + 0.064 * rand(87, n) - 0.054 * layer as f32);
                 let crest = start + dir * length * 0.65 + V::Y * (0.023 + 0.011 * layer as f32);
                 lock(
@@ -42,7 +42,7 @@ fn pelt(p: &mut Parts, f: &Figure, metal: V) {
                     start,
                     crest,
                     tip,
-                    0.032,
+                    0.027 + 0.009 * rand(145, n),
                     FUR * (0.74 + 0.061 * layer as f32 + 0.15 * rand(541, n)),
                 );
             }
@@ -66,18 +66,39 @@ fn pelt(p: &mut Parts, f: &Figure, metal: V) {
                 (Vec2::new(-side * 0.153, 0.19), 0.024),
             ];
             fitted_ribbon(&mut p.matte, &shape, &back, false, 0.006, SEAM);
-            let spiral: Vec<_> = (0..=24)
-                .map(|i| {
-                    let t = i as f32 / 24.;
-                    let a = t * TAU * 1.25;
-                    (
-                        c.truncate()
-                            + Vec2::new(side * r.x * a.cos(), r.y * a.sin()) * (0.83 - 0.68 * t),
-                        0.005,
-                    )
+            // A broad hide binding under each cup slopes down into a single
+            // brass clasp. Keep the scrollwork above both leather layers.
+            let y = bust.fold - 0.014;
+            let band = [
+                (Vec2::new(0., y), 0.016),
+                (Vec2::new(c.x * 0.67, y + 0.014), 0.022),
+                (Vec2::new(c.x + side * r.x * 0.45, c.y - r.y * 0.82), 0.024),
+                (Vec2::new(c.x + side * r.x * 0.83, c.y - r.y * 0.16), 0.018),
+            ];
+            fitted_ribbon(&mut p.matte, &shape, &band, true, 0.009, SEAM);
+            let welt = band.map(|(at, w)| (at - Vec2::Y * (0.65 * w), 0.004));
+            fitted_ribbon(&mut p.gold, &shape, &welt, true, 0.018, metal);
+            if side > 0. {
+                if let Some(at) = torso_surface_hit(&shape, 0., y, true) {
+                    let boss = at + V::Z * 0.021;
+                    p.gold.torus(boss, V::Z, 0.026, 0.007, 18, 6, metal);
+                    p.matte
+                        .blob(boss, V::new(0.021, 0.021, 0.013), 4, 0., RUSSET);
+                }
+            }
+            let spiral: Vec<_> = (0..=32)
+                .filter_map(|i| {
+                    let t = i as f32 / 32.;
+                    let a = t * TAU * 1.16;
+                    let at = c.truncate()
+                        + Vec2::new(side * r.x * a.cos(), r.y * a.sin()) * (0.85 - 0.67 * t);
+                    torso_surface_hit(&shape, at.x, at.y, true).map(|hit| hit + V::Z * 0.010)
                 })
                 .collect();
-            fitted_ribbon(&mut p.gold, &shape, &spiral, true, 0.007, metal);
+            if spiral.len() == 33 {
+                p.gold
+                    .tube(&spiral, &[Vec2::splat(0.006); 33], 6, &|_, _, _| metal);
+            }
         }
     }
 }
@@ -194,11 +215,102 @@ fn apron(p: &mut Parts, radius: V, cloth: V, leather: V, metal: V) {
             }
         }
     }
-    let buckle = at(0., 0., 1.);
+    // Alternate vertical and edge-on links, draped from the center
+    // buckle to the side of the hide skirt.
+    for side in [-1.0_f32, 1.] {
+        for i in 0..11 {
+            let t = i as f32 / 10.;
+            let a = t * 1.12 + 0.23;
+            let link = V::new(
+                side * (radius.x + 0.038) * a.sin(),
+                0.024 - 0.056 * (PI * t).sin(),
+                (radius.z + 0.057) * a.cos(),
+            );
+            let outward = V::new(side * a.sin(), 0., a.cos());
+            let axis = if i % 2 == 0 { outward } else { V::Y };
+            p.gold.torus(link, axis, 0.018, 0.004, 10, 4, metal * 0.89);
+        }
+    }
+    let buckle = at(0., 0., 1.) + V::Z * 0.014;
     p.matte
         .blob(buckle, V::new(0.061, 0.054, 0.012), 4, 0., leather);
     p.gold
         .torus(buckle + V::Z * 0.012, V::Z, 0.049, 0.011, 20, 5, metal);
+}
+
+// The paint follows the deltoid sculpt including the muscular profile.
+// Its own attachment avoids adding markings to cached bare arms.
+fn war_paint(p: &mut Parts, f: &Figure, side: f32) {
+    let form = upper_arm_form(side, f.build, f.arm_len, f.body.profile.muscle, 0.94);
+    let stroke: Vec<_> = (0..=36)
+        .map(|i| {
+            let t = i as f32 / 36.;
+            let a = t * TAU * 1.27 - 0.51;
+            let r = 0.041 * (1. - 0.89 * t);
+            (
+                Vec2::new(
+                    side * (0.009 + r * a.cos()) * f.build,
+                    (-0.125 + r * a.sin()) * f.arm_len,
+                ),
+                0.009 - 0.007 * t,
+            )
+        })
+        .collect();
+    fitted_ribbon(&mut p.matte, &form, &stroke, true, 0.001, FUR * 1.08);
+    let stripe = [
+        (-0.039, -0.035),
+        (-0.027, -0.063),
+        (0.012, -0.076),
+        (0.041, -0.051),
+    ];
+    fitted_ribbon(
+        &mut p.matte,
+        &form,
+        &stripe.map(|(x, y)| (Vec2::new(x * side * f.build, y * f.arm_len), 0.009)),
+        true,
+        0.001,
+        FUR * 1.08,
+    );
+}
+
+fn sandals(p: &mut Parts, b: f32, side: f32, leather: V, metal: V, skin: V) {
+    // Arched leather bands follow the instep to the outer sole.
+    for lane in [-1.0_f32, 1.] {
+        let at = |t: f32| {
+            V::new(
+                0.068 * t.sin(),
+                -0.05 + 0.087 * t.cos(),
+                0.076 + lane * (0.026 - 0.018 * t.sin()),
+            ) * b
+        };
+        for i in 0..16 {
+            let a = PI * (i as f32 / 16. - 0.5);
+            let v = at(a);
+            let w = at(a + PI / 16.);
+            let edge = V::Z * b * 0.014;
+            p.matte.quad_out(
+                [v - edge, v + edge, w + edge, w - edge],
+                V::new(0., -0.05, 0.076) * b,
+                leather * 1.22,
+            );
+        }
+        let pin = at(0.83 * side);
+        p.gold.blob(pin, V::splat(0.007), 3, 0., metal);
+    }
+    for digit in 0..5 {
+        let t = digit as f32 / 4.;
+        let size = 0.018 - 0.006 * t;
+        let toe = V::new((-0.044 + 0.094 * t) * side, -0.047, 0.173 - 0.03 * t * t) * b;
+        p.skin
+            .blob(toe, V::new(size, size * 1.1, size * 1.6) * b, 5, 0., skin);
+        p.satin.blob(
+            toe + V::new(0., size * 0.79, size * 0.65) * b,
+            V::new(0.61, 0.25, 0.68) * size * b,
+            4,
+            0.,
+            skin.lerp(FUR, 0.36),
+        );
+    }
 }
 
 pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
@@ -208,6 +320,28 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
     let hide = dye.leather.map_or(SEAM * 1.28, insignia::rgb);
     if gear.body.is_some() {
         return;
+    }
+    for (side, arm, foot, suffix) in [(1., J::ArmL, J::FootL, "l"), (-1., J::ArmR, J::FootR, "r")] {
+        if gear.feet.is_none() {
+            if let Some(parent) = kit.rig.joint(foot) {
+                kit.attach(
+                    parent,
+                    Transform::IDENTITY,
+                    &format!("sandal-{suffix}"),
+                    |p| sandals(p, f.build, side, hide, metal, f.look.skin),
+                );
+            }
+        }
+        if f.bare_arms && gear.shirt.is_none() && gear.back.is_none() {
+            if let Some(parent) = kit.rig.joint(arm) {
+                kit.attach(
+                    parent,
+                    Transform::IDENTITY,
+                    &format!("ochre-{suffix}"),
+                    |p| war_paint(p, f, side),
+                );
+            }
+        }
     }
     if gear.back.is_none() && gear.shirt.is_none() {
         kit.attach(torso, Transform::IDENTITY, "pelt", |p| pelt(p, f, metal));
@@ -262,5 +396,50 @@ fn dungeon_giant_native_cuts_match_the_body() {
         let skirt = o.skirt.unwrap();
         assert!(skirt.cutaway && skirt.split > 0.);
         assert_eq!(o.pants(l.skin), l.skin);
+    }
+}
+
+#[test]
+fn dungeon_giant_marks_follow_both_arms_and_hair_sweeps_back() {
+    for woman in [false, true] {
+        let l = Look::preview_adjusted(CreatureModel::Giant, 7, |v| v.woman = woman);
+        let f = Figure::resolve(HumanoidBody::resolve(&l), &l);
+        for side in [-1., 1.] {
+            let mut marks = Parts::default();
+            war_paint(&mut marks, &f, side);
+            assert!(marks.matte.surface_triangles().count() > 20);
+            assert!(marks
+                .matte
+                .surface_triangles()
+                .flatten()
+                .all(|v| v.is_finite() && v.z > 0.));
+        }
+        let locks = loose_strands(&l);
+        assert!(locks.len() >= 9);
+        assert!(locks.iter().all(|lock| lock.path.last().unwrap().z < -0.1));
+        let mut head = Parts::default();
+        dungeon_parts::head(&mut head, &l, Headwear::Bare);
+        let tips = head
+            .matte
+            .surface_triangles()
+            .flatten()
+            .any(|v| v.y < -0.125 && v.z > 0.1);
+        assert_eq!(tips, !woman);
+    }
+}
+
+#[test]
+fn dungeon_giant_binding_meets_brass_clasp() {
+    let look = Look::preview_adjusted(CreatureModel::Giant, 7, |v| v.woman = true);
+    let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+    let y = figure.body.bust.unwrap().fold - 0.014;
+    let mut p = Parts::default();
+    pelt(&mut p, &figure, FUR);
+    for side in [-1., 1.] {
+        assert!(p
+            .gold
+            .surface_triangles()
+            .flatten()
+            .any(|v| v.z > 0. && (0.015..0.032).contains(&(side * v.x)) && (v.y - y).abs() < 0.01));
     }
 }

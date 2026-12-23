@@ -16,7 +16,7 @@ class = "armor"
 equipment = { slot = "body_armor", armor = { physical_reduction = 2, material = "metal", rustproof = false }, modifiers = [] }
 
 [items."rogue.clean_bandage"]
-asset = "item.bandage"
+asset = "item.consumable.bandage"
 name = "clean bandage"
 identity = "item.misc.clean-bandage"
 class = "misc"

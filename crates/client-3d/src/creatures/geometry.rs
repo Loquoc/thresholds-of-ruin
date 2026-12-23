@@ -56,6 +56,7 @@ pub(in crate::creatures) mod equipment_gloves;
 pub(in crate::creatures) mod equipment_headwear;
 mod equipment_outerwear;
 mod equipment_shirts;
+mod expression;
 mod face;
 mod feather_parts;
 mod fringe_parts;
@@ -1093,7 +1094,7 @@ impl Kit<'_, '_, '_> {
             format!(
                 "creature/{}/{part}",
                 match part {
-                    "head" => &self.head_key,
+                    "head" | "brow-l" | "brow-r" | "eyelids" => &self.head_key,
                     _ if hair_part => &self.hair_key,
                     _ => self.keys.for_part(part),
                 }

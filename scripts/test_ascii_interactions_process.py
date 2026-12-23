@@ -681,7 +681,7 @@ class AsciiInteractionProcesses(ProcessTestCase):
             if color is not None:
                 self.assertEqual(tile["color"], color, item["name"])
             if label == "potion":
-                self.assertTrue(item["asset"].startswith("item.potion."))
+                self.assertTrue(item["asset"].startswith("item.consumable.potion."))
                 self.assertNotEqual(tile["color"], 0xD98CF0, "keep the disclosed potion hue")
             cx, cy = tile["center"]
             assert_pixels_at(map_pixels, cx - 8, cy - 8, tile["color"])

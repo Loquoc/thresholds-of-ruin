@@ -213,6 +213,9 @@ pub(super) enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         motion: Option<DeathMotion>,
     },
+    Airborne {
+        value: bool,
+    },
     Velocity {
         value: [f32; 3],
     },
@@ -638,6 +641,7 @@ impl Script {
                         return Err("death starts at tick 1 or later".into());
                     }
                 }
+                Operation::Airborne { .. } => {}
                 Operation::Velocity { value } => {
                     if !vector(*value) || Vec3::from_array(*value).length() / self.hz as f32 > 0.25
                     {

@@ -7,12 +7,12 @@ fn shoulder(p: &mut Parts, dye: Finish, side: f32, b: f32) {
     for layer in [0., 1.] {
         dye.shell(p, |a, t| {
             let sweep = (t * 1.47).sin();
-            let r = (0.102 + 0.022 * layer) * b * (0.19 + 0.86 * sweep);
+            let r = (0.116 + 0.021 * layer) * b * (0.19 + 0.86 * sweep);
             let tip = a.sin() * side;
             V::new(
                 r * a.sin() + side * (0.026 + 0.036 * t * t),
-                0.051 + 0.055 * layer - 0.122 * t * t + 0.037 * t * tip
-                    - 0.049 * t * a.cos().abs().powi(6),
+                0.059 + 0.056 * layer - 0.127 * t * t + 0.084 * t.powi(3) * tip.max(0.)
+                    - 0.071 * t * a.cos().abs().powi(5),
                 1.18 * r * a.cos(),
             )
         });
@@ -21,16 +21,16 @@ fn shoulder(p: &mut Parts, dye: Finish, side: f32, b: f32) {
 
 fn greave(p: &mut Parts, dye: Finish, b: f32) {
     dye.shell(p, |a, t| {
-        let r = b * (0.083 + 0.015 * (t * 4.82).sin());
+        let r = b * (0.084 + 0.019 * (t * 4.82).sin() + 0.032 * t.powi(5));
         V::new(a.sin() * r, -0.032 - 0.363 * t, a.cos() * r - 0.009)
     });
     for row in [0., 1.] {
         dye.shell(p, |a, t| {
             let ridge = a.cos().max(0.).powi(5);
-            let r = b * (0.103 + 0.008 * row - 0.017 * t + 0.008 * (3. * t).sin());
+            let r = b * (0.114 + 0.008 * row - 0.021 * t + 0.008 * (3. * t).sin());
             V::new(
                 a.sin() * r,
-                0.067 * row - 0.139 * t + ridge * (0.103 - 0.158 * t),
+                0.058 * row - 0.15 * t + ridge * (0.101 - 0.187 * t),
                 a.cos() * r + 0.012,
             )
         });
@@ -45,6 +45,10 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, _torso: Entity) {
     let gear = &f.look.equipment;
     let native = gear.body.is_none() && f.outfit.robe.is_none();
     if native {
+        kit.attach(hips, Transform::IDENTITY, "angel-girdle", |p| {
+            reaper::belt(p, f, dye)
+        });
+        reaper::bindings(kit, f, dye);
         kit.drape(
             hips,
             Transform::IDENTITY,
@@ -74,10 +78,10 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, _torso: Entity) {
                     &format!("angel-vambrace{side}"),
                     |p| {
                         dye.shell(p, |a, t| {
-                            let r = b * (0.078 - 0.023 * t);
+                            let r = b * (0.102 - 0.039 * t + 0.018 * t.powi(4));
                             V::new(
                                 a.sin() * r,
-                                -0.066 - 0.176 * t
+                                -0.062 - 0.218 * t
                                     + 0.048 * (1. - t) * (a.sin() * side).max(0.).powi(6),
                                 a.cos() * r,
                             )
@@ -104,7 +108,27 @@ fn dungeon_angel_wears_bound_plate_and_a_free_sash() {
         let body = HumanoidBody::resolve(&look);
         let f = Figure::resolve(body, &look);
         assert!(!f.has_tabard() && reaper::boots(&f) && f.outfit.skirt.is_none());
-        assert_eq!(f.outfit.baldric.is_some(), !woman);
+        assert!(f.outfit.baldric.is_none());
+        assert_eq!(
+            matches!(f.outfit.torso_ornament, Some(TorsoOrnament::Harness { .. })),
+            !woman
+        );
+        if woman {
+            let mut bodice = Parts::default();
+            reaper::cuirass(&mut bodice, &f, Finish::of(&f));
+            assert!(bodice
+                .gold
+                .surface_triangles()
+                .flatten()
+                .any(|v| v.y < 0.132 && v.z > 0.));
+        }
+        let mut belt = Parts::default();
+        reaper::belt(&mut belt, &f, Finish::of(&f));
+        assert!(belt
+            .gold
+            .surface_triangles()
+            .flatten()
+            .any(|v| v.z > body.pelvis_radii().z));
         let mut p = Parts::default();
         shoulder(&mut p, Finish::of(&f), 1., f.build);
         assert!(p.gold.surface_triangles().flatten().any(|v| v.x > 0.12));
