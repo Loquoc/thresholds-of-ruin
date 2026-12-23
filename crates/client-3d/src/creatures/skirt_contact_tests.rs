@@ -56,7 +56,7 @@ fn fixture(chain: bool) -> (World, Entity) {
     spawn_fixture(&look, 22)
 }
 
-fn spawn_fixture(look: &Look, seed: u64) -> (World, Entity) {
+pub(super) fn spawn_fixture(look: &Look, seed: u64) -> (World, Entity) {
     let (mut world, rig, _, meshes) = rogue_tests::spawn_one(look);
     let root = world
         .get::<ChildOf>(rig.joint(J::Lift).unwrap())
@@ -129,7 +129,13 @@ struct SkirtSweep {
     coverage: UpperCoverage,
 }
 
-fn long_skirt_knee_sweep(look: &Look, seed: u64, ticks: &[usize], heights: &[i32]) -> SkirtSweep {
+fn long_skirt_knee_sweep(
+    look: &Look,
+    seed: u64,
+    ticks: &[usize],
+    heights: &[i32],
+    skirt_layer: usize,
+) -> SkirtSweep {
     let (mut world, root) = spawn_fixture(look, seed);
     let mut advance = crate::review_script::animation_schedule();
     let mut velocity = Vec3::ZERO;
@@ -163,7 +169,7 @@ fn long_skirt_knee_sweep(look: &Look, seed: u64, ticks: &[usize], heights: &[i32
             .into_iter()
             .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
             .collect();
-        let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+        let cloth = triangles(&world, rig.skirt_layers[skirt_layer], inverse);
         assert!(body.len() > 100);
         assert!(cloth.len() > 100);
         // Do not sample the deliberate center split or the boots below
@@ -220,7 +226,7 @@ fn native_medusa_skirt_clears_the_knee_sweep() {
             worst,
             sampled_body,
             ..
-        } = long_skirt_knee_sweep(&look, 7, &[12, 16, 18, 22, 27], &[-38, -33, -28, -23]);
+        } = long_skirt_knee_sweep(&look, 7, &[12, 16, 18, 22, 27], &[-38, -33, -28, -23], 0);
         assert!(sampled_body >= 65, "no useful body and cloth samples");
         if peak > 0.045 {
             failures.push(format!(
@@ -256,6 +262,7 @@ fn courtier_close_skirt_covers_upper_legs_at_rest_and_through_a_step() {
                 42,
                 &[0, 2, 12, 16, 18, 22, 27],
                 &[-38, -33, -28, -23, -18, -13, -8],
+                0,
             );
             assert!(sampled_body >= 80, "exercise rest and walking upper legs");
             if peak > 0.03 {
@@ -299,7 +306,7 @@ fn long_front_panels_clear_the_upper_legs_across_clothing_recipes() {
                     worst,
                     sampled_body,
                     coverage,
-                } = long_skirt_knee_sweep(&look, 42, ticks, heights);
+                } = long_skirt_knee_sweep(&look, 42, ticks, heights, 0);
                 assert!(sampled_body >= 24, "exercise {wardrobe:?} upper front");
                 assert!(
                     coverage.body.iter().flatten().all(|hits| *hits > 0),
@@ -331,12 +338,53 @@ fn long_front_panels_clear_the_upper_legs_across_clothing_recipes() {
                         peak: old_peak,
                         sampled_body: old_samples,
                         ..
-                    } = long_skirt_knee_sweep(&free, 42, ticks, heights);
+                    } = long_skirt_knee_sweep(&free, 42, ticks, heights, 0);
                     assert!(
                         old_samples >= 24 && old_peak > 0.03,
                         "free drape must reproduce the old intrusion: {old_peak:.3}"
                     );
                 }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn front_overlay_retains_the_inner_skirts_upper_leg_clearance() {
+    let mut failures = Vec::new();
+    for wardrobe in [
+        Wardrobe::Maiden,
+        Wardrobe::Sarong,
+        Wardrobe::Tavern,
+        Wardrobe::Juliet,
+        Wardrobe::Pirate,
+    ] {
+        for woman in [false, true] {
+            let mut equipment = Equipment::default();
+            equipment.select("apron").unwrap();
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman,
+                    build: 2,
+                    ..default()
+                }),
+            )
+            .dressed(wardrobe)
+            .equipped(equipment);
+            let SkirtSweep {
+                peak,
+                worst,
+                coverage,
+                sampled_body,
+            } = long_skirt_knee_sweep(&look, 42, &[0, 2, 12, 16, 18, 22, 27], &[-18, -13, -8], 1);
+            assert!(sampled_body >= 24 && coverage.body.iter().flatten().all(|hits| *hits > 0));
+            if peak > 0.03 || coverage.body != coverage.cloth {
+                failures.push(format!(
+                    "{wardrobe:?} woman={woman}: depth={peak:.3} at {worst:?}, {coverage:?}"
+                ));
             }
         }
     }

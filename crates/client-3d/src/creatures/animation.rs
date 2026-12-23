@@ -1023,6 +1023,7 @@ fn present_pose(
             &mut rig.aprons,
             rig.robe.as_ref(),
             &support,
+            &rig.hip_garments,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
         );

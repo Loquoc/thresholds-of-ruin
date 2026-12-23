@@ -216,6 +216,29 @@ impl Panel {
         }
     }
 
+    /// A separate front overlay must see the retained skirt in its displayed
+    /// pose, not the cached authored cut. Only relief panels are active inner
+    /// supports for that overlay, and their private meshes remain CPU-readable.
+    pub(super) fn append_relief_contact(
+        &self,
+        frame: &impl Fn(Entity) -> Option<Affine3A>,
+        to_overlay: Affine3A,
+        meshes: &Assets<Mesh>,
+        faces: &mut Vec<[Vec3; 3]>,
+    ) {
+        if self.leg_relief().is_none() {
+            return;
+        }
+        if let (Some(at), Some(mesh)) = (frame(self.entity), meshes.get(&self.mesh)) {
+            let to_overlay = to_overlay * at * Affine3A::from_scale(self.scale);
+            super::visual_contact::append_mesh_faces(
+                mesh,
+                |point| to_overlay.transform_point3(point),
+                faces,
+            );
+        }
+    }
+
     pub fn with_belt_anchor(mut self, follow_belt: bool) -> Self {
         self.belt = follow_belt.then(|| {
             let mut radius_sq = 0.0_f32;

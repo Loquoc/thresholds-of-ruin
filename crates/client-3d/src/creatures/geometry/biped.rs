@@ -2061,14 +2061,17 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             ) {
             Some(skirt_motion::LegRelief::SHROUD)
         } else if outfit.robe.is_none()
-            && l.equipment
-                .outerwear()
-                .and_then(equipment_outerwear::lower_length)
-                .is_none()
+            && l.equipment.outerwear().is_none_or(|outer| {
+                // A front apron is fitted over the displayed inner skirt;
+                // a fully surrounding lower layer still owns the contact.
+                matches!(
+                    outer.recipe().cut,
+                    outfit::outerwear::OuterwearCut::Apron { .. }
+                ) || equipment_outerwear::lower_length(outer).is_none()
+            })
         {
             shared_relief.or(skirt.leg_relief)
         } else {
-            // A separately fitted overlay owns its own contact surface.
             None
         };
         let fit = if let Some(relief) = leg_relief {
