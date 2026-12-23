@@ -2053,6 +2053,32 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
     }
 }
 
+#[test]
+fn separately_cut_native_skirt_joins_the_actual_belt_across_figures() {
+    for build in 0..3 {
+        for shirt in [false, true] {
+            let mut look = Look::preview_adjusted(CreatureModel::Vampire, 42, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            if shirt {
+                let mut gear = Equipment::default();
+                gear.select("t-shirt").unwrap();
+                look = look.equipped(gear);
+            }
+            let (world, rig, _, meshes) = spawn_one(&look);
+            let skirt = rig.skirt_layers[0];
+            assert!(rig.hip_garments.iter().any(|p| p.follows_belt(skirt)));
+            let at = world.get::<Transform>(skirt).unwrap().compute_affine();
+            let points: Vec<_> = points_under(&world, &meshes, skirt)
+                .into_iter()
+                .map(|p| at.transform_point3(p))
+                .collect();
+            assert_skirt_meets_emitted_belt(&world, &rig, &meshes, &points);
+        }
+    }
+}
+
 /// Compare the actual sewn edge to the emitted torso shell at the same
 /// height and direction. A lower hip-band sample is not a belt seam.
 fn assert_skirt_meets_emitted_belt(

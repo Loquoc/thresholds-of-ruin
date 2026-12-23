@@ -117,21 +117,30 @@ impl Figure {
     }
 
     /// A plain continuous lower garment can hang from the fitted torso belt.
-    /// Separate overlays, custom seams and layered gowns own their attachments.
+    /// A separately cut skirt can explicitly claim that same attachment;
+    /// raised seams, lower overlays and layered gowns keep their own supports.
     fn fitted_belt_skirt(&self) -> bool {
         self.outfit.belt
             && self.outfit.robe.is_none()
-            && self.outfit.outer.is_none()
             && self.look.equipment.outerwear().is_none()
             && self.outfit.details.hip.is_none()
             && !self.fitted_robe
             && self.tassets.is_none()
             && self.outfit.skirt.is_some_and(|skirt| {
                 !skirt.sheer
-                    && !skirt.cutaway
-                    && skirt.waistline.is_none()
-                    && skirt.center_panel.is_none()
                     && skirt.layers.iter().all(Option::is_none)
+                    && match skirt.waist {
+                        SkirtWaist::Belt => matches!(
+                            self.outfit.outer,
+                            None | Some(Outer::Shell { peplum: None, .. })
+                        ),
+                        SkirtWaist::Natural => {
+                            self.outfit.outer.is_none()
+                                && !skirt.cutaway
+                                && skirt.center_panel.is_none()
+                        }
+                        SkirtWaist::Level(_) => false,
+                    }
             })
     }
 
@@ -1906,7 +1915,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         )
         .with_hem(skirt.hem);
         surface.paired = skirt.center_panel.is_some();
-        if surface.paired || skirt.waistline.is_some() {
+        if surface.paired || skirt.waist != SkirtWaist::Natural {
             let seam = (0..=64)
                 .map(|k| {
                     let angle = k as f32 * TAU / 64.0;

@@ -531,7 +531,7 @@ fn needs_independent_panel(skirt: Skirt) -> bool {
         || skirt.swing_ease != 0.0
         || skirt.leg_relief.is_some()
         || skirt.center_panel.is_some()
-        || skirt.waistline.is_some()
+        || skirt.waist != SkirtWaist::Natural
         || skirt.layers.iter().any(Option::is_some)
 }
 

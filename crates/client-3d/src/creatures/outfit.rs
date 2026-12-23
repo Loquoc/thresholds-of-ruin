@@ -655,6 +655,17 @@ impl Layer {
     }
 }
 
+/// Author the waist attachment independently of the cut at the hem.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SkirtWaist {
+    /// Default body-fitted waist (including the raised paired gown seam).
+    Natural,
+    /// A custom, level seam attached to the hips.
+    Level(f32),
+    /// Sew a separately shaped panel to the wearer's fitted belt.
+    Belt,
+}
+
 /// A free cloth panel, including the construction that travels with it.
 /// Recipes start from [`Skirt::PLAIN`] and set what differs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -670,8 +681,7 @@ pub(crate) struct Skirt {
     pub(super) leg_relief: Option<skirt_motion::LegRelief>,
     /// Narrow central drape between a pair of thigh openings, angular half-width.
     pub center_panel: Option<f32>,
-    /// Explicit level waist seam; otherwise paired panels use the raised royal cut.
-    pub waistline: Option<f32>,
+    pub waist: SkirtWaist,
     pub hem: Hem,
     /// How full it flares, 1 the ordinary cut.
     pub fullness: f32,
@@ -687,13 +697,16 @@ pub(crate) struct Skirt {
 
 impl Skirt {
     pub fn waist_height(self, angle: f32) -> f32 {
-        self.waistline.unwrap_or_else(|| {
-            if self.center_panel.is_some() {
+        match self.waist {
+            SkirtWaist::Level(height) => height,
+            // An independently shaped panel retains its level body seam
+            // if another garment owns the equipped belt.
+            SkirtWaist::Belt => 0.04,
+            SkirtWaist::Natural if self.center_panel.is_some() => {
                 0.135 - 0.075 * angle.cos().max(0.0).powi(4)
-            } else {
-                0.04
             }
-        })
+            SkirtWaist::Natural => 0.04,
+        }
     }
 
     pub const PLAIN: Skirt = Skirt {
@@ -705,7 +718,7 @@ impl Skirt {
         swing_ease: 0.0,
         leg_relief: None,
         center_panel: None,
-        waistline: None,
+        waist: SkirtWaist::Natural,
         hem: Hem::Even,
         fullness: 1.0,
         panel: None,

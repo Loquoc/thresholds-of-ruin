@@ -522,6 +522,12 @@ fn portrait(l: &Look) -> Option<Portrait> {
     }
     use CreatureModel::*;
     let (lip, shadow, smile, arch) = match l.model {
+        Vampire => (
+            Vec3::new(0.41, 0.033, 0.095),
+            Vec3::new(0.20, 0.105, 0.22),
+            0.004,
+            0.006,
+        ),
         Giant => (
             Vec3::new(0.56, 0.107, 0.093),
             Vec3::new(0.31, 0.103, 0.051),
@@ -1418,7 +1424,15 @@ mod hobgoblin_portrait_tests {
     #[test]
     fn dungeon_portraits_lift_both_outer_corners_and_keep_the_iris_visible() {
         use CreatureModel::*;
-        for model in [Giant, Fairy, Drider, DarkAngel, DarkElf, HornedReaper] {
+        for model in [
+            Giant,
+            Fairy,
+            Drider,
+            DarkAngel,
+            DarkElf,
+            HornedReaper,
+            Vampire,
+        ] {
             let l = Look::preview_adjusted(model, 7, |v| v.woman = true);
             assert!(portrait(&l).is_some());
             assert!(portrait(&Look::preview_adjusted(model, 7, |v| v.woman = false)).is_none());
