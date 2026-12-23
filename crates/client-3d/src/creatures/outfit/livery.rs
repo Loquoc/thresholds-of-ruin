@@ -106,7 +106,7 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         .unwrap_or(drape.color);
     }
     match &mut outfit.head {
-        Headwear::Hood { color, .. } | Headwear::HoodDown(color) => {
+        Headwear::Hood { color, .. } | Headwear::HoodDown(color) | Headwear::FoldedCap(color) => {
             *color = cloth.unwrap_or(*color)
         }
         Headwear::Tricorn { color, trim } | Headwear::WitchHat { color, band: trim } => {
@@ -321,9 +321,9 @@ fn dye_trimmings(
                 *metal = trim.unwrap_or(*metal);
                 *gem = field.unwrap_or(*gem);
             }
-            Earrings::Drops { metal } | Earrings::Hoops { metal } => {
-                *metal = trim.unwrap_or(*metal)
-            }
+            Earrings::Drops { metal }
+            | Earrings::Hoops { metal }
+            | Earrings::SizedHoops { metal, .. } => *metal = trim.unwrap_or(*metal),
         }
     }
     if let Some(FaceJewelry::NoseRing { metal, .. }) = &mut pieces.face_jewelry {

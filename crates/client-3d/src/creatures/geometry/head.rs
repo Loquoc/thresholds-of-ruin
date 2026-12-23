@@ -45,7 +45,10 @@ impl Recipe {
             finish: Finish {
                 headwear: outfit.head,
                 neck_band: outfit.trimmings.neck,
-                earrings: outfit.trimmings.earrings,
+                earrings: outfit
+                    .trimmings
+                    .earrings
+                    .filter(|_| !outfit.head.covers_ears()),
                 face_jewelry: outfit
                     .trimmings
                     .face_jewelry
@@ -487,6 +490,7 @@ impl Recipe {
                     }
                     Headwear::Crown { metal, gem } => headwear_parts::crown(p, metal, gem),
                     Headwear::Bare => {}
+                    Headwear::FoldedCap(linen) => headwear_parts::folded_cap(p, linen),
                     Headwear::Tricorn { color, trim } => headwear_parts::tricorn(p, color, trim),
                     Headwear::WitchHat { color, band } => headwear_parts::witch_hat(p, color, band),
                     Headwear::Wreath(color) => headwear_parts::wreath(p, color),
@@ -497,12 +501,17 @@ impl Recipe {
                     Headwear::Veiled { cap, veil } => headwear_parts::veiled(p, cap, veil),
                 }
                 if let Some(recipe) = earrings {
-                    accessory_parts::earrings(
-                        p,
-                        recipe,
-                        &face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll)).form,
-                        EarAnatomy::default(),
-                    );
+                    if let Some(site) = dungeon_parts::ear_lobe_site(l) {
+                        accessory_parts::mesh_earrings(p, recipe, site);
+                    } else {
+                        accessory_parts::earrings(
+                            p,
+                            recipe,
+                            &face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll))
+                                .form,
+                            EarAnatomy::default(),
+                        );
+                    }
                 }
                 match style {
                     Style::Hero => {}
@@ -1498,6 +1507,46 @@ mod earring_tests {
                 Recipe::resolve(&restored).finish.face_jewelry,
                 Some(jewelry)
             );
+        }
+    }
+
+    #[test]
+    fn dungeon_native_head_adornments_follow_outfit_ownership() {
+        for species in [
+            CreatureModel::Goblin,
+            CreatureModel::Drider,
+            CreatureModel::Imp,
+        ] {
+            let base = Look::preview_adjusted(species, 31, |_| {});
+            let native = Recipe::resolve(&base);
+            let jewelry = native.finish.earrings.expect("native ear hoops");
+            assert!(matches!(jewelry, Earrings::SizedHoops { .. }));
+            let commoner = base.clone().dressed(Wardrobe::Commoner);
+            assert!(Recipe::resolve(&commoner).finish.earrings.is_none());
+            assert_ne!(native.key(&base), Recipe::resolve(&commoner).key(&commoner));
+            if species == CreatureModel::Goblin {
+                assert!(matches!(native.finish.headwear, Headwear::FoldedCap(_)));
+                assert_eq!(Recipe::resolve(&commoner).finish.headwear, Headwear::Bare);
+                let mut control = base.clone();
+                let mut outfit = Outfit::native(&control);
+                outfit.head = Headwear::Bare;
+                control.outfit = Some(outfit);
+                assert_ne!(native.key(&base), Recipe::resolve(&control).key(&control));
+                assert!(head_count(&base) > head_count(&control));
+            }
+            let restored = commoner.dressed(Wardrobe::Native);
+            assert_eq!(Recipe::resolve(&restored).key(&restored), native.key(&base));
+            for (name, covered) in [("helm", true), ("plumed-helmet", true), ("fedora", false)] {
+                let mut equipment = Equipment::default();
+                equipment.select(name).unwrap();
+                let worn = base.clone().equipped(equipment);
+                assert_eq!(
+                    Recipe::resolve(&worn).finish.earrings,
+                    (!covered).then_some(jewelry)
+                );
+                let restored = worn.equipped(Equipment::default());
+                assert_eq!(Recipe::resolve(&restored).key(&restored), native.key(&base));
+            }
         }
     }
 

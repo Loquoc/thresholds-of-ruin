@@ -681,7 +681,10 @@ pub(super) fn hooded(l: &Look) -> bool {
         Headwear::Equipment(kind) => kind.covers_scalp(),
         head => matches!(
             head,
-            Headwear::Hood { .. } | Headwear::Helm | Headwear::WingedHelm { .. }
+            Headwear::Hood { .. }
+                | Headwear::Helm
+                | Headwear::WingedHelm { .. }
+                | Headwear::FoldedCap(_)
         ),
     }
 }

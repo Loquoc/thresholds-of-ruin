@@ -176,6 +176,8 @@ pub(crate) enum Headwear {
     HoodDown(Vec3),
     /// A closed plumed helm.
     Helm,
+    /// A soft linen cap with a folded tip and three rolled brim bands.
+    FoldedCap(Vec3),
     /// A pirate's three-cornered hat, its brim turned up and edged.
     Tricorn {
         color: Vec3,
@@ -772,9 +774,22 @@ pub(crate) struct Heraldry {
 /// Outfit-owned ear jewellery. Geometry kind and materials are explicit cache inputs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Earrings {
-    GemDrops { metal: Vec3, gem: Vec3 },
-    Drops { metal: Vec3 },
-    Hoops { metal: Vec3 },
+    GemDrops {
+        metal: Vec3,
+        gem: Vec3,
+    },
+    Drops {
+        metal: Vec3,
+    },
+    Hoops {
+        metal: Vec3,
+    },
+    /// Authored larger rings use the same anatomy-dependent attachment.
+    SizedHoops {
+        metal: Vec3,
+        radius: f32,
+        thickness: f32,
+    },
 }
 
 /// Face jewelry belongs to an outfit, not to the wearer's skull. The

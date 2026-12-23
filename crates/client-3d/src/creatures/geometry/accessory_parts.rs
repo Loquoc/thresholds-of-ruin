@@ -490,12 +490,21 @@ pub(super) fn earrings(
     form: &crate::sdf::Sculpt,
     anatomy: EarAnatomy,
 ) {
-    match recipe {
-        Earrings::GemDrops { metal, gem } => {
-            for side in [-1.0, 1.0] {
-                let Some(mount) = anatomy.attachment(form, side) else {
-                    continue;
-                };
+    let mounts = [-1.0, 1.0].map(|side| anatomy.attachment(form, side));
+    earrings_on_mounts(p, recipe, mounts);
+}
+
+pub(super) fn mesh_earrings(p: &mut Parts, recipe: Earrings, site: Vec2) {
+    let mounts = [-1.0, 1.0].map(|side| EarAttachment::front_lobe(&p.skin, site, side));
+    earrings_on_mounts(p, recipe, mounts);
+}
+
+/// The resolved outfit supplies jewelry; the resolved anatomy supplies
+/// mount and orientation. All designs use the same attachment frame.
+fn earrings_on_mounts(p: &mut Parts, recipe: Earrings, mounts: [Option<EarAttachment>; 2]) {
+    for mount in mounts.into_iter().flatten() {
+        match recipe {
+            Earrings::GemDrops { metal, gem } => {
                 let at = mount.surface + mount.outward * 0.002;
                 p.gold
                     .prism(at, at - Vec3::Y * 0.035, 0.002, 0.002, 5, metal, 0.0);
@@ -514,12 +523,7 @@ pub(super) fn earrings(
                     gem,
                 );
             }
-        }
-        Earrings::Drops { metal } => {
-            for side in [-1.0, 1.0] {
-                let Some(mount) = anatomy.attachment(form, side) else {
-                    continue;
-                };
+            Earrings::Drops { metal } => {
                 p.gold.blob(
                     mount.surface + mount.outward * 0.002 - Vec3::Y * 0.014,
                     Vec3::new(0.006, 0.014, 0.004),
@@ -528,24 +532,38 @@ pub(super) fn earrings(
                     metal,
                 );
             }
-        }
-        Earrings::Hoops { metal } => {
-            for side in [-1.0, 1.0] {
-                let Some(mount) = anatomy.attachment(form, side) else {
-                    continue;
-                };
-                p.gold.torus(
-                    mount.surface + mount.outward * 0.003 - Vec3::Y * 0.012,
-                    Vec3::X,
-                    0.012,
-                    0.003,
-                    10,
-                    3,
-                    metal,
-                );
+            Earrings::Hoops { metal } => {
+                hoop(p, mount, metal, 0.012, 0.003, 10, 3);
+            }
+            Earrings::SizedHoops {
+                metal,
+                radius,
+                thickness,
+            } => {
+                hoop(p, mount, metal, radius, thickness, 12, 4);
             }
         }
     }
+}
+
+fn hoop(
+    p: &mut Parts,
+    mount: EarAttachment,
+    metal: Vec3,
+    radius: f32,
+    thickness: f32,
+    segments: usize,
+    sides: usize,
+) {
+    p.gold.torus(
+        mount.surface + mount.outward * (thickness * mount.hoop_standoff) - Vec3::Y * radius,
+        mount.hoop_axis,
+        radius,
+        thickness,
+        segments,
+        sides,
+        metal,
+    );
 }
 
 #[cfg(test)]

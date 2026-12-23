@@ -99,6 +99,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
         }
         Goblin => {
+            o.head = Headwear::FoldedCap(Vec3::new(0.91, 0.79, 0.48));
+            o.trimmings.earrings = Some(Earrings::SizedHoops {
+                metal: GILT,
+                radius: 0.025,
+                thickness: 0.005,
+            });
             o.tunic = hide;
             o.bodice.edge = brass;
             o.bodice.support = Support::Structured;
@@ -141,6 +147,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.support = Support::Structured;
             o.belt = true;
             if l.model == Imp {
+                o.trimmings.earrings = Some(Earrings::SizedHoops {
+                    metal: GILT,
+                    radius: 0.023,
+                    thickness: 0.005,
+                });
                 if l.v.woman {
                     o.bodice.cover = Cover::Bikini;
                     o.bodice.cut = Neckline::Closed;
@@ -162,6 +173,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     ..Skirt::PLAIN
                 });
             } else {
+                o.trimmings.earrings = Some(Earrings::SizedHoops {
+                    metal: GILT,
+                    radius: 0.029,
+                    thickness: 0.006,
+                });
                 // Drider waist plates meet a pointed belt. The harness sits
                 // above a fitted bodice and releases with its armor slot.
                 o.tunic = l.cloth;

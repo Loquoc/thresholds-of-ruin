@@ -64,6 +64,34 @@ impl FaceClearance {
     }
 }
 
+/// The native folded linen cap is a removable headwear recipe.
+pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
+    let path = [
+        Vec3::Y * 0.211,
+        Vec3::Y * 0.27,
+        Vec3::new(-0.026, 0.307, -0.017),
+        Vec3::new(-0.097, 0.352, -0.046),
+        Vec3::new(-0.074, 0.412, -0.081),
+    ];
+    p.matte.tube(
+        &path,
+        &[0.139, 0.127, 0.11, 0.067, 0.013].map(Vec2::splat),
+        9,
+        &|_, _, t| linen * (0.82 + 0.22 * t),
+    );
+    for k in 0..3 {
+        p.matte.torus(
+            Vec3::Y * (0.216 + k as f32 * 0.018),
+            Vec3::Y,
+            0.135 - k as f32 * 0.004,
+            0.014,
+            22,
+            5,
+            linen * (0.9 + k as f32 * 0.04),
+        );
+    }
+}
+
 /// A three-cornered hat: a rounded crown, a brim turned up on three sides
 /// into walls dipping between their corners, and a gilt edge along them.
 pub(super) fn tricorn(p: &mut Parts, color: Vec3, trim: Vec3) {
