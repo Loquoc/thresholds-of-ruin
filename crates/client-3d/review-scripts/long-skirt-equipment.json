@@ -1,0 +1,521 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    740,
+    620
+  ],
+  "actors": [
+    {
+      "id": "maiden",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "maiden",
+      "equipment": [
+        "plate-mail"
+      ],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sarong",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "sarong",
+      "equipment": [
+        "plate-mail"
+      ],
+      "position": [
+        4,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "tavern",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "tavern",
+      "equipment": [
+        "plate-mail"
+      ],
+      "position": [
+        8,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "juliet",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "juliet",
+      "equipment": [
+        "plate-mail"
+      ],
+      "position": [
+        12,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "pirate",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "pirate",
+      "equipment": [
+        "plate-mail"
+      ],
+      "position": [
+        16,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "maiden",
+      "position": [
+        0.15,
+        0.95,
+        3.1
+      ],
+      "target": [
+        0,
+        0.3,
+        0.42
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "sarong",
+      "position": [
+        4.15,
+        0.95,
+        3.1
+      ],
+      "target": [
+        4,
+        0.3,
+        0.42
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "tavern",
+      "position": [
+        8.15,
+        0.95,
+        3.1
+      ],
+      "target": [
+        8,
+        0.3,
+        0.42
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "juliet",
+      "position": [
+        12.15,
+        0.95,
+        3.1
+      ],
+      "target": [
+        12,
+        0.3,
+        0.42
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "pirate",
+      "position": [
+        16.15,
+        0.95,
+        3.1
+      ],
+      "target": [
+        16,
+        0.3,
+        0.42
+      ],
+      "fov_degrees": 36
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "maiden",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "sarong",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "tavern",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "juliet",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "pirate",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "maiden",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "sarong",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "tavern",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "juliet",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "actor": "pirate",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 38,
+      "actor": "maiden",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "apron"
+        ]
+      }
+    },
+    {
+      "tick": 38,
+      "actor": "sarong",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "apron"
+        ]
+      }
+    },
+    {
+      "tick": 38,
+      "actor": "tavern",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "apron"
+        ]
+      }
+    },
+    {
+      "tick": 38,
+      "actor": "juliet",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "apron"
+        ]
+      }
+    },
+    {
+      "tick": 38,
+      "actor": "pirate",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "apron"
+        ]
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "maiden",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "sarong",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "tavern",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "juliet",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "pirate",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "maiden",
+      "name": "maiden-8"
+    },
+    {
+      "tick": 8,
+      "camera": "sarong",
+      "name": "sarong-8"
+    },
+    {
+      "tick": 8,
+      "camera": "tavern",
+      "name": "tavern-8"
+    },
+    {
+      "tick": 8,
+      "camera": "juliet",
+      "name": "juliet-8"
+    },
+    {
+      "tick": 8,
+      "camera": "pirate",
+      "name": "pirate-8"
+    },
+    {
+      "tick": 25,
+      "camera": "maiden",
+      "name": "maiden-25"
+    },
+    {
+      "tick": 25,
+      "camera": "sarong",
+      "name": "sarong-25"
+    },
+    {
+      "tick": 25,
+      "camera": "tavern",
+      "name": "tavern-25"
+    },
+    {
+      "tick": 25,
+      "camera": "juliet",
+      "name": "juliet-25"
+    },
+    {
+      "tick": 25,
+      "camera": "pirate",
+      "name": "pirate-25"
+    },
+    {
+      "tick": 42,
+      "camera": "maiden",
+      "name": "maiden-42"
+    },
+    {
+      "tick": 42,
+      "camera": "sarong",
+      "name": "sarong-42"
+    },
+    {
+      "tick": 42,
+      "camera": "tavern",
+      "name": "tavern-42"
+    },
+    {
+      "tick": 42,
+      "camera": "juliet",
+      "name": "juliet-42"
+    },
+    {
+      "tick": 42,
+      "camera": "pirate",
+      "name": "pirate-42"
+    },
+    {
+      "tick": 62,
+      "camera": "maiden",
+      "name": "maiden-62"
+    },
+    {
+      "tick": 62,
+      "camera": "sarong",
+      "name": "sarong-62"
+    },
+    {
+      "tick": 62,
+      "camera": "tavern",
+      "name": "tavern-62"
+    },
+    {
+      "tick": 62,
+      "camera": "juliet",
+      "name": "juliet-62"
+    },
+    {
+      "tick": 62,
+      "camera": "pirate",
+      "name": "pirate-62"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

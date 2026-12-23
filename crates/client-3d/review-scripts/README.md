@@ -95,6 +95,16 @@ with a free left palm, a second weapon and a shield. The free palm
 reaches the uncovered scalp, but the occupied grips stay in their
 ordinary equipment poses. Compare the front and oblique scratch frames.
 
+[Maiden skirt motion](maiden-skirt-motion.json) reviews the fitted upper
+panel and split hem on slender and sturdy bodies at rest, through a step,
+on stopping, and during the dramatic death pose.
+[Long-skirt contact](long-skirt-contact.json) checks the Juliet, Pirate,
+Sarong and Tavern wardrobes at rest and during walking on matched bodies.
+[Long-skirt equipment](long-skirt-equipment.json) repeats contact review on
+sturdy wearers with plate mail and after a live apron swap. Check the retained
+cloth against the armor, the intentional openings and the independent
+apron attachment; these are visual inspections, not image-golden assertions.
+
 [Orc held idle](orc-held-idle.json) compares a two-handed idle fidget with
 empty hands, a primary weapon, two weapons, and a shield.
 [One-hand idle](one-hand-idle.json) compares a Wraith's reaching palm and
