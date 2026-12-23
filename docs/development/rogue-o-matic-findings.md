@@ -3200,3 +3200,60 @@ Findings:
 - Aquators strip worn armor and left several bots naked by floor 15.
 - Open issues: Rattlesnake bursts on floor 4, deaths to two three-strike foes
   on deep floors, and level-drain handling.
+
+## Footwork, floor plans and the corner rule (fresh seeds 82001–82040)
+
+This revision changes the Python policy and client only. The previous policy and
+client from `7759d323` and the revised pair played the same 40 seeds against the
+same release server. None of these seeds was used during development. Seeds
+81001–81020 remain unplayed.
+
+| | Previous | Revised |
+| --- | --- | --- |
+| Victories | 1 | 6 |
+| Reached the Amulet | 2 | 6 |
+| Mean deepest floor | 15.5 | 20.4 |
+| Median deepest floor | 17 | 20 |
+| Ticks per floor | 44,800 | 34,000 |
+
+The paired difference in deepest floor averages 4.9 with a standard error of
+1.1. The revised bot went deeper on 26 seeds and less deep on six. Its lead in
+victories is less certain: no seed was won by both, so the split is six to one.
+One revised game (82030) ended with a readiness timeout on floor 15 while the
+player had full Health. The clock advanced 12 ticks into a started swing and
+stopped. A second game on that seed did not repeat it. This resembles the
+earlier readiness timeouts recorded above, whose cause is still open. It counts
+as floor 15 in the table.
+
+What changed:
+
+- **Corner rule.** The client required both sides of a diagonal to be clear. The
+  server requires one, for steps and for level melee. The old client missed
+  shortcuts and expected safety behind corners that gave none.
+- **Footwork.** [The planner](../../scripts/rogue_tactics.py) searches short
+  sequences of steps, waits and swings against foes near contact. Every melee
+  weapon has the same base timing, so at Speed 2 the player swings in 72 ticks
+  and steps in 100. A foe that has to follow must step before it can swing.
+  Retreating one square and striking on its arrival lets the player hit
+  Speed 0 and 1 monsters almost for free. Against Speed 2 the two blows tie, and
+  recorded games showed the foe winning about two thirds of those ties. At
+  Speed 3 the foe strikes first. The ring of dexterity adds Speed and breaks the
+  Speed 2 tie, so it now ranks first.
+- **Floor plan.** [The layout model](../../scripts/rogue_layout.py) uses the
+  published three-by-three grid of rooms to find which slots can still hold the
+  missing staircase. Exploration prefers frontiers near them, and searches start
+  with walls that face them. In recorded games all 33 hidden doors found in room
+  walls lay in the walls this predicts.
+- **Species table.** Seven monsters had the wrong Speed: bat, kestrel,
+  rattlesnake, quagga, black unicorn, nymph and leprechaun.
+- **Refused steps.** An unseen body can make the server refuse a step. The bot
+  now avoids that square for a while and replans. Previously the run ended.
+- **Food scouting is off by default.** It found about one portion per 161,000
+  ticks, against 114,000 for ordinary exploration.
+
+The step-and-strike result is also a balance observation about the scenario. A
+player who always gives ground takes almost no damage from slow monsters.
+
+Still open: fights with several foes below floor 20, damage from invisible
+phantoms, healing while in contact with a heavy hitter, and choosing a melee
+weapon before a pursuer arrives.

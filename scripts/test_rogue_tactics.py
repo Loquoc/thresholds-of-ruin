@@ -8,13 +8,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 # The planner uses the pure Python client, which loads without the native extension.
 sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
-from tor_client_bot import FloorMap, Move
-from rogue_combat import MELEE_PROFILES, SPECIES_THREAT
-from rogue_layout import COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, frontier_scores, hidden_doorway_walls, mapped_rooms
-from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY
-from rogue_player import Adventurer
-from rogue_policy_fixture import player_turn, tile
-from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed
+from tor_client_bot import FloorMap, Move  # noqa: E402
+from rogue_combat import MELEE_PROFILES, SPECIES_THREAT  # noqa: E402
+from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
+from rogue_layout import COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, frontier_scores, hidden_doorway_walls, mapped_rooms  # noqa: E402
+from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
+from rogue_player import Adventurer  # noqa: E402
+from rogue_policy_fixture import player_turn, tile  # noqa: E402
+from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
 
 
 def catalog_species() -> dict[str, dict]:
@@ -191,6 +192,35 @@ class FootworkPolicyTests(unittest.TestCase):
         action, reason = player.choose(turn)
         self.assertEqual((action.direction.offset, reason), ((1, 0, 0), "engage_blocker"))
 
+    def test_the_objective_carrier_leaves_by_the_stairs_underfoot_instead_of_fighting(self):
+        cells = [cell for cell in open_floor() if cell["key"] != "0,0"] + [{**tile(0, 0), "stairs_up": True}]
+        for identity, expected in ((DEFAULT_OBJECTIVE_IDENTITY, "retreat_upstairs"), ("item.amulet.other", None)):
+            with self.subTest(identity=identity):
+                prize = {"id": "prize", "name": "prize", "class": "amulet", "identity": identity, "quantity": 1,
+                         "identified": True}
+                player = self.player()
+                turn = seen(cells, [creature("yeti", 1)], combat={"hp": 60, "max_hp": 60}, inventory=[prize])
+                player.observe(turn)
+                action, reason = player.choose(turn)
+                self.assertEqual(reason == "retreat_upstairs", expected is not None, (action, reason))
+
+    def test_a_weak_player_eats_before_fighting_on(self):
+        ration = {"id": "ration", "name": "ration", "class": "food", "identity": "item.food.ration", "quantity": 1,
+                  "identified": True}
+        for health, eats in ((60, True), (3, False)):
+            with self.subTest(health=health):
+                player = self.player()
+                turn = seen(open_floor(), [creature("yeti", 1)], combat={"hp": health, "max_hp": 60},
+                            inventory=[ration], stats={"nutrition": {"hunger": "weak"}},
+                            interactions={"inventory": [{"item": "ration", "edible": True}]})
+                self.assertEqual(turn.hunger, "weak")
+                player.observe(turn)
+                self.assertEqual(player.choose(turn)[1] == "eat", eats)
+
+    def test_a_ring_of_dexterity_is_worth_more_than_slow_digestion(self):
+        self.assertGreater(_NORMAL_RING_RANKS["item.ring.ring-dexterity"],
+                           _NORMAL_RING_RANKS["item.ring.ring-slow-digestion"])
+
     def test_an_unseen_attack_in_a_dead_end_does_not_return_to_searching(self):
         player = self.player(depth=19)
         pocket = [tile(x, 0) for x in range(0, 7)] + [tile(x, y, wall=True) for x in range(0, 7) for y in (-1, 1)]
@@ -240,6 +270,26 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue(any(x == 8 for x, _ in walls))
         self.assertTrue(any(y == 4 for _, y in walls))
         self.assertFalse(any(x == -1 or y == -1 for x, y in walls))
+
+    def test_an_explored_room_is_searched_along_its_likely_walls_first(self):
+        # The room sits in the north-west corner, so its west and north walls cannot hide a door.
+        cells = [*self.room(0, 0, 9, 5), tile(77, 20, wall=True)]
+        cells = [{**cell, "position": {**cell["position"], "x": cell["position"]["x"] - 1,
+                                       "y": cell["position"]["y"] - 1}} for cell in cells]
+        ability = {"id": "rogue.search", "name": "Search", "basic_attack": False, "target_kind": "self_only",
+                   "reach": {"kind": "self_only"}, "cooldown_remaining": 0, "cost": None}
+        turn = player_turn(cells, abilities=[ability])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        player.observe(turn)
+        memory = player.maps[1]
+        memory.visited.update(memory.cells)
+        likely = hidden_doorway_walls(memory, 0)
+        player.search_history.wall_searches.update({key: 3 for key, cell in memory.cells.items() if cell.wall})
+        action, reason = player.choose(turn)
+        self.assertEqual(reason, "search")
+        self.assertIsInstance(action, Move)
+        x, y = action.direction.offset[:2]
+        self.assertTrue(x > 0 or y > 0, (action, sorted(memory.coordinates(key)[1:] for key in likely)))
 
     def test_frontiers_near_an_unmapped_slot_score_better(self):
         cells = [*self.room(0, 0, 10, 6, stairs=True), tile(77, 20, wall=True)]
