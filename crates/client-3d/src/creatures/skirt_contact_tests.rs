@@ -115,18 +115,28 @@ pub(super) fn front_depth(mesh: &[[Vec3; 3]], x: f32, y: f32) -> Option<f32> {
         .reduce(f32::max)
 }
 
-fn long_skirt_knee_sweep(
-    look: &Look,
-    seed: u64,
-    ticks: &[usize],
-    heights: &[i32],
-) -> (f32, (usize, f32, f32), usize) {
+#[derive(Debug, Default)]
+struct UpperCoverage {
+    // [rest or motion][left or right]
+    body: [[usize; 2]; 2],
+    cloth: [[usize; 2]; 2],
+}
+
+struct SkirtSweep {
+    peak: f32,
+    worst: (usize, f32, f32),
+    sampled_body: usize,
+    coverage: UpperCoverage,
+}
+
+fn long_skirt_knee_sweep(look: &Look, seed: u64, ticks: &[usize], heights: &[i32]) -> SkirtSweep {
     let (mut world, root) = spawn_fixture(look, seed);
     let mut advance = crate::review_script::animation_schedule();
     let mut velocity = Vec3::ZERO;
     let mut peak = 0.0_f32;
     let mut sampled_body = 0;
     let mut worst = (0, 0.0, 0.0);
+    let mut coverage = UpperCoverage::default();
     for tick in 0..=27 {
         world.resource_mut::<Time>().advance_by(if tick == 0 {
             Duration::ZERO
@@ -158,16 +168,29 @@ fn long_skirt_knee_sweep(
         assert!(cloth.len() > 100);
         // Do not sample the deliberate center split or the boots below
         // the hem. Measure the forward leg against the actual front panel.
-        for xi in [-15, -12, -9, 9, 12, 15] {
+        for xi in [-15_i32, -12, -9, 9, 12, 15] {
             for &yi in heights {
                 let x = xi as f32 * 0.01 + 0.0003;
                 let y = yi as f32 * 0.01 + 0.0004;
                 let Some(leg) = front_depth(&body, x, y) else {
                     continue;
                 };
+                // The upper front of a long skirt is closed on both
+                // sides; sample inside its side seam and well above
+                // the split. A missing cloth ray is a failure, not a
+                // way to reduce the measured penetration.
+                let upper = yi >= -13 && xi.abs() <= 12;
+                let phase = usize::from(tick > 2);
+                let side = usize::from(xi > 0);
+                if upper {
+                    coverage.body[phase][side] += 1;
+                }
                 let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
-                    continue; // Some opening is authored at the seam.
+                    continue; // Lower openings can be authored.
                 };
+                if upper {
+                    coverage.cloth[phase][side] += 1;
+                }
                 sampled_body += 1;
                 if leg - skirt > peak {
                     peak = leg - skirt;
@@ -176,7 +199,12 @@ fn long_skirt_knee_sweep(
             }
         }
     }
-    (peak, worst, sampled_body)
+    SkirtSweep {
+        peak,
+        worst,
+        sampled_body,
+        coverage,
+    }
 }
 
 #[test]
@@ -187,8 +215,12 @@ fn native_medusa_skirt_clears_the_knee_sweep() {
             v.woman = true;
             v.build = build;
         });
-        let (peak, worst, sampled_body) =
-            long_skirt_knee_sweep(&look, 7, &[12, 16, 18, 22, 27], &[-38, -33, -28, -23]);
+        let SkirtSweep {
+            peak,
+            worst,
+            sampled_body,
+            ..
+        } = long_skirt_knee_sweep(&look, 7, &[12, 16, 18, 22, 27], &[-38, -33, -28, -23]);
         assert!(sampled_body >= 65, "no useful body and cloth samples");
         if peak > 0.045 {
             failures.push(format!(
@@ -214,7 +246,12 @@ fn courtier_close_skirt_covers_upper_legs_at_rest_and_through_a_step() {
                 }),
             )
             .dressed(Wardrobe::Courtier);
-            let (peak, worst, sampled_body) = long_skirt_knee_sweep(
+            let SkirtSweep {
+                peak,
+                worst,
+                sampled_body,
+                ..
+            } = long_skirt_knee_sweep(
                 &look,
                 42,
                 &[0, 2, 12, 16, 18, 22, 27],
@@ -225,6 +262,81 @@ fn courtier_close_skirt_covers_upper_legs_at_rest_and_through_a_step() {
                 failures.push(format!(
                     "Courtier woman={woman} build={build}: leg penetration {peak:.3} at {worst:?}"
                 ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn long_front_panels_clear_the_upper_legs_across_clothing_recipes() {
+    let mut failures = Vec::new();
+    for wardrobe in [
+        Wardrobe::Maiden,
+        Wardrobe::Sarong,
+        Wardrobe::Tavern,
+        Wardrobe::Juliet,
+        Wardrobe::Pirate,
+    ] {
+        for woman in [false, true] {
+            for build in [0, 1, 2] {
+                let look = Look::with_choice(
+                    CreatureModel::Human,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                )
+                .dressed(wardrobe);
+                let ticks = &[0, 2, 12, 16, 18, 22, 27];
+                // Measure the closed upper panel, not the intentional slit
+                // or the exposed leg beyond the shorter hem.
+                let heights = &[-18, -13, -8];
+                let SkirtSweep {
+                    peak,
+                    worst,
+                    sampled_body,
+                    coverage,
+                } = long_skirt_knee_sweep(&look, 42, ticks, heights);
+                assert!(sampled_body >= 24, "exercise {wardrobe:?} upper front");
+                assert!(
+                    coverage.body.iter().flatten().all(|hits| *hits > 0),
+                    "exercise both sides at rest and in motion: {coverage:?}"
+                );
+                if coverage.body != coverage.cloth {
+                    failures.push(format!(
+                        "{wardrobe:?} woman={woman} build={build}: missing upper cloth {coverage:?}"
+                    ));
+                }
+                if peak > 0.03 {
+                    failures.push(format!(
+                        "{wardrobe:?} woman={woman} build={build}: leg penetration {peak:.3} at {worst:?}"
+                    ));
+                }
+                // A positive control on the full-length split recipe detects
+                // the old free-drape penetration without relying on pixels.
+                if wardrobe == Wardrobe::Maiden && woman && build == 2 {
+                    let mut free = look.clone();
+                    free.outfit
+                        .as_mut()
+                        .unwrap()
+                        .skirt
+                        .as_mut()
+                        .unwrap()
+                        .leg_relief = None;
+                    free.refresh_clothing_key();
+                    let SkirtSweep {
+                        peak: old_peak,
+                        sampled_body: old_samples,
+                        ..
+                    } = long_skirt_knee_sweep(&free, 42, ticks, heights);
+                    assert!(
+                        old_samples >= 24 && old_peak > 0.03,
+                        "free drape must reproduce the old intrusion: {old_peak:.3}"
+                    );
+                }
             }
         }
     }

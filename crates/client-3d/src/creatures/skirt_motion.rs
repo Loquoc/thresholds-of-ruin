@@ -443,6 +443,11 @@ impl LegRelief {
         ..Self::FITTED
     };
 
+    /// A close upper panel with a deliberately open lower front.
+    /// Give the thighs the same clearance as a closed skirt, but avoid
+    /// dragging the whole split hem forward with each shin.
+    pub const CLOSE_SPLIT: Self = Self::CLOSE.with_hem_yield(0.60);
+
     pub fn pose_weight(self, travel: f32) -> f32 {
         if self.follow_at_rest {
             1.0
@@ -935,7 +940,10 @@ mod tests {
         for (wardrobe, motion) in [
             (Wardrobe::Commoner, PanelMotion::Thigh),
             (Wardrobe::Courtier, PanelMotion::Relief(LegRelief::CLOSE)),
-            (Wardrobe::Maiden, PanelMotion::FreeDrape),
+            (
+                Wardrobe::Maiden,
+                PanelMotion::Relief(LegRelief::CLOSE_SPLIT),
+            ),
         ] {
             let look = Look::with_choice(
                 CreatureModel::Human,

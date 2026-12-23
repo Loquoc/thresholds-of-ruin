@@ -385,6 +385,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: print * 0.85,
                     length: 0.5,
                     split: 0.16,
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE_SPLIT),
                     trim: Some(print * 0.65),
                     cutaway: false,
                     ..Skirt::PLAIN
@@ -452,6 +453,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: skirt,
                     length: if fem { 0.62 } else { 0.5 },
                     split: 0.0,
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE),
                     trim: Some(skirt * 0.6),
                     cutaway: false,
                     ..Skirt::PLAIN
@@ -688,6 +690,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 skirt: Some(Skirt {
                     color: navy,
                     length: 0.8,
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE),
                     fullness: 1.15,
                     panel: Some((pale, 0.2)),
                     trim: Some(GILT),
@@ -889,6 +892,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: red,
                     length: 0.46,
                     split: 0.12,
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE_SPLIT),
                     hem: Hem::Points {
                         count: 5,
                         depth: 0.45,
@@ -941,6 +945,9 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 skirt: Some(Skirt {
                     color: teal,
                     length: 0.8,
+                    // Preserve the open hem, but keep the closed upper
+                    // panel clear of the thighs even at rest.
+                    leg_relief: Some(skirt_motion::LegRelief::CLOSE_SPLIT),
                     split: 0.24,
                     fullness: 1.15,
                     ..Skirt::PLAIN
