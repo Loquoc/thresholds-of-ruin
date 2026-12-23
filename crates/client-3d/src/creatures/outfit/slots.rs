@@ -172,6 +172,7 @@ impl GearPiece {
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
+                    result.replaces.add(WaistPanels);
                 }
                 if body.articulated_limbs() {
                     result.merge(Claims::new(
@@ -290,6 +291,19 @@ impl HoodMount {
     }
 }
 
+/// The leaf skirt decoration forms its own overlapping outer panels, not a
+/// belt accessory. Other hip details use their own fitted drape or mount.
+fn hip_detail_slot(detail: HipDecoration) -> Slot {
+    match detail {
+        HipDecoration::Leaves { .. } => Slot::WaistPanels,
+        HipDecoration::TunicTatters { .. }
+        | HipDecoration::Loincloth { .. }
+        | HipDecoration::RaggedApron { .. }
+        | HipDecoration::BucklePouch { .. }
+        | HipDecoration::TornHem { .. } => Slot::HipDetail,
+    }
+}
+
 fn inventory(o: &Outfit) -> Slots {
     use Slot::*;
     let mut present = Slots::of(&[InnerTop]);
@@ -350,12 +364,14 @@ fn inventory(o: &Outfit) -> Slots {
         (Baldric, o.baldric.is_some()),
         (Pouch, o.pouch.is_some()),
         (Garter, o.trimmings.garter.is_some()),
-        (HipDetail, o.details.hip.is_some()),
         (ForearmCloth, o.details.sleeve_tatters.is_some()),
     ] {
         if has_piece {
             present.add(slot);
         }
+    }
+    if let Some(detail) = o.details.hip {
+        present.add(hip_detail_slot(detail));
     }
     present
 }
@@ -439,6 +455,12 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(ArmholeTrim) {
         o.armhole_edge = None;
+    }
+    if o.details
+        .hip
+        .is_some_and(|detail| removed.has(hip_detail_slot(detail)))
+    {
+        o.details.hip = None;
     }
     if removed.has(ForearmCloth) {
         o.details.sleeve_tatters = None;
@@ -684,6 +706,61 @@ mod tests {
                     "{model:?}/{item}"
                 );
                 assert_eq!(outfit.details.hip, original.details.hip, "{model:?}/{item}");
+            }
+        }
+    }
+
+    #[test]
+    fn armor_waist_panels_replace_overlapping_leaf_panels_not_the_base_skirt() {
+        for model in [CreatureModel::Nymph, CreatureModel::Fairy] {
+            for woman in [false, true] {
+                let look = study(model, Wardrobe::Native, woman);
+                let original = Outfit::worn(&look);
+                assert!(matches!(
+                    original.details.hip,
+                    Some(HipDecoration::Leaves { .. })
+                ));
+                assert!(inventory(&original).has(WaistPanels));
+                for (name, item) in BodyItem::NAMES {
+                    let equipped = look.clone().equipped(gear(&[name]));
+                    let outfit = Outfit::worn(&equipped);
+                    assert_eq!(
+                        outfit.details.hip,
+                        original.details.hip.filter(|_| item.tassets().is_none()),
+                        "{model:?}/{name}"
+                    );
+                    assert!(outfit.skirt.is_some(), "{model:?}/{name}");
+                    assert_eq!(outfit.head, original.head, "{model:?}/{name}");
+                    assert_eq!(
+                        Outfit::worn(&equipped.equipped(Equipment::default())),
+                        original
+                    );
+                }
+                for name in ["t-shirt", "helm", "cloak"] {
+                    assert_eq!(
+                        Outfit::worn(&look.clone().equipped(gear(&[name])))
+                            .details
+                            .hip,
+                        original.details.hip,
+                        "{model:?}/{name}"
+                    );
+                }
+            }
+        }
+        // A hanging apron is not a competing waist panel; its geometry
+        // already fits over the resolved skirt stack.
+        for model in [CreatureModel::Orc, CreatureModel::Troll] {
+            let look = study(model, Wardrobe::Native, true);
+            let original = Outfit::worn(&look);
+            assert!(inventory(&original).has(HipDetail));
+            for (name, _) in BodyItem::NAMES {
+                assert_eq!(
+                    Outfit::worn(&look.clone().equipped(gear(&[name])))
+                        .details
+                        .hip,
+                    original.details.hip,
+                    "{model:?}/{name}"
+                );
             }
         }
     }
