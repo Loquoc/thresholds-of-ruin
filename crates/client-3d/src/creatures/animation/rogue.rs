@@ -54,7 +54,7 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
 
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
-pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32) {
+pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32, busy: f32) {
     let feint = envelope(phase, 0.0, 0.20, 0.34, 0.64);
     // Crossfade directly from contact to the tucked elbow. Letting the
     // shoulder fall before the elbow folds makes the hand bounce back out.
@@ -94,6 +94,12 @@ pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32
                 hand,
                 fwd(-0.22 * reach + 0.19 * pocket) * turn(sign * -0.50 * pocket),
             );
+        } else if rig.style == Style::Nymph && hands.free_palm(side) {
+            // The woodland creature's open-handed distraction reads as a
+            // greeting rather than crossing a forearm through her hair.
+            // Fit the wrist to the actual arm; a closing idle pose cannot
+            // drive the full-weight feint inward toward the chest.
+            fitted_palm_feint(p, rig, side, phase);
         } else {
             p.r(arm, roll(sign * 0.48 * feint) * fwd(0.72 * feint));
             p.r(fore, fwd(0.86 * feint));
@@ -108,6 +114,40 @@ pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32
     p.r(
         J::Head,
         turn(sign * (0.23 * feint - 0.28 * pocket)) * bow(0.08 * reach),
+    );
+}
+
+/// Open palm beside the shoulder, using the same reach solver as contact
+/// fidgets. The target is in torso space and scales with the composed arm.
+fn fitted_palm_feint(p: &mut Pose, rig: &Rig, side: GripSide, phase: f32) {
+    // The longer path from a settled hip pose to a raised palm needs a
+    // gentler rise and return than the short shared diversion. Contact and
+    // withdrawal of the reaching hand remain on the original Filch clock.
+    let weight = envelope(phase, 0.0, 0.30, 0.38, 0.74);
+    if weight <= 0.0 {
+        return;
+    }
+    let [arm, fore, hand] = side.arm_chain();
+    let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+    let span = rig.rest[fore as usize].length() + rig.rest[hand as usize].length();
+    let wrist = rig.rest[arm as usize]
+        + p.off[arm as usize]
+        + span * Vec3::new(sign * 0.30, 0.12, 0.45);
+    // Fingers point up and slightly outward. The palm's normal faces
+    // the target, not the wearer's own hair. A small tilt supplies the
+    // wrist accent without changing the hand's fitted reach.
+    let tilt = 0.15 + 0.16 * (phase * TAU).sin();
+    let up = -Vec3::new(sign * tilt, 1.0, 0.0).normalize();
+    let across = Vec3::NEG_Z * sign;
+    let orientation = Quat::from_mat3(&Mat3::from_cols(across, up, across.cross(up)));
+    reach_hand(
+        p,
+        rig,
+        side,
+        wrist,
+        Vec3::new(sign, -0.85, 0.1),
+        orientation,
+        weight,
     );
 }
 

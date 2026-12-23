@@ -8204,6 +8204,58 @@ fn fey_filch_feints_reaches_and_withdraws_without_a_step() {
 }
 
 #[test]
+fn nymph_filch_open_palm_feint_clears_the_incoming_hip_pose() {
+    for build in 0..3 {
+        let look = Look::preview_adjusted(CreatureModel::Nymph, 18, |v| {
+            v.woman = true;
+            v.build = build;
+        });
+        let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+        let mut previous: Option<(Vec3, Quat)> = None;
+        for tick in 0..=40 {
+            let phase = tick as f32 / 40.0;
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.quiet = false;
+            anim.yaw = 0.0;
+            anim.action = Some((Move::Filch, phase - 0.016 / Move::Filch.duration()));
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            assert!(rig.open_palms[GripSide::Left.index()]);
+            let [arm, fore, hand] = GripSide::Left.arm_chain().map(|j| {
+                *world.get::<Transform>(rig.joint(j).unwrap()).unwrap()
+            });
+            let wrist = arm.translation
+                + arm.rotation * (fore.translation + fore.rotation * hand.translation);
+            let orientation = arm.rotation * fore.rotation * hand.rotation;
+            let span = fore.translation.length() + hand.translation.length();
+            if let Some((position, rotation)) = previous {
+                assert!(
+                    wrist.distance(position) < span * 0.20,
+                    "build={build}/{phase}: wrist moves {:.3} over arm span {span:.3}",
+                    wrist.distance(position)
+                );
+                assert!(
+                    orientation.angle_between(rotation) < 0.70,
+                    "build={build}/{phase}: wrist rotates {:.3} radians during the greeting",
+                    orientation.angle_between(rotation)
+                );
+            }
+            previous = Some((wrist, orientation));
+            if (0.30..=0.38).contains(&phase) {
+                assert!(
+                    wrist.x > arm.translation.x + 0.25 * span,
+                    "build={build}/{phase}: palm crosses the shoulder line, {wrist:?}"
+                );
+                assert!(wrist.y > arm.translation.y + 0.08 * span);
+                assert!((orientation * Vec3::NEG_X).z > 0.9);
+                assert!((orientation * Vec3::NEG_Y).y > 0.9);
+            }
+        }
+    }
+}
+
+#[test]
 fn fey_filch_uses_the_free_hand_and_keeps_occupied_grips_in_carry() {
     for model in [CreatureModel::Nymph, CreatureModel::Leprechaun] {
         for (occupied, shield) in [

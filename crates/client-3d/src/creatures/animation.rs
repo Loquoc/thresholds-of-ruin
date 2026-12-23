@@ -3594,7 +3594,7 @@ fn biped_pose(
             p.r(J::ShinL, fwd(-0.7 * load - 0.3 * drive));
             p.r(J::LegR, fwd(-0.6 * drive));
         }
-        Move::Filch => rogue::filch(p, hands, t, busy),
+        Move::Filch => rogue::filch(p, rig, hands, t, busy),
         Move::Gesture => {
             let k = envelope(t, 0.0, 0.25, 0.7, 1.0);
             p.r(J::ArmR, fwd(0.6 * k));
