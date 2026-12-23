@@ -1292,6 +1292,7 @@ struct PartProjection {
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
+    head_changes_body: bool,
     subsets: Vec<(PartProjection, String)>,
 }
 
@@ -1300,6 +1301,8 @@ impl<'a> ModelKeys<'a> {
         Self {
             look,
             full: model_key(look),
+            head_changes_body: look.plan == Plan::Biped
+                && Composition::head_slot_changes_body(look),
             subsets: Vec::new(),
         }
     }
@@ -1360,7 +1363,7 @@ impl<'a> ModelKeys<'a> {
             .strip_prefix("skirt")
             .is_some_and(|index| index.bytes().all(|c| c.is_ascii_digit()))
         {
-            selected.project_head_slot_for_body();
+            selected.project_head_slot_for_body(self.head_changes_body);
         }
         selected.retain_worn_finishes();
         let dye = self.look.livery.and_then(|finish| {

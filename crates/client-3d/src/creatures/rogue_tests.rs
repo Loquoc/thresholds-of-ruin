@@ -4750,6 +4750,194 @@ fn torso_mesh_reuse_is_independent_of_gloves_and_boots_in_both_orders() {
 }
 
 #[test]
+fn head_slot_reuses_unchanged_body_and_preserves_hood_collar_changes() {
+    let joints = [J::Torso, J::Hips, J::ArmL, J::ArmR, J::ForeL, J::ForeR];
+    for (model, back, body_changes) in [
+        (CreatureModel::Hobgoblin, None, false),
+        (CreatureModel::Orc, None, false),
+        (CreatureModel::Human, Some("hooded-cloak"), true),
+    ] {
+        let mut gear = Equipment::default();
+        if let Some(item) = back {
+            gear.select(item).unwrap();
+        }
+        let base = Look::with_choice(
+            model,
+            31,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .equipped(gear);
+        gear.select("helm").unwrap();
+        let covered = base.clone().equipped(gear);
+        let signatures = |world: &World, rig: &Rig, meshes: &Assets<Mesh>| {
+            joints.map(|joint| {
+                surface_signature(joint_surface_samples_in(world, rig, meshes, joint, false))
+            })
+        };
+        let looks = [&base, &covered];
+        let fresh = looks.map(|look| {
+            let (world, rig, _, meshes) = spawn_one(look);
+            signatures(&world, &rig, &meshes)
+        });
+        assert_eq!(fresh[0] != fresh[1], body_changes, "{model:?}");
+        for order in [[0, 1], [1, 0]] {
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            let mut meshes = Assets::<Mesh>::default();
+            let mut world = World::new();
+            let mut draw = |index: usize| {
+                let parent = world.spawn(Transform::default()).id();
+                let mut queue = bevy::ecs::world::CommandQueue::default();
+                let rig = spawn(
+                    &mut Commands::new(&mut queue, &world),
+                    &mut library,
+                    &mut meshes,
+                    parent,
+                    looks[index],
+                );
+                queue.apply(&mut world);
+                assert_eq!(
+                    signatures(&world, &rig, &meshes),
+                    fresh[index],
+                    "{model:?} order {order:?}: body must match its fresh recipe"
+                );
+                joints.map(|joint| {
+                    world
+                        .get::<Children>(rig.joint(joint).unwrap())
+                        .unwrap()
+                        .iter()
+                        .filter_map(|child| world.get::<Mesh3d>(child).map(|m| m.0.id()))
+                        .collect::<Vec<_>>()
+                })
+            };
+            let first = draw(order[0]);
+            let second = draw(order[1]);
+            assert_eq!(first != second, body_changes, "{model:?} order {order:?}");
+        }
+    }
+}
+
+#[test]
+fn head_body_projection_tracks_back_slot_changes_in_one_warm_cache() {
+    let base = Look::with_choice(
+        CreatureModel::Human,
+        31,
+        Some(Variant {
+            woman: true,
+            ..default()
+        }),
+    );
+    let looks = [
+        [].as_slice(),
+        ["helm"].as_slice(),
+        ["hooded-cloak"].as_slice(),
+        ["hooded-cloak", "helm"].as_slice(),
+    ]
+    .map(|items| {
+        let mut gear = Equipment::default();
+        for item in items {
+            gear.select(item).unwrap();
+        }
+        base.clone().equipped(gear)
+    });
+    let draw = |look: &Look,
+                world: &mut World,
+                library: &mut PropLibrary,
+                meshes: &mut Assets<Mesh>,
+                materials: &Assets<StandardMaterial>| {
+        let parent = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let rig = spawn(
+            &mut Commands::new(&mut queue, world),
+            library,
+            meshes,
+            parent,
+            look,
+        );
+        queue.apply(world);
+        let surface = surface_signature(joint_surface_samples_in(
+            world,
+            &rig,
+            meshes,
+            J::Torso,
+            false,
+        ));
+        let mut bindings = Vec::new();
+        let mut handles = Vec::new();
+        for child in world
+            .get::<Children>(rig.joint(J::Torso).unwrap())
+            .unwrap()
+            .iter()
+        {
+            if rig.drapes.iter().any(|(entity, _)| *entity == child) {
+                continue;
+            }
+            if let (Some(mesh), Some(material)) = (
+                world.get::<Mesh3d>(child),
+                world.get::<MeshMaterial3d<StandardMaterial>>(child),
+            ) {
+                let m = materials.get(&material.0).expect("torso material");
+                bindings.push((
+                    m.base_color,
+                    m.emissive,
+                    m.metallic,
+                    m.perceptual_roughness,
+                    m.alpha_mode,
+                    m.double_sided,
+                    m.unlit,
+                    m.cull_mode,
+                ));
+                handles.push((mesh.0.id(), material.0.id()));
+            }
+        }
+        assert!(!bindings.is_empty());
+        (surface, bindings, handles)
+    };
+    let fresh = looks.each_ref().map(|look| {
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let (surface, bindings, _) = draw(
+            look,
+            &mut World::new(),
+            &mut library,
+            &mut Assets::<Mesh>::default(),
+            &materials,
+        );
+        (surface, bindings)
+    });
+    assert_eq!(
+        fresh[0], fresh[1],
+        "helm without a hood must not alter the torso"
+    );
+    assert_ne!(fresh[2], fresh[3], "helm must disown the hood collar");
+    let mut materials = Assets::<StandardMaterial>::default();
+    let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+    let mut meshes = Assets::<Mesh>::default();
+    let mut world = World::new();
+    let mut handles = [None, None, None, None];
+    for index in [1, 3, 2, 3, 1, 0, 2, 0] {
+        let (surface, bindings, ids) = draw(
+            &looks[index],
+            &mut world,
+            &mut library,
+            &mut meshes,
+            &materials,
+        );
+        assert_eq!((surface, bindings), fresh[index], "warm outfit {index}");
+        if let Some(before) = &handles[index] {
+            assert_eq!(&ids, before, "returning outfit should reuse rigid surfaces");
+        } else {
+            handles[index] = Some(ids);
+        }
+    }
+    assert_eq!(handles[0], handles[1]);
+    assert_ne!(handles[2], handles[3]);
+}
+
+#[test]
 fn equipment_head_cache_restores_crown_and_reuses_head_when_only_boots_change() {
     let mut materials = Assets::<StandardMaterial>::default();
     let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));

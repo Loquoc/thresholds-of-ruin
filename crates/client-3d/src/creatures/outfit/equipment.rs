@@ -139,6 +139,27 @@ pub(crate) struct Composition {
 }
 
 impl Composition {
+    /// Compare the resolved body recipe, not a particular head item's name.
+    /// A hood's collar can affect the torso even though its head and veil
+    /// geometry are emitted on independent joints.
+    pub(in crate::creatures) fn head_slot_changes_body(look: &Look) -> bool {
+        if look.equipment.head.is_none() {
+            return false;
+        }
+        let mut uncovered = look.clone();
+        uncovered.equipment.head = None;
+        uncovered.equipment.finishes.head = None;
+        let body = |look: &Look| {
+            let mut composition = Self::resolve(look);
+            composition.outfit.head = Headwear::Bare;
+            composition.outfit.head_mount = None;
+            composition.outfit.veil = None;
+            composition.outfit.trimmings.earrings = None;
+            composition
+        };
+        body(look) != body(&uncovered)
+    }
+
     pub fn resolve(look: &Look) -> Self {
         let preset = livery::preset(look.outfit.unwrap_or_else(|| Outfit::native(look)), look);
         let mut outfit = look
@@ -289,10 +310,14 @@ impl Equipment {
         }
     }
 
-    /// All head items reserve the same hood and veil slots. Ear coverage,
-    /// style and finish only affect the separately cached head.
-    pub(in crate::creatures) fn project_head_slot_for_body(&mut self) {
-        self.head = self.head.map(|_| HeadItem::SteelHelm);
+    /// Headwear identity affects only the separately cached head. Keep the
+    /// common reservation only if the resolved non-head recipe changes.
+    pub(in crate::creatures) fn project_head_slot_for_body(&mut self, affects_body: bool) {
+        self.head = if affects_body {
+            self.head.map(|_| HeadItem::SteelHelm)
+        } else {
+            None
+        };
         self.finishes.head = None;
     }
 
