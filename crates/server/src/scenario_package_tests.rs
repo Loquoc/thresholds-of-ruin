@@ -541,7 +541,7 @@ fn current_package_rejects_previous_validator_and_rules_identity() {
     let original = read_package(&root).unwrap();
     original.check_identity().unwrap();
     assert_eq!(original.certificate.validator, "tor-scenario-53");
-    assert_eq!(original.certificate.ruleset, "interactions-v74");
+    assert_eq!(original.certificate.ruleset, "interactions-v75");
     let current_artifact = artifact::relative_root(&original);
     for (boundary, identity) in [
         ("validator", "tor-scenario-27"),
@@ -554,6 +554,7 @@ fn current_package_rejects_previous_validator_and_rules_identity() {
         ("validator", "tor-scenario-51"),
         ("validator", "tor-scenario-52"),
         ("ruleset", "interactions-v73"),
+        ("ruleset", "interactions-v74"),
         ("ruleset", "interactions-v38"),
         ("ruleset", "interactions-v39"),
         ("ruleset", "interactions-v40"),
@@ -2512,7 +2513,7 @@ fn streamed_save_uses_pinned_rules_when_general_import_changes() {
 
 #[test]
 fn shared_rules_import_accepts_validated_scenario_override() {
-    let source = r#"import = "interactions-v74"
+    let source = r#"import = "interactions-v75"
 [[overrides]]
 op = "set"
 path = ["constants", "base_defense"]

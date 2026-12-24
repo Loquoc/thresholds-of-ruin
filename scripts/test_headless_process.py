@@ -22,7 +22,7 @@ class HeadlessProcesses(ProcessTestCase):
             self.assertIsNotNone(actor)
             return actor["asset"], actor["gender"], actor["appearance_seed"]
 
-        self.server(scenario="haunted-chapel", seed=7)
+        self.server(scenario="haunted-chapel", seed=8)
         player, frame = self.client()
         self.assertFalse(frame["state"]["observation"]["combat"]["actors"])
         self.assertIsNone(glimpse(frame))
@@ -34,7 +34,7 @@ class HeadlessProcesses(ProcessTestCase):
                 break
             frame = self.act(player, {"type": "wait"})
         else:
-            self.fail("seed 7 did not produce a ghost glimpse")
+            self.fail("seed 8 did not produce a ghost glimpse")
 
         target = ghost["id"]
         combat = frame["state"]["observation"]["combat"]["actors"]

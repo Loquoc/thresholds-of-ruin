@@ -273,7 +273,7 @@ This measures item records and retained definition sharing only. It does not est
 compressed archive size, peak memory or elapsed restore time.
 
 The [real writer test](../../crates/server/src/save_scenario_tests.rs) generated and then
-verified that change's scenario fixture and ruleset `interactions-v74`.
+verified that change's scenario fixture and historical rules identity 74.
 The live package certificates were regenerated and checked for checkout
 consistency. The public protocol stayed unchanged. See the [compiler boundary](../architecture/scenario-compilation.md#item-creation)
 for the source and runtime split. Historical saves require their matching build.

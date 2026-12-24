@@ -1248,12 +1248,10 @@ impl AspectViewport {
     pub fn logical(&self, x: f64, y: f64) -> Option<(usize, usize)> {
         let x = x - self.x as f64;
         let y = y - self.y as f64;
-        (x >= 0.0 && y >= 0.0 && x < self.width as f64 && y < self.height as f64).then(|| {
-            (
-                (x * WIDTH as f64 / self.width as f64) as usize,
-                (y * HEIGHT as f64 / self.height as f64) as usize,
-            )
-        })
+        (x >= 0.0 && y >= 0.0 && x < self.width as f64 && y < self.height as f64).then_some((
+            (x * WIDTH as f64 / self.width as f64) as usize,
+            (y * HEIGHT as f64 / self.height as f64) as usize,
+        ))
     }
 
     pub fn copy_to(&self, source: &[u32], target: &mut [u32], stride: usize) {

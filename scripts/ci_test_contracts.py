@@ -56,7 +56,7 @@ REVIEWED_OWNERS = {
     'test_save_backpressure_process': ('SaveBackpressure',),
     'test_scenario_capabilities_process': ('ScenarioCapabilityProcesses',),
     'test_rogue_campaign': ('RollingSpool', 'CampaignHabits', 'RunSummaries', 'CampaignProcess', 'ItemGeneration'),
-    'test_rogue_encounter_study': ('EncounterPackages', 'StudyArrangements', 'EncounterProcess'),
+    'test_rogue_encounter_study': ('EncounterPackages', 'StrikesPerAttack', 'StudyArrangements', 'EncounterProcess'),
     'test_active_mob_driver': ('ActivityEvidence', 'PacingAndTimings'),
     'test_active_mob_performance_report': ('ActiveMobReportTests', 'DemandDrivenActiveMobReportTests'),
     'physics_smoke_process': ('PhysicsCorrectnessSmoke',),

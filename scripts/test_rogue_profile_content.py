@@ -223,44 +223,99 @@ class RogueProfileContent(unittest.TestCase):
             "definition": "rogue.shortbow",
             "equipment_generation": {"kind": "authored", "hit_enchantment": 1, "damage_enchantment": 0}})
         self.assertEqual(items, load(STARTER / "catalog/items.toml"))
-        self.assertEqual((PACKAGE / "catalog/actors.toml").read_bytes(), (STARTER / "catalog/actors.toml").read_bytes())
-        reference = load(STARTER / "catalog/bodies.toml")
+
+        # Actors and bodies differ only in what each species' Hit Dice buy.
+        def unbuilt_actors(path):
+            catalog = load(path / "catalog/actors.toml")
+            for actor in catalog["actors"].values():
+                for field in ("starting_skills", "hit_dice", "personal_body_grants"):
+                    actor["creature"].pop(field, None)
+            return catalog
+        self.assertEqual(unbuilt_actors(PACKAGE), unbuilt_actors(STARTER))
+        bodies, reference = load(PACKAGE / "catalog/bodies.toml"), load(STARTER / "catalog/bodies.toml")
         for name, body in reference["creatures"]["body_packages"].items():
             body["polymorph_eligible"] = name != "rogue.body.human"
-        self.assertEqual(load(PACKAGE / "catalog/bodies.toml"), reference)
-        # Species differ only in tuned values: Health, defense and accuracy
-        # modifiers, the melee bonus and damage amounts. Orcs are greedy, as in
-        # Rogue, where the starter package keeps them passive.
+        for catalog in (bodies, reference):
+            for body in catalog["creatures"]["body_packages"].values():
+                body.pop("hit_dice")
+        self.assertEqual(bodies, reference)
+        # Species differ in stats, natural attacks, modifiers and the behavior
+        # listed in test_monsters_pursue_and_fight_as_in_rogue.
         def untuned(path):
             species = load(path / "catalog/creatures.toml")["creatures"]["species"]
-            species["rogue.orc"]["behavior"]["disposition"] = "greedy"
             for row in species.values():
-                row["modifiers"] = [modifier for modifier in row.get("modifiers", [])
-                                    if not (modifier["op"].get("kind") == "add"
-                                            and modifier["op"]["stat"]["kind"] in ("health", "defense"))
-                                    and modifier["op"].get("kind") != "attribute_without_defense"]
-                if "bonus" in row.get("melee", {}):
-                    row["melee"]["bonus"] = 0
-                for strike in row.get("melee", {}).get("strikes", []):
-                    strike["riders"] = []  # signature riders are listed below
-                    for effect in strike.get("on_success", []):
-                        for component in effect.get("damage", {}).get("components", []):
-                            # Damage amounts are tuned values (die size and bonus).
-                            component["amount"] = "tuned"
+                for field in ("attributes", "modifiers", "melee", "behavior"):
+                    row.pop(field, None)
             return species
         self.assertEqual(untuned(PACKAGE), untuned(STARTER))
         starter = {tuple(row["path"]): row for row in load(STARTER / "rules.toml")["overrides"]}
         tuned = {tuple(row["path"]): row for row in self.rules["overrides"]}
         self.assertLessEqual(set(starter), set(tuned))
         changed = sorted(path for path in starter if tuned[path] != starter[path])
-        self.assertEqual(changed, [("abilities", "rogue.drain_vitality"),
-                                   ("abilities", "rogue.energy_drain"),
-                                   ("abilities", "rogue.wand_polymorph"),
-                                   ("conditions", "rogue.confused"),
-                                   ("constants", "default_abilities"), ("nutrition",)])
+        self.assertEqual(changed, [
+            ("abilities", "rogue.breath_weapon"), ("abilities", "rogue.confusing_gaze"),
+            ("abilities", "rogue.corrode"), ("abilities", "rogue.drain_vitality"),
+            ("abilities", "rogue.energy_drain"), ("abilities", "rogue.freezing_touch"),
+            ("abilities", "rogue.venomous_bite"), ("abilities", "rogue.wand_polymorph"),
+            ("conditions", "rogue.confused"), ("constants", "default_abilities"),
+            ("descriptors", "poison"), ("nutrition",)])
         self.assertEqual(sorted(set(tuned) - set(starter)), [
-            ("abilities", "filch_charm", "strikes"), ("abilities", "filch_gold", "strikes"),
-            ("constants", "polymorph_exact_roster"), ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",)])
+            ("abilities", "filch_charm", "strikes"), ("abilities", "filch_charm", "timing"),
+            ("abilities", "filch_gold", "strikes"), ("abilities", "filch_gold", "timing"),
+            ("constants", "polymorph_exact_roster"), ("growth", "minimum_reward"),
+            ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",),
+            ("talents", "rogue.tough_hide")])
+
+    def test_monsters_have_no_unpaid_health_defense_accuracy_or_damage(self):
+        # They come only from Hit Dice, stats and what Hit Dice buy.
+        import rogue_species_tuning as tuning
+        species, actors, _ = tuning.load()
+        for name, row in species.items():
+            with self.subTest(species=name):
+                self.assertEqual(tuning.hidden_modifiers(row), [])
+        for name, actor in actors.items():
+            build = actor["creature"]
+            with self.subTest(actor=name):
+                # Two starting ranks and one purchase per Hit Die.
+                self.assertEqual(len(set(build["starting_skills"])), 2)
+                for row in build["hit_dice"]:
+                    self.assertLessEqual(len(row["purchases"]), 1)
+
+    def test_innate_defense_is_a_talent_bought_with_hit_dice(self):
+        import rogue_species_tuning as tuning
+        by_path = {tuple(row["path"]): row["value"] for row in self.rules["overrides"]}
+        for talent, (defense, hit_dice) in tuning.HIDES.items():
+            value = by_path[("talents", talent)]
+            self.assertEqual(value["requirement"], {"kind": "total_hd", "minimum": hit_dice})
+            [modifier] = value["modifiers"]
+            self.assertEqual(modifier["op"], {"kind": "add", "value": defense,
+                                              "stat": {"kind": "defense", "defense": "physical"}})
+
+    def test_natural_attacks_roll_rogues_dice_at_the_adventurers_tempo(self):
+        import rogue_reference_model as model
+        species = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]
+        # Attribute and rank join every strike, so a long sequence of small dice
+        # would hit far above Rogue. These species keep their larger dice, and the
+        # leprechaun rolls 1d2 so that its blow can wound through ring mail.
+        kept = {"C": ["1d5", "1d5"], "T": ["1d8", "2d6"], "U": ["1d9", "2d9"], "M": ["3d4", "2d5"],
+                "D": ["1d8", "3d10"], "G": ["3d5"], "J": ["2d12"], "L": ["1d2"]}
+        for glyph, (name, *_, components) in model.MONSTERS.items():
+            row = species["rogue." + name.replace(" ", "_")]
+            with self.subTest(species=name):
+                # The adventurer's mace takes 72 ticks; Speed is already paid for.
+                ticks = (row["melee"]["wind_up"] + row["melee"]["recovery"]) * 5 / (5 + row["attributes"]["speed"])
+                self.assertAlmostEqual(ticks, 72, delta=1)
+                amounts = [component["amount"] for strike in row["melee"]["strikes"]
+                           for effect in strike["on_success"] if effect["kind"] == "damage"
+                           for component in effect["damage"]["components"]]
+                if glyph == "A":
+                    # Rusts without wounding, so the attack bonus must not join it.
+                    self.assertEqual(amounts, [{"kind": "fixed", "amount": 0}] * 2)
+                    continue
+                self.assertEqual([amount["kind"] for amount in amounts], ["rolled"] * len(amounts))
+                self.assertEqual([amount["dice"]["bonus"] for amount in amounts], [0] * len(amounts))
+                rolled = [f"{amount['dice']['count']}d{amount['dice']['sides']}" for amount in amounts]
+                self.assertEqual(rolled, kept.get(glyph, [text for text in components if text != "0d0"]))
 
     def test_confusion_lengthens_as_in_rogue(self):
         by_path = {tuple(row["path"]): row["value"] for row in self.rules["overrides"]}
@@ -285,18 +340,44 @@ class RogueProfileContent(unittest.TestCase):
             [row] = by_path[("abilities", ability, "strikes")]["additional_riders"]
             self.assertEqual(row["check"], natural)
             self.assertEqual(row["effects"][0]["kind"], "theft")
+        # Signatures land with an ordinary blow, at the same tempo.
+        blow = {"source": {"kind": "selected_weapon"}, "scaled_by": "speed"}
+        for ability in ("corrode", "drain_vitality", "energy_drain", "freezing_touch", "venomous_bite"):
+            self.assertEqual(by_path[("abilities", "rogue." + ability)]["timing"], blow, ability)
+        for ability in ("filch_gold", "filch_charm"):
+            self.assertEqual(by_path[("abilities", ability, "timing")], blow, ability)
+        # Every hit by an ice monster freezes, and one gaze covers one meeting.
+        [freeze] = by_path[("abilities", "rogue.freezing_touch")]["strikes"]["additional_riders"]
+        self.assertNotIn("check", freeze)
+        gaze = by_path[("abilities", "rogue.confusing_gaze")]
+        self.assertEqual(gaze["cooldown"], 5000)
+        [strike] = gaze["strikes"]["strikes"]
+        self.assertEqual(strike["on_success"][0]["duration"], 2000)
+        self.assertEqual(by_path[("descriptors", "poison")]["resistance"],
+                         {"skill": "athletics", "difficulty": 13})
         species = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]
         self.assertTrue(all(not strike["riders"] for strike in species["rogue.medusa"]["melee"]["strikes"]))
 
-    def test_orcs_are_greedy_and_every_other_species_keeps_its_disposition(self):
+    def test_monsters_pursue_and_fight_as_in_rogue(self):
         tuned = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]
         starter = load(STARTER / "catalog/creatures.toml")["creatures"]["species"]
-        self.assertEqual(tuned["rogue.orc"]["behavior"]["disposition"], "greedy")
+        # A woken monster chases until something dies and never judges the odds.
+        relentless = {"memory_ticks": 5000, "flee_percent": 0, "bravery": 100, "danger_percent": 0}
+        waits = {"alarm": False, "investigate": False}
+        changes = {"rogue.orc": {"disposition": "greedy", "hoard": True},
+                   # Neither wakes the floor for a foe that waits or drifts.
+                   "rogue.phantom": {"alarm": False}, "rogue.xeroc": waits,
+                   "rogue.venus_flytrap": waits, "rogue.ice_monster": waits,
+                   # Breath and gaze open a melee; they never replace it.
+                   "rogue.medusa": {"ranged_style": "default"},
+                   "rogue.dragon": {"ranged_style": "default"}}
+        for name, row in tuned.items():
+            if name != "rogue.human":
+                with self.subTest(species=name):
+                    self.assertEqual(row["behavior"], starter[name]["behavior"] | relentless
+                                     | changes.get(name, {}))
+        self.assertEqual(tuned["rogue.human"]["behavior"], starter["rogue.human"]["behavior"])
         self.assertTrue(tuned["rogue.orc"]["behavior"]["gold"])
-        self.assertEqual(starter["rogue.orc"]["behavior"]["disposition"], "passive")
-        changed = [name for name in tuned
-                   if tuned[name].get("behavior") != starter[name].get("behavior")]
-        self.assertEqual(changed, ["rogue.orc"])
 
     def test_rogue_monsters_never_flee_on_low_health(self):
         # Rogue 5.4.4 has no monster flight: an attacked monster fights until it

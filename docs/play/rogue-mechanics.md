@@ -7,6 +7,10 @@ companion, not a second ruleset. [Combat](../reference/combat.md),
 [magic items](../reference/magic-items.md) and [perception](../architecture/perception.md)
 own the exact contracts. Live stock follows the [package policy](../reference/scenario-packages.md#live-rogue-content-policy).
 
+Species numbers on this page (Hit Dice, attributes, purchases, timings and memory)
+describe the `rogue-exploration` starter package. The Rogue-only scenario has its
+own [species builds](../plans/rogue-tuning.md#species-builds-24-december-2026).
+
 ## Species idle policy
 
 These are provisional TOR choices for all 27 authored species (26 monsters plus human), including

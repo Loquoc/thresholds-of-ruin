@@ -368,7 +368,7 @@ turn_ticks = 100
     .unwrap();
     std::fs::write(
         original.join("rules/nested/base.toml"),
-        "import = \"interactions-v74\"\n",
+        "import = \"interactions-v75\"\n",
     )
     .unwrap();
     std::fs::write(

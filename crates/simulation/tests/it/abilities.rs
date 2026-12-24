@@ -223,7 +223,8 @@ fn plans_capture_grants_dice_binding_timing_costs_and_reach_without_mutation() {
     assert_eq!(bolt.as_ability().unwrap().reach, Reach::Sight { range: 6 });
     assert_eq!(
         planned_damage(&bolt).components()[0].amount(),
-        tor_simulation::damage::DamageAmount::Rolled(DicePool::new(3, 6, 3).unwrap())
+        // The authored 3, and Intellect 2 of an untrained spell attack.
+        tor_simulation::damage::DamageAmount::Rolled(DicePool::new(3, 6, 5).unwrap())
     );
     let fear = game
         .ability_plan(actor, &id("fixture_focus_fear"), target)

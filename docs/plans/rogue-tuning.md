@@ -63,8 +63,7 @@ There is no food-drought guarantee. Nothing measures a whole run: phase 7's
 targets, reference PC and species matrix are unbuilt, and the only autonomous
 descent controller, the [earned-route pilot](../development/rogue-earned-route.md),
 is qualified only to earned HD 2. Its frozen comparator is unchanged; prior
-results do not qualify the newly enabled layouts or added stock. Foe Physical
-defense bonuses also sit well below the spread that Rogue's armor classes imply.
+results do not qualify the newly enabled layouts or added stock.
 
 ## Rogue mechanics inventory
 
@@ -165,24 +164,93 @@ the per-action rate of the signature effect after saving throws.
 
 [`rogue_encounter_study.py`](../../scripts/rogue_encounter_study.py) measures the
 same ratios with `tor-arena`: the locked adventurer, grown along its own schedule
-to the reference level, against one ordinary actor of the species, in both
-orientations over paired seeds. The study copy makes the adventurer engage first,
-so passive species are measured too. Arena damage excludes overkill, so the
-adventurer's damage per action is reported but not judged; the other ratios are
-judged against a ±35% band.
+to the reference level, against one ordinary actor of the species, from four
+starting placements over paired seeds. It also measures **attack tempo** (foe
+attacks per adventurer attack) and the adventurer's **win rate**, against an exact
+model of Rogue's one-attack-each-per-turn duel. The study copy makes the
+adventurer engage first, so passive species are measured too. Arena damage
+excludes overkill, so the adventurer's damage per action is reported but not
+judged; win rates are judged within 0.15 and the other ratios against ±35%.
 
-[`rogue_species_tuning.py`](../../scripts/rogue_species_tuning.py) then changes
-only authored values in `scenarios/rogue/catalog/creatures.toml`: a Health
-modifier toward Rogue's `level d8` mean, the Physical defense bonus toward the
-adventurer's hit chance, accuracy toward the foe's hit chance, and a damage-dice
-bonus toward its damage per action. Natural-attack checks take attribute plus
-skill rank, not the melee bonus, so their accuracy is an attack-attribute
-modifier that does not raise defense; selected-weapon checks use the melee
-bonus. Defense and accuracy move one point per pass, two beyond ×1.4; damage
-moves one point; Health moves straight to its target and backs off if any birth
-is rejected. Species that attack fewer than 20 times in a study are left alone,
-because their ratios are noise. Mechanics are not changed: armor keeps its damage reduction, so small
-dice gain a flat bonus instead.
+### Species builds (24 December 2026)
+
+Species follow the ordinary creature-building rules and nothing else. The
+maintainer's rule is that **no species carries a Health, defense, accuracy or
+damage modifier, a melee bonus, or a bonus on its dice**:
+
+- **Health** is racial Hit Dice plus Strength. The first Hit Die is full.
+- **Physical defense** is 10 + Strength + Speed. Extra innate defense is the
+  `rogue.tough_hide` talent (+2), bought with a Hit Die point.
+- **Accuracy and damage** both add Strength (Heavy Weaponry) or Speed (Light
+  Weaponry) plus rank, as the [combat rules](../reference/combat.md) do for every
+  attack. The same bonus joins the adventurer's mace, so it wounds more as it
+  levels.
+- **Dice** are Rogue's own. The bonus joins every strike of a sequence, so a
+  sequence of small dice would hit far above Rogue: the centaur, troll, unicorn,
+  medusa, dragon, griffin and jabberwock keep their larger dice and drop the
+  rest. The leprechaun rolls 1d2, not 1d1, so that its blow can wound through mail.
+- **Tempo** is the adventurer's: 72 ticks per attack at the species' own Speed, so
+  Speed buys defense, accuracy and pace, not extra attacks. Signature attacks take
+  the same time. Passive species have a short wind-up, so a provoked one answers.
+
+A [content test](../../scripts/test_rogue_profile_content.py) enforces the rule.
+[`rogue_species_tuning.py`](../../scripts/rogue_species_tuning.py) predicts any
+build's ratios and lists the closest affordable ones; the arena decides.
+
+Fifteen species have Rogue's exact number of Hit Dice; the rest have one to four
+more. All win rates are within 0.15 of Rogue, and 173 of 178 judged
+measures are in band. Each cell is measured / Rogue; ✗ marks a miss.
+
+| Species | HD / Rogue | Str/Spd | Dice | Starting ranks | Hit Dice buy | You hit | It hits | Blows to kill | Its damage | Tempo | You win |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| K kestrel | 1 / 1 | 2/5 | 1d4 | Athletics, Stealth | Discipline | 0.64 / 0.55 | 0.43 / 0.35 | 2.20 / 2.10 | 1.18 / 0.88 ✗ | 0.66 / 0.76 | 1.00 / 1.00 |
+| E emu | 1 / 1 | 2/2 | 1d2 | Athletics, Stealth | Tough Hide | 0.72 / 0.60 | 0.41 / 0.35 | 1.93 / 1.93 | 0.62 / 0.53 | 0.79 / 0.74 | 1.00 / 1.00 |
+| B bat | 1 / 1 | 2/5 | 1d2 | Athletics, Stealth | Discipline | 0.47 / 0.45 | 0.46 / 0.35 | 2.57 / 2.57 | 0.72 / 0.53 ✗ | 0.35 / 0.31 | 1.00 / 1.00 |
+| S snake | 1 / 1 | 2/2 | 1d3 | Athletics, Stealth | Tough Hide | 0.72 / 0.55 | 0.41 / 0.35 | 1.93 / 2.10 | 0.83 / 0.70 | 0.79 / 0.76 | 1.00 / 1.00 |
+| H hobgoblin | 1 / 1 | 2/2 | 1d8 | Athletics, Stealth | Tough Hide | 0.72 / 0.60 | 0.41 / 0.35 | 1.93 / 1.93 | 1.90 / 1.57 | 0.79 / 0.74 | 1.00 / 1.00 |
+| I ice monster | 1 / 1 | 2/2 | – | Athletics, Stealth | Freezing Touch | 0.81 / 0.80 | 0.49 / 0.35 ✗ | 1.52 / 1.45 | 0.00 | 0.49 / 0.31 ✗ | 1.00 / 1.00 |
+| R rattlesnake | 2 / 2 | 1/5 | 1d6 | Heavy Weaponry, Athletics | Venomous Bite, Tough Hide | 0.45 / 0.55 | 0.48 / 0.40 | 3.75 / 3.16 | 1.76 / 1.40 | 0.80 / 0.84 | 1.00 / 1.00 |
+| O orc | 1 / 1 | 2/2 | 1d8 | Athletics, Stealth | Tough Hide | 0.71 / 0.70 | 0.40 / 0.35 | 1.53 / 1.65 | 1.76 / 1.57 | 0.78 / 0.70 | 1.00 / 1.00 |
+| Z zombie | 2 / 2 | 1/2 | 1d8 | Athletics, Discipline | Tough Hide, Survival | 0.88 / 0.80 | 0.36 / 0.40 | 2.67 / 2.17 | 1.58 / 1.80 | 0.81 / 0.77 | 1.00 / 1.00 |
+| L leprechaun | 4 / 3 | 2/3 | 1d2 | Athletics, Stealth | Filch Gold, Vanish, Stealth, Discipline | 0.82 / 0.85 | 0.35 / 0.45 | 2.52 / 2.80 | 0.55 / 0.45 | 0.59 / 0.64 | 1.00 / 1.00 |
+| C centaur | 5 / 4 | 3/2 | 1d5 + 1d5 | Athletics, Discipline | Tough Hide, Second Strike, Survival, Athletics, Discipline | 0.72 / 0.65 | 0.54 / 0.50 | 4.07 / 4.65 | 3.97 / 3.75 | 0.64 / 0.79 | 1.00 / 1.00 |
+| Q quagga | 3 / 3 | 3/2 | 1d5 + 1d5 | Athletics, Discipline | Tough Hide, Second Strike, Survival | 0.76 / 0.65 | 0.38 / 0.45 | 2.73 / 3.67 | 2.21 / 2.70 | 0.82 / 0.86 | 1.00 / 1.00 |
+| A aquator | 7 / 5 | 3/2 | – | Athletics, Discipline | Corrode, Second Strike, Tough Hide, Survival ×2, Athletics, Discipline | 0.70 / 0.60 | 0.48 / 0.55 | 5.40 / 6.11 | 0.00 | 0.91 / 0.92 | 1.00 / 1.00 |
+| N nymph | 3 / 3 | 3/2 | – | Discipline, Stealth | Filch Charm, Vanish, Stealth | 0.81 / 0.95 | 0.52 / 0.45 | 2.37 / 2.51 | 0.00 | 0.54 / 0.60 | 1.00 / 1.00 |
+| Y yeti | 5 / 4 | 3/2 | 1d6 + 1d6 | Athletics, Stealth | Athletics, Second Strike, Discipline ×2, Survival | 0.88 / 0.85 | 0.46 / 0.50 | 3.27 / 3.56 | 4.15 / 3.50 | 0.56 / 0.72 | 1.00 / 1.00 |
+| F venus flytrap | 10 / 8 | 4/0 | – | Heavy Weaponry, Athletics | Clutch, Tough Hide, Athletics ×2, Discipline ×3, Tightening Hold, Survival ×2 | 0.72 / 0.70 | 0.72 | 6.68 / 8.00 | 1.14 | 1.08 / 0.94 | 0.99 |
+| T troll | 8 / 6 | 4/2 | 1d8 + 2d6 | Athletics, Discipline | Regeneration, Second Strike, Survival ×2, Athletics ×2, Discipline ×2 | 0.86 / 0.80 | 0.64 / 0.60 | 4.39 / 5.39 | 9.82 / 9.60 | 0.90 / 0.93 | 0.93 / 0.83 |
+| W wraith | 5 / 5 | 4/2 | 1d6 | Light Weaponry, Stealth | Energy Drain, Athletics ×2, Discipline, Survival | 0.82 / 0.80 | 0.51 / 0.55 | 4.58 / 4.59 | 2.40 / 1.93 | 0.67 / 0.78 | 1.00 / 1.00 |
+| P phantom | 8 / 8 | 4/3 | 4d4 | Athletics, Stealth | Stealth ×3, Discipline ×2, Survival ×2, Athletics | 0.74 / 0.75 | 0.57 / 0.70 | 7.59 / 7.46 | 6.81 / 7.00 | 0.65 / 0.70 | 0.97 / 0.94 |
+| X xeroc | 10 / 7 | 2/2 | 4d4 | Heavy Weaponry, Stealth | Object Guise, Heavy Weaponry, Stealth ×2, Athletics ×2, Discipline ×2, Survival ×2 | 0.98 / 1.00 | 0.60 / 0.65 | 4.41 / 4.95 | 7.58 / 6.50 | 0.66 / 0.80 | 1.00 / 1.00 |
+| U black unicorn | 8 / 7 | 4/3 | 1d9 + 2d9 | Athletics, Discipline | Tough Hide, Second Strike, Survival ×2, Athletics ×2, Discipline ×2 | 0.58 / 0.55 | 0.64 / 0.65 | 7.58 / 9.01 | 11.14 / 13.00 | 1.02 / 1.05 | 0.33 / 0.22 |
+| M medusa | 12 / 8 | 4/2 | 3d4 + 2d5 | Heavy Weaponry, Discipline | Confusing Gaze, Second Strike, Heavy Weaponry, Athletics ×4, Survival ×3, Discipline ×2 | 0.86 / 0.80 | 0.80 / 0.70 | 5.61 / 7.00 | 15.23 / 14.70 | 1.04 / 1.04 | 0.35 / 0.31 |
+| V vampire | 8 / 8 | 3/2 | 1d10 | Heavy Weaponry, Discipline | Drain Vitality, Regeneration, Tough Hide, Athletics ×2, Survival ×2, Discipline | 0.72 / 0.80 | 0.65 / 0.70 | 7.15 / 7.00 | 4.90 / 3.85 | 0.93 / 0.93 | 0.97 / 1.00 |
+| G griffin | 17 / 13 | 4/2 | 3d5 | Heavy Weaponry, Athletics | Regeneration, Heavy Weaponry ×4, Discipline ×4, Survival ×4, Athletics ×4 | 0.87 / 0.85 | 1.00 / 0.95 | 9.04 / 10.37 | 14.87 / 16.15 | 1.09 / 1.09 | 0.05 / 0.01 |
+| J jabberwock | 18 / 15 | 4/2 | 2d12 | Heavy Weaponry, Athletics | Heavy Weaponry ×3, Discipline ×5, Survival ×5, Athletics ×4 | 0.85 / 1.00 | 0.90 / 1.00 | 7.97 / 10.10 | 16.48 / 18.00 | 0.90 / 1.00 | 0.12 / 0.00 |
+| D dragon | 10 / 10 | 4/2 | 1d8 + 3d10 | Heavy Weaponry, Breath | Tough Hide, Second Strike, Athletics ×2, Breath, Breath Weapon, Discipline ×2, Survival ×2 | 0.70 / 0.70 | 0.64 / 0.80 | 9.08 / 9.83 | 19.29 / 20.40 | 1.01 / 1.11 | 0.05 / 0.02 |
+
+Seeds 0–14, four placements each, with four times the seeds for species that
+seldom attack. The adventurer fights without retreating, resting or using items,
+so a 0% win rate means "do not stand and trade blows".
+
+Known misses:
+
+- **Ice monster.** A hit always freezes, but a frozen target cannot be refrozen and
+  has 400 ticks of protection, the deliberate guard against a freeze lock. It
+  freezes at 0.18 per attack against 0.35. It also attacks a little more often, and
+  hits more often, than Rogue's.
+- **Kestrel and bat.** They wound for 0.3 and 0.2 Health more per attack than
+  Rogue's, just past the tolerance, because 3d6 offers no chance between 26% and
+  38% to match Rogue's 35%.
+- **Jabberwock.** In band, but its 18 Hit Dice, above Rogue's 15, still fall in 8
+  blows where Rogue's takes 10, and the adventurer won 12% of duels, not 0%.
+
+**Behavior.** Every monster remembers its target for 5,000 ticks, never flees and
+never judges the odds, as in Rogue. The orc is greedy and guards its Gold. The
+flytrap, xeroc and ice monster hold their post and neither investigate nor raise
+alarms. The phantom raises none. The dragon and medusa open with breath and gaze,
+then close; in the arena, keeping their distance or looking ahead changed nothing.
 
 Study-only arrangements let every species be measured without changing the
 scenario: against the invisible phantom the adventurer wears see invisible, as
@@ -201,17 +269,7 @@ species collects known Gold it can safely reach under its Gold interest and
 otherwise acquires a visible hostile as a mean species does. Rogue's orcs use
 it; the starter package keeps its passive orcs. The value is authored and saved,
 within this branch's unreleased format bump. Measured without any study edit,
-the orc attacked 166 times over seeds 0–15 with every judged ratio in band.
-
-The baseline had 72 of 130 judged ratios in band. TOR foes had far more Health
-than Rogue's (a full first die), dealt little damage through ring mail, and were
-easier to hit at shallow depths. After eleven passes, 114 of 116 judged ratios
-are in band, with all 26 species measured. The emu's 1d2 and the leprechaun's
-fixed 1 damage were absorbed by ring mail's reduction; as tuned values, their
-dice become 1d3+2 and 1d3+1, which deliver Rogue's expected damage through the
-armor. With those, all 116 judged ratios are within the ratified ±35%. The
-final study over seeds 0–15 judged 117 ratios, all within ±35%, with at least
-20 measured attacks for every species.
+the orc attacked 166 times over seeds 0–15.
 
 Signature effects (30 October 2026). Arena reports count the effects each
 participant applied, and the study judges each species' signature per foe action.
@@ -221,37 +279,30 @@ at least 20 attack checks; species that seldom attack get four times the seeds.
 Rogue 5.4.4 monsters never flee, so the package disables the
 `low_health_flight` capability rather than editing species.
 
-Final study over seeds 0–15: 128 judged ratios, all within ±35%.
-medusa's confusion.
+Results from the same study as the species builds:
 
-| Species | Signature | Target | Measured | Foe checks | Within ±35% |
+| Species | Signature | Rogue | Measured | Foe checks | Within ±35% |
 | --- | --- | --- | --- | --- | --- |
-| I ice monster | freeze | 0.35 | 0.12 | 16 | Not judged |
-| R rattlesnake | Strength poison | 0.20 | 0.15 | 54 | Yes |
-| L leprechaun | steal gold | 0.27 | 0.31 | 83 | Yes |
-| A aquator | rust armor | 0.80 | 0.85 | 118 | Yes |
-| N nymph | steal magic item | 0.45 | 0.42 | 74 | Yes |
-| F venus flytrap | hold | 0.70 | 0.69 | 826 | Yes |
-| W wraith | level drain | 0.08 | 0.08 | 212 | Yes |
-| M medusa | gaze confusion | 0.49 | 0.56 | 330 | Yes |
-| V vampire | maximum-Health drain | 0.21 | 0.18 | 582 | Yes |
+| I ice monster | freeze | 0.35 | 0.18 | 180 | No |
+| R rattlesnake | Strength poison | 0.20 | 0.25 | 719 | Yes |
+| L leprechaun | steal gold | 0.27 | 0.21 | 358 | Yes |
+| A aquator | rust armor | 0.80 | 0.36 | 588 | Not judged |
+| N nymph | steal magic item | 0.45 | 0.38 | 309 | Yes |
+| F venus flytrap | hold | 0.70 | 0.72 | 1724 | Yes |
+| W wraith | level drain | 0.08 | 0.08 | 731 | Yes |
+| M medusa | gaze confusion | 0.50 | 0.60 | 579 | Yes |
+| V vampire | maximum-Health drain | 0.21 | 0.18 | 1590 | Yes |
 
-Values chosen by measurement: the wraith's drain rider uses Lore against Physical
-defense and the vampire's Spellcasting against Cognitive; the flytrap gains one
-point of accuracy; the thieves gain accuracy and their theft riders use natural
-attack against Spiritual (a theft rider must keep a check, so Rogue's certain
-nymph theft becomes the easiest pairing); the leprechaun deals 1d5 so its damage
-survives ring mail as Rogue's does; the medusa used a first-strike confusion rider in this study
-(the live package subsequently adopted the exploration package’s ranged gaze); the ice monster and bat
-gain defense and Health, and the bat accuracy and damage, so they live to strike
-back. A per-action [timeline](../development/arena.md#offline-evaluation) showed
-why they never did: a provoked passive monster's next decision falls at the tick
-of the swing that provoked it, so it waits a step, and a monster that dies to one
-blow never acts.
+Rates are per foe attack, except the medusa's, which is per meeting: Rogue rolls
+her gaze once, when she is first seen, so its cooldown (5,000 ticks) covers one
+fight. The aquator is not judged because ring mail has only two points to rust.
+The wraith's drain rider uses Lore against Physical defense and the vampire's
+Spellcasting against Cognitive. The thieves' riders use natural attack against
+Spiritual, because a theft rider must keep a check. Poison is resisted with
+Athletics against 13.
 
 Open limits: the dragon's breath is a ranged action in Rogue, not a hit rider, so
-the per-hit target does not judge it. The ice monster attacks too rarely (16
-checks) for its own ratios to be judged, as in Rogue. Rogue lengthens confusion that lands while the
+the per-hit target does not judge it. Rogue lengthens confusion that lands while the
 player is already confused and grants no immunity afterwards, so `rogue.confused`
 extends and has no expiry protection; with `keep` and 400 protected ticks, the
 medusa confused at about half Rogue's rate.
@@ -365,10 +416,10 @@ With the shared thresholds (100 + 100 per Hit Die) or the first early fit
 (60 + 40), the adventurer falls behind deep: level 10 at depth 26 where Rogue's
 model expects 14. Kill rewards shrink as foes fall below the adventurer's Hit
 Dice, which already plays the part of Rogue's doubling thresholds, so the Rogue
-rules use a flat 85 XP per Hit Die. That keeps every depth from 1 to 26 within
-one level of the model (mean error 0.42 levels), slightly ahead at depths 2–5.
-Seeded campaigns confirm the early floors; deeper confirmation through play
-needs a bot that kills more efficiently.
+rules ask 160 XP for the first new Hit Die, 6 more for each later one, and give at
+least 5 XP per kill, refitted to the Hit Dice above. That keeps every depth from
+1 to 26 within one level of the model (mean error 0.15 levels). The campaigns below predate this fit; play has not
+confirmed it.
 
 ## Milestones
 
@@ -380,7 +431,7 @@ did not retune these mechanics. See [current formats](../status.md) for compatib
 | --- | --- | --- |
 | 1 | Implemented: capability switches, growth schedules and the `scenarios/rogue` package | Protocol 67, save 65, scenario 36 |
 | 2 | Implemented: reference model, targets, encounter study, run summary and campaign harness | No |
-| 3 | Implemented: value tuning of all 26 species; all 128 judged ratios within ±35%, signature effects included; greedy orc acquisition | `greedy` disposition and low-Health flight capability, within the 65/36 bump |
+| 3 | Implemented: value tuning of all 26 species; rebuilt in December from Hit Dice, stats and purchases alone; greedy orc acquisition | `greedy` disposition and low-Health flight capability, within the 65/36 bump |
 | 4 | Implemented: Rogue item table, grouped missiles and the drought guarantee | Within the 65/36 bump |
 | 5 | Implemented: treasure rooms; wandering and initial counts already match | No |
 | 6 | Implemented: recovery, regeneration cost and XP thresholds fitted at every depth by the pacing model; tolerances ratified | No |
@@ -401,6 +452,10 @@ Package edits regenerate certificates and run
 - Engine adaptations are recorded as deliberate differences, not tuned away.
 
 ### Acceptance results (30 October 2026)
+
+These results describe the species and pacing values of that date. The December
+species builds have their own encounter study above; the campaign has not been
+rerun with them, and foes now attack at Rogue's tempo, so expect more deaths.
 
 [`rogue_acceptance.py`](../../scripts/rogue_acceptance.py) checks the ratified
 tolerances against a sixteen-seed campaign from depth 1 (seeds 0–15, 3,000
