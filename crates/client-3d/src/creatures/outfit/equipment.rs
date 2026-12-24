@@ -14,6 +14,15 @@ pub(crate) enum HeadItem {
     SteelHelm,
     Appearance(HeadwearKind),
 }
+impl HeadItem {
+    pub(super) const fn wear(self) -> Headwear {
+        match self {
+            Self::SteelHelm => Headwear::Helm,
+            Self::Appearance(kind) => Headwear::Equipment(kind),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FootItem {
     LeatherBoots,
@@ -155,6 +164,8 @@ impl Composition {
             composition.outfit.head_mount = None;
             composition.outfit.veil = None;
             composition.outfit.trimmings.earrings = None;
+            composition.outfit.trimmings.face_jewelry = None;
+            composition.outfit.trimmings.horn_adornment = None;
             composition
         };
         body(look) != body(&uncovered)
@@ -438,10 +449,7 @@ impl Equipment {
             }
         }
         if let Some(item) = self.head {
-            base.head = match item {
-                HeadItem::SteelHelm => Headwear::Helm,
-                HeadItem::Appearance(kind) => Headwear::Equipment(kind),
-            };
+            base.head = item.wear();
         }
         if let Some(item) = self.feet {
             base.feet = Feet::Boots(Boots {
@@ -523,7 +531,7 @@ fn needs_independent_panel(skirt: Skirt) -> bool {
         || skirt.swing_ease != 0.0
         || skirt.leg_relief.is_some()
         || skirt.center_panel.is_some()
-        || skirt.waistline.is_some()
+        || skirt.waist != SkirtWaist::Natural
         || skirt.layers.iter().any(Option::is_some)
 }
 

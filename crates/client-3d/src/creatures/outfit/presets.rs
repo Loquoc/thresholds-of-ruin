@@ -621,7 +621,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: white,
                     length: 0.24,
                     // Both layers tuck over the bodice on its resolved waist support.
-                    waistline: Some(0.07),
+                    waist: SkirtWaist::Level(0.07),
                     trim: Some(GILT),
                     layers: [
                         Some(Layer {

@@ -70,9 +70,31 @@ fn collapsed_islands_need_a_surviving_neighbor() {
     assert!(!lost_island(&cells, &[0, u32::MAX, 1]));
 }
 
+// Compare oriented grid cells independently of vertex numbering.
+fn oriented_faces(mesh: &Mesh, cell: f32) -> (usize, HashSet<[[i32; 3]; 3]>) {
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!()
+    };
+    let cells: Vec<_> = points
+        .iter()
+        .map(|&p| (Vec3::from_array(p) / cell).round().as_ivec3().to_array())
+        .collect();
+    let mut corners = mesh.indices().unwrap().iter().map(|i| cells[i]);
+    let mut unique = HashSet::new();
+    let mut count = 0;
+    while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
+        if a != b && b != c && c != a {
+            count += 1;
+            unique.insert([a, b, c].min([b, c, a]).min([c, a, b]));
+        }
+    }
+    (count, unique)
+}
+
 #[test]
 fn generated_body_grids_keep_every_distinct_oriented_face() {
-    use crate::creatures::{spawn, CreatureModel, Look};
+    use crate::creatures::{CreatureModel, Look, spawn};
     use crate::props::{PropLibrary, PropMaterials};
     let mut world = World::new();
     let mut materials = Assets::default();
@@ -89,28 +111,6 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         );
         world.flush();
     }
-    // Compare oriented grid cells, independently of vertex numbering.
-    let faces = |mesh: &Mesh, cell: f32| {
-        let Some(VertexAttributeValues::Float32x3(points)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            panic!()
-        };
-        let cells: Vec<_> = points
-            .iter()
-            .map(|&p| (Vec3::from_array(p) / cell).round().as_ivec3().to_array())
-            .collect();
-        let mut corners = mesh.indices().unwrap().iter().map(|i| cells[i]);
-        let mut unique = HashSet::new();
-        let mut count = 0;
-        while let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
-            if a != b && b != c && c != a {
-                count += 1;
-                unique.insert([a, b, c].min([b, c, a]).min([c, a, b]));
-            }
-        }
-        (count, unique)
-    };
     for grid in [FAR_GRID, MID_GRID, COMPACT_BODY_GRID, COMPACT_FAR_GRID] {
         let cell = grid.cell;
         let mut before = 0;
@@ -119,8 +119,8 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
             let Some(reduced) = simplify(mesh, grid) else {
                 continue;
             };
-            let (count, expected) = faces(mesh, cell);
-            let (kept, actual) = faces(&reduced.mesh, cell);
+            let (count, expected) = oriented_faces(mesh, cell);
+            let (kept, actual) = oriented_faces(&reduced.mesh, cell);
             assert_eq!(kept, reduced.triangles);
             assert_eq!(kept, actual.len());
             assert!(expected == actual, "changed the oriented surface at {cell}");
@@ -129,6 +129,51 @@ fn generated_body_grids_keep_every_distinct_oriented_face() {
         }
         eprintln!("body grid {cell}: {before} -> {after}");
         assert!(after > 0 && after <= before);
+    }
+}
+
+#[test]
+fn clustered_representatives_stay_in_their_cells_at_half_grid_boundaries() {
+    for grid in [MID_GRID, FAR_GRID, COMPACT_BODY_GRID] {
+        for sign in [-1.0, 1.0] {
+            let cell = grid.cell;
+            // These source vertices all lie on exact half-cell boundaries.
+            // Repeated single-precision addition can round their means just
+            // across the border, changing distinct oriented source faces.
+            let corners = [
+                [sign * cell * 0.5, 0., 0.],
+                [sign * cell * 2.5, 0., 0.],
+                [sign * cell * 0.5, cell * 2.5, 0.],
+            ];
+            for count in [3, 7, 34, 60, 120] {
+                let points = corners.repeat(count);
+                let mut mesh = Mesh::new(
+                    PrimitiveTopology::TriangleList,
+                    RenderAssetUsages::RENDER_WORLD,
+                );
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points.clone());
+                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; points.len()]);
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.; 4]; points.len()]);
+                mesh.insert_indices(Indices::U32([0, 1, 2].repeat(MIN_TRIANGLES)));
+                let reduced = simplify(&mesh, grid).expect("one surviving oriented face");
+                assert_eq!(reduced.triangles, 1);
+                assert_eq!(
+                    oriented_faces(&mesh, cell).1,
+                    oriented_faces(&reduced.mesh, cell).1,
+                    "grid {cell}, sign {sign}, samples {count}"
+                );
+                let Some(VertexAttributeValues::Float32x3(positions)) =
+                    reduced.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("retained vertex coordinates");
+                };
+                assert_eq!(
+                    positions.as_slice(),
+                    &corners,
+                    "mean of repeated coordinates"
+                );
+            }
+        }
     }
 }
 

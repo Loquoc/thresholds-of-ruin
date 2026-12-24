@@ -260,6 +260,30 @@ pub(super) struct ClothFit {
     pub(super) rows: usize,
 }
 
+/// Spatial contact offsets for a cloth panel draped across a sloping support.
+pub(super) struct ClothContact {
+    offsets: Vec<Vec3>,
+    rows: usize,
+}
+
+/// Sample the same retained 65-column emitted grid for either displacement
+/// representation, preserving its explicit duplicated end column.
+fn sample_cloth_grid<T: Copy>(
+    values: &[T],
+    rows: usize,
+    t: f32,
+    angle: f32,
+    lerp: impl Fn(T, T, f32) -> T,
+) -> T {
+    let row = t.clamp(0.0, 1.0) * rows as f32;
+    let low = (row.floor() as usize).min(rows - 1);
+    let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
+    let left = (column.floor() as usize).min(63);
+    let along = column - left as f32;
+    let at = |r: usize| lerp(values[r * 65 + left], values[r * 65 + left + 1], along);
+    lerp(at(low), at(low + 1), row - low as f32)
+}
+
 /// The surface used by both cloth emission and fitting another layer over it.
 /// Keeping phase here prevents the fitter from silently using different folds.
 #[derive(Clone)]
@@ -272,6 +296,7 @@ pub(super) struct ClothSurface {
     /// How the hem is cut round the garment.
     pub(super) hem: Hem,
     pub(super) fit: Option<std::sync::Arc<ClothFit>>,
+    pub(super) contact: Option<std::sync::Arc<ClothContact>>,
     pub(super) seam: Option<std::sync::Arc<Vec<Vec3>>>,
     pub(super) paired: bool,
     pub(super) tucked_waist: Option<std::sync::Arc<Vec<Vec3>>>,
@@ -287,6 +312,7 @@ impl ClothSurface {
             phase: rand(seed + 73, 0) * 0.4,
             hem: Hem::Even,
             fit: None,
+            contact: None,
             seam: None,
             paired: false,
             tucked_waist: None,
@@ -364,21 +390,100 @@ impl ClothSurface {
             point = point.lerp(sewn, 1.0 - ease(t / span));
         }
         if let Some(fit) = &self.fit {
-            let row = t.clamp(0.0, 1.0) * fit.rows as f32;
-            let low = (row.floor() as usize).min(fit.rows - 1);
-            let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
-            let left = (column.floor() as usize).min(63);
-            let along = column - left as f32;
-            let at = |r: usize| {
-                let a = fit.lift[r * 65 + left];
-                let b = fit.lift[r * 65 + left + 1];
-                a + (b - a) * along
-            };
-            let lift = at(low) + (at(low + 1) - at(low)) * (row - low as f32);
+            let lift = sample_cloth_grid(&fit.lift, fit.rows, t, angle, |a, b, t| a + (b - a) * t);
             let direction = Vec3::new(point.x, 0.0, point.z).normalize_or_zero();
             point += direction * lift;
         }
+        if let Some(fit) = &self.contact {
+            point += sample_cloth_grid(&fit.offsets, fit.rows, t, angle, Vec3::lerp);
+        }
         point
+    }
+
+    /// Seat a radial cloth panel on the support under its authored surface.
+    /// Only penetrating or near-contact rows contribute to the fit; a
+    /// disconnected shoulder beyond an already clear collar must not pull
+    /// the collar outward. The complete inner and outer rows share the lift.
+    pub(super) fn fit_sloping_contact(
+        mut self,
+        support: &crate::sdf::Sculpt,
+        offset: Vec3,
+        front_inset: usize,
+    ) -> Self {
+        const CLEARANCE: f32 = 0.003;
+        const MAX_TRAVEL: f32 = 0.08;
+        const SLOPE: f32 = 0.65;
+        let rows = self.rows();
+        let mut points = Vec::with_capacity((rows + 1) * 65);
+        let mut demands = Vec::with_capacity((rows + 1) * 65);
+        let mut directions = Vec::with_capacity((rows + 1) * 65);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            // Around the neck it is a nearly vertical collar; below the
+            // collarbone it drapes across the upward-facing shoulders.
+            let shoulder = ease(t);
+            for column in 0..=64 {
+                let p = self.point(t, column as f32 * TAU / 64.0, true);
+                let radial = p.with_y(0.0).normalize_or_zero();
+                let out = radial.lerp(Vec3::Y, shoulder).normalize_or_zero();
+                directions.push(out);
+                let world = p + offset;
+                points.push(p);
+                let distance = support.distance(world);
+                if column < front_inset
+                    || column > 64 - front_inset
+                    || distance >= CLEARANCE
+                    || out == Vec3::ZERO
+                {
+                    demands.push(0.0);
+                    continue;
+                }
+                // Find the first clear point along the local support direction.
+                // Start at the actual contact instead of an exterior ray
+                // that could pick up a separate, distant shoulder or plate.
+                let mut low = 0.0;
+                let mut high = (CLEARANCE - distance).clamp(0.001, 0.008);
+                while high < MAX_TRAVEL && support.distance(world + out * high) < CLEARANCE {
+                    low = high;
+                    high = (high + 0.005).min(MAX_TRAVEL);
+                }
+                if support.distance(world + out * high) < CLEARANCE {
+                    demands.push(0.0);
+                    continue;
+                }
+                for _ in 0..10 {
+                    let mid = (low + high) * 0.5;
+                    if support.distance(world + out * mid) < CLEARANCE {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                demands.push(high);
+            }
+        }
+        let active: Vec<_> = points
+            .iter()
+            .zip(&demands)
+            .filter(|(_, d)| **d > 0.0)
+            .collect();
+        if active.is_empty() {
+            return self;
+        }
+        let offsets = points
+            .iter()
+            .zip(directions)
+            .map(|(p, direction)| {
+                let lift = active
+                    .iter()
+                    .map(|(q, d)| **d - SLOPE * p.distance(**q))
+                    .fold(0.0, f32::max);
+                direction * lift
+            })
+            .collect();
+        self.contact = Some(std::sync::Arc::new(ClothContact { offsets, rows }));
+
+        self
     }
 
     /// Clear the full pelvis between waist and thigh supports. Meeting the
@@ -1366,8 +1471,10 @@ pub(super) fn draped_cloth_painted(
 
 /// Stop either side of the sternum, retaining the shoulder folds and back
 /// seam at the same angles as a closed collar.
+pub(super) const OPEN_COWL_INSET: usize = 6;
+
 pub(super) fn open_cowl(b: &mut Builder, surface: ClothSurface, color: Vec3) {
-    draped_panel(b, surface, &|_, _| color, None, 6);
+    draped_panel(b, surface, &|_, _| color, None, OPEN_COWL_INSET);
 }
 
 fn draped_panel(

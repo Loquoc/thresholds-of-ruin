@@ -5,6 +5,7 @@ use super::{BodySurface, Rig};
 use bevy::{
     asset::{AssetId, RenderAssetUsages},
     camera::primitives::Aabb,
+    math::DVec3,
     mesh::{
         skinning::SkinnedMesh, AttributeQuantization, PrimitiveTopology, VertexAttributeValues,
     },
@@ -70,10 +71,27 @@ fn far_grid(mesh: &Mesh, compact: bool) -> Grid {
 
 #[derive(Default)]
 struct Cluster {
-    position: Vec3,
+    position: DVec3,
+    // A source point is a witness for the original quantized cell.
+    reference: Vec3,
     normal: Vec3,
     color: Vec4,
     count: f32,
+}
+
+impl Cluster {
+    fn representative(&self, cell: f32) -> Vec3 {
+        // Accumulating position in single precision can move the average of
+        // repeated half-cell coordinates into an adjacent cell. Accumulate
+        // in double precision, then retain a source coordinate if even the
+        // final rounded average does not quantize to its original cell.
+        let mean = (self.position / f64::from(self.count)).as_vec3();
+        let same = (mean / cell)
+            .round()
+            .as_ivec3()
+            .cmpeq((self.reference / cell).round().as_ivec3());
+        Vec3::select(same, mean, self.reference)
+    }
 }
 
 struct Reduced {
@@ -269,7 +287,10 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
         let p = Vec3::from_array(p);
         let key = (p / grid.cell).round().as_ivec3();
         let index = *cells.entry(key).or_insert_with(|| {
-            clusters.push(Cluster::default());
+            clusters.push(Cluster {
+                reference: p,
+                ..default()
+            });
             clusters.len() - 1
         });
         // A finer grid can exceed the savings threshold early. No later
@@ -278,7 +299,7 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
             return None;
         }
         let bin = &mut clusters[index];
-        bin.position += p;
+        bin.position += p.as_dvec3();
         bin.normal += Vec3::from_array(n);
         bin.color += Vec4::from_array(c);
         bin.count += 1.0;
@@ -326,7 +347,7 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
             if *slot == u32::MAX {
                 *slot = positions.len() as u32;
                 let bin = &clusters[index as usize];
-                positions.push((bin.position / bin.count).to_array());
+                positions.push(bin.representative(grid.cell).to_array());
                 normals.push(bin.normal.normalize_or(Vec3::Y).to_array());
                 colors.push((bin.color / bin.count).to_array());
                 if let Some(sums) = &blends {

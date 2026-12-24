@@ -35,6 +35,7 @@ fn native_shoulder_straps_seat_on_the_actual_shoulder_instead_of_hovering() {
                     &garment,
                     &skin,
                     None,
+                    None,
                 );
                 // Independent spatial sweep, not coordinates returned by the fitter.
                 // Anatomy-relative straps may move laterally from the old tube's
@@ -255,6 +256,7 @@ fn harness_shoulder_option_preserves_the_original_diagonal_and_ring_geometry() {
                 &garment,
                 &skin,
                 None,
+                None,
             );
         }
         let diagonal = bare.satin.surface_triangles().collect::<Vec<_>>();
@@ -282,7 +284,7 @@ fn riveted_vest_keeps_its_metal_hardware_while_both_recipes_transfer_to_other_bo
                 for donor in [&hobgoblin, &troll] {
                     let recipe = Outfit::worn(donor).torso_ornament.unwrap();
                     let mut p = Parts::default();
-                    ornament_parts::emit(&mut p, recipe, body, &garment, &skin, None);
+                    ornament_parts::emit(&mut p, recipe, body, &garment, &skin, None, None);
                     for side in [-1.0, 1.0] {
                         let origin = Vec3::new(side * 0.12 * body.build, 0.3, -0.015);
                         let point = p
@@ -334,6 +336,7 @@ fn slim_male_troll_preserves_the_original_first_red_shoulder_contact_witness() {
         &garment,
         &skin,
         None,
+        None,
     );
     for side in [-1.0, 1.0] {
         let ray = Vec3::new(side * 0.12 * body.build, 0.3, -0.015);
@@ -374,6 +377,7 @@ fn harness_ring_seats_on_emitted_ribbon_without_penetrating_it() {
                     body,
                     &garment,
                     &skin,
+                    None,
                     None,
                 );
                 let metal: Vec<_> = parts.metal.surface_triangles().collect();
@@ -478,6 +482,7 @@ fn harness_ring_attachment_preserves_the_authored_diagonal_ribbons() {
                     &garment,
                     &skin,
                     None,
+                    None,
                 );
                 // Frozen pre-migration cloth recipe, not an attachment oracle.
                 let b = body.build;
@@ -521,6 +526,7 @@ fn harness_ring_is_absent_when_its_ribbon_has_no_support() {
         body,
         &empty,
         &empty,
+        None,
         None,
     );
     assert!(
@@ -635,6 +641,7 @@ fn vest_transition_is_conservative_and_keeps_complete_strap_clearance() {
                     body,
                     &hard,
                     &skin,
+                    None,
                     None,
                 );
                 actual.metal.assert_same_recipe(&original.metal);

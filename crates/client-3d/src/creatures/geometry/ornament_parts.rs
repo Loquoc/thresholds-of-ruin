@@ -9,6 +9,7 @@ pub(super) fn emit(
     garment: &Sculpt,
     skin: &Sculpt,
     neckline: Option<NecklineCut>,
+    scarf_tail: Option<&FittedStrap>,
 ) {
     let b = body.build;
     let (sh, w) = (body.shoulders * b, body.waist * b);
@@ -145,13 +146,16 @@ pub(super) fn emit(
                     (Vec2::new(-0.06 * b, 0.21), 0.026 * b),
                     (Vec2::new(-0.13 * w, 0.05), 0.022 * b),
                 ];
-                let strap = FittedStrap::fit(
+                let mut strap = FittedStrap::fit(
                     garment,
                     &path,
                     front,
                     0.016,
                     StrapEdgePolicy::EndUnsupportedRows,
                 );
+                if let Some(inner) = scarf_tail.filter(|_| front) {
+                    strap.clear_front_layer(inner, RIBBON_LAYER_EASE);
+                }
                 strap.emit(&mut p.satin, color, true);
                 if front {
                     if let Some(at) = strap.at_height(0.31) {
@@ -216,22 +220,31 @@ pub(super) fn emit(
             buttons,
             belt,
         } => {
-            // A cream stock at the throat and gilt buttons down the waistcoat.
-            fitted_ribbon(
-                &mut p.matte,
-                skin,
-                &[
-                    (Vec2::new(0.0, 0.5), 0.03 * b),
-                    (Vec2::new(0.0, 0.43), 0.024 * b),
-                    (Vec2::new(0.0, 0.37), 0.012 * b),
-                ],
-                true,
-                0.012,
-                stock,
-            );
+            // A stock closes the throat of a closed-front waistcoat. An
+            // authored opening owns that area instead; buttons stay on cloth.
+            if neckline.is_none() {
+                fitted_ribbon(
+                    &mut p.matte,
+                    skin,
+                    &[
+                        (Vec2::new(0.0, 0.5), 0.03 * b),
+                        (Vec2::new(0.0, 0.43), 0.024 * b),
+                        (Vec2::new(0.0, 0.37), 0.012 * b),
+                    ],
+                    true,
+                    0.012,
+                    stock,
+                );
+            }
+            let low = 0.12;
+            let high = neckline.map_or(0.315, |cut| 0.315_f32.min(cut.bottom - 0.022));
             for k in 0..4 {
-                let (at, normal) =
-                    torso_surface_frame(skin, Vec2::new(0.0, 0.12 + k as f32 * 0.065), true);
+                let y = if neckline.is_some() {
+                    low + (high - low) * k as f32 / 3.0
+                } else {
+                    low + k as f32 * 0.065
+                };
+                let (at, normal) = torso_surface_frame(skin, Vec2::new(0.0, y), true);
                 p.metal
                     .blob(at + normal * 0.012, Vec3::splat(0.012), 0, 0.0, buttons);
             }
@@ -549,7 +562,7 @@ mod hardware_tests {
         for ornament in ornaments() {
             let mut parts = Parts::default();
             let empty = Sculpt::default();
-            emit(&mut parts, ornament, body(), &empty, &empty, None);
+            emit(&mut parts, ornament, body(), &empty, &empty, None, None);
             assert_eq!(
                 parts.metal.surface_triangles().count(),
                 0,
@@ -566,7 +579,7 @@ mod hardware_tests {
             0.0,
         );
         let mut parts = Parts::default();
-        emit(&mut parts, ornaments()[1], body(), &support, &support, None);
+        emit(&mut parts, ornaments()[1], body(), &support, &support, None, None);
         let points: Vec<_> = parts.metal.surface_triangles().flatten().collect();
         assert!(!points.is_empty(), "supported center rivet survives");
         assert!(

@@ -1772,6 +1772,71 @@ fn fitted_panel_optimization_preserves_exact_emitted_geometry() {
     }
 }
 #[test]
+fn native_open_vest_exposes_skin_without_exposing_the_side_panels() {
+    // Inspect the actual spawned meshes as well as the parametric shell. A
+    // neckline in an inner garment alone is not sufficient: a retained vest
+    // or decoration could still close it.
+    for build in 0..3 {
+        for volume in [0, 2, 4] {
+            let look = Look::preview_adjusted(CreatureModel::Hobgoblin, 42, |v| {
+                v.woman = true;
+                v.build = build;
+                v.bust = volume;
+            });
+            let body = HumanoidBody::resolve(&look);
+            let outfit = Outfit::worn(&look);
+            let cut = NecklineCut::resolve(outfit.bodice.cut, body).expect("native V");
+            let shell = outfit_shell(body, &outfit, false).expect("native vest");
+            let Outer::Shell { top, opening, .. } = outfit.outer.unwrap() else {
+                unreachable!()
+            };
+            assert_eq!(opening, ShellOpening::ShapedNeck);
+            let skin = torso_shape(body, None, false);
+            let probe = Vec2::new(0.0, top - 0.014);
+            let sternum = torso_surface_hit(&skin, probe.x, probe.y, true).unwrap();
+            assert!(cut.open(sternum), "inner neckline {build} {volume}");
+            assert!(
+                shell.distance(sternum) > 0.005,
+                "vest covers neckline {build} {volume}"
+            );
+            for side in [-1.0, 1.0] {
+                let apex = body.bust.unwrap().apex(side);
+                let front = torso_surface_hit(&skin, apex.x, apex.y, true).unwrap();
+                assert!(!cut.open(front), "side panel {build} {volume}");
+                assert!(
+                    shell.distance(front) < 0.0,
+                    "vest side panel {build} {volume}"
+                );
+            }
+            let front = |mesh: &[Triangle]| {
+                mesh.iter()
+                    .filter_map(|t| t.depth(probe).map(|z| (t, z)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(t, z)| ((t.colors[0] + t.colors[1] + t.colors[2]) / 3.0, z))
+                    .expect("front surface")
+            };
+            let actual = front(&torso(&look));
+            let mut control = look.clone();
+            let mut recipe = outfit;
+            recipe.outer = None;
+            recipe.bodice.cover = Cover::Bare;
+            recipe.bodice.cut = Neckline::Closed;
+            recipe.torso_ornament = None;
+            control.outfit = Some(recipe);
+            let bare = front(&torso(&control));
+            assert!(
+                (actual.1 - bare.1).abs() < 0.006,
+                "covered sternum {build} {volume}: {actual:?} vs {bare:?}"
+            );
+            assert!(
+                actual.0.distance(bare.0) < 0.075,
+                "painted over sternum {build} {volume}: {actual:?} vs {bare:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn sentinel_neckline_opens_below_the_plate_crown_and_keeps_both_sides_fitted() {
     for build in 0..3 {
         for volume in [0, 2, 4] {
