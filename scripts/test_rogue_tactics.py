@@ -198,6 +198,21 @@ class FootworkPolicyTests(unittest.TestCase):
         action, reason = player.choose(turn)
         self.assertEqual((action.direction.offset, reason), ((1, 0, 0), "engage_blocker"))
 
+    def test_walks_up_to_a_parked_foe_only_when_it_would_then_fight(self):
+        hall = [tile(x, 0) for x in range(-3, 5)] + [tile(x, y, wall=True) for x in range(-3, 5) for y in (-1, 1)]
+        for health, engages in ((60, True), (25, False)):
+            with self.subTest(health=health):
+                player = self.player(depth=18)
+                vitals = {"hp": health, "max_hp": health}
+                player.observe(seen(hall, [creature("troll", 2)], combat=vitals, tick=0))
+                turn = seen(hall, [creature("troll", 2)], combat=vitals, tick=ROOTED_TICKS)
+                player.observe(turn)
+                self.assertEqual(player.approach_blocker(turn) is not None, engages)
+                beside = seen(hall, [creature("troll", 1)], combat=vitals, tick=ROOTED_TICKS + 100)
+                player.observe(beside)
+                with patch.object(player.foe_clocks, "is_rooted", return_value=True):
+                    self.assertEqual(player.plan_footwork(beside) is not None, engages)
+
     def test_a_hurt_player_circles_open_floor_until_nearly_healed(self):
         def decide(player, health, tick, reserve=1000, foe="black unicorn", **changes):
             turn = seen(open_floor(), [creature(foe, 1, **changes)], combat={"hp": health, "max_hp": 60}, tick=tick,
@@ -470,6 +485,14 @@ class LayoutTests(unittest.TestCase):
     def test_a_lit_room_is_searched_from_where_the_player_stands_before_its_walls(self):
         turn, memory = self.searchable_room(lit=True)
         self.assertEqual(SearchHistory().promising_site(turn, memory), turn.cell.key)
+
+    def test_a_square_whose_searches_cover_nothing_new_is_left(self):
+        # A search can cover fewer walls than the room's outline promises, and must not then be repeated forever.
+        turn, memory = self.searchable_room(lit=True)
+        history = SearchHistory()
+        site = history.promising_site(turn, memory)
+        history.admit(player_turn([tile(0, 0)]), turn.cell, None, memory)
+        self.assertNotEqual(history.promising_site(turn, memory), site)
 
     def test_a_side_that_shows_a_doorway_is_a_poorer_prospect(self):
         # The room fills the squares around the origin, so its east wall stands at x = 5.

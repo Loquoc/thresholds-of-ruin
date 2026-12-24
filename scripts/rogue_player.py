@@ -84,11 +84,15 @@ UNSEEN_HUNT_TICKS = 2_500
 # Consecutive steps clear of a foe before the player must take the attack on offer.
 MAX_STEPS_BETWEEN_ATTACKS = 4
 MAX_OUTRUN_STEPS = 40
+# Typical share of the player's blows that land above floor 8, and from there down.
+HIT_CHANCE_SHALLOW, HIT_CHANCE_DEEP = 0.5, 0.65
 # Walking costs food, so a player short of it fights on or looks for an exit instead of circling to recover.
 RECOVERY_RUN_RESERVE = 250
 # A pursuer that drops back or out of sight for a moment does not end the run.
 RECOVERY_RUN_MEMORY_TICKS = 1_500
 MAX_UNSEEN_FLIGHTS = 4
+# The share of Health worth spending on a foe that never follows. Breaking off from it costs only a few steps.
+ROOTED_FIGHT_SHARE = 0.75
 REFUSED_STEP_TICKS = 300
 FOOTWORK_MEMORY_TICKS = 2_000
 # Footwork makes the monsters on these floors cheap to fight, and each level gained helps against later ones.
@@ -790,7 +794,7 @@ class Adventurer:
         located += [(seen.foe, seen.cell) for seen in self.foe_clocks.unseen_pursuers(turn.tick)]
         if not located:
             return None
-        hit_chance = 0.5 if self.depth < 8 else 0.65
+        hit_chance = HIT_CHANCE_SHALLOW if self.depth < 8 else HIT_CHANCE_DEEP
         squares, opponents = [], []
         attacks_needed = 0.0
         for foe, square in located[:4]:
@@ -829,7 +833,7 @@ class Adventurer:
         if plan is None:
             return None
         rate = plan.harm / plan.attacks
-        share = 0.25 if self.carrying_objective(turn) else 0.5
+        share = 0.25 if self.carrying_objective(turn) else ROOTED_FIGHT_SHARE if rooted else 0.5
         # Footwork can break off at any step, so a slow enough loss of Health is also acceptable.
         sustainable = 20 * rate <= health and not self.carrying_objective(turn)
         # Running on from full Health gains nothing once it has failed to shake the foe.
@@ -988,6 +992,12 @@ class Adventurer:
         if (turn.in_contact(foe) or not self.foe_clocks.is_holding_post(foe, turn.tick)
                 or self.carrying_objective(turn) or self.opponents.is_drainer(foe)
                 or self.opponents.species_speed(foe) >= 2):
+            return None
+        # Walk up only to a fight that the footwork planner will then accept, or the player just comes and goes.
+        blows = self.attack_ticks / (2 * timing_for_speed(self.opponents.species_speed(foe)).wind_up)
+        attacks = self.opponents.attacks_to_kill(foe, HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW,
+                                                 depth=self.depth)
+        if attacks * blows * self.opponents.expected_harm(foe, depth=self.depth) > ROOTED_FIGHT_SHARE * health.current:
             return None
         square = ground_square(turn, foe)
         memory = self.maps.get(self.depth)

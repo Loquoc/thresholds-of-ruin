@@ -207,10 +207,13 @@ class SearchHistory:
     charted_entrances: set[str] = field(default_factory=set)
     # For each searched wall, the chance that every search so far would have missed a door hidden in it.
     missed: dict[str, float] = field(default_factory=dict)
+    # What a completed search from each square really covered, which can be less than its room suggests.
+    covered_from: dict[str, tuple[tuple[str, float], ...]] = field(default_factory=dict)
 
     def _record_completion(self, origin: str, coverage: SearchCoverage, *, at_dead_end: bool) -> None:
         self.wall_searches.update(coverage.nearby)
         self.direct_wall_searches.update(coverage.direct)
+        self.covered_from[origin] = coverage.chances
         for wall, chance in coverage.chances:
             self.missed[wall] = self.missed.get(wall, 1.0) * (1 - chance)
         if at_dead_end:
@@ -316,6 +319,8 @@ class SearchHistory:
 
         def offer(key: str, chance: float) -> None:
             nonlocal best
+            if (covered := self.covered_from.get(key)) is not None:
+                chance = sum(odds.get(wall, 0.0) * rate for wall, rate in covered)
             if chance < LEAST_PROMISING_SEARCH:
                 return
             candidate = chance / (1 + distances[key][1]), chance, key
