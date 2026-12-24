@@ -213,6 +213,29 @@ class FootworkPolicyTests(unittest.TestCase):
                 with patch.object(player.foe_clocks, "is_rooted", return_value=True):
                     self.assertEqual(player.plan_footwork(beside) is not None, engages)
 
+    def test_a_player_pinned_between_strong_foes_uses_its_magic_while_still_healthy(self):
+        hall = [tile(x, 0) for x in range(-12, 13)]
+        hall += [tile(x, y, wall=True) for x in range(-12, 13) for y in (-1, 1)]
+        wand = {"id": "wand", "name": "oak staff", "class": "wand", "quantity": 1, "identified": False}
+        teleport = {"id": "scroll", "name": "scroll", "class": "scroll", "quantity": 1, "identified": True,
+                    "identity": "item.scroll.teleportation"}
+        offers = {"inventory": [{"item": "wand", "zappable": True, "device_activation": "direction"},
+                                {"item": "scroll", "readable": True}]}
+        # The first foe stands ahead and the second behind. Health is full in every case.
+        for foes, places, items, expected in (
+                (("griffin", "vampire"), (1, -1), (wand,), "test_unknown_device"),
+                (("griffin", "vampire"), (1, -1), (wand, teleport), "escape_pursuit"),
+                (("griffin", "vampire"), (1, -1), (), "melee"),
+                (("kobold", "bat"), (1, -1), (wand, teleport), "melee"),
+                (("griffin", "vampire"), (1, 2), (wand, teleport), "outrun")):
+            with self.subTest(foes=foes, places=places, items=len(items)):
+                player = self.player(depth=21)
+                turn = seen(hall, [creature(foe, x) for foe, x in zip(foes, places)],
+                            combat={"hp": 70, "max_hp": 70}, inventory=items, interactions=offers,
+                            stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                player.observe(turn)
+                self.assertEqual(player.choose(turn)[1], expected)
+
     def test_a_hurt_player_circles_open_floor_until_nearly_healed(self):
         def decide(player, health, tick, reserve=1000, foe="black unicorn", **changes):
             turn = seen(open_floor(), [creature(foe, 1, **changes)], combat={"hp": health, "max_hp": 60}, tick=tick,

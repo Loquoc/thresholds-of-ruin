@@ -820,6 +820,15 @@ class Adventurer:
                                   avoid=self.fall_sites | pacing)
         return Engagement(planner, tuple(squares), tuple(opponents), attacks_needed)
 
+    def is_pinned(self, turn: Turn) -> bool:
+        """Do foes on two sides leave neither a way past them nor a fight that Health can pay for?"""
+        if sum(map(turn.in_contact, turn.hostiles)) < 2 or (fight := self.engagement(turn)) is None:
+            return False
+        if self.plan_footwork(turn) is not None or self.outrun(turn) is not None:
+            return False
+        plan = fight.planner.cheapest_exchange(turn.cell.key, fight.squares, fight.opponents)
+        return plan is not None and fight.attacks_needed * plan.harm / plan.attacks >= turn.health.current
+
     def plan_footwork(self, turn: Turn) -> Footwork | None:
         """Plan an exchange of blows and steps when the predicted cost of winning is affordable."""
         fight = self.engagement(turn)
@@ -1096,6 +1105,15 @@ class Adventurer:
                 if not (exposure.threatens(health, rounds=1)
                         and self.opponents.melee_exposure(turn, offset).threatens(health, rounds=1)):
                     return decision
+
+        # Magic takes several turns to help, so a player who cannot win or leave has to start while still healthy.
+        if surrounded and not on_ward and self.is_pinned(turn):
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
+            if zap := self.try_desperate_wand(turn, adjacent):
+                return zap, MemoryReason.TEST_UNKNOWN_DEVICE
+            if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
+                return trial
 
         make_space = surrounded or two_hit_threat
         if decision := self.ranged_combat(turn, adjacent, make_space=make_space):
