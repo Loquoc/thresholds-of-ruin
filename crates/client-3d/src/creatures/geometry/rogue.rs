@@ -626,6 +626,59 @@ fn head_space(at: Vec3, woman: bool) -> Vec3 {
     enlarged * super::super::anatomy::storybook_part(Plan::Biped, J::Head)
 }
 
+/// One serpent's rooted shape in head-joint coordinates. The front rank
+/// keeps the high, outward arc required by the gaze performance. The longer
+/// swept side and rear locks can sit lower without crossing the face.
+struct SerpentCrownArc {
+    root: Vec3,
+    path: [Vec3; 4],
+    ahead: Vec3,
+}
+
+fn medusa_crown_arc(a: f32, length: f32, woman: bool) -> SerpentCrownArc {
+    let radial = Vec3::new(a.sin(), 0.0, a.cos());
+    let front = radial.z > 0.55;
+    let lean = if front { 0.35 } else { 1.0 };
+    let out = Vec3::new(radial.x, 0.0, radial.z * lean - 0.4).normalize();
+    if !woman || front {
+        return SerpentCrownArc {
+            root: head_space(medusa_scalp_root(a), woman),
+            path: [
+                Vec3::ZERO,
+                Vec3::Y * length * 0.35 + out * length * 0.1,
+                Vec3::Y * length * 0.55 + out * length * 0.45,
+                Vec3::Y * length * 0.5 + out * length * 0.8,
+            ],
+            ahead: (out + Vec3::Y * 0.25).normalize(),
+        };
+    }
+
+    // Stagger the side and back attachments over the scalp instead of
+    // placing every snake on a single raised ring. Inset along the actual
+    // ellipsoid normal so the rotating root remains buried in its support.
+    let rear = (-radial.z).max(0.0);
+    let layer = (1.0 + (3.0 * a).cos()) * 0.5;
+    let polar = 0.92 + 0.15 * rear + 0.12 * layer;
+    let surface_direction = radial * polar.sin() + Vec3::Y * polar.cos();
+    let surface = MEDUSA_SCALP.center + MEDUSA_SCALP.radii * surface_direction;
+    let normal = (surface_direction / MEDUSA_SCALP.radii).normalize();
+    let root = head_space(surface - normal * 0.026, woman);
+    // A continuous fan of soft swept curls, lower toward the nape. The
+    // terminal head follows the last curve span, not the old upright arc.
+    let crest = 0.24 * (1.0 - layer) - 0.08 * rear;
+    let path = [
+        Vec3::ZERO,
+        (Vec3::Y * 0.17 + out * 0.20) * length,
+        (Vec3::Y * crest + out * 0.60) * length,
+        (Vec3::Y * (crest - 0.23 - 0.10 * rear) + out * 0.90) * length,
+    ];
+    SerpentCrownArc {
+        root,
+        path,
+        ahead: (path[3] - path[2]).normalize(),
+    }
+}
+
 /// Garments and growths hung on the finished humanoid rig.
 /// What a kind's body grows beyond the shared human form, whatever it
 /// wears: the medusa's serpents for hair.
@@ -643,22 +696,12 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
     let count = 11;
     for k in 0..count {
         let a = (k as f32 + 0.5) / count as f32 * TAU;
-        // Rooted over the crown and back of the head, none over the face.
-        let lean = if a.cos() > 0.55 { 0.35 } else { 1.0 };
-        let root = head_space(medusa_scalp_root(a), fem);
-        let out = Vec3::new(a.sin(), 0.0, a.cos() * lean - 0.4).normalize();
         let length = 0.18 + 0.07 * rand(101, k);
+        let SerpentCrownArc { root, path, ahead } = medusa_crown_arc(a, length, fem);
         let skin = Vec3::new(0.22, 0.42, 0.24) * (0.85 + 0.3 * rand(102, k));
         let belly = Vec3::new(0.78, 0.74, 0.5);
         let gold = l.trim;
         let model = kit.part(&format!("serpent{k}"), |p| {
-            // A rising, outward-curling body ending in a raised head.
-            let path = [
-                Vec3::ZERO,
-                Vec3::Y * length * 0.35 + out * length * 0.1,
-                Vec3::Y * length * 0.55 + out * length * 0.45,
-                Vec3::Y * length * 0.5 + out * length * 0.8,
-            ];
             let radii = [
                 Vec2::splat(0.018),
                 Vec2::splat(0.016),
@@ -678,7 +721,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 3,
                 gold,
             );
-            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin, belly);
+            medusa_serpent_head(p, path[3], ahead, skin, belly);
             p.accent = Some(Accent::Amber);
         });
         let e = kit
@@ -746,6 +789,49 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3, belly
 #[cfg(test)]
 mod medusa_scalp_tests {
     use super::*;
+
+    #[test]
+    fn swept_crown_lowers_rear_locks_without_changing_front_gaze_arcs() {
+        let scalp = Ellipsoid(MEDUSA_SCALP.center, MEDUSA_SCALP.radii);
+        let origin = head_space(Vec3::ZERO, true);
+        let scale = head_space(Vec3::ONE, true) - origin;
+        let mut front = 0;
+        let mut swept = 0;
+        for k in 0..11 {
+            let a = (k as f32 + 0.5) / 11.0 * TAU;
+            let length = 0.18 + 0.07 * rand(101, k);
+            let woman = medusa_crown_arc(a, length, true);
+            let man = medusa_crown_arc(a, length, false);
+            if a.cos() > 0.55 {
+                front += 1;
+                assert!(woman.root.z > 0.01);
+                assert_eq!(woman.path, man.path);
+                assert_eq!(woman.ahead, man.ahead);
+                assert_eq!(woman.root, head_space(medusa_scalp_root(a), true));
+            } else {
+                swept += 1;
+                assert!(
+                    woman.root.z <= 0.01,
+                    "a rear lock must not enter the gaze rank"
+                );
+                assert!(woman.path[3].y < man.path[3].y - 0.05);
+                assert!(woman.path[3].with_y(0.0).length() > length * 0.85);
+                assert!(woman.ahead.dot((woman.path[3] - woman.path[2]).normalize()) > 0.999);
+                // The visible distal neck and skull start outside the
+                // actual scalp, rather than curling back through its skin.
+                for at in [
+                    woman.path[2],
+                    woman.path[3],
+                    woman.path[3] + woman.ahead * 0.04,
+                ] {
+                    let on_head = (woman.root + at - origin) / scale;
+                    assert!(scalp.distance(on_head) > 0.015, "{k}: {on_head:?}");
+                }
+            }
+            assert_eq!(man.root, head_space(medusa_scalp_root(a), false));
+        }
+        assert_eq!((front, swept), (4, 7));
+    }
 
     #[test]
     fn scalp_pigment_fades_into_each_skin_without_moving_its_support() {
@@ -4351,9 +4437,17 @@ mod topknot_fit_tests {
                 assert!(!hair_shows(&equipped), "{item}");
                 let mut covered = Parts::default();
                 topknot(&mut covered, &equipped, style);
-                assert_eq!(covered.matte.surface_triangles().count(), 0, "{model:?}/{item}");
+                assert_eq!(
+                    covered.matte.surface_triangles().count(),
+                    0,
+                    "{model:?}/{item}"
+                );
                 let mut restored = Parts::default();
-                topknot(&mut restored, &equipped.equipped(Equipment::default()), style);
+                topknot(
+                    &mut restored,
+                    &equipped.equipped(Equipment::default()),
+                    style,
+                );
                 original.matte.assert_same_recipe(&restored.matte);
             }
         }
