@@ -9,12 +9,21 @@ used to develop the route establishes feasibility. Fresh paired campaigns
 measure how often an opportunity occurs and whether acting on it helps.
 See the [return-route evidence](rogue-o-matic-findings.md#following-a-remembered-staircase-around-the-hole).
 
+The ordinary bot has since changed. On 40 fresh seeds it won six games, against
+one for the previous version on the same seeds. See the
+[paired comparison](rogue-o-matic-findings.md#footwork-floor-plans-and-the-corner-rule-fresh-seeds-8200182040).
+A later revision that maps floors 1–14 before descending won seven of 20 further
+seeds, against three for that version. See
+[whole floors](rogue-o-matic-findings.md#whole-floors-unseen-bodies-and-a-server-freeze-fresh-seeds-8300183020).
+
 ## What runs in a normal game
 
 | Review area | Behavior and code |
 | --- | --- |
 | Ordinary decisions | [Adventurer](../../scripts/rogue_player.py) prioritizes combat, recovery, items and navigation. The branch improves handling of a blocked bow, interrupted arrow pickups, draining attacks and exhausted exploration routes. |
 | Ammunition and equipment | [Loot selection](../../scripts/rogue_loot.py) and [gear decisions](../../scripts/rogue_gear.py) account for whether the bot can use its bow and whether retrieving arrows is safe. Compare ranged opportunities, injuries and recovery time across the whole game. |
+| Footwork | The [planner](../../scripts/rogue_tactics.py) chooses when to step, wait and swing near a foe. When it abstains, the older combat and retreat rules decide. |
+| Floor plan | The [layout model](../../scripts/rogue_layout.py) points exploration and wall searches at room slots that may still hold the missing stairs. |
 | Search | [Search history](../../scripts/rogue_search.py) distinguishes searching directly beside a wall from searching nearby. If the downstairs is missing, the bot can use its remaining search sites with a visible enemy outside melee reach. |
 | Measurement | The [runner](../../scripts/rogue_runner.py) records the chosen action and its outcome. The [cohort runner](../../scripts/rogue_o_matic_cohort.py) archives the ordinary policy and bindings and summarizes traces. The [decision streak analyzer](../../scripts/rogue_decision_streak.py) locates long stretches without map growth. |
 | Experimental policies | The [position study](../../scripts/rogue_position_study.py) selects the trial explicitly. Wraith sightings live in [wraith exploration](../../scripts/rogue_wraith_study.py). Remembered falls and return stairs live in [fall exploration](../../scripts/rogue_fall_study.py). The latter mode also includes the corridor-end and vampire-pursuit trials. |

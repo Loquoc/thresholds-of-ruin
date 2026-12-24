@@ -422,18 +422,20 @@ def _closing_squares(turn: Turn, foe: Creature, occupied: set[tuple[int, int, in
     if len(columns) != 1:
         return set()
     fx, fy = next(iter(columns))
+    heights = {z for _, _, z in foe.cells}
+
+    def clear(x: int, y: int) -> bool:
+        return all((x, y, z) not in occupied and (cell := turn.cell_at((x, y, z))) is not None and not cell.wall
+                   and (cell.door is None or cell.door.open) for z in heights)
+
     approaches = set()
     for direction in turn.walkable_directions:
         x, y, _ = direction.offset
         if max(abs(fx - x), abs(fy - y)) != 1 or not turn.in_contact(foe, from_offset=direction.offset):
             continue
-        # Check the closing step at every visible height, including both diagonal corners.
-        crossed = {(x, y)}
-        if fx != x and fy != y:
-            crossed.update(((fx, y), (x, fy)))
-        sweep = ((cx, cy, z) for _, _, z in foe.cells for cx, cy in crossed)
-        if all(at not in occupied and (cell := turn.cell_at(at)) and not cell.wall
-               and (cell.door is None or cell.door.open) for at in sweep):
+        # Check the closing step at every visible height. A diagonal also needs one clear side.
+        sides = ((fx, y), (x, fy)) if fx != x and fy != y else ((x, y),)
+        if clear(x, y) and any(clear(*side) for side in sides):
             approaches.add(direction)
     return approaches
 
@@ -566,8 +568,11 @@ def _approach_visible_exit(turn: Turn, memory: FloorMap, exits: set[str], avoid:
 
     goals = {cell.key for cell in destinations}
     # Enter an approach only if it reaches the stairs without doubling back past the pursuer.
+    # A route through another square that can be entered straight from here is a detour too.
+    beside = {cell.key for direction in turn.walkable_directions
+              if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in exits}
     blocked = avoid | {turn.cell.key}
     for _, direction, start in sorted(approaches, reverse=True):
-        if memory.distance(start, goals, avoid=blocked) is not None:
+        if memory.distance(start, goals, avoid=blocked | (beside - {start})) is not None:
             return Move(direction)
     return None

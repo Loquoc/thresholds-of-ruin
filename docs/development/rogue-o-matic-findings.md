@@ -3200,3 +3200,107 @@ Findings:
 - Aquators strip worn armor and left several bots naked by floor 15.
 - Open issues: Rattlesnake bursts on floor 4, deaths to two three-strike foes
   on deep floors, and level-drain handling.
+
+## Footwork, floor plans and the corner rule (fresh seeds 82001–82040)
+
+This revision changes the Python policy and client only. The previous policy and
+client from `7759d323` and the revised pair played the same 40 seeds against the
+same release server. None of these seeds was used during development. Seeds
+81001–81020 remain unplayed.
+
+| | Previous | Revised |
+| --- | --- | --- |
+| Victories | 1 | 6 |
+| Reached the Amulet | 2 | 6 |
+| Mean deepest floor | 15.5 | 20.4 |
+| Median deepest floor | 17 | 20 |
+| Ticks per floor | 44,800 | 34,000 |
+
+The paired difference in deepest floor averages 4.9 with a standard error of
+1.1. The revised bot went deeper on 26 seeds and less deep on six. Its lead in
+victories is less certain: no seed was won by both, so the split is six to one.
+One revised game (82030) ended with a readiness timeout on floor 15 while the
+player had full Health. The clock advanced 12 ticks into a started swing and
+stopped. A second game on that seed did not repeat it. This resembles the
+earlier readiness timeouts recorded above, whose cause is still open. It counts
+as floor 15 in the table.
+
+What changed:
+
+- **Corner rule.** The client required both sides of a diagonal to be clear. The
+  server requires one, for steps and for level melee. The old client missed
+  shortcuts and expected safety behind corners that gave none.
+- **Footwork.** [The planner](../../scripts/rogue_tactics.py) searches short
+  sequences of steps, waits and swings against foes near contact. Every melee
+  weapon has the same base timing, so at Speed 2 the player swings in 72 ticks
+  and steps in 100. A foe that has to follow must step before it can swing.
+  Retreating one square and striking on its arrival lets the player hit
+  Speed 0 and 1 monsters almost for free. Against Speed 2 the two blows tie, and
+  recorded games showed the foe winning about two thirds of those ties. At
+  Speed 3 the foe strikes first. The ring of dexterity adds Speed and breaks the
+  Speed 2 tie, so it now ranks first.
+- **Floor plan.** [The layout model](../../scripts/rogue_layout.py) uses the
+  published three-by-three grid of rooms to find which slots can still hold the
+  missing staircase. Exploration prefers frontiers near them, and searches start
+  with walls that face them. In recorded games all 33 hidden doors found in room
+  walls lay in the walls this predicts.
+- **Species table.** Seven monsters had the wrong Speed: bat, kestrel,
+  rattlesnake, quagga, black unicorn, nymph and leprechaun.
+- **Refused steps.** An unseen body can make the server refuse a step. The bot
+  now avoids that square for a while and replans. Previously the run ended.
+- **Food scouting is off by default.** It found about one portion per 161,000
+  ticks, against 114,000 for ordinary exploration.
+
+The step-and-strike result is also a balance observation about the scenario. A
+player who always gives ground takes almost no damage from slow monsters.
+
+Still open: fights with several foes below floor 20, damage from invisible
+phantoms, healing while in contact with a heavy hitter, and choosing a melee
+weapon before a pursuer arrives.
+
+## Whole floors, unseen bodies and a server freeze (fresh seeds 83001–83020)
+
+The bot now finishes mapping floors 1–14 before descending. Footwork makes the
+monsters there cheap to fight, and the levels gained help against later ones. It
+stops when Health is below 70%, when fewer than 700 units of nutrition remain,
+or after 12,000 ticks without a new square. Each other change below came from a
+recorded game in which the bot was stuck:
+
+- **Unseen bodies.** The server discloses a body felt in the next square but not
+  seen, with neither name nor attitude, so the bot never counted it as hostile.
+  In one game such a body held the only exit for about 370,000 ticks. A player
+  with at least 60% Health now strikes it. It first uses a ring or potion that
+  would reveal it.
+- **Pacing after supplies.** An item that drops out of view at each turn could
+  draw the player back and forth until food ran out. The bot now leaves supplies
+  alone for 5,000 ticks once it paces.
+- **Refused steps.** Right after an impact the server can refuse every
+  direction. The bot now waits after two refusals and carries on.
+
+The committed bot and this revision played the same 20 new seeds against the
+same release server, which included the freeze fix below. Neither set was used
+during development.
+
+| | Committed | Revised |
+| --- | --- | --- |
+| Victories | 3 | 7 |
+| Reached the Amulet | 4 | 9 |
+| Mean deepest floor | 19.7 | 22.1 |
+| Median deepest floor | 20 | 25 |
+| Ticks per floor | 34,200 | 50,200 |
+
+This supports the change without settling it. The paired difference in deepest
+floor averages 2.4 with a standard error of 1.9. The revised bot went deeper on
+11 seeds and less deep on four. The development seeds 82001–82040 pointed the
+same way. After these games the bot learned to reveal an attacker before
+striking it, so the table describes the revision without that step. No game in
+either set ended in a timeout or a refused step.
+
+The earlier readiness timeouts on seeds 82008 and 82026 were a server defect. A
+[wanderer born without Health](server-bugs.md#a-wanderer-born-without-health-froze-the-clock)
+froze the clock, and the fixed server plays on from both saves. The stop on
+82030 was not saved. It looks the same from the outside, but its cause is not
+confirmed.
+
+Still open: black unicorns and griffins on floors 15–25, and long flights from
+foes the player cannot outrun.

@@ -81,6 +81,8 @@ in a free slot. In a live encounter it started with both the ring and a
 recognized see-invisible potion. The phantom became visible, the ring was
 worn and the potion remained in the pack. A separate run with only the
 potion verified that the player drank it and saw the phantom.
+A player with at least 60% Health strikes an unseen body it can feel in the next
+square once it has nothing to reveal it with. An injured one moves away.
 
 The player uses the same ring ranking when deciding whether to leave its
 route for a recognized ring and when choosing which finger to put it on.
@@ -424,7 +426,11 @@ shared estimates and route comparisons into the decisions that need them, using
 the existing ordinary player disclosures and action interfaces.
 
 1. Combat and retreat should compare the time to take another damaging hit
-   with the time to break contact. Derive escape candidates from the known
+   with the time to break contact. The [footwork planner](../../scripts/rogue_tactics.py)
+   now does this for foes near contact. It uses the
+   published step, wind-up and recovery times and weighs each exchange by the
+   Health it is expected to cost. It abstains when timings are unknown, and the
+   older retreat rules decide. Derive escape candidates from the known
    route to stairs, a defensible doorway, or a loop. Re-evaluate when an
    observation changes the threat or blocks the route. Cover the two-griffin
    encounter and the black-unicorn retreat with the same decision rules.

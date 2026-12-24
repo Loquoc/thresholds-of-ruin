@@ -1,6 +1,12 @@
 //! Durable execution of work selected by the simulation-owned scheduler.
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    /// Makes the simulation refuse every AI turn, as a defect in it would.
+    pub(crate) static REFUSE_AI_TURNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// An automatic admission must immediately follow the named, resolved,
 /// player-controlled movement, with the exact physical destination.
 pub(super) fn valid_pickup_link<'a>(
@@ -1463,6 +1469,20 @@ impl Engine {
                 candidate.settle_action_entry(self.regions.as_mut(), profile.as_deref_mut())?;
                 execution
             }
+        };
+        #[cfg(test)]
+        let execution = if ai_turn.is_some() && REFUSE_AI_TURNS.with(std::cell::Cell::get) {
+            candidate = self.capture_command_candidate(None);
+            let actor = execution.intention.actor;
+            let id = candidate.game.admit_ai_intention(actor).unwrap();
+            candidate.game.cancel_intention(actor, id).unwrap();
+            tor_simulation::IntentionExecution {
+                outcome: Err(tor_simulation::GameError::InvalidLocation),
+                action: None,
+                ..execution
+            }
+        } else {
+            execution
         };
         let actor = ActorId(execution.intention.actor.0);
         let intention = execution.intention.id;
