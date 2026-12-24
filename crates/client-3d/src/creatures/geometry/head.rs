@@ -338,7 +338,7 @@ impl Recipe {
                         } else {
                             native_helm(p, l, fem);
                         }
-                        if fem && has_scalp_hair {
+                        if closed_helm_plait(l) {
                             braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
                         }
                     }
@@ -496,7 +496,7 @@ impl Recipe {
                         headwear_parts::winged_helm(p, metal, feathers);
                         // The crown is tucked under the cap; a braid emerges
                         // below its rear rim, preserving the wearer's hair color.
-                        if fem && has_scalp_hair {
+                        if closed_helm_plait(l) {
                             headwear_parts::winged_helm_braid(p, hair_color(l));
                         }
                     }
@@ -845,12 +845,23 @@ mod wearer_hair_tests {
         pigment: impl Fn(&Look) -> Vec3,
         in_region: impl Fn([Vec3; 3]) -> bool,
     ) -> usize {
+        head_faces_for_style(model, woman, 3, headwear, pigment, in_region)
+    }
+
+    fn head_faces_for_style(
+        model: CreatureModel,
+        woman: bool,
+        hair: u8,
+        headwear: Option<&str>,
+        pigment: impl Fn(&Look) -> Vec3,
+        in_region: impl Fn([Vec3; 3]) -> bool,
+    ) -> usize {
         let wearer = Look::with_choice(
             model,
             17,
             Some(Variant {
                 woman,
-                hair: 3,
+                hair,
                 hair_tone: 1,
                 ..default()
             }),
@@ -1161,6 +1172,74 @@ mod wearer_hair_tests {
                 blocked, 0,
                 "{kind:?} cuts the fitted ear on {blocked} triangles"
             );
+        }
+    }
+
+    #[test]
+    fn dark_elf_gathered_hair_keeps_the_ears_and_headwear_independent() {
+        for style in 0..5 {
+            let wearer = Look::preview_adjusted(CreatureModel::DarkElf, 17, |v| {
+                v.woman = true;
+                v.hair = style;
+            });
+            assert!(matches!(hair_style(&wearer), 1..=3));
+            assert!(shows_hair(&wearer));
+            assert!(!loose_fall(&wearer));
+            let mut p = Parts::default();
+            hair(&mut p, &wearer, true);
+            assert!(p.matte.surface_triangles().count() > 0);
+            // The pointed ears extend laterally beyond the gathered crown.
+            assert!(
+                p.matte
+                    .surface_triangles()
+                    .flatten()
+                    .all(|v| v.x.abs() < 0.21)
+            );
+        }
+        let model = CreatureModel::DarkElf;
+        let rear = |p: Vec3| p.y < 0.0 && p.z < -0.10;
+        assert!(hair_faces(model, true, None, rear) > 0);
+        assert!(hair_faces(model, true, Some("helm"), rear) > 0);
+        let crown = |cover| {
+            head_faces(
+                model,
+                true,
+                cover,
+                |wearer| hair_color(wearer) * 0.9,
+                |tri| tri.iter().all(|p| p.y > 0.24),
+            )
+        };
+        assert!(crown(None) > 0);
+        assert_eq!(crown(Some("helm")), 0);
+        assert_eq!(crown(Some("hooded-cloak")), 0);
+        // The established bald male identity must not acquire hair from gear.
+        for cover in [None, Some("helm"), Some("hooded-cloak")] {
+            assert_eq!(hair_faces(model, false, cover, rear), 0);
+        }
+    }
+
+    #[test]
+    fn closed_helm_plait_requires_a_long_cut_not_a_short_cut_or_bun() {
+        for model in [
+            CreatureModel::Human,
+            CreatureModel::DarkElf,
+            CreatureModel::Vampire,
+        ] {
+            for hair in 0..5 {
+                let wearer = Look::preview_adjusted(model, 17, |v| {
+                    v.woman = true;
+                    v.hair = hair;
+                });
+                let retained =
+                    head_faces_for_style(model, true, hair, Some("helm"), hair_color, |tri| {
+                        tri.iter().all(|p| p.y < 0.0 && p.z < -0.10)
+                    });
+                assert_eq!(
+                    retained > 0,
+                    matches!(hair_style(&wearer), 0 | 1 | 3),
+                    "{model:?}/{hair}: false or missing tail"
+                );
+            }
         }
     }
 
