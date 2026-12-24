@@ -1,22 +1,22 @@
 {
   "validator": "tor-scenario-53",
-  "ruleset": "interactions-v74",
-  "ruleset_hash": "6526aa7a51626595189180442852370bb90d32d9a752eec312cac7b980d9c290",
+  "ruleset": "interactions-v75",
+  "ruleset_hash": "d8da5ef325591cf6b6ef604ba80841941507facf6813441c356049009f2a1514",
   "ruleset_dependencies": {
-    "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
+    "interactions-v75": "1e4bf2d593d49f00d5b6fc302a2e03d58b6aa4fe4fd926010fb035b90c055d75"
   },
-  "content_hash": "b617e913e55babc0440b16254bca706e8a3b46383c049ee11fe4e6f48b6c32ab",
+  "content_hash": "1bd265b1625c38926fbd814184bed0ec55403a0dfe034863f0a8a269471cca9d",
   "files": {
-    "catalog/actors.toml": "04d29505c546952630818e735c8358cc3c12b75d444d4e2ff7d3a0e3fada6c98",
-    "catalog/bodies.toml": "7e8b8a9576faae0dca1e1bdef9611342d38ca765d7deb5aad0f1e9ad654a9c37",
-    "catalog/creatures.toml": "cf116bdf3e60a1a9440f281ab632578f46762abf86af4f8262766086bed6df87",
+    "catalog/actors.toml": "c5f86072a2006e2a331d877110710db6fc57b1b8d73455390b49203ae5442967",
+    "catalog/bodies.toml": "edaa352c2f252d83c17037609e3df6cc3c69809a2eae28b371c4dedd09b7eb9f",
+    "catalog/creatures.toml": "450a01a8afd5e7adb4d12e24946da1ba971cde146c50dfb60d6b6d85d5eb8a40",
     "catalog/items.toml": "6e0ab77a8ca01c4e779e6b959b9c74f1547b7801dee59595aed9de7304a57190",
     "index.json": "cfc1791801ae60c812d1963113a0d33610903d265d62a8d83bdffcbd2fe5f341",
-    "rules.toml": "d66d18ffc615c2814e7b25263b18b8d091903f35c19a41c0f1d31c92b54f150b",
+    "rules.toml": "5804de30b3b3bb530850d069ee515bf2f4206f67259024cf58dc105b94f727b9",
     "scenario.toml": "ad84539f769200cb0d9ba9e2217d58584ee2d785ed0c9459e2eb32fa0bd3b008",
     "scripts/lessons.luau": "e8d275d9831b5183316c5885568692af1cf7ea4c346405fedf0d9ce70ec46c6e"
   },
   "regions": 6,
-  "model_hash": "4c2ed36529f445a01128aba1df78bb86238db5b25074cc6a8e5dcc4e5f1e3f3b",
+  "model_hash": "d74be8d19855a684e253b523d3ffbf32103ada02dd38e4498807a47917d26abb",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

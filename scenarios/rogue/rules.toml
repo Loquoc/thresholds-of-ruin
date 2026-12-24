@@ -1,4 +1,4 @@
-import = "interactions-v74"
+import = "interactions-v75"
 
 # Equipment expertise is an ordinary HD-point or earned Intellect choice.
 # No preset, species, NPC or default talent receives a free expertise grant.
@@ -99,11 +99,6 @@ op = "add"
 path = ["talents", "rogue.tough_hide"]
 value = { id = "rogue.tough_hide", name = "Tough Hide", prerequisites = [], requirement = { kind = "total_hd", minimum = 1 }, form_choices = [], modifiers = [{ scope = "always", op = { kind = "add", stat = { kind = "defense", defense = "physical" }, value = 2 } }] }
 
-[[overrides]]
-op = "add"
-path = ["talents", "rogue.armored_hide"]
-value = { id = "rogue.armored_hide", name = "Armored Hide", prerequisites = ["rogue.tough_hide"], requirement = { kind = "total_hd", minimum = 4 }, form_choices = [], modifiers = [{ scope = "always", op = { kind = "add", stat = { kind = "defense", defense = "physical" }, value = 2 } }] }
-
 # Thieves strike at their own natural attack tempo, like every other signature.
 [[overrides]]
 op = "set"
@@ -165,7 +160,7 @@ value = { id = "venomous", name = "Venomous", modifiers = [] }
 [[overrides]]
 op = "add"
 path = ["descriptors", "poison"]
-value = { id = "poison", name = "Poison", resistance = { skill = "athletics", difficulty = 14 } }
+value = { id = "poison", name = "Poison", resistance = { skill = "athletics", difficulty = 13 } }
 
 [[overrides]]
 op = "add"
@@ -464,10 +459,11 @@ op = "set"
 path = ["health_recovery"]
 value = { base_period = 2300, reduction_per_hd = 200, minimum_period = 150 }
 
-# A flat 160 XP per Hit Die, with at least 5 XP for any kill, keeps the locked
-# build within one level of the Rogue reference model at every depth 1-26
-# (scripts/rogue_pacing_model.py): kill rewards shrink as foes fall below the
-# adventurer's HD, which plays the part of Rogue's doubling thresholds.
+# 160 XP for the first new Hit Die and 6 more for each later one, with at least
+# 5 XP for any kill, keeps the locked build within one level of the Rogue
+# reference model at every depth 1-26 (scripts/rogue_pacing_model.py): kill
+# rewards shrink as foes fall below the adventurer's HD, which plays most of the
+# part of Rogue's doubling thresholds.
 [[overrides]]
 op = "set"
 path = ["growth", "threshold_base"]
@@ -481,7 +477,7 @@ value = 5
 [[overrides]]
 op = "set"
 path = ["growth", "threshold_per_tier"]
-value = 0
+value = 6
 
 [[overrides]]
 op = "add"

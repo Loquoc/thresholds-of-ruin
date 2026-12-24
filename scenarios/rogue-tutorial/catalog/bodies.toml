@@ -25,25 +25,35 @@ hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection 
 species = "rogue.rattlesnake"
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 3 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.venomous_bite" } }] }]
+hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.venomous_bite" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] }]
 
 [creatures.body_packages."rogue.body.zombie"]
 species = "rogue.zombie"
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] }]
+hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] }]
 
 [creatures.body_packages."rogue.body.quagga"]
 species = "rogue.quagga"
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 250 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] }]
+hit_dice = [
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+]
 
 [creatures.body_packages."rogue.body.yeti"]
 species = "rogue.yeti"
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 250 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] }]
+hit_dice = [
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+]
 
 [creatures.body_packages."rogue.body.troll"]
 species = "rogue.troll"
@@ -52,8 +62,12 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.regeneration" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "third_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
 ]
 
 [creatures.body_packages."rogue.body.black_unicorn"]
@@ -63,8 +77,12 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "third_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
 ]
 
 [creatures.body_packages."rogue.body.ice_monster"]
@@ -80,15 +98,25 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.drain_vitality" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.regeneration" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
 ]
 
 [creatures.body_packages."rogue.body.wraith"]
 species = "rogue.wraith"
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 70 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.energy_drain" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] }]
+hit_dice = [
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.energy_drain" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+]
 
 [creatures.body_packages."rogue.body.jabberwock"]
 species = "rogue.jabberwock"
@@ -96,28 +124,36 @@ body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 250 }
 polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rending_pair" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [] },
 ]
 
 [creatures.body_packages."rogue.body.bat"]
 species = "rogue.bat"
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 1 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] }]
+hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] }]
 
 [creatures.body_packages."rogue.body.kestrel"]
 species = "rogue.kestrel"
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 1 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] }]
+hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] }]
 
 [creatures.body_packages."rogue.body.venus_flytrap"]
 species = "rogue.venus_flytrap"
@@ -126,10 +162,14 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "clutch" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.armored_hide" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "tightening_hold" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
 ]
 
 [creatures.body_packages."rogue.body.griffin"]
@@ -138,11 +178,21 @@ body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 160 }
 polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.regeneration" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
 ]
 
@@ -154,13 +204,18 @@ hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "filch_gold" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "vanish" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
 ]
 
 [creatures.body_packages."rogue.body.nymph"]
 species = "rogue.nymph"
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 55 }
 polymorph_eligible = true
-hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "filch_charm" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "vanish" } }] }]
+hit_dice = [
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "filch_charm" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "vanish" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
+]
 
 [creatures.body_packages."rogue.body.medusa"]
 species = "rogue.medusa"
@@ -169,10 +224,16 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.confusing_gaze" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "third_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
 ]
 
 [creatures.body_packages."rogue.body.phantom"]
@@ -183,6 +244,11 @@ hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
 ]
 
 [creatures.body_packages."rogue.body.xeroc"]
@@ -192,9 +258,14 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.object_guise" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "stealth" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
 ]
 
 [creatures.body_packages."rogue.body.aquator"]
@@ -205,6 +276,10 @@ hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.corrode" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
 ]
 
 # Approved one-racial-body enrollment; existing class training stays personal.
@@ -228,8 +303,9 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "third_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
 ]
 
 # Native Dragon's learned Willpower and Breath rank are explicit personal receipts.
@@ -240,8 +316,12 @@ polymorph_eligible = true
 hit_dice = [
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.tough_hide" } }] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "heavy_weaponry" } }] },
-  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "third_strike" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "athletics" } }] },
   { source = "racial", purchases = [] },
   { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.breath_weapon" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "discipline" } }] },
+  { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "skill_rank", skill = "survival" } }] },
 ]

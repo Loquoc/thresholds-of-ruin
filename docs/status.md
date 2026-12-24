@@ -25,7 +25,7 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 ## Current compatibility
 
 **Current formats:** protocol **97**, save format **115**, scenario format **39**,
-ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
+ruleset **`interactions-v75`**, scenario validator **`tor-scenario-53`**.
 Unsupported identities are rejected rather than migrated. Save format 115
 records generated regions' creature `groups`. Scenario format 39
 supports named item recipes, accepts the `investigate`, `alarm`,
@@ -33,7 +33,11 @@ supports named item recipes, accepts the `investigate`, `alarm`,
 with a default, the creature script hooks, faction `relations` and region
 actors' `pack`, `home` and `patrol`, generated creature `groups` and the
 `ctx:set_pack` effect. Protocol 97 marks visibly worn weapons
-that shoot. Finish existing format-114 games with the
+that shoot. The current ruleset adds an attack's attribute and skill rank to its
+[damage roll](reference/combat.md); finish existing format-115 games of
+the previous ruleset with its
+[last build](https://github.com/Loquoc/thresholds-of-ruin/blob/c46725ea6ddc483cfd5e1511e072c62e4faa1086/README.md#play-from-source).
+Finish existing format-114 games with the
 [format-114 build](https://github.com/Loquoc/thresholds-of-ruin/blob/8f214739c9c16d593d811bbb7385f865543b74f8/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).

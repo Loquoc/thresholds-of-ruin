@@ -122,6 +122,12 @@ pub struct SelectedAttack {
 }
 
 impl SelectedAttack {
+    /// Governing attribute plus rank, without the weapon's own hit modifier.
+    /// It joins both the attack check and the damage roll.
+    pub fn skill_modifier(&self) -> i64 {
+        i64::from(self.attribute_value) + i64::from(self.rank)
+    }
+
     pub(crate) fn refresh_operands(
         &mut self,
         binding: crate::attributes::ManaBinding,

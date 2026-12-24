@@ -195,6 +195,27 @@ impl DamageSpec {
         Self::new(components, self.primary.clone())
     }
 
+    /// Add the attacker's governing attribute and skill rank to one hit's damage
+    /// roll: once, on the declared primary pool or else the first rolled one.
+    /// Fixed damage is not a roll and stays as authored.
+    pub fn with_skill_modifier(&self, modifier: i64) -> Result<Self, DamageError> {
+        if !(-crate::limits::NUMERIC..=crate::limits::NUMERIC).contains(&modifier) {
+            return Err(DamageError::InvalidSpec);
+        }
+        let mut components = self.components.clone();
+        // Canonical order already puts a declared primary first.
+        if let Some(DamageAmount::Rolled(pool)) = components
+            .iter_mut()
+            .map(|component| &mut component.amount)
+            .find(|amount| matches!(amount, DamageAmount::Rolled(_)))
+        {
+            *pool = pool
+                .augmented(0, modifier as i32)
+                .map_err(|_| DamageError::InvalidSpec)?;
+        }
+        Self::new(components, self.primary.clone())
+    }
+
     /// Apply melee modifiers to the declared primary. Power Strike affects the
     /// first Impact component (the primary if Impact), or adds a fixed component.
     /// Combine signed/positive changes before the amount's final zero clamp.
@@ -820,6 +841,42 @@ mod worn_modifier_tests {
             .unwrap();
         assert_eq!(protection.reduction(&key), 6);
         assert!(protection.valid());
+    }
+
+    #[test]
+    fn a_skill_modifier_joins_one_damage_roll_and_never_fixed_damage() {
+        let pool = DicePool::new(1, 6, 1).unwrap();
+        let keen = DamageComponent::rolled(DamageType::Keen, None, pool);
+        let components = vec![
+            DamageComponent::fixed(DamageType::Energy, None, 4),
+            DamageComponent::rolled(DamageType::Impact, None, pool),
+            keen.clone(),
+        ];
+        let bonuses = |primary| {
+            DamageSpec::new(components.clone(), primary)
+                .unwrap()
+                .with_skill_modifier(3)
+                .unwrap()
+                .components()
+                .iter()
+                .map(|component| match component.amount() {
+                    DamageAmount::Fixed(value) => (component.category, value as i32),
+                    DamageAmount::Rolled(pool) => (component.category, pool.bonus()),
+                })
+                .collect::<Vec<_>>()
+        };
+        let (energy, impact) = (DamageType::Energy, DamageType::Impact);
+        assert_eq!(
+            bonuses(Some(keen.key())),
+            [(DamageType::Keen, 4), (energy, 4), (impact, 1)]
+        );
+        // Without a rolled primary, the first canonical pool takes it.
+        assert_eq!(
+            bonuses(Some(components[0].key())),
+            [(energy, 4), (impact, 4), (DamageType::Keen, 1)]
+        );
+        let fixed = DamageSpec::new(components[..1].to_vec(), None).unwrap();
+        assert_eq!(fixed.with_skill_modifier(3).unwrap(), fixed);
     }
 
     #[test]

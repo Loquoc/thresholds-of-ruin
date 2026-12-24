@@ -1,23 +1,23 @@
 {
   "validator": "tor-scenario-53",
-  "ruleset": "interactions-v74",
-  "ruleset_hash": "511dd76e834b3509bcdd120c8b64af73b90bbcf100d72ac2c8343bdb1c25fb4d",
+  "ruleset": "interactions-v75",
+  "ruleset_hash": "b935ce94a72f1f15cca9e5787953daaa2aa29d9177d160aa5162ba712086ebc2",
   "ruleset_dependencies": {
-    "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
+    "interactions-v75": "1e4bf2d593d49f00d5b6fc302a2e03d58b6aa4fe4fd926010fb035b90c055d75"
   },
-  "content_hash": "d1e833294c86b4529123da91751608e65702786b00e13aefa69c06050d2da769",
+  "content_hash": "d4217487eaadf93a25820da663b17d28416596617be97653826a4afc6683313f",
   "files": {
-    "catalog/actors.toml": "04d29505c546952630818e735c8358cc3c12b75d444d4e2ff7d3a0e3fada6c98",
-    "catalog/bodies.toml": "7e8b8a9576faae0dca1e1bdef9611342d38ca765d7deb5aad0f1e9ad654a9c37",
-    "catalog/creatures.toml": "cf116bdf3e60a1a9440f281ab632578f46762abf86af4f8262766086bed6df87",
+    "catalog/actors.toml": "c5f86072a2006e2a331d877110710db6fc57b1b8d73455390b49203ae5442967",
+    "catalog/bodies.toml": "edaa352c2f252d83c17037609e3df6cc3c69809a2eae28b371c4dedd09b7eb9f",
+    "catalog/creatures.toml": "450a01a8afd5e7adb4d12e24946da1ba971cde146c50dfb60d6b6d85d5eb8a40",
     "catalog/items.toml": "ce26e2cbf66dc9486d4191cfd2785548f2ce594aca0825b035eb95f18c00062b",
     "index.json": "9bcdcd8e7340350480abf05c4edbe9b8a8ef04e77258d462167b598589354902",
-    "rules.toml": "f87011ac9596686baa10c985f110d7dcaf17be63d214b1af7b6cd0e0897cd710",
+    "rules.toml": "342eb1c4ff8eab19537c6f1d5db19bc01c0821b661a3002e096cb24d9a0a9332",
     "scenario.toml": "03fe6e9b4ac90a1697d7f922bf85466b9817b46f8b40bf84816e8d43efb3c133",
     "scripts/biomes.luau": "435cc297a1fabff046506dadc45e65cab15ef7ff1eb46aeb396d9c3cc5b67076",
     "scripts/outcome.luau": "5225e0891b07a3f30f6c5b7c043de901a73e37d62a2a87c7c173ef3b71f2b664"
   },
   "regions": 0,
-  "model_hash": "58203c4f3dd6f26098bbb039e69861459af0e59c4dcac7a281ad520958ebbd3a",
+  "model_hash": "8c97e2cb90ce36f0e53e6111ccb8c22f5c90e5710b2de845167aab6f91a8329b",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

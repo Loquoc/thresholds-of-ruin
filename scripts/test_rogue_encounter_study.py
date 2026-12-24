@@ -263,5 +263,17 @@ class EncounterProcess(unittest.TestCase):
         self.assertGreater(row["counts"]["foe_checks"], 0)
 
 
+class StrikesPerAttack(unittest.TestCase):
+    def test_only_strikes_the_build_unlocks_are_counted(self):
+        species = {"melee": {"strikes": [{}, {"unlock": "second_strike"}, {"unlock": "third_strike"}]}}
+
+        def actor(*talents):
+            return {"creature": {"hit_dice": [{"purchases": []}] + [
+                {"purchases": [{"selection": {"kind": "talent", "talent": talent}}]} for talent in talents]}}
+        self.assertEqual(study.strikes_per_attack(species, actor()), 1)
+        self.assertEqual(study.strikes_per_attack(species, actor("second_strike")), 2)
+        self.assertEqual(study.strikes_per_attack(species, actor("second_strike", "third_strike")), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

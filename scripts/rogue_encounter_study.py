@@ -89,10 +89,20 @@ def archetype(glyph):
     return "rogue." + reference.model.MONSTERS[glyph][0].replace(" ", "_")
 
 
+def read(name):
+    return tomllib.loads((PACKAGE / name).read_text(encoding="utf-8"))
+
+
 def load_source():
-    def read(name):
-        return tomllib.loads((PACKAGE / name).read_text(encoding="utf-8"))
     return read("scenario.toml"), read("catalog/actors.toml")["actors"]
+
+
+def strikes_per_attack(species, actor):
+    """Natural strikes in one attack, counting only those its talents unlock."""
+    owned = {purchase["selection"].get("talent") for row in actor["creature"]["hit_dice"]
+             for purchase in row["purchases"]}
+    return sum("unlock" not in strike or strike["unlock"] in owned
+               for strike in species["melee"]["strikes"])
 
 
 def leveled_character(manifest, level):
@@ -217,7 +227,7 @@ def measure(reports, player, foe, foe_strikes, signature=(), per_encounter=False
 
     The arena reports primary attack checks per strike, not attack actions, so an
     action is one strike for the adventurer's mace and `foe_strikes` for the foe's
-    natural sequence (Rogue's attack components). `signature` names the arena
+    natural sequence (`strikes_per_attack`). `signature` names the arena
     effects that count as the foe's signature, rated per action or, for a
     signature rolled on meeting, `per_encounter`.
     """
@@ -304,6 +314,7 @@ def parse_seeds(text):
 def study(output, compiler, arena, seeds, glyphs, tolerance=DEFAULT_TOLERANCE,
           jobs=1):
     manifest, actors = load_source()
+    species = read("catalog/creatures.toml")["creatures"]["species"]
     targets = {row.glyph: row for row in reference.targets()}
     results = []
     for glyph in glyphs:
@@ -319,7 +330,7 @@ def study(output, compiler, arena, seeds, glyphs, tolerance=DEFAULT_TOLERANCE,
             # Each encounter is its own process; map keeps the seed order.
             with ThreadPoolExecutor(max_workers=jobs) as pool:
                 reports.extend(pool.map(lambda seed: run(arena, directory, seed), species_seeds))
-        strikes = max(1, len(reference.model.MONSTERS[glyph][5]))
+        strikes = strikes_per_attack(species[archetype(glyph)], actors[archetype(glyph)])
         completed = [report for report in reports if "termination" in report]
         measured = (measure(completed, manifest["characters"][0]["id"], ACTOR_ID, strikes,
                             SIGNATURE_EFFECTS.get(glyph, ()), glyph in PER_ENCOUNTER_SIGNATURE)

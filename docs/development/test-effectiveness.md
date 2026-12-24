@@ -3779,3 +3779,19 @@ zero. It passed 25 consecutive runs after failing about a third.
 The encounter study had its own blind spot. Per-blow ratios were in band while
 foes swung as rarely as a tenth as often as Rogue's, so fights were far too easy.
 It now also judges attack tempo and win rate.
+
+## Attack bonus in damage
+
+No test had asked whether an attack's attribute and skill rank reach its damage.
+The maintainer found the omission in review, so it does not count as natural
+detection; see the [server bug register](server-bugs.md#attribute-and-skill-rank-never-reached-damage).
+Three simulation tests pinned the old amounts and were stale: two count a missile's
+dice and bonuses, and one compares a failed dodge with its frozen dice. Each keeps an
+independent expected value that now includes the source's checked bonus.
+
+Nine actual-process suites were also stale, from the same root cause. Seven had seeds
+chosen for a fight whose length changed with damage, and two pinned literal damage.
+The seeds were chosen again for the unchanged assertions. Two expected values now
+come from the attacker's own hit check, so they no longer depend on a creature's
+rolled attributes. One seed could no longer show an absorbed bite whose venom still
+lands, so that assertion moved to a sample with a deliberately weakened bite.

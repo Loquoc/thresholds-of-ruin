@@ -488,7 +488,7 @@
         "test_only_listed_sources_differ_from_the_starter_package",
         "test_confusion_lengthens_as_in_rogue",
         "test_signature_effects_follow_rogue_rates",
-        "test_monsters_have_no_unpaid_health_defense_or_accuracy",
+        "test_monsters_have_no_unpaid_health_defense_accuracy_or_damage",
         "test_innate_defense_is_a_talent_bought_with_hit_dice",
         "test_natural_attacks_roll_rogues_dice_at_the_adventurers_tempo",
         "test_monsters_pursue_and_fight_as_in_rogue",
@@ -534,7 +534,7 @@
       "resource": "tooling",
       "assertion_review": "Synthetic species rows and hand-computed checks, Health and purchase budgets; reads the committed TOML builds and compares their predictions with the targets.",
       "witness_methods": [
-        "test_unpaid_health_defense_accuracy_and_melee_bonus_are_named",
+        "test_unpaid_health_defense_accuracy_and_damage_are_named",
         "test_health_is_a_full_first_die_plus_rolled_dice_plus_strength",
         "test_prediction_by_hand",
         "test_candidates_spend_no_more_points_than_their_hit_dice",

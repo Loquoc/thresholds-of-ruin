@@ -645,3 +645,13 @@ under a second. Existing discovery already runs the module in the tooling
 lanes. No workflow, trigger, runner, destination, dependency, permission,
 cache, artifact or time budget changes. Only the reviewed registry hash is
 updated after this source review.
+
+## December 24: strikes-per-attack test class
+
+The planner registry names one more class in `test_rogue_encounter_study`,
+`StrikesPerAttack`. It checks how the study counts the strikes of an attack, using
+in-memory builds. It starts no server, opens no connection and finishes in under a
+second. Existing discovery already runs the module in the tooling lanes. No
+workflow, trigger, runner, destination, dependency, permission, cache, artifact or
+time budget changes. Only the reviewed registry hash is updated after this source
+review.

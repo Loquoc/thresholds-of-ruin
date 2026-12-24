@@ -175,15 +175,20 @@ judged; win rates are judged within 0.15 and the other ratios against ±35%.
 ### Species builds (24 December 2026)
 
 Species follow the ordinary creature-building rules and nothing else. The
-maintainer's rule is that **no species carries a Health, defense or accuracy
-modifier, or a melee bonus**:
+maintainer's rule is that **no species carries a Health, defense, accuracy or
+damage modifier, a melee bonus, or a bonus on its dice**:
 
 - **Health** is racial Hit Dice plus Strength. The first Hit Die is full.
 - **Physical defense** is 10 + Strength + Speed. Extra innate defense is the
-  `rogue.tough_hide` talent (+2, 1 HD) or `rogue.armored_hide` (+2 more, 4 HD),
-  each bought with a Hit Die point.
-- **Accuracy** is Strength (Heavy Weaponry) or Speed (Light Weaponry) plus rank.
-- **Damage** is Rogue's own dice plus 2 per blow, which is what ring mail takes off.
+  `rogue.tough_hide` talent (+2), bought with a Hit Die point.
+- **Accuracy and damage** both add Strength (Heavy Weaponry) or Speed (Light
+  Weaponry) plus rank, as the [combat rules](../reference/combat.md) do for every
+  attack. The same bonus joins the adventurer's mace, so it wounds more as it
+  levels.
+- **Dice** are Rogue's own. The bonus joins every strike of a sequence, so a
+  sequence of small dice would hit far above Rogue: the centaur, troll, unicorn,
+  medusa, dragon, griffin and jabberwock keep their larger dice and drop the
+  rest. The leprechaun rolls 1d2, not 1d1, so that its blow can wound through mail.
 - **Tempo** is the adventurer's: 72 ticks per attack at the species' own Speed, so
   Speed buys defense, accuracy and pace, not extra attacks. Signature attacks take
   the same time. Passive species have a short wind-up, so a provoked one answers.
@@ -192,55 +197,54 @@ A [content test](../../scripts/test_rogue_profile_content.py) enforces the rule.
 [`rogue_species_tuning.py`](../../scripts/rogue_species_tuning.py) predicts any
 build's ratios and lists the closest affordable ones; the arena decides.
 
-Before this change the foes attacked only 0.1 to 0.7 times per adventurer attack,
-so single-blow ratios matched while fights were far too easy: the adventurer beat
-the griffin in 50% of duels, the jabberwock in 75% and the dragon in 56%, against
-0–2% in Rogue. Now all win rates are within 0.15, and 168 of 178 judged measures
-are in band. Each cell is measured / Rogue; ✗ marks a miss.
+Fifteen species have Rogue's exact number of Hit Dice; the rest have one to four
+more. All win rates are within 0.15 of Rogue, and 173 of 178 judged
+measures are in band. Each cell is measured / Rogue; ✗ marks a miss.
 
-| Species | HD | Str/Spd | Starting ranks | Hit Dice buy, in order | You hit | It hits | Blows to kill | Tempo | You win |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| K kestrel | 1 | 0/5 | Heavy Weaponry, Athletics | Heavy Weaponry | 0.80 / 0.55 ✗ | 0.46 / 0.35 | 2.50 / 2.10 | 0.70 / 0.76 | 1.00 / 1.00 |
-| E emu | 1 | 0/2 | Athletics, Stealth | Tough Hide | 0.90 / 0.60 ✗ | 0.39 / 0.35 | 2.10 / 1.93 | 0.79 / 0.74 | 1.00 / 1.00 |
-| B bat | 1 | 1/5 | Heavy Weaponry, Athletics | Athletics | 0.61 / 0.45 | 0.41 / 0.35 | 3.55 / 2.57 ✗ | 0.43 / 0.31 ✗ | 1.00 / 1.00 |
-| S snake | 1 | 1/2 | Athletics, Stealth | Tough Hide | 0.81 / 0.55 ✗ | 0.43 / 0.35 | 2.60 / 2.10 | 0.81 / 0.76 | 1.00 / 1.00 |
-| H hobgoblin | 1 | 0/2 | Athletics, Stealth | Tough Hide | 0.90 / 0.60 ✗ | 0.39 / 0.35 | 2.10 / 1.93 | 0.79 / 0.74 | 1.00 / 1.00 |
-| I ice monster | 1 | 0/2 | Athletics, Stealth | Freezing Touch | 0.93 / 0.80 | 0.40 / 0.35 | 2.00 / 1.45 ✗ | 0.53 / 0.31 ✗ | 1.00 / 1.00 |
-| R rattlesnake | 1 | 2/5 | Athletics, Stealth | Venomous Bite | 0.51 / 0.55 | 0.45 / 0.40 | 4.19 / 3.16 | 0.82 / 0.84 | 1.00 / 1.00 |
-| O orc | 1 | 0/2 | Athletics, Stealth | Tough Hide | 0.90 / 0.70 | 0.32 / 0.35 | 2.05 / 1.65 | 0.77 / 0.70 | 1.00 / 1.00 |
-| Z zombie | 1 | 1/2 | Heavy Weaponry, Athletics | Athletics | 0.96 / 0.80 | 0.42 / 0.40 | 2.80 / 2.17 | 0.82 / 0.77 | 1.00 / 1.00 |
-| L leprechaun | 3 | 1/3 | Athletics, Stealth | Filch Gold, Vanish, Stealth | 0.88 / 0.85 | 0.47 / 0.45 | 3.20 / 2.80 | 0.74 / 0.64 | 1.00 / 1.00 |
-| C centaur | 4 | 2/2 | Heavy Weaponry, Athletics | Tough Hide, Second Strike, Athletics, Third Strike | 0.74 / 0.65 | 0.51 / 0.50 | 6.10 / 4.65 | 0.76 / 0.79 | 1.00 / 1.00 |
-| Q quagga | 2 | 2/2 | Light Weaponry, Athletics | Tough Hide, Second Strike | 0.79 / 0.65 | 0.53 / 0.45 | 3.90 / 3.67 | 0.87 / 0.86 | 1.00 / 1.00 |
-| A aquator | 3 | 3/2 | Light Weaponry, Athletics | Corrode, Second Strike, Tough Hide | 0.69 / 0.60 | 0.51 / 0.55 | 5.90 / 6.11 | 0.92 / 0.92 | 1.00 / 1.00 |
-| N nymph | 2 | 1/2 | Light Weaponry, Stealth | Filch Charm, Vanish | 0.93 / 0.95 | 0.56 / 0.45 | 2.38 / 2.51 | 0.56 / 0.60 | 1.00 / 1.00 |
-| Y yeti | 2 | 3/2 | Athletics, Stealth | Athletics, Second Strike | 0.89 / 0.85 | 0.52 / 0.50 | 3.50 / 3.56 | 0.58 / 0.72 | 1.00 / 1.00 |
-| F venus flytrap | 6 | 2/0 | Heavy Weaponry, Athletics | Clutch, Tough Hide, Heavy Weaponry, Armored Hide, Heavy Weaponry, Tightening Hold | 0.72 / 0.70 | – | 8.26 / 8.00 | 1.06 / 0.94 | – |
-| T troll | 4 | 4/2 | Athletics, Discipline | Regeneration, Second Strike, Athletics, Third Strike | 0.83 / 0.80 | 0.68 / 0.60 | 5.41 / 5.39 | 0.95 / 0.93 | 0.70 / 0.83 |
-| W wraith | 2 | 3/2 | Discipline, Stealth | Energy Drain, Discipline | 0.88 / 0.80 | 0.48 / 0.55 | 4.69 / 4.59 | 0.67 / 0.78 | 1.00 / 1.00 |
-| P phantom | 3 | 4/3 | Heavy Weaponry, Stealth | Stealth, Stealth, Stealth | 0.75 / 0.75 | 0.77 / 0.70 | 7.20 / 7.46 | 0.58 / 0.70 | 1.00 / 0.94 |
-| X xeroc | 5 | 1/2 | Heavy Weaponry, Stealth | Object Guise, Heavy Weaponry, Heavy Weaponry, Stealth, Stealth | 1.00 / 1.00 | 0.59 / 0.65 | 4.92 / 4.95 | 0.71 / 0.80 | 1.00 / 1.00 |
-| U black unicorn | 4 | 4/3 | Athletics, Stealth | Tough Hide, Second Strike, Athletics, Third Strike | 0.62 / 0.55 | 0.65 / 0.65 | 9.15 / 9.01 | 1.03 / 1.05 | 0.17 / 0.22 |
-| M medusa | 6 | 4/2 | Heavy Weaponry, Discipline | Confusing Gaze, Second Strike, Discipline, Third Strike, Discipline, Discipline | 0.87 / 0.80 | 0.72 / 0.70 | 6.73 / 7.00 | 0.99 / 1.04 | 0.33 / 0.31 |
-| V vampire | 4 | 4/2 | Heavy Weaponry, Discipline | Drain Vitality, Regeneration, Discipline, Discipline | 0.83 / 0.80 | 0.74 / 0.70 | 8.05 / 7.00 | 0.94 / 0.93 | 1.00 / 1.00 |
-| G griffin | 7 | 4/2 | Heavy Weaponry, Athletics | Regeneration, Second Strike, Heavy Weaponry, Heavy Weaponry, Heavy Weaponry, Heavy Weaponry, Athletics | 0.86 / 0.85 | 0.98 / 0.95 | 9.26 / 10.37 | 1.04 / 1.09 | 0.03 / 0.01 |
-| J jabberwock | 10 | 3/2 | Heavy Weaponry, Athletics | Heavy Weaponry, Second Strike, Heavy Weaponry, Heavy Weaponry, Heavy Weaponry, Athletics, Athletics, Rending Pair, Discipline, Discipline | 0.90 / 1.00 | 0.92 / 1.00 | 9.74 / 10.10 | 0.85 / 1.00 | 0.00 / 0.00 |
-| D dragon | 6 | 3/2 | Heavy Weaponry, Breath | Tough Hide, Second Strike, Heavy Weaponry, Third Strike, Breath, Breath Weapon | 0.76 / 0.70 | 0.71 / 0.80 | 10.46 / 9.83 | 1.03 / 1.11 | 0.10 / 0.02 |
+| Species | HD / Rogue | Str/Spd | Dice | Starting ranks | Hit Dice buy | You hit | It hits | Blows to kill | Its damage | Tempo | You win |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| K kestrel | 1 / 1 | 2/5 | 1d4 | Athletics, Stealth | Discipline | 0.64 / 0.55 | 0.43 / 0.35 | 2.20 / 2.10 | 1.18 / 0.88 ✗ | 0.66 / 0.76 | 1.00 / 1.00 |
+| E emu | 1 / 1 | 2/2 | 1d2 | Athletics, Stealth | Tough Hide | 0.72 / 0.60 | 0.41 / 0.35 | 1.93 / 1.93 | 0.62 / 0.53 | 0.79 / 0.74 | 1.00 / 1.00 |
+| B bat | 1 / 1 | 2/5 | 1d2 | Athletics, Stealth | Discipline | 0.47 / 0.45 | 0.46 / 0.35 | 2.57 / 2.57 | 0.72 / 0.53 ✗ | 0.35 / 0.31 | 1.00 / 1.00 |
+| S snake | 1 / 1 | 2/2 | 1d3 | Athletics, Stealth | Tough Hide | 0.72 / 0.55 | 0.41 / 0.35 | 1.93 / 2.10 | 0.83 / 0.70 | 0.79 / 0.76 | 1.00 / 1.00 |
+| H hobgoblin | 1 / 1 | 2/2 | 1d8 | Athletics, Stealth | Tough Hide | 0.72 / 0.60 | 0.41 / 0.35 | 1.93 / 1.93 | 1.90 / 1.57 | 0.79 / 0.74 | 1.00 / 1.00 |
+| I ice monster | 1 / 1 | 2/2 | – | Athletics, Stealth | Freezing Touch | 0.81 / 0.80 | 0.49 / 0.35 ✗ | 1.52 / 1.45 | 0.00 | 0.49 / 0.31 ✗ | 1.00 / 1.00 |
+| R rattlesnake | 2 / 2 | 1/5 | 1d6 | Heavy Weaponry, Athletics | Venomous Bite, Tough Hide | 0.45 / 0.55 | 0.48 / 0.40 | 3.75 / 3.16 | 1.76 / 1.40 | 0.80 / 0.84 | 1.00 / 1.00 |
+| O orc | 1 / 1 | 2/2 | 1d8 | Athletics, Stealth | Tough Hide | 0.71 / 0.70 | 0.40 / 0.35 | 1.53 / 1.65 | 1.76 / 1.57 | 0.78 / 0.70 | 1.00 / 1.00 |
+| Z zombie | 2 / 2 | 1/2 | 1d8 | Athletics, Discipline | Tough Hide, Survival | 0.88 / 0.80 | 0.36 / 0.40 | 2.67 / 2.17 | 1.58 / 1.80 | 0.81 / 0.77 | 1.00 / 1.00 |
+| L leprechaun | 4 / 3 | 2/3 | 1d2 | Athletics, Stealth | Filch Gold, Vanish, Stealth, Discipline | 0.82 / 0.85 | 0.35 / 0.45 | 2.52 / 2.80 | 0.55 / 0.45 | 0.59 / 0.64 | 1.00 / 1.00 |
+| C centaur | 5 / 4 | 3/2 | 1d5 + 1d5 | Athletics, Discipline | Tough Hide, Second Strike, Survival, Athletics, Discipline | 0.72 / 0.65 | 0.54 / 0.50 | 4.07 / 4.65 | 3.97 / 3.75 | 0.64 / 0.79 | 1.00 / 1.00 |
+| Q quagga | 3 / 3 | 3/2 | 1d5 + 1d5 | Athletics, Discipline | Tough Hide, Second Strike, Survival | 0.76 / 0.65 | 0.38 / 0.45 | 2.73 / 3.67 | 2.21 / 2.70 | 0.82 / 0.86 | 1.00 / 1.00 |
+| A aquator | 7 / 5 | 3/2 | – | Athletics, Discipline | Corrode, Second Strike, Tough Hide, Survival ×2, Athletics, Discipline | 0.70 / 0.60 | 0.48 / 0.55 | 5.40 / 6.11 | 0.00 | 0.91 / 0.92 | 1.00 / 1.00 |
+| N nymph | 3 / 3 | 3/2 | – | Discipline, Stealth | Filch Charm, Vanish, Stealth | 0.81 / 0.95 | 0.52 / 0.45 | 2.37 / 2.51 | 0.00 | 0.54 / 0.60 | 1.00 / 1.00 |
+| Y yeti | 5 / 4 | 3/2 | 1d6 + 1d6 | Athletics, Stealth | Athletics, Second Strike, Discipline ×2, Survival | 0.88 / 0.85 | 0.46 / 0.50 | 3.27 / 3.56 | 4.15 / 3.50 | 0.56 / 0.72 | 1.00 / 1.00 |
+| F venus flytrap | 10 / 8 | 4/0 | – | Heavy Weaponry, Athletics | Clutch, Tough Hide, Athletics ×2, Discipline ×3, Tightening Hold, Survival ×2 | 0.72 / 0.70 | 0.72 | 6.68 / 8.00 | 1.14 | 1.08 / 0.94 | 0.99 |
+| T troll | 8 / 6 | 4/2 | 1d8 + 2d6 | Athletics, Discipline | Regeneration, Second Strike, Survival ×2, Athletics ×2, Discipline ×2 | 0.86 / 0.80 | 0.64 / 0.60 | 4.39 / 5.39 | 9.82 / 9.60 | 0.90 / 0.93 | 0.93 / 0.83 |
+| W wraith | 5 / 5 | 4/2 | 1d6 | Light Weaponry, Stealth | Energy Drain, Athletics ×2, Discipline, Survival | 0.82 / 0.80 | 0.51 / 0.55 | 4.58 / 4.59 | 2.40 / 1.93 | 0.67 / 0.78 | 1.00 / 1.00 |
+| P phantom | 8 / 8 | 4/3 | 4d4 | Athletics, Stealth | Stealth ×3, Discipline ×2, Survival ×2, Athletics | 0.74 / 0.75 | 0.57 / 0.70 | 7.59 / 7.46 | 6.81 / 7.00 | 0.65 / 0.70 | 0.97 / 0.94 |
+| X xeroc | 10 / 7 | 2/2 | 4d4 | Heavy Weaponry, Stealth | Object Guise, Heavy Weaponry, Stealth ×2, Athletics ×2, Discipline ×2, Survival ×2 | 0.98 / 1.00 | 0.60 / 0.65 | 4.41 / 4.95 | 7.58 / 6.50 | 0.66 / 0.80 | 1.00 / 1.00 |
+| U black unicorn | 8 / 7 | 4/3 | 1d9 + 2d9 | Athletics, Discipline | Tough Hide, Second Strike, Survival ×2, Athletics ×2, Discipline ×2 | 0.58 / 0.55 | 0.64 / 0.65 | 7.58 / 9.01 | 11.14 / 13.00 | 1.02 / 1.05 | 0.33 / 0.22 |
+| M medusa | 12 / 8 | 4/2 | 3d4 + 2d5 | Heavy Weaponry, Discipline | Confusing Gaze, Second Strike, Heavy Weaponry, Athletics ×4, Survival ×3, Discipline ×2 | 0.86 / 0.80 | 0.80 / 0.70 | 5.61 / 7.00 | 15.23 / 14.70 | 1.04 / 1.04 | 0.35 / 0.31 |
+| V vampire | 8 / 8 | 3/2 | 1d10 | Heavy Weaponry, Discipline | Drain Vitality, Regeneration, Tough Hide, Athletics ×2, Survival ×2, Discipline | 0.72 / 0.80 | 0.65 / 0.70 | 7.15 / 7.00 | 4.90 / 3.85 | 0.93 / 0.93 | 0.97 / 1.00 |
+| G griffin | 17 / 13 | 4/2 | 3d5 | Heavy Weaponry, Athletics | Regeneration, Heavy Weaponry ×4, Discipline ×4, Survival ×4, Athletics ×4 | 0.87 / 0.85 | 1.00 / 0.95 | 9.04 / 10.37 | 14.87 / 16.15 | 1.09 / 1.09 | 0.05 / 0.01 |
+| J jabberwock | 18 / 15 | 4/2 | 2d12 | Heavy Weaponry, Athletics | Heavy Weaponry ×3, Discipline ×5, Survival ×5, Athletics ×4 | 0.85 / 1.00 | 0.90 / 1.00 | 7.97 / 10.10 | 16.48 / 18.00 | 0.90 / 1.00 | 0.12 / 0.00 |
+| D dragon | 10 / 10 | 4/2 | 1d8 + 3d10 | Heavy Weaponry, Breath | Tough Hide, Second Strike, Athletics ×2, Breath, Breath Weapon, Discipline ×2, Survival ×2 | 0.70 / 0.70 | 0.64 / 0.80 | 9.08 / 9.83 | 19.29 / 20.40 | 1.01 / 1.11 | 0.05 / 0.02 |
 
-Seeds 0–9 (wraith and medusa 0–15), four placements each, with four times the
-seeds for species that seldom attack. The adventurer fights without retreating,
-resting or using items, so a 0% win rate means "do not stand and trade blows".
+Seeds 0–14, four placements each, with four times the seeds for species that
+seldom attack. The adventurer fights without retreating, resting or using items,
+so a 0% win rate means "do not stand and trade blows".
 
 Known misses:
 
-- **First-level foes** (kestrel, emu, bat, snake, hobgoblin). Their first Hit Die
-  is always 8 Health where Rogue rolls 1d8, mean 4.5. Matching Rogue's hit chance
-  as well would make them last about twice too long, so they are hit more often to
-  keep the blows to kill near Rogue's. The kestrel's damage and the bat's tempo and
-  blows to kill also read high.
 - **Ice monster.** A hit always freezes, but a frozen target cannot be refrozen and
   has 400 ticks of protection, the deliberate guard against a freeze lock. It
-  freezes at 0.15 per attack against 0.35.
+  freezes at 0.18 per attack against 0.35. It also attacks a little more often, and
+  hits more often, than Rogue's.
+- **Kestrel and bat.** They wound for 0.3 and 0.2 Health more per attack than
+  Rogue's, just past the tolerance, because 3d6 offers no chance between 26% and
+  38% to match Rogue's 35%.
+- **Jabberwock.** In band, but its 18 Hit Dice, above Rogue's 15, still fall in 8
+  blows where Rogue's takes 10, and the adventurer won 12% of duels, not 0%.
 
 **Behavior.** Every monster remembers its target for 5,000 ticks, never flees and
 never judges the odds, as in Rogue. The orc is greedy and guards its Gold. The
@@ -279,15 +283,15 @@ Results from the same study as the species builds:
 
 | Species | Signature | Rogue | Measured | Foe checks | Within ±35% |
 | --- | --- | --- | --- | --- | --- |
-| I ice monster | freeze | 0.35 | 0.15 | 170 | No |
-| R rattlesnake | Strength poison | 0.20 | 0.26 | 551 | Yes |
-| L leprechaun | steal gold | 0.27 | 0.34 | 381 | Yes |
-| A aquator | rust armor | 0.80 | 0.34 | 432 | Not judged |
-| N nymph | steal magic item | 0.45 | 0.43 | 213 | Yes |
-| F venus flytrap | hold | 0.70 | 0.72 | 1398 | Yes |
-| W wraith | level drain | 0.08 | 0.08 | 808 | Yes |
-| M medusa | gaze confusion | 0.50 | 0.56 | 995 | Yes |
-| V vampire | maximum-Health drain | 0.21 | 0.18 | 1208 | Yes |
+| I ice monster | freeze | 0.35 | 0.18 | 180 | No |
+| R rattlesnake | Strength poison | 0.20 | 0.25 | 719 | Yes |
+| L leprechaun | steal gold | 0.27 | 0.21 | 358 | Yes |
+| A aquator | rust armor | 0.80 | 0.36 | 588 | Not judged |
+| N nymph | steal magic item | 0.45 | 0.38 | 309 | Yes |
+| F venus flytrap | hold | 0.70 | 0.72 | 1724 | Yes |
+| W wraith | level drain | 0.08 | 0.08 | 731 | Yes |
+| M medusa | gaze confusion | 0.50 | 0.60 | 579 | Yes |
+| V vampire | maximum-Health drain | 0.21 | 0.18 | 1590 | Yes |
 
 Rates are per foe attack, except the medusa's, which is per meeting: Rogue rolls
 her gaze once, when she is first seen, so its cooldown (5,000 ticks) covers one
@@ -295,7 +299,7 @@ fight. The aquator is not judged because ring mail has only two points to rust.
 The wraith's drain rider uses Lore against Physical defense and the vampire's
 Spellcasting against Cognitive. The thieves' riders use natural attack against
 Spiritual, because a theft rider must keep a check. Poison is resisted with
-Athletics against 14.
+Athletics against 13.
 
 Open limits: the dragon's breath is a ranged action in Rogue, not a hit rider, so
 the per-hit target does not judge it. Rogue lengthens confusion that lands while the
@@ -412,9 +416,9 @@ With the shared thresholds (100 + 100 per Hit Die) or the first early fit
 (60 + 40), the adventurer falls behind deep: level 10 at depth 26 where Rogue's
 model expects 14. Kill rewards shrink as foes fall below the adventurer's Hit
 Dice, which already plays the part of Rogue's doubling thresholds, so the Rogue
-rules use a flat 160 XP per Hit Die and at least 5 XP per kill, refitted to the
-Hit Dice above. That keeps every depth from 1 to 26 within one level of the model
-(mean error 0.19 levels). The campaigns below predate this fit; play has not
+rules ask 160 XP for the first new Hit Die, 6 more for each later one, and give at
+least 5 XP per kill, refitted to the Hit Dice above. That keeps every depth from
+1 to 26 within one level of the model (mean error 0.15 levels). The campaigns below predate this fit; play has not
 confirmed it.
 
 ## Milestones

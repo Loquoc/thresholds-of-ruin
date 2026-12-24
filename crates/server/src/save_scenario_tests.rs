@@ -431,7 +431,7 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (115, 39, "interactions-v74", 27, 12, 43, "tor-arena-run-v7")
+        (115, 39, "interactions-v75", 27, 12, 43, "tor-arena-run-v7")
     );
 }
 

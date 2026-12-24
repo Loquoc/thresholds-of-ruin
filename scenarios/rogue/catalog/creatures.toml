@@ -1,8 +1,9 @@
 # Species tuned to Rogue 5.4 fights by arena measurement (docs/plans/rogue-tuning.md).
-# Health, defense and accuracy come only from Hit Dice, attributes and what Hit
-# Dice buy: no species carries a modifier for them or a melee bonus. Attacks take
-# 72 ticks, the adventurer's own, at the species' Speed. Damage is Rogue's dice
-# plus the 2 that ring mail takes off each blow.
+# Health, defense, accuracy and damage come only from Hit Dice, attributes and
+# what Hit Dice buy: no species carries a modifier for them, a melee bonus or a
+# bonus on its dice. The attribute and rank behind an attack join both its check
+# and its damage roll. Attacks take 72 ticks, the adventurer's own, at the
+# species' Speed.
 namespace = "rogue"
 
 [creatures.species."rogue.human"]
@@ -19,10 +20,10 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "emu", asset = "creature.rogue.emu" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "animal"
-attributes = { strength = 0, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "medium", anchored = false }
-melee = { skill = "light_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+melee = { skill = "light_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.snake"]
 gender_choices = ["male", "female"]
@@ -30,10 +31,10 @@ detection_appearance = { name = "snake", asset = "creature.rogue.snake" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "animal"
 subtypes = ["reptilian"]
-attributes = { strength = 1, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "small", anchored = false }
-melee = { skill = "light_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 3, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+melee = { skill = "light_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 3, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 # Venomous is eligibility only. VN1 owns the separate checked poison rider;
 # the unmodified natural bite has no poison descriptor.
@@ -43,11 +44,11 @@ detection_appearance = { name = "rattlesnake", asset = "creature.rogue.rattlesna
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "animal"
 subtypes = ["reptilian"]
-attributes = { strength = 2, speed = 5, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 1, speed = 5, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "small", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "venomous" } }]
-melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 86, recovery = 57, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 86, recovery = 57, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 # Ordinary combat templates explicitly own acquisition disposition; population
 # admission remains separate. Monsters pursue relentlessly and never judge the odds.
@@ -58,7 +59,7 @@ detection_appearance = { name = "hobgoblin", asset = "creature.rogue.hobgoblin" 
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = true, care = true, equipment = true, loot = true, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "humanoid"
 subtypes = ["goblinoid"]
-attributes = { strength = 0, speed = 2, intellect = 1, willpower = 1, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 2, intellect = 1, willpower = 1, awareness = 1, presence = 0 }
 displacement = { size = "medium", anchored = false }
 
 [creatures.species."rogue.hobgoblin".melee]
@@ -70,7 +71,7 @@ recovery = 40
 [[creatures.species."rogue.hobgoblin".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -85,7 +86,7 @@ displacement = { size = "medium", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "mindless" } }]
 
 [creatures.species."rogue.zombie".melee]
-skill = "heavy_weaponry"
+skill = "light_weaponry"
 bonus = 0
 wind_up = 60
 recovery = 40
@@ -93,7 +94,7 @@ recovery = 40
 [[creatures.species."rogue.zombie".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -103,7 +104,7 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "quagga", asset = "creature.rogue.quagga" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "animal"
-attributes = { strength = 2, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 3, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "large", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "natural_sequence" } }]
@@ -117,7 +118,7 @@ recovery = 40
 [[creatures.species."rogue.quagga".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -126,7 +127,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -136,7 +137,7 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "centaur", asset = "creature.rogue.centaur" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 5000, doors = true, care = true, equipment = true, loot = true, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "monstrous_humanoid"
-attributes = { strength = 2, speed = 2, intellect = 1, willpower = 1, awareness = 1, presence = 1 }
+attributes = { strength = 3, speed = 2, intellect = 1, willpower = 1, awareness = 1, presence = 1 }
 displacement = { size = "large", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "natural_sequence" } }]
 
@@ -149,7 +150,7 @@ recovery = 80
 [[creatures.species."rogue.centaur".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -158,16 +159,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 2 } } }] } }]
-on_failure = []
-descriptors = []
-riders = []
-
-[[creatures.species."rogue.centaur".melee.strikes]]
-offset = 0
-unlock = "third_strike"
-check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 5, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -191,7 +183,7 @@ recovery = 80
 [[creatures.species."rogue.yeti".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -200,7 +192,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -224,7 +216,7 @@ recovery = 40
 [[creatures.species."rogue.troll".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -233,16 +225,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
-on_failure = []
-descriptors = []
-riders = []
-
-[[creatures.species."rogue.troll".melee.strikes]]
-offset = 0
-unlock = "third_strike"
-check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 6, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 6, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -266,7 +249,7 @@ recovery = 46
 [[creatures.species."rogue.black_unicorn".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 9, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 9, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -275,16 +258,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 9, bonus = 2 } } }] } }]
-on_failure = []
-descriptors = []
-riders = []
-
-[[creatures.species."rogue.black_unicorn".melee.strikes]]
-offset = 0
-unlock = "third_strike"
-check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 9, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 9, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -298,7 +272,7 @@ detection_appearance = { name = "ice monster", asset = "creature.rogue.ice-monst
 behavior = { disposition = "passive", idle = "wait", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0, investigate = false, alarm = false }
 kind = "elemental"
 subtypes = ["cold"]
-attributes = { strength = 0, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 2, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "medium", anchored = false }
 melee = { skill = "light_weaponry", bonus = 0, wind_up = 20, recovery = 80, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [], on_failure = [], descriptors = [], riders = [] }] }
@@ -309,7 +283,7 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "vampire", asset = "creature.rogue.vampire" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = true, care = true, equipment = true, loot = true, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "undead"
-attributes = { strength = 4, speed = 2, intellect = 1, willpower = 2, awareness = 1, presence = 1 }
+attributes = { strength = 3, speed = 2, intellect = 1, willpower = 2, awareness = 1, presence = 1 }
 anatomy = { slots = ["weapon", "shield", "body_armor", "head_armor", "hands_armor", "feet_armor", "cloak", "ring", "ring", "amulet", "weapon", "held_light"], capacities = { grip = 2 }, primary_attack_socket = { kind = "socket", slot = 0 } }
 displacement = { size = "medium", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "regenerative" } }]
@@ -323,7 +297,7 @@ recovery = 40
 [[creatures.species."rogue.vampire".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 10, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 10, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -335,12 +309,12 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "wraith", asset = "creature.rogue.wraith" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "undead"
-attributes = { strength = 3, speed = 2, intellect = 0, willpower = 2, awareness = 1, presence = 1 }
+attributes = { strength = 4, speed = 2, intellect = 0, willpower = 2, awareness = 1, presence = 1 }
 anatomy = { slots = ["weapon", "shield", "body_armor", "head_armor", "hands_armor", "feet_armor", "cloak", "ring", "ring", "amulet", "weapon", "held_light"], capacities = { grip = 2 }, primary_attack_socket = { kind = "socket", slot = 0 } }
 displacement = { size = "medium", anchored = false }
 
 [creatures.species."rogue.wraith".melee]
-skill = "heavy_weaponry"
+skill = "light_weaponry"
 bonus = 0
 wind_up = 20
 recovery = 80
@@ -348,7 +322,7 @@ recovery = 80
 [[creatures.species."rogue.wraith".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 6, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -359,7 +333,7 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "jabberwock", asset = "creature.rogue.jabberwock" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "aberration"
-attributes = { strength = 3, speed = 2, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
+attributes = { strength = 4, speed = 2, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
 displacement = { size = "large", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "natural_sequence" } }]
 
@@ -372,19 +346,11 @@ recovery = 80
 [[creatures.species."rogue.jabberwock".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 12, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 12, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
 
-[[creatures.species."rogue.jabberwock".melee.strikes]]
-offset = 0
-unlock = "second_strike"
-check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 4, bonus = 2 } } }] } }]
-on_failure = []
-descriptors = []
-riders = []
 
 # Flight/stationarity are effective shared capabilities.
 
@@ -393,29 +359,29 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "bat", asset = "creature.rogue.bat" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "animal"
-attributes = { strength = 1, speed = 5, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 5, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "small", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "flying", enabled = true } } }, { scope = "always", op = { kind = "locomotion", value = { kind = "erratic", chance = { numerator = 1, denominator = 2 } } } }]
-melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 29, recovery = 114, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 29, recovery = 114, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.kestrel"]
 gender_choices = ["male", "female"]
 detection_appearance = { name = "kestrel", asset = "creature.rogue.kestrel" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "animal"
-attributes = { strength = 0, speed = 5, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 5, intellect = 0, willpower = 0, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "small", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "flying", enabled = true } } }]
-melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 86, recovery = 57, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 4, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 86, recovery = 57, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 4, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 [creatures.species."rogue.venus_flytrap"]
 gender_choices = ["neither"]
 detection_appearance = { name = "venus flytrap", asset = "creature.rogue.venus-flytrap" }
 behavior = { disposition = "mean", idle = "wait", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0, investigate = false, alarm = false }
 kind = "plant"
-attributes = { strength = 2, speed = 0, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
+attributes = { strength = 4, speed = 0, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "medium", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "stationary", enabled = true } } }, { cancellable = true, scope = "always", op = { kind = "flag", flag = "grasping" } }]
@@ -430,7 +396,7 @@ attributes = { strength = 4, speed = 2, intellect = 0, willpower = 1, awareness 
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "large", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "locomotion", value = { kind = "flying", enabled = true } } }, { scope = "always", op = { kind = "flag", flag = "regenerative" } }, { scope = "always", op = { kind = "flag", flag = "natural_sequence" } }]
-melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 4, sides = 3, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }, { offset = 0, unlock = "second_strike", check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 5, bonus = 2 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
+melee = { skill = "heavy_weaponry", bonus = 0, wind_up = 60, recovery = 40, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 5, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 
 # Shared trickster/gold policies.
 [creatures.species."rogue.leprechaun"]
@@ -438,17 +404,17 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "leprechaun", asset = "creature.rogue.leprechaun" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 5000, doors = true, care = false, equipment = false, loot = false, gold = true, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "fey"
-attributes = { strength = 1, speed = 3, intellect = 2, willpower = 1, awareness = 2, presence = 1 }
+attributes = { strength = 2, speed = 3, intellect = 2, willpower = 1, awareness = 2, presence = 1 }
 displacement = { size = "small", anchored = false }
 [creatures.species."rogue.leprechaun".melee]
-skill = "light_weaponry"
+skill = "heavy_weaponry"
 bonus = 0
 wind_up = 23
 recovery = 91
 [[creatures.species."rogue.leprechaun".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "fixed", amount = 3 } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 2, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -459,10 +425,10 @@ gender_choices = ["female"]
 detection_appearance = { name = "nymph", asset = "creature.rogue.nymph" }
 behavior = { disposition = "passive", idle = "explore", memory_ticks = 5000, doors = true, care = false, equipment = false, loot = false, gold = false, flee_percent = 0, bravery = 100, danger_percent = 0 }
 kind = "fey"
-attributes = { strength = 1, speed = 2, intellect = 2, willpower = 2, awareness = 1, presence = 2 }
+attributes = { strength = 3, speed = 2, intellect = 2, willpower = 2, awareness = 1, presence = 2 }
 displacement = { size = "medium", anchored = false }
 [creatures.species."rogue.nymph".melee]
-skill = "light_weaponry"
+skill = "heavy_weaponry"
 bonus = 0
 wind_up = 20
 recovery = 80
@@ -480,7 +446,7 @@ gender_choices = ["male", "female"]
 detection_appearance = { name = "orc", asset = "creature.rogue.orc" }
 behavior = { disposition = "greedy", idle = "explore", memory_ticks = 5000, doors = true, care = true, equipment = true, loot = true, gold = true, flee_percent = 0, bravery = 100, danger_percent = 0, hoard = true }
 kind = "humanoid"
-attributes = { strength = 0, speed = 2, intellect = 1, willpower = 1, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 2, intellect = 1, willpower = 1, awareness = 1, presence = 0 }
 displacement = { size = "medium", anchored = false }
 [creatures.species."rogue.orc".melee]
 skill = "light_weaponry"
@@ -490,7 +456,7 @@ recovery = 40
 [[creatures.species."rogue.orc".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -516,7 +482,7 @@ recovery = 40
 [[creatures.species."rogue.medusa".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 4, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 4, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -524,15 +490,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 4, bonus = 2 } } }] } }]
-on_failure = []
-descriptors = []
-riders = []
-[[creatures.species."rogue.medusa".melee.strikes]]
-offset = 0
-unlock = "third_strike"
-check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 5, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 2, sides = 5, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -555,7 +513,7 @@ recovery = 91
 [[creatures.species."rogue.phantom".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 4, sides = 4, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 4, sides = 4, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -566,7 +524,7 @@ detection_appearance = { name = "xeroc", asset = "creature.rogue.xeroc" }
 behavior = { disposition = "passive", idle = "wait", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0, investigate = false, alarm = false }
 kind = "aberration"
 subtypes = ["shapechanger"]
-attributes = { strength = 1, speed = 2, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
+attributes = { strength = 2, speed = 2, intellect = 0, willpower = 1, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "medium", anchored = false }
 [creatures.species."rogue.xeroc".melee]
@@ -577,7 +535,7 @@ recovery = 80
 [[creatures.species."rogue.xeroc".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 4, sides = 4, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 4, sides = 4, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -595,7 +553,7 @@ anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none"
 displacement = { size = "medium", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "corrosive" } }, { scope = "always", op = { kind = "flag", flag = "natural_sequence" } }]
 [creatures.species."rogue.aquator".melee]
-skill = "light_weaponry"
+skill = "heavy_weaponry"
 bonus = 0
 wind_up = 60
 recovery = 40
@@ -623,7 +581,7 @@ detection_appearance = { name = "dragon", asset = "creature.rogue.dragon" }
 behavior = { disposition = "mean", idle = "explore", memory_ticks = 5000, doors = false, care = false, equipment = false, loot = false, flee_percent = 0, bravery = 100, danger_percent = 0, ranged_style = "default" }
 kind = "dragon"
 subtypes = ["fire"]
-attributes = { strength = 3, speed = 2, intellect = 0, willpower = 2, awareness = 1, presence = 0 }
+attributes = { strength = 4, speed = 2, intellect = 0, willpower = 2, awareness = 1, presence = 0 }
 anatomy = { slots = [], capacities = {}, primary_attack_socket = { kind = "none" } }
 displacement = { size = "large", anchored = false }
 modifiers = [{ scope = "always", op = { kind = "flag", flag = "natural_sequence" } }]
@@ -636,7 +594,7 @@ recovery = 40
 [[creatures.species."rogue.dragon".melee.strikes]]
 offset = 0
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []
@@ -645,16 +603,7 @@ riders = []
 offset = 0
 unlock = "second_strike"
 check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 1, sides = 8, bonus = 2 } } }] } }]
-on_failure = []
-descriptors = []
-riders = []
-
-[[creatures.species."rogue.dragon".melee.strikes]]
-offset = 0
-unlock = "third_strike"
-check = { actor = "user", skill = { kind = "natural_attack" }, against = { kind = "defense", defense = "physical" } }
-on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 10, bonus = 2 } } }] } }]
+on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "keen", amount = { kind = "rolled", dice = { count = 3, sides = 10, bonus = 0 } } }] } }]
 on_failure = []
 descriptors = []
 riders = []

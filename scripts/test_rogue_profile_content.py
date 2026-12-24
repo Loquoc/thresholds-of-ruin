@@ -264,9 +264,9 @@ class RogueProfileContent(unittest.TestCase):
             ("abilities", "filch_gold", "strikes"), ("abilities", "filch_gold", "timing"),
             ("constants", "polymorph_exact_roster"), ("growth", "minimum_reward"),
             ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",),
-            ("talents", "rogue.armored_hide"), ("talents", "rogue.tough_hide")])
+            ("talents", "rogue.tough_hide")])
 
-    def test_monsters_have_no_unpaid_health_defense_or_accuracy(self):
+    def test_monsters_have_no_unpaid_health_defense_accuracy_or_damage(self):
         # They come only from Hit Dice, stats and what Hit Dice buy.
         import rogue_species_tuning as tuning
         species, actors, _ = tuning.load()
@@ -294,6 +294,11 @@ class RogueProfileContent(unittest.TestCase):
     def test_natural_attacks_roll_rogues_dice_at_the_adventurers_tempo(self):
         import rogue_reference_model as model
         species = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]
+        # Attribute and rank join every strike, so a long sequence of small dice
+        # would hit far above Rogue. These species keep their larger dice, and the
+        # leprechaun rolls 1d2 so that its blow can wound through ring mail.
+        kept = {"C": ["1d5", "1d5"], "T": ["1d8", "2d6"], "U": ["1d9", "2d9"], "M": ["3d4", "2d5"],
+                "D": ["1d8", "3d10"], "G": ["3d5"], "J": ["2d12"], "L": ["1d2"]}
         for glyph, (name, *_, components) in model.MONSTERS.items():
             row = species["rogue." + name.replace(" ", "_")]
             with self.subTest(species=name):
@@ -303,17 +308,14 @@ class RogueProfileContent(unittest.TestCase):
                 amounts = [component["amount"] for strike in row["melee"]["strikes"]
                            for effect in strike["on_success"] if effect["kind"] == "damage"
                            for component in effect["damage"]["components"]]
-                expected = []
-                for text in components:
-                    count, sides = map(int, text.split("d"))
-                    # Each blow gains the 2 that ring mail takes off.
-                    if sides == 1:
-                        expected.append({"kind": "fixed", "amount": count + 2})
-                    elif glyph == "A":
-                        expected.append({"kind": "fixed", "amount": 0})  # rusts without wounding
-                    elif sides:
-                        expected.append({"kind": "rolled", "dice": {"count": count, "sides": sides, "bonus": 2}})
-                self.assertEqual(amounts, expected)
+                if glyph == "A":
+                    # Rusts without wounding, so the attack bonus must not join it.
+                    self.assertEqual(amounts, [{"kind": "fixed", "amount": 0}] * 2)
+                    continue
+                self.assertEqual([amount["kind"] for amount in amounts], ["rolled"] * len(amounts))
+                self.assertEqual([amount["dice"]["bonus"] for amount in amounts], [0] * len(amounts))
+                rolled = [f"{amount['dice']['count']}d{amount['dice']['sides']}" for amount in amounts]
+                self.assertEqual(rolled, kept.get(glyph, [text for text in components if text != "0d0"]))
 
     def test_confusion_lengthens_as_in_rogue(self):
         by_path = {tuple(row["path"]): row["value"] for row in self.rules["overrides"]}
@@ -352,7 +354,7 @@ class RogueProfileContent(unittest.TestCase):
         [strike] = gaze["strikes"]["strikes"]
         self.assertEqual(strike["on_success"][0]["duration"], 2000)
         self.assertEqual(by_path[("descriptors", "poison")]["resistance"],
-                         {"skill": "athletics", "difficulty": 14})
+                         {"skill": "athletics", "difficulty": 13})
         species = load(PACKAGE / "catalog/creatures.toml")["creatures"]["species"]
         self.assertTrue(all(not strike["riders"] for strike in species["rogue.medusa"]["melee"]["strikes"]))
 

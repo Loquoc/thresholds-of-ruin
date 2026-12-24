@@ -41,6 +41,15 @@ def natural_strikes(row: dict) -> tuple[tuple[int, int], ...]:
     return tuple((roll["count"], roll["sides"]) for roll in dice)
 
 
+def attack_bonus(row: dict, build: dict) -> int:
+    """Governing attribute plus rank, which join a natural attack's check and its damage."""
+    skill = row["melee"]["skill"]
+    ranks = (skill in build["starting_skills"]) + sum(
+        purchase["selection"].get("skill") == skill
+        for hit_die in build["hit_dice"] for purchase in hit_die["purchases"])
+    return row["attributes"][{"heavy_weaponry": "strength", "light_weaponry": "speed"}[skill]] + ranks
+
+
 def racial_hit_dice(node) -> dict[str, int]:
     """Hit dice by creature name, from every actor and shared creature description in the catalog."""
     found = {}
@@ -74,19 +83,24 @@ class SpeciesTableTests(unittest.TestCase):
         species = catalog_species()
         rules = tomllib.loads((ROOT / "crates/simulation/data/default-ruleset.toml").read_text("utf-8"))
         dice = {row["id"]: row["health_die"] for row in rules["creature_types"]}
-        hit_dice = racial_hit_dice(tomllib.loads((ROOT / "scenarios/rogue/catalog/actors.toml").read_text("utf-8")))
+        actors = tomllib.loads((ROOT / "scenarios/rogue/catalog/actors.toml").read_text("utf-8"))
+        hit_dice = racial_hit_dice(actors)
+        builds = {row["creature"]["name"]: row["creature"] for row in actors["actors"].values()}
         for name, profile in MELEE_PROFILES.items():
             with self.subTest(name=name):
                 self.assertEqual(profile.strikes, natural_strikes(species[name]))
                 self.assertEqual(profile.hit_dice, hit_dice[name])
                 self.assertEqual(profile.health_die, dice[species[name]["kind"]])
+                if profile.strikes:
+                    self.assertEqual(profile.attack, attack_bonus(species[name], builds[name]))
 
     def test_attacks_to_kill_agree_with_the_arena_encounter_study(self):
-        # Landed blows measured per kill, seeds 0-15 (docs/plans/rogue-tuning.md).
-        for name, blows in (("orc", 1.85), ("troll", 4.5), ("vampire", 6.7), ("griffin", 8.0), ("jabberwock", 8.8)):
+        # Landed blows measured per kill at each species' typical depth (docs/plans/rogue-tuning.md).
+        for name, depth, blows in (("orc", 9, 1.05), ("troll", 18, 3.9), ("vampire", 24, 5.2),
+                                   ("griffin", 25, 7.9), ("jabberwock", 26, 6.8)):
             with self.subTest(name=name):
                 foe = SimpleNamespace(name=name, injury=None)
-                self.assertAlmostEqual(OpponentHistory().attacks_to_kill(foe, 1.0, depth=10), blows, delta=1)
+                self.assertAlmostEqual(OpponentHistory().attacks_to_kill(foe, 1.0, depth=depth), blows, delta=1)
 
 
 STRIKE = {"id": "basic_melee", "name": "Strike", "basic_attack": True, "target_kind": "actor",
@@ -197,7 +211,7 @@ class FootworkPolicyTests(unittest.TestCase):
 
     def test_steps_clear_of_a_ready_foe_and_strikes_when_it_arrives(self):
         player = self.player()
-        turn = seen(open_floor(), [creature("yeti", 1)], combat={"hp": 60, "max_hp": 60})
+        turn = seen(open_floor(), [creature("quagga", 1)], combat={"hp": 60, "max_hp": 60})
         player.observe(turn)
         action, reason = player.choose(turn)
         self.assertIn(reason, ("melee", "step_clear"))
@@ -227,7 +241,7 @@ class FootworkPolicyTests(unittest.TestCase):
                 prize = {"id": "prize", "name": "prize", "class": "amulet", "identity": identity, "quantity": 1,
                          "identified": True}
                 player = self.player()
-                turn = seen(cells, [creature("yeti", 1)], combat={"hp": 60, "max_hp": 60}, inventory=[prize])
+                turn = seen(cells, [creature("quagga", 1)], combat={"hp": 60, "max_hp": 60}, inventory=[prize])
                 player.observe(turn)
                 action, reason = player.choose(turn)
                 self.assertEqual(reason == "retreat_upstairs", expected is not None, (action, reason))
