@@ -1278,7 +1278,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
     let resting = standing * (1. - trick);
     if resting > 0. && !a.quiet {
-        dungeon_motion::poise(&mut p, rig, a, resting * (1. - reaction.gesture_release()));
+        stance::poise(&mut p, rig, a, resting * (1. - reaction.gesture_release()));
     }
     match rig.plan {
         Plan::Biped if rig.style.trailing_ghost() => {

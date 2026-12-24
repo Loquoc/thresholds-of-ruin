@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    1280,
+    820
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "orc",
+      "model": "Orc",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.95,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "troll",
+      "model": "Troll",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.95,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.16,
+        4.25
+      ],
+      "target": [
+        0,
+        0.6,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.0,
+        1.36,
+        3.72
+      ],
+      "target": [
+        0,
+        0.6,
+        0
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "orc",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "troll",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "orc",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.3,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "troll",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.3,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 43,
+      "actor": "orc",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 43,
+      "actor": "troll",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "orc",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "troll",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "front",
+      "name": "rest-front"
+    },
+    {
+      "tick": 8,
+      "camera": "oblique",
+      "name": "rest-oblique"
+    },
+    {
+      "tick": 22,
+      "camera": "front",
+      "name": "stride-front"
+    },
+    {
+      "tick": 22,
+      "camera": "oblique",
+      "name": "stride-oblique"
+    },
+    {
+      "tick": 38,
+      "camera": "front",
+      "name": "turn-front"
+    },
+    {
+      "tick": 38,
+      "camera": "oblique",
+      "name": "turn-oblique"
+    },
+    {
+      "tick": 53,
+      "camera": "front",
+      "name": "anticipation-front"
+    },
+    {
+      "tick": 53,
+      "camera": "oblique",
+      "name": "anticipation-oblique"
+    },
+    {
+      "tick": 57,
+      "camera": "front",
+      "name": "contact-front"
+    },
+    {
+      "tick": 57,
+      "camera": "oblique",
+      "name": "contact-oblique"
+    },
+    {
+      "tick": 64,
+      "camera": "front",
+      "name": "recovery-front"
+    },
+    {
+      "tick": 64,
+      "camera": "oblique",
+      "name": "recovery-oblique"
+    },
+    {
+      "tick": 92,
+      "camera": "front",
+      "name": "settled-front"
+    },
+    {
+      "tick": 92,
+      "camera": "oblique",
+      "name": "settled-oblique"
+    }
+  ]
+}
