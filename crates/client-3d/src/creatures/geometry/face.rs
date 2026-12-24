@@ -1006,13 +1006,35 @@ pub(super) struct EyeSurface<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum EyeOpening {
+pub(super) enum EyeOpening {
     Almond,
     Swept,
     Squint,
 }
 
 impl EyeOpening {
+    pub(super) fn for_look(l: &Look) -> Self {
+        if portrait(l).is_some() {
+            Self::Swept
+        } else if l.style == Style::Hobgoblin {
+            Self::Squint
+        } else {
+            Self::Almond
+        }
+    }
+
+    /// Pigment is part of the authored opening, not a separate approximation
+    /// of the lid geometry. The lower lid retains its skin tint.
+    pub(super) fn lid_pigment(self, face: Vec3, upper: bool) -> Vec3 {
+        if !upper {
+            face * 0.98
+        } else if matches!(self, Self::Swept) {
+            face * 0.56
+        } else {
+            face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12)
+        }
+    }
+
     fn arch(self) -> Vec2 {
         match self {
             Self::Swept => Vec2::new(-0.375, 0.49),
@@ -1038,14 +1060,7 @@ impl<'a> EyeSurface<'a> {
         side: f32,
         l: &Look,
     ) -> Self {
-        let opening = if portrait(l).is_some() {
-            EyeOpening::Swept
-        } else if l.style == Style::Hobgoblin {
-            EyeOpening::Squint
-        } else {
-            EyeOpening::Almond
-        };
-        Self::new(head, at, size, side, opening)
+        Self::new(head, at, size, side, EyeOpening::for_look(l))
     }
 
     pub(super) const COLUMNS: usize = 32;
@@ -1240,17 +1255,9 @@ fn fitted_eye(
         0.001,
         DARK,
     );
-    eye_lid(
-        &mut p.skin,
-        eye,
-        true,
-        if matches!(eye.opening, EyeOpening::Swept) {
-            face * 0.56
-        } else {
-            face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12)
-        },
-    );
-    eye_lid(&mut p.skin, eye, false, face * 0.98);
+    for upper in [true, false] {
+        eye_lid(&mut p.skin, eye, upper, eye.opening.lid_pigment(face, upper));
+    }
     let mut line = Vec::new();
     let mut radii = Vec::new();
     for k in 0..=EyeSurface::COLUMNS {
