@@ -3474,3 +3474,21 @@ The warning lapsed after 1,200 ticks, before it arrived, and the nearer edge dre
 it back. It repeated this for 250,000 ticks. The bot now remembers dangerous
 squares until its map grows. A replay of that seed finished floor 2 in 59,000
 ticks and went on to win, though replays of one seed do not repeat exactly.
+
+### Planning whole visits to search sites
+
+Most search time went to walking between likely sites, not to the fallback. The
+ranking divided the chance of one search by the time to walk there and search
+once, which undervalued distant sites and sent the player back and forth. It now
+scores the best visit of one to three searches.
+
+| Generated floors with hidden-door stairs | Before | After |
+| --- | --- | --- |
+| Depth 18 (300 floors), mean search ticks | 11,700 | 8,300 |
+| Depth 18, floors over 40,000 ticks | 25 | 14 |
+| Depth 8 (150 floors), mean search ticks | 11,200 | 10,600 |
+| Depth 8, floors over 40,000 ticks | 11 | 12 |
+
+These floors were not used to choose the setting. The gain is clear at depth 18
+and absent at depth 8. Allowing six searches did no better than three. Lowering
+the small chance given to every other wall made no useful difference.

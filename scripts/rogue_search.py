@@ -1,7 +1,7 @@
 """Map geometry and observations used when searching for concealed passages."""
 
 from collections import Counter
-from collections.abc import Iterator, Set
+from collections.abc import Collection, Iterator, Set
 from dataclasses import dataclass, field
 from typing import NamedTuple, Self
 
@@ -26,12 +26,24 @@ LEAST_PROMISING_SEARCH = 0.01
 # sends the player back to it in time. It ends only when nothing within reach is worth another look.
 STRAY_DOOR_WEIGHT = 0.005
 LEAST_THOROUGH_SEARCH = 1e-6
+# Searches in a row that a visit to one site may be worth when it is planned.
+LONGEST_VISIT = 3
 # Site distances are compared in bands of this many steps, so a better site in the same band wins.
 ROOM_BEARING_STEPS = 6
 
 
 def find_chance(distance: int) -> float:
     return FIND_CHANCES[0 if distance <= 1 else 1 if distance <= 3 else 2]
+
+
+def visit_value(chance: float, odds: float, steps: int) -> float:
+    """The best chance per action of finding a door by walking to a site and searching there one or more times.
+
+    The site covers walls that hide a door with these total odds, and its first search has the given chance.
+    Counting several searches keeps a long walk from looking worse than it is, and so avoids pacing between sites.
+    """
+    missed = 1 - chance / odds
+    return max(odds * (1 - missed ** searches) / (steps + searches) for searches in range(1, LONGEST_VISIT + 1))
 
 
 class SearchCoverage(NamedTuple):
@@ -337,29 +349,29 @@ class SearchHistory:
         odds = {wall: weight * self.missed.get(wall, 1.0) for wall, weight in weights.items()}
         best: tuple[float, float, str] | None = None
 
-        def offer(key: str, chance: float) -> None:
+        def offer(key: str, covered: Collection[tuple[str, float]]) -> None:
             nonlocal best
             if key in barred:
                 return
-            if (covered := self.covered_from.get(key)) is not None:
-                chance = sum(odds.get(wall, 0.0) * rate for wall, rate in covered)
+            covered = self.covered_from.get(key, covered)
+            chance = sum(odds.get(wall, 0.0) * rate for wall, rate in covered)
             if chance < least_chance:
                 return
-            candidate = chance / (1 + distances[key][1]), chance, key
+            candidate = visit_value(chance, sum(odds.get(wall, 0.0) for wall, _ in covered), distances[key][1]), chance, key
             if best is None or candidate > best:
                 best = candidate
 
         for key, walls in ends.items():
             rate = find_chance(1) if distances[key][0].lit else FIND_CHANCES[1]
-            offer(key, sum(odds[wall] * rate for wall in walls))
+            offer(key, [(wall, rate) for wall in walls])
         for key, walls in beside_walls.items():
-            offer(key, sum(odds[wall] * FIND_CHANCES[1] for wall in walls))
+            offer(key, [(wall, FIND_CHANCES[1]) for wall in walls])
         for room in mapped_rooms(memory, here[0]):
             faces = {}
             for key in room.squares:
                 for cell in memory.adjacent(key):
                     if cell.wall and odds.get(cell.key) and (at := memory.coordinates(cell.key)) is not None:
-                        faces[cell.key] = at[1], at[2], odds[cell.key]
+                        faces[cell.key] = at[1:]
             if not faces:
                 continue
             for key in room.squares & distances.keys():
@@ -368,11 +380,10 @@ class SearchHistory:
                     continue
                 if site.lit:
                     _, x, y = memory.coordinates(key)
-                    offer(key, sum(odd * find_chance(max(abs(x - left), abs(y - top)))
-                                   for left, top, odd in faces.values()))
+                    offer(key, [(wall, find_chance(max(abs(x - left), abs(y - top))))
+                                for wall, (left, top) in faces.items()])
                 else:
-                    offer(key, sum(odds[cell.key] * FIND_CHANCES[1] for cell in memory.adjacent(key)
-                                   if cell.key in faces))
+                    offer(key, [(cell.key, FIND_CHANCES[1]) for cell in memory.adjacent(key) if cell.key in faces])
         return best[2] if best else None
 
     def ranked_search_sites(self, turn: Turn, memory: FloorMap, *, returning: bool,

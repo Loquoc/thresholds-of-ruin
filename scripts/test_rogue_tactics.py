@@ -18,7 +18,7 @@ from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_W
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
-from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory  # noqa: E402
+from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory, visit_value  # noqa: E402
 from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
 
 
@@ -587,6 +587,14 @@ class LayoutTests(unittest.TestCase):
         for thorough in (False, True):
             with self.subTest(thorough=thorough):
                 self.assertEqual(history.promising_site(turn, memory, thorough=thorough), stairs)
+
+    def test_a_visit_counts_every_search_worth_making_there(self):
+        # One search finds the door half the time. The walk of nine steps pays off only over several searches.
+        self.assertAlmostEqual(visit_value(0.5, 1.0, 0), 0.5)
+        self.assertAlmostEqual(visit_value(0.5, 1.0, 9), 0.875 / 12)
+        # A single search per visit would have preferred the poorer site underfoot.
+        self.assertGreater(0.06, 0.5 / 10)
+        self.assertGreater(visit_value(0.5, 1.0, 9), visit_value(0.06, 0.12, 0))
 
     def test_a_sealed_floor_is_searched_thoroughly_before_the_blind_sweeps(self):
         cells = [{**square, "lit": True} for square in self.room(-3, -2, 7, 5)]
