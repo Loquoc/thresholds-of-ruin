@@ -3427,3 +3427,18 @@ On 400 generated floors with the stairs behind a hidden door, these two fixes
 changed mean search time from 9,500 to 9,100 ticks. That is a small gain on
 average. Their purpose is to remove floors that could never be solved. The games
 in the table above were played before both fixes.
+
+### Food reserve and black unicorns (seeds 87001–87020)
+
+The bot stops mapping whole floors once its food falls below 700. Raising that to
+1,000 did not help. On 20 new seeds it won 9 games instead of 10, starved in 3
+instead of 2, and averaged floor 21.6 instead of 22.8. The paired difference is
+1.1 floors with a standard error of 0.9. The limit stays at 700.
+
+The unchanged setting is the current bot with both search fixes, so its 10
+victories in 20 games are also its result on seeds it had not seen.
+
+Black unicorns appear in about half of the late deaths, but rarely kill alone. In
+80 recorded games the bot met one 334 times. It died in 3 of 231 encounters with
+no other monster in view, and in 13 of 103 with company. The open problem is a
+fight against two strong monsters, often after a long run has drawn in the second.
