@@ -494,6 +494,27 @@ class LayoutTests(unittest.TestCase):
         history.admit(player_turn([tile(0, 0)]), turn.cell, None, memory)
         self.assertNotEqual(history.promising_site(turn, memory), site)
 
+    def test_every_side_of_a_lone_room_can_hide_a_doorway(self):
+        # A full-height room fits only every seventh row, so regular sampling of floor positions can miss whole rows.
+        for width in range(6, 25):
+            with self.subTest(width=width):
+                memory = FloorMap()
+                turn = player_turn(self.room(0, 0, width, SLOT_HEIGHT))
+                memory.observe(turn)
+                component = memory.coordinates(turn.cell.key)[0]
+                weights = doorway_weights(memory, component)
+                sides = {}
+                for key, weight in weights.items():
+                    _, x, y = memory.coordinates(key)
+                    sides.setdefault((x, y), weight)
+                rows = {y for _, y in sides}
+                top, bottom = min(rows), max(rows)
+                self.assertEqual(bottom - top, SLOT_HEIGHT - 1)
+                above = sum(weight for (_, y), weight in sides.items() if y == top)
+                below = sum(weight for (_, y), weight in sides.items() if y == bottom)
+                self.assertAlmostEqual(above, 2 / 3, delta=0.05)
+                self.assertAlmostEqual(below, 2 / 3, delta=0.05)
+
     def test_a_side_that_shows_a_doorway_is_a_poorer_prospect(self):
         # The room fills the squares around the origin, so its east wall stands at x = 5.
         cells = [*self.room(-3, -2, 9, 5), tile(74, 18, wall=True)]

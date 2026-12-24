@@ -101,15 +101,25 @@ def stair_prospects(memory: FloorMap, component: int) -> dict[Point, dict[Point,
     return prospects
 
 
+def spread_layouts(prospects: dict[Point, dict[Point, float]], limit: int = 36) -> list[Point]:
+    """An even sample of floor positions, in proportion to how many of them share each row.
+
+    A tall room fits only every seventh row. A fixed step through the positions in the order they were found can
+    then keep landing on the same row, and rule out one side of the room for no reason.
+    """
+    origins = sorted(prospects, key=lambda at: (at[1], at[0]))
+    count = min(limit, len(origins))
+    return [origins[(2 * index + 1) * len(origins) // (2 * count)] for index in range(count)]
+
+
 def hidden_doorway_walls(memory: FloorMap, component: int) -> frozenset[str]:
     """Walls where a mapped room most likely hides its way into a neighbouring slot that shows no room yet.
 
     Secret entrances stand at corridor mouths just outside a room, and corridors join rooms in neighbouring slots.
     """
-    layouts = list(stair_prospects(memory, component))
+    layouts = spread_layouts(stair_prospects(memory, component))
     if not layouts:
         return frozenset()
-    layouts = layouts[::max(1, len(layouts) // 12)]
     rooms = mapped_rooms(memory, component)
     sides: dict[Point, list[set[str]]] = {
         direction: [set() for _ in rooms] for direction in ((-1, 0), (1, 0), (0, -1), (0, 1))
@@ -139,10 +149,9 @@ def doorway_weights(memory: FloorMap, component: int) -> dict[str, float]:
 
     A side carries at most one doorway to each neighbour, so its weight is shared among its walls.
     """
-    layouts = list(stair_prospects(memory, component))
+    layouts = spread_layouts(stair_prospects(memory, component))
     if not layouts:
         return {}
-    layouts = layouts[::max(1, len(layouts) // 12)]
     rooms = mapped_rooms(memory, component)
     weights: dict[str, float] = {}
     filled = [{room.slot(origin) for room in rooms} for origin in layouts]
@@ -180,11 +189,11 @@ def _gap(value: int, low: int, high: int) -> int:
 def frontier_scores(memory: FloorMap, component: int, frontier: Set[str]) -> dict[str, float]:
     """Estimate the steps still to walk beyond each frontier square before reaching a room that may hold stairs."""
     prospects = stair_prospects(memory, component)
-    layouts = [(origin, slots) for origin, slots in prospects.items() if slots]
+    # Neighbouring positions give nearly the same answer, so sample the feasible set.
+    layouts = [(origin, prospects[origin]) for origin in
+               spread_layouts({origin: slots for origin, slots in prospects.items() if slots})]
     if not layouts:
         return {}
-    # Neighbouring positions give nearly the same answer, so sample the feasible set.
-    layouts = layouts[::max(1, len(layouts) // 12)]
     scores = {}
     for key in frontier:
         at = memory.coordinates(key)
