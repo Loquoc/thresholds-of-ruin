@@ -3759,3 +3759,19 @@ were stale oracles. One expected a healthy bot to run from an unseen attacker,
 which it now fights; the test keeps that expectation for an injured bot, and a
 new one covers the healthy case. The other checks the food budget at a stair and
 now starts after the rest of the floor has stopped attracting the player.
+
+## Bot search order and healing on the run
+
+Development games, not tests, exposed three policy defects: a last-resort search
+that never searched, a player sealed off from known stairs that stopped searching
+thoroughly, and a layout sample that ruled out one side of a room. Each now has a
+unit regression that failed before its fix. None counts as natural detection.
+
+One unit test and four live process tests were stale. They set only the older
+search counters, or expected the player to walk to a wall before its first search
+in a lit room. The process tests failed only when the full live class ran, after
+the unit suites had passed.
+
+Running `test_rogue_o_matic.py` directly executes no tests, because the file has
+no entry point, and the command still succeeds. Earlier passes reported that way
+during this work were empty. Run it through `unittest` and check the test count.

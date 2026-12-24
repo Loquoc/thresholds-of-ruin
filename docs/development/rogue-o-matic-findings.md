@@ -3304,3 +3304,54 @@ confirmed.
 
 Still open: black unicorns and griffins on floors 15–25, and long flights from
 foes the player cannot outrun.
+
+## Healing on the run and choosing where to search (seeds 84001–84020)
+
+Two larger changes came from the 13 deaths on seeds 83001–83020. Three fixes
+came from recorded games in which the bot was stuck.
+
+- **Healing on the run.** A pursuer about as fast as the player rarely lands a
+  blow while the player keeps walking. A badly hurt player now circles until it
+  is back to 90% Health. It does so only while food lasts, and only on a loop
+  that costs little Health.
+- **Choosing where to search.** In a lit room one search covers every wall in
+  view, with better odds for nearer walls. In the dark it covers only the walls
+  beside the player. The bot now [scores each square](../../scripts/rogue_search.py)
+  by its chance of finding a door for the time needed to reach it, and lowers the
+  odds of walls that earlier searches covered.
+- **Sealed off from known stairs.** A teleport scroll can move the player behind
+  a hidden door after it has found the stairs. The bot treated the stairs as
+  found and gave up its thorough searches. It now checks that it can reach them.
+- **Pacing without searching.** The last-resort search walked back and forth
+  across the known floor without ever searching. It now searches after each walk.
+- **Uneven sampling of floor positions.** The layout model checks about a dozen
+  of the positions the floor could have, taken at a fixed step. For a
+  full-height room those could all share one row, which ruled out doors on one side. Two
+  recorded games searched 103 and 197 times before finding such a door.
+
+The merged bot (`c46725ea`) and this revision, without the sampling fix, played
+the same 20 seeds. None had been used during development.
+
+| | Merged | Revised |
+| --- | --- | --- |
+| Victories | 8 | 10 |
+| Reached the Amulet | 8 | 11 |
+| Mean deepest floor | 21.9 | 22.4 |
+| Median deepest floor | 23.5 | 26 |
+| Search ticks per floor | 5,200 | 4,700 |
+| Games ended by giving up | 1 | 0 |
+
+This does not show that the revision wins more often. The paired difference in
+deepest floor averages 0.5 with a standard error of 1.0. Replays of one seed also
+diverge from the first action, so pairing removes little of the variation. The
+stuck games are the firmer evidence, because each has a known cause and a test.
+
+With the sampling fix the bot played the same seeds again. It also won 10 and
+averaged floor 22.4, with search down to 3,900 ticks per floor. Two games
+starved instead of four. These seeds had been examined by then, so this run
+checks for harm and is not a fresh comparison.
+
+Still open: starvation, which ended four of the ten losing games in the table.
+Two of those had spent more than 260,000 ticks searching a single floor. Even
+with the sampling fix one floor took 237,000. Black unicorns also remain deadly
+on floors 17 and below.
