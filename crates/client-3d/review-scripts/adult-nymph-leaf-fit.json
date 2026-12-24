@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1000,
+    760
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0.5,
+        1.25,
+        3.0
+      ],
+      "target": [
+        0.5,
+        0.55,
+        0
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.7,
+        1.25,
+        2.6
+      ],
+      "target": [
+        0.5,
+        0.55,
+        0
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Nymph",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "bust": 0,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Nymph",
+      "seed": 44,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4,
+        "hair": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "t-shirt"
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plate-mail"
+        ]
+      }
+    },
+    {
+      "tick": 18,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 18,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 32,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.22,
+          0,
+          0.1
+        ]
+      }
+    },
+    {
+      "tick": 32,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.22,
+          0,
+          0.1
+        ]
+      }
+    },
+    {
+      "tick": 44,
+      "actor": "slender",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 44,
+      "actor": "sturdy",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 4,
+      "camera": "front",
+      "name": "native-front"
+    },
+    {
+      "tick": 4,
+      "camera": "oblique",
+      "name": "native-oblique"
+    },
+    {
+      "tick": 26,
+      "camera": "front",
+      "name": "equipped-stride-front"
+    },
+    {
+      "tick": 26,
+      "camera": "oblique",
+      "name": "equipped-stride-oblique"
+    },
+    {
+      "tick": 38,
+      "camera": "front",
+      "name": "equipped-turn-front"
+    },
+    {
+      "tick": 38,
+      "camera": "oblique",
+      "name": "equipped-turn-oblique"
+    },
+    {
+      "tick": 56,
+      "camera": "front",
+      "name": "restored-front"
+    },
+    {
+      "tick": 56,
+      "camera": "oblique",
+      "name": "restored-oblique"
+    }
+  ]
+}

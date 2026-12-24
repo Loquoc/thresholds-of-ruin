@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    1280,
+    720
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "dark-angel",
+      "model": "DarkAngel",
+      "seed": 12,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_item": "LongSword",
+      "position": [
+        -0.95,
+        -0.5,
+        0
+      ],
+      "yaw": -10
+    },
+    {
+      "id": "horned-reaper",
+      "model": "HornedReaper",
+      "seed": 17,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "livery": "obsidian",
+      "held_item": "Scythe",
+      "position": [
+        0.95,
+        -0.5,
+        0
+      ],
+      "yaw": -20
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.4,
+        3.7
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.6,
+        1.6,
+        3.5
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "events": [
+    {
+      "tick": 36,
+      "actor": "dark-angel",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "horned-reaper",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 35,
+      "camera": "front",
+      "name": "boundary-035-front"
+    },
+    {
+      "tick": 37,
+      "camera": "front",
+      "name": "boundary-037-front"
+    },
+    {
+      "tick": 38,
+      "camera": "front",
+      "name": "boundary-038-front"
+    },
+    {
+      "tick": 51,
+      "camera": "front",
+      "name": "boundary-051-front"
+    },
+    {
+      "tick": 52,
+      "camera": "front",
+      "name": "boundary-052-front"
+    },
+    {
+      "tick": 54,
+      "camera": "front",
+      "name": "boundary-054-front"
+    },
+    {
+      "tick": 65,
+      "camera": "front",
+      "name": "boundary-065-front"
+    }
+  ]
+}

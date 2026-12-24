@@ -207,19 +207,25 @@ pub(in crate::creatures::geometry) fn drider_harness(
         // plates taper to the belt around an open, almond-shaped inset.
         let w = body.build * body.shoulders;
         let clasp = bust.fold + 0.038;
+        // The harness is an outer layer over the bound bodice, not a
+        // second ribbon at the same depth. Its piping also sits above
+        // the leather that supports it.
+        let leather_surface = atop_ribbon(BODICE_BINDING_CLEARANCE);
+        let piping_surface = atop_ribbon(leather_surface);
+        let mut clasp_mount = None;
         for side in [-1., 1.] {
             let (c, r) = bust.mass(side, 0.);
             let point = |x: f32, y| Vec2::new(side * w * x, y);
             let peak = Vec2::new(c.x + side * 0.32 * r.x, c.y + r.y * 0.38);
             let top = point(0.095, 0.501);
             let strap = [(top, 0.018), (point(0.108, 0.412), 0.016), (peak, 0.027)];
-            fitted_ribbon(&mut p.satin, form, &strap, true, 0.006, hide);
+            fitted_ribbon(&mut p.satin, form, &strap, true, leather_surface, hide);
             let back = [
                 (top, 0.018),
                 (point(0.064, 0.393), 0.017),
                 (point(0., 0.315), 0.023),
             ];
-            fitted_ribbon(&mut p.satin, form, &back, false, 0.006, hide);
+            fitted_ribbon(&mut p.satin, form, &back, false, leather_surface, hide);
             let waist = |fraction: f32, y| Vec2::new(side * body.waist * body.build * fraction, y);
             let plate = [
                 (point(0.138, c.y), 0.027),
@@ -229,7 +235,7 @@ pub(in crate::creatures::geometry) fn drider_harness(
                 (point(0.048, 0.014), 0.027),
             ];
             for front in [false, true] {
-                fitted_ribbon(&mut p.satin, form, &plate, front, 0.004, hide);
+                fitted_ribbon(&mut p.satin, form, &plate, front, leather_surface, hide);
             }
             let piping = [
                 (Vec2::new(0., clasp), 0.009),
@@ -238,28 +244,51 @@ pub(in crate::creatures::geometry) fn drider_harness(
                 (waist(0.078, 0.067), 0.005),
                 (point(0.024, 0.019), 0.003),
             ];
-            fitted_ribbon(&mut p.gold, form, &piping, true, 0.014, gold);
+            fitted_ribbon(&mut p.gold, form, &piping, true, piping_surface, gold);
             let thorn = [
                 (Vec2::new(0., clasp), 0.012),
                 (Vec2::new(c.x, c.y - 0.48 * r.y), 0.008),
                 (peak, 0.004),
             ];
-            fitted_ribbon(&mut p.gold, form, &thorn, true, 0.015, gold);
-            if let Some(at) = torso_surface_hit(form, peak.x, peak.y, true) {
-                p.gold
-                    .torus(at + V::Z * 0.021, V::Z, 0.018, 0.005, 12, 5, gold);
-            }
-        }
-        if let Some(at) = torso_surface_hit(form, 0., clasp, true) {
-            oval(
-                &mut p.gold,
-                at + V::Z * 0.019,
-                V::new(0.03, 0.041, 0.016),
-                gold,
+            let thorn = FittedStrap::fit(
+                form,
+                &thorn,
+                true,
+                piping_surface,
+                StrapEdgePolicy::EndUnsupportedRows,
             );
-            oval(
+            thorn.emit(&mut p.gold, gold, true);
+            // Hardware belongs to the actual sewn path and its local
+            // normal. A fixed forward ray floats on rounded cups.
+            if let Some(mount) = thorn.at_height(peak.y) {
+                p.gold.torus(
+                    mount.position + mount.normal * 0.002,
+                    mount.normal,
+                    0.018,
+                    0.005,
+                    12,
+                    5,
+                    gold,
+                );
+            }
+            clasp_mount = clasp_mount.or_else(|| thorn.at_height(clasp));
+        }
+        if let Some(mount) = clasp_mount {
+            let rotation = Quat::from_rotation_arc(V::Z, mount.normal);
+            let setting = |b: &mut Builder, depth: f32, radii: V, pigment: V| {
+                b.blob_shaped(
+                    V::ZERO,
+                    radii,
+                    7,
+                    0.0,
+                    |at| mount.position + mount.normal * depth + rotation * at,
+                    &|_, _| pigment,
+                );
+            };
+            setting(&mut p.gold, 0.007, V::new(0.03, 0.041, 0.016), gold);
+            setting(
                 &mut p.satin,
-                at + V::Z * 0.031,
+                0.019,
                 V::new(0.02, 0.03, 0.012),
                 V::new(0.76, 0.09, 0.04),
             );
@@ -354,4 +383,55 @@ fn dungeon_drider_plates_frame_open_waist() {
         .surface_triangles()
         .flatten()
         .all(|v| v.is_finite() && (!(0.08..0.115).contains(&v.y) || v.x.abs() > 0.019)));
+}
+
+#[test]
+fn drider_outer_harness_clears_the_bound_crop_and_keeps_its_clasp() {
+    for build in 0..3 {
+        for size in 0..5 {
+            let look = Look::with_choice(
+                Drider,
+                42,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    bust: size,
+                    ..default()
+                }),
+            );
+            let body = HumanoidBody::resolve(&look);
+            let bust = body.bust.unwrap();
+            let form = torso_shape(body, None, false);
+            let mut parts = Parts::default();
+            drider_harness(&mut parts, body, &form, CARAPACE, TOBACCO);
+            let satin = parts.satin.surface_triangles().flatten().collect::<Vec<_>>();
+
+            // Both straps pass across the cropped bodice's bound lower
+            // edge. Their back surfaces must still clear that inner layer.
+            for side in [-1.0, 1.0] {
+                let crossing = satin.iter().filter(|p| {
+                    p.z > 0.0 && p.x * side > 0.035
+                        && (bust.fold - 0.072..bust.fold - 0.018).contains(&p.y)
+                });
+                let mut count = 0;
+                for &p in crossing {
+                    count += 1;
+                    assert!(
+                        form.distance(p) > BODICE_BINDING_CLEARANCE - 0.001,
+                        "build {build}, bust {size}, side {side}: overlay intersects binding at {p:?}"
+                    );
+                }
+                assert!(count > 12, "missing crossing witness");
+            }
+
+            // The central oval remains mounted on the actual fitted
+            // clasp path, rather than disappearing on a narrow bust.
+            let clasp = bust.fold + 0.038;
+            let center = torso_surface_hit(&form, 0.0, clasp, true).unwrap();
+            let ruby = satin.iter().filter(|p| {
+                p.x.abs() < 0.022 && (p.y - clasp).abs() < 0.035 && p.z > center.z + 0.015
+            }).count();
+            assert!(ruby > 60, "build {build}, bust {size}: clasp lost its mount");
+        }
+    }
 }

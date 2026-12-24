@@ -223,6 +223,7 @@ fn native_vest_rounding_reaches_the_actual_torso_without_moving_rivets() {
                 &hard,
                 &inner,
                 None,
+                None,
             );
             let mut actual = Parts::default();
             torso_parts(&mut actual, &figure);
@@ -282,7 +283,7 @@ fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
 
     for woman in [false, true] {
         for build in 0..3 {
-            let look = Look::with_choice(
+            let mut look = Look::with_choice(
                 CreatureModel::Hobgoblin,
                 22,
                 Some(Variant {
@@ -291,6 +292,17 @@ fn closed_leather_vest_preserves_profile_and_seam_with_fewer_triangles() {
                     ..default()
                 }),
             );
+            // The female native vest now has an opening. This test still
+            // measures the original closed-shell optimization on both bodies.
+            let mut closed = Outfit::native(&look);
+            closed.bodice.cut = Neckline::Closed;
+            if let Some(Outer::Shell {
+                ref mut opening, ..
+            }) = closed.outer
+            {
+                *opening = ShellOpening::Closed;
+            }
+            look.outfit = Some(closed);
             let body = HumanoidBody::resolve(&look);
             let mut figure = Figure::resolve(body, &look);
             // Keep the native shell and its peplum. Isolate the satin surface
@@ -418,6 +430,62 @@ fn sleeveless_vest_covers_native_lower_rib_foundation() {
                                 shell.distance(p)
                             );
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn closed_cloth_shell_encloses_the_supported_native_bodice() {
+    for model in [
+        CreatureModel::Vampire,
+        CreatureModel::Wraith,
+        CreatureModel::Leprechaun,
+    ] {
+        for build in 0..3 {
+            for bust in 0..5 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = true;
+                    v.build = build;
+                    v.bust = bust;
+                });
+                let body = HumanoidBody::resolve(&look);
+                let figure = Figure::resolve(body, &look);
+                let foundation = figure.body_support();
+                let mut outfit = figure.outfit;
+                // The coverage guarantee belongs to the fitted shell, not
+                // to a specific ornamental neckline. Close the intentional
+                // cut before measuring the underlying material clearance.
+                let Some(Outer::Shell {
+                    ref mut opening,
+                    leather: false,
+                    sleeveless: false,
+                    ..
+                }) = outfit.outer
+                else {
+                    panic!("expected a full cloth shell");
+                };
+                *opening = ShellOpening::Closed;
+                let shell = outfit_shell(body, &outfit, true).unwrap();
+                for y in 0..19 {
+                    for angle in 0..19 {
+                        let a = (angle as f32 * 5.0).to_radians();
+                        let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                        let point = surface_ray_hit(
+                            &foundation,
+                            Vec3::Y * (0.22 + y as f32 * 0.01),
+                            dir,
+                            0.0,
+                            0.5,
+                        )
+                        .expect("body surface");
+                        assert!(
+                            shell.distance(point) < -0.002,
+                            "{model:?} build {build} bust {bust}: covered foundation escapes at {point:?}, distance {}",
+                            shell.distance(point)
+                        );
                     }
                 }
             }

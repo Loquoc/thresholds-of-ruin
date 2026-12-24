@@ -1,6 +1,16 @@
 use super::*;
 
 pub(super) const RIBBON_THICKNESS: f32 = 0.007;
+pub(super) const RIBBON_LAYER_EASE: f32 = 0.002;
+/// Finished binding on a native cloth foundation. An ornament crossing
+/// this layer must reserve the bound edge, not just the underlying body.
+pub(super) const BODICE_BINDING_CLEARANCE: f32 = 0.004;
+
+/// Outer surface clearance for a ribbon laid across another fitted ribbon.
+/// Its underside must clear the inner surface, including the seam ease.
+pub(super) fn atop_ribbon(inner_surface: f32) -> f32 {
+    inner_surface + RIBBON_THICKNESS + RIBBON_LAYER_EASE
+}
 
 /// Style width and endpoint treatment, independent of the authored boundary's
 /// height curve. Both ends resolve against the actual contiguous support.
@@ -443,6 +453,61 @@ impl FittedStrap {
         Self { strips, outward }
     }
 
+    /// Clear a retained front ribbon wherever their emitted shells overlap.
+    /// Contact is clipped in the common torso XY projection, then spread
+    /// with a slope-limited outward displacement. Front and back of each
+    /// ribbon share a node, so a crossing cannot change its thickness.
+    pub fn clear_front_layer(&mut self, inner: &Self, gap: f32) {
+        use crate::creatures::projected_contact;
+        if self.outward != Vec3::Z || inner.outward != Vec3::Z {
+            return;
+        }
+        let support: Vec<_> = inner
+            .strips
+            .iter()
+            .flat_map(|strip| {
+                let (vertices, faces) = ribbon_shell(strip);
+                faces.into_iter().map(move |face| face.map(|i| vertices[i]))
+            })
+            .collect();
+        if support.is_empty() {
+            return;
+        }
+        for strip in &mut self.strips {
+            let (vertices, faces) = ribbon_shell(strip);
+            let count = vertices.len() / 2;
+            if count == 0 {
+                continue;
+            }
+            // A fitted ribbon is a coherent strip of material, not a
+            // set of independently movable patches. Lift each entire row
+            // (including the underside) so a crossing cannot crease across
+            // its width or move the hardware onto a narrow peak.
+            let columns = strip[0].len();
+            let xy: Vec<_> = strip
+                .iter()
+                .map(|row| {
+                    let center = row.iter().map(|(p, _)| p.truncate()).sum::<Vec2>();
+                    center / columns as f32
+                })
+                .collect();
+            let group: Vec<_> = (0..2 * count).map(|i| (i % count) / columns).collect();
+            let required =
+                projected_contact::required_shifts(&vertices, &faces, &support, &xy, &group, gap);
+            if required.iter().all(|d| *d == 0.0) {
+                continue;
+            }
+            // The relatively shallow approach preserves a smooth strap
+            // silhouette rather than a sharp step at the crossing.
+            let smooth = projected_contact::slope_majorant(&xy, &required, 0.55);
+            for (row, shift) in strip.iter_mut().zip(smooth) {
+                for (point, _) in row {
+                    point.z += shift;
+                }
+            }
+        }
+    }
+
     /// Sample the exact outer triangles retained for emission in torso XY.
     /// Unsupported strips and points outside the authored patch remain absent.
     pub fn sample_projected(&self, at: Vec2) -> Option<Vec3> {
@@ -554,6 +619,51 @@ impl FittedStrap {
         }
         None
     }
+}
+
+/// The same closed strip emitted by `emit_ribbon_strip_caps` in index form.
+/// Both shells use one vertex group, preserving their thickness in a fit.
+fn ribbon_shell(strip: &[StrapRow]) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    if strip.len() < 2 || strip[0].len() < 2 {
+        return (Vec::new(), Vec::new());
+    }
+    let columns = strip[0].len();
+    let count = strip.len() * columns;
+    let mut vertices = Vec::with_capacity(2 * count);
+    vertices.extend(strip.iter().flatten().map(|(p, _)| *p));
+    vertices.extend(
+        strip
+            .iter()
+            .flatten()
+            .map(|(p, n)| *p - *n * RIBBON_THICKNESS),
+    );
+    let mut faces = Vec::new();
+    let mut quad = |q: [usize; 4]| {
+        faces.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+    };
+    for row in 0..strip.len() - 1 {
+        for col in 0..columns - 1 {
+            let a = row * columns + col;
+            let b = a + 1;
+            let c = b + columns;
+            let d = a + columns;
+            quad([a, b, c, d]);
+            quad([a + count, b + count, c + count, d + count]);
+            if col == 0 {
+                quad([a, d, d + count, a + count]);
+            }
+            if col + 2 == columns {
+                quad([b, c, c + count, b + count]);
+            }
+            if row == 0 {
+                quad([a, b, b + count, a + count]);
+            }
+            if row + 2 == strip.len() {
+                quad([d, c, c + count, d + count]);
+            }
+        }
+    }
+    (vertices, faces)
 }
 
 /// An open buckle frame and tongue in a caller-supplied attachment frame.
@@ -1679,10 +1789,11 @@ mod strap_attachment_tests {
         };
         let a = row(-0.15);
         let b = row(0.15);
-        assert!(a
-            .iter()
-            .chain(&b)
-            .all(|(at, _)| form.distance(*at).abs() < 1e-5));
+        assert!(
+            a.iter()
+                .chain(&b)
+                .all(|(at, _)| form.distance(*at).abs() < 1e-5)
+        );
         assert!(try_ribbon_surface_turn(&form, &a, &b, Vec3::Y).is_none());
     }
 
@@ -1710,6 +1821,104 @@ mod strap_attachment_tests {
         assert!(
             torso_layer_support(&skin, &outer).distance(Vec3::ZERO) < support.distance(Vec3::ZERO)
         );
+    }
+
+    #[test]
+    fn crossed_front_ribbons_clear_actual_shells_without_global_offset() {
+        use crate::creatures::projected_contact;
+        // Query the triangles actually emitted, including the back and side
+        // walls. No vertex-only ray shortcut can miss an interior crossing.
+        fn contact_gap(outer: &FittedStrap, inner: &FittedStrap) -> f32 {
+            let mut inner_mesh = Builder::default();
+            let mut outer_mesh = Builder::default();
+            inner.emit(&mut inner_mesh, Vec3::ONE, true);
+            outer.emit(&mut outer_mesh, Vec3::ONE, true);
+            let support: Vec<_> = inner_mesh.surface_triangles().collect();
+            let vertices: Vec<_> = outer_mesh.surface_triangles().flatten().collect();
+            let faces: Vec<_> = (0..vertices.len() / 3)
+                .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+                .collect();
+            let xy: Vec<_> = vertices.iter().map(|p| p.truncate()).collect();
+            let groups: Vec<_> = (0..vertices.len()).collect();
+            projected_contact::required_shifts(
+                &vertices,
+                &faces,
+                &support,
+                &xy,
+                &groups,
+                RIBBON_LAYER_EASE,
+            )
+            .into_iter()
+            .fold(0.0, f32::max)
+        }
+        for depth in [0.13, 0.22] {
+            for sign in [-1., 1.] {
+                let mut form = crate::sdf::Sculpt::default();
+                form.add(
+                    crate::sdf::Shape::Ellipsoid(Vec3::Y * 0.25, Vec3::new(0.3, 0.4, depth)),
+                    0.0,
+                );
+                let first = [
+                    (Vec2::new(-0.08 * sign, 0.13), 0.023),
+                    (Vec2::new(0.08 * sign, 0.41), 0.023),
+                ];
+                let second = [
+                    (Vec2::new(0.10 * sign, 0.13), 0.026),
+                    (Vec2::new(-0.10 * sign, 0.41), 0.026),
+                ];
+                let inner = FittedStrap::fit(
+                    &form,
+                    &first,
+                    true,
+                    0.014,
+                    StrapEdgePolicy::EndUnsupportedRows,
+                );
+                let mut outer = FittedStrap::fit(
+                    &form,
+                    &second,
+                    true,
+                    0.016,
+                    StrapEdgePolicy::EndUnsupportedRows,
+                );
+                let original = outer.strips.clone();
+                let initial_gap = contact_gap(&outer, &inner);
+                assert!(
+                    initial_gap > 0.003,
+                    "missing actual crossing: {initial_gap}"
+                );
+                outer.clear_front_layer(&inner, RIBBON_LAYER_EASE);
+                let residual = contact_gap(&outer, &inner);
+                assert!(residual <= 1e-6, "remaining crossing: {residual}");
+                let mut unchanged = 0;
+                let mut lifted = 0;
+                for ((a, n), (b, m)) in original
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .zip(outer.strips.iter().flatten().flatten())
+                {
+                    assert_eq!(a.truncate(), b.truncate());
+                    assert_eq!(n, m);
+                    assert!(b.z >= a.z && b.z - a.z < 0.025);
+                    unchanged += usize::from(a == b);
+                    lifted += usize::from(a != b);
+                }
+                assert!(
+                    unchanged > lifted,
+                    "crossing should not inflate the whole ribbon"
+                );
+                assert!(lifted > 0);
+                for (a, b) in original.iter().flatten().zip(outer.strips.iter().flatten()) {
+                    let shift = b[0].0.z - a[0].0.z;
+                    assert!(
+                        a.iter()
+                            .zip(b)
+                            .all(|((p, _), (q, _))| { ((q.z - p.z) - shift).abs() < 1e-6 }),
+                        "a ribbon row must move as a coherent cross-section"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

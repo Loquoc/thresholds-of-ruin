@@ -168,6 +168,54 @@ pub(super) fn vane(
     }
 }
 
+/// Close a curved feather from authored cross sections. All sections share
+/// one cyclic edge order; the final one converges to a single tip. Derive
+/// the winding once from the insertion, so a hooked or notched vane cannot
+/// flip individual faces halfway along its shaft. Interpolate the authored
+/// pigment along each face instead of introducing bands at every sample.
+pub(super) fn closed_vane_rings<const SIDES: usize>(
+    b: &mut Builder,
+    rings: &[[Vec3; SIDES]],
+    spine: impl Fn(usize) -> Vec3,
+    pigment: impl Fn(usize, usize) -> Vec3,
+) {
+    debug_assert!(rings.len() > 2 && SIDES >= 3);
+    let root = spine(0);
+    let area = (0..SIDES)
+        .map(|i| (rings[0][i] - root).cross(rings[0][(i + 1) % SIDES] - root))
+        .sum::<Vec3>();
+    let orientation = area.dot(spine(1) - root);
+    debug_assert!(orientation.is_finite() && orientation != 0.0);
+    let tip = rings.last().unwrap();
+    debug_assert!(tip.iter().all(|p| *p == tip[0]));
+    let mut triangle = |mut points: [Vec3; 3], mut colors: [Vec3; 3]| {
+        if orientation < 0.0 {
+            points.swap(1, 2);
+            colors.swap(1, 2);
+        }
+        b.tri_colors(points, colors);
+    };
+    for row in 0..rings.len() - 1 {
+        for face in 0..SIDES {
+            let next = (face + 1) % SIDES;
+            let a = rings[row];
+            let z = rings[row + 1];
+            let ca = pigment(row, face);
+            let cz = pigment(row + 1, face);
+            triangle([a[face], a[next], z[next]], [ca, ca, cz]);
+            triangle([a[face], z[next], z[face]], [ca, cz, cz]);
+        }
+    }
+    // The insertion closes against the direction of travel. The common
+    // tip is already closed by the last nondegenerate strip triangles.
+    for face in 0..SIDES {
+        triangle(
+            [root, rings[0][(face + 1) % SIDES], rings[0][face]],
+            [pigment(0, face); 3],
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -176,6 +176,15 @@ pub(crate) enum Headwear {
     HoodDown(Vec3),
     /// A closed plumed helm.
     Helm,
+    /// A soft linen cap with a folded tip and three rolled brim bands.
+    FoldedCap(Vec3),
+    /// An open brow band with a pointed central ornament and a second row
+    /// when the design is broad. This does not cover the scalp.
+    Diadem {
+        metal: Vec3,
+        trim: Vec3,
+        broad: bool,
+    },
     /// A pirate's three-cornered hat, its brim turned up and edged.
     Tricorn {
         color: Vec3,
@@ -201,6 +210,39 @@ pub(crate) enum Headwear {
         cap: Vec3,
         veil: Vec3,
     },
+}
+
+impl Headwear {
+    /// Crown coverings leave no exposed horn mount in the current head fits.
+    pub(crate) const fn exposes_horn_mounts(self) -> bool {
+        matches!(self, Self::Bare | Self::HoodDown(_))
+    }
+
+    /// Coverage around the sides of the head is independent of the crown
+    /// and face. Open hats can leave the pinnae exposed below the brim.
+    pub(crate) const fn covers_ears(self) -> bool {
+        match self {
+            Self::Equipment(kind) => kind.covers_ears(),
+            Self::Hood { .. } | Self::Helm | Self::WingedHelm { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// An opaque helm uses its own eye-slit surface. Visored headwear
+    /// has a real opening and preserves the wearer's eye appearance.
+    pub(crate) const fn covers_eyes(self) -> bool {
+        matches!(self, Self::Helm)
+    }
+
+    /// A closed lower-face guard owns the visible face silhouette, even
+    /// if it leaves an eye slit. Open hats and cheek guards do not.
+    pub(crate) const fn covers_face(self) -> bool {
+        match self {
+            Self::Helm => true,
+            Self::Equipment(kind) => kind.covers_face(),
+            _ => false,
+        }
+    }
 }
 
 /// Authored opening of a jerkin or coat, fitted against the receiving body.
@@ -613,6 +655,17 @@ impl Layer {
     }
 }
 
+/// Author the waist attachment independently of the cut at the hem.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SkirtWaist {
+    /// Default body-fitted waist (including the raised paired gown seam).
+    Natural,
+    /// A custom, level seam attached to the hips.
+    Level(f32),
+    /// Sew a separately shaped panel to the wearer's fitted belt.
+    Belt,
+}
+
 /// A free cloth panel, including the construction that travels with it.
 /// Recipes start from [`Skirt::PLAIN`] and set what differs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -628,8 +681,7 @@ pub(crate) struct Skirt {
     pub(super) leg_relief: Option<skirt_motion::LegRelief>,
     /// Narrow central drape between a pair of thigh openings, angular half-width.
     pub center_panel: Option<f32>,
-    /// Explicit level waist seam; otherwise paired panels use the raised royal cut.
-    pub waistline: Option<f32>,
+    pub waist: SkirtWaist,
     pub hem: Hem,
     /// How full it flares, 1 the ordinary cut.
     pub fullness: f32,
@@ -645,13 +697,16 @@ pub(crate) struct Skirt {
 
 impl Skirt {
     pub fn waist_height(self, angle: f32) -> f32 {
-        self.waistline.unwrap_or_else(|| {
-            if self.center_panel.is_some() {
+        match self.waist {
+            SkirtWaist::Level(height) => height,
+            // An independently shaped panel retains its level body seam
+            // if another garment owns the equipped belt.
+            SkirtWaist::Belt => 0.04,
+            SkirtWaist::Natural if self.center_panel.is_some() => {
                 0.135 - 0.075 * angle.cos().max(0.0).powi(4)
-            } else {
-                0.04
             }
-        })
+            SkirtWaist::Natural => 0.04,
+        }
     }
 
     pub const PLAIN: Skirt = Skirt {
@@ -663,7 +718,7 @@ impl Skirt {
         swing_ease: 0.0,
         leg_relief: None,
         center_panel: None,
-        waistline: None,
+        waist: SkirtWaist::Natural,
         hem: Hem::Even,
         fullness: 1.0,
         panel: None,
@@ -744,9 +799,44 @@ pub(crate) struct Heraldry {
 /// Outfit-owned ear jewellery. Geometry kind and materials are explicit cache inputs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Earrings {
-    GemDrops { metal: Vec3, gem: Vec3 },
-    Drops { metal: Vec3 },
-    Hoops { metal: Vec3 },
+    GemDrops {
+        metal: Vec3,
+        gem: Vec3,
+    },
+    Drops {
+        metal: Vec3,
+    },
+    Hoops {
+        metal: Vec3,
+    },
+    /// Authored larger rings use the same anatomy-dependent attachment.
+    SizedHoops {
+        metal: Vec3,
+        radius: f32,
+        thickness: f32,
+        /// A deliberately front-facing ring hangs from the same lobe
+        /// contact, rather than being placed at an authored world offset.
+        front_facing: bool,
+    },
+}
+
+/// Face jewelry belongs to an outfit, not to the wearer's skull. The
+/// attachment is the upper ring contact in the head's local face plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FaceJewelry {
+    NoseRing {
+        metal: Vec3,
+        radius: f32,
+        thickness: f32,
+        attachment: Vec2,
+    },
+}
+
+/// Removable horn ornaments; anatomy supplies the actual mount.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HornAdornment {
+    pub band: Vec3,
+    pub weight: Vec3,
 }
 
 /// One thigh tie, with a lower profile available under close skirts.
@@ -793,6 +883,8 @@ pub(crate) struct Trimmings {
     /// Bare-foot recipes only; footwear keeps its own calf details.
     pub calf_bindings: Option<Vec3>,
     pub earrings: Option<Earrings>,
+    pub face_jewelry: Option<FaceJewelry>,
+    pub horn_adornment: Option<HornAdornment>,
     pub waist: Option<Waist>,
     /// Stiff pointed shoulders standing up over the arms.
     pub peaks: Option<Vec3>,
@@ -811,6 +903,8 @@ impl Trimmings {
         bracelets: None,
         calf_bindings: None,
         earrings: None,
+        face_jewelry: None,
+        horn_adornment: None,
         waist: None,
         peaks: None,
         garter: None,
@@ -959,6 +1053,22 @@ pub(crate) enum HipDecoration {
         length: f32,
         cloth: Vec3,
     },
+}
+
+impl HipDecoration {
+    /// An overlapping foliage panel hangs from the pelvis independently of
+    /// the cloth beneath it. That cloth may tuck into the fitted torso belt.
+    /// Keep the existing independent seam for other fitted hip details.
+    pub(super) fn permits_tucked_skirt(self) -> bool {
+        match self {
+            Self::Leaves { .. } => true,
+            Self::TunicTatters { .. }
+            | Self::Loincloth { .. }
+            | Self::RaggedApron { .. }
+            | Self::BucklePouch { .. }
+            | Self::TornHem { .. } => false,
+        }
+    }
 }
 
 /// Independent sheer head-to-back drape; crown selection is separate.

@@ -17,7 +17,7 @@ fn native_hero_lacing_stays_under_the_crossing_baldric() {
             let ornament = figure.outfit.torso_ornament.unwrap();
             assert!(matches!(ornament, TorsoOrnament::LacedFront { .. }));
             let mut laces = Parts::default();
-            ornament_parts::emit(&mut laces, ornament, body, &garment, &skin, None);
+            ornament_parts::emit(&mut laces, ornament, body, &garment, &skin, None, None);
             let mut strap = Parts::default();
             figure.baldric().unwrap().emit(&mut strap);
 
@@ -77,7 +77,7 @@ fn native_zombie_stitches_follow_the_full_torso_span() {
             for smooth in [false, true] {
                 let mut parts = Parts::default();
                 parts.matte.smooth = smooth;
-                ornament_parts::emit(&mut parts, ornament, body, &garment, &skin, None);
+                ornament_parts::emit(&mut parts, ornament, body, &garment, &skin, None, None);
                 let triangles: Vec<_> = parts.matte.surface_triangles().collect();
                 assert!(triangles.len() >= 36, "all three stitches remain present");
                 for height in [0.2_f32, 0.24, 0.28] {

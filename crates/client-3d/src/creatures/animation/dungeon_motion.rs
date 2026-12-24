@@ -60,45 +60,6 @@ fn carry_weapon(p: &mut Pose, rig: &Rig, a: &Anim, travel: f32) {
     }
 }
 
-/// Counter the raised hip with an angled shoulder line and a lifted chin.
-/// Stay above the pelvis so planted feet and the Drider platform keep their
-/// solved frames. Held props retain the neutral shoulder frame for aiming.
-pub(super) fn poise(p: &mut Pose, rig: &Rig, a: &Anim, weight: f32) {
-    use CreatureModel::*;
-    let (turn, tilt, chin, pace) = match rig.model {
-        Giant => (0.106, 0.067, 0.075, 0.64),
-        DarkElf => (0.182, 0.074, 0.045, 0.94),
-        DarkAngel => (0.108, 0.048, 0.110, 0.73),
-        HornedReaper => (0.129, 0.066, 0.084, 0.78),
-        Fairy => (0.157, 0.091, 0.048, 1.29),
-        Drider => (0.176, 0.069, 0.072, 0.82),
-        _ => return,
-    };
-    if !rig.humanoid.is_some_and(|body| body.woman) || !a.both_grips_free(rig) {
-        return;
-    }
-    // Match the side change in the shared hip gesture. Shoulders lead the
-    // change of focus, then the head settles back toward the viewer.
-    let time = a.time + a.seed * 3.7;
-    let shift = (time * 0.07 + a.seed).sin();
-    let side = 2. * ease((shift + 0.4) / 0.8) - 1.;
-    let beat = time * pace;
-    let yaw = turn * side * weight;
-    let roll = tilt * side * weight;
-    p.r(
-        J::Torso,
-        Quat::from_rotation_y(yaw * (1. + 0.18 * beat.sin()))
-            * Quat::from_rotation_z(-roll)
-            * bow(-0.023 * weight),
-    );
-    p.r(
-        J::Head,
-        Quat::from_rotation_y(-yaw * (0.88 + 0.18 * (beat - 0.35).sin()))
-            * Quat::from_rotation_z(0.52 * roll)
-            * bow(-(chin + 0.018 * (beat - 0.45).cos()) * weight),
-    );
-}
-
 /// Secondary joints follow the same time, distance and fall clocks as the
 /// primary rig. Hold the final pose when the death clock settles.
 pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
@@ -617,37 +578,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn dungeon_poise_only_moves_the_free_upper_body() {
-        use CreatureModel::*;
-        for model in [Giant, DarkAngel, HornedReaper, Fairy, DarkElf, Drider] {
-            let l = Look::preview_adjusted(model, 7, |v| v.woman = true);
-            let (_, rig, _, _) = crate::creatures::rogue_tests::spawn_one(&l);
-            let sample = |time, occupied, weight| {
-                let mut a = Anim::new(2, Vec3::ZERO);
-                a.seed = 1.;
-                a.time = time;
-                a.held_props = occupied;
-                let mut p = Pose::new();
-                poise(&mut p, &rig, &a, weight);
-                p
-            };
-            let first = sample(0., [false; 2], 1.);
-            let later = sample(1., [false; 2], 1.);
-            for (i, &q) in first.rot.iter().enumerate() {
-                assert_eq!(first.off[i], Vec3::ZERO);
-                if i == J::Torso as usize || i == J::Head as usize {
-                    assert_ne!(q, later.rot[i], "{model:?}");
-                    assert!(q.is_normalized());
-                } else {
-                    assert_eq!(q, Quat::IDENTITY);
-                }
-            }
-            for (held, weight) in [([false; 2], 0.), ([false, true], 1.), ([true, false], 1.)] {
-                assert_eq!(sample(0., held, weight).rot, Pose::new().rot);
-            }
-        }
-    }
 
     #[test]
     fn dungeon_secondary_motion_stops_at_death() {

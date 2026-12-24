@@ -281,6 +281,26 @@ fn boundary(tris: &[Triangle]) -> Vec<[Vec3; 2]> {
     edges
 }
 
+/// Center of the actual emitted aperture at a transverse position. A swept
+/// eye rises toward its outer corner; a horizontal line through the pupil
+/// is not the white's centerline near the ends.
+fn aperture_midline(edges: &[[Vec3; 2]], x: f32) -> Option<f32> {
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &[a, b] in edges {
+        let dx = b.x - a.x;
+        if dx.abs() < 1e-8 {
+            continue;
+        }
+        let t = (x - a.x) / dx;
+        if (0.0..=1.0).contains(&t) {
+            let y = a.y + (b.y - a.y) * t;
+            low = low.min(y);
+            high = high.max(y);
+        }
+    }
+    (high - low > 0.001).then_some((low + high) * 0.5)
+}
+
 fn edge_distance(p: Vec3, [a, b]: [Vec3; 2], projected: bool) -> f32 {
     let (p, a, b) = if projected {
         (p.with_z(0.0), a.with_z(0.0), b.with_z(0.0))
@@ -478,8 +498,42 @@ fn art_contract_adult_pupils_keep_circular_unclipped_arcs_except_medusa() {
 }
 
 #[test]
+fn authored_eye_openings_keep_their_distinct_lid_pigment() {
+    use super::face::EyeOpening;
+    for (kind, swept) in [
+        (CreatureModel::Human, false),
+        (CreatureModel::Hobgoblin, false),
+        (CreatureModel::Orc, false),
+        (CreatureModel::Vampire, true),
+        (CreatureModel::DarkElf, true),
+        (CreatureModel::Drider, true),
+        (CreatureModel::DarkAngel, true),
+        (CreatureModel::HornedReaper, true),
+        (CreatureModel::Giant, true),
+        (CreatureModel::Medusa, false),
+    ] {
+        let look = Look::with_choice(kind, 42, Some(Variant { woman: true, ..default() }));
+        let opening = EyeOpening::for_look(&look);
+        assert_eq!(matches!(opening, EyeOpening::Swept), swept, "{kind:?}");
+        let upper = if swept {
+            look.skin * 0.56
+        } else {
+            look.skin.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12)
+        };
+        assert_eq!(opening.lid_pigment(look.skin, true), upper, "{kind:?}");
+        assert_eq!(opening.lid_pigment(look.skin, false), look.skin * 0.98, "{kind:?}");
+    }
+}
+
+#[test]
 fn art_contract_emitted_eye_lids_join_the_opening_and_head_without_hiding_pigments() {
-    for kind in KINDS {
+    for kind in KINDS.into_iter().chain([
+        CreatureModel::Giant,
+        CreatureModel::DarkElf,
+        CreatureModel::Drider,
+        CreatureModel::DarkAngel,
+        CreatureModel::HornedReaper,
+    ]) {
         for build in 0..3 {
             for glowing in [false, true] {
                 let (look, eyes, head) = fixture(kind, build, glowing, true);
@@ -489,8 +543,9 @@ fn art_contract_emitted_eye_lids_join_the_opening_and_head_without_hiding_pigmen
                 } else {
                     painted(&eyes, IRIS)
                 };
-                let upper = painted(&eyes, look.skin.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12));
-                let lower = painted(&eyes, look.skin * 0.98);
+                let opening = super::face::EyeOpening::for_look(&look);
+                let upper = painted(&eyes, opening.lid_pigment(look.skin, true));
+                let lower = painted(&eyes, opening.lid_pigment(look.skin, false));
                 let white_boundary = boundary(&white);
                 let lid_boundary: Vec<_> = boundary(&upper)
                     .into_iter()
@@ -576,6 +631,7 @@ fn art_contract_emitted_eye_lids_join_the_opening_and_head_without_hiding_pigmen
                     }
                     let (low, high) = bounds(&white_side);
                     let half_width = (high.x - low.x) * 0.5;
+                    let aperture = boundary(&white_side);
                     for (fraction, name, pigment) in [
                         (-0.78, "white", &white),
                         (-0.4, "iris", &iris),
@@ -583,7 +639,12 @@ fn art_contract_emitted_eye_lids_join_the_opening_and_head_without_hiding_pigmen
                         (0.4, "iris", &iris),
                         (0.78, "white", &white),
                     ] {
-                        let at = center + Vec2::X * (half_width * fraction);
+                        let mut at = center + Vec2::X * (half_width * fraction);
+                        if name == "white" {
+                            at.y = aperture_midline(&aperture, at.x).unwrap_or_else(|| {
+                                panic!("{kind:?} build {build} side {sign}: missing aperture at {}", at.x)
+                            });
+                        }
                         let target = front(pigment, at).unwrap_or_else(|| panic!("{kind:?} build {build} side {sign}: missing {name} probe at {at:?}"));
                         let visible = front(&eyes, at).unwrap().max(front(&head, at).unwrap());
                         assert!(target >= visible - 0.00005, "{kind:?} build {build} glow {glowing} side {sign}: {name} hidden by {:.6} at {at:?}", visible - target);

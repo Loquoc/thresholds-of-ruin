@@ -1422,6 +1422,8 @@ pub struct Rig {
     segments: Vec<Entity>,
     /// Rooted glow tongues of a Wisp, sharing one cached mesh but independently posed.
     wisp_flames: Option<Box<[Entity; 3]>>,
+    /// Small immutable support profiles for rigid hanging accessories.
+    pendant_contacts: Option<Box<[anatomy::PendantContact; 2]>>,
     /// Continuous caster garment with an owned mesh and shared material.
     robe: Option<robe::RobeRig>,
     aprons: Vec<apron::Panel>,
@@ -1639,6 +1641,7 @@ impl Rig {
                 .wisp_flames
                 .as_ref()
                 .map(|flames| Box::new((**flames).map(&entity))),
+            pendant_contacts: self.pendant_contacts.clone(),
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),
@@ -2301,6 +2304,7 @@ mod anatomy;
 mod animation;
 pub use animation::DeathMotion;
 mod apron;
+mod projected_contact;
 #[cfg(test)]
 mod art_contract_tests;
 mod cloak;

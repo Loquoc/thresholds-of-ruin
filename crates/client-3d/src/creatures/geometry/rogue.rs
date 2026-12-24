@@ -404,18 +404,40 @@ fn tusk(p: &mut Parts, side: f32, height: f32, radius: f32) {
     tube(&mut p.matte, &path, &radii, BONE);
 }
 
-/// A shaved scalp with a tied topknot and tail, as the orcs and trolls wear.
-fn topknot(p: &mut Parts, l: &Look, wild: bool) {
+/// A tied crest can finish in a narrow tail, compact gathered fall, wider
+/// loose locks or a woven plait, sharing the fitted scalp and tie geometry.
+#[derive(Clone, Copy)]
+pub(super) enum TopknotStyle {
+    Tied,
+    Gathered,
+    Wild,
+    Braided,
+}
+
+impl TopknotStyle {
+    fn crest_lanes(self) -> &'static [f32] {
+        match self {
+            Self::Braided => &[-2.0, -1.0, 0.0, 1.0, 2.0],
+            _ => &[-1.0, 0.0, 1.0],
+        }
+    }
+}
+
+/// A shaved scalp with a combed crest, tie, and fitted tail.
+pub(super) fn topknot(p: &mut Parts, l: &Look, style: TopknotStyle) {
+    if !hair_shows(l) {
+        return;
+    }
     // Species hair uses the same resolved crown fit as ordinary hairstyles.
     // Only hair is mapped; ears, tusks and the face keep their own geometry.
-    hair_envelope::emit(p, l, |p| authored_topknot_crown(p, l));
-    hair_envelope::emit_refined(p, l, |p| authored_topknot_tail(p, l, wild));
+    hair_envelope::emit(p, l, |p| authored_topknot_crown(p, l, style));
+    hair_envelope::emit_refined(p, l, |p| authored_topknot_tail(p, l, style));
 }
 
 #[cfg(test)]
-fn authored_topknot(p: &mut Parts, l: &Look, wild: bool) {
-    authored_topknot_crown(p, l);
-    authored_topknot_tail(p, l, wild);
+fn authored_topknot(p: &mut Parts, l: &Look, style: TopknotStyle) {
+    authored_topknot_crown(p, l, style);
+    authored_topknot_tail(p, l, style);
 }
 
 const TOPKNOT_SCALP_CENTER: Vec3 = Vec3::new(0.0, 0.205, -0.02);
@@ -423,7 +445,7 @@ const TOPKNOT_SCALP_RADII: Vec3 = Vec3::new(0.104, 0.093, 0.109);
 const TOPKNOT_TIE: Vec3 = Vec3::new(0.0, 0.31, -0.08);
 const TOPKNOT_TIE_RADII: Vec3 = Vec3::new(0.04, 0.035, 0.04);
 
-fn authored_topknot_crown(p: &mut Parts, l: &Look) {
+fn authored_topknot_crown(p: &mut Parts, l: &Look, style: TopknotStyle) {
     let c = hair_color(l);
     // Close-cropped stubble over the crown and sides.
     p.matte.blob(
@@ -433,7 +455,7 @@ fn authored_topknot_crown(p: &mut Parts, l: &Look) {
         0.0,
         c.lerp(l.skin, 0.55),
     );
-    topknot_crest(&mut p.matte, c);
+    topknot_crest(&mut p.matte, c, style);
     p.matte.blob(TOPKNOT_TIE, TOPKNOT_TIE_RADII, 1, 0.0, c);
     p.matte.torus(
         TOPKNOT_TIE + Vec3::new(0.0, -0.01, -0.025),
@@ -446,10 +468,10 @@ fn authored_topknot_crown(p: &mut Parts, l: &Look) {
     );
 }
 
-fn topknot_crest(b: &mut Builder, c: Vec3) {
-    // Three combed locks rise from buried roots and gather into the tie.
+fn topknot_crest(b: &mut Builder, c: Vec3, style: TopknotStyle) {
+    // Combed locks rise from buried roots and gather into the tie.
     // Both ends are seated in hair, rather than exposed thick tube caps.
-    for lane in [-1.0_f32, 0.0, 1.0] {
+    for &lane in style.crest_lanes() {
         let side = lane.abs();
         let x = lane * 0.021;
         hair::scalp_lock(
@@ -473,21 +495,38 @@ fn topknot_crest(b: &mut Builder, c: Vec3) {
     }
 }
 
-fn authored_topknot_tail(p: &mut Parts, l: &Look, wild: bool) {
+fn authored_topknot_tail(p: &mut Parts, l: &Look, style: TopknotStyle) {
     let c = hair_color(l);
     let knot = TOPKNOT_TIE;
-    let strands = if wild { 4 } else { 1 };
+    // Number, spread, length and thickness describe the fall, not the
+    // wearer. Keep the original tied and wild profiles unchanged.
+    let (strands, spacing, fall, width) = match style {
+        TopknotStyle::Tied => (1, 0.035, 1.0, 0.034),
+        TopknotStyle::Gathered => (3, 0.018, 0.78, 0.026),
+        TopknotStyle::Wild => (4, 0.035, 1.0, 0.03),
+        TopknotStyle::Braided => {
+            // The plait's gathered root enters the existing tie; its tuft
+            // ends within the same nape envelope as the loose topknot.
+            // Reuse the ordinary woven strands and fitted hair envelope.
+            hair::BraidProfile {
+                root: knot + Vec3::new(0.0, -0.012, -0.040),
+                end: Vec3::new(0.0, 0.125, -0.155),
+            }
+            .emit(p, c);
+            return;
+        }
+    };
     for k in 0..strands {
-        let spread = (k as f32 - (strands - 1) as f32 * 0.5) * 0.035;
+        let spread = (k as f32 - (strands - 1) as f32 * 0.5) * spacing;
         lock(
             &mut p.matte,
             &[
                 knot + Vec3::new(spread * 0.3, -0.01, -0.035),
-                knot + Vec3::new(spread, -0.04, -0.08),
-                knot + Vec3::new(spread * 1.5, -0.13, -0.1),
-                knot + Vec3::new(spread * 1.8, -0.24, -0.08),
+                knot + Vec3::new(spread, -0.04 * fall, -0.08),
+                knot + Vec3::new(spread * 1.5, -0.13 * fall, -0.1),
+                knot + Vec3::new(spread * 1.8, -0.24 * fall, -0.08),
             ],
-            if wild { 0.03 } else { 0.034 },
+            width,
             0.022,
             c * (0.92 + 0.1 * k as f32),
         );
@@ -512,17 +551,31 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
                 pointed_ear(p, l, side, Vec3::new(0.17, 0.215, -0.06), 0.026);
                 tusk(p, side, if fem { 0.035 } else { 0.05 }, 0.011);
             }
-            if hair_shows(l) {
-                topknot(p, l, fem);
-            }
+            topknot(
+                p,
+                l,
+                if fem {
+                    TopknotStyle::Wild
+                } else {
+                    TopknotStyle::Tied
+                },
+            );
         }
         Style::Troll => {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.24, 0.2, -0.08), 0.03);
                 tusk(p, side, 0.04, 0.012);
             }
-            if l.model != CreatureModel::BileDemon && hair_shows(l) {
-                topknot(p, l, true);
+            if l.model != CreatureModel::BileDemon {
+                topknot(
+                    p,
+                    l,
+                    if fem {
+                        TopknotStyle::Braided
+                    } else {
+                        TopknotStyle::Wild
+                    },
+                );
             }
         }
         Style::Leprechaun => {
@@ -539,14 +592,10 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.14, 0.21, -0.04), 0.02);
             }
-            // A dark scaled scalp from which the serpents grow.
-            p.matte.blob(
-                MEDUSA_SCALP.center,
-                MEDUSA_SCALP.radii,
-                2,
-                0.0,
-                Vec3::new(0.2, 0.32, 0.22),
-            );
+            // The serpent-bearing scalp is living skin, not a cap placed
+            // over the face. Its darker crown fades into the wearer's own
+            // skin colour at the brow, temples and nape.
+            medusa_scalp(&mut p.skin, l.skin);
         }
         Style::Phantom => {
             // Hollow shadows under bright eyes.
@@ -571,6 +620,21 @@ const MEDUSA_SCALP: LimbMass = LimbMass {
     radii: Vec3::new(0.106, 0.095, 0.11),
 };
 
+fn medusa_scalp_pigment(skin: Vec3, radial: Vec3, at: Vec3) -> Vec3 {
+    let crown = reptile_dorsal_pigment(skin * Vec3::new(0.37, 0.53, 0.57), at);
+    skin.lerp(crown, pigment_edge(radial.y, 0.28, 0.42))
+}
+
+fn medusa_scalp(b: &mut Builder, skin: Vec3) {
+    b.blob_painted(
+        MEDUSA_SCALP.center,
+        MEDUSA_SCALP.radii,
+        2,
+        0.0,
+        &|radial, at| medusa_scalp_pigment(skin, radial, at),
+    );
+}
+
 fn medusa_scalp_root(a: f32) -> Vec3 {
     let x = a.sin() * 0.075;
     let z = a.cos() * 0.07 - 0.03;
@@ -591,6 +655,59 @@ fn head_space(at: Vec3, woman: bool) -> Vec3 {
     enlarged * super::super::anatomy::storybook_part(Plan::Biped, J::Head)
 }
 
+/// One serpent's rooted shape in head-joint coordinates. The front rank
+/// keeps the high, outward arc required by the gaze performance. The longer
+/// swept side and rear locks can sit lower without crossing the face.
+struct SerpentCrownArc {
+    root: Vec3,
+    path: [Vec3; 4],
+    ahead: Vec3,
+}
+
+fn medusa_crown_arc(a: f32, length: f32, woman: bool) -> SerpentCrownArc {
+    let radial = Vec3::new(a.sin(), 0.0, a.cos());
+    let front = radial.z > 0.55;
+    let lean = if front { 0.35 } else { 1.0 };
+    let out = Vec3::new(radial.x, 0.0, radial.z * lean - 0.4).normalize();
+    if !woman || front {
+        return SerpentCrownArc {
+            root: head_space(medusa_scalp_root(a), woman),
+            path: [
+                Vec3::ZERO,
+                Vec3::Y * length * 0.35 + out * length * 0.1,
+                Vec3::Y * length * 0.55 + out * length * 0.45,
+                Vec3::Y * length * 0.5 + out * length * 0.8,
+            ],
+            ahead: (out + Vec3::Y * 0.25).normalize(),
+        };
+    }
+
+    // Stagger the side and back attachments over the scalp instead of
+    // placing every snake on a single raised ring. Inset along the actual
+    // ellipsoid normal so the rotating root remains buried in its support.
+    let rear = (-radial.z).max(0.0);
+    let layer = (1.0 + (3.0 * a).cos()) * 0.5;
+    let polar = 0.92 + 0.15 * rear + 0.12 * layer;
+    let surface_direction = radial * polar.sin() + Vec3::Y * polar.cos();
+    let surface = MEDUSA_SCALP.center + MEDUSA_SCALP.radii * surface_direction;
+    let normal = (surface_direction / MEDUSA_SCALP.radii).normalize();
+    let root = head_space(surface - normal * 0.026, woman);
+    // A continuous fan of soft swept curls, lower toward the nape. The
+    // terminal head follows the last curve span, not the old upright arc.
+    let crest = 0.24 * (1.0 - layer) - 0.08 * rear;
+    let path = [
+        Vec3::ZERO,
+        (Vec3::Y * 0.17 + out * 0.20) * length,
+        (Vec3::Y * crest + out * 0.60) * length,
+        (Vec3::Y * (crest - 0.23 - 0.10 * rear) + out * 0.90) * length,
+    ];
+    SerpentCrownArc {
+        root,
+        path,
+        ahead: (path[3] - path[2]).normalize(),
+    }
+}
+
 /// Garments and growths hung on the finished humanoid rig.
 /// What a kind's body grows beyond the shared human form, whatever it
 /// wears: the medusa's serpents for hair.
@@ -608,22 +725,12 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
     let count = 11;
     for k in 0..count {
         let a = (k as f32 + 0.5) / count as f32 * TAU;
-        // Rooted over the crown and back of the head, none over the face.
-        let lean = if a.cos() > 0.55 { 0.35 } else { 1.0 };
-        let root = head_space(medusa_scalp_root(a), fem);
-        let out = Vec3::new(a.sin(), 0.0, a.cos() * lean - 0.4).normalize();
         let length = 0.18 + 0.07 * rand(101, k);
+        let SerpentCrownArc { root, path, ahead } = medusa_crown_arc(a, length, fem);
         let skin = Vec3::new(0.22, 0.42, 0.24) * (0.85 + 0.3 * rand(102, k));
         let belly = Vec3::new(0.78, 0.74, 0.5);
         let gold = l.trim;
         let model = kit.part(&format!("serpent{k}"), |p| {
-            // A rising, outward-curling body ending in a raised head.
-            let path = [
-                Vec3::ZERO,
-                Vec3::Y * length * 0.35 + out * length * 0.1,
-                Vec3::Y * length * 0.55 + out * length * 0.45,
-                Vec3::Y * length * 0.5 + out * length * 0.8,
-            ];
             let radii = [
                 Vec2::splat(0.018),
                 Vec2::splat(0.016),
@@ -643,7 +750,7 @@ fn medusa_serpents(kit: &mut Kit, l: &Look, head: Entity) {
                 3,
                 gold,
             );
-            medusa_serpent_head(p, path[3], (out + Vec3::Y * 0.25).normalize(), skin, belly);
+            medusa_serpent_head(p, path[3], ahead, skin, belly);
             p.accent = Some(Accent::Amber);
         });
         let e = kit
@@ -711,6 +818,93 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3, belly
 #[cfg(test)]
 mod medusa_scalp_tests {
     use super::*;
+
+    #[test]
+    fn swept_crown_lowers_rear_locks_without_changing_front_gaze_arcs() {
+        let scalp = Ellipsoid(MEDUSA_SCALP.center, MEDUSA_SCALP.radii);
+        let origin = head_space(Vec3::ZERO, true);
+        let scale = head_space(Vec3::ONE, true) - origin;
+        let mut front = 0;
+        let mut swept = 0;
+        for k in 0..11 {
+            let a = (k as f32 + 0.5) / 11.0 * TAU;
+            let length = 0.18 + 0.07 * rand(101, k);
+            let woman = medusa_crown_arc(a, length, true);
+            let man = medusa_crown_arc(a, length, false);
+            if a.cos() > 0.55 {
+                front += 1;
+                assert!(woman.root.z > 0.01);
+                assert_eq!(woman.path, man.path);
+                assert_eq!(woman.ahead, man.ahead);
+                assert_eq!(woman.root, head_space(medusa_scalp_root(a), true));
+            } else {
+                swept += 1;
+                assert!(
+                    woman.root.z <= 0.01,
+                    "a rear lock must not enter the gaze rank"
+                );
+                assert!(woman.path[3].y < man.path[3].y - 0.05);
+                assert!(woman.path[3].with_y(0.0).length() > length * 0.85);
+                assert!(woman.ahead.dot((woman.path[3] - woman.path[2]).normalize()) > 0.999);
+                // The visible distal neck and skull start outside the
+                // actual scalp, rather than curling back through its skin.
+                for at in [
+                    woman.path[2],
+                    woman.path[3],
+                    woman.path[3] + woman.ahead * 0.04,
+                ] {
+                    let on_head = (woman.root + at - origin) / scale;
+                    assert!(scalp.distance(on_head) > 0.015, "{k}: {on_head:?}");
+                }
+            }
+            assert_eq!(man.root, head_space(medusa_scalp_root(a), false));
+        }
+        assert_eq!((front, swept), (4, 7));
+    }
+
+    #[test]
+    fn scalp_pigment_fades_into_each_skin_without_moving_its_support() {
+        for skin_index in 0..5 {
+            let look = Look::with_choice(
+                CreatureModel::Medusa,
+                42,
+                Some(Variant {
+                    woman: true,
+                    skin: skin_index,
+                    ..default()
+                }),
+            );
+            let skin = look.skin;
+            let sample = |y: f32| {
+                let radial = Vec3::new(0.0, y, (1.0 - y * y).max(0.0).sqrt());
+                let at = MEDUSA_SCALP.center + radial * MEDUSA_SCALP.radii;
+                medusa_scalp_pigment(skin, radial, at)
+            };
+            assert_eq!(sample(-0.2), skin);
+            assert!(sample(1.0).distance(skin) > 0.30);
+            assert!(sample(0.28).distance(skin) > 0.04);
+            for i in -100..100 {
+                let a = sample(i as f32 / 100.0);
+                let b = sample((i + 1) as f32 / 100.0);
+                assert!(a.is_finite() && a.distance(b) < 0.04);
+            }
+
+            // The scalp is the same emitted ellipsoid required by the
+            // articulated-root test, not a differently shaped cover.
+            let mut original = Builder::default();
+            original.blob(
+                MEDUSA_SCALP.center,
+                MEDUSA_SCALP.radii,
+                2,
+                0.0,
+                Vec3::new(0.2, 0.32, 0.22),
+            );
+            let mut painted = Builder::default();
+            medusa_scalp(&mut painted, skin);
+            assert!(original.surface_triangles().eq(painted.surface_triangles()));
+            assert!(!original.same_pigments(&painted));
+        }
+    }
 
     #[test]
     fn miniature_serpents_have_a_soft_connected_ventral_pigment() {
@@ -2091,12 +2285,17 @@ fn dorsal_root(support: &Builder, at: Vec3, embed: f32) -> Option<Vec3> {
         .map(|hit| hit - Vec3::Y * embed)
 }
 
+/// Subtle mottling in local skin coordinates, shared by scaled anatomy.
+fn reptile_dorsal_pigment(base: Vec3, at: Vec3) -> Vec3 {
+    let cell = (at.x * 61.0).sin() * (at.y * 57.0 + at.z * 43.0).cos();
+    base * (0.93 + 0.08 * cell)
+}
+
 /// Reptile skin and ventral bands share the same soft pigment transition on
 /// each anatomical surface. Keep the pigment coordinate independent of
 /// whether the part is horizontal (tail) or upright (breast/neck).
 fn reptile_pigment(base: Vec3, belly: Vec3, at: Vec3, along: f32, ventral: f32) -> Vec3 {
-    let cell = (at.x * 61.0).sin() * (at.y * 57.0 + at.z * 43.0).cos();
-    let hide = base * (0.93 + 0.08 * cell);
+    let hide = reptile_dorsal_pigment(base, at);
     let band = ((along * 38.0).sin() * 0.5 + 0.5).powi(4);
     hide.lerp(belly * (0.92 + 0.08 * band), ventral)
 }
@@ -4165,34 +4364,60 @@ mod topknot_fit_tests {
 
     #[test]
     fn topknot_crest_cap_fans_are_buried_at_both_ends() {
-        let mut crest = Builder::default();
-        topknot_crest(&mut crest, Vec3::ONE);
-        let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
-        for [a, b, c] in crest.surface_triangles() {
-            fans.entry(a.to_array().map(f32::to_bits))
-                .or_default()
-                .extend([a, b, c]);
-        }
-        let mut scalp_caps = 0;
-        let mut tie_caps = 0;
-        for points in fans.values().filter(|points| points.len() >= 24) {
-            let center = points[0];
-            let (envelope_center, envelope_radii) = if center.z > 0.0 {
-                scalp_caps += 1;
-                (TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII)
-            } else {
-                tie_caps += 1;
-                (TOPKNOT_TIE, TOPKNOT_TIE_RADII)
-            };
-            for point in points {
-                let extent = ((*point - envelope_center) / envelope_radii).length();
-                assert!(
-                    extent < 0.95,
-                    "exposed crest cap: {point:?}, extent {extent:.3}"
-                );
+        for (style, lanes) in [(TopknotStyle::Gathered, 3), (TopknotStyle::Braided, 5)] {
+            let mut crest = Builder::default();
+            topknot_crest(&mut crest, Vec3::ONE, style);
+            let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
+            for [a, b, c] in crest.surface_triangles() {
+                fans.entry(a.to_array().map(f32::to_bits))
+                    .or_default()
+                    .extend([a, b, c]);
             }
+            let mut scalp_caps = 0;
+            let mut tie_caps = 0;
+            for points in fans.values().filter(|points| points.len() >= 24) {
+                let center = points[0];
+                let (envelope_center, envelope_radii) = if center.z > 0.0 {
+                    scalp_caps += 1;
+                    (TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII)
+                } else {
+                    tie_caps += 1;
+                    (TOPKNOT_TIE, TOPKNOT_TIE_RADII)
+                };
+                for point in points {
+                    let extent = ((*point - envelope_center) / envelope_radii).length();
+                    assert!(
+                        extent < 0.95,
+                        "exposed crest cap: {point:?}, extent {extent:.3}"
+                    );
+                }
+            }
+            assert_eq!((scalp_caps, tie_caps), (lanes, lanes));
         }
-        assert_eq!((scalp_caps, tie_caps), (3, 3));
+    }
+
+    #[test]
+    fn braided_crest_enters_its_tie_and_keeps_the_nape_envelope() {
+        let look = Look::with_choice(
+            CreatureModel::Troll,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let mut wild = Parts::default();
+        authored_topknot_tail(&mut wild, &look, TopknotStyle::Wild);
+        let mut braided = Parts::default();
+        authored_topknot_tail(&mut braided, &look, TopknotStyle::Braided);
+        let tie = Ellipsoid(TOPKNOT_TIE, TOPKNOT_TIE_RADII);
+        let points: Vec<_> = braided.matte.surface_triangles().flatten().collect();
+        assert!(points.iter().any(|&p| tie.distance(p) < -0.001));
+        assert!(points.iter().any(|&p| p.y < 0.12 && tie.distance(p) > 0.10));
+        let (wild_low, _) = wild.matte.bounds();
+        let (braided_low, _) = braided.matte.bounds();
+        assert!(braided_low.y >= wild_low.y - 0.015);
+        assert!(braided_low.z >= wild_low.z - 0.025);
     }
 
     #[test]
@@ -4250,70 +4475,107 @@ mod topknot_fit_tests {
     }
 
     #[test]
+    fn topknot_coverage_suppresses_the_complete_recipe_not_just_the_crest() {
+        for (model, woman, style) in [
+            (CreatureModel::Orc, false, TopknotStyle::Tied),
+            (CreatureModel::Troll, true, TopknotStyle::Braided),
+            (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
+        ] {
+            let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+            let mut original = Parts::default();
+            topknot(&mut original, &native, style);
+            assert!(original.matte.surface_triangles().count() > 0);
+            for item in ["helm", "fedora", "iron-skull-cap", "hooded-cloak"] {
+                let mut gear = Equipment::default();
+                gear.select(item).unwrap();
+                let equipped = native.clone().equipped(gear);
+                assert!(!hair_shows(&equipped), "{item}");
+                let mut covered = Parts::default();
+                topknot(&mut covered, &equipped, style);
+                assert_eq!(
+                    covered.matte.surface_triangles().count(),
+                    0,
+                    "{model:?}/{item}"
+                );
+                let mut restored = Parts::default();
+                topknot(
+                    &mut restored,
+                    &equipped.equipped(Equipment::default()),
+                    style,
+                );
+                original.matte.assert_same_recipe(&restored.matte);
+            }
+        }
+    }
+
+    #[test]
     fn topknot_fitting_preserves_exposed_tail_and_bare_recipe() {
-        for model in [CreatureModel::Orc, CreatureModel::Troll] {
-            for woman in [false, true] {
-                let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
-                let wild = woman || model == CreatureModel::Troll;
-                let mut original = Parts::default();
-                authored_topknot(&mut original, &native, wild);
-                let mut bare = Parts::default();
-                topknot(&mut bare, &native, wild);
-                original.matte.assert_same_recipe(&bare.matte);
-                for wardrobe in [Wardrobe::Pirate, Wardrobe::Witch, Wardrobe::Juliet] {
-                    let dressed = native.clone().dressed(wardrobe);
-                    let envelope = hair_envelope::HairEnvelope::for_look(&dressed).unwrap();
-                    let mut fitted = Parts::default();
-                    topknot(&mut fitted, &dressed, wild);
-                    let raw: Vec<_> = original.matte.surface_triangles().collect();
-                    let actual: Vec<_> = fitted.matte.surface_triangles().collect();
-                    eprintln!(
-                        "{model:?}/{woman}/{wardrobe:?}: raw={} fitted={}",
-                        raw.len(),
-                        actual.len()
-                    );
-                    assert!(actual.len() >= raw.len());
-                    assert!(actual.len() < raw.len() * 20, "bounded local refinement");
-                    let key = |p: &Vec3| {
-                        (
-                            (p.x * 1e7).round() as i32,
-                            (p.y * 1e7).round() as i32,
-                            (p.z * 1e7).round() as i32,
-                        )
+        for (model, woman, style) in [
+            (CreatureModel::Orc, false, TopknotStyle::Tied),
+            (CreatureModel::Orc, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, false, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Braided),
+            (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
+        ] {
+            let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+            let mut original = Parts::default();
+            authored_topknot(&mut original, &native, style);
+            let mut bare = Parts::default();
+            topknot(&mut bare, &native, style);
+            original.matte.assert_same_recipe(&bare.matte);
+            for wardrobe in [Wardrobe::Pirate, Wardrobe::Witch, Wardrobe::Juliet] {
+                let dressed = native.clone().dressed(wardrobe);
+                let envelope = hair_envelope::HairEnvelope::for_look(&dressed).unwrap();
+                let mut fitted = Parts::default();
+                topknot(&mut fitted, &dressed, style);
+                let raw: Vec<_> = original.matte.surface_triangles().collect();
+                let actual: Vec<_> = fitted.matte.surface_triangles().collect();
+                eprintln!(
+                    "{model:?}/{woman}/{wardrobe:?}: raw={} fitted={}",
+                    raw.len(),
+                    actual.len()
+                );
+                assert!(actual.len() >= raw.len());
+                assert!(actual.len() < raw.len() * 20, "bounded local refinement");
+                let key = |p: &Vec3| {
+                    (
+                        (p.x * 1e7).round() as i32,
+                        (p.y * 1e7).round() as i32,
+                        (p.z * 1e7).round() as i32,
+                    )
+                };
+                let points: std::collections::BTreeSet<_> =
+                    actual.iter().flatten().map(key).collect();
+                assert!(actual.iter().flatten().all(|p| p.is_finite()));
+                let mut retained = 0;
+                for a in raw.iter().flatten() {
+                    if a.y <= envelope.transition() {
+                        assert!(points.contains(&key(a)), "exposed tail must stay authored");
+                        retained += 1;
+                    }
+                }
+                assert!(retained > 30);
+                let mut restored = Parts::default();
+                topknot(&mut restored, &dressed.dressed(Wardrobe::Native), style);
+                original.matte.assert_same_recipe(&restored.matte);
+                let mut meshes = Assets::<Mesh>::default();
+                let mut materials = Assets::<StandardMaterial>::default();
+                let model = fitted.finish(
+                    &mut meshes,
+                    &crate::props::PropMaterials::new(&mut materials),
+                );
+                assert!(!model.parts.is_empty());
+                for part in &model.parts {
+                    let mesh = meshes.get(&part.mesh).unwrap();
+                    let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+                    else {
+                        panic!("hair normals");
                     };
-                    let points: std::collections::BTreeSet<_> =
-                        actual.iter().flatten().map(key).collect();
-                    assert!(actual.iter().flatten().all(|p| p.is_finite()));
-                    let mut retained = 0;
-                    for a in raw.iter().flatten() {
-                        if a.y <= envelope.transition() {
-                            assert!(points.contains(&key(a)), "exposed tail must stay authored");
-                            retained += 1;
-                        }
-                    }
-                    assert!(retained > 30);
-                    let mut restored = Parts::default();
-                    topknot(&mut restored, &dressed.dressed(Wardrobe::Native), wild);
-                    original.matte.assert_same_recipe(&restored.matte);
-                    let mut meshes = Assets::<Mesh>::default();
-                    let mut materials = Assets::<StandardMaterial>::default();
-                    let model = fitted.finish(
-                        &mut meshes,
-                        &crate::props::PropMaterials::new(&mut materials),
-                    );
-                    assert!(!model.parts.is_empty());
-                    for part in &model.parts {
-                        let mesh = meshes.get(&part.mesh).unwrap();
-                        let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
-                            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-                        else {
-                            panic!("hair normals");
-                        };
-                        assert!(normals.iter().all(|n| {
-                            let n = Vec3::from_array(*n);
-                            n.is_finite() && (n.length() - 1.0).abs() < 0.001
-                        }));
-                    }
+                    assert!(normals.iter().all(|n| {
+                        let n = Vec3::from_array(*n);
+                        n.is_finite() && (n.length() - 1.0).abs() < 0.001
+                    }));
                 }
             }
         }
@@ -4321,45 +4583,49 @@ mod topknot_fit_tests {
 
     #[test]
     fn species_topknots_clear_resolved_hat_lining() {
-        for model in [CreatureModel::Orc, CreatureModel::Troll] {
-            for woman in [false, true] {
-                for (wardrobe, profile) in [
-                    (Wardrobe::Pirate, crown_parts::CrownProfile::tricorn()),
-                    (Wardrobe::Witch, crown_parts::CrownProfile::witch_hat()),
-                    (Wardrobe::Juliet, crown_parts::CrownProfile::veiled()),
-                ] {
-                    let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }))
-                        .dressed(wardrobe);
-                    assert!(hair_shows(&look));
-                    let mut shell = Builder::default();
-                    profile.emit(&mut shell, Vec3::ONE);
-                    for smooth in [false, true] {
-                        let mut p = Parts::default();
-                        if smooth {
-                            p.soften();
-                        }
-                        topknot(&mut p, &look, woman || model == CreatureModel::Troll);
-                        let center = profile.cranium.center;
-                        let mut witnesses = 0;
-                        for tri in p.matte.surface_triangles() {
-                            for at in [
-                                tri[0],
-                                (tri[0] + tri[1]) * 0.5,
-                                (tri[0] + tri[1] + tri[2]) / 3.0,
-                            ] {
-                                if at.y < profile.opening + 0.002 {
-                                    continue;
-                                }
-                                let wall = shell
-                                    .inner_surface(center, (at - center).normalize())
-                                    .expect("actual hat lining");
-                                assert!(at.distance(center)+0.001 < wall.distance(center),
-                                    "{model:?}/{woman}/{wardrobe:?}/{smooth}: topknot crosses crown at {at:?}; fitted triangle={tri:?}");
-                                witnesses += 1;
-                            }
-                        }
-                        assert!(witnesses > 30, "nonempty covered topknot witnesses");
+        for (model, woman, style) in [
+            (CreatureModel::Orc, false, TopknotStyle::Tied),
+            (CreatureModel::Orc, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, false, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Braided),
+            (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
+        ] {
+            for (wardrobe, profile) in [
+                (Wardrobe::Pirate, crown_parts::CrownProfile::tricorn()),
+                (Wardrobe::Witch, crown_parts::CrownProfile::witch_hat()),
+                (Wardrobe::Juliet, crown_parts::CrownProfile::veiled()),
+            ] {
+                let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }))
+                    .dressed(wardrobe);
+                assert!(hair_shows(&look));
+                let mut shell = Builder::default();
+                profile.emit(&mut shell, Vec3::ONE);
+                for smooth in [false, true] {
+                    let mut p = Parts::default();
+                    if smooth {
+                        p.soften();
                     }
+                    topknot(&mut p, &look, style);
+                    let center = profile.cranium.center;
+                    let mut witnesses = 0;
+                    for tri in p.matte.surface_triangles() {
+                        for at in [
+                            tri[0],
+                            (tri[0] + tri[1]) * 0.5,
+                            (tri[0] + tri[1] + tri[2]) / 3.0,
+                        ] {
+                            if at.y < profile.opening + 0.002 {
+                                continue;
+                            }
+                            let wall = shell
+                                .inner_surface(center, (at - center).normalize())
+                                .expect("actual hat lining");
+                            assert!(at.distance(center)+0.001 < wall.distance(center),
+                                "{model:?}/{woman}/{wardrobe:?}/{smooth}: topknot crosses crown at {at:?}; fitted triangle={tri:?}");
+                            witnesses += 1;
+                        }
+                    }
+                    assert!(witnesses > 30, "nonempty covered topknot witnesses");
                 }
             }
         }

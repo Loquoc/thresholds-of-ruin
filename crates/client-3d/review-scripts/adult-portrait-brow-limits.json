@@ -1,0 +1,470 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    720,
+    600
+  ],
+  "actors": [
+    {
+      "id": "vampire",
+      "model": "Vampire",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "darkelf",
+      "model": "DarkElf",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        4,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "drider",
+      "model": "Drider",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        8,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "darkangel",
+      "model": "DarkAngel",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        12,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "hornedreaper",
+      "model": "HornedReaper",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        16,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "giant",
+      "model": "Giant",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        20,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "medusa",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "bust": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        24,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "vampire-male",
+      "model": "Vampire",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        28,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "vampire-front",
+      "position": [
+        0,
+        0.78,
+        0.79
+      ],
+      "target": [
+        0,
+        0.76,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "vampire-oblique",
+      "position": [
+        0.43450000000000005,
+        0.81,
+        0.6557
+      ],
+      "target": [
+        0,
+        0.76,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "darkelf-front",
+      "position": [
+        4,
+        0.72,
+        0.79
+      ],
+      "target": [
+        4,
+        0.7,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "darkelf-oblique",
+      "position": [
+        4.4345,
+        0.75,
+        0.6557
+      ],
+      "target": [
+        4,
+        0.7,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "drider-front",
+      "position": [
+        8,
+        0.71,
+        0.79
+      ],
+      "target": [
+        8,
+        0.69,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "drider-oblique",
+      "position": [
+        8.4345,
+        0.74,
+        0.6557
+      ],
+      "target": [
+        8,
+        0.69,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "darkangel-front",
+      "position": [
+        12,
+        0.9400000000000001,
+        0.79
+      ],
+      "target": [
+        12,
+        0.92,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "darkangel-oblique",
+      "position": [
+        12.4345,
+        0.9700000000000001,
+        0.6557
+      ],
+      "target": [
+        12,
+        0.92,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "hornedreaper-front",
+      "position": [
+        16,
+        1.04,
+        0.79
+      ],
+      "target": [
+        16,
+        1.02,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "hornedreaper-oblique",
+      "position": [
+        16.4345,
+        1.07,
+        0.6557
+      ],
+      "target": [
+        16,
+        1.02,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "giant-front",
+      "position": [
+        20,
+        2.22,
+        1.2
+      ],
+      "target": [
+        20,
+        2.2,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "giant-oblique",
+      "position": [
+        20.66,
+        2.25,
+        0.9959999999999999
+      ],
+      "target": [
+        20,
+        2.2,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "medusa-front",
+      "position": [
+        24,
+        0.78,
+        0.79
+      ],
+      "target": [
+        24,
+        0.76,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "medusa-oblique",
+      "position": [
+        24.4345,
+        0.81,
+        0.6557
+      ],
+      "target": [
+        24,
+        0.76,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "vampire-male-front",
+      "position": [
+        28,
+        0.81,
+        0.85
+      ],
+      "target": [
+        28,
+        0.79,
+        0
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "id": "vampire-male-oblique",
+      "position": [
+        28.47,
+        0.84,
+        0.72
+      ],
+      "target": [
+        28,
+        0.79,
+        0
+      ],
+      "fov_degrees": 34
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 8,
+      "name": "vampire-front",
+      "camera": "vampire-front"
+    },
+    {
+      "tick": 8,
+      "name": "vampire-oblique",
+      "camera": "vampire-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "darkelf-front",
+      "camera": "darkelf-front"
+    },
+    {
+      "tick": 8,
+      "name": "darkelf-oblique",
+      "camera": "darkelf-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "drider-front",
+      "camera": "drider-front"
+    },
+    {
+      "tick": 8,
+      "name": "drider-oblique",
+      "camera": "drider-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "darkangel-front",
+      "camera": "darkangel-front"
+    },
+    {
+      "tick": 8,
+      "name": "darkangel-oblique",
+      "camera": "darkangel-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "hornedreaper-front",
+      "camera": "hornedreaper-front"
+    },
+    {
+      "tick": 8,
+      "name": "hornedreaper-oblique",
+      "camera": "hornedreaper-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "giant-front",
+      "camera": "giant-front"
+    },
+    {
+      "tick": 8,
+      "name": "giant-oblique",
+      "camera": "giant-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "medusa-front",
+      "camera": "medusa-front"
+    },
+    {
+      "tick": 8,
+      "name": "medusa-oblique",
+      "camera": "medusa-oblique"
+    },
+    {
+      "tick": 8,
+      "name": "vampire-male-front",
+      "camera": "vampire-male-front"
+    },
+    {
+      "tick": 8,
+      "name": "vampire-male-oblique",
+      "camera": "vampire-male-oblique"
+    }
+  ]
+}

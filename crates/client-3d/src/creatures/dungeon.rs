@@ -404,6 +404,27 @@ mod tests {
             .is_none());
     }
     #[test]
+    fn dungeon_expression_joints_follow_visible_eye_coverage() {
+        for model in [Goblin, BileDemon, Imp, Drider, DarkElf] {
+            let native = Look::of(model, 31);
+            let assert_visible = |look: &Look, visible: bool| {
+                let (_, rig, _, _) = super::super::rogue_tests::spawn_one(look);
+                for joint in [J::BrowL, J::BrowR, J::Lids] {
+                    assert_eq!(rig.joint(joint).is_some(), visible, "{model:?} {joint:?}");
+                }
+            };
+            assert_visible(&native, true);
+            for (name, visible) in [("helm", false), ("visored-helmet", true), ("fedora", true)] {
+                let mut gear = Equipment::default();
+                gear.select(name).unwrap();
+                let wearing = native.clone().equipped(gear);
+                assert_visible(&wearing, visible);
+                assert_visible(&wearing.equipped(Equipment::default()), true);
+            }
+        }
+    }
+
+    #[test]
     fn dungeon_rigs_have_their_articulated_parts() {
         for (m, parts) in [
             (Beetle, &[J::Knee5][..]),

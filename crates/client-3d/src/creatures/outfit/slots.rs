@@ -31,6 +31,8 @@ pub(super) enum Slot {
     HoodCollar,
     Scarf,
     Earrings,
+    FaceJewelry,
+    HornAdornment,
     Necklace,
     Hands,
     Feet,
@@ -170,6 +172,7 @@ impl GearPiece {
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
+                    result.replaces.add(WaistPanels);
                 }
                 if body.articulated_limbs() {
                     result.merge(Claims::new(
@@ -191,11 +194,14 @@ impl GearPiece {
             }
             Self::Head(item) => {
                 let mut result = Claims::new(&[Head], &[Head], &[Veil, HoodCollar]);
-                if match item {
-                    HeadItem::SteelHelm => true,
-                    HeadItem::Appearance(kind) => kind.covers_ears(),
-                } {
+                if item.wear().covers_ears() {
                     result.covers.add(Earrings);
+                }
+                if !item.wear().exposes_horn_mounts() {
+                    result.covers.add(HornAdornment);
+                }
+                if item.wear().covers_face() {
+                    result.covers.add(FaceJewelry);
                 }
                 result
             }
@@ -259,9 +265,11 @@ pub(super) fn admit_hood(primary: Claims, hood: OuterwearHood) -> Claims {
         claims: match hood {
             OuterwearHood::None => Claims::default(),
             OuterwearHood::Lowered => Claims::new(&[HoodCollar], &[HoodCollar], &[]),
-            OuterwearHood::Raised => {
-                Claims::new(&[Head, HoodCollar], &[Head, HoodCollar], &[Veil, Earrings])
-            }
+            OuterwearHood::Raised => Claims::new(
+                &[Head, HoodCollar],
+                &[Head, HoodCollar],
+                &[Veil, Earrings, HornAdornment],
+            ),
         },
     }
     .admit(primary)
@@ -280,6 +288,19 @@ impl HoodMount {
             Self::Cape => Slot::Cape,
             Self::Robe => Slot::Robe,
         }
+    }
+}
+
+/// The leaf skirt decoration forms its own overlapping outer panels, not a
+/// belt accessory. Other hip details use their own fitted drape or mount.
+fn hip_detail_slot(detail: HipDecoration) -> Slot {
+    match detail {
+        HipDecoration::Leaves { .. } => Slot::WaistPanels,
+        HipDecoration::TunicTatters { .. }
+        | HipDecoration::Loincloth { .. }
+        | HipDecoration::RaggedApron { .. }
+        | HipDecoration::BucklePouch { .. }
+        | HipDecoration::TornHem { .. } => Slot::HipDetail,
     }
 }
 
@@ -321,6 +342,8 @@ fn inventory(o: &Outfit) -> Slots {
         ),
         (Scarf, o.neck_drape.is_some_and(|d| d.hood_mount.is_none())),
         (Earrings, o.trimmings.earrings.is_some()),
+        (FaceJewelry, o.trimmings.face_jewelry.is_some()),
+        (HornAdornment, o.trimmings.horn_adornment.is_some()),
         (Necklace, o.trimmings.neck.is_some()),
         (Hands, matches!(o.hands, Pigment::Fixed(_))),
         (Feet, !matches!(o.feet, super::Feet::Bare(_))),
@@ -341,12 +364,14 @@ fn inventory(o: &Outfit) -> Slots {
         (Baldric, o.baldric.is_some()),
         (Pouch, o.pouch.is_some()),
         (Garter, o.trimmings.garter.is_some()),
-        (HipDetail, o.details.hip.is_some()),
         (ForearmCloth, o.details.sleeve_tatters.is_some()),
     ] {
         if has_piece {
             present.add(slot);
         }
+    }
+    if let Some(detail) = o.details.hip {
+        present.add(hip_detail_slot(detail));
     }
     present
 }
@@ -431,6 +456,12 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     if removed.has(ArmholeTrim) {
         o.armhole_edge = None;
     }
+    if o.details
+        .hip
+        .is_some_and(|detail| removed.has(hip_detail_slot(detail)))
+    {
+        o.details.hip = None;
+    }
     if removed.has(ForearmCloth) {
         o.details.sleeve_tatters = None;
     }
@@ -452,6 +483,12 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(Earrings) {
         o.trimmings.earrings = None;
+    }
+    if removed.has(FaceJewelry) {
+        o.trimmings.face_jewelry = None;
+    }
+    if removed.has(HornAdornment) {
+        o.trimmings.horn_adornment = None;
     }
     if removed.has(BootTrim) {
         o.trimmings.boot_tops = None;
@@ -669,6 +706,61 @@ mod tests {
                     "{model:?}/{item}"
                 );
                 assert_eq!(outfit.details.hip, original.details.hip, "{model:?}/{item}");
+            }
+        }
+    }
+
+    #[test]
+    fn armor_waist_panels_replace_overlapping_leaf_panels_not_the_base_skirt() {
+        for model in [CreatureModel::Nymph, CreatureModel::Fairy] {
+            for woman in [false, true] {
+                let look = study(model, Wardrobe::Native, woman);
+                let original = Outfit::worn(&look);
+                assert!(matches!(
+                    original.details.hip,
+                    Some(HipDecoration::Leaves { .. })
+                ));
+                assert!(inventory(&original).has(WaistPanels));
+                for (name, item) in BodyItem::NAMES {
+                    let equipped = look.clone().equipped(gear(&[name]));
+                    let outfit = Outfit::worn(&equipped);
+                    assert_eq!(
+                        outfit.details.hip,
+                        original.details.hip.filter(|_| item.tassets().is_none()),
+                        "{model:?}/{name}"
+                    );
+                    assert!(outfit.skirt.is_some(), "{model:?}/{name}");
+                    assert_eq!(outfit.head, original.head, "{model:?}/{name}");
+                    assert_eq!(
+                        Outfit::worn(&equipped.equipped(Equipment::default())),
+                        original
+                    );
+                }
+                for name in ["t-shirt", "helm", "cloak"] {
+                    assert_eq!(
+                        Outfit::worn(&look.clone().equipped(gear(&[name])))
+                            .details
+                            .hip,
+                        original.details.hip,
+                        "{model:?}/{name}"
+                    );
+                }
+            }
+        }
+        // A hanging apron is not a competing waist panel; its geometry
+        // already fits over the resolved skirt stack.
+        for model in [CreatureModel::Orc, CreatureModel::Troll] {
+            let look = study(model, Wardrobe::Native, true);
+            let original = Outfit::worn(&look);
+            assert!(inventory(&original).has(HipDetail));
+            for (name, _) in BodyItem::NAMES {
+                assert_eq!(
+                    Outfit::worn(&look.clone().equipped(gear(&[name])))
+                        .details
+                        .hip,
+                    original.details.hip,
+                    "{model:?}/{name}"
+                );
             }
         }
     }
