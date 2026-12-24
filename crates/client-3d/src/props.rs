@@ -35,6 +35,7 @@ mod finish;
 #[path = "props_rogue_weapons.rs"]
 mod rogue_weapons;
 pub(crate) use finish::Finish;
+mod contact_shade;
 mod shield;
 mod tube_path;
 mod wearables;
@@ -519,11 +520,12 @@ impl Parts {
     }
 
     fn finish_prepared(
-        self,
+        mut self,
         meshes: &mut Assets<Mesh>,
         materials: &PropMaterials,
         prepare_mesh: impl Fn(&mut Mesh),
     ) -> Model {
+        self.shade_contacts();
         let mut model = Model::default();
         let soft = self.soft;
         model.soft = soft
@@ -566,6 +568,22 @@ impl Parts {
             model.soft.clear();
         }
         model
+    }
+
+    /// Bake how the solids of this part shade each other. Light passes
+    /// through glass, spirits and sheer cloth, and glow makes its own.
+    fn shade_contacts(&mut self) {
+        contact_shade::shade(&mut [
+            &mut self.matte,
+            &mut self.satin,
+            &mut self.metal,
+            &mut self.skin,
+            &mut self.wood,
+            &mut self.chitin,
+            &mut self.steel,
+            &mut self.gold,
+            &mut self.stone,
+        ]);
     }
 
     #[cfg(test)]
@@ -630,6 +648,15 @@ impl Parts {
             }
         }
         parts
+    }
+
+    /// Curves of loose items shade as curves. Creases stay sharp, and an item
+    /// is small on screen, so its rounds take a modest step up in detail.
+    fn round(&mut self) {
+        for builder in self.all_builders_mut() {
+            builder.res = (8, 14);
+            builder.smooth = true;
+        }
     }
 
     /// Soft, finely tessellated shading for organic forms.
@@ -1375,6 +1402,7 @@ fn build_item(kind: Kind, name: &str) -> Parts {
 
 fn build_finished(kind: Kind, name: &str, dye: Finish) -> Parts {
     let mut p = Parts::default();
+    p.round();
     match kind {
         Kind::Stairs => return architecture::stairs_down(crate::cave::CaveSurface::Stone),
         Kind::Placeholder => p.matte.blob(
@@ -2388,6 +2416,9 @@ pub(crate) struct Builder {
     colors: Vec<[f32; 4]>,
     /// Baked sculpt occlusion, applied after decoding the sRGB pigment.
     shades: Vec<f32>,
+    /// Baked shade from other surfaces nearby, one where nothing is close.
+    /// Empty until the finished part is shaded.
+    contacts: Vec<f32>,
     xf: Affine3A,
     /// Latitude and longitude steps of a blob.
     pub res: (usize, usize),
@@ -2395,6 +2426,8 @@ pub(crate) struct Builder {
     pub sides_mul: usize,
     /// Soft shading: normals averaged across gentle angles, creases kept.
     pub smooth: bool,
+    /// The averaging above has been done for the triangles held now.
+    settled: bool,
 }
 
 impl Default for Builder {
@@ -2405,10 +2438,12 @@ impl Default for Builder {
             normals: Vec::new(),
             colors: Vec::new(),
             shades: Vec::new(),
+            contacts: Vec::new(),
             xf: Affine3A::IDENTITY,
             res: (5, 8),
             sides_mul: 1,
             smooth: false,
+            settled: false,
         }
     }
 }
@@ -3303,14 +3338,20 @@ impl Builder {
         }
     }
 
+    /// Average the normals once, whether shading or finishing asks first.
+    fn settle_normals(&mut self) {
+        if self.smooth && !self.settled {
+            self.soften();
+        }
+        self.settled = true;
+    }
+
     fn finish(mut self) -> Option<Mesh> {
         if self.positions.is_empty() {
             return None;
         }
         let started = profile_builds().then(std::time::Instant::now);
-        if self.smooth {
-            self.soften();
-        }
+        self.settle_normals();
         let soften_ms = started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         // Palette constants and their painted variations are sRGB, just like
         // Color::srgb on StandardMaterial. Vertex colours bypass that material
@@ -3330,6 +3371,11 @@ impl Builder {
                 (linear.blue + excess.z) * shade,
                 color[3],
             ];
+        }
+        for (color, contact) in self.colors.iter_mut().zip(&self.contacts) {
+            // Opacity never exceeds one, so a value above it marks a solid
+            // part and says how its light is hidden or gathered.
+            color[3] = 3.0 - contact;
         }
         let color_done_ms = started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         // Share only complete, bit-identical final vertices. Position alone

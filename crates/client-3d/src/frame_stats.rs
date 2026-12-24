@@ -25,6 +25,8 @@ pub(crate) struct FrameStats {
     timing_since: Option<f32>,
     worst_settling_ms: f32,
     frames_ms: Vec<f32>,
+    /// How far the world moved in each of those frames.
+    steps_ms: Vec<f32>,
     pipeline: pipeline::Window,
     frustum: FrustumWindow,
     /// Animation work summed over the timed frames: pose/joints, robe
@@ -59,6 +61,7 @@ impl FrameStats {
             timing_since: None,
             worst_settling_ms: 0.0,
             frames_ms: Vec::new(),
+            steps_ms: Vec::new(),
             pipeline: pipeline::Window::default(),
             frustum: FrustumWindow::default(),
             motion_ms: [0.0; 4],
@@ -353,12 +356,21 @@ pub(crate) struct Timings<'w> {
     pipeline: Option<ResMut<'w, pipeline::MainClock>>,
 }
 
+/// The mean change from one frame to the next. Pairs of short and long frames
+/// average to a perfect rate and still look like stutter.
+fn jitter_ms(frames_ms: &[f32]) -> f32 {
+    let steps = frames_ms.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    steps.sum::<f32>() / frames_ms.len().saturating_sub(1).max(1) as f32
+}
+
 fn over_budget(frames_ms: &[f32], hz: f32) -> usize {
     frames_ms.iter().filter(|&&ms| ms > 1000.0 / hz).count()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn frame_stats(
     time: Res<Time<Real>>,
+    shown: Res<Time>,
     game: Res<Game>,
     stats: Option<ResMut<FrameStats>>,
     timings: Timings,
@@ -401,6 +413,7 @@ pub(crate) fn frame_stats(
     let timing_since = stats.timing_since.expect("timing began");
     if now < timing_since + stats.measure_secs {
         stats.frames_ms.push(frame_ms);
+        stats.steps_ms.push(shown.delta_secs() * 1000.0);
         if let Some(mut clock) = timings.pipeline {
             stats.pipeline.record(&mut clock);
         }
@@ -441,6 +454,8 @@ pub(crate) fn frame_stats(
             "frames": summary.frames,
             "present_mode": drawn.windows.single().ok().map(|w| format!("{:?}", w.present_mode)),
             "over_60hz": over_budget(&stats.frames_ms, 60.0),
+            "jitter_ms": jitter_ms(&stats.frames_ms),
+            "motion_jitter_ms": jitter_ms(&stats.steps_ms),
             "over_30hz": over_budget(&stats.frames_ms, 30.0),
             "mean_ms": summary.mean_ms,
             "fps": 1000.0 / summary.mean_ms,
@@ -532,6 +547,17 @@ mod tests {
 
     fn observe(drawn: Drawn, mut observed: ResMut<Observed>) {
         observed.0 = drawn.frustum_creatures();
+    }
+
+    #[test]
+    fn uneven_frames_show_in_the_jitter_and_not_the_mean() {
+        let even = [16.0; 8];
+        let paired = [2.0, 30.0, 2.0, 30.0, 2.0, 30.0, 2.0, 30.0];
+        let mean = |frames: &[f32]| summarize(frames).unwrap().mean_ms;
+        assert_eq!(mean(&even), mean(&paired));
+        assert_eq!(jitter_ms(&even), 0.0);
+        assert_eq!(jitter_ms(&paired), 28.0);
+        assert_eq!(jitter_ms(&[16.0]), 0.0);
     }
 
     #[test]

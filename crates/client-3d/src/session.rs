@@ -37,6 +37,8 @@ const PAGE: usize = 5;
 const TITLE_SECONDS: f32 = 1.2;
 /// Frames the finished world must have been presented before it is revealed.
 const REVEAL_FRAMES: u64 = 2;
+/// Frames the title must have been presented before anything may delay one.
+const TITLE_FRAMES: u64 = 2;
 
 /// Present before the first game: kept when a game is left.
 #[derive(Component)]
@@ -47,8 +49,6 @@ struct Overlay;
 struct Body;
 #[derive(Component)]
 struct Spinner;
-#[derive(Component)]
-struct WarmUp;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
@@ -197,7 +197,6 @@ type Started = Result<local_host::Started, String>;
 pub(crate) enum Stage {
     Title {
         shown: Option<u64>,
-        warm: Option<u64>,
         elapsed: f32,
     },
     Menu,
@@ -268,7 +267,6 @@ impl Session {
             save_root,
             stage: Stage::Title {
                 shown: None,
-                warm: None,
                 elapsed: 0.0,
             },
             menu,
@@ -277,6 +275,13 @@ impl Session {
             reset: false,
             games: 0,
         }
+    }
+
+    /// Whether the title is on screen. Only then do the materials compile,
+    /// which can hold one frame for a long time on a first launch.
+    pub(crate) fn title_is_up(&self, frame: u64) -> bool {
+        matches!(self.stage, Stage::Title { shown: Some(shown), .. }
+            if frame >= shown + TITLE_FRAMES)
     }
 
     /// Whether the game underneath may take keyboard and pointer input.
@@ -570,39 +575,22 @@ const DIGIT_KEYS: [KeyCode; 20] = [
 
 #[allow(clippy::too_many_arguments)]
 fn drive(
-    mut commands: Commands,
     time: Res<Time>,
     mut session: ResMut<Session>,
     net: Res<Net>,
     game: Res<Game>,
     frames: Res<Presented>,
-    palette: Option<Res<crate::Palette>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    warm: Query<Entity, With<WarmUp>>,
+    warm_up: Option<Res<crate::warm_up::Progress>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let frame = frames.count();
     let session = &mut *session;
     match &mut session.stage {
-        Stage::Title {
-            shown,
-            warm: warmed,
-            elapsed,
-        } => {
+        Stage::Title { shown, elapsed } => {
             *elapsed += time.delta_secs();
-            // Draw the title first; only then start the materials compiling,
-            // which can hold one frame for a long time on a first launch.
             let shown = *shown.get_or_insert(frame);
-            if warmed.is_none() && frame >= shown + 2 {
-                if let Some(palette) = &palette {
-                    spawn_warm_up(&mut commands, palette, &mut meshes);
-                }
-                *warmed = Some(frame);
-            }
-            if warmed.is_some_and(|warm| frame >= warm + 3) && *elapsed >= TITLE_SECONDS {
-                for entity in &warm {
-                    commands.entity(entity).despawn();
-                }
+            let warm = warm_up.is_none_or(|progress| progress.done());
+            if warm && frame >= shown + TITLE_FRAMES && *elapsed >= TITLE_SECONDS {
                 session.stage = Stage::Menu;
                 session.dirty = true;
             }
@@ -680,25 +668,6 @@ fn drive(
             }
         }
         Stage::Menu | Stage::Playing { .. } => {}
-    }
-}
-
-/// Materials the dungeon draws with, shown once behind the title so their
-/// shaders are ready before the first world is.
-fn spawn_warm_up(commands: &mut Commands, palette: &crate::Palette, meshes: &mut Assets<Mesh>) {
-    commands.spawn((
-        WarmUp,
-        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-        MeshMaterial3d(palette.cave_mat.clone()),
-        Transform::from_xyz(-0.8, 0.5, 0.0),
-    ));
-    for (index, material) in palette.crystal_mat.iter().enumerate() {
-        commands.spawn((
-            WarmUp,
-            Mesh3d(meshes.add(Sphere::new(0.3))),
-            MeshMaterial3d(material.clone()),
-            Transform::from_xyz(0.6 + index as f32 * 0.7, 0.5, 0.0),
-        ));
     }
 }
 

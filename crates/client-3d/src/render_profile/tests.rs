@@ -32,6 +32,7 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
         RenderProfile {
             lod: true,
             lod_scale: 1.0,
+            player_lod: None,
             rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
@@ -40,8 +41,16 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
             rock_lighting: RockLighting::Full,
             ambient_occlusion: true,
             bloom: true,
+            hdr: true,
+            fitted_tonemap: false,
+            refreshes: Pace::Free,
+            queue: 3,
             antialiasing: true,
+            quick_finish: false,
+            compact_color: false,
             shadows: true,
+            depth_prepass: true,
+            paint_rock: false,
             local_glows: false,
             grounding: false,
             cascades: 3,
@@ -73,7 +82,7 @@ fn android_defaults_to_the_low_profile() {
             .unwrap()
             .grounding
     );
-    assert_eq!(low.lod_scale, 0.8);
+    assert_eq!(low.lod_scale, 0.5);
     assert_eq!(RenderProfile::parse(true, "low").unwrap(), low);
     assert_eq!(RenderProfile::parse(false, "low").unwrap().lod_scale, 0.9);
     assert_eq!(
@@ -105,7 +114,9 @@ fn android_defaults_to_the_low_profile() {
         low,
         RenderProfile {
             parallel_models: true,
-            lod_scale: 0.8,
+            lod_scale: 0.5,
+            player_lod: Some(0.5),
+            refreshes: Pace::Auto,
             ..RenderProfile::low()
         }
     );
@@ -158,6 +169,23 @@ fn only_serial_android_limits_the_frame_compute_pool() {
     }
 }
 
+/// A painted face holds only what the matte recipe reads from baked noise.
+#[test]
+fn rock_is_painted_only_where_the_paint_matches_the_live_recipe() {
+    for (choice, painted) in [
+        ("low", true),
+        ("low,paint=off", false),
+        ("low,noise=hashed", false),
+        ("low,lighting=full", false),
+        ("full", false),
+        ("full,paint=on", false),
+        ("full,paint=on,lighting=diffuse", true),
+    ] {
+        let profile = RenderProfile::parse(false, choice).unwrap();
+        assert_eq!(profile.paints_rock(), painted, "{choice}");
+    }
+}
+
 #[test]
 fn an_empty_choice_is_the_platform_default() {
     assert_eq!(RenderProfile::parse(false, ""), Ok(RenderProfile::full()));
@@ -179,11 +207,14 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             false,
             "low, scale=0.67, adaptive=off, noise=hashed, lighting=full, occlusion=on, \
              bloom=1, antialiasing=false, shadows=true, cascades=2, \
-             scheduling=parallel, parallel_models=on, cloaks=3, pin=0, lod=off, pace_hips=off"
+             scheduling=parallel, parallel_models=on, cloaks=3, pin=0, lod=off, pace_hips=off, \
+             prepass=on, paint=off, hdr=on, tonemap=tony, refreshes=off, queue=3, player_lod=0.75, \
+             quick_finish=off, compact_color=off"
         ),
         Ok(RenderProfile {
             lod: false,
             lod_scale: 0.9,
+            player_lod: Some(0.75),
             rigid_batches: None,
             pace_hips: false,
             scale: 0.67,
@@ -192,8 +223,16 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             rock_lighting: RockLighting::Full,
             ambient_occlusion: true,
             bloom: true,
+            hdr: true,
+            fitted_tonemap: false,
+            refreshes: Pace::Free,
+            queue: 3,
             antialiasing: false,
+            quick_finish: false,
+            compact_color: false,
             shadows: true,
+            depth_prepass: true,
+            paint_rock: false,
             local_glows: true,
             grounding: true,
             cascades: 2,
@@ -220,6 +259,11 @@ fn unknown_or_malformed_choices_are_rejected() {
         "scale=0.1",
         "scale=half",
         "bloom=maybe",
+        "hdr=maybe",
+        "tonemap=filmic",
+        "refreshes=3",
+        "queue=0",
+        "player_lod=0.1",
         "noise=fractal",
         "lighting=flat",
         "cascades=1",
@@ -265,6 +309,7 @@ fn camera_world(profile: RenderProfile) -> (World, Entity) {
             Camera3d::default(),
             crate::graphics::camera_antialiasing(),
             Bloom::NATURAL,
+            Hdr,
         ))
         .id();
     world.run_system_once(cameras).unwrap();
@@ -279,9 +324,10 @@ fn cameras_lose_only_the_effects_their_profile_leaves_out() {
     assert!(world.get::<NormalPrepass>(camera).is_none());
     assert!(world.get::<Bloom>(camera).is_none());
     assert!(
-        world.get::<Fxaa>(camera).is_some(),
+        world.get::<super::post::QuickFinish>(camera).is_some(),
         "low keeps antialiasing"
     );
+    assert!(world.get::<Fxaa>(camera).is_none(), "but only once");
 
     let (world, camera) = camera_world(RenderProfile {
         antialiasing: false,
@@ -750,10 +796,24 @@ fn the_governor_steps_down_when_frames_miss_and_no_further_than_a_fifth() {
     assert!((governor.scale(&profile) - 0.40).abs() < 1e-6);
 }
 
+/// Drawing at six frames a second once looked like loading for ever, and the
+/// picture that most needed to shrink stayed at its largest.
+#[test]
+fn the_governor_acts_when_every_window_is_that_slow() {
+    let mut governor = ScaleGovernor::default();
+    let profile = RenderProfile::low();
+    assert!(!governor.observe(170.0, 2.0));
+    assert!(governor.observe(170.0, 2.0));
+    assert!(governor.observe(170.0, 2.0));
+    assert!((governor.scale(&profile) - 0.4).abs() < 1e-6);
+}
+
 #[test]
 fn the_governor_ignores_stalls() {
     let mut governor = ScaleGovernor::default();
     assert!(!governor.observe(450.0, 2.0));
+    assert!(!governor.observe(30.0, 2.0));
+    assert!(!governor.observe(450.0, 2.0), "each stall stands alone");
     assert_eq!(governor.scale(&RenderProfile::low()), 0.5);
 }
 
@@ -783,4 +843,29 @@ fn the_governor_retries_the_chosen_scale_and_waits_longer_after_each_failure() {
         assert!(!governor.observe(33.0, 2.0));
     }
     assert!(governor.observe(33.0, 2.0));
+}
+
+/// With two, a laptop hunt skipped 130 to 163 of 2,400 refreshes; with three,
+/// one or two. A tablet keeps the shorter wait between a tap and its picture.
+#[test]
+fn a_late_desktop_frame_has_another_waiting() {
+    assert_eq!(RenderProfile::full().queue, 3);
+    assert_eq!(RenderProfile::low().queue, 2);
+    let settled = RenderProfile::parse(false, "full,queue=2").unwrap();
+    assert_eq!(settled.queue, 2);
+}
+
+#[test]
+fn a_late_frame_returns_to_the_even_grid() {
+    // Held for two refreshes, with the third frame one refresh late.
+    let (mut started, mut shown) = (0, Vec::new());
+    for ready in [2, 4, 7, 8, 10] {
+        let due = started + 2;
+        let now = due.max(ready);
+        shown.push(now);
+        started = crate::next_start(now, due, 2);
+    }
+    assert_eq!(shown, [2, 4, 7, 8, 10]);
+    // After a long stop it does not rush through what it missed.
+    assert_eq!(crate::next_start(90, 12, 2), 90);
 }

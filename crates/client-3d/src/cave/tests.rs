@@ -122,6 +122,37 @@ fn only_noise_and_lighting_specialize_the_general_cave_shader() {
     }
 }
 
+/// Blending two recipes holds both samples and their contact live in every
+/// pixel, seam or not. A tablet drew a whole mine at 6 frames a second that way.
+#[test]
+fn diffuse_rock_shades_one_recipe_per_pixel() {
+    let source = include_str!("../cave.wesl").replace("\r\n", "\n");
+    let entry = &source[source.rfind("fn fragment(").unwrap()..];
+    let (one, blend) = entry
+        .split_once("    @if(!CAVE_DIFFUSE && !CAVE_SCULPTED_ONLY) {")
+        .expect("the blending path is left out of diffuse pipelines");
+    assert!(blend.contains("sample_b") && !one.contains("sample_b"));
+    let one = &one[one
+        .find("@if(CAVE_DIFFUSE && !CAVE_SCULPTED_ONLY) {")
+        .unwrap()..];
+    assert_eq!(one.matches("pick_recipe(").count(), 1);
+    assert!(!one.contains("eval_surface("));
+    let body = |head: &str| {
+        let start = source.find(head).unwrap_or_else(|| panic!("no {head}"));
+        let rest = &source[start..];
+        &rest[..rest.find("\n}\n").unwrap()]
+    };
+    let pick = body("fn pick_recipe(");
+    assert_eq!(pick.matches("eval_surface(").count(), 1);
+    assert!(!pick.contains("for ("), "no second pass");
+    // Painted rock ran its recipe already.
+    let painted = body("fn painted_fragment(");
+    assert!(painted.contains("rock_paint"));
+    for recipe in ["pick_recipe(", "eval_surface(", "dress_tagged("] {
+        assert!(!painted.contains(recipe), "{recipe}");
+    }
+}
+
 fn decode_terrain_normal([x, y]: [i16; 2]) -> Vec3 {
     bevy::mesh::octahedral_decode_signed(
         Vec2::new(f32::from(x), f32::from(y)) / f32::from(i16::MAX),

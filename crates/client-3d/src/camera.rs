@@ -110,7 +110,7 @@ pub(super) fn input(
         }
     }
     game.since_send += time.delta_secs();
-    if game.busy || game.fatal {
+    if game.fatal {
         return;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -180,7 +180,8 @@ pub(super) fn input(
             KeyCode::KeyN,
         ];
         let tapped = fresh(&movement_keys);
-        let repeat = game.since_send > 0.16;
+        // A held key repeats by itself; only a fresh tap waits for the server.
+        let repeat = !game.busy && game.since_send > 0.16;
         match heading {
             Some((x, y)) if tapped || repeat => {
                 let local = [
@@ -277,9 +278,20 @@ pub(super) fn rig_camera(
         );
     }
     if let Ok(mut transform) = torch.single_mut() {
-        transform.translation = rig.focus + Vec3::Y * 1.4;
+        transform.translation = rig.focus + torch_offset(forward);
     }
 }
+
+/// Where the torch is held from the character's middle: raised, and out
+/// toward the viewer. Straight overhead it burned out the crown of the head
+/// and left every face it was meant to show in its own shadow.
+fn torch_offset(forward: Vec3) -> Vec3 {
+    let side = Vec3::new(-forward.z, 0.0, forward.x);
+    Vec3::Y * 1.45 - forward * 0.45 + side * 0.2
+}
+
+/// The torch's strength at rest.
+pub(super) const TORCH_INTENSITY: f32 = 285_000.0;
 
 type BodyFilter = (Without<Camera3d>, Without<Torch>);
 
@@ -469,7 +481,7 @@ pub(super) fn follow_actors(
     ui: NameplateUi,
     mut layout: Local<Nameplates>,
     mut bodies: Query<FollowedActor<'_>>,
-    mut labels: Query<(&mut Node, &mut Visibility, &ComputedNode), ActorLabelFilter>,
+    mut labels: Query<(&mut UiTransform, &mut Visibility, &ComputedNode), ActorLabelFilter>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
 ) {
     let smooth = 1.0 - (-time.delta_secs() * 12.0).exp();
@@ -565,12 +577,10 @@ pub(super) fn follow_actors(
             .then(|| Rect::from_center_size(frame.translation * scale, node.size() * scale))
     });
     layout.place(obstacles, |label, position| {
-        if let Ok((mut node, mut visibility, _)) = labels.get_mut(label) {
+        if let Ok((mut offset, mut visibility, _)) = labels.get_mut(label) {
             if let Some(at) = position {
-                if node.left != Val::Px(at.x) || node.top != Val::Px(at.y) {
-                    node.left = Val::Px(at.x);
-                    node.top = Val::Px(at.y);
-                }
+                // Moving the node itself would lay out every panel again.
+                offset.set_if_neq(UiTransform::from_translation(Val2::px(at.x, at.y)));
                 visibility.set_if_neq(Visibility::Visible);
             } else {
                 visibility.set_if_neq(Visibility::Hidden);
@@ -615,7 +625,7 @@ pub(super) fn torch_flicker(
             Visibility::Hidden
         });
         light.intensity = if lit {
-            260_000.0 * flicker * (1.0 + red)
+            TORCH_INTENSITY * flicker * (1.0 + red)
         } else {
             0.0
         };

@@ -3490,3 +3490,63 @@ ten-step and impossible nine-step) to distinguish the two constraints.
 One production defect and one newly failing regression method. A separate local
 seeded exact-step oracle checks constrained minimum costs. Matched campaign
 replays are a compatibility control, not evidence of a higher win rate.
+
+## A slow scene needs a device witness and a rule that can react to it
+
+The 3D client drew `rogue` at 6 frames a second on a tablet that drew
+`rogue-exploration` at 38. Every existing check passed. Three separate
+published defects hid behind that:
+
+- The styled rock shader blended two surfaces in every pixel. The shader tests
+  covered the pipeline key and appearance, not the work a small GPU does. The
+  new source-structure test pins one recipe per pixel under diffuse lighting;
+  it cannot measure speed, so a device comparison remains the real witness.
+- Adaptive resolution discarded every window over 100 ms as loading. Its test
+  used one isolated stall, so a scene that was always that slow never got
+  help. Keep both cases: one stall is ignored, consecutive ones count.
+- Shader warm-up drew a cuboid whose vertex layout matched no real rock or
+  model, so it warmed pipelines that play never used. Warm up with real meshes.
+
+A fourth defect, in the unpublished warm-up rewrite, read a mesh after the
+renderer had taken it and crashed the title screen. Unit tests and the desktop
+client passed; only the tablet's frame order exposed it. The regression removes
+the mesh data first. It was added after the device failure and was not
+separately shown failing.
+
+## An average frame rate hides both kinds of stutter
+
+The desktop 3D client reported 60 frames a second while visibly skipping. Two
+production defects caused it, and existing checks passed over both:
+
+- The warm-up drew its figures without a light state, so the last system of the
+  frame gave them the flat material of things out of sight. It compiled those
+  shaders, and the first view and first jointed creature then stalled for over a
+  second each. The regression runs the real material system on a warm-up figure.
+  A second test compares the vertex layouts creatures use with those warmed.
+- Movement advanced by the time since the previous frame, but a presentation
+  queue accepts frames in bursts of two quick ones and a wait. Unfocused windows
+  were also driven from a coarse timer. The clock test feeds that burst pattern
+  and requires even steps, and `--frame-stats` now reports jitter beside the mean.
+
+Neither regression was separately shown failing against the old code. The
+defects were first observed in pipeline logs and per-frame traces of real runs.
+
+A third defect remained after those fixes, because every desktop measurement had
+been taken while another window covered the client. In view, a hunt skipped two to
+four refreshes a second: a laptop lowers its clocks until frames just fit, and
+only two could wait for the display. `scripts/screen_cadence.py` now counts what
+the screen showed and refuses to measure a covered window. The unit test pins the
+longer queue; only the screen measurement can show that it is long enough.
+
+The same work raised a false alarm from its own harness. Diagnostic logs on a
+full hard disk stalled frames for up to 0.9 seconds.
+
+## An asynchronous shader must be warmed wherever it can be the first thing seen
+
+Compiling pipelines on other threads removed stalls but left anything that was
+not warmed invisible until its shader was ready. The existing process test
+`test_ethereal_echo_retains_timber_finish_on_stone_cells` caught this in
+unpublished work: stepping onto another plane showed bare mist. The old client
+passed it and the new one failed every run. The warm-up now draws the blended
+rock of other planes and the dissolving surfaces of the dead. Unit tests list
+both, and the process test passes again.

@@ -8,6 +8,7 @@ use bevy::{
 use tor_client_3d_model::{known_cells, Focus, View};
 use tor_protocol::Position;
 
+#[cfg(test)]
 pub(super) fn floor_cell(
     ray: Ray3d,
     view: &View,
@@ -17,8 +18,8 @@ pub(super) fn floor_cell(
     PreparedFloor::new(view, offset, cutaway).select(ray)
 }
 
-/// Frame-local terrain preparation. Never retained across observation or scene changes.
-struct PreparedFloor(Vec<(Position, Vec3)>);
+/// Terrain prepared for one view. Never used for another view or frame offset.
+pub(super) struct PreparedFloor(Vec<(Position, Vec3)>);
 
 impl PreparedFloor {
     fn new(view: &View, offset: IVec3, cutaway: bool) -> Self {
@@ -65,6 +66,22 @@ impl PreparedFloor {
                 a.1.total_cmp(&b.1)
                     .then_with(|| (a.0.x, a.0.y, a.0.z).cmp(&(b.0.x, b.0.y, b.0.z)))
             })
+    }
+}
+
+/// The floor of the view on screen, kept while that view stays there.
+#[derive(Default)]
+pub(super) struct FloorCache(Option<(u64, IVec3, PreparedFloor)>);
+
+impl FloorCache {
+    pub(super) fn at(&mut self, serial: u64, view: &View, offset: IVec3) -> &PreparedFloor {
+        if !matches!(&self.0, Some((old, at, _)) if (*old, *at) == (serial, offset)) {
+            self.0 = Some((serial, offset, PreparedFloor::new(view, offset, false)));
+        }
+        let Some((_, _, floor)) = &self.0 else {
+            unreachable!("the floor was just prepared")
+        };
+        floor
     }
 }
 
@@ -162,14 +179,9 @@ impl Models<'_, '_> {
         Prepared { floor, meshes }
     }
 
-    pub(super) fn select(
-        &self,
-        ray: Ray3d,
-        view: &View,
-        offset: IVec3,
-        cutaway: bool,
-    ) -> Option<Focus> {
-        let mut nearest = floor_cell(ray, view, offset, cutaway)
+    pub(super) fn select(&self, ray: Ray3d, view: &View, floor: &PreparedFloor) -> Option<Focus> {
+        let mut nearest = floor
+            .select(ray)
             .map(|(at, distance)| (Focus::Cell(at), distance));
         for (entity, bounds, transform, visible) in &self.meshes {
             #[cfg(test)]
@@ -283,10 +295,11 @@ mod tests {
         let mut state = SystemState::<Models>::new(&mut world);
         let ray = Ray3d::new(Vec3::new(2., 10., 0.), Dir3::NEG_Y);
         crate::loot_labels::work::take();
-        let hit = state
-            .get(&world)
-            .unwrap()
-            .select(ray, &view, IVec3::ZERO, true);
+        let hit = state.get(&world).unwrap().select(
+            ray,
+            &view,
+            &PreparedFloor::new(&view, IVec3::ZERO, true),
+        );
         let work = crate::loot_labels::work::take();
         assert!(matches!(hit, Some(Focus::Cell(cell)) if cell == at));
         assert_eq!(work.meshes, 65);
@@ -331,10 +344,11 @@ mod tests {
                 mesh.insert(LooseBounds);
             }
             let mut state = SystemState::<Models>::new(&mut world);
-            state
-                .get(&world)
-                .unwrap()
-                .select(ray, &view, IVec3::ZERO, true)
+            state.get(&world).unwrap().select(
+                ray,
+                &view,
+                &PreparedFloor::new(&view, IVec3::ZERO, true),
+            )
         };
         assert!(
             matches!(pick(false,false), Some(Focus::Cell(cell)) if cell == at),

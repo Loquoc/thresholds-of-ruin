@@ -545,8 +545,15 @@ impl Generator {
                 h.clone()
             },
         );
-        world.entity_mut(root).insert(rig);
         let mut models = self.library.prepared_models(&used);
+        if compact {
+            let shared = models
+                .iter()
+                .flat_map(|(_, model)| model.parts.iter().map(|part| part.mesh.id()))
+                .collect();
+            detail::thin_cloth(&world, &mut self.meshes, &rig, &shared);
+        }
+        world.entity_mut(root).insert(rig);
         if mode != Detail::Full {
             detail.extend(detail::prepare(
                 &mut world,

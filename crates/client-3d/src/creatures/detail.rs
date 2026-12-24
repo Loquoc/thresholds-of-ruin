@@ -1,5 +1,6 @@
 //! Distance detail for rigid and soft body surfaces on live creature rigs.
 //! Fitting, picking, animation and joint placement always use the authored model.
+mod merge;
 pub(super) mod rigid;
 use super::{BodySurface, Rig};
 use bevy::{
@@ -86,7 +87,7 @@ struct Reduced {
 /// Pack only final render copies. The worker keeps full precision for
 /// fitting and simplification. Half-float colors preserve dark gradients
 /// and bright pigments outside the normalized range.
-pub(super) fn pack_shading(mesh: &mut Mesh) {
+pub(crate) fn pack_shading(mesh: &mut Mesh) {
     if mesh.asset_usage != RenderAssetUsages::RENDER_WORLD {
         return;
     }
@@ -170,10 +171,60 @@ impl Clustering {
     }
 }
 
+/// How far compact levels may stray where a surface is plain. At a small
+/// device's usual zoom both stay under half a drawn pixel.
+const COMPACT_FAR_MERGE: f32 = 0.01;
+const COMPACT_MID_MERGE: f32 = 0.004;
+/// Welds what is finer than the merge needs, and little else: a wider cell
+/// would average a collar into the neck under it.
+const MERGE_GRID: Grid = Grid {
+    cell: 0.006,
+    min_reduction: 1,
+    min_triangles: 2048,
+    guard_islands: false,
+};
+/// Cloth keeps every vertex, but draws fewer triangles between them.
+const COMPACT_CLOTH_REACH: f32 = 0.05;
+/// Below this a part costs more to draw than its triangles do.
+const MERGE_TRIANGLES: usize = 256;
+
+/// Loose parts below this are left whole: each lighter copy takes memory.
+const COMPACT_PART_TRIANGLES: usize = 1024;
+
+fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
+    if !compact {
+        return grid_levels(mesh, false);
+    }
+    let full = mesh.indices()?.len() / 3;
+    if full < MERGE_TRIANGLES {
+        return None;
+    }
+    let started = std::time::Instant::now();
+    let base = clustered_mesh(mesh, MERGE_GRID);
+    let base = base.as_ref().unwrap_or(mesh);
+    let [mid, far] = merge::levels(base, [COMPACT_MID_MERGE, COMPACT_FAR_MERGE])?;
+    // A copy that saves less than half is not worth its memory.
+    let far = far.filter(|far| far.indices().unwrap().len() * 2 <= full * 3)?;
+    let far_indices = far.indices()?.len();
+    if crate::props::profile_builds() {
+        eprintln!(
+            "3d_merge triangles={full} base={} far={} mid={} ms={:.2}",
+            base.indices()?.len() / 3,
+            far_indices / 3,
+            mid.as_ref().map_or(0, |m| m.indices().unwrap().len() / 3),
+            started.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+    Some(Clustered {
+        mid: mid.filter(|m| m.indices().unwrap().len() > far_indices),
+        far,
+    })
+}
+
 /// Reduce each joint in its original space before any joining or packing.
 /// Both grids sample the source. The far pass estimates whether the
 /// intermediate grid can be widened without losing dense features.
-fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
+fn grid_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
     let far_policy = far_grid(mesh, compact);
     let far = clustered_mesh(mesh, far_policy)?;
     let full_triangles = mesh.indices()?.len() / 3;
@@ -263,7 +314,8 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
     let mut clusters = Vec::<Cluster>::new();
     let mut remap = Vec::with_capacity(positions.len());
     for ((&p, &n), &c) in positions.iter().zip(normals).zip(colors) {
-        if c[3] != 1.0 {
+        // Above one is a solid's contact shade; below it is seen through.
+        if c[3] < 1.0 {
             return None;
         }
         let p = Vec3::from_array(p);
@@ -437,6 +489,39 @@ pub(super) struct Sources {
     pub(super) batches: rigid::Cache,
 }
 
+/// Shorten the triangle lists of cloth that belongs to one rig alone. `shared`
+/// meshes serve several rigs and stay as they are.
+pub(super) fn thin_cloth(
+    world: &World,
+    meshes: &mut Assets<Mesh>,
+    rig: &Rig,
+    shared: &HashSet<AssetId<Mesh>>,
+) {
+    let mut waiting: Vec<_> = rig
+        .drape_roots()
+        .filter(|(_, kind)| *kind == "drapes")
+        .map(|(entity, _)| entity)
+        .collect();
+    let mut seen = HashSet::new();
+    while let Some(entity) = waiting.pop() {
+        if let Some(children) = world.get::<Children>(entity) {
+            waiting.extend(children.iter());
+        }
+        let Some(id) = world.get::<Mesh3d>(entity).map(|mesh| mesh.0.id()) else {
+            continue;
+        };
+        if shared.contains(&id) || !seen.insert(id) {
+            continue;
+        }
+        let thin = meshes
+            .get(id)
+            .and_then(|mesh| merge::thinned(mesh, COMPACT_FAR_MERGE, COMPACT_CLOTH_REACH));
+        if let (Some(indices), Some(mut mesh)) = (thin, meshes.get_mut(id)) {
+            mesh.insert_indices(indices);
+        }
+    }
+}
+
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
     world: &mut World,
@@ -457,13 +542,22 @@ pub(super) fn prepare(
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
     // Unlike rigid batching, this only swaps mesh handles on existing
     // entities. Shadowless bodies keep their material and draw order.
-    let mut surfaces = world.query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>), (
-        With<BodySurface>,
-        With<Aabb>,
-        Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
-        Without<crate::picking::LooseBounds>,
-    )>();
-    for (entity, mesh, skin) in surfaces.iter(world) {
+    // Compact devices also simplify hands, rags and leaves, which no body
+    // batch holds.
+    let mut surfaces = world
+        .query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>, Has<BodySurface>), (
+            With<Aabb>,
+            Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
+            Without<crate::picking::LooseBounds>,
+        )>();
+    for (entity, mesh, skin, body) in surfaces.iter(world) {
+        let dense = || {
+            let indices = meshes.get(&mesh.0).and_then(|mesh| mesh.indices());
+            indices.is_some_and(|i| i.len() / 3 >= COMPACT_PART_TRIANGLES)
+        };
+        if !body && !(clustering.compact && skin.is_none() && dense()) {
+            continue;
+        }
         // Only cached ModelParts carry the fixed soft-body palette.
         if cached.get(&mesh.0.id()) == Some(&skin.is_some())
             && skin.is_none_or(|skin| skin.joints.len() == 4)
@@ -762,6 +856,7 @@ pub(crate) fn update(
 ) {
     let projection = view.single().ok().and_then(ScreenScale::new);
     let lod_scale = profile.as_deref().map_or(1.0, |p| p.lod_scale);
+    let player_lod = profile.as_deref().and_then(|p| p.player_lod);
     let owner = portrait.and_then(|p| p.owner);
     for (id, mut rig, transform, body) in &mut actors {
         if rig.detail.parts.is_empty() {
@@ -774,11 +869,13 @@ pub(crate) fn update(
                 pixels = view.pixels(center, rig.scale);
             }
         }
-        if body.own {
-            let next = rig.detail.level.player(pixels);
-            rig.detail.apply(next, &mut meshes);
-        } else {
-            rig.detail.select(pixels * lod_scale, &mut meshes);
+        match player_lod {
+            None if body.own => {
+                let next = rig.detail.level.player(pixels);
+                rig.detail.apply(next, &mut meshes);
+            }
+            Some(scale) if body.own => rig.detail.select(pixels * scale, &mut meshes),
+            _ => rig.detail.select(pixels * lod_scale, &mut meshes),
         }
     }
 }

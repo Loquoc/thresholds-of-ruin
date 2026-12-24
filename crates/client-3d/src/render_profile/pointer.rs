@@ -49,6 +49,9 @@ fn normalize_touches(
 #[derive(Default)]
 struct MultiTouch {
     held: Option<u64>,
+    /// A finger that landed in the frame another lifted. At a tablet's frame
+    /// rate quick taps overlap this way, and each one is still a tap.
+    next: Option<(u64, Vec2)>,
     gesture: Option<Gesture>,
 }
 
@@ -68,7 +71,11 @@ fn touch(
     mut state: Local<MultiTouch>,
     drag: Option<ResMut<crate::drag::DragState>>,
 ) {
-    if state.held.is_none() && state.gesture.is_none() && touches.iter().next().is_none() {
+    if state.held.is_none()
+        && state.next.is_none()
+        && state.gesture.is_none()
+        && touches.iter().next().is_none()
+    {
         return;
     }
     let Ok(mut window) = windows.single_mut() else {
@@ -81,6 +88,7 @@ fn touch(
     if let Some(id) = state.held {
         if pair.1.is_some() || touches.just_canceled(id) {
             state.held = None;
+            state.next = None;
             mouse.reset(MouseButton::Left);
             if let Some(mut drag) = drag {
                 *drag = default();
@@ -128,13 +136,26 @@ fn touch(
 
     match state.held {
         None => {
-            if let Some(finger) = touches.iter_just_pressed().next() {
-                state.held = Some(finger.id());
-                window.set_cursor_position(Some(finger.position()));
+            let landed = state
+                .next
+                .take()
+                .filter(|(id, _)| !touches.just_canceled(*id))
+                .or_else(|| {
+                    let finger = touches.iter_just_pressed().next()?;
+                    Some((finger.id(), finger.position()))
+                });
+            if let Some((id, point)) = landed {
+                state.held = Some(id);
+                window.set_cursor_position(Some(point));
                 mouse.press(MouseButton::Left);
             }
         }
-        Some(id) => match touches.get_pressed(id) {
+        // Android gives the next tap the same finger id. A held finger that
+        // lands again lifted in between, however short the gap.
+        Some(id) => match touches
+            .get_pressed(id)
+            .filter(|_| !touches.just_pressed(id))
+        {
             Some(finger) => {
                 let point = finger.position();
                 if window.cursor_position() != Some(point) {
@@ -144,6 +165,11 @@ fn touch(
             None => {
                 mouse.release(MouseButton::Left);
                 state.held = None;
+                // The release needs a frame of its own before the next press.
+                state.next = touches
+                    .iter_just_pressed()
+                    .next()
+                    .map(|finger| (finger.id(), finger.position()));
             }
         },
     }
@@ -219,6 +245,56 @@ mod tests {
             let mouse = app.world().resource::<ButtonInput<MouseButton>>();
             assert!(!mouse.pressed(MouseButton::Left));
             assert!(!mouse.just_released(MouseButton::Left));
+        }
+    }
+
+    #[test]
+    fn a_tap_landing_in_the_frame_another_lifts_is_still_pressed() {
+        // The same finger id is what Android reports for successive taps.
+        for (second, lifts) in [(1, false), (1, true), (2, false), (2, true)] {
+            let mut app = App::new();
+            app.add_plugins(InputPlugin);
+            install(&mut app);
+            let window = app
+                .world_mut()
+                .spawn((Window::default(), PrimaryWindow))
+                .id();
+            let touch = |app: &mut App, id, phase, x| {
+                app.world_mut().write_message(TouchInput {
+                    window,
+                    phase,
+                    position: Vec2::new(x, 50.),
+                    id,
+                    force: None,
+                });
+            };
+            touch(&mut app, 1, TouchPhase::Started, 10.);
+            app.update();
+            // One slow frame holds the lift, the next tap, and maybe its lift.
+            touch(&mut app, 1, TouchPhase::Ended, 10.);
+            touch(&mut app, second, TouchPhase::Started, 90.);
+            if lifts {
+                touch(&mut app, second, TouchPhase::Ended, 90.);
+            }
+            app.update();
+            let mouse = app.world().resource::<ButtonInput<MouseButton>>();
+            assert!(mouse.just_released(MouseButton::Left), "first tap lifts");
+            app.update();
+            let mouse = app.world().resource::<ButtonInput<MouseButton>>();
+            assert!(mouse.just_pressed(MouseButton::Left), "second tap lands");
+            let at = app
+                .world()
+                .get::<Window>(window)
+                .unwrap()
+                .cursor_position()
+                .unwrap();
+            assert_eq!(at.x, 90.);
+            if !lifts {
+                touch(&mut app, second, TouchPhase::Ended, 90.);
+            }
+            app.update();
+            let mouse = app.world().resource::<ButtonInput<MouseButton>>();
+            assert!(mouse.just_released(MouseButton::Left), "second tap lifts");
         }
     }
 

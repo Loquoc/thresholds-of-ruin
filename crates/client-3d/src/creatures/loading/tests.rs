@@ -1561,7 +1561,9 @@ fn spectral_distance_meshes_reduce_work_without_changing_optics_or_cloth() {
                         .id(),
                     material
                 );
-                if pixels == 200. || world.get::<BodySurface>(part).is_none() {
+                // Only compact devices simplify dense rags as well.
+                let fixed = mode == Detail::Batched && world.get::<BodySurface>(part).is_none();
+                if pixels == 200. || fixed {
                     assert_eq!(mesh, full);
                 }
                 triangles += world
@@ -1904,4 +1906,52 @@ fn generic_prewarm_stops_at_watermark_and_evicts_off_palette_first() {
     assert!(generics.has(CreatureModel::Orc));
     // Now back below watermark: Bat becomes eligible to warm.
     assert_eq!(generics.next_to_warm(), Some(CreatureModel::Bat));
+}
+
+#[test]
+fn every_layout_a_creature_uses_was_drawn_before_play() {
+    let layout = |mesh: &Mesh| {
+        let mut layout: Vec<_> = mesh
+            .attributes()
+            .map(|(attribute, values)| {
+                (
+                    attribute.name,
+                    bevy::render::render_resource::VertexFormat::from(values),
+                )
+            })
+            .collect();
+        layout.sort_by_key(|(name, _)| *name);
+        layout
+    };
+    let warm: Vec<_> = crate::warm_up::swatch_layouts()
+        .iter()
+        .map(|(mesh, _)| layout(mesh))
+        .collect();
+    let mut generator = generator(&world());
+    for model in [
+        CreatureModel::Hobgoblin,
+        CreatureModel::Emu,
+        CreatureModel::Snake,
+        CreatureModel::Phantom,
+        CreatureModel::Dragon,
+        CreatureModel::Nymph,
+        CreatureModel::Vampire,
+        CreatureModel::Human,
+    ] {
+        for mode in [Detail::Batched, Detail::CompactBatched] {
+            let prepared = generator.prepare_with_detail(&Look::of(model, 0), mode);
+            assert!(!prepared.meshes.is_empty());
+            for (_, mesh) in &prepared.meshes {
+                let mut packed = mesh.clone();
+                pack_shading(&mut packed);
+                for mesh in [mesh, &packed] {
+                    assert!(
+                        warm.contains(&layout(mesh)),
+                        "{model:?} draws a layout the warm-up never does: {:?}",
+                        layout(mesh)
+                    );
+                }
+            }
+        }
+    }
 }

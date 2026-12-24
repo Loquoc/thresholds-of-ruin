@@ -281,6 +281,11 @@ fn build_batch(
     (handle, geometry.unwrap_or(Geometry::Fixed(None)))
 }
 
+/// One part with the joint format of an assembled batch.
+pub(crate) fn joined(part: &Mesh) -> Mesh {
+    join(std::iter::once(part))
+}
+
 fn join<'a>(mut parts: impl Iterator<Item = &'a Mesh>) -> Mesh {
     let mut mesh = parts.next().expect("nonempty rigid batch").clone();
     let mut indices = vec![[0u16; 4]; mesh.count_vertices()];

@@ -416,6 +416,7 @@ fn app(model: CreatureModel) -> App {
             mixed_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
+            atlas: None,
         })
         .add_systems(Update, (project, creatures::loading::poll).chain());
     app
@@ -696,6 +697,55 @@ fn project_terrain(
         &mut cave_materials,
         &view.0,
     );
+    // Settle the rock at once; spreading it over frames has its own test.
+    publish_chunks(
+        &mut commands,
+        &mut game,
+        &mut palette,
+        &mut meshes,
+        &mut cave_materials,
+        usize::MAX,
+    );
+}
+
+#[test]
+fn a_newly_seen_room_is_meshed_over_several_frames_nearest_first() {
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    update(&mut app);
+    let chunk = |n: i32| IVec3::new(n * crate::cave::CHUNK, 0, 0);
+    let mut game = app.world_mut().resource_mut::<Game>();
+    for n in 0..40 {
+        game.cave.solids.insert(
+            chunk(n),
+            Solid {
+                seen: true,
+                lit: true,
+                key: n as u64,
+            },
+        );
+        game.pending_chunks.insert(IVec3::new(n, 0, 0));
+    }
+    let mut stream = Schedule::default();
+    stream.add_systems(stream_chunks);
+    let mut waiting = 40;
+    let mut frames = 0;
+    while waiting > 0 {
+        stream.run(app.world_mut());
+        let game = app.world().resource::<Game>();
+        let left = game.pending_chunks.len();
+        assert!((1..=8).contains(&(waiting - left)), "one bounded batch");
+        // Everything still waiting lies beyond everything already meshed.
+        assert!(game
+            .pending_chunks
+            .iter()
+            .all(|chunk| chunk.x >= 40 - left as i32));
+        waiting = left;
+        frames += 1;
+    }
+    assert!(frames >= 5);
+    stream.run(app.world_mut());
+    assert!(app.world().resource::<Game>().pending_chunks.is_empty());
 }
 
 #[test]

@@ -540,8 +540,13 @@ fn colored_triangles(mesh: &Mesh) -> Vec<([Vec3; 3], [u32; 4])> {
         .into_iter()
         .zip(indices.as_chunks::<3>().0.iter())
         .map(|(t, ids)| {
-            let pigment = colors[ids[0]].map(f32::to_bits);
-            assert!(ids.iter().all(|i| colors[*i].map(f32::to_bits) == pigment));
+            // Alpha holds each corner's own contact shade, not pigment.
+            let paint = |i: usize| {
+                let [red, green, blue, _] = colors[i];
+                [red, green, blue, 1.0].map(f32::to_bits)
+            };
+            let pigment = paint(ids[0]);
+            assert!(ids.iter().all(|i| paint(*i) == pigment));
             (t, pigment)
         })
         .collect()

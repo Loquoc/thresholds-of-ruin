@@ -29,6 +29,7 @@ pub use uniform::SurfaceParams;
 
 pub const SHADER: Handle<Shader> = uuid_handle!("9f4c2e1b-7a3d-4e8c-b51a-6d2f8c4e9a12");
 const MODEL_VERTEX: Handle<Shader> = uuid_handle!("46c6a358-e767-4510-bd70-090f566a3049");
+const LAMPLIGHT: Handle<Shader> = uuid_handle!("0d7f3c52-1be8-4f96-a2c4-7e95b8d06f1a");
 
 /// CPU-deformed surfaces retain the original sample point. Rigid and GPU-skinned
 /// meshes already have it in their ordinary position attribute.
@@ -316,6 +317,16 @@ impl SurfaceRecipe {
         Self::ALL.iter().find(|recipe| recipe.name == name)
     }
 
+    /// How strongly the light from behind catches this surface's outline.
+    /// Spirits and glass already glow at theirs.
+    fn edge_light(self) -> f32 {
+        match self.kind {
+            SurfaceKind::Spectral | SurfaceKind::Glass | SurfaceKind::Emissive => 0.0,
+            SurfaceKind::Metal => 0.7,
+            _ => 0.55,
+        }
+    }
+
     pub fn to_standard_material(self) -> StandardMaterial {
         let alpha_mode = if self.alpha < 0.999 {
             AlphaMode::Blend
@@ -353,7 +364,7 @@ impl SurfaceRecipe {
                 self.roughness_variation,
                 self.albedo_variation,
             ),
-            finish: Vec4::new(self.rim_strength, self.wear, 0.0, 0.0),
+            finish: Vec4::new(self.rim_strength, self.wear, self.edge_light(), 0.0),
         }
     }
 
@@ -464,6 +475,33 @@ fn register_shaders(app: &mut App) {
     load_internal_asset!(app, crate::cave::SHADER, "cave.wesl", Shader::from_wesl);
     load_internal_asset!(app, SHADER, "model.wesl", Shader::from_wesl);
     load_internal_asset!(app, MODEL_VERTEX, "model_vertex.wesl", Shader::from_wesl);
+    // The other shaders import this one by name.
+    let library = Shader::from_wesl(
+        include_str!("lamps.wesl"),
+        "embedded://tor_client_3d/lamps.wesl",
+    );
+    app.world_mut()
+        .resource_mut::<Assets<Shader>>()
+        .insert(&LAMPLIGHT, library)
+        .expect("a fixed handle is always free");
+}
+
+/// Compact figures compute the cavern's reflections instead of sampling them.
+/// Changing one side alone would light the tablet's figures differently.
+#[cfg(test)]
+#[test]
+fn compact_figures_reflect_the_cavern_that_the_cube_paints() {
+    let shader = include_str!("model.wesl");
+    for tint in [CAVERN_ROCK, CAVERN_TORCH, CAVERN_CEILING, CAVERN_FLOOR] {
+        let [r, g, b] = tint.to_array();
+        let written = format!("vec3({r}, {g}, {b})");
+        assert!(shader.contains(&written), "{written}");
+    }
+    assert!(shader.contains("horizon * (0.65 + 0.35 * back)"));
+    // The cube's faces and the shader agree on which way is back.
+    let sideways = cavern_radiance(Vec3::X, 1.0);
+    assert!(cavern_radiance(Vec3::Z, 1.0).x > sideways.x);
+    assert_eq!(cavern_radiance(Vec3::NEG_Z, 1.0), sideways);
 }
 
 #[cfg(test)]
@@ -473,7 +511,7 @@ fn embedded_material_shaders_resolve_engine_imports() {
     app.init_resource::<Assets<Shader>>();
     register_shaders(&mut app);
     let shaders = app.world().resource::<Assets<Shader>>();
-    assert_eq!(shaders.len(), 3);
+    assert_eq!(shaders.len(), 4);
     for id in [crate::cave::SHADER, SHADER, MODEL_VERTEX] {
         let shader = shaders.get(&id).unwrap();
         assert!(shader.path.ends_with(".wesl"));
@@ -489,6 +527,8 @@ impl Plugin for ProceduralMaterialPlugin {
     fn build(&self, app: &mut App) {
         register_shaders(app);
         stream::install(app);
+        crate::cave::atlas::paint::install(app);
+        crate::lamps::install(app);
         app.add_plugins((
             MaterialPlugin::<crate::cave::CaveMaterial>::default(),
             MaterialPlugin::<ModelMaterial>::default(),
@@ -559,19 +599,30 @@ pub(crate) fn grey_mist_sky() -> Image {
     })
 }
 
+/// The light the cavern sends from each direction: rock, a ring of torchlight at
+/// eye level, a cool ceiling and a dim floor. `model.wesl` evaluates the same
+/// numbers for compact figures.
+const CAVERN_ROCK: Vec3 = Vec3::new(0.021, 0.02275, 0.02975);
+const CAVERN_TORCH: Vec3 = Vec3::new(0.32, 0.25, 0.19);
+const CAVERN_CEILING: Vec3 = Vec3::new(0.14, 0.18, 0.28);
+const CAVERN_FLOOR: Vec3 = Vec3::new(0.05, 0.045, 0.04);
+
+fn cavern_radiance(dir: Vec3, blur: f32) -> Vec3 {
+    let up = dir.y;
+    let horizon = (1.0 - up.abs()).powf(1.8 - 0.8 * blur);
+    CAVERN_ROCK
+        + CAVERN_TORCH * horizon * (0.65 + 0.35 * dir.z.max(0.0))
+        + CAVERN_CEILING * up.max(0.0)
+        + CAVERN_FLOOR * (-up).max(0.0)
+}
+
 /// Startup-baked cavern cubemap for subtle torch-amber and slate-blue IBL
 /// reflections on metals, leather, chitin, and glass.
 pub(crate) fn cavern_environment_light(images: &mut Assets<Image>) -> EnvironmentMapLight {
     let sample_cavern = |dir: Vec3, mip_blur: f32| -> [u8; 4] {
         // Balanced warm torch-amber horizon with cool slate-blue cavern bounce
         // so silver/steel read cool-neutral while gold/copper stay rich.
-        let up = dir.y;
-        let horizon = (1.0 - up.abs()).powf(1.8 - 0.8 * mip_blur);
-        let torch = Vec3::new(0.32, 0.25, 0.19) * horizon * (0.65 + 0.35 * dir.z.max(0.0));
-        let ceiling = Vec3::new(0.14, 0.18, 0.28) * up.max(0.0);
-        let floor = Vec3::new(0.05, 0.045, 0.04) * (-up).max(0.0);
-        let base = Vec3::new(0.06, 0.065, 0.085) * 0.35;
-        let linear = base + torch + ceiling + floor;
+        let linear = cavern_radiance(dir, mip_blur);
         let to_srgb = |c: f32| -> u8 {
             let s = c.clamp(0.0, 1.0).powf(1.0 / 2.2);
             (s * 255.0).round() as u8
