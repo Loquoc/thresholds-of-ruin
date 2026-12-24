@@ -17,7 +17,7 @@ COLUMNS, ROWS = 3, 3
 SLOT_WIDTH, SLOT_HEIGHT = 26, 7
 Point = tuple[int, int]
 # A known room next door already has some way in, and a side that shows a doorway rarely has another.
-FILLED_SIDE_WEIGHT = 0.25
+FILLED_SIDE_WEIGHT = 0.03
 OPENED_SIDE_WEIGHT = 0.3
 
 

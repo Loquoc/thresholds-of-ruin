@@ -5554,6 +5554,42 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     player.admitted(turn, action)
                 self.assertEqual(player.choose(turn), (None, "no_disclosed_route"))
 
+    def test_last_resort_searches_between_walks_across_the_known_floor(self):
+        cells = [cell(f"floor{x}", x) for x in range(8)]
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=4)
+        kinds = []
+        nutrition = {"kind": "required", "maximum": 2000, "unit_ticks": 100, "elapsed": 0, "hunger": "nourished",
+                     "reserve": 1000}
+        with (patch.object(player, "search", return_value=None),
+              patch.object(player, "search_promising_site", return_value=None),
+              patch.object(player, "search_at_sites", return_value=None)):
+            at = 0
+            for tick in range(0, 2_400, 100):
+                squares = [{**square, "position": {**square["position"], "x": x - at}} for x, square in enumerate(cells)]
+                turn = search_turn(squares, tick=tick, stats={"nutrition": nutrition})
+                player.observe(turn)
+                player.maps[4].visited.update(player.maps[4].cells)
+                action, reason = player.explore(turn, player.maps[4], returning=False)
+                self.assertEqual(reason, "search")
+                kinds.append(type(action))
+                if isinstance(action, Move):
+                    at += action.direction.offset[0]
+        self.assertGreaterEqual(kinds.count(UseAbility), 3)
+        self.assertGreater(kinds.count(Move), kinds.count(UseAbility))
+
+    def test_stairs_seen_beyond_a_sealed_area_do_not_end_the_search(self):
+        # A teleport can put the player behind a hidden door after it has already found the way down.
+        turn = search_turn([cell("here"), cell("wall", 1, wall=True), cell("west", -1),
+                            cell("north", y=-1), cell("south", y=1), cell("stairs", 5, down=True)])
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=4)
+        player.observe(turn)
+        memory = player.maps[4]
+        memory.visited.update(memory.cells)
+        player.search_history.admissions.update(dict.fromkeys(memory.cells, 6))
+        player.search_history.admissions["here"] = 3
+        player.search_history.wall_searches["wall"] = 3
+        self.assertEqual(player.explore(turn, memory, returning=False), (UseAbility(turn.abilities[0]), "search"))
+
     def test_missing_descent_allows_extra_searches_with_a_foe_outside_contact(self):
         cells = [cell("here", up=True), cell("wall", 1, wall=True), cell("west", -1),
                  cell("north", y=-1), cell("south", y=1), cell("far", -2)]

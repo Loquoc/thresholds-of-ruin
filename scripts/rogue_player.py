@@ -2191,7 +2191,9 @@ class Adventurer:
             if mapping := offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ):
                 return mapping, "map_floor"
         here = memory.coordinates(turn.cell.key) if turn.cell else None
-        if here is not None and not returning and not memory.stairs(Direction.DOWN):
+        # A teleport can leave the player sealed off from stairs already seen, which is no better than not knowing them.
+        cut_off = turn.cell is None or memory.distance(turn.cell.key, memory.stairs(exit_direction)) is None
+        if here is not None and not returning and cut_off:
             if decision := self.search_promising_site(turn, memory):
                 return decision
             if likely := hidden_doorway_walls(memory, here[0]):
@@ -2204,11 +2206,7 @@ class Adventurer:
         if scroll is not None:
             return scroll
         # A stairless arrival can leave the player on either leg without a known exit.
-        missing_exit = not memory.stairs(exit_direction) or (
-            returning and turn.cell is not None
-            and memory.distance(turn.cell.key, memory.stairs(Direction.UP)) is None
-        )
-        if missing_exit and not any(turn.in_contact(foe) for foe in turn.hostiles):
+        if cut_off and not any(turn.in_contact(foe) for foe in turn.hostiles):
             if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=6):
                 return decision
             # Retry corridor dead ends before scanning overlooked wall faces.
@@ -2245,7 +2243,8 @@ class Adventurer:
             return Wait(), "hold_position"
         # Keep looking while there is any food. A wall that has resisted every pass can still hide a door.
         if turn.nutrition is not None and turn.nutrition.reserve > -600 and (ability := self.ready_search(turn)):
-            if self.walk_goal is not None and (step := self.walk_away(turn)):
+            # Search at the end of each walk. Asking for the next step there would only choose another walk.
+            if self.walk_goal not in (None, turn.cell.key) and (step := self.walk_away(turn)):
                 return step, "search"
             self.walk_away(turn)
             return ability, "search"
