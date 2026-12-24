@@ -13,8 +13,8 @@ sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
 from tor_client_bot import Direction, FloorMap, Move  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
-from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, doorway_weights,  # noqa: E402
-                          frontier_scores, hidden_doorway_walls, leftover_value, mapped_rooms)
+from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, corridor_bends,  # noqa: E402
+                          doorway_weights, frontier_scores, hidden_doorway_walls, leftover_value, mapped_rooms)
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
@@ -501,6 +501,51 @@ class LayoutTests(unittest.TestCase):
         memory = memory_of(cells)
         self.assertIsNone(SearchHistory().promising_site(turn, memory))
         self.assertEqual(SearchHistory().promising_site(turn, memory, thorough=True), "0,0")
+
+    def bent_corridor(self, *, room_in_the_corner):
+        """One corridor runs east and one north from a bend, which lies in the south-west slot of the floor."""
+        halls = {(x, 17) for x in range(10, 40)} | {(10, y) for y in range(13, 17)}
+        cells = {f"{x},{y}": tile(x, y) for x, y in halls}
+        for x, y in halls:
+            for dx, dy in product((-1, 0, 1), repeat=2):
+                cells.setdefault(f"{x + dx},{y + dy}", tile(x + dx, y + dy, wall=True))
+        for room in ((3, 8, 14, 12), (40, 15, 48, 19)) + (((3, 15, 8, 19),) if room_in_the_corner else ()):
+            cells |= {square["key"]: square for square in self.room(room[0], room[1], room[2] - room[0] + 1,
+                                                                     room[3] - room[1] + 1)
+                      if square["key"] not in cells or cells[square["key"]]["wall"]}
+        cells["77,0"] = tile(77, 0, wall=True)
+        return [{**square, "position": {**square["position"], "x": square["position"]["x"] - 10,
+                                        "y": square["position"]["y"] - 17}} for square in cells.values()]
+
+    def test_a_corridor_bend_without_a_room_can_hide_the_way_into_one(self):
+        # Two corridors meet at the bend on their way to a room. With its door hidden, only the bend shows.
+        memory = memory_of(self.bent_corridor(room_in_the_corner=False))
+        self.assertEqual({key: set(walls) for key, (walls, _) in corridor_bends(memory, 0).items()},
+                         {"10,17": {"9,17", "10,18"}})
+        self.assertEqual(corridor_bends(memory_of(self.bent_corridor(room_in_the_corner=True)), 0), {})
+
+    def test_the_player_searches_a_bend_after_likelier_places(self):
+        cells = self.bent_corridor(room_in_the_corner=False)
+        turn, memory, history = player_turn(cells), memory_of(cells), SearchHistory()
+        bend = {"9,17", "10,18"}
+        others = {key: 0.001 for key, square in memory.cells.items() if square.wall and key not in bend}
+        history.missed.update(others)
+        self.assertEqual(history.promising_site(turn, memory), "10,17")
+        history.missed.update(dict.fromkeys(bend, 0.001))
+        self.assertIsNone(history.promising_site(turn, memory))
+
+    def test_a_staircase_square_is_searched_for_the_door_beside_it(self):
+        # In the dark a wall is felt only from the square beside it, which here holds the stairs.
+        stairs = "4,3"
+        cells = [{**square, "position": {**square["position"], "x": square["position"]["x"] - 1,
+                                         "y": square["position"]["y"] - 1},
+                  "stairs_up": square["key"] == stairs, "lit": False}
+                 for square in [*self.room(0, 0, 9, 5), tile(77, 20, wall=True)]]
+        turn, memory, history = player_turn(cells), memory_of(cells), SearchHistory()
+        history.missed.update({key: 1e-9 for key, square in memory.cells.items() if square.wall and key != "4,4"})
+        for thorough in (False, True):
+            with self.subTest(thorough=thorough):
+                self.assertEqual(history.promising_site(turn, memory, thorough=thorough), stairs)
 
     def test_a_sealed_floor_is_searched_thoroughly_before_the_blind_sweeps(self):
         cells = [{**square, "lit": True} for square in self.room(-3, -2, 7, 5)]

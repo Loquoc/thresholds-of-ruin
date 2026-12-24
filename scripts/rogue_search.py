@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Self
 
 from rogue_activity import receipt_history_expired
-from rogue_layout import doorway_weights, frontier_scores, mapped_rooms
+from rogue_layout import corridor_bends, doorway_weights, frontier_scores, mapped_rooms
 from tor_client_bot import ActivityPhase, Cell, FloorMap, RememberedCell, Result, Turn
 
 
@@ -321,10 +321,15 @@ class SearchHistory:
                 for wall in walls:
                     weights[wall] = max(weights.get(wall, 0.0), DEAD_END_WEIGHT / len(walls))
         beside_walls = {}
+        for key, (walls, chance) in corridor_bends(memory, here[0]).items():
+            if key in distances:
+                beside_walls[key] = walls
+                for wall in walls:
+                    weights[wall] = max(weights.get(wall, 0.0), chance)
         if thorough:
-            for key, (cell, _) in distances.items():
+            for key in distances:
                 walls = [wall.key for wall in memory.adjacent(key) if wall.wall]
-                if walls and key not in ends and not cell.stairs_up and not cell.stairs_down:
+                if walls and key not in ends:
                     beside_walls[key] = walls
                     for wall in walls:
                         weights[wall] = max(weights.get(wall, 0.0), STRAY_DOOR_WEIGHT)
@@ -359,7 +364,7 @@ class SearchHistory:
                 continue
             for key in room.squares & distances.keys():
                 site = distances[key][0]
-                if site.stairs_up or site.stairs_down or key in ends:
+                if key in ends:
                     continue
                 if site.lit:
                     _, x, y = memory.coordinates(key)

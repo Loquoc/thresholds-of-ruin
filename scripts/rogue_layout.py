@@ -21,6 +21,8 @@ FILLED_SIDE_WEIGHT = 0.03
 OPENED_SIDE_WEIGHT = 0.3
 # How far to trust the exits that the corridor rule predicts over the rest of the same wall.
 SURE_EXIT_WEIGHT = 0.9
+# Chance that a corridor corner in a slot without a room hides a door at one given wall.
+BEND_WEIGHT = 0.04
 # A small unmapped remnant is worth this many extra steps in all, shared by its frontier squares.
 LONE_REMNANT_VALUE = 3.0
 # Frontier squares this close together belong to one remnant.
@@ -254,6 +256,39 @@ def doorway_weights(memory: FloorMap, component: int, reachable: Set[str] | None
         for wall, weight in found.items():
             weights[wall] = max(weights.get(wall, 0.0), weight)
     return {wall: weight for wall, weight in weights.items() if weight > 0}
+
+
+def corridor_bends(memory: FloorMap, component: int) -> dict[str, tuple[list[str], float]]:
+    """Corridor corners in slots that show no room, with the walls that carry each arm straight on and their odds.
+
+    An omitted room leaves its corridors meeting in the open. Two corridors that meet just outside a room whose
+    door is hidden look the same.
+    """
+    corners = {}
+    rooms = mapped_rooms(memory, component)
+    in_rooms = {key for room in rooms for key in room.squares}
+    for key, cell in memory.cells.items():
+        at = memory.coordinates(key)
+        if cell.wall or at is None or at[0] != component or key in in_rooms:
+            continue
+        sides = {}
+        for neighbor in memory.adjacent(key):
+            if (beside := memory.coordinates(neighbor.key)) is not None:
+                sides[beside[1] - at[1], beside[2] - at[2]] = neighbor
+        arms = [facing for facing, neighbor in sides.items() if not neighbor.wall]
+        if len(sides) == 4 and len(arms) == 2 and arms[0] != (-arms[1][0], -arms[1][1]):
+            corners[key] = at[1:], [sides[-dx, -dy].key for dx, dy in arms]
+    if not corners:
+        return {}
+    layouts = spread_layouts(stair_prospects(memory, component))
+    filled = [{room.slot(origin) for room in rooms} for origin in layouts]
+    bends = {}
+    for key, ((x, y), walls) in corners.items():
+        empty = sum(((x - left) // SLOT_WIDTH, (y - top) // SLOT_HEIGHT) not in slots
+                    for (left, top), slots in zip(layouts, filled))
+        if 2 * empty > len(layouts):
+            bends[key] = walls, BEND_WEIGHT * empty / len(layouts)
+    return bends
 
 
 def _gap(value: int, low: int, high: int) -> int:

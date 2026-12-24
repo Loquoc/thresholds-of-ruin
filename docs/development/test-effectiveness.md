@@ -3781,6 +3781,12 @@ A new regression for the persistent search first passed with that search disable
 because later stages reached the same answer. It now checks that the search runs
 before them, and fails without it.
 
+Two more search defects came from a stalled game and a generated floor: hidden
+doors at corridor bends and beside a staircase were never offered as places to
+search. Each has a unit regression that failed first. Neither was found by a test.
+One live test of the older sweep then went stale. It relied on the staircase being
+excluded to keep the newer ranking out of the way, and now turns that ranking off.
+
 Running `test_rogue_o_matic.py` directly executes no tests, because the file has
 no entry point, and the command still succeeds. Earlier passes reported that way
 during this work were empty. Run it through `unittest` and check the test count.

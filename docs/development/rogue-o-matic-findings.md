@@ -3391,3 +3391,39 @@ to recorded games (about 50,000). It has no monsters, items, traps or mazes.
 Values are mean ticks per floor. The search gain at depth 12 comes from one floor
 that fell from 550,000 ticks to 136,000. The other floors did not change, so it
 says little about the average. The exploration floors were not used for tuning.
+
+This revision and the merged bot (`c46725ea`) then played seeds 86001–86020,
+which had not been used before.
+
+| | Merged | Revised |
+| --- | --- | --- |
+| Victories | 6 | 9 |
+| Reached the Amulet | 7 | 11 |
+| Mean deepest floor | 21.9 | 23.3 |
+| Median deepest floor | 24 | 26 |
+| Search ticks per floor | 6,100 | 3,500 |
+| Exploration ticks per floor, floors 1–14 | 35,900 | 34,000 |
+| Floors with over 40,000 search ticks | 12 | 5 |
+| Games starved | 5 | 3 |
+
+Long searches are clearly rarer. The other differences are not conclusive: the
+paired gain in deepest floor averages 1.5 with a standard error of 1.1. On seeds
+85001–85020 the version with the middle-line model won 7 games and the version
+before it won 9, which is just as compatible with no change.
+
+- **Doors at corridor bends.** Both bots starved on floor 8 of seed 86017 after
+  about 300,000 ticks of searching. A replay recorded the map. The stairs were in
+  a room whose only door was hidden at a corridor bend. Two corridors meet there
+  on the way in, and with the door hidden the bend looks like the junction an
+  omitted room leaves. The model gave bends no chance at all. A bend in a slot
+  with no known room now counts as a place to search. About 3% of generated
+  floors hide the stairs this way.
+- **Doors beside a staircase.** In the dark a hidden door can be felt only from
+  the square next to it. The site ranking never offered staircase squares, so a
+  door beside the stairs could not be found by it. One generated floor went
+  unsolved for 567,000 ticks for this reason. Staircase squares now count.
+
+On 400 generated floors with the stairs behind a hidden door, these two fixes
+changed mean search time from 9,500 to 9,100 ticks. That is a small gain on
+average. Their purpose is to remove floors that could never be solved. The games
+in the table above were played before both fixes.

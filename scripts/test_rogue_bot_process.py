@@ -1735,6 +1735,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     player.search_history.wall_searches.update({key: 2 for key in walls(east) | walls(west)})
     # Rank the sites on their own merits, without the floor plan pointing at one wall.
     rogue_player.hidden_doorway_walls = lambda memory, component: frozenset()
+    player.search_promising_site = lambda *args, **options: None
     # V2: sites whose wall faces are still unmapped are swept before better-covered sites.
     step, reason = player.choose(turn)
     assert (step, reason) == (Move(Direction.WEST), "search"), (step, reason)
