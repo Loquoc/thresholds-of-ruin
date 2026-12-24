@@ -3442,3 +3442,26 @@ Black unicorns appear in about half of the late deaths, but rarely kill alone. I
 80 recorded games the bot met one 334 times. It died in 3 of 231 encounters with
 no other monster in view, and in 13 of 103 with company. The open problem is a
 fight against two strong monsters, often after a long run has drawn in the second.
+
+### Two strong monsters (seeds 88001–88020)
+
+- **Pinned between two foes.** With a strong monster on each side in a corridor
+  the planner refuses the fight and no route leads out. A later rule then struck
+  back and kept unknown wands and scrolls until Health was nearly gone. The bot
+  now uses them, and any known teleport scroll, while it is still healthy. This
+  position was reproduced in a test. Recorded games do not store positions, so
+  how many deaths it explains is unknown.
+
+On 20 new seeds the version with this change won 8 games and the one before it
+won 6, which is no evidence either way. The bot used magic nine times above half
+Health with two foes in contact and lived each time, against once before. Deaths
+in fights with two strong monsters did not fall: 8 in 104, against 8 in 111.
+
+- **Turning on a lone pursuer.** Those deaths often began as a run from one black
+  unicorn at full Health. In 120 games the bot met a lone one 386 times while
+  healthy. It died in none of the 250 meetings without a run, and in 14 of the 51
+  with more than 20 steps of running. Another monster joined in 35 of those 51. Harder fights
+  cause longer runs, so not all of that gap comes from running. The bot now turns
+  on a lone pursuer after 8 steps rather than 40, if it expects to win for under
+  three quarters of its Health. It then keeps fighting when wounded, where it
+  used to run again after the first blow.

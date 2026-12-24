@@ -19,7 +19,7 @@ from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
 from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory  # noqa: E402
-from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
+from rogue_tactics import ROOTED_TICKS, FoeClocks, Footwork, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
 
 
 def catalog_species() -> dict[str, dict]:
@@ -235,6 +235,34 @@ class FootworkPolicyTests(unittest.TestCase):
                             stats={"nutrition": dict(NUTRITION, reserve=1000)})
                 player.observe(turn)
                 self.assertEqual(player.choose(turn)[1], expected)
+
+    def test_a_healthy_player_soon_turns_on_a_lone_pursuer_and_sees_the_fight_through(self):
+        def accepts(player, *foes, health, tick):
+            turn = seen(open_floor(6), [creature(foe, *place) for foe, place in foes],
+                        combat={"hp": health, "max_hp": 85}, tick=tick)
+            player.observe(turn)
+            # An even race, in which the pursuer strikes as often as the player.
+            with patch.object(FootworkPlanner, "cheapest_exchange",
+                              return_value=Footwork("-1,0", attacks=1, harm=6.0, harm_first=0, cost=6.0)):
+                return player.plan_footwork(turn) is not None
+
+        unicorn, company = ("black unicorn", (1, 0)), ("troll", (1, 1))
+        for name, foes, steps, health, expected in (
+                ("just met", (unicorn,), 2, 85, False), ("not shaken off", (unicorn,), 9, 85, True),
+                ("hurt", (unicorn,), 9, 60, False), ("in company", (unicorn, company), 9, 85, False),
+                ("fight too long", (("griffin", (1, 0)),), 9, 85, False)):
+            with self.subTest(name):
+                player = self.player(depth=21)
+                player.outrun_steps = steps
+                self.assertEqual(accepts(player, *foes, health=health, tick=1000), expected)
+        player = self.player(depth=21)
+        player.outrun_steps = 9
+        self.assertTrue(accepts(player, unicorn, health=85, tick=1000))
+        # The first exchange resets the count of steps and costs some Health, but the reasons to fight remain.
+        player.outrun_steps = 0
+        self.assertTrue(accepts(player, unicorn, health=70, tick=1200))
+        self.assertFalse(accepts(player, unicorn, company, health=70, tick=1300))
+        self.assertFalse(accepts(player, ("black unicorn", (0, 1)), health=70, tick=9000))
 
     def test_a_hurt_player_circles_open_floor_until_nearly_healed(self):
         def decide(player, health, tick, reserve=1000, foe="black unicorn", **changes):

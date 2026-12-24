@@ -84,6 +84,11 @@ UNSEEN_HUNT_TICKS = 2_500
 # Consecutive steps clear of a foe before the player must take the attack on offer.
 MAX_STEPS_BETWEEN_ATTACKS = 4
 MAX_OUTRUN_STEPS = 40
+# A lone foe that keeps up this long will not be shaken off, and a longer run tends to meet a second one.
+MAX_LONE_OUTRUN_STEPS = 8
+# Share of current Health that the player will stake on beating a lone pursuer, and how long that resolve lasts.
+STAND_SHARE = 0.75
+STAND_MEMORY_TICKS = 1500
 # Typical share of the player's blows that land above floor 8, and from there down.
 HIT_CHANCE_SHALLOW, HIT_CHANCE_DEEP = 0.5, 0.65
 # Walking costs food, so a player short of it fights on or looks for an exit instead of circling to recover.
@@ -244,6 +249,7 @@ class Adventurer:
     paces: dict[str, int] = field(default_factory=dict)
     steps_since_attack: int = 0
     outrun_steps: int = 0
+    last_stand: int | None = None
     recovering_on_the_run: bool = False
     last_recovery_run: int | None = None
     unseen_flights: int = 0
@@ -491,7 +497,7 @@ class Adventurer:
         self.foe_clocks.left_floor()
         self.walk_goal = None
         self.steps_since_attack = 0
-        self.outrun_steps = 0
+        self.outrun_steps, self.last_stand = 0, None
         self.recovering_on_the_run, self.last_recovery_run = False, None
         self.unseen_flights = 0
         self.recent_steps.clear()
@@ -854,10 +860,17 @@ class Adventurer:
         # Running on from full Health gains nothing once it has failed to shake the foe.
         if self.outrun_steps > MAX_OUTRUN_STEPS and 10 * turn.health.current >= 9 * turn.health.maximum:
             share = 0.9
+        standing = self.last_stand is not None and turn.tick - self.last_stand <= STAND_MEMORY_TICKS
+        fresh = self.outrun_steps > MAX_LONE_OUTRUN_STEPS and 10 * turn.health.current >= 9 * turn.health.maximum
+        stands = len(turn.hostiles) == len(fight.opponents) == 1 and (standing or fresh)
+        if stands:
+            share = max(share, STAND_SHARE)
         if not sustainable and rate * fight.attacks_needed > share * health:
             return None
         if plan.harm_first > 0 and 3 * plan.harm_first >= health:
             return None
+        if stands:
+            self.last_stand = turn.tick
         return plan
 
     def on_escape_stairs(self, turn: Turn) -> bool:
