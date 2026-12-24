@@ -2304,6 +2304,7 @@ mod anatomy;
 mod animation;
 pub use animation::DeathMotion;
 mod apron;
+mod projected_contact;
 #[cfg(test)]
 mod art_contract_tests;
 mod cloak;

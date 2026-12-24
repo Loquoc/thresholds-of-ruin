@@ -223,6 +223,7 @@ fn native_vest_rounding_reaches_the_actual_torso_without_moving_rivets() {
                 &hard,
                 &inner,
                 None,
+                None,
             );
             let mut actual = Parts::default();
             torso_parts(&mut actual, &figure);

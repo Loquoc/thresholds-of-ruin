@@ -9,6 +9,7 @@ pub(super) fn emit(
     garment: &Sculpt,
     skin: &Sculpt,
     neckline: Option<NecklineCut>,
+    scarf_tail: Option<&FittedStrap>,
 ) {
     let b = body.build;
     let (sh, w) = (body.shoulders * b, body.waist * b);
@@ -145,13 +146,16 @@ pub(super) fn emit(
                     (Vec2::new(-0.06 * b, 0.21), 0.026 * b),
                     (Vec2::new(-0.13 * w, 0.05), 0.022 * b),
                 ];
-                let strap = FittedStrap::fit(
+                let mut strap = FittedStrap::fit(
                     garment,
                     &path,
                     front,
                     0.016,
                     StrapEdgePolicy::EndUnsupportedRows,
                 );
+                if let Some(inner) = scarf_tail.filter(|_| front) {
+                    strap.clear_front_layer(inner, RIBBON_LAYER_EASE);
+                }
                 strap.emit(&mut p.satin, color, true);
                 if front {
                     if let Some(at) = strap.at_height(0.31) {
@@ -558,7 +562,7 @@ mod hardware_tests {
         for ornament in ornaments() {
             let mut parts = Parts::default();
             let empty = Sculpt::default();
-            emit(&mut parts, ornament, body(), &empty, &empty, None);
+            emit(&mut parts, ornament, body(), &empty, &empty, None, None);
             assert_eq!(
                 parts.metal.surface_triangles().count(),
                 0,
@@ -575,7 +579,7 @@ mod hardware_tests {
             0.0,
         );
         let mut parts = Parts::default();
-        emit(&mut parts, ornaments()[1], body(), &support, &support, None);
+        emit(&mut parts, ornaments()[1], body(), &support, &support, None, None);
         let points: Vec<_> = parts.metal.surface_triangles().flatten().collect();
         assert!(!points.is_empty(), "supported center rivet survives");
         assert!(

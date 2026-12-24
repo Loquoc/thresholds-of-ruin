@@ -1610,6 +1610,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         );
     }
     // A soft cowl or scarf gathered round the neck and draped over the shoulders.
+    let mut scarf_tail = None;
     if let Some(drape) = outfit.neck_drape {
         let NeckDrape { color, tail, .. } = drape;
         let half_width = neck_drape_half_width(drape, neckline, b);
@@ -1631,8 +1632,7 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         }
         p.set_transform(Affine3A::IDENTITY);
         if tail {
-            fitted_ribbon(
-                &mut p.matte,
+            let fitted = FittedStrap::fit(
                 garment,
                 &NecklineCut::scarf_path(
                     body,
@@ -1645,8 +1645,10 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 ),
                 true,
                 0.014,
-                color,
+                StrapEdgePolicy::EndUnsupportedRows,
             );
+            fitted.emit(&mut p.matte, color, true);
+            scarf_tail = Some(fitted);
         }
     }
 
@@ -1824,7 +1826,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             }
             ornament_parts::emit_riveted_vest(p, body, garment, &shoulders, strap, rivets);
         } else {
-            ornament_parts::emit(p, ornament, body, garment, &body_shape, neckline);
+            ornament_parts::emit(
+                p, ornament, body, garment, &body_shape, neckline, scarf_tail.as_ref(),
+            );
         }
     }
     let fitted_waist = outfit
