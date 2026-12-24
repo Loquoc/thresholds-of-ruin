@@ -404,13 +404,23 @@ fn tusk(p: &mut Parts, side: f32, height: f32, radius: f32) {
     tube(&mut p.matte, &path, &radii, BONE);
 }
 
-/// A tied crest can finish in a narrow tail, a compact gathered fall, or
-/// wider loose locks, while sharing the fitted scalp and tie geometry.
+/// A tied crest can finish in a narrow tail, compact gathered fall, wider
+/// loose locks or a woven plait, sharing the fitted scalp and tie geometry.
 #[derive(Clone, Copy)]
 pub(super) enum TopknotStyle {
     Tied,
     Gathered,
     Wild,
+    Braided,
+}
+
+impl TopknotStyle {
+    fn crest_lanes(self) -> &'static [f32] {
+        match self {
+            Self::Braided => &[-2.0, -1.0, 0.0, 1.0, 2.0],
+            _ => &[-1.0, 0.0, 1.0],
+        }
+    }
 }
 
 /// A shaved scalp with a combed crest, tie, and fitted tail.
@@ -420,13 +430,13 @@ pub(super) fn topknot(p: &mut Parts, l: &Look, style: TopknotStyle) {
     }
     // Species hair uses the same resolved crown fit as ordinary hairstyles.
     // Only hair is mapped; ears, tusks and the face keep their own geometry.
-    hair_envelope::emit(p, l, |p| authored_topknot_crown(p, l));
+    hair_envelope::emit(p, l, |p| authored_topknot_crown(p, l, style));
     hair_envelope::emit_refined(p, l, |p| authored_topknot_tail(p, l, style));
 }
 
 #[cfg(test)]
 fn authored_topknot(p: &mut Parts, l: &Look, style: TopknotStyle) {
-    authored_topknot_crown(p, l);
+    authored_topknot_crown(p, l, style);
     authored_topknot_tail(p, l, style);
 }
 
@@ -435,7 +445,7 @@ const TOPKNOT_SCALP_RADII: Vec3 = Vec3::new(0.104, 0.093, 0.109);
 const TOPKNOT_TIE: Vec3 = Vec3::new(0.0, 0.31, -0.08);
 const TOPKNOT_TIE_RADII: Vec3 = Vec3::new(0.04, 0.035, 0.04);
 
-fn authored_topknot_crown(p: &mut Parts, l: &Look) {
+fn authored_topknot_crown(p: &mut Parts, l: &Look, style: TopknotStyle) {
     let c = hair_color(l);
     // Close-cropped stubble over the crown and sides.
     p.matte.blob(
@@ -445,7 +455,7 @@ fn authored_topknot_crown(p: &mut Parts, l: &Look) {
         0.0,
         c.lerp(l.skin, 0.55),
     );
-    topknot_crest(&mut p.matte, c);
+    topknot_crest(&mut p.matte, c, style);
     p.matte.blob(TOPKNOT_TIE, TOPKNOT_TIE_RADII, 1, 0.0, c);
     p.matte.torus(
         TOPKNOT_TIE + Vec3::new(0.0, -0.01, -0.025),
@@ -458,10 +468,10 @@ fn authored_topknot_crown(p: &mut Parts, l: &Look) {
     );
 }
 
-fn topknot_crest(b: &mut Builder, c: Vec3) {
-    // Three combed locks rise from buried roots and gather into the tie.
+fn topknot_crest(b: &mut Builder, c: Vec3, style: TopknotStyle) {
+    // Combed locks rise from buried roots and gather into the tie.
     // Both ends are seated in hair, rather than exposed thick tube caps.
-    for lane in [-1.0_f32, 0.0, 1.0] {
+    for &lane in style.crest_lanes() {
         let side = lane.abs();
         let x = lane * 0.021;
         hair::scalp_lock(
@@ -494,6 +504,17 @@ fn authored_topknot_tail(p: &mut Parts, l: &Look, style: TopknotStyle) {
         TopknotStyle::Tied => (1, 0.035, 1.0, 0.034),
         TopknotStyle::Gathered => (3, 0.018, 0.78, 0.026),
         TopknotStyle::Wild => (4, 0.035, 1.0, 0.03),
+        TopknotStyle::Braided => {
+            // The plait's gathered root enters the existing tie; its tuft
+            // ends within the same nape envelope as the loose topknot.
+            // Reuse the ordinary woven strands and fitted hair envelope.
+            hair::BraidProfile {
+                root: knot + Vec3::new(0.0, -0.012, -0.040),
+                end: Vec3::new(0.0, 0.125, -0.155),
+            }
+            .emit(p, c);
+            return;
+        }
     };
     for k in 0..strands {
         let spread = (k as f32 - (strands - 1) as f32 * 0.5) * spacing;
@@ -546,7 +567,15 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
                 tusk(p, side, 0.04, 0.012);
             }
             if l.model != CreatureModel::BileDemon {
-                topknot(p, l, TopknotStyle::Wild);
+                topknot(
+                    p,
+                    l,
+                    if fem {
+                        TopknotStyle::Braided
+                    } else {
+                        TopknotStyle::Wild
+                    },
+                );
             }
         }
         Style::Leprechaun => {
@@ -4335,34 +4364,60 @@ mod topknot_fit_tests {
 
     #[test]
     fn topknot_crest_cap_fans_are_buried_at_both_ends() {
-        let mut crest = Builder::default();
-        topknot_crest(&mut crest, Vec3::ONE);
-        let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
-        for [a, b, c] in crest.surface_triangles() {
-            fans.entry(a.to_array().map(f32::to_bits))
-                .or_default()
-                .extend([a, b, c]);
-        }
-        let mut scalp_caps = 0;
-        let mut tie_caps = 0;
-        for points in fans.values().filter(|points| points.len() >= 24) {
-            let center = points[0];
-            let (envelope_center, envelope_radii) = if center.z > 0.0 {
-                scalp_caps += 1;
-                (TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII)
-            } else {
-                tie_caps += 1;
-                (TOPKNOT_TIE, TOPKNOT_TIE_RADII)
-            };
-            for point in points {
-                let extent = ((*point - envelope_center) / envelope_radii).length();
-                assert!(
-                    extent < 0.95,
-                    "exposed crest cap: {point:?}, extent {extent:.3}"
-                );
+        for (style, lanes) in [(TopknotStyle::Gathered, 3), (TopknotStyle::Braided, 5)] {
+            let mut crest = Builder::default();
+            topknot_crest(&mut crest, Vec3::ONE, style);
+            let mut fans = std::collections::HashMap::<[u32; 3], Vec<Vec3>>::new();
+            for [a, b, c] in crest.surface_triangles() {
+                fans.entry(a.to_array().map(f32::to_bits))
+                    .or_default()
+                    .extend([a, b, c]);
             }
+            let mut scalp_caps = 0;
+            let mut tie_caps = 0;
+            for points in fans.values().filter(|points| points.len() >= 24) {
+                let center = points[0];
+                let (envelope_center, envelope_radii) = if center.z > 0.0 {
+                    scalp_caps += 1;
+                    (TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII)
+                } else {
+                    tie_caps += 1;
+                    (TOPKNOT_TIE, TOPKNOT_TIE_RADII)
+                };
+                for point in points {
+                    let extent = ((*point - envelope_center) / envelope_radii).length();
+                    assert!(
+                        extent < 0.95,
+                        "exposed crest cap: {point:?}, extent {extent:.3}"
+                    );
+                }
+            }
+            assert_eq!((scalp_caps, tie_caps), (lanes, lanes));
         }
-        assert_eq!((scalp_caps, tie_caps), (3, 3));
+    }
+
+    #[test]
+    fn braided_crest_enters_its_tie_and_keeps_the_nape_envelope() {
+        let look = Look::with_choice(
+            CreatureModel::Troll,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let mut wild = Parts::default();
+        authored_topknot_tail(&mut wild, &look, TopknotStyle::Wild);
+        let mut braided = Parts::default();
+        authored_topknot_tail(&mut braided, &look, TopknotStyle::Braided);
+        let tie = Ellipsoid(TOPKNOT_TIE, TOPKNOT_TIE_RADII);
+        let points: Vec<_> = braided.matte.surface_triangles().flatten().collect();
+        assert!(points.iter().any(|&p| tie.distance(p) < -0.001));
+        assert!(points.iter().any(|&p| p.y < 0.12 && tie.distance(p) > 0.10));
+        let (wild_low, _) = wild.matte.bounds();
+        let (braided_low, _) = braided.matte.bounds();
+        assert!(braided_low.y >= wild_low.y - 0.015);
+        assert!(braided_low.z >= wild_low.z - 0.025);
     }
 
     #[test]
@@ -4423,7 +4478,7 @@ mod topknot_fit_tests {
     fn topknot_coverage_suppresses_the_complete_recipe_not_just_the_crest() {
         for (model, woman, style) in [
             (CreatureModel::Orc, false, TopknotStyle::Tied),
-            (CreatureModel::Troll, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Braided),
             (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
         ] {
             let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
@@ -4459,7 +4514,7 @@ mod topknot_fit_tests {
             (CreatureModel::Orc, false, TopknotStyle::Tied),
             (CreatureModel::Orc, true, TopknotStyle::Wild),
             (CreatureModel::Troll, false, TopknotStyle::Wild),
-            (CreatureModel::Troll, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Braided),
             (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
         ] {
             let native = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
@@ -4532,7 +4587,7 @@ mod topknot_fit_tests {
             (CreatureModel::Orc, false, TopknotStyle::Tied),
             (CreatureModel::Orc, true, TopknotStyle::Wild),
             (CreatureModel::Troll, false, TopknotStyle::Wild),
-            (CreatureModel::Troll, true, TopknotStyle::Wild),
+            (CreatureModel::Troll, true, TopknotStyle::Braided),
             (CreatureModel::Hobgoblin, true, TopknotStyle::Gathered),
         ] {
             for (wardrobe, profile) in [
