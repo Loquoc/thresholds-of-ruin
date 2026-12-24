@@ -3517,3 +3517,20 @@ The bot now does three things differently:
 
 Replays of both seeds passed those floors without a long loop. Replays of one seed
 do not repeat exactly.
+
+### Trial on seeds 91001–91020, and lasting warnings
+
+With the pacing changes the branch bot won 8 games against 5 for `main`, reached
+the Amulet 9 times against 8, and starved 4 times against 9. The average floor was
+20.4 against 20.7. Over seeds 86001–86020, 90001–90020 and 91001–91020 the branch
+won 28 of 60 games against 17 of 60. All of these games used the monsters from
+before the Hit Dice rebuild.
+
+One game still paced for 212,000 ticks, between an arrow pile and an ice monster
+beside it. Another starved on floor 1 because each glimpse of a distant bat or
+snake changed which search site looked best. Two further changes address them:
+
+- A warning about a square doubles in length, from 1,200 ticks up to 38,400, each
+  time the same square earns it again.
+- The player keeps to a chosen search site until it has searched there, unless a
+  foe comes within eight squares or the map grows.

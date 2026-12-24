@@ -254,6 +254,27 @@ class FootworkPolicyTests(unittest.TestCase):
         hall.append(tile(8, 2))
         self.assertEqual(direction([], 4400), Direction.WEST)
 
+    def test_a_warning_lasts_longer_each_time_the_same_square_earns_it_again(self):
+        # A foe that never moves must not draw the player back each time the warning about it lapses.
+        player = self.player(depth=2)
+
+        def warned(foes, tick):
+            player.observe(seen(open_floor(), foes, combat={"hp": 22, "max_hp": 22}, tick=tick))
+            return "3,0" in player.hostile_cells_until
+
+        foe = creature("ice monster", 3)
+        # Staying in view is one sighting, however long it lasts.
+        self.assertTrue(warned([foe], 0) and warned([foe], 1000))
+        self.assertTrue(warned([], 2100))
+        self.assertFalse(warned([], 2300))
+        self.assertTrue(warned([foe], 3000))
+        self.assertTrue(warned([], 5300))
+        self.assertFalse(warned([], 5500))
+        # Another square starts afresh.
+        warned([creature("ice monster", -3)], 6000)
+        warned([], 7300)
+        self.assertNotIn("-3,0", player.hostile_cells_until)
+
     def test_exploration_gives_up_for_a_while_on_an_edge_it_keeps_turning_back_from(self):
         hall = [tile(x, 0) for x in range(-3, 9)] + [tile(x, y, wall=True) for x in range(-3, 10) for y in (-1, 0, 1)
                                                      if y or x == 9]
@@ -629,11 +650,25 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(self.searching_player([creature("snake", 10)])[1], (Move(Direction.WEST), "search"))
         self.assertIsNone(self.searching_player([creature("snake", 4)])[1])
 
+    def test_the_player_keeps_to_a_chosen_search_site_unless_a_foe_comes_near(self):
+        player, _ = self.searching_player()
+        west = {"-4,0", "-4,1", "-4,-1", "-3,1", "-3,-1"}
+        player.search_history.missed.update(dict.fromkeys(west, 0.2))
+        player.search_goal = None
+        self.assertEqual(self.searching_player(tick=100, player=player)[1], (Move(Direction.EAST), "search"))
+        # A foe seen far off at the chosen site would make the other end look better.
+        self.assertEqual(self.searching_player([creature("bat", 10)], tick=200, player=player)[1],
+                         (Move(Direction.EAST), "search"))
+        self.assertIsNone(self.searching_player([creature("bat", 6)], tick=300, player=player)[1])
+        self.assertEqual(self.searching_player(tick=400, player=player)[1], (Move(Direction.WEST), "search"))
+
     def test_a_search_does_not_return_to_a_foe_before_trying_elsewhere(self):
         player, _ = self.searching_player([creature("snake", -2)])
         # The usual warning has lapsed long before this, but nothing has been searched since the snake was seen.
         self.assertEqual(self.searching_player(tick=5000, player=player)[1], (Move(Direction.EAST), "search"))
+        # A completed search clears both.
         player.dangers_since_search.clear()
+        player.search_goal = None
         self.assertEqual(self.searching_player(tick=5100, player=player)[1], (Move(Direction.WEST), "search"))
 
     def test_a_foe_beside_every_search_site_does_not_end_the_search(self):

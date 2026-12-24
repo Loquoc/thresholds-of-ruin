@@ -76,6 +76,8 @@ from rogue_gear import (
 
 
 RECENT_DANGER_TICKS = 1200
+# A warning lasts twice as long each time the same square earns it again, up to this many doublings.
+MAX_WARNING_DOUBLINGS = 5
 ELEMENTAL_WANDS = {"item.wand.wand-fire", "item.wand.wand-cold", "item.wand.wand-lightning"}
 ELEMENTAL_RAY_RANGE = 6
 FRONTIER_DISTANCE_WEIGHT = 1.0
@@ -263,11 +265,16 @@ class Adventurer:
     hostile_cells_until: dict[str, int] = field(default_factory=dict)
     # Dangerous squares met since the map last grew. Exploring must not turn back to them before it finds new ground.
     dangers_since_growth: set[str] = field(default_factory=set)
-    # The same for walks to search sites, until the next search.
+    # Squares where a foe has been seen close by since the last search. Walks to search sites avoid them.
     dangers_since_search: set[str] = field(default_factory=set)
+    # The site being walked to. Distant foes and small changes in the odds do not replace it.
+    search_goal: str | None = None
     # How often exploration has set out across a danger from each square since the map last grew.
     crossings_since_growth: Counter[str] = field(default_factory=Counter)
     crossing_barred_until: int = 0
+    # How many separate times each square has earned a warning.
+    warnings_earned: Counter[str] = field(default_factory=Counter)
+    last_hostile_tick: int | None = None
     recovering_from_pursuit: bool = False
     recovery_landing: str | None = None
     retreat_pursuit_until: int = 0
@@ -328,7 +335,7 @@ class Adventurer:
         self.potion_trials.observe(turn)
         self.scroll_trials.observe(turn)
         self.expire_danger_warnings(turn.tick)
-        self.supplies_guarded_until.update(dict.fromkeys(guarded_supply_cells(turn), turn.tick + RECENT_DANGER_TICKS))
+        self.warn_of(self.supplies_guarded_until, guarded_supply_cells(turn), turn.tick)
         if self.travel_times.entered_at is None:
             self.travel_times.entered_at = turn.tick
         self.meals.observe(turn)
@@ -352,11 +359,13 @@ class Adventurer:
             if size[0] != self.map_grew_at[0][0]:
                 self.dangers_since_search.clear()
             self.map_grew_at = size, turn.tick
+            self.search_goal = None
             self.dangers_since_growth.clear()
             self.crossings_since_growth.clear()
             self.crossing_barred_until = 0
-        for dangers in (self.dangers_since_growth, self.dangers_since_search):
-            dangers.update(self.danger_until, self.hostile_cells_until)
+        self.dangers_since_growth.update(self.danger_until, self.hostile_cells_until)
+        self.dangers_since_search.update(cell.key for foe in turn.hostiles if turn.distance_to(foe) < DISTANT_FOE
+                                         for cell in turn.cells_of(foe))
         self.observe_mapping_chart(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
@@ -442,6 +451,17 @@ class Adventurer:
             self.recovery_landing = None
             self.retreat_pursuit_until = 0
 
+    def saw_hostile_recently(self, tick: int) -> bool:
+        return self.last_hostile_tick is not None and tick < self.last_hostile_tick + RECENT_DANGER_TICKS
+
+    def warn_of(self, warnings: dict[str, int], squares: Iterable[str], tick: int) -> None:
+        """Warn of squares for longer each time, so that a foe that never moves cannot draw the player back forever."""
+        for key in squares:
+            if key not in warnings:
+                self.warnings_earned[key] += 1
+            doublings = min(self.warnings_earned[key] - 1, MAX_WARNING_DOUBLINGS)
+            warnings[key] = tick + RECENT_DANGER_TICKS * 2 ** doublings
+
     def expire_danger_warnings(self, tick: int) -> None:
         for warnings in (self.danger_until, self.hostile_cells_until, self.supplies_guarded_until, self.unsafe_stairs):
             if warnings:
@@ -485,10 +505,9 @@ class Adventurer:
             if turn.hostiles or unseen_attack or (injury_from_incoming and incoming):
                 self.danger_until[here.key] = turn.tick + RECENT_DANGER_TICKS
         if turn.hostiles:
-            deadline = turn.tick + RECENT_DANGER_TICKS
-            for foe in turn.hostiles:
-                for cell in turn.cells_of(foe):
-                    self.hostile_cells_until[cell.key] = deadline
+            self.last_hostile_tick = turn.tick
+            self.warn_of(self.hostile_cells_until,
+                         {cell.key for foe in turn.hostiles for cell in turn.cells_of(foe)}, turn.tick)
         if not turn.hostiles:
             self.scroll_trials.tried_in_encounter = False
             if self.last_unseen_attack is None or turn.tick >= self.last_unseen_attack[1] + 400:
@@ -611,6 +630,7 @@ class Adventurer:
             case UseAbility() if action.ability.identity == "rogue.search" and turn.cell:
                 self.search_history.admit(turn, turn.cell, receipt, self.maps.get(self.depth))
                 self.dangers_since_search.clear()
+                self.search_goal = None
             case Shot():
                 self.last_shot_tick = turn.tick
 
@@ -1925,8 +1945,18 @@ class Adventurer:
                               thorough: bool = False) -> tuple[Action, str] | None:
         """Search where the floor plan and earlier failures leave the best chance of a hidden door."""
         search = self.ready_search(turn)
-        if search is None or any(turn.distance_to(foe) < DISTANT_FOE for foe in turn.hostiles):
+        if any(turn.distance_to(foe) < DISTANT_FOE for foe in turn.hostiles):
+            self.search_goal = None
             return None
+        if search is None:
+            return None
+        if self.search_goal is not None and self.steps_since_search < MAX_SEARCH_APPROACH_STEPS:
+            decision = self.search_at_sites(turn, memory, {self.search_goal}, search)
+            if decision is None and turn.hostiles and (step := self.step_past_distant_bodies(turn, memory)):
+                decision = step, "search"
+            if decision:
+                self.steps_since_search = 0 if isinstance(decision[0], UseAbility) else self.steps_since_search + 1
+                return decision
         avoid = self.danger_until.keys() | self.fall_sites | self.hostile_cells_until.keys()
         for _ in range(4):
             barred = {key for key, until in self.barred_search_sites.items() if turn.tick < until}
@@ -1939,10 +1969,25 @@ class Adventurer:
             # A body in the way can turn the player back to other sites each time it comes into view.
             if decision is not None and self.steps_since_search < MAX_SEARCH_APPROACH_STEPS:
                 self.steps_since_search = 0 if isinstance(decision[0], UseAbility) else self.steps_since_search + 1
+                self.search_goal = site
                 return decision
             self.steps_since_search = 0
+            self.search_goal = None
             self.barred_search_sites[site] = turn.tick + BARRED_SITE_TICKS
         return None
+
+    def step_past_distant_bodies(self, turn: Turn, memory: FloorMap) -> Move | None:
+        """Walk on toward the search goal although a distant creature stands on the way, as it may well move."""
+        avoid = self.fall_sites | memory.known_traps
+        ahead = {direction: memory.distance(cell.key, {self.search_goal}, avoid=avoid)
+                 for direction in turn.walkable_directions
+                 if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in avoid}
+        ahead = {direction: steps for direction, steps in ahead.items() if steps is not None}
+        now = memory.distance(turn.cell.key, {self.search_goal}, avoid=avoid)
+        if not ahead or now is None:
+            return None
+        best = min(ahead, key=lambda direction: ahead[direction])
+        return Move(best) if ahead[best] < now else None
 
     def search_at_sites(self, turn: Turn, memory: FloorMap, sites: set[str],
                         search: UseAbility, *, strict_safe: bool = False) -> tuple[Action, str] | None:
@@ -2315,7 +2360,7 @@ class Adventurer:
                             return decision
         if step := self.sweep_unvisited(turn, memory, avoid=self.fall_sites):
             return step, MemoryReason.EXPLORE
-        if turn.tick < self.retreat_pursuit_until or self.hostile_cells_until:
+        if turn.tick < self.retreat_pursuit_until or self.saw_hostile_recently(turn.tick):
             return Wait(), "hold_position"
         # Keep looking while there is any food. A wall that has resisted every pass can still hide a door.
         if turn.nutrition is not None and turn.nutrition.reserve > -600 and (ability := self.ready_search(turn)):
