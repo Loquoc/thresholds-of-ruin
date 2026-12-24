@@ -432,6 +432,39 @@ enum TravelExecution {
     Redirected,
 }
 
+/// Consecutive AI turns that one actor was refused at one simulation time.
+#[derive(Default)]
+struct RefusedAiTurns {
+    at: Option<(ActorId, u64)>,
+    count: u32,
+}
+
+impl RefusedAiTurns {
+    /// An actor that can still act finds another decision well before this.
+    const LIMIT: u32 = 32;
+
+    /// Count this turn, reporting when its actor has reached the limit.
+    fn repeats(&mut self, actor: ActorId, entry: &crate::journal::JournalEntry) -> bool {
+        if !matches!(
+            entry.content,
+            crate::journal::JournalContent::IntentionFailed { .. }
+        ) {
+            *self = Self::default();
+            return false;
+        }
+        let at = Some((actor, entry.tick));
+        if self.at != at {
+            *self = Self { at, count: 0 };
+        }
+        self.count += 1;
+        if self.count < Self::LIMIT {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
+}
+
 /// Session authority and ordered publication around one owned [`Engine`].
 ///
 /// Operations are serialized by [`Simulation`](crate::Simulation), keeping account,
@@ -449,6 +482,7 @@ pub struct Service {
     /// apply only at their exact commit.
     settled_views: Option<SemanticStates>,
     autonomous_enabled: bool,
+    refused_ai_turns: RefusedAiTurns,
     travels: BTreeMap<ActorId, TravelJob>,
     travel_status: BTreeMap<ActorId, TravelStatus>,
     resetting_streams: bool,
@@ -534,6 +568,7 @@ impl Service {
             pending_travel_cancellations: BTreeSet::new(),
             settled_views: None,
             autonomous_enabled: engine.unattended_arena() && engine.arena_execution_enabled(),
+            refused_ai_turns: RefusedAiTurns::default(),
             travels: BTreeMap::new(),
             travel_status: BTreeMap::new(),
             resetting_streams: false,
@@ -1688,7 +1723,9 @@ impl Service {
     }
 
     /// An AI turn admits and executes its decision as one record and one
-    /// update. A failure leaves nothing queued, so autonomy pauses.
+    /// update. A failure leaves nothing queued, so autonomy pauses. A refusal
+    /// is recorded without spending time, so the same actor is due again. It
+    /// pauses autonomy once it repeats, instead of filling the save forever.
     fn execute_ai_turn(&mut self, next: ActorId) -> Step {
         let before_states = match self.semantic_states() {
             Ok(states) => states,
@@ -1698,23 +1735,31 @@ impl Service {
             }
         };
         match self.engine.advance_ai(next) {
-            Ok(result) => self.publish_execution(next, &before_states, &result),
-            Err(error) => {
-                self.autonomous_enabled = false;
-                for client in self.controllers.values().copied().collect::<Vec<_>>() {
-                    self.send(
-                        client,
-                        ServerMessage::Error {
-                            scope: self.error_scope(client),
-                            request_id: None,
-                            code: error.code,
-                            message: "Autonomous action failed; simulation paused.".into(),
-                        },
-                    );
+            Ok(result) => {
+                let step = self.publish_execution(next, &before_states, &result);
+                if self.refused_ai_turns.repeats(next, &result.entry) {
+                    return self.pause_failed_autonomy(ErrorCode::InvalidAction);
                 }
-                Step::Blocked
+                step
             }
+            Err(error) => self.pause_failed_autonomy(error.code),
         }
+    }
+
+    fn pause_failed_autonomy(&mut self, code: ErrorCode) -> Step {
+        self.autonomous_enabled = false;
+        for client in self.controllers.values().copied().collect::<Vec<_>>() {
+            self.send(
+                client,
+                ServerMessage::Error {
+                    scope: self.error_scope(client),
+                    request_id: None,
+                    code,
+                    message: "Autonomous action failed; simulation paused.".into(),
+                },
+            );
+        }
+        Step::Blocked
     }
 
     /// All queued work uses this path; AI turns queue nothing between steps.

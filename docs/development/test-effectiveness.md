@@ -3733,3 +3733,19 @@ the table behind unnoticed.
 Policy tests written for the older retreat rules assert decisions that the
 footwork planner now makes first. Those tests run with the planner abstaining,
 because the rules still decide whenever it does.
+
+## A monster born without Health
+
+One production defect stopped two development campaigns and probably a third.
+[A wandering centaur whose dice rolled no Health](server-bugs.md#a-wanderer-born-without-health-froze-the-clock)
+refused the turn that reached its arrival, and the server repeated that turn
+without end. No existing test caught it, so it does not count as natural
+detection. Roster tests build Rogue's creatures from chosen seeds, and about one
+centaur seed in 2,000 is affected.
+
+Two simulation regressions run 24 seeds of a foe that often rolls no Health,
+through the wandering and floor paths. They failed at the refused birth before
+the fix. They also run each seed under the historical rule and require the same
+game wherever that rule accepted the birth. A session test reproduced the
+endless turn before the refusal limit existed. Two tests inject the refusal,
+because the known way to provoke one is now fixed.
