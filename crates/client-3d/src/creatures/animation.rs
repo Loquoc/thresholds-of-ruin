@@ -1369,7 +1369,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             * bow(-0.12 - 0.06 * breath);
         p.rot[hand] = p.rot[hand].slerp(guard, weight);
     }
-    if matches!(rig.style, Style::Troll | Style::Orc)
+    if matches!(rig.style, Style::Troll | Style::Orc | Style::Nymph)
         && rig.model != CreatureModel::BileDemon
         && !a.quiet
     {
@@ -6957,7 +6957,7 @@ mod support_tests {
     fn idle_hand_gestures_respect_their_required_side() {
         for (model, side, time) in [
             (CreatureModel::Leprechaun, GripSide::Right, 3.8),
-            (CreatureModel::Nymph, GripSide::Right, 5.5),
+            (CreatureModel::Nymph, GripSide::Left, 5.5),
             (CreatureModel::Medusa, GripSide::Left, 5.0),
             (CreatureModel::Wraith, GripSide::Left, 6.5),
             (CreatureModel::Vampire, GripSide::Left, 6.5),
@@ -6984,6 +6984,7 @@ mod support_tests {
                 if !rogue::idle(&mut p, &rig, time, &a, 1.0) {
                     idle(&mut p, &rig, time, 0.0, 1.0, &a);
                 }
+                rogue::contact_fidget(&mut p, &rig, &a, time, 1.0);
                 p
             };
             let free = sample([false, false]);
@@ -7006,6 +7007,59 @@ mod support_tests {
                 "{model:?} occupied gesture"
             );
             assert_eq!(blocked.off[J::Lift as usize], free.off[J::Lift as usize]);
+        }
+    }
+
+    #[test]
+    fn nymph_welcome_uses_the_composed_open_palm_and_preserves_the_other_chain() {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Nymph, 18, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let (_, rig, _, _) = spawn_one(&look);
+            assert!(rig.open_palms[GripSide::Left.index()]);
+            assert!(!rig.open_palms[GripSide::Right.index()]);
+            let [arm, fore, hand] = GripSide::Left.arm_chain().map(|j| j as usize);
+            let span = rig.rest[fore].length() + rig.rest[hand].length();
+            let frame = |time: f32, left_busy: bool| {
+                let mut a = Anim::new(42, Vec3::ZERO);
+                a.held_props[GripSide::Right.index()] = true;
+                a.held_props[GripSide::Left.index()] = left_busy;
+                let mut p = Pose::new();
+                // A composed resting hand on the hip, not a neutral rig.
+                p.r(J::ArmL, Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19));
+                p.r(J::ForeL, fwd(1.35));
+                p.r(J::HandL, Quat::from_rotation_z(0.55));
+                p.r(J::ArmR, fwd(0.7));
+                p.r(J::ForeR, fwd(0.9));
+                let resting = p.rot;
+                rogue::contact_fidget(&mut p, &rig, &a, time, 1.0);
+                for j in [J::ArmR, J::ForeR, J::HandR, J::Hips, J::LegL, J::LegR] {
+                    assert_eq!(p.rot[j as usize], resting[j as usize]);
+                }
+                if left_busy {
+                    assert_eq!(p.rot, resting, "occupied palm leaves the pose unchanged");
+                }
+                let wrist = rig.rest[arm] + p.off[arm]
+                    + p.rot[arm] * (rig.rest[fore] + p.rot[fore] * rig.rest[hand]);
+                let orientation = p.rot[arm] * p.rot[fore] * p.rot[hand];
+                (wrist, orientation)
+            };
+            let (at, orientation) = frame(5.5, false);
+            assert!(at.x > rig.rest[arm].x + 0.25 * span);
+            assert!(at.z > 0.4 * span);
+            assert!((orientation * Vec3::NEG_X).z > 0.9);
+            assert!((orientation * Vec3::NEG_Y).y > 0.9);
+            let mut prev = frame(4.0, false);
+            assert_eq!(prev, frame(5.5, true));
+            for tick in 1..=150 {
+                let next = frame(4.0 + tick as f32 * 0.02, false);
+                assert!(prev.0.distance(next.0) < 0.06 * span);
+                assert!(prev.1.angle_between(next.1) < 0.20);
+                prev = next;
+            }
+            assert_eq!(prev, frame(7.0, true));
         }
     }
 

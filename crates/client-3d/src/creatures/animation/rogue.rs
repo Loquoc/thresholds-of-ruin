@@ -136,6 +136,19 @@ fn fitted_palm_feint(p: &mut Pose, rig: &Rig, side: GripSide, phase: f32) {
     // gentler rise and return than the short shared diversion. Contact and
     // withdrawal of the reaching hand remain on the original Filch clock.
     let weight = envelope(phase, 0.0, 0.30, 0.38, 0.74);
+    fitted_open_palm(
+        p,
+        rig,
+        side,
+        Vec3::new(0.30, 0.12, 0.45),
+        0.15 + 0.16 * (phase * TAU).sin(),
+        weight,
+    );
+}
+
+/// Fit a relaxed open-hand gesture to the actual composed arm. The
+/// authored wrist position is relative to its shoulder and arm span.
+fn fitted_open_palm(p: &mut Pose, rig: &Rig, side: GripSide, reach: Vec3, tilt: f32, weight: f32) {
     if weight <= 0.0 {
         return;
     }
@@ -144,11 +157,9 @@ fn fitted_palm_feint(p: &mut Pose, rig: &Rig, side: GripSide, phase: f32) {
     let span = rig.rest[fore as usize].length() + rig.rest[hand as usize].length();
     let wrist = rig.rest[arm as usize]
         + p.off[arm as usize]
-        + span * Vec3::new(sign * 0.30, 0.12, 0.45);
-    // Fingers point up and slightly outward. The palm's normal faces
-    // the target, not the wearer's own hair. A small tilt supplies the
-    // wrist accent without changing the hand's fitted reach.
-    let tilt = 0.15 + 0.16 * (phase * TAU).sin();
+        + span * Vec3::new(sign * reach.x, reach.y, reach.z);
+    // Fingers point up and slightly outward; the palm faces away from
+    // the wearer's own hair rather than rolling through the chest.
     let up = -Vec3::new(sign * tilt, 1.0, 0.0).normalize();
     let across = Vec3::NEG_Z * sign;
     let orientation = Quat::from_mat3(&Mat3::from_cols(across, up, across.cross(up)));
@@ -1073,12 +1084,43 @@ fn orc_knuckles(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
     p.r(J::Head, bow(0.12 * weight));
 }
 
+/// A welcoming palm instead of a raised closed weapon-grip hand. Blend
+/// from the already composed standing pose so a resting hand on the hip
+/// does not add a second bend through the greeting.
+fn nymph_welcome(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    let Some(side) = GripSide::ALL
+        .into_iter()
+        .find(|&side| anim.free_palm(rig, side))
+    else {
+        return;
+    };
+    let phase = (time.rem_euclid(8.0) - 4.0) / 3.0;
+    if phase <= 0.0 || phase >= 1.0 || calm <= 0.0 {
+        return;
+    }
+    let weight = every(time, 8.0, 4.0, 7.0) * calm;
+    let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+    fitted_open_palm(
+        p,
+        rig,
+        side,
+        Vec3::new(0.32, -0.06, 0.48),
+        0.18 + 0.12 * (phase * TAU).sin(),
+        weight,
+    );
+    p.r(
+        J::Head,
+        roll(-sign * 0.10 * weight) * turn(sign * 0.14 * weight),
+    );
+}
+
 /// Hand-contact fidgets run after the ordinary biped pose. They solve against
 /// the composed rig instead of having another rest-pose rotation applied on top.
 pub(super) fn contact_fidget(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
     match rig.style {
         Style::Troll => troll_scratch(p, rig, anim, time, calm),
         Style::Orc => orc_knuckles(p, rig, anim, time, calm),
+        Style::Nymph => nymph_welcome(p, rig, anim, time, calm),
         _ => {}
     }
 }
@@ -1110,15 +1152,8 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, anim: &Anim, k: f32) -> b
             false
         }
         Style::Nymph => {
-            // Sways gracefully and opens a hand in welcome.
+            // Resting sway stays independent of the fitted palm gesture.
             p.r(J::Torso, roll((time * 0.8).sin() * 0.05 * k));
-            if !anim.free_grip(rig, GripSide::Right) {
-                return false;
-            }
-            let f = every(time, 8.0, 4.0, 7.0) * k;
-            p.r(J::ArmR, roll(-0.9 * f) * fwd(0.45 * f));
-            p.r(J::ForeR, fwd(0.25 * f));
-            p.r(J::Head, roll(0.15 * f) * turn(-0.2 * f));
             false
         }
         Style::Medusa => {
