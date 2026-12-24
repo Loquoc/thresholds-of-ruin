@@ -3492,3 +3492,28 @@ scores the best visit of one to three searches.
 These floors were not used to choose the setting. The gain is clear at depth 18
 and absent at depth 8. Allowing six searches did no better than three. Lowering
 the small chance given to every other wall made no useful difference.
+
+### Trial on seeds 90001–90020, and pacing without progress
+
+The branch bot, before the changes below, won 11 of 20 games against 6 for the
+bot on `main`. It reached the Amulet 11 times against 8, and averaged 20.6 floors
+against 19.1. Four games starved in each arm. Twenty games cannot rule out chance.
+
+Two of the branch bot's losses were pacing loops:
+
+- On floor 8 one unexplored edge lay past a sleeping ice monster and a crowded
+  room. Exploring stepped into view of them, searching stepped back out, and this
+  repeated for 760,000 ticks.
+- On floor 2 a snake 14 squares away turned the player back from a search site.
+  The warning lapsed after 1,200 ticks and drew it back again, for 380,000 ticks.
+
+The bot now does three things differently:
+
+- A foe eight or more squares away does not interrupt a walk to a search site.
+- Search sites near a recent danger wait until another place has been searched,
+  if there is one.
+- After setting out across a danger five times from one square without finding new
+  ground, exploration leaves that edge alone for 20,000 ticks.
+
+Replays of both seeds passed those floors without a long loop. Replays of one seed
+do not repeat exactly.

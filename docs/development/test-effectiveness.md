@@ -3790,6 +3790,10 @@ excluded to keep the newer ranking out of the way, and now turns that ranking of
 A game that starved on floor 2 exposed a loop between two unexplored edges. Its
 unit regression failed first. No test had found it.
 
+Two more games paced for hundreds of thousands of ticks, one between exploring
+and searching and one between search sites. These are two separate defects. Their
+three regressions failed first, and again only whole games had shown them.
+
 Running `test_rogue_o_matic.py` directly executes no tests, because the file has
 no entry point, and the command still succeeds. Earlier passes reported that way
 during this work were empty. Run it through `unittest` and check the test count.

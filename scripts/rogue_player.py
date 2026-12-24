@@ -94,6 +94,10 @@ MAX_UNSEEN_FLIGHTS = 4
 # Set a search site aside for a while after this many steps toward sites without a search, or once no route leads to it.
 MAX_SEARCH_APPROACH_STEPS = 120
 BARRED_SITE_TICKS = 20_000
+# A foe at least this far away does not interrupt the walk to a search site.
+DISTANT_FOE = 8
+# Exploring past a known danger from one square this often without finding new ground means something keeps turning it back.
+MAX_REPEATED_CROSSINGS = 5
 # The share of Health worth spending on a foe that never follows. Breaking off from it costs only a few steps.
 ROOTED_FIGHT_SHARE = 0.75
 REFUSED_STEP_TICKS = 300
@@ -259,6 +263,11 @@ class Adventurer:
     hostile_cells_until: dict[str, int] = field(default_factory=dict)
     # Dangerous squares met since the map last grew. Exploring must not turn back to them before it finds new ground.
     dangers_since_growth: set[str] = field(default_factory=set)
+    # The same for walks to search sites, until the next search.
+    dangers_since_search: set[str] = field(default_factory=set)
+    # How often exploration has set out across a danger from each square since the map last grew.
+    crossings_since_growth: Counter[str] = field(default_factory=Counter)
+    crossing_barred_until: int = 0
     recovering_from_pursuit: bool = False
     recovery_landing: str | None = None
     retreat_pursuit_until: int = 0
@@ -340,9 +349,14 @@ class Adventurer:
         self.maps[self.depth].observe(turn)
         size = self.depth, len(self.maps[self.depth].cells)
         if size[0] != self.map_grew_at[0][0] or size > self.map_grew_at[0]:
+            if size[0] != self.map_grew_at[0][0]:
+                self.dangers_since_search.clear()
             self.map_grew_at = size, turn.tick
             self.dangers_since_growth.clear()
-        self.dangers_since_growth.update(self.danger_until, self.hostile_cells_until)
+            self.crossings_since_growth.clear()
+            self.crossing_barred_until = 0
+        for dangers in (self.dangers_since_growth, self.dangers_since_search):
+            dangers.update(self.danger_until, self.hostile_cells_until)
         self.observe_mapping_chart(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
@@ -596,6 +610,7 @@ class Adventurer:
                 self.remember_item_use(turn, action, receipt, reason)
             case UseAbility() if action.ability.identity == "rogue.search" and turn.cell:
                 self.search_history.admit(turn, turn.cell, receipt, self.maps.get(self.depth))
+                self.dangers_since_search.clear()
             case Shot():
                 self.last_shot_tick = turn.tick
 
@@ -1910,13 +1925,14 @@ class Adventurer:
                               thorough: bool = False) -> tuple[Action, str] | None:
         """Search where the floor plan and earlier failures leave the best chance of a hidden door."""
         search = self.ready_search(turn)
-        if search is None or turn.hostiles:
+        if search is None or any(turn.distance_to(foe) < DISTANT_FOE for foe in turn.hostiles):
             return None
         avoid = self.danger_until.keys() | self.fall_sites | self.hostile_cells_until.keys()
         for _ in range(4):
             barred = {key for key, until in self.barred_search_sites.items() if turn.tick < until}
-            site = self.search_history.promising_site(turn, memory, avoid=avoid, barred=barred,
-                                                      thorough=thorough)
+            site = (self.search_history.promising_site(turn, memory, avoid=avoid | self.dangers_since_search,
+                                                       barred=barred, thorough=thorough)
+                    or self.search_history.promising_site(turn, memory, avoid=avoid, barred=barred, thorough=thorough))
             if site is None:
                 return None
             decision = self.search_at_sites(turn, memory, {site}, search, strict_safe=bool(self.danger_until))
@@ -2184,6 +2200,14 @@ class Adventurer:
                 return step
         step = self._toward_useful_unexplored(turn, memory, avoid=avoid)
         if step is None and avoid:
+            if turn.tick < self.crossing_barred_until:
+                return None
+            if turn.cell and not turn.hostiles:
+                self.crossings_since_growth[turn.cell.key] += 1
+                if self.crossings_since_growth[turn.cell.key] > MAX_REPEATED_CROSSINGS:
+                    self.crossings_since_growth.clear()
+                    self.crossing_barred_until = turn.tick + BARRED_SITE_TICKS
+                    return None
             # Avoid known fall holes before crossing recent combat danger.
             if self.fall_sites:
                 step = self._toward_useful_unexplored(turn, memory, avoid=self.fall_sites)
@@ -2248,8 +2272,8 @@ class Adventurer:
         scroll = self.route_scroll(turn, memory, returning)
         # Look further only while food is known to remain, as an open-ended search could otherwise never stop.
         fed = turn.nutrition is not None and turn.nutrition.reserve > -600
-        if here is not None and not returning and cut_off and fed and scroll is None and not turn.hostiles:
-            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+        if here is not None and not returning and cut_off and fed and scroll is None:
+            if not turn.hostiles and (teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ)):
                 return teleport, "find_exit_route"
             if decision := self.search_promising_site(turn, memory, thorough=True):
                 return decision

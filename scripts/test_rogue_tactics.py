@@ -254,6 +254,23 @@ class FootworkPolicyTests(unittest.TestCase):
         hall.append(tile(8, 2))
         self.assertEqual(direction([], 4400), Direction.WEST)
 
+    def test_exploration_gives_up_for_a_while_on_an_edge_it_keeps_turning_back_from(self):
+        hall = [tile(x, 0) for x in range(-3, 9)] + [tile(x, y, wall=True) for x in range(-3, 10) for y in (-1, 0, 1)
+                                                     if y or x == 9]
+        player = self.player(depth=2)
+
+        def step(foes, tick):
+            turn = seen(hall, foes, combat={"hp": 22, "max_hp": 22}, tick=tick)
+            player.observe(turn)
+            return player.explore_frontier(turn, player.maps[2])
+
+        # The only unexplored ground lies past a foe that shows itself on every approach.
+        step([creature("ice monster", -2)], 0)
+        steps = [step([], tick) for tick in range(2000, 12_000, 1000)]
+        self.assertEqual(steps[0], Move(Direction.WEST))
+        self.assertIsNone(steps[-1])
+        self.assertEqual(step([], 40_000), Move(Direction.WEST))
+
     def test_a_hurt_player_circles_open_floor_until_nearly_healed(self):
         def decide(player, health, tick, reserve=1000, foe="black unicorn", **changes):
             turn = seen(open_floor(), [creature(foe, 1, **changes)], combat={"hp": health, "max_hp": 60}, tick=tick,
@@ -595,6 +612,33 @@ class LayoutTests(unittest.TestCase):
         # A single search per visit would have preferred the poorer site underfoot.
         self.assertGreater(0.06, 0.5 / 10)
         self.assertGreater(visit_value(0.5, 1.0, 9), visit_value(0.06, 0.12, 0))
+
+    def searching_player(self, foes=(), tick=0, player=None):
+        """A dark hall with a dead end three squares west and another ten squares east."""
+        hall = [{**tile(x, 0), "lit": False} for x in range(-3, 11)]
+        hall += [tile(x, y, wall=True) for x in range(-4, 12) for y in (-1, 0, 1) if y or x in (-4, 11)]
+        search = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
+                  "basic_attack": False, "target_kind": "self_only", "reach": {"kind": "self_only"}}
+        player = player or Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+        turn = player_turn(hall, actors=foes, hostiles=[foe["id"] for foe in foes], abilities=[search], tick=tick)
+        player.observe(turn)
+        return player, player.search_promising_site(turn, player.maps[2])
+
+    def test_a_distant_foe_does_not_interrupt_the_walk_to_a_search(self):
+        self.assertEqual(self.searching_player()[1], (Move(Direction.WEST), "search"))
+        self.assertEqual(self.searching_player([creature("snake", 10)])[1], (Move(Direction.WEST), "search"))
+        self.assertIsNone(self.searching_player([creature("snake", 4)])[1])
+
+    def test_a_search_does_not_return_to_a_foe_before_trying_elsewhere(self):
+        player, _ = self.searching_player([creature("snake", -2)])
+        # The usual warning has lapsed long before this, but nothing has been searched since the snake was seen.
+        self.assertEqual(self.searching_player(tick=5000, player=player)[1], (Move(Direction.EAST), "search"))
+        player.dangers_since_search.clear()
+        self.assertEqual(self.searching_player(tick=5100, player=player)[1], (Move(Direction.WEST), "search"))
+
+    def test_a_foe_beside_every_search_site_does_not_end_the_search(self):
+        player, _ = self.searching_player([creature("snake", -1), creature("emu", 1)])
+        self.assertEqual(self.searching_player(tick=5000, player=player)[1], (Move(Direction.WEST), "search"))
 
     def test_a_sealed_floor_is_searched_thoroughly_before_the_blind_sweeps(self):
         cells = [{**square, "lit": True} for square in self.room(-3, -2, 7, 5)]
