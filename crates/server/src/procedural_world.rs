@@ -9,214 +9,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn family(domain: Domain) -> WorldFamily {
-        WorldFamily {
-            distinct_stair_rooms: false,
-            kind: FamilyKind::GridChain,
-            version: 1,
-            base_region: 100,
-            domain,
-            grid: [2, 3],
-            size: [10, 8, 2],
-            recipe: "rooms".into(),
-            gravity: None,
-            zone: None,
-        }
-    }
-    #[test]
-    fn families_get_disjoint_blocks_in_name_order_above_authored_regions() {
-        let finite = |count| {
-            let mut f = family(Domain::Finite { count });
-            f.base_region = 0;
-            f
-        };
-        let mut families =
-            BTreeMap::from([("b".to_owned(), finite(2)), ("a".to_owned(), finite(3))]);
-        assign_family_blocks(&mut families, 10, &BTreeMap::new()).unwrap();
-        // Six slots per depth: "a" takes 3 depths, then "b" follows.
-        assert_eq!(families["a"].base_region, 10);
-        assert_eq!(families["a"].last_region(), Some(27));
-        assert_eq!(families["b"].base_region, 28);
-        // A recorded block is kept, and a new family is appended above it.
-        families.insert("aa".into(), finite(1));
-        assign_family_blocks(&mut families, 10, &BTreeMap::new()).unwrap();
-        assert_eq!(families["a"].base_region, 10);
-        assert_eq!(families["b"].base_region, 28);
-        assert_eq!(families["aa"].base_region, 40);
-        // A family derived onto a plane reserves a shadow span after its own.
-        let mut shadowed =
-            BTreeMap::from([("a".to_owned(), finite(3)), ("b".to_owned(), finite(2))]);
-        assign_family_blocks(&mut shadowed, 1, &BTreeMap::from([("a".to_owned(), 1)])).unwrap();
-        assert_eq!(shadowed["a"].base_region, 1);
-        assert_eq!(
-            shadowed["b"].base_region, 37,
-            "18 own regions and 18 shadows"
-        );
-    }
-    #[test]
-    fn authored_family_blocks_are_rejected() {
-        let authored = r#"
-kind = "grid_chain"
-version = 1
-base_region = 1
-domain = { kind = "finite", count = 2 }
-grid = [1, 1]
-size = [12, 10, 2]
-recipe = "rooms"
-"#;
-        assert!(toml::from_str::<WorldFamily>(authored).is_err());
-        let assigned: WorldFamily =
-            toml::from_str(&authored.replace("base_region = 1\n", "")).unwrap();
-        assert_eq!(
-            assigned.base_region, 0,
-            "unassigned until a package places it"
-        );
-    }
-    #[test]
-    fn open_descriptor_is_compact_and_random_access_is_order_independent() {
-        let f = family(Domain::Open {
-            max_depth: 1_000_000,
-        });
-        f.check().unwrap();
-        let before = serde_json::to_vec(&f).unwrap();
-        let a = f.describe("caves", 4, 5_999_999).unwrap().unwrap();
-        let _ = f.describe("caves", 4, 100).unwrap().unwrap();
-        assert_eq!(
-            serde_json::to_vec(&a).unwrap(),
-            serde_json::to_vec(&f.describe("caves", 4, 5_999_999).unwrap().unwrap()).unwrap()
-        );
-        assert_eq!(before, serde_json::to_vec(&f).unwrap());
-        assert!(before.len() < 256);
-    }
-    #[test]
-    fn seeded_domain_and_ports_vary_without_changing_handles() {
-        let f = family(Domain::SeededFinite { min: 2, max: 20 });
-        let lengths: std::collections::BTreeSet<_> =
-            (0..32).map(|s| f.depth_limit("caves", s)).collect();
-        let slots: std::collections::BTreeSet<_> = (0..32)
-            .map(|s| f.port_region("caves", s, 1, "down"))
-            .collect();
-        assert!(lengths.len() > 1);
-        assert!(slots.len() > 1);
-        assert_eq!(f.address(106), Some((2, 0)));
-    }
-    #[test]
-    fn distinct_stair_rooms_keep_logical_ports_and_generated_rooms_in_agreement() {
-        let original = family(Domain::Open { max_depth: 100 });
-        for grid in [[2, 1], [1, 3], [3, 3]] {
-            let mut family = original.clone();
-            family.grid = grid;
-            family.distinct_stair_rooms = true;
-            family.check().unwrap();
-            for seed in 0..32 {
-                for depth in [1, 2, 26, 100] {
-                    let up = family.port_region("dungeon", seed, depth, "up");
-                    let down = family.port_region("dungeon", seed, depth, "down");
-                    assert_ne!(up, down);
-                    for (port, region) in [("up", up), ("down", down)] {
-                        assert_eq!(
-                            family
-                                .resolve_port("dungeon", seed, &depth.to_string(), port)
-                                .unwrap(),
-                            format!("{region}/{port}")
-                        );
-                        let def = family.describe("dungeon", seed, region).unwrap().unwrap();
-                        assert_eq!(def.generate.unwrap().stair_anchors, [port]);
-                    }
-                }
-            }
-        }
-        let mut one = original;
-        one.grid = [1, 1];
-        assert!(one.check().is_ok());
-        one.distinct_stair_rooms = true;
-        assert!(one.check().is_err());
-    }
-
-    #[test]
-    fn shared_family_catalog_resolves_ports_owners_and_limits_consistently() {
-        let families = BTreeMap::from([("caves".into(), family(Domain::Open { max_depth: 2 }))]);
-        let catalog = FamilyCatalog::new(&families, 42);
-        let up = catalog.resolve_endpoint("caves/2/up").unwrap();
-        let region: u64 = up.split_once('/').unwrap().0.parse().unwrap();
-        assert_eq!(catalog.owner(region), Some(106));
-        assert_eq!(catalog.group_identity(106).as_deref(), Some("caves/2"));
-        assert!(catalog.materializable(region));
-        assert_eq!(catalog.owner(112), Some(112));
-        assert!(!catalog.materializable(112));
-        assert!(catalog.resolve_endpoint("caves/last/up").is_err());
-        assert!(catalog.resolve_endpoint("unknown/1/up").is_err());
-        assert!(catalog.resolve_endpoint("caves/1/unknown").is_err());
-        assert_eq!(
-            catalog.resolve_endpoint("9/authored").unwrap(),
-            "9/authored"
-        );
-    }
-
-    #[test]
-    fn initial_entry_owner_and_cell_are_seeded_and_order_independent() {
-        let f = family(Domain::Open { max_depth: 100 });
-        let mut owners = std::collections::BTreeSet::new();
-        let mut cells = std::collections::BTreeSet::new();
-        for seed in 0..64 {
-            let endpoint = f.resolve_port("caves", seed, "1", "start").unwrap();
-            let owner = endpoint.split_once('/').unwrap().0.parse().unwrap();
-            let first = f.describe("caves", seed, owner).unwrap().unwrap();
-            let at = first.anchors["start"];
-            assert!((1..f.size[0] - 1).contains(&at[0]));
-            assert!((1..f.size[1] - 1).contains(&at[1]));
-            assert_eq!(at[2], 0);
-            let _ = f.describe("caves", seed, 100 + f.slots() * 50).unwrap();
-            assert_eq!(
-                f.describe("caves", seed, owner).unwrap().unwrap().anchors["start"],
-                at
-            );
-            owners.insert(owner);
-            cells.insert(at);
-        }
-        assert!(owners.len() > 1, "initial entry owner must vary");
-        assert!(cells.len() > 1, "initial entry cell must vary");
-    }
-
-    #[test]
-    fn authored_gravity_is_bounded_and_does_not_change_structural_coordinates() {
-        let ordinary = family(Domain::Finite { count: 2 });
-        let mut physical = ordinary.clone();
-        physical.gravity = Some([0, 0, -1]);
-        assert!(physical.check().is_ok());
-        let mut with = physical.describe("caves", 42, 100).unwrap().unwrap();
-        assert_eq!(with.gravity, Some([0, 0, -1]));
-        with.gravity = None;
-        assert_eq!(
-            serde_json::to_value(with).unwrap(),
-            serde_json::to_value(ordinary.describe("caves", 42, 100).unwrap().unwrap()).unwrap()
-        );
-        for invalid in [[1, 1, 0], [0, 0, -1025]] {
-            physical.gravity = Some(invalid);
-            assert!(physical.check().is_err());
-        }
-    }
-
-    #[test]
-    fn invalid_bounds_and_overflow_are_rejected() {
-        for domain in [
-            Domain::Finite { count: 0 },
-            Domain::SeededFinite { min: 4, max: 3 },
-            Domain::Open { max_depth: 0 },
-        ] {
-            assert!(family(domain).check().is_err());
-        }
-        let mut f = family(Domain::Finite { count: 5 });
-        f.base_region = u64::MAX;
-        assert!(f.check().is_err());
-        f.base_region = 100;
-        f.grid = [0, 1];
-        assert!(f.check().is_err());
-    }
-}
 /// A chain of rectangular generation groups. Open families use a representable
 /// u32 depth domain and an independent materialization budget, never a generated
 /// final floor or objective.
@@ -673,4 +465,213 @@ pub fn assign_family_blocks(
             .ok_or_else(|| fail("Procedural family blocks exhaust the identity space"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn family(domain: Domain) -> WorldFamily {
+        WorldFamily {
+            distinct_stair_rooms: false,
+            kind: FamilyKind::GridChain,
+            version: 1,
+            base_region: 100,
+            domain,
+            grid: [2, 3],
+            size: [10, 8, 2],
+            recipe: "rooms".into(),
+            gravity: None,
+            zone: None,
+        }
+    }
+    #[test]
+    fn families_get_disjoint_blocks_in_name_order_above_authored_regions() {
+        let finite = |count| {
+            let mut f = family(Domain::Finite { count });
+            f.base_region = 0;
+            f
+        };
+        let mut families =
+            BTreeMap::from([("b".to_owned(), finite(2)), ("a".to_owned(), finite(3))]);
+        assign_family_blocks(&mut families, 10, &BTreeMap::new()).unwrap();
+        // Six slots per depth: "a" takes 3 depths, then "b" follows.
+        assert_eq!(families["a"].base_region, 10);
+        assert_eq!(families["a"].last_region(), Some(27));
+        assert_eq!(families["b"].base_region, 28);
+        // A recorded block is kept, and a new family is appended above it.
+        families.insert("aa".into(), finite(1));
+        assign_family_blocks(&mut families, 10, &BTreeMap::new()).unwrap();
+        assert_eq!(families["a"].base_region, 10);
+        assert_eq!(families["b"].base_region, 28);
+        assert_eq!(families["aa"].base_region, 40);
+        // A family derived onto a plane reserves a shadow span after its own.
+        let mut shadowed =
+            BTreeMap::from([("a".to_owned(), finite(3)), ("b".to_owned(), finite(2))]);
+        assign_family_blocks(&mut shadowed, 1, &BTreeMap::from([("a".to_owned(), 1)])).unwrap();
+        assert_eq!(shadowed["a"].base_region, 1);
+        assert_eq!(
+            shadowed["b"].base_region, 37,
+            "18 own regions and 18 shadows"
+        );
+    }
+    #[test]
+    fn authored_family_blocks_are_rejected() {
+        let authored = r#"
+kind = "grid_chain"
+version = 1
+base_region = 1
+domain = { kind = "finite", count = 2 }
+grid = [1, 1]
+size = [12, 10, 2]
+recipe = "rooms"
+"#;
+        assert!(toml::from_str::<WorldFamily>(authored).is_err());
+        let assigned: WorldFamily =
+            toml::from_str(&authored.replace("base_region = 1\n", "")).unwrap();
+        assert_eq!(
+            assigned.base_region, 0,
+            "unassigned until a package places it"
+        );
+    }
+    #[test]
+    fn open_descriptor_is_compact_and_random_access_is_order_independent() {
+        let f = family(Domain::Open {
+            max_depth: 1_000_000,
+        });
+        f.check().unwrap();
+        let before = serde_json::to_vec(&f).unwrap();
+        let a = f.describe("caves", 4, 5_999_999).unwrap().unwrap();
+        let _ = f.describe("caves", 4, 100).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_vec(&a).unwrap(),
+            serde_json::to_vec(&f.describe("caves", 4, 5_999_999).unwrap().unwrap()).unwrap()
+        );
+        assert_eq!(before, serde_json::to_vec(&f).unwrap());
+        assert!(before.len() < 256);
+    }
+    #[test]
+    fn seeded_domain_and_ports_vary_without_changing_handles() {
+        let f = family(Domain::SeededFinite { min: 2, max: 20 });
+        let lengths: std::collections::BTreeSet<_> =
+            (0..32).map(|s| f.depth_limit("caves", s)).collect();
+        let slots: std::collections::BTreeSet<_> = (0..32)
+            .map(|s| f.port_region("caves", s, 1, "down"))
+            .collect();
+        assert!(lengths.len() > 1);
+        assert!(slots.len() > 1);
+        assert_eq!(f.address(106), Some((2, 0)));
+    }
+    #[test]
+    fn distinct_stair_rooms_keep_logical_ports_and_generated_rooms_in_agreement() {
+        let original = family(Domain::Open { max_depth: 100 });
+        for grid in [[2, 1], [1, 3], [3, 3]] {
+            let mut family = original.clone();
+            family.grid = grid;
+            family.distinct_stair_rooms = true;
+            family.check().unwrap();
+            for seed in 0..32 {
+                for depth in [1, 2, 26, 100] {
+                    let up = family.port_region("dungeon", seed, depth, "up");
+                    let down = family.port_region("dungeon", seed, depth, "down");
+                    assert_ne!(up, down);
+                    for (port, region) in [("up", up), ("down", down)] {
+                        assert_eq!(
+                            family
+                                .resolve_port("dungeon", seed, &depth.to_string(), port)
+                                .unwrap(),
+                            format!("{region}/{port}")
+                        );
+                        let def = family.describe("dungeon", seed, region).unwrap().unwrap();
+                        assert_eq!(def.generate.unwrap().stair_anchors, [port]);
+                    }
+                }
+            }
+        }
+        let mut one = original;
+        one.grid = [1, 1];
+        assert!(one.check().is_ok());
+        one.distinct_stair_rooms = true;
+        assert!(one.check().is_err());
+    }
+
+    #[test]
+    fn shared_family_catalog_resolves_ports_owners_and_limits_consistently() {
+        let families = BTreeMap::from([("caves".into(), family(Domain::Open { max_depth: 2 }))]);
+        let catalog = FamilyCatalog::new(&families, 42);
+        let up = catalog.resolve_endpoint("caves/2/up").unwrap();
+        let region: u64 = up.split_once('/').unwrap().0.parse().unwrap();
+        assert_eq!(catalog.owner(region), Some(106));
+        assert_eq!(catalog.group_identity(106).as_deref(), Some("caves/2"));
+        assert!(catalog.materializable(region));
+        assert_eq!(catalog.owner(112), Some(112));
+        assert!(!catalog.materializable(112));
+        assert!(catalog.resolve_endpoint("caves/last/up").is_err());
+        assert!(catalog.resolve_endpoint("unknown/1/up").is_err());
+        assert!(catalog.resolve_endpoint("caves/1/unknown").is_err());
+        assert_eq!(
+            catalog.resolve_endpoint("9/authored").unwrap(),
+            "9/authored"
+        );
+    }
+
+    #[test]
+    fn initial_entry_owner_and_cell_are_seeded_and_order_independent() {
+        let f = family(Domain::Open { max_depth: 100 });
+        let mut owners = std::collections::BTreeSet::new();
+        let mut cells = std::collections::BTreeSet::new();
+        for seed in 0..64 {
+            let endpoint = f.resolve_port("caves", seed, "1", "start").unwrap();
+            let owner = endpoint.split_once('/').unwrap().0.parse().unwrap();
+            let first = f.describe("caves", seed, owner).unwrap().unwrap();
+            let at = first.anchors["start"];
+            assert!((1..f.size[0] - 1).contains(&at[0]));
+            assert!((1..f.size[1] - 1).contains(&at[1]));
+            assert_eq!(at[2], 0);
+            let _ = f.describe("caves", seed, 100 + f.slots() * 50).unwrap();
+            assert_eq!(
+                f.describe("caves", seed, owner).unwrap().unwrap().anchors["start"],
+                at
+            );
+            owners.insert(owner);
+            cells.insert(at);
+        }
+        assert!(owners.len() > 1, "initial entry owner must vary");
+        assert!(cells.len() > 1, "initial entry cell must vary");
+    }
+
+    #[test]
+    fn authored_gravity_is_bounded_and_does_not_change_structural_coordinates() {
+        let ordinary = family(Domain::Finite { count: 2 });
+        let mut physical = ordinary.clone();
+        physical.gravity = Some([0, 0, -1]);
+        assert!(physical.check().is_ok());
+        let mut with = physical.describe("caves", 42, 100).unwrap().unwrap();
+        assert_eq!(with.gravity, Some([0, 0, -1]));
+        with.gravity = None;
+        assert_eq!(
+            serde_json::to_value(with).unwrap(),
+            serde_json::to_value(ordinary.describe("caves", 42, 100).unwrap().unwrap()).unwrap()
+        );
+        for invalid in [[1, 1, 0], [0, 0, -1025]] {
+            physical.gravity = Some(invalid);
+            assert!(physical.check().is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_bounds_and_overflow_are_rejected() {
+        for domain in [
+            Domain::Finite { count: 0 },
+            Domain::SeededFinite { min: 4, max: 3 },
+            Domain::Open { max_depth: 0 },
+        ] {
+            assert!(family(domain).check().is_err());
+        }
+        let mut f = family(Domain::Finite { count: 5 });
+        f.base_region = u64::MAX;
+        assert!(f.check().is_err());
+        f.base_region = 100;
+        f.grid = [0, 1];
+        assert!(f.check().is_err());
+    }
 }
