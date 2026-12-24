@@ -17,6 +17,18 @@ fn at(x: i32) -> Location {
 fn fixture() -> Game {
     fixture_with(|_, _, _| {})
 }
+/// Replace the fixture's own Health, which a second override would conflict with.
+pub(super) fn set_health(species: &mut crate::creatures::Species, health: i64) {
+    for modifier in &mut species.modifiers {
+        if let ModifierOp::Set {
+            stat: Stat::Health,
+            value,
+        } = &mut modifier.op
+        {
+            *value = health;
+        }
+    }
+}
 pub(super) fn fixture_with(
     customize: impl FnOnce(&mut RulesetDocument, &mut AbilityDef, &mut crate::creatures::Species),
 ) -> Game {
@@ -272,6 +284,32 @@ fn incoming(ray: &RayPlan) -> &[super::ray::RayIncomingSource] {
         panic!("fixture must capture a genuine opposed ray");
     };
     incoming
+}
+
+#[test]
+fn a_dodged_ray_rolls_damage_with_the_sources_attribute_and_rank() {
+    let game = fixture_with(|_, _, species| {
+        species.modifiers.push(Modifier {
+            cancellable: false,
+            scope: Scope::Always,
+            op: ModifierOp::Set {
+                stat: Stat::Attribute {
+                    attribute: Attribute::Strength,
+                },
+                value: 3,
+            },
+        });
+    });
+    let plan = plan(&game);
+    let ray = plan.as_ray().unwrap();
+    assert_eq!(source_bonus(ray), 3);
+    let [PlannedEffect::Damage { damage }] = ray.effects.as_slice() else {
+        panic!("one damage payload")
+    };
+    assert_eq!(
+        damage.components()[0].amount(),
+        crate::damage::DamageAmount::Rolled(crate::dice::DicePool::new(6, 6, 3).unwrap())
+    );
 }
 
 #[test]
@@ -1082,17 +1120,21 @@ fn six_clear_visits_include_source_return_and_reentry_without_multicell_duplicat
 #[test]
 fn failed_dodge_takes_the_full_frozen_six_dice_then_ordinary_live_protection() {
     for protected in [false, true] {
-        let mut game = fixture();
+        // The Strength that beats the dodge also joins the damage, so leave Health to spare.
+        let mut game = fixture_with(|_, _, species| {
+            set_health(species, 1000);
+        });
         buff(&mut game, ActorId(1), "ray_strong", ActorId(1));
         let captured = plan(&game);
         let ray = captured.as_ray().unwrap();
+        assert_eq!(source_bonus(ray), 100);
         if protected {
             buff(&mut game, ActorId(2), "ray_ward", ActorId(2));
         }
         let mut expected = game.draw_stream(ActorId(1));
         super::resolve::resolve_ray_launch(ray, &mut expected, &mut ());
         crate::dice::roll_check(&mut expected, crate::dice::Edge::default());
-        let rolled = crate::dice::DicePool::new(6, 6, 0)
+        let rolled = crate::dice::DicePool::new(6, 6, 100)
             .unwrap()
             .roll(&mut expected, crate::dice::Edge::default())
             .total;
@@ -1103,7 +1145,7 @@ fn failed_dodge_takes_the_full_frozen_six_dice_then_ordinary_live_protection() {
         assert!(!actual[0].check.unwrap().success);
         assert_eq!(
             game.health(ActorId(2)).unwrap().0,
-            100 - u64::from(rolled.saturating_sub(if protected { 7 } else { 0 }))
+            1000 - u64::from(rolled.saturating_sub(if protected { 7 } else { 0 }))
         );
         assert_eq!(game.draw_stream(ActorId(1)), expected);
     }

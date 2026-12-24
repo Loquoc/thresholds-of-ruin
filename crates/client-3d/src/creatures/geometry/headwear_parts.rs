@@ -64,6 +64,34 @@ impl FaceClearance {
     }
 }
 
+/// The native folded linen cap is a removable headwear recipe.
+pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
+    let path = [
+        Vec3::Y * 0.211,
+        Vec3::Y * 0.27,
+        Vec3::new(-0.026, 0.307, -0.017),
+        Vec3::new(-0.097, 0.352, -0.046),
+        Vec3::new(-0.074, 0.412, -0.081),
+    ];
+    p.matte.tube(
+        &path,
+        &[0.139, 0.127, 0.11, 0.067, 0.013].map(Vec2::splat),
+        9,
+        &|_, _, t| linen * (0.82 + 0.22 * t),
+    );
+    for k in 0..3 {
+        p.matte.torus(
+            Vec3::Y * (0.216 + k as f32 * 0.018),
+            Vec3::Y,
+            0.135 - k as f32 * 0.004,
+            0.014,
+            22,
+            5,
+            linen * (0.9 + k as f32 * 0.04),
+        );
+    }
+}
+
 /// A three-cornered hat: a rounded crown, a brim turned up on three sides
 /// into walls dipping between their corners, and a gilt edge along them.
 pub(super) fn tricorn(p: &mut Parts, color: Vec3, trim: Vec3) {
@@ -336,6 +364,52 @@ pub(super) fn wreath(p: &mut Parts, color: Vec3) {
         ornament_parts::leaf(&mut p.metal, root, dir, 0.05, 0.015, color);
     }
     closed_ring(&mut p.metal, &path, 0.003, color * 0.8);
+}
+
+/// A layered brow band and pointed central plaque.
+pub(super) fn diadem(p: &mut Parts, metal: Vec3, trim: Vec3, broad: bool) {
+    for side in [-1.0, 1.0] {
+        for row in 0..if broad { 2 } else { 1 } {
+            let edge = |i: usize, k: f32| {
+                let t = i as f32 / 14.;
+                let a = 1.71 * t;
+                let y = 0.179
+                    + 0.015 * (t * 4.1).sin()
+                    + if row == 1 {
+                        0.037 + 0.014 * (1. - t)
+                    } else {
+                        0.
+                    };
+                Vec3::new(
+                    side * 0.143 * a.sin(),
+                    y + 0.027 * k,
+                    0.143 * a.cos() + 0.005,
+                )
+            };
+            for i in 0..14 {
+                p.metal.quad_out(
+                    [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, 1.), edge(i, 1.)],
+                    Vec3::Y * 0.19,
+                    metal,
+                );
+                for k in [0., 1.] {
+                    p.gold
+                        .prism(edge(i, k), edge(i + 1, k), 0.0028, 0.0028, 5, trim, 0.);
+                }
+            }
+        }
+        let tip = Vec3::new(0., 0.162, 0.163);
+        let top = Vec3::new(0., if broad { 0.246 } else { 0.219 }, 0.15);
+        let mid = Vec3::new(0., 0.196, 0.169);
+        let corner = Vec3::new(side * 0.022, 0.205, 0.15);
+        p.metal
+            .tri_out([tip, mid, corner], Vec3::ZERO, metal * 1.45);
+        p.metal
+            .tri_out([mid, top, corner], Vec3::ZERO, metal * 1.84);
+        for end in [top, tip] {
+            p.gold.prism(corner, end, 0.0035, 0.003, 6, trim, 0.);
+        }
+    }
 }
 
 /// A close-fitting brow band with an optional forehead plaque and jewel.

@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1100,
+    760
+  ],
+  "actors": [
+    {
+      "id": "sturdy",
+      "model": "Drider",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.5,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "sturdy-front",
+      "position": [
+        1.5,
+        0.6,
+        1.6
+      ],
+      "target": [
+        1.5,
+        0.35,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "sturdy-oblique",
+      "position": [
+        2.45,
+        0.6,
+        1.25
+      ],
+      "target": [
+        1.5,
+        0.35,
+        0
+      ],
+      "fov_degrees": 41
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "breastplate"
+        ]
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 9,
+      "name": "native-sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 9,
+      "name": "native-sturdy-oblique",
+      "camera": "sturdy-oblique"
+    },
+    {
+      "tick": 19,
+      "name": "breastplate-sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 19,
+      "name": "breastplate-sturdy-oblique",
+      "camera": "sturdy-oblique"
+    },
+    {
+      "tick": 30,
+      "name": "restored-sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 30,
+      "name": "restored-sturdy-oblique",
+      "camera": "sturdy-oblique"
+    }
+  ]
+}

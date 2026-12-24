@@ -1,7 +1,7 @@
 //! A resolved head component owns both its cache dependencies and its geometry.
 //! Unrelated garments reuse the head; neck adornments cannot inherit an older
 //! outfit merely because it selected the same headwear.
-use super::super::outfit::{Earrings, Neck};
+use super::super::outfit::{Earrings, FaceJewelry, HornAdornment, Neck};
 use super::*;
 
 #[path = "sentinel_helm.rs"]
@@ -12,6 +12,8 @@ struct Finish {
     headwear: Headwear,
     neck_band: Option<Neck>,
     earrings: Option<Earrings>,
+    face_jewelry: Option<FaceJewelry>,
+    horn_adornment: Option<HornAdornment>,
     cuirass: bool,
     hood_binding: Option<Vec3>,
     seat_hood_locks: bool,
@@ -44,13 +46,27 @@ impl Recipe {
             finish: Finish {
                 headwear: outfit.head,
                 neck_band: outfit.trimmings.neck,
-                earrings: outfit.trimmings.earrings,
+                earrings: outfit
+                    .trimmings
+                    .earrings
+                    .filter(|_| !outfit.head.covers_ears()),
+                face_jewelry: outfit
+                    .trimmings
+                    .face_jewelry
+                    .filter(|_| !outfit.head.covers_face()),
+                horn_adornment: outfit.trimmings.horn_adornment.filter(|_| {
+                    outfit.head.exposes_horn_mounts() && dungeon_parts::horn_mount(look).is_some()
+                }),
                 cuirass: outfit.outer == Some(Outer::Cuirass),
                 hood_binding: equipped_hood
                     .map(|kind| kind.recipe_dyed(look.equipment.finishes.back).trim),
                 seat_hood_locks: equipped_hood.is_some(),
             },
         }
+    }
+
+    pub(super) fn horn_adornment(&self) -> Option<HornAdornment> {
+        self.finish.horn_adornment
     }
 
     pub(super) fn key(&self, look: &Look) -> String {
@@ -78,6 +94,8 @@ impl Recipe {
             headwear,
             neck_band,
             earrings,
+            face_jewelry,
+            horn_adornment,
             cuirass,
             hood_binding,
             seat_hood_locks,
@@ -276,12 +294,15 @@ impl Recipe {
                 let has_scalp_hair = grows_scalp_hair(l);
                 // Closed head protection must see the actual facial anatomy,
                 // including the independently emitted Rogue features.
-                let fit_face_before_headwear = matches!(
-                    headwear,
-                    Headwear::Helm | Headwear::Equipment(equipment_headwear::HeadwearKind::Visored)
-                );
+                let fit_face_before_headwear = headwear.covers_face();
                 if fit_face_before_headwear {
                     rogue::head_details(p, l);
+                }
+                if let Some(recipe) = horn_adornment {
+                    dungeon_parts::horn_bands(p, l, recipe);
+                }
+                if let Some(recipe) = face_jewelry {
+                    accessory_parts::face_jewelry(p, recipe);
                 }
                 match headwear {
                     Headwear::Equipment(kind) => {
@@ -317,7 +338,7 @@ impl Recipe {
                         } else {
                             native_helm(p, l, fem);
                         }
-                        if fem && has_scalp_hair {
+                        if closed_helm_plait(l) {
                             braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
                         }
                     }
@@ -475,12 +496,16 @@ impl Recipe {
                         headwear_parts::winged_helm(p, metal, feathers);
                         // The crown is tucked under the cap; a braid emerges
                         // below its rear rim, preserving the wearer's hair color.
-                        if fem && has_scalp_hair {
+                        if closed_helm_plait(l) {
                             headwear_parts::winged_helm_braid(p, hair_color(l));
                         }
                     }
                     Headwear::Crown { metal, gem } => headwear_parts::crown(p, metal, gem),
                     Headwear::Bare => {}
+                    Headwear::FoldedCap(linen) => headwear_parts::folded_cap(p, linen),
+                    Headwear::Diadem { metal, trim, broad } => {
+                        headwear_parts::diadem(p, metal, trim, broad)
+                    }
                     Headwear::Tricorn { color, trim } => headwear_parts::tricorn(p, color, trim),
                     Headwear::WitchHat { color, band } => headwear_parts::witch_hat(p, color, band),
                     Headwear::Wreath(color) => headwear_parts::wreath(p, color),
@@ -491,44 +516,26 @@ impl Recipe {
                     Headwear::Veiled { cap, veil } => headwear_parts::veiled(p, cap, veil),
                 }
                 if let Some(recipe) = earrings {
-                    accessory_parts::earrings(
-                        p,
-                        recipe,
-                        &face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll)).form,
-                        EarAnatomy::default(),
-                    );
+                    if let Some(site) = dungeon_parts::ear_lobe_site(l) {
+                        accessory_parts::mesh_earrings(p, recipe, site);
+                    } else {
+                        accessory_parts::earrings(
+                            p,
+                            recipe,
+                            &face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll))
+                                .form,
+                            EarAnatomy::default(),
+                        );
+                    }
                 }
                 match style {
                     Style::Hero => {}
                     Style::Hobgoblin => {
-                        let show_crest = rogue::hair_shows(l);
                         hobgoblin_ears(p, l, headwear);
                         hobgoblin_tusks(p, l);
-                        if show_crest && fem {
-                            let c = hair_color(l);
-                            p.matte.blob(
-                                Vec3::new(0.0, 0.28, -0.04),
-                                Vec3::new(0.035, 0.03, 0.035),
-                                1,
-                                0.0,
-                                c,
-                            );
-                            for k in 0..5 {
-                                let a = k as f32 * 1.25;
-                                lock(
-                                    &mut p.matte,
-                                    &[
-                                        Vec3::new(0.0, 0.29, -0.04),
-                                        Vec3::new(a.cos() * 0.05, 0.33, -0.05 + a.sin() * 0.05),
-                                        Vec3::new(a.cos() * 0.1, 0.27, -0.06 + a.sin() * 0.1),
-                                    ],
-                                    0.024,
-                                    0.014,
-                                    c,
-                                );
-                            }
-                        }
-                        if show_crest && !fem {
+                        if fem {
+                            rogue::topknot(p, l, rogue::TopknotStyle::Gathered);
+                        } else if rogue::hair_shows(l) {
                             hobgoblin_mohawk(&mut p.matte);
                         }
                     }
@@ -603,11 +610,7 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
     let skin = look.skin;
     // Scalp coverage belongs to the crest. It does not tell the ears whether
     // the hat closes around them or leaves a side opening beneath the brim.
-    let folded = match headwear {
-        Headwear::Equipment(kind) => kind.covers_ears(),
-        Headwear::Hood { .. } | Headwear::Helm | Headwear::WingedHelm { .. } => true,
-        _ => false,
-    };
+    let folded = headwear.covers_ears();
     let under_hat = matches!(headwear, Headwear::Equipment(_)) && !folded;
     for side in [-1.0f32, 1.0] {
         let to_side = |v: Vec3| Vec3::new(v.x * side, v.y, v.z);
@@ -842,12 +845,23 @@ mod wearer_hair_tests {
         pigment: impl Fn(&Look) -> Vec3,
         in_region: impl Fn([Vec3; 3]) -> bool,
     ) -> usize {
+        head_faces_for_style(model, woman, 3, headwear, pigment, in_region)
+    }
+
+    fn head_faces_for_style(
+        model: CreatureModel,
+        woman: bool,
+        hair: u8,
+        headwear: Option<&str>,
+        pigment: impl Fn(&Look) -> Vec3,
+        in_region: impl Fn([Vec3; 3]) -> bool,
+    ) -> usize {
         let wearer = Look::with_choice(
             model,
             17,
             Some(Variant {
                 woman,
-                hair: 3,
+                hair,
                 hair_tone: 1,
                 ..default()
             }),
@@ -1162,6 +1176,74 @@ mod wearer_hair_tests {
     }
 
     #[test]
+    fn dark_elf_gathered_hair_keeps_the_ears_and_headwear_independent() {
+        for style in 0..5 {
+            let wearer = Look::preview_adjusted(CreatureModel::DarkElf, 17, |v| {
+                v.woman = true;
+                v.hair = style;
+            });
+            assert!(matches!(hair_style(&wearer), 1..=3));
+            assert!(shows_hair(&wearer));
+            assert!(!loose_fall(&wearer));
+            let mut p = Parts::default();
+            hair(&mut p, &wearer, true);
+            assert!(p.matte.surface_triangles().count() > 0);
+            // The pointed ears extend laterally beyond the gathered crown.
+            assert!(
+                p.matte
+                    .surface_triangles()
+                    .flatten()
+                    .all(|v| v.x.abs() < 0.21)
+            );
+        }
+        let model = CreatureModel::DarkElf;
+        let rear = |p: Vec3| p.y < 0.0 && p.z < -0.10;
+        assert!(hair_faces(model, true, None, rear) > 0);
+        assert!(hair_faces(model, true, Some("helm"), rear) > 0);
+        let crown = |cover| {
+            head_faces(
+                model,
+                true,
+                cover,
+                |wearer| hair_color(wearer) * 0.9,
+                |tri| tri.iter().all(|p| p.y > 0.24),
+            )
+        };
+        assert!(crown(None) > 0);
+        assert_eq!(crown(Some("helm")), 0);
+        assert_eq!(crown(Some("hooded-cloak")), 0);
+        // The established bald male identity must not acquire hair from gear.
+        for cover in [None, Some("helm"), Some("hooded-cloak")] {
+            assert_eq!(hair_faces(model, false, cover, rear), 0);
+        }
+    }
+
+    #[test]
+    fn closed_helm_plait_requires_a_long_cut_not_a_short_cut_or_bun() {
+        for model in [
+            CreatureModel::Human,
+            CreatureModel::DarkElf,
+            CreatureModel::Vampire,
+        ] {
+            for hair in 0..5 {
+                let wearer = Look::preview_adjusted(model, 17, |v| {
+                    v.woman = true;
+                    v.hair = hair;
+                });
+                let retained =
+                    head_faces_for_style(model, true, hair, Some("helm"), hair_color, |tri| {
+                        tri.iter().all(|p| p.y < 0.0 && p.z < -0.10)
+                    });
+                assert_eq!(
+                    retained > 0,
+                    matches!(hair_style(&wearer), 0 | 1 | 3),
+                    "{model:?}/{hair}: false or missing tail"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn steel_helm_braids_require_hair_on_the_wearer() {
         assert!(hair_faces(CreatureModel::Troll, true, None, |_| true) > 0);
         assert!(
@@ -1453,6 +1535,197 @@ mod earring_tests {
     }
 
     #[test]
+    fn face_jewelry_follows_the_outfit_and_face_coverage() {
+        let base = Look::with_choice(CreatureModel::BileDemon, 17, None);
+        let mut bare = base.clone();
+        let mut outfit = Outfit::native(&bare);
+        let jewelry = outfit.trimmings.face_jewelry.expect("native nose ring");
+        outfit.trimmings.face_jewelry = None;
+        bare.outfit = Some(outfit);
+
+        assert_eq!(Recipe::resolve(&base).finish.face_jewelry, Some(jewelry));
+        assert_ne!(
+            Recipe::resolve(&base).key(&base),
+            Recipe::resolve(&bare).key(&bare)
+        );
+        assert!(head_count(&base) > head_count(&bare));
+        for (name, closed) in [
+            ("helm", true),
+            ("visored-helmet", true),
+            ("fedora", false),
+            ("plumed-helmet", false),
+        ] {
+            let mut gear = super::super::super::outfit::Equipment::default();
+            gear.select(name).unwrap();
+            let worn = base.clone().equipped(gear);
+            let control = bare.clone().equipped(gear);
+            assert_eq!(
+                Recipe::resolve(&worn).finish.face_jewelry,
+                (!closed).then_some(jewelry)
+            );
+            if closed {
+                assert_eq!(
+                    Recipe::resolve(&worn).key(&worn),
+                    Recipe::resolve(&control).key(&control)
+                );
+                assert_eq!(head_count(&worn), head_count(&control));
+            } else {
+                assert!(head_count(&worn) > head_count(&control));
+            }
+            assert!(!super::super::super::outfit::Composition::head_slot_changes_body(&worn));
+            let restored = worn.equipped(super::super::super::outfit::Equipment::default());
+            assert_eq!(
+                Recipe::resolve(&restored).finish.face_jewelry,
+                Some(jewelry)
+            );
+        }
+    }
+
+    #[test]
+    fn dungeon_horn_adornment_follows_outfit_and_mount_coverage() {
+        use crate::creatures::rogue_tests::spawn_one;
+        for woman in [false, true] {
+            let base = Look::preview_adjusted(CreatureModel::BileDemon, 31, |v| v.woman = woman);
+            let native = Recipe::resolve(&base);
+            let decoration = native.horn_adornment().expect("native horn ornaments");
+            let mut without = base.clone();
+            let mut outfit = Outfit::native(&without);
+            outfit.trimmings.horn_adornment = None;
+            without.outfit = Some(outfit);
+            assert!(head_count(&base) > head_count(&without));
+            assert_ne!(native.key(&base), Recipe::resolve(&without).key(&without));
+            let (world, rig, _, _) = spawn_one(&base);
+            for joint in [J::FlailL, J::FlailR] {
+                assert_eq!(
+                    world
+                        .get::<ChildOf>(rig.joint(joint).unwrap())
+                        .unwrap()
+                        .parent(),
+                    rig.joint(J::Head).unwrap()
+                );
+            }
+            // Anatomy alone does not create an animated accessory.
+            for look in [without.clone(), base.clone().dressed(Wardrobe::Commoner)] {
+                assert!(Recipe::resolve(&look).horn_adornment().is_none());
+                let (_, rig, _, _) = spawn_one(&look);
+                assert!(rig.joint(J::FlailL).is_none() && rig.joint(J::FlailR).is_none());
+            }
+            for name in ["helm", "fedora", "plumed-helmet"] {
+                let mut gear = Equipment::default();
+                gear.select(name).unwrap();
+                let worn = base.clone().equipped(gear);
+                let control = without.clone().equipped(gear);
+                assert!(Recipe::resolve(&worn).horn_adornment().is_none());
+                assert_eq!(head_count(&worn), head_count(&control));
+                let (_, rig, _, _) = spawn_one(&worn);
+                assert!(rig.joint(J::FlailL).is_none() && rig.joint(J::FlailR).is_none());
+                assert!(!super::super::super::outfit::Composition::head_slot_changes_body(&worn));
+                let restored = worn.equipped(Equipment::default());
+                assert_eq!(
+                    Recipe::resolve(&restored).horn_adornment(),
+                    Some(decoration)
+                );
+            }
+            let mut incompatible = Look::preview_adjusted(CreatureModel::Goblin, 31, |_| {});
+            let mut outfit = Outfit::native(&incompatible);
+            outfit.trimmings.horn_adornment = Some(decoration);
+            incompatible.outfit = Some(outfit);
+            assert!(Recipe::resolve(&incompatible).horn_adornment().is_none());
+        }
+    }
+
+    #[test]
+    fn diadem_and_reaper_hoops_obey_their_resolved_outfit_slots() {
+        for woman in [false, true] {
+            let angel = Look::preview_adjusted(CreatureModel::DarkAngel, 31, |v| v.woman = woman);
+            let native = Recipe::resolve(&angel);
+            assert!(
+                matches!(native.finish.headwear, Headwear::Diadem { broad, .. } if broad != woman)
+            );
+            let commoner = angel.clone().dressed(Wardrobe::Commoner);
+            assert_eq!(Recipe::resolve(&commoner).finish.headwear, Headwear::Bare);
+            assert_ne!(
+                native.key(&angel),
+                Recipe::resolve(&commoner).key(&commoner)
+            );
+            assert!(head_count(&angel) > head_count(&commoner));
+            let mut gear = Equipment::default();
+            gear.select("fedora").unwrap();
+            let equipped = angel.clone().equipped(gear);
+            assert!(matches!(
+                Recipe::resolve(&equipped).finish.headwear,
+                Headwear::Equipment(_)
+            ));
+            let restored = equipped.equipped(Equipment::default());
+            assert_eq!(
+                native.key(&angel),
+                Recipe::resolve(&restored).key(&restored)
+            );
+        }
+
+        let reaper = Look::preview_adjusted(CreatureModel::HornedReaper, 31, |v| v.woman = true);
+        let native = Recipe::resolve(&reaper);
+        let hoops = native.finish.earrings.expect("native hoop recipe");
+        let commoner = reaper.clone().dressed(Wardrobe::Commoner);
+        assert!(Recipe::resolve(&commoner).finish.earrings.is_none());
+        assert!(head_count(&reaper) > head_count(&commoner));
+        for (name, covered) in [("helm", true), ("fedora", false)] {
+            let mut gear = Equipment::default();
+            gear.select(name).unwrap();
+            let equipped = reaper.clone().equipped(gear);
+            assert_eq!(
+                Recipe::resolve(&equipped).finish.earrings,
+                (!covered).then_some(hoops)
+            );
+            let restored = equipped.equipped(Equipment::default());
+            assert_eq!(
+                native.key(&reaper),
+                Recipe::resolve(&restored).key(&restored)
+            );
+        }
+    }
+
+    #[test]
+    fn dungeon_native_head_adornments_follow_outfit_ownership() {
+        for species in [
+            CreatureModel::Goblin,
+            CreatureModel::Drider,
+            CreatureModel::Imp,
+        ] {
+            let base = Look::preview_adjusted(species, 31, |_| {});
+            let native = Recipe::resolve(&base);
+            let jewelry = native.finish.earrings.expect("native ear hoops");
+            assert!(matches!(jewelry, Earrings::SizedHoops { .. }));
+            let commoner = base.clone().dressed(Wardrobe::Commoner);
+            assert!(Recipe::resolve(&commoner).finish.earrings.is_none());
+            assert_ne!(native.key(&base), Recipe::resolve(&commoner).key(&commoner));
+            if species == CreatureModel::Goblin {
+                assert!(matches!(native.finish.headwear, Headwear::FoldedCap(_)));
+                assert_eq!(Recipe::resolve(&commoner).finish.headwear, Headwear::Bare);
+                let mut control = base.clone();
+                let mut outfit = Outfit::native(&control);
+                outfit.head = Headwear::Bare;
+                control.outfit = Some(outfit);
+                assert_ne!(native.key(&base), Recipe::resolve(&control).key(&control));
+                assert!(head_count(&base) > head_count(&control));
+            }
+            let restored = commoner.dressed(Wardrobe::Native);
+            assert_eq!(Recipe::resolve(&restored).key(&restored), native.key(&base));
+            for (name, covered) in [("helm", true), ("plumed-helmet", true), ("fedora", false)] {
+                let mut equipment = Equipment::default();
+                equipment.select(name).unwrap();
+                let worn = base.clone().equipped(equipment);
+                assert_eq!(
+                    Recipe::resolve(&worn).finish.earrings,
+                    (!covered).then_some(jewelry)
+                );
+                let restored = worn.equipped(Equipment::default());
+                assert_eq!(Recipe::resolve(&restored).key(&restored), native.key(&base));
+            }
+        }
+    }
+
+    #[test]
     fn earring_recipe_kind_and_material_are_head_cache_inputs() {
         let base = Look::with_choice(
             CreatureModel::Nymph,
@@ -1591,8 +1864,10 @@ mod native_helm_rim_controls {
                                     .map(|at| at.z)
                                     .reduce(f32::max)
                                     .expect("closed lower face plate");
-                                assert!(metal > skin + 0.001,
-                                    "{species:?} {woman} build {build} {helmet} at {x},{y}: plate {metal}, face {skin}");
+                                assert!(
+                                    metal > skin + 0.001,
+                                    "{species:?} {woman} build {build} {helmet} at {x},{y}: plate {metal}, face {skin}"
+                                );
                             }
                         }
                     }
@@ -1600,6 +1875,48 @@ mod native_helm_rim_controls {
             }
         }
     }
+    #[test]
+    fn dungeon_closed_helmets_clear_retained_face_geometry() {
+        for species in [CreatureModel::BileDemon, CreatureModel::Goblin] {
+            let look = Look::preview_adjusted(species, 31, |_| {});
+            let mut face = Parts::default();
+            dungeon_parts::head(&mut face, &look, Headwear::Helm);
+            human_face(&mut face, &look, look.style != Style::Troll);
+            rogue::head_details(&mut face, &look);
+            for helmet in ["helm", "visored-helmet"] {
+                let mut equipment = Equipment::default();
+                equipment.select(helmet).unwrap();
+                let equipped = look.clone().equipped(equipment);
+                let mut worn = Parts::default();
+                Recipe::resolve(&equipped).emit(
+                    &mut worn,
+                    &equipped,
+                    HumanoidBody::resolve(&equipped),
+                );
+                for x in [-0.025, 0.0, 0.025] {
+                    for y in [0.105, 0.12, 0.132] {
+                        let origin = Vec3::new(x, y, -0.25);
+                        let face_z = [&face.skin, &face.matte]
+                            .into_iter()
+                            .filter_map(|part| part.outer_surface(origin, Vec3::Z))
+                            .map(|at| at.z)
+                            .fold(0.0_f32, f32::max);
+                        let helmet_z = [&worn.metal, &worn.steel, &worn.gold]
+                            .into_iter()
+                            .filter_map(|part| part.outer_surface(origin, Vec3::Z))
+                            .map(|at| at.z)
+                            .reduce(f32::max)
+                            .expect("closed face plate");
+                        assert!(
+                            helmet_z > face_z + 0.001,
+                            "{species:?} {helmet} ({x},{y}): helmet {helmet_z}, face {face_z}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn native_helm_shell_recipe_is_unchanged() {
         let mut actual = Parts::default().metal;

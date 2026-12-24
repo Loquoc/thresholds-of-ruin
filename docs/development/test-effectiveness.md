@@ -3797,3 +3797,45 @@ three regressions failed first, and again only whole games had shown them.
 Running `test_rogue_o_matic.py` directly executes no tests, because the file has
 no entry point, and the command still succeeds. Earlier passes reported that way
 during this work were empty. Run it through `unittest` and check the test count.
+
+## Species rebuilt from Hit Dice
+
+Rebuilding the Rogue species gave their attacks the adventurer's 72-tick tempo.
+That exposed fixtures which had pinned the old one, not production defects. Six
+process methods needed changes. The repeated Flytrap hold expected a strike every
+200 ticks and outlived its level-one adventurer. The Medusa variant expected one
+move after her gaze. The two Xeroc touches sent the same adventurer against a
+level-12 mimic. The tutorial's trap search depended on a seed whose passive roll
+missed the trap.
+
+The sixth, the ASCII quiver test, had a race: it began the next aim while the
+last shot was still recovering. Neither `can_admit_intention` nor
+`character_ready` means that recovery is over. Another creature's turn can
+publish that moment, so the test now waits for `recovery_remaining` to reach
+zero. It passed 25 consecutive runs after failing about a third.
+
+The encounter study had its own blind spot. Per-blow ratios were in band while
+foes swung as rarely as a tenth as often as Rogue's, so fights were far too easy.
+It now also judges attack tempo and win rate.
+
+Merging this change into the bot branch left four policy tests stale. They relied on
+a black unicorn that could not strike a walking player, a cheap troll, and a weak
+unknown species. They now use species that still have those properties. The same run
+caught one real merge defect: the branch still called a function that `main` no
+longer imported there. Git had merged both sides without a conflict.
+
+## Attack bonus in damage
+
+No test had asked whether an attack's attribute and skill rank reach its damage.
+The maintainer found the omission in review, so it does not count as natural
+detection; see the [server bug register](server-bugs.md#attribute-and-skill-rank-never-reached-damage).
+Three simulation tests pinned the old amounts and were stale: two count a missile's
+dice and bonuses, and one compares a failed dodge with its frozen dice. Each keeps an
+independent expected value that now includes the source's checked bonus.
+
+Nine actual-process suites were also stale, from the same root cause. Seven had seeds
+chosen for a fight whose length changed with damage, and two pinned literal damage.
+The seeds were chosen again for the unchanged assertions. Two expected values now
+come from the attacker's own hit check, so they no longer depend on a creature's
+rolled attributes. One seed could no longer show an absorbed bite whose venom still
+lands, so that assertion moved to a sample with a deliberately weakened bite.

@@ -67,7 +67,7 @@ from rogue_food import (
     MEAL_HUNGER, URGENT_HUNGER, FoodScoutHistory, MealHistory, choose_meal,
     edible_items, estimate_carried_food, FloorTravelTimes,
 )
-from rogue_tactics import FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square, timing_for_speed
+from rogue_tactics import FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square
 from rogue_gear import (
     can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear,
     identification_target, needs_identification, offered_item_use, primary_weapon_slot, ready_weapon,
@@ -386,7 +386,7 @@ class Adventurer:
         strikers = {event.caster for event in report.incoming if event.caster is not None}
         before = {target: seen.cell for target, seen in self.foe_clocks.sightings.items()}
         deaths = {event.get("actor") for event in report.records() if event.get("type") == "died"}
-        self.foe_clocks.observe(turn, strikers, self.opponents.species_speed, deaths)
+        self.foe_clocks.observe(turn, strikers, self.opponents.species_timing, deaths)
         self.approaching = {
             target for target, seen in self.foe_clocks.sightings.items()
             if target in before and before[target] != seen.cell
@@ -587,7 +587,7 @@ class Adventurer:
         self.timed_action = None
         if isinstance(action, UseAbility) and action.ability.reach == "melee":
             self.timed_action = "attack", turn.tick
-            self.foe_clocks.attack_admitted(turn.tick, self.attack_ticks, self.opponents.species_speed)
+            self.foe_clocks.attack_admitted(turn.tick, self.attack_ticks, self.opponents.species_timing)
         elif isinstance(action, Move) and action.direction in (
                 Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST):
             self.timed_action = "step", turn.tick
@@ -848,7 +848,7 @@ class Adventurer:
             attacks_needed += self.opponents.attacks_to_kill(foe, hit_chance, depth=self.depth)
             squares.append((square, self.foe_clocks.ready_in(foe, turn.tick)))
             opponents.append(Opponent(
-                timing_for_speed(self.opponents.species_speed(foe)),
+                self.opponents.species_timing(foe),
                 self.opponents.expected_harm(foe, depth=self.depth),
                 mobile=not self.foe_clocks.is_rooted(foe, turn.tick),
                 tie_risk=self.foe_clocks.tie_risk(foe),
@@ -1045,10 +1045,11 @@ class Adventurer:
         foe = turn.hostiles[0]
         if (turn.in_contact(foe) or not self.foe_clocks.is_holding_post(foe, turn.tick)
                 or self.carrying_objective(turn) or self.opponents.is_drainer(foe)
-                or self.opponents.species_speed(foe) >= 2):
+                or self.opponents.species_speed(foe) > 2):
             return None
         # Walk up only to a fight that the footwork planner will then accept, or the player just comes and goes.
-        blows = self.attack_ticks / (2 * timing_for_speed(self.opponents.species_speed(foe)).wind_up)
+        timing = self.opponents.species_timing(foe)
+        blows = self.attack_ticks / (timing.wind_up + timing.recovery)
         attacks = self.opponents.attacks_to_kill(foe, HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW,
                                                  depth=self.depth)
         if attacks * blows * self.opponents.expected_harm(foe, depth=self.depth) > ROOTED_FIGHT_SHARE * health.current:
@@ -1221,7 +1222,7 @@ class Adventurer:
             return decision
 
         heavy_foe = any(self.opponents.is_heavy_threat(foe) for foe, _ in pursuers)
-        fast_pursuer = any(self.opponents.species_speed(foe) >= 2 for foe, _ in pursuers)
+        fast_pursuer = any(self.opponents.species_speed(foe) > 2 for foe, _ in pursuers)
         wants_haste = (
             (not injured and (approaching_group or two_hit_threat or heavy_foe))
             or (injured and (two_hit_threat or fast_pursuer))

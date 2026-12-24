@@ -28,6 +28,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 .map_or(Vec3::new(0.151, 0.089, 0.138), insignia::metal);
             o.tunic = metal;
             o.bodice.edge = rim;
+            o.head = Headwear::Diadem {
+                metal: Vec3::new(0.207, 0.151, 0.184),
+                trim: Vec3::new(0.66, 0.406, 0.234),
+                broad: !l.v.woman,
+            };
             if l.v.woman {
                 o.bodice.cut = Neckline::CUIRASS;
                 o.bodice.straps = Straps::Sweetheart;
@@ -57,6 +62,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 o.bodice.cover = Cover::Bikini;
                 o.bodice.cut = Neckline::Closed;
                 o.bodice.support = Support::Structured;
+                o.trimmings.earrings = Some(Earrings::SizedHoops {
+                    metal: GILT,
+                    radius: 0.036,
+                    thickness: 0.007,
+                    front_facing: true,
+                });
             } else {
                 o.bodice.cover = Cover::Bare;
             }
@@ -99,6 +110,13 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
         }
         Goblin => {
+            o.head = Headwear::FoldedCap(Vec3::new(0.91, 0.79, 0.48));
+            o.trimmings.earrings = Some(Earrings::SizedHoops {
+                metal: GILT,
+                radius: 0.025,
+                thickness: 0.005,
+                front_facing: false,
+            });
             o.tunic = hide;
             o.bodice.edge = brass;
             o.bodice.support = Support::Structured;
@@ -141,6 +159,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.support = Support::Structured;
             o.belt = true;
             if l.model == Imp {
+                o.trimmings.earrings = Some(Earrings::SizedHoops {
+                    metal: GILT,
+                    radius: 0.023,
+                    thickness: 0.005,
+                    front_facing: false,
+                });
                 if l.v.woman {
                     o.bodice.cover = Cover::Bikini;
                     o.bodice.cut = Neckline::Closed;
@@ -162,6 +186,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     ..Skirt::PLAIN
                 });
             } else {
+                o.trimmings.earrings = Some(Earrings::SizedHoops {
+                    metal: GILT,
+                    radius: 0.029,
+                    thickness: 0.006,
+                    front_facing: false,
+                });
                 // Drider waist plates meet a pointed belt. The harness sits
                 // above a fitted bodice and releases with its armor slot.
                 o.tunic = l.cloth;
@@ -227,7 +257,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 split: if l.v.woman { 0.271 } else { 0.09 },
                 center_panel: l.v.woman.then_some(0.15),
                 cutaway: l.v.woman,
-                waistline: Some(0.04),
+                waist: SkirtWaist::Level(0.04),
                 hem: points(4, 0.32),
                 trim: Some(brass),
                 ..Skirt::PLAIN
@@ -291,6 +321,16 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             if l.model == BileDemon {
                 o.cuffs = Some(hide);
                 o.trimmings.bracelets = Some(brass);
+                o.trimmings.horn_adornment = Some(HornAdornment {
+                    band: GILT,
+                    weight: STEEL,
+                });
+                o.trimmings.face_jewelry = Some(FaceJewelry::NoseRing {
+                    metal: GILT,
+                    radius: 0.048,
+                    thickness: 0.009,
+                    attachment: Vec2::new(0.0, 0.132),
+                });
             }
         }
         _ => return None,
@@ -387,6 +427,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
     };
     // Cloth trousers stand off the leg; skin, stockings and mail stay fitted.
     let legs = match style {
+        Style::Vampire if fem => Legs::Bare(Pigment::Skin(1.0)),
         Style::Sentinel => Legs::Plate,
         Style::Hero
         | Style::Scout
@@ -418,7 +459,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     _ => LEATHER * 0.75,
                 }),
             },
-            tall: fem && matches!(style, Style::Hero | Style::Scout),
+            tall: fem && matches!(style, Style::Hero | Style::Scout | Style::Vampire),
             heel: geometry::heeled_boots(style, fem),
             buckles: matches!(
                 style,
@@ -473,6 +514,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
             opening: match style {
                 _ if waist_leather => ShellOpening::Closed,
                 Style::Hero | Style::Scout | Style::Orc => ShellOpening::ShapedNeck,
+                Style::Hobgoblin if fem => ShellOpening::ShapedNeck,
                 Style::Vampire | Style::Wraith if fem => ShellOpening::PlungingCoat,
                 Style::Leprechaun => ShellOpening::OpenCoat,
                 _ => ShellOpening::Closed,
@@ -495,6 +537,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Guardian | Style::Yeti | Style::Caster => None,
         Style::Sentinel => Some((CREAM * 0.86, 0.26)),
         Style::Zombie => Some((tunic * 0.8, 0.2)),
+        Style::Vampire if fem => Some((DARK, 0.43)),
         Style::Vampire => Some((DARK, 0.3)),
         Style::Orc => Some((LEATHER * 0.8, 0.18)),
         Style::Troll => Some((l.cloth, 0.26)),
@@ -513,19 +556,32 @@ pub(super) fn compose(l: &Look) -> Outfit {
             Style::Hero | Style::Scout => 0.055,
             Style::Leprechaun => 0.07,
             Style::Medusa => 0.05,
+            Style::Vampire if fem => 0.215,
             _ => 0.0,
         },
         trim: match style {
             Style::Sentinel if fem => Some(GILT),
             Style::Medusa | Style::Leprechaun => Some(l.trim),
+            Style::Vampire if fem => Some(Vec3::new(0.55, 0.11, 0.15)),
             _ => None,
         },
-        cutaway: geometry::cutaway_coat(style),
-        leg_relief: (style == Style::Medusa).then_some(skirt_motion::LegRelief::FITTED),
-        pattern: if style == Style::Zombie {
-            Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35))
+        cutaway: geometry::cutaway_coat(style) || fem && style == Style::Vampire,
+        // Paired thigh openings frame an opaque central panel. The same
+        // fitted relief keeps the moving hem clear of the legs.
+        center_panel: (fem && style == Style::Vampire).then_some(0.18),
+        waist: if fem && style == Style::Vampire {
+            SkirtWaist::Belt
         } else {
-            Pattern::Plain
+            SkirtWaist::Natural
+        },
+        leg_relief: match style {
+            Style::Medusa => Some(skirt_motion::LegRelief::FITTED),
+            Style::Vampire if fem => Some(skirt_motion::LegRelief::CLOSE_SPLIT),
+            _ => None,
+        },
+        pattern: match style {
+            Style::Zombie => Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35)),
+            _ => Pattern::Plain,
         },
         swing_ease: if style == Style::Leprechaun {
             0.075
@@ -578,6 +634,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Sentinel | Style::Hero if fem => GILT,
         Style::Scout if fem => CREAM * 0.85,
         Style::Phantom if fem => PHANTOM_BINDING,
+        Style::Vampire if fem => GILT * 0.72,
         _ => tunic * 0.72,
     };
     let torso_ornament = match style {
@@ -654,10 +711,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
         bodice: Bodice {
             cover: Cover::Full,
             cut: Neckline::fitted(
-                fem && !matches!(
-                    style,
-                    Style::Guardian | Style::Yeti | Style::Hobgoblin | Style::Zombie
-                ),
+                fem && !matches!(style, Style::Guardian | Style::Yeti),
                 // Each kind's sheet sets how low her own garment plunges;
                 // a mage's robe is the open-front court plunge.
                 match style {
@@ -668,6 +722,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     // The ghosts' shrouds cross over, knotted at the waist.
                     Style::Phantom | Style::Wraith => Neckline::WRAP,
                     Style::Leprechaun | Style::Troll => Neckline::SPLIT,
+                    Style::Hobgoblin => Neckline::COURT,
                     _ => Neckline::DEEP,
                 },
             ),
@@ -743,6 +798,10 @@ pub(super) fn compose(l: &Look) -> Outfit {
         belt: style != Style::Caster,
         trimmings: Trimmings {
             calf_bindings: matches!(style, Style::Troll | Style::Nymph).then_some(LEATHER * 0.8),
+            neck: (fem && style == Style::Vampire).then_some(Neck::Jewel {
+                band: DARK * 1.5,
+                gem: Vec3::new(0.72, 0.06, 0.12),
+            }),
             earrings: match (style, fem) {
                 (Style::Nymph, true) => Some(Earrings::Drops { metal: l.trim }),
                 (Style::Medusa, true) => Some(Earrings::Hoops { metal: l.trim }),
@@ -777,6 +836,62 @@ pub(super) fn compose(l: &Look) -> Outfit {
 #[cfg(test)]
 mod waist_ownership_tests {
     use super::*;
+
+    #[test]
+    fn adult_vampire_native_tailoring_keeps_the_modular_coverage_slots() {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Vampire, 42, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let native = Outfit::worn(&look);
+            assert!(matches!(native.legs, Legs::Bare(Pigment::Skin(_))));
+            assert!(matches!(
+                native.feet,
+                Feet::Boots(Boots {
+                    tall: true,
+                    heel: true,
+                    ..
+                })
+            ));
+            let skirt = native.skirt.unwrap();
+            assert!(skirt.cutaway && skirt.center_panel.is_some() && !skirt.sheer);
+            assert!(skirt.leg_relief.is_some());
+            assert_eq!(skirt.waist, SkirtWaist::Belt);
+            assert_eq!(native.bodice.cut, Neckline::COURT);
+            assert_eq!(native.bodice.straps, Straps::Shoulders);
+            assert!(matches!(native.trimmings.neck, Some(Neck::Jewel { .. })));
+            let mut gear = Equipment::default();
+            gear.select("breastplate").unwrap();
+            let covered = look.clone().equipped(gear);
+            assert!(Outfit::worn(&covered).torso_ornament.is_none());
+            assert_eq!(
+                Outfit::worn(&covered.equipped(Equipment::default())),
+                native
+            );
+            let mut shirt = Equipment::default();
+            shirt.select("t-shirt").unwrap();
+            let changed = look.clone().equipped(shirt);
+            assert_ne!(Outfit::worn(&changed).bodice.cut, native.bodice.cut);
+            assert_eq!(
+                Outfit::worn(&changed.equipped(Equipment::default())),
+                native
+            );
+        }
+        let male = Look::preview_adjusted(CreatureModel::Vampire, 42, |v| v.woman = false);
+        let native = Outfit::worn(&male);
+        assert!(matches!(native.legs, Legs::Trousers(_)));
+        assert!(matches!(
+            native.feet,
+            Feet::Boots(Boots {
+                tall: false,
+                heel: false,
+                ..
+            })
+        ));
+        assert_eq!(native.skirt.unwrap().length, 0.3);
+        assert!(native.trimmings.neck.is_none());
+    }
 
     #[test]
     fn dungeon_accessories_follow_the_native_neck_slot() {

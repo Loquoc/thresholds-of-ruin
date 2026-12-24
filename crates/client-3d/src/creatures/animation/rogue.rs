@@ -52,9 +52,27 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
     }
 }
 
+/// A hand gesture may use only a free grip. The right-hand carry normally
+/// fades during an action; restore its weight when that grip is not acting.
+fn free_gesture_chain(
+    p: &mut Pose,
+    hands: HandAvailability,
+    side: GripSide,
+    carry_blend: f32,
+) -> Option<[J; 3]> {
+    if hands.free_grip(side) {
+        Some(side.arm_chain())
+    } else {
+        if side == GripSide::Right {
+            p.r(side.joint(), fwd(-0.8 * carry_blend));
+        }
+        None
+    }
+}
+
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
-pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32) {
+pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32, busy: f32) {
     let feint = envelope(phase, 0.0, 0.20, 0.34, 0.64);
     // Crossfade directly from contact to the tucked elbow. Letting the
     // shoulder fall before the elbow folds makes the hand bounce back out.
@@ -74,15 +92,9 @@ pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32
         1.0
     };
     for side in GripSide::ALL {
-        let [arm, fore, hand] = side.arm_chain();
-        if !hands.free_grip(side) {
-            // The ordinary right-hand carry fades out for actions. Restore
-            // it on this gesture's unused grip rather than lifting a blade.
-            if side == GripSide::Right {
-                p.r(hand, fwd(-0.8 * busy));
-            }
+        let Some([arm, fore, hand]) = free_gesture_chain(p, hands, side, busy) else {
             continue;
-        }
+        };
         if Some(side) == reaching {
             p.r(
                 arm,
@@ -94,6 +106,12 @@ pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32
                 hand,
                 fwd(-0.22 * reach + 0.19 * pocket) * turn(sign * -0.50 * pocket),
             );
+        } else if rig.style == Style::Nymph && hands.free_palm(side) {
+            // The woodland creature's open-handed distraction reads as a
+            // greeting rather than crossing a forearm through her hair.
+            // Fit the wrist to the actual arm; a closing idle pose cannot
+            // drive the full-weight feint inward toward the chest.
+            fitted_palm_feint(p, rig, side, phase);
         } else {
             p.r(arm, roll(sign * 0.48 * feint) * fwd(0.72 * feint));
             p.r(fore, fwd(0.86 * feint));
@@ -108,6 +126,51 @@ pub(super) fn filch(p: &mut Pose, hands: HandAvailability, phase: f32, busy: f32
     p.r(
         J::Head,
         turn(sign * (0.23 * feint - 0.28 * pocket)) * bow(0.08 * reach),
+    );
+}
+
+/// Open palm beside the shoulder, using the same reach solver as contact
+/// fidgets. The target is in torso space and scales with the composed arm.
+fn fitted_palm_feint(p: &mut Pose, rig: &Rig, side: GripSide, phase: f32) {
+    // The longer path from a settled hip pose to a raised palm needs a
+    // gentler rise and return than the short shared diversion. Contact and
+    // withdrawal of the reaching hand remain on the original Filch clock.
+    let weight = envelope(phase, 0.0, 0.30, 0.38, 0.74);
+    fitted_open_palm(
+        p,
+        rig,
+        side,
+        Vec3::new(0.30, 0.12, 0.45),
+        0.15 + 0.16 * (phase * TAU).sin(),
+        weight,
+    );
+}
+
+/// Fit a relaxed open-hand gesture to the actual composed arm. The
+/// authored wrist position is relative to its shoulder and arm span.
+fn fitted_open_palm(p: &mut Pose, rig: &Rig, side: GripSide, reach: Vec3, tilt: f32, weight: f32) {
+    if weight <= 0.0 {
+        return;
+    }
+    let [arm, fore, hand] = side.arm_chain();
+    let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+    let span = rig.rest[fore as usize].length() + rig.rest[hand as usize].length();
+    let wrist = rig.rest[arm as usize]
+        + p.off[arm as usize]
+        + span * Vec3::new(sign * reach.x, reach.y, reach.z);
+    // Fingers point up and slightly outward; the palm faces away from
+    // the wearer's own hair rather than rolling through the chest.
+    let up = -Vec3::new(sign * tilt, 1.0, 0.0).normalize();
+    let across = Vec3::NEG_Z * sign;
+    let orientation = Quat::from_mat3(&Mat3::from_cols(across, up, across.cross(up)));
+    reach_hand(
+        p,
+        rig,
+        side,
+        wrist,
+        Vec3::new(sign, -0.85, 0.1),
+        orientation,
+        weight,
     );
 }
 
@@ -848,7 +911,14 @@ pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, d
     p.r(J::ForeR, fwd(0.46 * draw));
 }
 
-pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
+pub(super) fn biped_move(
+    p: &mut Pose,
+    style: Style,
+    m: Move,
+    t: f32,
+    hands: HandAvailability,
+    carry_blend: f32,
+) {
     let (gather, strike, act) = timing(m, t);
     match m {
         Move::Gaze => {
@@ -856,10 +926,17 @@ pub(super) fn biped_move(p: &mut Pose, style: Style, m: Move, t: f32) {
             let k = act;
             p.r(J::Head, bow(-0.12 * k) * roll((t * 30.0).sin() * 0.015 * k));
             p.r(J::Torso, bow(0.12 * k));
-            p.r(J::ArmL, fwd(0.5 * k) * roll(0.65 * k));
-            p.r(J::ArmR, fwd(0.5 * k) * roll(-0.65 * k));
-            p.r(J::ForeL, fwd(0.7 * k));
-            p.r(J::ForeR, fwd(0.7 * k));
+            // The gaze is delivered by the head, not by a held blade.
+            // Keep an occupied grip in its carry while any free hand frames
+            // the stare. This also covers a fitted (non-grip) left shield.
+            for side in GripSide::ALL {
+                let Some([arm, fore, _]) = free_gesture_chain(p, hands, side, carry_blend) else {
+                    continue;
+                };
+                let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+                p.r(arm, fwd(0.5 * k) * roll(sign * 0.65 * k));
+                p.r(fore, fwd(0.7 * k));
+            }
             if style != Style::Medusa {
                 p.o(J::Lift, Vec3::new(0.0, -0.03 * k, 0.06 * k));
             }
@@ -1007,12 +1084,43 @@ fn orc_knuckles(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
     p.r(J::Head, bow(0.12 * weight));
 }
 
+/// A welcoming palm instead of a raised closed weapon-grip hand. Blend
+/// from the already composed standing pose so a resting hand on the hip
+/// does not add a second bend through the greeting.
+fn nymph_welcome(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
+    let Some(side) = GripSide::ALL
+        .into_iter()
+        .find(|&side| anim.free_palm(rig, side))
+    else {
+        return;
+    };
+    let phase = (time.rem_euclid(8.0) - 4.0) / 3.0;
+    if phase <= 0.0 || phase >= 1.0 || calm <= 0.0 {
+        return;
+    }
+    let weight = every(time, 8.0, 4.0, 7.0) * calm;
+    let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+    fitted_open_palm(
+        p,
+        rig,
+        side,
+        Vec3::new(0.32, -0.06, 0.48),
+        0.18 + 0.12 * (phase * TAU).sin(),
+        weight,
+    );
+    p.r(
+        J::Head,
+        roll(-sign * 0.10 * weight) * turn(sign * 0.14 * weight),
+    );
+}
+
 /// Hand-contact fidgets run after the ordinary biped pose. They solve against
 /// the composed rig instead of having another rest-pose rotation applied on top.
 pub(super) fn contact_fidget(p: &mut Pose, rig: &Rig, anim: &Anim, time: f32, calm: f32) {
     match rig.style {
         Style::Troll => troll_scratch(p, rig, anim, time, calm),
         Style::Orc => orc_knuckles(p, rig, anim, time, calm),
+        Style::Nymph => nymph_welcome(p, rig, anim, time, calm),
         _ => {}
     }
 }
@@ -1044,15 +1152,8 @@ pub(super) fn idle(p: &mut Pose, rig: &Rig, time: f32, anim: &Anim, k: f32) -> b
             false
         }
         Style::Nymph => {
-            // Sways gracefully and opens a hand in welcome.
+            // Resting sway stays independent of the fitted palm gesture.
             p.r(J::Torso, roll((time * 0.8).sin() * 0.05 * k));
-            if !anim.free_grip(rig, GripSide::Right) {
-                return false;
-            }
-            let f = every(time, 8.0, 4.0, 7.0) * k;
-            p.r(J::ArmR, roll(-0.9 * f) * fwd(0.45 * f));
-            p.r(J::ForeR, fwd(0.25 * f));
-            p.r(J::Head, roll(0.15 * f) * turn(-0.2 * f));
             false
         }
         Style::Medusa => {

@@ -17,10 +17,12 @@ fixture, never a replacement or an independent rate sample.
 The route arm named `production` is the explicit, frozen preactivation E/S source
 snapshot at `8d09063840c51aa4189b146c287829102856b279`, with an explicitly recorded
 adaptation for the current scenario format. Its ordinary population remains two
-emus and two snakes. The current comparator is [baseline v49](../../scripts/fixtures/rogue-earned-baseline-v49/source.json).
-Its [transition receipt](../../scripts/fixtures/rogue-earned-baseline-v49/format-transition.json)
-advances only the scenario format to 39 and the shared rules import to
-`interactions-v74`. The fixed starter items and supplies are unchanged.
+emus and two snakes. The current comparator is [baseline v50](../../scripts/fixtures/rogue-earned-baseline-v50/source.json).
+Its [transition receipt](../../scripts/fixtures/rogue-earned-baseline-v50/format-transition.json)
+advances only the shared rules import to `interactions-v75`, under which an
+attack's attribute and skill rank join its damage roll. The fixed starter items
+and supplies are unchanged. The [v49 transition](../../scripts/fixtures/rogue-earned-baseline-v49/format-transition.json)
+advanced only the scenario format to 39 and the import to historical rules identity 74.
 The [v48 transition](../../scripts/fixtures/rogue-earned-baseline-v48/format-transition.json) removes the procedural family's authored `base_region`, which the engine now assigns; the package has no authored regions, so the family keeps block 1. Historical v47 retains the v73 movement identity on the v46 scripted-outcome package. Historical baseline v45 preceded both changes, retaining
 exact package inputs and its current bundled-rule source hash. Its
 transition changed only the bundled import from historical rules identity 71 to historical rules identity 72. The identity covers hostile first-body device admission for identified items with known

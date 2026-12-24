@@ -14,13 +14,16 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, c: Beats) {
     } = c;
     let yaw = Quat::from_rotation_y;
     let roll = Quat::from_rotation_z;
+    // The common resting pose can already own a palm (for example,
+    // hands resting on the hip). Blend the secondary idle accent into
+    // the unused fraction instead of bending the same chain twice.
     let left = if a.free_grip(rig, GripSide::Left) {
-        idle
+        p.unclaimed_idle(GripSide::Left, idle)
     } else {
         0.
     };
     let right = if a.free_grip(rig, GripSide::Right) {
-        idle
+        p.unclaimed_idle(GripSide::Right, idle)
     } else {
         0.
     };
@@ -316,4 +319,71 @@ fn dungeon_blades_sweep_through_contact() {
             assert!(axis.x * side > 0.24, "{m:?} {phase} {axis:?}");
         }
     }
+}
+
+#[test]
+fn warrior_idle_accents_yield_to_prior_hand_gestures_without_changing_actions() {
+    let look = Look::with_choice(
+        CreatureModel::DarkElf,
+        42,
+        Some(Variant {
+            woman: true,
+            ..default()
+        }),
+    );
+    let (_, rig, _, _) = crate::creatures::rogue_tests::spawn_one(&look);
+    let a = Anim::new(42, Vec3::ZERO);
+    let idle_beats = Beats {
+        time: 1.25,
+        idle: 1.,
+        wind: 0.,
+        hit: 0.,
+        recover: 0.,
+        dying: 0.,
+        fall: 0.,
+    };
+    let sample = |claim, beats| {
+        let mut pose = Pose::new();
+        pose.claim_idle_hand(GripSide::Left, claim);
+        animate(&mut pose, &rig, &a, beats);
+        pose
+    };
+    let free = sample(0., idle_beats);
+    let half = sample(0.5, idle_beats);
+    let owned = sample(1., idle_beats);
+    for j in [J::ArmL, J::ForeL] {
+        let i = j as usize;
+        let full = free.rot[i].angle_between(owned.rot[i]);
+        assert!(full > 0.2);
+        assert!((half.rot[i].angle_between(owned.rot[i]) - full * 0.5).abs() < 0.001);
+    }
+    for j in [
+        J::ArmR,
+        J::ForeR,
+        J::HandR,
+        J::Head,
+        J::Torso,
+        J::LegL,
+        J::LegR,
+    ] {
+        assert_eq!(owned.rot[j as usize], free.rot[j as usize]);
+    }
+    let action = Beats {
+        idle: 0.,
+        wind: 0.8,
+        hit: 0.5,
+        recover: 0.3,
+        ..idle_beats
+    };
+    assert_eq!(sample(0., action).rot, sample(1., action).rot);
+    // This is the actual earlier pose, not just an artificial claim.
+    let mut posed = Pose::new();
+    idle(&mut posed, &rig, 4., 0.7, 1., &a);
+    assert!(posed.idle_hand_claim[GripSide::Left.index()] > 0.99);
+    assert_eq!(posed.idle_hand_claim[GripSide::Right.index()], 0.);
+    let mut busy = Anim::new(42, Vec3::ZERO);
+    busy.held_props[GripSide::Left.index()] = true;
+    let mut posed = Pose::new();
+    idle(&mut posed, &rig, 4., 0.7, 1., &busy);
+    assert_eq!(posed.idle_hand_claim, [0.; 2]);
 }

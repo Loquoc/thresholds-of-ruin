@@ -3534,3 +3534,17 @@ snake changed which search site looked best. Two further changes address them:
   time the same square earns it again.
 - The player keeps to a chosen search site until it has searched there, unless a
   foe comes within eight squares or the map grows.
+
+### Monsters rebuilt from Hit Dice
+
+`main` then rebuilt every species, and the branch now includes that change. All
+win rates above predate it and do not carry over. Under the planner's model with
+three points of armor:
+
+- Species no longer attack more slowly than the player. Stepping away between
+  blows gains nothing, and a fight costs about one foe attack per swing.
+- Beating a black unicorn from full Health costs about 66 Health, a vampire 70, a
+  griffin 103 and a dragon 126.
+- Trolls, vampires, medusas, griffins and dragons still cannot strike a player who
+  keeps walking. Unicorns, phantoms, wraiths, xerocs, yetis, centaurs and
+  jabberwocks can.

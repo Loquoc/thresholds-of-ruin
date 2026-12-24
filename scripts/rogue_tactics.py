@@ -34,11 +34,15 @@ class FoeTiming(NamedTuple):
     recovery: int
 
 
-def timing_for_speed(speed: int) -> FoeTiming:
-    """Published walking pace and Speed-scaled 100/100 natural attack timing."""
+# Every species attacks about as often as the adventurer: its catalog timing makes
+# up for its own Speed. A quick one gets most of that time as recovery.
+STEADY_ATTACK, QUICK_ATTACK = (43, 29), (15, 58)
+
+
+def timing_for_speed(speed: int, *, quick: bool = False) -> FoeTiming:
+    """Published walking pace and natural attack timing at the species' own Speed."""
     feet = {0: 20.0, 1: 22.5, 2: 25.0, 3: 27.5, 4: 30.0}.get(speed, 30.0)
-    phase = ceil(500 / (5 + speed))
-    return FoeTiming(ceil(2500 / feet), phase, phase)
+    return FoeTiming(ceil(2500 / feet), *(QUICK_ATTACK if quick else STEADY_ATTACK))
 
 
 GHOST_TICKS = 350
@@ -66,12 +70,12 @@ class FoeClocks:
     # The square each foe occupies, when it was first seen there, and whether the player has come close since.
     posts: dict[str, tuple[str, int, bool]] = field(default_factory=dict)
 
-    def attack_admitted(self, tick: int, attack_ticks: int, speed_of: Callable[[Creature], int]) -> None:
+    def attack_admitted(self, tick: int, attack_ticks: int, timing_of: Callable[[Creature], FoeTiming]) -> None:
         """Note which foes are due to strike at the very end of the player's attack."""
         self.due_with_attack = {
             target for target, seen in self.sightings.items()
             if seen.contact_at is not None
-            and self.ready_in(seen.foe, tick) + timing_for_speed(speed_of(seen.foe)).wind_up == attack_ticks
+            and self.ready_in(seen.foe, tick) + timing_of(seen.foe).wind_up == attack_ticks
         }
 
     def tie_risk(self, foe: Creature) -> float:
@@ -79,7 +83,7 @@ class FoeClocks:
         landed, seen = self.ties.get(foe.target, (0, 0))
         return (2 * TYPICAL_TIE_RISK + landed) / (2 + seen)
 
-    def observe(self, turn: Turn, strikers: Set[str], speed_of: Callable[[Creature], int],
+    def observe(self, turn: Turn, strikers: Set[str], timing_of: Callable[[Creature], FoeTiming],
                 gone: Set[str] = frozenset()) -> None:
         since = turn.tick if self.previous_tick is None else self.previous_tick
         for target in self.due_with_attack:
@@ -91,7 +95,7 @@ class FoeClocks:
             square = ground_square(turn, foe)
             if square is None:
                 continue
-            timing = timing_for_speed(speed_of(foe))
+            timing = timing_of(foe)
             before = self.sightings.get(foe.target)
             ready = before.ready_at if before else since
             if before is None or before.cell != square:
@@ -392,8 +396,10 @@ class FootworkPlanner:
     def cheapest_exchange(self, player: str, foes: tuple[tuple[str, int], ...], opponents: tuple[Opponent, ...],
                           *, caution: float = 1.0, attack_first: bool = False) -> Footwork | None:
         """Find the plan with the lowest cost per attack by repricing attacks at the best rate found so far."""
+        # Start above any real rate: one attack can meet one reply more than the foe's cycle suggests.
         price = self.attack_ticks * self.tick_cost + caution * sum(
-            self.attack_ticks / (2 * opponent.timing.wind_up) * opponent.harm for opponent in opponents)
+            (1 + self.attack_ticks / (opponent.timing.wind_up + opponent.timing.recovery)) * opponent.harm
+            for opponent in opponents)
         best = None
         for _ in range(4):
             # Paying slightly over the going rate settles ties in favour of attacking now.

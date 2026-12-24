@@ -12,6 +12,17 @@ pub(super) fn hair_color(l: &Look) -> Vec3 {
     if l.model == CreatureModel::HornedReaper {
         return Vec3::new(0.24, 0.046, 0.063);
     }
+    if l.model == CreatureModel::DarkElf && l.v.woman {
+        // Cool tones complement the ash complexion and dark leather.
+        return [
+            Vec3::new(0.71, 0.72, 0.78),
+            Vec3::new(0.19, 0.15, 0.22),
+            Vec3::new(0.53, 0.52, 0.62),
+            Vec3::new(0.28, 0.24, 0.34),
+            Vec3::new(0.84, 0.83, 0.87),
+            Vec3::new(0.12, 0.11, 0.16),
+        ][l.v.hair_tone as usize];
+    }
     if l.model == CreatureModel::Giant {
         return Vec3::new(0.72, 0.30, 0.12) * (0.9 + 0.1 * l.v.shade_f());
     }
@@ -646,6 +657,10 @@ fn crown_with_roots(
 /// Which cut a person's hair takes: for men swept, cropped, tousled,
 /// slicked or tied back; for women long, ponytail, bun, braid or bob.
 pub(super) fn hair_style(l: &Look) -> u8 {
+    if l.model == CreatureModel::DarkElf && l.v.woman {
+        // Gathered cuts keep the ranger's long ears and face readable.
+        return [3, 1, 2, 3, 1][l.v.hair as usize];
+    }
     if matches!(
         l.model,
         CreatureModel::Giant
@@ -674,6 +689,13 @@ pub(super) fn hair_style(l: &Look) -> u8 {
     }
 }
 
+/// A low closed helmet gathers long feminine cuts into one plait below
+/// its rim. Short bobs and pinned buns fit inside instead: a helmet
+/// should never supply a new long hairstyle to the wearer.
+pub(super) fn closed_helm_plait(l: &Look) -> bool {
+    l.v.woman && grows_scalp_hair(l) && matches!(hair_style(l), 0 | 1 | 3)
+}
+
 /// Whether a person's head is covered by a hood or helm rather than
 /// showing hair.
 pub(super) fn hooded(l: &Look) -> bool {
@@ -681,7 +703,10 @@ pub(super) fn hooded(l: &Look) -> bool {
         Headwear::Equipment(kind) => kind.covers_scalp(),
         head => matches!(
             head,
-            Headwear::Hood { .. } | Headwear::Helm | Headwear::WingedHelm { .. }
+            Headwear::Hood { .. }
+                | Headwear::Helm
+                | Headwear::WingedHelm { .. }
+                | Headwear::FoldedCap(_)
         ),
     }
 }
@@ -694,13 +719,15 @@ pub(super) fn shows_hair(l: &Look) -> bool {
 
 /// Species hair identity stays separate from whether headwear covers it.
 pub(super) fn grows_scalp_hair(l: &Look) -> bool {
-    if l.model == CreatureModel::HornedReaper {
+    if matches!(
+        l.model,
+        CreatureModel::HornedReaper | CreatureModel::DarkElf
+    ) {
         return l.v.woman;
     }
     if matches!(
         l.model,
         CreatureModel::Imp
-            | CreatureModel::DarkElf
             | CreatureModel::Skeleton
             | CreatureModel::Salamander
             | CreatureModel::Goblin
@@ -1750,8 +1777,12 @@ mod equipment_hair_tests {
         );
     }
     #[test]
-    fn retained_styles_clear_actual_rear_shells_across_human_and_centaur_heads() {
-        for model in [CreatureModel::Human, CreatureModel::Centaur] {
+    fn retained_styles_clear_actual_rear_shells_across_head_shapes() {
+        for model in [
+            CreatureModel::Human,
+            CreatureModel::Centaur,
+            CreatureModel::DarkElf,
+        ] {
             for kind in equipment_headwear::HeadwearKind::ALL {
                 let mut hat = Parts::default();
                 equipment_headwear::emit(&mut hat, kind);

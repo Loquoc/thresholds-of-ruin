@@ -125,7 +125,7 @@ socket**, not the numerically greatest occupied weapon slot. Explicit secondary
 selection retains the exact item/socket. Its Focus resolution surcharge is one
 with Offhand eligibility and two otherwise. Natural attacks remain a separate
 provenance source. Expertise changes the effective profile/traits through the
-builder; it is not a hidden flat damage bonus added by the hit kernel.
+builder; unlike a skill rank, it adds nothing to damage by itself.
 
 A frozen equipped source must still be carried and equipped in the captured
 attack-capable socket. It cannot borrow a newly available weapon or rederive the
@@ -244,9 +244,22 @@ For each damage effect:
 A category's reduction is not charged again separately to every die or descriptor
 component. Conversely, two separately authored damage effects each use their own
 protection pass. A universal rolled-damage bonus is added once per rolled pool,
-not once per die and not to fixed damage. The ordinary weapon kernel does not
-also add Strength or weapon skill rank to damage: those affect checks unless an
-authored damage expression/modifier says otherwise.
+not once per die and not to fixed damage.
+
+**The attacker's governing attribute and skill rank join the damage of an attack
+that lands**, as they join its check. Weapon and species hit bonuses, situational
+modifiers and edge stay with the check.
+
+- They are added once per strike, to the primary (first) rolled pool of its first
+  damage effect that has one. Fixed damage never grows, so an attack that must not
+  scale authors a fixed amount.
+- When the attacker rolls against a defense, the damage follows the attacker's
+  success. When the target rolls instead, such as dodging a breath, wand or
+  Spark Lance, it follows the target's failure and uses the attacker's side of the
+  contest. A successful dodge's reduced damage does not include them.
+- Riders and strikes without a check add nothing.
+- Every creature uses the same rule: natural attacks, wielded, thrown and launched
+  weapons, and abilities. The amount is frozen with the plan.
 
 Ordinary protection sources use their ordinary accumulation fold. Talent category
 reductions use the strongest-per-category talent bucket instead of stacking every
@@ -502,9 +515,9 @@ are random samples or that the illustrative actor is an actual starter build.
 
 Suppose a Heavy Weaponry attack has Strength2, rank1 and hit modifier+1. Its retained
 dice are 4,3,4: total `11 + 2 + 1 + 1 = 15`. Against captured Physical14 it succeeds.
-Suppose the selected damage is 2d3 with dice3,2 and damage bonus+1: raw damage6.
-Impact reduction2 leaves4. It removes4 Health only if at least4 remains; it does
-not also add Strength2 or rank1 to damage.
+Suppose the selected damage is 2d3 with dice3,2 and damage bonus+1. Strength2 and
+rank1 join it; the hit modifier does not: raw damage `5 + 1 + 2 + 1 = 9`. Impact
+reduction2 leaves7. It removes7 Health only if at least7 remains.
 
 ### 2. Shared edge consumes check then damage dice
 

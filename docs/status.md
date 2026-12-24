@@ -25,7 +25,7 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 ## Current compatibility
 
 **Current formats:** protocol **97**, save format **115**, scenario format **39**,
-ruleset **`interactions-v74`**, scenario validator **`tor-scenario-53`**.
+ruleset **`interactions-v75`**, scenario validator **`tor-scenario-53`**.
 Unsupported identities are rejected rather than migrated. Save format 115
 records generated regions' creature `groups`. Scenario format 39
 supports named item recipes, accepts the `investigate`, `alarm`,
@@ -33,7 +33,11 @@ supports named item recipes, accepts the `investigate`, `alarm`,
 with a default, the creature script hooks, faction `relations` and region
 actors' `pack`, `home` and `patrol`, generated creature `groups` and the
 `ctx:set_pack` effect. Protocol 97 marks visibly worn weapons
-that shoot. Finish existing format-114 games with the
+that shoot. The current ruleset adds an attack's attribute and skill rank to its
+[damage roll](reference/combat.md); finish existing format-115 games of
+the previous ruleset with its
+[last build](https://github.com/Loquoc/thresholds-of-ruin/blob/c46725ea6ddc483cfd5e1511e072c62e4faa1086/README.md#play-from-source).
+Finish existing format-114 games with the
 [format-114 build](https://github.com/Loquoc/thresholds-of-ruin/blob/8f214739c9c16d593d811bbb7385f865543b74f8/README.md#play-from-source).
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
@@ -66,6 +70,7 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 | Python bot | Disclosed-state Python bindings, Rogue-o-matic campaign tooling, exact receipt recovery and bounded wait/re-observe after a definitive save-backlog rejection | [Bot API](reference/bot-client.md), [save recovery PR](https://github.com/Loquoc/thresholds-of-ruin/pull/236) |
 | Scripting | Bounded Luau gameplay hooks and effects, outcomes authored by packages, and deterministic build-time region styling | [Scripting](reference/scripting.md) |
 | Current Rogue stock | Supplemental completed catalog items, rare treasure rooms, room omissions and dark-room maze trials, without replacing starter kits or original stage weights | [Live policy](reference/scenario-packages.md#live-rogue-content-policy) |
+| Rogue-only species | All 26 built from Hit Dice, attributes and Hit Die purchases alone, with no Health, defense or accuracy modifiers; arena duels against the reference adventurer win within 0.15 of Rogue's rate, with listed misses at 1 HD | [Species builds](plans/rogue-tuning.md#species-builds-24-december-2026) |
 | Equipment and magic | Explicit primary attack socket, grip capacity, armor/corrosion, curses/enchantment, identification, thrown/projectile/ray attacks, control effects, sensing/mapping and finite portable lights | [Items](reference/items.md), [equipment](reference/equipment.md), [magic](reference/magic-items.md), [effect details](reference/consumable-effects.md) |
 | Forms | Baleful Polymorph, retained personal progression, compatible carried gear, cancellation and pending return | [Polymorph](reference/polymorph.md) |
 | Diagnostics | Privileged inspection/setup/rewind, exact bounded pages, shared-kernel arenas, matrices and search | [Wizard](development/wizard.md), [arena](development/arena.md) |

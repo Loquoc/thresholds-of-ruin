@@ -117,21 +117,34 @@ impl Figure {
     }
 
     /// A plain continuous lower garment can hang from the fitted torso belt.
-    /// Separate overlays, custom seams and layered gowns own their attachments.
+    /// A separately cut skirt can explicitly claim that same attachment;
+    /// raised seams, lower overlays and layered gowns keep their own supports.
     fn fitted_belt_skirt(&self) -> bool {
         self.outfit.belt
             && self.outfit.robe.is_none()
-            && self.outfit.outer.is_none()
             && self.look.equipment.outerwear().is_none()
-            && self.outfit.details.hip.is_none()
+            && self
+                .outfit
+                .details
+                .hip
+                .is_none_or(outfit::HipDecoration::permits_tucked_skirt)
             && !self.fitted_robe
             && self.tassets.is_none()
             && self.outfit.skirt.is_some_and(|skirt| {
                 !skirt.sheer
-                    && !skirt.cutaway
-                    && skirt.waistline.is_none()
-                    && skirt.center_panel.is_none()
                     && skirt.layers.iter().all(Option::is_none)
+                    && match skirt.waist {
+                        SkirtWaist::Belt => matches!(
+                            self.outfit.outer,
+                            None | Some(Outer::Shell { peplum: None, .. })
+                        ),
+                        SkirtWaist::Natural => {
+                            self.outfit.outer.is_none()
+                                && !skirt.cutaway
+                                && skirt.center_panel.is_none()
+                        }
+                        SkirtWaist::Level(_) => false,
+                    }
             })
     }
 
@@ -532,7 +545,6 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     if let Some(recipe) = outfit.veil {
         veil::spawn(kit, head, torso, body, recipe);
     }
-    dungeon_parts::horn_weights(kit, head, look, outfit.head);
     dungeon_parts::extras(kit, look, hips, torso);
     if bones && look.equipment.hands.is_none() && look.equipment.feet.is_none() {
         dungeon_parts::limbs(kit, look, body, hips, torso);
@@ -787,6 +799,27 @@ fn neck_drape_half_width(drape: NeckDrape, neckline: Option<NecklineCut>, build:
     // spread to a shoulder cowl; the neck aperture and depth are unchanged.
     let reach = cut.wide / build + 0.006;
     (COMPACT + 2.0 * (reach - COMPACT).max(0.0)).min(0.195)
+}
+
+const NECK_DRAPE_ORIGIN: Vec3 = Vec3::new(0.0, 0.515, -0.012);
+
+fn neck_drape_surface(
+    drape: NeckDrape,
+    neckline: Option<NecklineCut>,
+    build: f32,
+    pattern: u64,
+) -> ClothSurface {
+    let half_width = neck_drape_half_width(drape, neckline, build);
+    ClothSurface::new(
+        SkirtCut::straight(
+            Vec2::new(0.087, 0.078) * build,
+            Vec2::new(half_width, 0.118) * build,
+        ),
+        0.045,
+        8,
+        -0.025,
+        pattern,
+    )
 }
 
 /// Hue-preserving anatomical shading for adult female chests (intermammary
@@ -1277,7 +1310,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     )
                 })
                 .collect();
-            fitted_ribbon(&mut p.matte, &body_shape, &path, front, 0.004, bound);
+            fitted_ribbon(
+                &mut p.matte,
+                &body_shape,
+                &path,
+                front,
+                BODICE_BINDING_CLEARANCE,
+                bound,
+            );
         }
     }
     match outfit.bodice.straps {
@@ -1297,7 +1337,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                         (Vec2::new(x, one_shoulder_top(body, x) - 0.004), 0.009)
                     })
                     .collect();
-                fitted_ribbon(&mut p.matte, &body_shape, &path, front, 0.004, bound);
+                fitted_ribbon(
+                    &mut p.matte,
+                    &body_shape,
+                    &path,
+                    front,
+                    BODICE_BINDING_CLEARANCE,
+                    bound,
+                );
             }
         }
         Straps::Panels { width } => panel_parts::bind(p, &body_shape, body, width, bound),
@@ -1425,7 +1472,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     path.push((cut.crossover(sh, t), binding));
                 }
             }
-            fitted_ribbon(&mut p.matte, &body_shape, &path, true, 0.004, edge);
+            fitted_ribbon(
+                &mut p.matte,
+                &body_shape,
+                &path,
+                true,
+                BODICE_BINDING_CLEARANCE,
+                edge,
+            );
         }
     }
     if let (Some(cut), Some(cord)) = (neckline, outfit.bodice.lacing) {
@@ -1577,29 +1631,25 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         );
     }
     // A soft cowl or scarf gathered round the neck and draped over the shoulders.
+    let mut scarf_tail = None;
     if let Some(drape) = outfit.neck_drape {
         let NeckDrape { color, tail, .. } = drape;
-        let half_width = neck_drape_half_width(drape, neckline, b);
-        p.set_transform(Affine3A::from_translation(Vec3::new(0.0, 0.515, -0.012)));
-        let collar = ClothSurface::new(
-            SkirtCut::straight(
-                Vec2::new(0.087, 0.078) * b,
-                Vec2::new(half_width, 0.118) * b,
-            ),
-            0.045,
-            8,
-            -0.025,
-            u64::from(l.v.pattern),
-        );
-        if (body.woman && neckline.is_some()) || l.equipment.wrap_robe(body.woman) {
+        let open = (body.woman && neckline.is_some()) || l.equipment.wrap_robe(body.woman);
+        p.set_transform(Affine3A::from_translation(NECK_DRAPE_ORIGIN));
+        let collar = neck_drape_surface(drape, neckline, b, u64::from(l.v.pattern))
+            .fit_sloping_contact(
+                garment,
+                NECK_DRAPE_ORIGIN,
+                if open { OPEN_COWL_INSET } else { 0 },
+            );
+        if open {
             open_cowl(&mut p.matte, collar, color);
         } else {
             draped_cloth(&mut p.matte, collar, color, None);
         }
         p.set_transform(Affine3A::IDENTITY);
         if tail {
-            fitted_ribbon(
-                &mut p.matte,
+            let fitted = FittedStrap::fit(
                 garment,
                 &NecklineCut::scarf_path(
                     body,
@@ -1612,8 +1662,10 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                 ),
                 true,
                 0.014,
-                color,
+                StrapEdgePolicy::EndUnsupportedRows,
             );
+            fitted.emit(&mut p.matte, color, true);
+            scarf_tail = Some(fitted);
         }
     }
 
@@ -1791,7 +1843,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             }
             ornament_parts::emit_riveted_vest(p, body, garment, &shoulders, strap, rivets);
         } else {
-            ornament_parts::emit(p, ornament, body, garment, &body_shape, neckline);
+            ornament_parts::emit(
+                p, ornament, body, garment, &body_shape, neckline, scarf_tail.as_ref(),
+            );
         }
     }
     let fitted_waist = outfit
@@ -1907,7 +1961,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         )
         .with_hem(skirt.hem);
         surface.paired = skirt.center_panel.is_some();
-        if surface.paired || skirt.waistline.is_some() {
+        if surface.paired || skirt.waist != SkirtWaist::Natural {
             let seam = (0..=64)
                 .map(|k| {
                     let angle = k as f32 * TAU / 64.0;
@@ -3839,6 +3893,99 @@ fn apron_hides_the_bib_covered_baldric_buckle_but_preserves_the_ribbon() {
             "isolated buckle shows through the apron bib"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn fitted_neck_drapes_clear_their_actual_wearer_support() {
+    let mut contacts = 0;
+    for model in [
+        CreatureModel::Orc,
+        CreatureModel::Scout,
+        CreatureModel::RedMage,
+        CreatureModel::Human,
+    ] {
+        for (woman, build) in [(true, 0), (true, 1), (true, 2), (false, 1)] {
+            let look = Look::with_choice(
+                model,
+                match model {
+                    CreatureModel::Orc => 42,
+                    CreatureModel::RedMage => 22,
+                    _ => 18,
+                },
+                Some(Variant {
+                    woman,
+                    build,
+                    bust: 3,
+                    ..default()
+                }),
+            );
+            let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            let body = figure.body;
+            let neckline = NecklineCut::resolve(figure.outfit.bodice.cut, body);
+            let drape = figure.outfit.neck_drape.unwrap();
+            let open = woman && neckline.is_some();
+            let inset = if open { OPEN_COWL_INSET } else { 0 };
+            let support = figure.outerwear_support();
+            let original =
+                neck_drape_surface(drape, neckline, body.build, u64::from(look.v.pattern));
+            let fitted = neck_drape_surface(drape, neckline, body.build, u64::from(look.v.pattern))
+                .fit_sloping_contact(&support, NECK_DRAPE_ORIGIN, inset);
+            let mut before = f32::INFINITY;
+            let mut after = f32::INFINITY;
+            let mut max_lift = 0.0f32;
+            for row in 0..=original.rows() {
+                for col in inset..=64 - inset {
+                    let t = row as f32 / original.rows() as f32;
+                    let a = col as f32 * TAU / 64.0;
+                    let p = original.point(t, a, true);
+                    let q = fitted.point(t, a, true);
+                    before = before.min(support.distance(p + NECK_DRAPE_ORIGIN));
+                    after = after.min(support.distance(q + NECK_DRAPE_ORIGIN));
+                    assert!(q.y >= p.y, "the collar never sinks farther into its wearer");
+                    let radial = p.with_y(0.0).normalize_or_zero();
+                    assert!((q - p).with_y(0.0).cross(radial).length() < 1e-5,
+                        "a fit preserves the open collar angle");
+                    let original_thickness = original.point(t, a, false) - p;
+                    let fitted_thickness = fitted.point(t, a, false) - q;
+                    assert!(original_thickness.distance(fitted_thickness) < 1e-6,
+                        "the two sides of the cloth share the displacement");
+                    max_lift = max_lift.max(p.distance(q));
+                }
+            }
+            eprintln!(
+                "{model:?} woman={woman} build={build}: {before:.4} -> {after:.4}; max lift {max_lift:.4}"
+            );
+            if before < -0.002 {
+                contacts += 1;
+            }
+            assert!(
+                after >= -0.002,
+                "retained collar penetration {model:?} {woman} {build}: {before} -> {after}"
+            );
+            assert!(max_lift <= 0.065, "the drape must not balloon: {max_lift}");
+            // The rendered triangle chords must clear the support as well
+            // as their fitted vertices, including the exposed edge caps.
+            let mut emitted = Builder::default();
+            if open {
+                open_cowl(&mut emitted, fitted, Vec3::ONE);
+            } else {
+                draped_cloth(&mut emitted, fitted, Vec3::ONE, None);
+            }
+            let mut min_face = f32::INFINITY;
+            for [a, b, c] in emitted.surface_triangles() {
+                for p in [(a+b+c)/3.0, (a+b)*0.5, (a+c)*0.5, (b+c)*0.5] {
+                    min_face = min_face.min(support.distance(p + NECK_DRAPE_ORIGIN));
+                }
+            }
+            eprintln!("emitted drape face clearance {model:?} {woman} {build}: {min_face}");
+            assert!(min_face >= -0.002, "emitted collar chords must clear the support: {min_face}");
+        }
+    }
+    assert!(
+        contacts > 0,
+        "exercise actual authored collar intersections"
+    );
 }
 
 #[cfg(test)]

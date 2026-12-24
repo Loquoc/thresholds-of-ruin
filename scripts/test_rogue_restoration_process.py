@@ -50,7 +50,8 @@ DISK_LIMIT = 64 * 1024 * 1024
 
 
 def restoration_package(test, *, blind_drink=False, hidden_attacker=False,
-                        force_miss=False, styled_bite=False, with_rattlesnake=True):
+                        force_miss=False, styled_bite=False, with_rattlesnake=True,
+                        weak_bite=False):
     """Copy production modules and the actual unspent Warrior preset verbatim."""
     manifest, region = encounter("rattlesnake", character=1, autonomous=True)
     manifest["id"] = "rogue-rattlesnake-restoration"
@@ -74,7 +75,7 @@ def restoration_package(test, *, blind_drink=False, hidden_attacker=False,
     (package / "catalog").mkdir()
     for module in manifest["modules"]:
         shutil.copy2(PRODUCTION / module, package / module)
-    if hidden_attacker or force_miss:
+    if hidden_attacker or force_miss or weak_bite:
         path = package / "catalog/creatures.toml"
         catalog = tomllib.loads(path.read_text(encoding="utf-8"))
         species = catalog["creatures"]["species"]
@@ -82,6 +83,14 @@ def restoration_package(test, *, blind_drink=False, hidden_attacker=False,
             species["rogue.rattlesnake"]["modifiers"].append(
                 {"scope": "always", "op": {"kind": "perception",
                  "value": {"kind": "invisible", "enabled": True}}})
+        if weak_bite:
+            # Take back the Speed 2 and rank 1 that join the bite's damage, so
+            # that ring mail absorbs some landed blows entirely.
+            [strike] = species["rogue.rattlesnake"]["melee"]["strikes"]
+            strike["on_success"][0]["damage"]["components"][0]["amount"]["dice"]["bonus"] = -3
+            # Last long enough for resisted, absorbed and wounding bites.
+            species["rogue.rattlesnake"].setdefault("modifiers", []).append(
+                {"scope": "always", "op": {"kind": "add", "value": 20, "stat": {"kind": "health"}}})
         if force_miss:
             player_species = manifest["characters"][0]["creature"]["species"]
             species[player_species].setdefault("modifiers", []).append(
@@ -183,10 +192,13 @@ def live_user_message_lines(player, start):
                     yield "".join(segment.get("text", "") for segment in fact["segments"])
 
 
-# Seed 17: one resisted damaging bite and one absorbed blow whose venom is
-# retained, then ordinary restoration. No seed in 1-300 also retains a second
-# loss; accumulation of repeated losses is witnessed by the creature unit tests.
-BITE_SEED = 17
+# Seed 20: one resisted and one unresisted bite, both wounding, then ordinary
+# restoration. Accumulation of repeated losses is witnessed by the creature unit
+# tests, and venom from an absorbed blow by the weak-bite text sample.
+BITE_SEED = 20
+# Seed 17 with the weak bite: one resisted bite, and one absorbed blow whose
+# venom is retained.
+WEAK_BITE_SEED = 17
 
 
 class RogueRestorationProcesses(ProcessTestCase):
@@ -307,9 +319,9 @@ class RogueRestorationProcesses(ProcessTestCase):
         return current, attacks
 
     def test_visible_bite_renders_once_without_ability_label_in_both_text_modes(self):
-        package = restoration_package(self)
-        self.sample["seed"] = BITE_SEED
-        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=BITE_SEED)
+        package = restoration_package(self, weak_bite=True)
+        self.sample["seed"] = WEAK_BITE_SEED
+        server = self.server("--checkpoint-interval", 1, scenario=package, character=1, seed=WEAK_BITE_SEED)
         player, current = self.client(actor=1)
         observers = text_observers_for_combat(self)
         start = len(player.transcript)
@@ -632,7 +644,6 @@ class RogueRestorationProcesses(ProcessTestCase):
         self.assertEqual({rider["resistance"]["success"] for _, _, rider in attempts}, {False, True})
         retained = 0
         resisted_damage = 0
-        poison_without_hp_damage = 0
         expected_bite_cues = []
         self.assertEqual(len({tick for tick, _, _ in attempts}), len(attempts))
         for tick, primary, rider in attempts:
@@ -655,9 +666,6 @@ class RogueRestorationProcesses(ProcessTestCase):
                 self.assertEqual(rider["effects"], [{"kind": "lose_attribute", "attribute": "strength", "amount": 1}])
                 retained += 1
                 expected_bite_cues.append((tick, VENOM_CUE))
-                poison_without_hp_damage += int(
-                    not any(effect["kind"] == "damage" and effect["amount"] for effect in primary["effects"]))
-        self.assertGreater(poison_without_hp_damage, 0, "An absorbed blow can still deliver real venom")
         self.assertGreater(resisted_damage, 0, "Successful poison resistance must not erase bite damage")
         self.assertEqual(deficit, retained, "Retained loss must equal delivered, unresisted poison payloads")
         self.assertGreater(deficit, 0, "Fixed sample needs actual retained Strength loss")

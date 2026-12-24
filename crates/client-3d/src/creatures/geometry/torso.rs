@@ -553,7 +553,12 @@ pub(super) fn outfit_shell(
     } else {
         TorsoMaterial::Cloth
     };
-    let mut shell = torso_garment(body, material, trim_neck);
+    let mut shell = torso_shape_with_support(
+        body,
+        Some(material),
+        trim_neck,
+        outfit.bodice.support.share(),
+    );
     shell
         .carve(Beyond(Vec3::Y, top), 0.01)
         .carve(Beyond(-Vec3::Y, 0.0), 0.0);
@@ -784,6 +789,18 @@ pub(in crate::creatures) fn torso_shape(
     material: Option<TorsoMaterial>,
     trim_neck: bool,
 ) -> crate::sdf::Sculpt {
+    torso_shape_with_support(fit, material, trim_neck, None)
+}
+
+/// The outer shell retains its own material's ease and chest contour, but
+/// must bridge at least as far as the supported garment beneath it. Resolve
+/// that support here rather than adding a second set of coincident shapes.
+fn torso_shape_with_support(
+    fit: HumanoidBody,
+    material: Option<TorsoMaterial>,
+    trim_neck: bool,
+    inner_support: Option<f32>,
+) -> crate::sdf::Sculpt {
     use crate::sdf::{Sculpt, Shape::*};
     let b = fit.build;
     let sh = fit.shoulders * b;
@@ -880,7 +897,13 @@ pub(in crate::creatures) fn torso_shape(
                 0.04,
             );
         }
-        bust_underbridge(&mut body, &bust, share, grow, allowance);
+        bust_underbridge(
+            &mut body,
+            &bust,
+            share.max(inner_support.unwrap_or(share)),
+            grow,
+            allowance,
+        );
     }
     // Carry the same upper-pelvis curve into the lower torso. Independent
     // waist ellipsoids left a visible step, especially on fuller hips.

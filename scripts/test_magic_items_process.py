@@ -3476,7 +3476,10 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(items(completed, "wand")[0]["identified"], missile)
         if missile:
             loss = actor_creature(after, 2)["injury"]
-            self.assertIn(loss, (2, 3, 4, 5))
+            # 1d4 + 1, and the zapper's own Intellect and Lore from the save contest.
+            power = owner_stats["attributes"]["intellect"] + rank(owner_stats, "lore")
+            self.assertEqual(owner_stats["attributes"]["intellect"], 30)
+            self.assertIn(loss - power, (2, 3, 4, 5))
             self.assertEqual(int(observation(self.snapshot(peer))["combat"]["hp"]), 50 - loss)
             self.assertFalse(actor_creature(after, 2)["cancelled"])
         else:
