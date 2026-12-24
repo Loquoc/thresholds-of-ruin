@@ -102,6 +102,9 @@ DISTANT_FOE = 8
 MAX_REPEATED_CROSSINGS = 5
 # The share of Health worth spending on a foe that never follows. Breaking off from it costs only a few steps.
 ROOTED_FIGHT_SHARE = 0.75
+# Against a foe that cannot be shaken off, fight on while the expected cost of winning stays below this many times Health.
+# Damage varies enough that a player often survives a fight that costs all its Health on average.
+LAST_STAND_SHARE = 1.5
 REFUSED_STEP_TICKS = 300
 FOOTWORK_MEMORY_TICKS = 2_000
 # Footwork makes the monsters on these floors cheap to fight, and each level gained helps against later ones.
@@ -899,6 +902,27 @@ class Adventurer:
             return None
         return plan
 
+    def stand_against_faster_foe(self, turn: Turn) -> tuple[Action, str] | None:
+        """Trade blows with a foe that strikes a walking player anyway, unless a way out is close or winning is hopeless."""
+        fight = self.engagement(turn)
+        if (fight is None or self.carrying_objective(turn) or turn.health is None
+                or not any(map(turn.in_contact, turn.hostiles))):
+            return None
+        here, harm = turn.cell.key, sum(opponent.harm for opponent in fight.opponents)
+        if fight.attacks_needed * harm > LAST_STAND_SHARE * turn.health.current:
+            return None
+        if fight.planner.plan(here, fight.squares, fight.opponents, attack_value=0).harm < harm:
+            return None
+        if self.can_use_stairs(turn) and self.depth < self.retrieval_depth:
+            exits = dict.fromkeys(self.maps[self.depth].stairs(Direction.DOWN), 0.0)
+            if exits and (run := fight.planner.run_for(here, fight.squares, fight.opponents, exits)):
+                if run[1] <= 0.25 * turn.health.current:
+                    return None
+        if weapon := ready_weapon(turn, bow=False):
+            return weapon
+        attack = self.melee_attack(turn, make_space=False)
+        return (attack, "melee") if attack else None
+
     def on_escape_stairs(self, turn: Turn) -> bool:
         """Leaving by the stairs underfoot costs no more than a drink and ends the exchange."""
         return turn.cell is not None and bool(
@@ -1019,7 +1043,7 @@ class Adventurer:
         if fleeing and exposure.foes and exposure.threatens(turn.health, rounds=2):
             if decision := self.counter_threat(turn, turn.health.current, in_melee=True):
                 return decision
-        if fleeing and (decision := self.outrun(turn)):
+        if fleeing and (decision := self.stand_against_faster_foe(turn) or self.outrun(turn)):
             return decision
 
         if step := self.approach_blocker(turn):
@@ -1269,7 +1293,8 @@ class Adventurer:
         aim_distance = 8
         if self.has_arrows(turn):
             nearest = min(turn.distance_to(foe) for foe in turn.hostiles)
-            if (self.depth < 12 or nearest <= 2) and (weapon := ready_weapon_for_range(turn, nearest)):
+            closing = any(foe.target in self.approaching and turn.distance_to(foe) == nearest for foe in turn.hostiles)
+            if (self.depth < 12 or nearest <= 2) and (weapon := ready_weapon_for_range(turn, nearest, closing=closing)):
                 return weapon
             slot = primary_weapon_slot(turn)
             if slot and slot.occupant and slot.occupant.launch_range:
@@ -2383,7 +2408,8 @@ class Adventurer:
         plan = self.plan_footwork(turn)
         if plan is not None:
             return plan.square is not None
-        if self.outrun(turn) is not None:
+        standing = self.stand_against_faster_foe(turn) is not None
+        if not standing and self.outrun(turn) is not None:
             return True
         exposure = self.opponents.melee_exposure(turn)
         if exposure.healing_potion(turn) is not None:
@@ -2413,7 +2439,7 @@ class Adventurer:
                 or self.sample_unknown_potion(turn) is not None
             ):
                 return True
-        if not self.restrained(turn):
+        if not self.restrained(turn) and not standing:
             if self.retreat_to_stairs(turn, pressed=True) is not None:
                 return True
             if escape := self.evade(turn):

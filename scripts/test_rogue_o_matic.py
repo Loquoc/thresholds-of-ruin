@@ -3057,6 +3057,30 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 decision = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY).ranged_combat(turn, [])
                 self.assertEqual(decision[1] if decision else None, expected)
 
+    def test_a_closing_foe_is_met_with_a_melee_weapon_in_hand(self):
+        inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",
+                      "identified": True, "quantity": 1} for name in ("mace", "shortbow", "arrow")]
+        slot = {"id": "weapon", "name": "Weapon"}
+        cells = [cell(str(x), x) for x in range(13)]
+
+        def decide(held, before, now):
+            player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+            for tick, distance in enumerate((before, now)):
+                turn = player_turn(cells, inventory=inventory, tick=100 * tick, hostiles=["orc"],
+                                   actors=[{"id": "orc", "name": "orc", "position": cell("", distance)["position"]}],
+                                   interactions={"slots": [slot], "inventory": [
+                                       {"item": name, "slot": slot, "equipped_slot": 0 if name == held else None}
+                                       for name in ("mace", "shortbow")]})
+                player.observe(turn)
+            decision = player.ranged_combat(turn, [])
+            return decision[1] if decision else None
+
+        # A foe that keeps its distance leaves time for either weapon. A swap takes as long as two or three squares.
+        for held, before, now, swaps in (("shortbow", 5, 4, True), ("shortbow", 4, 4, False), ("shortbow", 6, 5, False),
+                                         ("mace", 8, 7, False), ("mace", 7, 7, True), ("mace", 10, 9, True)):
+            with self.subTest(held=held, before=before, now=now):
+                self.assertEqual(decide(held, before, now) == "change_weapon", swaps)
+
     def test_loose_arrows_without_a_bow_allow_melee_preparation(self):
         slot = {"id": "weapon", "name": "Weapon"}
         inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",

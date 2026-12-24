@@ -3548,3 +3548,27 @@ three points of armor:
 - Trolls, vampires, medusas, griffins and dragons still cannot strike a player who
   keeps walking. Unicorns, phantoms, wraiths, xerocs, yetis, centaurs and
   jabberwocks can.
+
+The first trials on these monsters were far worse than before. On seeds
+92001–92020 neither the branch bot nor the one on `main` won a game or reached the
+Amulet, and both averaged 4.8 floors. Most games ended by floor 6. Half the Health
+lost on floors 1–5 went on ordinary exchanges of blows. Much of the rest was
+avoidable, and two changes came from it:
+
+- **Standing against a faster foe.** Kestrels, rattlesnakes and bats outpace the
+  player and strike it as it runs. By a simple exact model, a new character with 5
+  Health still beats an unhurt kestrel 60% of the time. The bot now fights on when
+  a foe strikes a walking player anyway, no exit is close, and the expected cost of
+  winning is under 1.5 times its Health. It no longer cancels its own blow there.
+- **Swapping weapons sooner.** All the Health lost while changing weapons was lost
+  to foes one or two squares away when the change began. The bot now puts its bow
+  away when a closing foe is four squares off, and draws it only at eight.
+
+| Forty games, seeds 92001–92040 | Mean floor | Reached floor 12 | Dead by floor 3 |
+| --- | --- | --- | --- |
+| Standing only | 5.7 ± 0.7 | 4 | 18 |
+| Standing and earlier swaps | 7.5 ± 1.0 | 10 | 15 |
+| Both, and riskier fights at low level | 5.7 ± 0.7 | 6 | 19 |
+
+The last idea accepted fights costing up to 0.9 of Health instead of 0.5 while
+recovery is slow. It did not help and was dropped. No game reached the Amulet.

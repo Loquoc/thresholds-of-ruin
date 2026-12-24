@@ -333,6 +333,24 @@ class FootworkPolicyTests(unittest.TestCase):
         self.assertIsNone(steps[-1])
         self.assertEqual(step([], 40_000), Move(Direction.WEST))
 
+    def test_a_hurt_player_stands_against_a_foe_it_cannot_outrun(self):
+        # A kestrel outpaces the player and bites at every step, while a hobgoblin only keeps up.
+        for foe, health, expected in (("kestrel", 6, "melee"), ("hobgoblin", 6, "outrun"), ("griffin", 6, "outrun")):
+            with self.subTest(foe=foe):
+                player = self.player(depth=2)
+                turn = seen(open_floor(), [creature(foe, 1)], combat={"hp": health, "max_hp": 20},
+                            stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                player.observe(turn)
+                self.assertEqual(player.choose(turn)[1], expected)
+
+    def test_a_player_that_stands_does_not_cancel_its_own_blow(self):
+        player = self.player(depth=2)
+        turn = seen(open_floor(), [creature("kestrel", 1)], combat={"hp": 6, "max_hp": 20},
+                    stats={"nutrition": dict(NUTRITION, reserve=1000)})
+        turn._can_cancel = True
+        player.observe(turn)
+        self.assertFalse(player.should_cancel_paused(turn))
+
     def test_a_hurt_player_circles_open_floor_until_nearly_healed(self):
         def decide(player, health, tick, reserve=1000, foe="griffin", **changes):
             turn = seen(open_floor(), [creature(foe, 1, **changes)], combat={"hp": health, "max_hp": 60}, tick=tick,

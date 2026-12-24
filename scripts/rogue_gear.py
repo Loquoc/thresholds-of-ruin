@@ -408,11 +408,16 @@ def can_wield_shortbow(turn: Turn) -> bool:
                for choice in turn.equip_choices())
 
 
-def ready_weapon_for_range(turn: Turn, nearest: int) -> tuple[Action, str] | None:
-    """With arrows available, keep the current weapon at three or four cells."""
-    if nearest <= 2:
+def ready_weapon_for_range(turn: Turn, nearest: int, *, closing: bool = False) -> tuple[Action, str] | None:
+    """With arrows available, hold the bow for distant foes and a melee weapon for near ones.
+
+    A swap takes two actions, in which a foe that is closing covers two or three squares. Swap early enough to
+    meet it with a melee weapon in hand, and draw the bow only when there will be time to use it.
+    """
+    stow, draw = (4, 8) if closing else (2, 5)
+    if nearest <= stow:
         return ready_weapon(turn, bow=False)
-    if nearest >= 5:
+    if nearest >= draw:
         return ready_weapon(turn, bow=True)
     return None
 
