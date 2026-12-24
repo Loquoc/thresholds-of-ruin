@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1280,
+    840
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.92,
+        2.4
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.3,
+        1.06,
+        2.3
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "actors": [
+    {
+      "id": "slender-shield",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "bust": 0
+      },
+      "outfit": "native",
+      "equipment": [
+        "shield:royal"
+      ],
+      "position": [
+        -0.65,
+        -0.5,
+        0
+      ],
+      "yaw": 0,
+      "held_grips": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "sturdy-guard",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4
+      },
+      "outfit": "native",
+      "equipment": [
+        "plate-mail",
+        "shield:royal"
+      ],
+      "position": [
+        0.65,
+        -0.5,
+        0
+      ],
+      "yaw": 0,
+      "held_grips": [
+        {
+          "model": "ShortSword"
+        },
+        null
+      ]
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "slender-shield",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "sturdy-guard",
+      "operation": {
+        "type": "action",
+        "name": "rogue.confusing_gaze"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 7,
+      "name": "ready-front",
+      "camera": "front"
+    },
+    {
+      "tick": 7,
+      "name": "ready-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 33,
+      "name": "contact-front",
+      "camera": "front"
+    },
+    {
+      "tick": 33,
+      "name": "contact-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 60,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 60,
+      "name": "rest-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

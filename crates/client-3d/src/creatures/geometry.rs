@@ -5,8 +5,9 @@ use super::anatomy::{
 };
 use super::animation::ease;
 use super::outfit::{
-    Arms, Baldric, Bodice, Composition, Cover, Feet, Headwear, Hem, Legs, NeckDrape, Neckline,
-    Outer, Outfit, ShellOpening, Shoes, Skirt, SleeveCut, Straps, Support, TorsoOrnament,
+    Arms, Baldric, Bodice, Composition, Cover, FaceJewelry, Feet, Headwear, Hem, Legs, NeckDrape,
+    Neckline, Outer, Outfit, ShellOpening, Shoes, Skirt, SkirtWaist, SleeveCut, Straps, Support,
+    TorsoOrnament,
 };
 use super::outfit::{Heraldry, Pattern};
 use super::*;
@@ -1469,6 +1470,7 @@ pub(super) fn spawn_with_mount(
             rest: [Vec3::ZERO; JOINTS],
             segments: Vec::new(),
             wisp_flames: None,
+            pendant_contacts: None,
             stride: look.stride,
             hunch: look.hunch,
             style: look.style,

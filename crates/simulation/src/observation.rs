@@ -36,11 +36,9 @@ pub(crate) struct CachedScene {
     // Preserve independent laziness/accounting for supply-membership queries.
     locations: OnceLock<BTreeSet<Location>>,
     projection: OnceLock<ProjectionIndexes>,
-    hearing: OnceLock<Arc<BTreeSet<Location>>>,
     nearby_projectile_sight: OnceLock<BTreeSet<Location>>,
     streaming: OnceLock<(BTreeSet<RegionId>, Vec<RegionId>)>,
-    footprint: OnceLock<Option<Arc<BTreeSet<RegionId>>>>,
-    seen_footprint: OnceLock<Arc<BTreeSet<RegionId>>>,
+    footprint: OnceLock<Arc<BTreeSet<RegionId>>>,
     contact: std::sync::Mutex<Option<SourceContactGeometry>>,
     classifications: std::sync::Mutex<Option<ClassifiedActors>>,
     raw_world: std::sync::Mutex<Option<Arc<RawWorldFacts>>>,
@@ -90,41 +88,22 @@ impl CachedScene {
             sight: Arc::new(sight),
             locations: OnceLock::new(),
             projection: OnceLock::new(),
-            hearing: OnceLock::new(),
             nearby_projectile_sight: OnceLock::new(),
             streaming: OnceLock::new(),
             footprint: OnceLock::new(),
-            seen_footprint: OnceLock::new(),
             contact: std::sync::Mutex::new(None),
             classifications: std::sync::Mutex::new(None),
             raw_world: std::sync::Mutex::new(None),
         }
     }
 
-    /// Every region whose cells this scene's observer can see, sense by local
-    /// awareness (which bounds physical contact), or hear. `None` when the
-    /// hearing geometry cannot be resolved; the observer then has no footprint.
-    pub(crate) fn footprint_regions(&self, game: &Game) -> Option<Arc<BTreeSet<RegionId>>> {
-        self.footprint
-            .get_or_init(|| {
-                let actor = &self.witness.actor;
-                let mut regions = (*self.seen_regions(game)).clone();
-                // Hearing uses the reference cell and frame; see hearing_locations.
-                regions.extend(game.world.eye_scene_regions(
-                    actor.location,
-                    actor.orientation,
-                    HEARING_RANGE,
-                )?);
-                Some(Arc::new(regions))
-            })
-            .clone()
-    }
-
     /// Every region whose cells this scene's observer can see or sense by
-    /// local awareness: the eye scene and the physical contact it bounds,
-    /// without hearing. A subset of [`CachedScene::footprint_regions`].
+    /// local awareness, the eye scene and the physical contact it bounds,
+    /// and the region of the observer's own cell: its footprint. Hearing
+    /// needs no footprint of its own: a sound reaches a listener only at its
+    /// cell, so a sound whose regions miss these reaches no listener here.
     pub(crate) fn seen_regions(&self, game: &Game) -> Arc<BTreeSet<RegionId>> {
-        self.seen_footprint
+        self.footprint
             .get_or_init(|| {
                 let actor = &self.witness.actor;
                 // The scene already merges eye sight and local awareness, but
@@ -140,6 +119,7 @@ impl CachedScene {
                             &actor.body,
                         ))
                         .map(|cell| cell.location.region)
+                        .chain(std::iter::once(actor.location.region))
                         .collect(),
                 )
             })
@@ -360,34 +340,6 @@ impl CachedScene {
         self.cells.clone()
     }
 
-    fn hearing_locations(&self, game: &Game) -> &BTreeSet<Location> {
-        self.heard_cells_ref(game)
-    }
-
-    /// The physical cells this scene's observer hears, shared rather than
-    /// copied: the cells an attack sound alert tests.
-    pub(crate) fn heard_cells(&self, game: &Game) -> Arc<BTreeSet<Location>> {
-        self.heard_cells_ref(game).clone()
-    }
-
-    fn heard_cells_ref(&self, game: &Game) -> &Arc<BTreeSet<Location>> {
-        self.hearing.get_or_init(|| {
-            let actor = &self.witness.actor;
-            // Sound uses the reference position and frame, not the body's eye.
-            let scene = game
-                .world
-                .eye_scene(actor.location, actor.orientation, HEARING_RANGE);
-            crate::diagnostics::hearing_scene(scene.len());
-            Arc::new(
-                scene
-                    .into_iter()
-                    .filter(|cell| cell.physical)
-                    .map(|cell| cell.location)
-                    .collect(),
-            )
-        })
-    }
-
     fn contains(&self, at: Location) -> bool {
         self.locations
             .get_or_init(|| {
@@ -595,9 +547,6 @@ type SceneEntries = std::collections::BTreeMap<ActorId, Arc<CachedScene>>;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ActorScenes(std::sync::Arc<std::sync::Mutex<SceneEntries>>);
 
-/// Hearing range in cells, measured from the reference cell.
-pub(crate) const HEARING_RANGE: u8 = 6;
-
 /// Manhattan sight range in cells, measured from the eye cell.
 pub(crate) const SIGHT_RANGE: u8 = 16;
 
@@ -773,6 +722,20 @@ pub struct WornView {
     pub class: crate::ItemClass,
     pub appearance: String,
     pub asset: Option<String>,
+    /// A weapon that shoots, such as a bow: its shape shows it, whatever it
+    /// is called. Thrown weapons are not marked, since they serve in hand too.
+    pub ranged: bool,
+}
+
+/// Whether a held item visibly shoots: a weapon with a launcher, such as a
+/// bow. Its shape shows that whatever the item is called.
+pub(crate) fn shoots(item: &crate::ItemSpec) -> bool {
+    item.class == crate::ItemClass::Weapon
+        && item
+            .equipment
+            .as_ref()
+            .and_then(|equipment| equipment.weapon_profile.as_ref())
+            .is_some_and(|profile| profile.launcher.is_some())
 }
 
 /// Classes whose equipped items are visible on the body.
@@ -798,6 +761,7 @@ impl Game {
                     class: item.class,
                     appearance: item.appearance.clone(),
                     asset: item.asset.clone(),
+                    ranged: shoots(item),
                 })
             })
             .collect();
@@ -1103,34 +1067,6 @@ impl Game {
         self.projected_actor_locations(observer, subject, cells, perceived)?
             .next()?;
         perceived.disclosure.reference()
-    }
-
-    /// Release builds read alerts through [`Self::attack_sound_alert_in`]; this
-    /// whole-scene form remains for tests and the debug footprint witness.
-    #[cfg(any(test, debug_assertions))]
-    pub(crate) fn attack_sound_alert(
-        &self,
-        listener: ActorId,
-        source: Location,
-        impact: Option<Location>,
-    ) -> Result<Option<Location>, GameError> {
-        let snapshot = self.scene_snapshot_shared(listener)?;
-        Ok(self.attack_sound_alert_in(&snapshot, source, impact))
-    }
-
-    /// The listener's attack alert, read from a caller's current scene of it.
-    pub(crate) fn attack_sound_alert_in(
-        &self,
-        snapshot: &CachedScene,
-        source: Location,
-        impact: Option<Location>,
-    ) -> Option<Location> {
-        let heard = snapshot.hearing_locations(self);
-        if heard.contains(&source) {
-            Some(source)
-        } else {
-            impact.filter(|at| heard.contains(at))
-        }
     }
 
     /// Internal dependency membership includes apparent objects and concealed

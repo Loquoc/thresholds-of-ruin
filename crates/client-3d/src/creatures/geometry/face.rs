@@ -522,6 +522,12 @@ fn portrait(l: &Look) -> Option<Portrait> {
     }
     use CreatureModel::*;
     let (lip, shadow, smile, arch) = match l.model {
+        Vampire => (
+            Vec3::new(0.41, 0.033, 0.095),
+            Vec3::new(0.20, 0.105, 0.22),
+            0.004,
+            0.006,
+        ),
         Giant => (
             Vec3::new(0.56, 0.107, 0.093),
             Vec3::new(0.31, 0.103, 0.051),
@@ -841,21 +847,33 @@ pub(in crate::creatures) fn brow_profile(l: &Look, side: f32) -> Vec<(Vec3, (f32
         _ => -0.002,
     } * if fem { 0.6 } else { 1.0 };
     if fem {
-        let lift = portrait(l).map_or(0., |paint| paint.arch);
-        let scowl = scowl + lift * 0.78;
+        const INNER: Vec2 = Vec2::new(0.017, 0.192);
+        const PEAK: Vec2 = Vec2::new(0.051, 0.197);
+        const OUTER: Vec2 = Vec2::new(0.068, 0.191);
+        // Portrait lift both lowers the inner end and raises the peak.
+        // Budget their combined rise against the authored brow span, so
+        // a stronger expression does not turn into a sharply pointed arch.
+        const INNER_SHARE: f32 = 0.78;
+        const PEAK_SHARE: f32 = 0.47;
+        const MAX_ARCH_SLOPE: f32 = 0.215;
+        let rise = PEAK.y - INNER.y + scowl;
+        let remaining_rise = ((OUTER.x - INNER.x) * MAX_ARCH_SLOPE - rise).max(0.0);
+        let lift = portrait(l).map_or(0., |paint| paint.arch)
+            .min(remaining_rise / (INNER_SHARE + PEAK_SHARE));
+        let scowl = scowl + lift * INNER_SHARE;
         let (w, h) = (0.0048, 0.0025);
         vec![
             (
-                Vec3::new(side * 0.017, 0.192 - scowl, 0.101),
+                Vec3::new(side * INNER.x, INNER.y - scowl, 0.101),
                 (w * 0.65, h * 0.65),
             ),
             (Vec3::new(side * 0.033, 0.196 - scowl * 0.3, 0.1), (w, h)),
             (
-                Vec3::new(side * 0.051, 0.197 + lift * 0.47, 0.097),
+                Vec3::new(side * PEAK.x, PEAK.y + lift * PEAK_SHARE, 0.097),
                 (w * 0.85, h * 0.85),
             ),
             (
-                Vec3::new(side * 0.068, 0.191 + scowl * 0.2, 0.089),
+                Vec3::new(side * OUTER.x, OUTER.y + scowl * 0.2, 0.089),
                 (w * 0.25, h * 0.25),
             ),
         ]
@@ -988,13 +1006,35 @@ pub(super) struct EyeSurface<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum EyeOpening {
+pub(super) enum EyeOpening {
     Almond,
     Swept,
     Squint,
 }
 
 impl EyeOpening {
+    pub(super) fn for_look(l: &Look) -> Self {
+        if portrait(l).is_some() {
+            Self::Swept
+        } else if l.style == Style::Hobgoblin {
+            Self::Squint
+        } else {
+            Self::Almond
+        }
+    }
+
+    /// Pigment is part of the authored opening, not a separate approximation
+    /// of the lid geometry. The lower lid retains its skin tint.
+    pub(super) fn lid_pigment(self, face: Vec3, upper: bool) -> Vec3 {
+        if !upper {
+            face * 0.98
+        } else if matches!(self, Self::Swept) {
+            face * 0.56
+        } else {
+            face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12)
+        }
+    }
+
     fn arch(self) -> Vec2 {
         match self {
             Self::Swept => Vec2::new(-0.375, 0.49),
@@ -1020,14 +1060,7 @@ impl<'a> EyeSurface<'a> {
         side: f32,
         l: &Look,
     ) -> Self {
-        let opening = if portrait(l).is_some() {
-            EyeOpening::Swept
-        } else if l.style == Style::Hobgoblin {
-            EyeOpening::Squint
-        } else {
-            EyeOpening::Almond
-        };
-        Self::new(head, at, size, side, opening)
+        Self::new(head, at, size, side, EyeOpening::for_look(l))
     }
 
     pub(super) const COLUMNS: usize = 32;
@@ -1232,17 +1265,9 @@ fn fitted_eye(
         0.001,
         DARK,
     );
-    eye_lid(
-        &mut p.skin,
-        eye,
-        true,
-        if matches!(eye.opening, EyeOpening::Swept) {
-            face * 0.56
-        } else {
-            face.lerp(Vec3::new(0.55, 0.36, 0.42), 0.12)
-        },
-    );
-    eye_lid(&mut p.skin, eye, false, face * 0.98);
+    for upper in [true, false] {
+        eye_lid(&mut p.skin, eye, upper, eye.opening.lid_pigment(face, upper));
+    }
     let mut line = Vec::new();
     let mut radii = Vec::new();
     for k in 0..=EyeSurface::COLUMNS {
@@ -1428,7 +1453,15 @@ mod hobgoblin_portrait_tests {
     #[test]
     fn dungeon_portraits_lift_both_outer_corners_and_keep_the_iris_visible() {
         use CreatureModel::*;
-        for model in [Giant, Fairy, Drider, DarkAngel, DarkElf, HornedReaper] {
+        for model in [
+            Giant,
+            Fairy,
+            Drider,
+            DarkAngel,
+            DarkElf,
+            HornedReaper,
+            Vampire,
+        ] {
             let l = Look::preview_adjusted(model, 7, |v| v.woman = true);
             assert!(portrait(&l).is_some());
             assert!(portrait(&Look::preview_adjusted(model, 7, |v| v.woman = false)).is_none());

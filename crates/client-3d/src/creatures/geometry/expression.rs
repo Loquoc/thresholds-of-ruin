@@ -22,7 +22,9 @@ pub(super) fn animated(l: &Look) -> bool {
 }
 
 pub(super) fn attach(kit: &mut Kit, head: Entity, l: &Look, woman: bool, wear: Headwear) {
-    if !animated(l) {
+    // Opaque eye plates own the visible eye surface. Do not attach
+    // animated lids or brows which can protrude through that shell.
+    if !animated(l) || wear.covers_eyes() {
         return;
     }
     // Joint children inherit the head pose but not its mesh-only scale.

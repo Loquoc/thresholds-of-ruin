@@ -171,7 +171,8 @@ class RoguePerceptionProcesses(ProcessTestCase):
         validated = subprocess.run([self.bin/("tor-scenario"+self.suffix),"validate",package],
                                    capture_output=True,text=True,timeout=30)
         self.assertEqual(validated.returncode,0,validated.stdout+validated.stderr)
-        server = self.server("--checkpoint-interval",checkpoint_interval,scenario=package,seed=42)
+        # Seed 321: the ambush misses, and the attack continued after reopening hits.
+        server = self.server("--checkpoint-interval",checkpoint_interval,scenario=package,seed=321)
         player, initial = self.client(actor=1)
         self.assertFalse(initial["state"]["wizard_game"])
         self.assertEqual(u64(combat(initial)["hp"]),18)

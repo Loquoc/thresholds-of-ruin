@@ -175,7 +175,7 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
     def test_saved_inputs_without_a_bundle_resume_after_sources_are_deleted(self):
         package, far = self.saved_corridor(compiled=False)
         for region, compiled in self.copied_inputs():
-            self.assertEqual(compiled["format"], 10)
+            self.assertEqual(compiled["format"], 12)
             self.assertEqual(compiled["region"]["id"], region)
         shutil.rmtree(package)
         server = self.server(seed=None)

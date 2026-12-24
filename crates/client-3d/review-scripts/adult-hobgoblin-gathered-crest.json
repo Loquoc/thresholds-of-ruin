@@ -1,0 +1,237 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1440,
+    840
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.93,
+        2.3
+      ],
+      "target": [
+        0,
+        0.72,
+        0
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.4,
+        1.03,
+        2.0
+      ],
+      "target": [
+        0,
+        0.72,
+        0
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "rear",
+      "position": [
+        0.6,
+        1.03,
+        -2.2
+      ],
+      "target": [
+        0,
+        0.72,
+        0
+      ],
+      "fov_degrees": 36
+    }
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Hobgoblin",
+      "seed": 41,
+      "body": {
+        "woman": true,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.82,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "average",
+      "model": "Hobgoblin",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Hobgoblin",
+      "seed": 43,
+      "body": {
+        "woman": true,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.82,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "average",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "hooded-cloak"
+        ]
+      }
+    },
+    {
+      "tick": 26,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 26,
+      "actor": "average",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 26,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "slender",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "average",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "sturdy",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 4,
+      "camera": "front",
+      "name": "native-front"
+    },
+    {
+      "tick": 4,
+      "camera": "oblique",
+      "name": "native-oblique"
+    },
+    {
+      "tick": 4,
+      "camera": "rear",
+      "name": "native-rear"
+    },
+    {
+      "tick": 18,
+      "camera": "front",
+      "name": "equipped-front"
+    },
+    {
+      "tick": 18,
+      "camera": "oblique",
+      "name": "equipped-oblique"
+    },
+    {
+      "tick": 18,
+      "camera": "rear",
+      "name": "equipped-rear"
+    },
+    {
+      "tick": 30,
+      "camera": "front",
+      "name": "restored-front"
+    },
+    {
+      "tick": 30,
+      "camera": "rear",
+      "name": "restored-rear"
+    },
+    {
+      "tick": 43,
+      "camera": "front",
+      "name": "strike-front"
+    },
+    {
+      "tick": 43,
+      "camera": "rear",
+      "name": "strike-rear"
+    }
+  ]
+}

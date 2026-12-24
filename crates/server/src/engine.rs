@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 108;
+pub(crate) const ARCHIVE_VERSION: u32 = 115;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -46,11 +46,11 @@ mod event_history_boundary_tests;
 mod floor_activation_audit;
 #[cfg(test)]
 #[path = "floor_activation_tests.rs"]
-mod floor_activation_tests;
+pub(crate) mod floor_activation_tests;
 #[path = "input_basis_generation.rs"]
 mod input_basis_generation;
 #[path = "intention.rs"]
-mod intention;
+pub(crate) mod intention;
 #[path = "outcome_activity.rs"]
 mod outcome_activity;
 #[cfg(feature = "rogue-loot-survey")]

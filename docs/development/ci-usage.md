@@ -219,6 +219,20 @@ workflow commands, runners, triggers, permissions, dependencies, caches,
 retention or budgets change. Updated only the reviewed `ci_test_contracts.py`
 hash after this source review.
 
+## December 23 Sunken Wilds test registration
+
+The Sunken Wilds register one planner owner in `scripts/ci_test_contracts.py`:
+`test_sunken_wilds` (class `SunkenWilds`). Reviewed its source: it reads the
+checked-in `sunken-wilds` package and its Luau script, and imports
+`scripts/generate_sunken_wilds.py`, which writes the generated package files
+into a temporary directory for comparison. It starts no process, server,
+renderer or benchmark, reaches no network destination and produces no
+artifact. The scenario's server behaviour is owned by the existing Rust
+integration binary. No workflow commands, runners, triggers, permissions,
+dependencies, caches, retention or budgets change. Updated only the reviewed
+`ci_test_contracts.py` hash after this source review, with the maintainer's
+approval.
+
 ## Python SDK and bot launch selection
 
 Changes to the five reviewed Python SDK modules select the tests of the
@@ -610,3 +624,24 @@ workflow, trigger, runner, permission, cache, artifact, or time budget is
 introduced. Existing test discovery already runs this module in full CI.
 Only the reviewed planner registry hash changes; the final PR still needs
 its automatic qualification.
+
+## December 23: bot tactics test owner
+
+The planner registry gains one Python test owner, `test_rogue_tactics`, and the
+ownership of two policy modules it covers, `rogue_tactics.py` and
+`rogue_layout.py`. The tests read authored catalog files and staged
+observations. They start no server, open no connection and finish in under a
+second. Existing discovery already runs the module in the tooling lanes. No
+workflow, trigger, runner, destination, dependency, permission, cache, artifact
+or time budget changes. Only the reviewed registry hash is updated after this
+source review.
+
+## December 24: bot exploration test classes
+
+The planner registry names two more classes in `test_rogue_tactics`,
+`FloorClearingTests` and `UnseenBodyTests`. Like the rest of that module they
+run on staged observations, start no server, open no connection and finish in
+under a second. Existing discovery already runs the module in the tooling
+lanes. No workflow, trigger, runner, destination, dependency, permission,
+cache, artifact or time budget changes. Only the reviewed registry hash is
+updated after this source review.

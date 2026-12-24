@@ -180,6 +180,13 @@ pub struct Manifest {
     pub stair_pairs: BTreeMap<String, StairPair>,
     #[serde(default)]
     pub factions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Allies and wariness between the declared factions, beside the
+    /// hostility `factions` gives.
+    #[serde(
+        default,
+        skip_serializing_if = "tor_simulation::combat::FactionRelations::is_empty"
+    )]
+    pub relations: tor_simulation::combat::FactionRelations,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liveries: Option<liveries::Liveries>,
     #[serde(default)]
@@ -848,6 +855,15 @@ pub struct Actor {
     #[serde(default = "external")]
     pub controller: String,
     pub ai: Option<String>,
+    /// Creatures sharing a pack number follow their pack's leader while idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<u32>,
+    /// A cell of this region to wander about instead of where it starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<[i32; 3]>,
+    /// Cells of this region to walk in a loop while idle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patrol: Vec<[i32; 3]>,
 }
 fn external() -> String {
     "external".into()
@@ -2863,6 +2879,7 @@ fn corridor(
                 rooms: [1, 3],
                 actors: None,
                 items: None,
+                groups: Vec::new(),
             });
         }
         regions.push(hall);
@@ -3245,6 +3262,22 @@ impl Package {
                             .as_ref()
                             .is_some_and(|plan| plan.profiles.contains_key(&floor.profile)),
                     "Arena floor needs a positive depth and a floor activation profile",
+                )?;
+            }
+        }
+        for (kind, table) in [
+            ("allies", &self.manifest.relations.allies),
+            ("wary", &self.manifest.relations.wary),
+        ] {
+            for (faction, others) in table {
+                require(
+                    self.manifest.factions.contains_key(faction)
+                        && others.iter().all(|other| {
+                            other != faction && self.manifest.factions.contains_key(other)
+                        }),
+                    format!(
+                        "Faction relations: {kind} of {faction} must name other declared factions"
+                    ),
                 )?;
             }
         }
@@ -3764,61 +3797,68 @@ impl Package {
             }
         }
         if let Some(generate) = &r.generate {
-            let pools = generate
-                .actors
-                .iter()
-                .map(|pool| ("actors", pool.archetypes.as_slice()))
-                .chain(
-                    generate
-                        .items
-                        .iter()
-                        .map(|pool| ("items", pool.archetypes.as_slice())),
-                );
+            let pools =
+                generate
+                    .actors
+                    .iter()
+                    .map(|pool| (None, "actors", pool.archetypes.as_slice()))
+                    .chain(
+                        generate
+                            .items
+                            .iter()
+                            .map(|pool| (None, "items", pool.archetypes.as_slice())),
+                    )
+                    .chain(generate.groups.iter().enumerate().map(|(index, group)| {
+                        (Some(index), "groups", group.archetypes.as_slice())
+                    }));
             let file = self
                 .index
                 .region(r.id)
                 .map(|entry| entry.file.as_str())
                 .unwrap_or("generated region");
             let origin = Origin::Region { file, id: r.id };
-            for (kind, archetypes) in pools {
+            for (group, kind, archetypes) in pools {
                 for (index, archetype) in archetypes.iter().enumerate() {
                     require(
                         self.manifest.archetypes.contains_key(archetype),
                         format!("Region {}: unknown archetype {archetype}", r.id),
                     )
                     .map_err(|failure| {
+                        let mut path =
+                            vec![PathSegment::Field("generate"), PathSegment::Field(kind)];
+                        path.extend(group.map(PathSegment::Index));
+                        path.extend([PathSegment::Field("archetypes"), PathSegment::Index(index)]);
                         self.region_reference(
                             r.id,
                             origin,
                             failure,
-                            &[
-                                PathSegment::Field("generate"),
-                                PathSegment::Field(kind),
-                                PathSegment::Field("archetypes"),
-                                PathSegment::Index(index),
-                            ],
+                            &path,
                             ReferenceValue::Text(archetype),
                         )
                     })?;
                 }
             }
-            if let Some(pool) = &generate.actors {
+            let profiles = generate
+                .actors
+                .iter()
+                .map(|pool| (None, "actors", &pool.ai))
+                .chain(
+                    generate
+                        .groups
+                        .iter()
+                        .enumerate()
+                        .map(|(index, group)| (Some(index), "groups", &group.ai)),
+                );
+            for (group, kind, ai) in profiles {
                 require(
-                    self.manifest.ai_profiles.contains_key(&pool.ai),
-                    format!("Region {}: unknown AI profile {}", r.id, pool.ai),
+                    self.manifest.ai_profiles.contains_key(ai),
+                    format!("Region {}: unknown AI profile {ai}", r.id),
                 )
                 .map_err(|failure| {
-                    self.region_reference(
-                        r.id,
-                        origin,
-                        failure,
-                        &[
-                            PathSegment::Field("generate"),
-                            PathSegment::Field("actors"),
-                            PathSegment::Field("ai"),
-                        ],
-                        ReferenceValue::Text(&pool.ai),
-                    )
+                    let mut path = vec![PathSegment::Field("generate"), PathSegment::Field(kind)];
+                    path.extend(group.map(PathSegment::Index));
+                    path.push(PathSegment::Field("ai"));
+                    self.region_reference(r.id, origin, failure, &path, ReferenceValue::Text(ai))
                 })?;
             }
         }
@@ -3834,6 +3874,18 @@ impl Package {
                 id: a.id,
             };
             let contextualize = |failure| origin.context(failure);
+            // Numbers from GENERATED_PACKS up belong to generated groups.
+            require(
+                r.generate.is_some()
+                    || a.pack
+                        .is_none_or(|pack| pack < crate::generator::GENERATED_PACKS),
+                format!(
+                    "Region {}: an authored pack number must be below {}",
+                    r.id,
+                    crate::generator::GENERATED_PACKS
+                ),
+            )
+            .map_err(contextualize)?;
             require(
                 a.anatomy.as_ref().is_none_or(|anatomy| {
                     anatomy.slots.len() <= tor_simulation::limits::EQUIPMENT_SOCKETS
@@ -5367,6 +5419,19 @@ impl Package {
                     // construction failure or add work to successful installs.
                     self.region_text(r.id).ok()
                 })?;
+                if a.pack.is_some() || a.home.is_some() || !a.patrol.is_empty() {
+                    game.configure_haunt(
+                        tor_simulation::ActorId(a.id),
+                        a.home.map(|at| loc(r.id, at)),
+                        a.pack,
+                        a.patrol.iter().map(|at| loc(r.id, *at)).collect(),
+                    )
+                    .map_err(|_| {
+                        origin.context(fail(
+                            "An actor's home and patrol must be cells of its region, with at most 16 patrol points, and it must be an AI creature",
+                        ))
+                    })?;
+                }
             }
         }
         let appearances = &index.appearances;
@@ -5524,6 +5589,8 @@ impl Package {
                 self.manifest.factions.clone(),
             )
             .map_err(|_| fail("Invalid run configuration"))?;
+            game.configure_faction_relations(self.manifest.relations.clone())
+                .map_err(|_| fail("Invalid faction relations"))?;
             if let Some(scoring) = &self.manifest.rogue_scoring {
                 let family = self
                     .manifest
@@ -5574,6 +5641,8 @@ impl Package {
             arena.limits(),
         )
         .map_err(|_| fail("Invalid arena run configuration"))?;
+        game.configure_faction_relations(self.manifest.relations.clone())
+            .map_err(|_| fail("Invalid faction relations"))?;
         if arena.start_paused {
             game.control_arena(true, 0)
                 .map_err(|_| fail("Invalid initial arena control"))?;

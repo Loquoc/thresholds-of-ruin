@@ -205,6 +205,23 @@ pub(super) fn storybook_part(plan: Plan, joint: J) -> Vec3 {
     }
 }
 
+/// A rigid suspended ornament and a spherical support, with the mount and
+/// support joints sharing a local parent frame. Definitions come from the
+/// emitted anatomy and accessory recipe rather than animation magic numbers.
+#[derive(Clone, Copy)]
+pub(super) struct PendantContact {
+    pub joint: J,
+    pub mount: J,
+    pub support: J,
+    pub center: Vec3,
+    pub radius: f32,
+    pub support_radius: f32,
+}
+
+pub(super) const BILE_SHOULDER_RADIUS: f32 = 0.191;
+pub(super) const HORN_WEIGHT_DROP: f32 = 0.218;
+pub(super) const HORN_WEIGHT_SPIKE_TIP: f32 = 0.117;
+
 /// One connected anatomical mass, shared by sculpting and garment contact.
 #[derive(Clone, Copy)]
 pub(super) struct LimbMass {

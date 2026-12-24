@@ -8,6 +8,9 @@ use crate::{ActorId, AnatomySpec, BodySpec, CreatureIdentity, Game, GameError, I
 use serde::{Deserialize, Serialize};
 use tor_world::Location;
 
+/// Bounds the search for a living roll of a creature that can hardly have one.
+const MAX_HEALTH_REROLLS: usize = 64;
+
 /// Birth-only construction policy. This never changes a live actor on revisit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -560,6 +563,37 @@ impl PreparedActor {
             .transpose()
     }
 
+    /// Roll a creature that is alive at birth. Penalties can outweigh a low set
+    /// of Hit Dice. Such a roll is replaced by the next one from its own stream,
+    /// so it never refuses the turn or arrival that caused the birth. A first
+    /// roll with any Health is kept.
+    pub(crate) fn instantiate_living_build(
+        &self,
+        content: std::sync::Arc<crate::creatures::Content>,
+        seed: u64,
+        growth: DepthGrowth,
+        depth: u32,
+        schedule: &[OrdinalAdvancement],
+    ) -> Result<Option<CreatureBuild>, PreparedSpawnError> {
+        let mut rerolls = seed;
+        let mut build = self.instantiate_build(content.clone(), seed, growth, depth, schedule)?;
+        for _ in 0..MAX_HEALTH_REROLLS {
+            let Some(rolled) = &build else { break };
+            if rolled
+                .derive()
+                .map_err(PreparedSpawnError::Build)?
+                .maximum_health
+                > 0
+            {
+                break;
+            }
+            let seed = crate::dice::random_word(&mut rerolls);
+            build = self.instantiate_build(content.clone(), seed, growth, depth, schedule)?;
+        }
+        // A definition that never rolls any Health is refused at installation.
+        Ok(build)
+    }
+
     pub(crate) fn valid(&self, game: &Game) -> bool {
         self.build.is_some() == self.identity.is_some()
             && (self.nutrition == crate::nutrition::NutritionRequirement::Exempt
@@ -609,7 +643,7 @@ impl Game {
         definition: &PreparedActor,
         seed: u64,
     ) -> Result<(), PreparedSpawnError> {
-        let build = definition.instantiate_build(
+        let build = definition.instantiate_living_build(
             self.content.clone(),
             seed,
             DepthGrowth::Fixed {},
@@ -617,6 +651,24 @@ impl Game {
             &[],
         )?;
         self.configure_prepared_actor_build(id, definition, build)
+    }
+
+    /// Roll a population birth. Verifying a recorded failure keeps the rule it
+    /// was recorded under, which refused a birth without any Health.
+    pub(crate) fn population_birth_build(
+        &self,
+        definition: &PreparedActor,
+        seed: u64,
+        growth: DepthGrowth,
+        depth: u32,
+        schedule: &[OrdinalAdvancement],
+    ) -> Result<Option<CreatureBuild>, PreparedSpawnError> {
+        let content = self.content.clone();
+        if self.replaying_intention_failure {
+            definition.instantiate_build(content, seed, growth, depth, schedule)
+        } else {
+            definition.instantiate_living_build(content, seed, growth, depth, schedule)
+        }
     }
 
     pub(crate) fn configure_prepared_actor_build(
@@ -695,7 +747,7 @@ impl Game {
         // Seeded by the identity the creature will receive, as validated.
         let seed = health_seed(self.seed, self.birth_identity(at)?.0);
         let build = definition
-            .instantiate_build(self.content.clone(), seed, DepthGrowth::Fixed {}, 1, &[])
+            .instantiate_living_build(self.content.clone(), seed, DepthGrowth::Fixed {}, 1, &[])
             .map_err(GameError::from)?;
         let mut candidate = self.clone();
         candidate.begin_effect_publication()?;

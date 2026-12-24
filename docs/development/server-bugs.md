@@ -7,19 +7,33 @@ fix when available. A workaround belongs in the same entry. Keep the entry
 open until a server-side explanation or fix has been checked against the
 reproduction. If the cause proves to be elsewhere, record that finding here.
 
-## Open: region RNG for authored items with rolled starting charges
+## Server fixes
+
+### Regions built on demand lost the draws their build made
 
 PR #243 exposed a difference in the seed-0 authored tutorial between an eager
 build and loading all six regions individually. The placed Room Light devices in
 region 3 advanced its draw stream in the eager build, but the lazy result lacked
-that advanced stream. The revealing assertion is
-`every_package_selected_regions_match_their_reference_in_any_order` with the
-tutorial light device authored at 10–19 starting charges.
-The tutorial uses a fixed initial count as a content workaround. A server fix
-should make both build paths preserve the same draw state without changing
-procedural Rogue or altering the ownership of gameplay draws.
+that advanced stream. The Sunken Wilds hit the same difference in five regions:
+weapons, armor and a wand rolled their condition and charges, and the xeroc
+drew its guise. The revealing assertion was
+`every_package_selected_regions_match_their_reference_in_any_order`.
 
-## Server fixes
+Each region loaded on demand is built in a scratch game and handed over as a
+record, and the record held no draw streams. The streams advanced by the build
+were dropped, so the region's next draw repeated numbers already used. A built
+record now carries those streams, for its region and its actors only, in its
+stored form too. The game takes them over when it first attaches the record,
+and refuses streams from another root or for an owner it has already advanced.
+Ownership of gameplay draws is unchanged. No procedural Rogue floor build
+advances a stream, so Rogue's generated floors play as before. An authored
+xeroc keeps the stream its guise roll advanced, so its first strike no longer
+repeats that roll's numbers; the tuned xeroc process fixture moved from seed 42
+to seed 321 to keep a missed ambush. The regressions
+`streaming::tests::a_built_region_hands_its_build_draws_to_the_game` and
+`streaming::tests::build_draws_never_replace_a_games_own_streams` failed before
+the fix. The tutorial still uses its fixed initial count, which it no longer
+needs.
 
 ### Continuous play fell behind on every background save
 
@@ -378,6 +392,55 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+### A wanderer born without Health froze the clock
+
+**Fixed two Rogue-O-Matic campaigns that stopped with no activity and no
+notice.** On revision `7759d323`, seed 82008 stopped at tick 655,508 and seed
+82026 at tick 878,902, each during a decision the player never received.
+Replaying each trace's recorded actions on a fresh server stopped at the same
+tick, so timing and load play no part. As with seed 4104, the server refused one
+monster's turn, recorded `IntentionFailed { cause: Simulation }`, left the clock
+alone and chose the same monster again.
+
+The monster's own action was sound. Its turn also carried the clock to the next
+wandering arrival, a centaur. A centaur rolls five Hit Dice, the first at its
+maximum, and its species takes 15 Health away. The other four dice came up so
+low that nothing was left. Configuring a dead creature returns
+`BuildError::InvalidDefinition`, which rolled back the whole turn, with the
+arrival still due. About one centaur in 2,000 rolls this way. Vampires, dragons
+and phantoms can too, but more rarely. When the player's own action reaches such
+an arrival, every action that spends time is refused instead. Floor population
+used the same construction, so an unlucky roll there would refuse a staircase
+for good.
+
+Four changes keep a refusal from holding the clock:
+
+- A population birth that rolls no Health is rolled again from its own stream.
+  A first roll with any Health is unchanged.
+- A wandering arrival that still cannot be created is skipped, and the next one
+  is scheduled as usual. It no longer refuses the turn that reached it.
+- An AI action that the simulation refuses becomes a Wait within the same turn.
+  A refusal changes nothing, so the same choice would otherwise repeat.
+- If one actor's turns are still refused 32 times at one tick, the server pauses
+  autonomy and sends "Autonomous action failed; simulation paused." The player's
+  next action or Continue tries again. Before this, only a turn that could not
+  be recorded paused autonomy.
+
+Checkpoint validation and journal replay verify a recorded failure under the
+rules it was recorded under. On copies of both saves the fixed server opened
+the journal, resolved the stuck turn and played 25 player waits. Each save was
+then opened again and played 25 more, with no refused turn. The regressions are
+`a_wanderer_whose_rolls_leave_no_health_is_rolled_again`,
+`a_floor_foe_whose_rolls_leave_no_health_is_rolled_again`,
+`a_wanderer_that_can_never_live_is_skipped_without_refusing_the_turn`,
+`a_refused_ai_action_becomes_a_wait_so_the_clock_moves_on`,
+`a_wanderer_that_cannot_be_born_does_not_stop_the_clock` and
+`an_ai_turn_refused_repeatedly_pauses_autonomy_and_tells_the_player`.
+
+A human action that reaches some other broken world event is still refused each
+time, with an ordinary failed-action status. Only wandering arrivals are
+isolated from the turn that reaches them.
+
 ### Seed 4105 times out observing the floor after a confirmed ascent
 
 On the format-83 Windows debug server built from the merged main at
@@ -564,6 +627,55 @@ loads the region next to a kept observer whose sight crosses it. It failed
 before the fix, which loaded only regions 1 and 2. Proposing the observer's
 region loads region 3 as well. A control step that changes no pin still
 takes the shortcut, and the shortcut agrees with the full plan.
+
+### A save could not reload after a step whose record detached its actor
+
+Found on the AI step 5 branch while re-anchoring the Rogue fixed-population
+walkthrough. On seed 9 the server restarted at a transport checkpoint and
+refused its own save with `InvalidArchive` ("Unsupported or inconsistent
+game journal") during replay. The rejected record was an AI monster's
+ordinary one-step move on floor 2 at tick 15,992, written while the player
+revisited floor 1. The same record released floor 2, so the monster was
+detached by the time the record was finished.
+
+Recovery requires every immediate (unprepared) start to carry a `Resolved`
+end. The live derivation skipped ends for an actor that the record left
+detached, because a detached actor's held work resumes when its region
+returns. That skip also covered work that had already finished: the
+immediate step that started and resolved in the same record. The record was
+written without its end, and recovery rejected it. Step 5 didn't change this
+code; its home ranges and patrols only made such a step more likely. The
+rule dates to the region-keyed intentions of #241.
+
+The derivation, and the independent test oracle that mirrors it, now exempt
+an immediate start from the detached skip. Only held work waits for its
+region. `immediate_start_resolves_when_its_record_detaches_the_actor` moves an
+actor and detaches its region in one record. Before the fix it derived no
+end, as the live server wrote. The seed-9 walkthrough then passes its
+checkpoint restarts.
+
+### The residency shortcut missed a trapdoor's floor in a newly seen region
+
+Found in the same re-anchoring scan. On seed 8 the debug server's residency
+check panicked 12 seconds into the first floor: the shortcut found no
+changed pin, but settling would load floor 2 (regions 10 to 18). A teleport
+trap kept all of floor 1 loaded but unpinned. When the player's view moved
+onto a floor-1 region holding an unopened trapdoor, that region became
+pinned, and a pinned region roots its traps' destinations. The shortcut
+accepted the pin because the region was already loaded, so it never asked
+for the trapdoor's floor. Release builds would have left floor 2 unloaded
+until something else made residency grow. This is the same class as
+[issue #245](https://github.com/Loquoc/thresholds-of-ruin/issues/245):
+the shortcut trusted a region's residency without the regions it implies.
+
+The shortcut now counts a pinned region as resident only when every region
+its traps need is loaded too. The rule is shared with the closure through
+one `trap_destination` helper.
+`a_view_reaching_a_loaded_only_trapdoor_region_may_grow_residency` keeps an
+observer's next regions active and loaded, then moves it so that its view
+reaches the trapdoor's region. Before the fix the full settle needed the
+trapdoor's region 13 while the shortcut reported nothing to grow. The seed-8
+walkthrough then runs without the assertion.
 
 ## Investigated reports
 

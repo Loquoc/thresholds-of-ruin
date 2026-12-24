@@ -829,9 +829,9 @@ fn changes_outside_the_owner_footprint_keep_the_skip() {
 
 #[test]
 fn changes_the_owner_only_hears_keep_the_skip() {
-    // The parties stand at the east end of corridor region 1, behind a
-    // full-height wall across its link: hearing reaches region 2 through
-    // the link, sight does not.
+    // The parties stand at the east end of corridor region 1, behind a wall
+    // with a closed door across its link: sound reaches region 2 through
+    // the door, sight does not.
     let at = |region, x, y| Location {
         region: RegionId(region),
         position: Position { x, y, z: 0 },
@@ -842,16 +842,21 @@ fn changes_the_owner_only_hears_keep_the_skip() {
         |_, _| {},
         Some(3),
         |game| {
-            for y in 0..3 {
+            // A closed door between walls: sound passes, sight does not.
+            for y in [0, 2] {
                 game.world.set_wall(at(1, 11, y), true).unwrap();
             }
+            game.world.place_door(at(1, 11, 1), 5, false, 1).unwrap();
             game.actors.get_mut(&OWNER).unwrap().location = at(1, 9, 1);
             game.actors.get_mut(&TARGET).unwrap().location = at(1, 10, 1);
         },
     );
     let mut game = waiting(game);
     let scene = game.scene_snapshot_shared(OWNER).unwrap();
-    let heard = scene.footprint_regions(&game).unwrap();
+    let heard = game
+        .sound_field(game.actors[&OWNER].location, crate::sound::ATTACK_LOUDNESS)
+        .regions()
+        .clone();
     let seen = scene.seen_regions(&game);
     assert!(heard.contains(&RegionId(2)), "the owner hears region 2");
     assert!(
@@ -860,14 +865,7 @@ fn changes_the_owner_only_hears_keep_the_skip() {
     );
     let region = std::collections::BTreeSet::from([RegionId(2)]);
     let stamp = game.actors.mutation_stamp(&OWNER).unwrap();
-    {
-        let view = game.footprint_view();
-        assert!(view.unseen(OWNER, stamp, &region));
-        assert!(
-            !view.unaffected(OWNER, stamp, &region),
-            "the hearing footprint alone would visit"
-        );
-    }
+    assert!(game.footprint_view().unreached(OWNER, stamp, &region));
     game.spawn_actor(at(2, 2, 1), std::num::NonZeroU64::new(100).unwrap())
         .unwrap();
     assert_eq!(pass(&mut game), (0, 1));

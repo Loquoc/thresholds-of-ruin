@@ -14,7 +14,7 @@ def run(seed, orientation, variant, termination):
             "status": "ok", "report": {"termination": termination}}
 
 
-def run_report(value="42", format="tor-arena-run-v6"):
+def run_report(value="42", format="tor-arena-run-v7"):
     # Only the fields consumed by the Python identity/summary gate are modeled.
     # The real-process tests exercise the complete Rust report and its counters.
     return {"format": format, "input": {"seed": value},
@@ -180,7 +180,7 @@ class ArenaEvaluationTests(unittest.TestCase):
 
     def test_nonzero_exit_retains_only_bounded_failure_diagnostics(self):
         for format in ("tor-arena-run-v2", "tor-arena-run-v3", "tor-arena-run-v4", "tor-arena-run-v5",
-                       "tor-arena-run-v6"):
+                       "tor-arena-run-v6", "tor-arena-run-v7"):
             with self.subTest(format=format):
                 report = {"format": format, "status": "failure", "message": "x" * 1001}
                 self.assertEqual(self.execute_report(report, 2),

@@ -1,0 +1,19 @@
+# Generated: only bounds, entries and links are authored here.
+id = 7
+name = "Threshold Ruins"
+zone = "ruins"
+size = [32, 20, 2]
+anchors = { west = [0, 10, 0], south = [16, 19, 0], east = [31, 10, 0] }
+portals = [{ at = [0, 10, 0], direction = "west", to = "4/east", height = 2 }, { at = [16, 19, 0], direction = "south", to = "6/north", height = 2 }, { at = [31, 10, 0], direction = "east", to = "10/west", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [8, 12]
+items = { archetypes = ["rogue.gold", "rogue.identify_scroll", "rogue.enchant_weapon", "rogue.extra_healing"], count = [3, 5] }
+groups = [
+  { archetypes = ["dungeon.scout"], ai = "wild", count = [3, 4], pack = true, patrol = 6 },
+  { archetypes = ["dungeon.guardian"], ai = "fearless", count = [2, 3] },
+  { archetypes = ["dungeon.wisp"], ai = "wild", count = [2, 4], pack = true },
+  { archetypes = ["rogue.medusa"], ai = "wild", count = [1, 1] },
+]

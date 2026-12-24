@@ -320,7 +320,7 @@ impl Game {
             let succeeds = policy.chance.succeeds(&mut rng);
             self.draws.store(crate::DrawOwner::World, rng);
             if succeeds {
-                self.spawn_living_population(&key, BirthOrigin::Wandering, None)?;
+                self.spawn_wanderer(&key)?;
             }
             let mut rng = self.draws.stream(crate::DrawOwner::World);
             let remaining = if succeeds {
@@ -342,6 +342,25 @@ impl Game {
                 .get_mut(&key)
                 .unwrap()
                 .remaining = remaining;
+        }
+        Ok(())
+    }
+
+    /// An arrival belongs to the clock, not to whoever's turn it interrupts.
+    /// One that cannot be created is skipped, because refusing the turn would
+    /// leave the clock due and refuse every later turn too. Verifying a recorded
+    /// failure keeps the rule it was recorded under.
+    fn spawn_wanderer(&mut self, key: &str) -> Result<(), GameError> {
+        if self.replaying_intention_failure {
+            self.spawn_living_population(key, BirthOrigin::Wandering, None)?;
+            return Ok(());
+        }
+        let mut candidate = self.clone();
+        if candidate
+            .spawn_living_population(key, BirthOrigin::Wandering, None)
+            .is_ok()
+        {
+            *self = candidate;
         }
         Ok(())
     }
@@ -507,10 +526,9 @@ impl Game {
         };
         let mut rng = self.draws.stream(crate::DrawOwner::World);
         let seed = crate::dice::random_word(&mut rng);
-        let build = choice
-            .actor
-            .instantiate_build(
-                self.content.clone(),
+        let build = self
+            .population_birth_build(
+                &choice.actor,
                 seed,
                 choice.depth_growth,
                 scope.depth,

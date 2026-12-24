@@ -65,7 +65,7 @@ pub(super) fn duelist(wearer: &Look) -> Outfit {
                 count: 4,
                 depth: 0.28,
             },
-            waistline: Some(0.04),
+            waist: SkirtWaist::Level(0.04),
             trim: Some(gold),
             pattern: Pattern::Brocade {
                 thread: gold,

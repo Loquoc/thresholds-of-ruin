@@ -106,7 +106,7 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         .unwrap_or(drape.color);
     }
     match &mut outfit.head {
-        Headwear::Hood { color, .. } | Headwear::HoodDown(color) => {
+        Headwear::Hood { color, .. } | Headwear::HoodDown(color) | Headwear::FoldedCap(color) => {
             *color = cloth.unwrap_or(*color)
         }
         Headwear::Tricorn { color, trim } | Headwear::WitchHat { color, band: trim } => {
@@ -123,6 +123,14 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *metal = trim.unwrap_or(*metal);
             *gem = field.unwrap_or(*gem);
         }
+        Headwear::Diadem {
+            metal: plate,
+            trim: binding,
+            ..
+        } => {
+            *plate = dye.metal.map_or(*plate, metal);
+            *binding = trim.unwrap_or(*binding);
+        }
         Headwear::WingedHelm {
             metal: plate,
             feathers,
@@ -137,6 +145,9 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         _ => {}
     }
     dye_trimmings(&mut outfit.trimmings, field, lining, trim, leather);
+    if let Some(horns) = &mut outfit.trimmings.horn_adornment {
+        horns.weight = dye.metal.map_or(horns.weight, metal);
+    }
     if outfit.trimmings.plate_shoulder_mount {
         tint(&mut outfit.trimmings.peaks, dye.metal.map(metal));
     }
@@ -321,10 +332,16 @@ fn dye_trimmings(
                 *metal = trim.unwrap_or(*metal);
                 *gem = field.unwrap_or(*gem);
             }
-            Earrings::Drops { metal } | Earrings::Hoops { metal } => {
-                *metal = trim.unwrap_or(*metal)
-            }
+            Earrings::Drops { metal }
+            | Earrings::Hoops { metal }
+            | Earrings::SizedHoops { metal, .. } => *metal = trim.unwrap_or(*metal),
         }
+    }
+    if let Some(FaceJewelry::NoseRing { metal, .. }) = &mut pieces.face_jewelry {
+        *metal = trim.unwrap_or(*metal);
+    }
+    if let Some(horns) = &mut pieces.horn_adornment {
+        horns.band = trim.unwrap_or(horns.band);
     }
     match &mut pieces.neck {
         Some(

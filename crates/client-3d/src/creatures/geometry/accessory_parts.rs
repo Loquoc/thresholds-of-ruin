@@ -462,6 +462,26 @@ pub(super) fn garter(p: &mut Parts, piece: Garter, build: f32) {
     );
 }
 
+/// Seat the upper edge of the ring on the actual facial skin so the
+/// jewelry follows the wearer's nose rather than floating at a fixed depth.
+pub(super) fn face_jewelry(p: &mut Parts, recipe: FaceJewelry) {
+    match recipe {
+        FaceJewelry::NoseRing {
+            metal,
+            radius,
+            thickness,
+            attachment,
+        } => {
+            let Some(skin) = p.skin.outer_surface(attachment.extend(0.0), Vec3::Z) else {
+                return;
+            };
+            let center = skin - Vec3::Y * radius + Vec3::Z * (thickness * 0.35);
+            p.gold
+                .torus(center, Vec3::Z, radius, thickness, 14, 5, metal);
+        }
+    }
+}
+
 /// Emit the one resolved outfit's ear jewellery, preserving the native recipes.
 /// The recipe keeps its design while its mount comes from shared ear anatomy.
 pub(super) fn earrings(
@@ -470,12 +490,21 @@ pub(super) fn earrings(
     form: &crate::sdf::Sculpt,
     anatomy: EarAnatomy,
 ) {
-    match recipe {
-        Earrings::GemDrops { metal, gem } => {
-            for side in [-1.0, 1.0] {
-                let Some(mount) = anatomy.attachment(form, side) else {
-                    continue;
-                };
+    let mounts = [-1.0, 1.0].map(|side| anatomy.attachment(form, side));
+    earrings_on_mounts(p, recipe, mounts);
+}
+
+pub(super) fn mesh_earrings(p: &mut Parts, recipe: Earrings, site: Vec2) {
+    let mounts = [-1.0, 1.0].map(|side| EarAttachment::front_lobe(&p.skin, site, side));
+    earrings_on_mounts(p, recipe, mounts);
+}
+
+/// The resolved outfit supplies jewelry; the resolved anatomy supplies
+/// mount and orientation. All designs use the same attachment frame.
+fn earrings_on_mounts(p: &mut Parts, recipe: Earrings, mounts: [Option<EarAttachment>; 2]) {
+    for mount in mounts.into_iter().flatten() {
+        match recipe {
+            Earrings::GemDrops { metal, gem } => {
                 let at = mount.surface + mount.outward * 0.002;
                 p.gold
                     .prism(at, at - Vec3::Y * 0.035, 0.002, 0.002, 5, metal, 0.0);
@@ -494,12 +523,7 @@ pub(super) fn earrings(
                     gem,
                 );
             }
-        }
-        Earrings::Drops { metal } => {
-            for side in [-1.0, 1.0] {
-                let Some(mount) = anatomy.attachment(form, side) else {
-                    continue;
-                };
+            Earrings::Drops { metal } => {
                 p.gold.blob(
                     mount.surface + mount.outward * 0.002 - Vec3::Y * 0.014,
                     Vec3::new(0.006, 0.014, 0.004),
@@ -508,24 +532,47 @@ pub(super) fn earrings(
                     metal,
                 );
             }
-        }
-        Earrings::Hoops { metal } => {
-            for side in [-1.0, 1.0] {
-                let Some(mount) = anatomy.attachment(form, side) else {
-                    continue;
+            Earrings::Hoops { metal } => {
+                hoop(p, mount, metal, 0.012, 0.003, 10, 3);
+            }
+            Earrings::SizedHoops {
+                metal,
+                radius,
+                thickness,
+                front_facing,
+            } => {
+                let mount = if front_facing {
+                    EarAttachment {
+                        hoop_axis: Vec3::Z,
+                        ..mount
+                    }
+                } else {
+                    mount
                 };
-                p.gold.torus(
-                    mount.surface + mount.outward * 0.003 - Vec3::Y * 0.012,
-                    Vec3::X,
-                    0.012,
-                    0.003,
-                    10,
-                    3,
-                    metal,
-                );
+                hoop(p, mount, metal, radius, thickness, 12, 4);
             }
         }
     }
+}
+
+fn hoop(
+    p: &mut Parts,
+    mount: EarAttachment,
+    metal: Vec3,
+    radius: f32,
+    thickness: f32,
+    segments: usize,
+    sides: usize,
+) {
+    p.gold.torus(
+        mount.surface + mount.outward * (thickness * mount.hoop_standoff) - Vec3::Y * radius,
+        mount.hoop_axis,
+        radius,
+        thickness,
+        segments,
+        sides,
+        metal,
+    );
 }
 
 #[cfg(test)]
@@ -678,6 +725,38 @@ mod ear_attachment_tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn forward_hoops_share_the_actual_lobe_contact() {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::HornedReaper, 31, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let form = face_shape(&look, true).form;
+            let recipe = Outfit::native(&look).trimmings.earrings.unwrap();
+            let mut p = Parts::default();
+            earrings(&mut p, recipe, &form, EarAnatomy::default());
+            let triangles: Vec<_> = p.gold.surface_triangles().collect();
+            for side in [-1., 1.] {
+                let mount = EarAnatomy::default().attachment(&form, side).unwrap();
+                let mut nearest = f32::INFINITY;
+                for tri in &triangles {
+                    if tri[0].x * side <= 0.0 {
+                        continue;
+                    }
+                    for q in [tri[0], tri[1], tri[2], (tri[0] + tri[1] + tri[2]) / 3.0] {
+                        if q.y > mount.surface.y - 0.014 {
+                            nearest = nearest.min(form.distance(q).abs());
+                        } else {
+                            assert!(form.distance(q) >= -0.002, "hoop crosses jaw at {q:?}");
+                        }
+                    }
+                }
+                assert!(nearest < 0.004, "unseated hoop {build} {side} gap={nearest}");
             }
         }
     }
@@ -1494,6 +1573,46 @@ mod waist_jewel_tests {
                     center - at
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod face_jewelry_tests {
+    use super::*;
+
+    #[test]
+    fn nose_ring_mounts_on_emitted_facial_surface() {
+        let recipe = FaceJewelry::NoseRing {
+            metal: Vec3::ONE,
+            radius: 0.048,
+            thickness: 0.009,
+            attachment: Vec2::new(0.0, 0.13),
+        };
+        let mut unsupported = Parts::default();
+        face_jewelry(&mut unsupported, recipe);
+        assert_eq!(unsupported.gold.surface_triangles().count(), 0);
+        for depth in [0.14, 0.21] {
+            let mut p = Parts::default();
+            p.skin.blob(
+                Vec3::Y * 0.13,
+                Vec3::new(0.08, 0.08, depth),
+                2,
+                0.0,
+                Vec3::ONE,
+            );
+            let hit = p.skin.outer_surface(Vec3::Y * 0.13, Vec3::Z).unwrap();
+            face_jewelry(&mut p, recipe);
+            let points: Vec<_> = p.gold.surface_triangles().flatten().collect();
+            assert!(!points.is_empty());
+            // A ray through the mounting point intersects both sides of the
+            // retained ring, including the face surface between them.
+            // Vertex proximity alone depends on the torus segment phase.
+            let origin = hit - Vec3::Z * 0.02;
+            let rear = p.gold.inner_surface(origin, Vec3::Z).unwrap();
+            let front = p.gold.outer_surface(origin, Vec3::Z).unwrap();
+            assert!(rear.z < hit.z && front.z > hit.z, "{rear:?} {hit:?} {front:?}");
+            assert!(points.iter().all(|v| (v.z - hit.z).abs() < 0.02));
         }
     }
 }

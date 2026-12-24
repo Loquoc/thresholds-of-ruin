@@ -1,6 +1,12 @@
 //! Durable execution of work selected by the simulation-owned scheduler.
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    /// Makes the simulation refuse every AI turn, as a defect in it would.
+    pub(crate) static REFUSE_AI_TURNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// An automatic admission must immediately follow the named, resolved,
 /// player-controlled movement, with the exact physical destination.
 pub(super) fn valid_pickup_link<'a>(
@@ -196,10 +202,16 @@ pub(super) fn derive_intention_changes(
                         )
                 })
                 && after.pending_intention(actor).is_none();
+            // An immediate start resolves in its own record, even when the
+            // same record detaches its actor: only held work waits for return.
+            let immediate = current == Some(intention)
+                && matches!(&entry.content,
+                JournalContent::IntentionStarted { action, .. } if !action.is_prepared());
             if after
                 .preparation(actor)
                 .is_some_and(|p| p.intention == Some(intention))
                 || (!cancelled_queue
+                    && !immediate
                     && !after.has_actor(actor)
                     && after.known_actor_region(actor).is_some())
             {
@@ -262,9 +274,6 @@ pub(super) fn derive_intention_changes(
                     | tor_simulation::combat::CombatEvent::Died { .. } => false,
                 }
             });
-            let immediate = current == Some(intention)
-                && matches!(&entry.content,
-                JournalContent::IntentionStarted { action, .. } if !action.is_prepared());
             let replaced = current != Some(intention)
                 && entry.actor.0 == actor.0
                 && matches!(&entry.content, JournalContent::Action { action, .. }
@@ -398,8 +407,11 @@ pub(super) fn derive_intention_ends(
                 && before.pending_intention(actor).is_some_and(|queued| {
                     queued.id == intention && !matches!(queued.work, tor_simulation::IntentionWork::ResumePreparation { .. })
                 }) && after.pending_intention(actor).is_none();
+            let immediate = current == Some(intention) && matches!(&entry.content,
+                JournalContent::IntentionStarted { action, .. } if !action.is_prepared());
             if after.preparation(actor).is_some_and(|p| p.intention == Some(intention))
-                || (!cancelled_queue && !loaded.contains(&actor) && after.known_actor_region(actor).is_some()) {
+                || (!cancelled_queue && !immediate && !loaded.contains(&actor)
+                    && after.known_actor_region(actor).is_some()) {
                 return None;
             }
             let resolved = after.combat_events().iter().any(|event| match event {
@@ -413,8 +425,6 @@ pub(super) fn derive_intention_ends(
                 tor_simulation::combat::CombatEvent::ItemRefused {actor:owner,intention:Some(id),..} | tor_simulation::combat::CombatEvent::ItemCurseBlocked {actor:owner,intention:Some(id),..} | tor_simulation::combat::CombatEvent::ItemCompleted {actor:owner,intention:Some(id),..} => *owner==actor && *id==intention,
                 tor_simulation::combat::CombatEvent::ItemRefused {intention:None,..}|tor_simulation::combat::CombatEvent::ItemCurseBlocked {intention:None,..}|tor_simulation::combat::CombatEvent::ItemCompleted {intention:None,..}|tor_simulation::combat::CombatEvent::Interrupted{..}|tor_simulation::combat::CombatEvent::Effect{..}|tor_simulation::combat::CombatEvent::Died{..}=>false,
             });
-            let immediate = current == Some(intention) && matches!(&entry.content,
-                JournalContent::IntentionStarted { action, .. } if !action.is_prepared());
             let replaced = current != Some(intention) && entry.actor.0 == actor.0
                 && matches!(&entry.content, JournalContent::Action { action, .. }
                     | JournalContent::IntentionStarted { action, .. } if !matches!(action, Action::Wait));
@@ -1459,6 +1469,20 @@ impl Engine {
                 candidate.settle_action_entry(self.regions.as_mut(), profile.as_deref_mut())?;
                 execution
             }
+        };
+        #[cfg(test)]
+        let execution = if ai_turn.is_some() && REFUSE_AI_TURNS.with(std::cell::Cell::get) {
+            candidate = self.capture_command_candidate(None);
+            let actor = execution.intention.actor;
+            let id = candidate.game.admit_ai_intention(actor).unwrap();
+            candidate.game.cancel_intention(actor, id).unwrap();
+            tor_simulation::IntentionExecution {
+                outcome: Err(tor_simulation::GameError::InvalidLocation),
+                action: None,
+                ..execution
+            }
+        } else {
+            execution
         };
         let actor = ActorId(execution.intention.actor.0);
         let intention = execution.intention.id;

@@ -783,8 +783,7 @@ before a later visit in the same pass changed something keeps its note when that
 pass's changes leave its proof intact; otherwise the next pass visits it. The
 next pass in the same World, at that tick or later, skips a noted owner before
 its bound when neither party changed, no change lies in a region the owner's
-footprint sees or senses by local awareness (hearing, which the check never
-reads, is left out), neither party has contextual health recovery, the owner is
+footprint sees or senses by local awareness, neither party has contextual health recovery, the owner is
 not displaced and the target is not frozen. The record holds cursors only, never
 the actor table, and is dropped at the next pass start, so it never makes a
 later write copy actors. Debug builds

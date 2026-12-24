@@ -165,16 +165,16 @@ class SpeciesThreat:
 # Physical armor reduction applies once per strike.
 SPECIES_THREAT: dict[str, SpeciesThreat] = {
     "emu": SpeciesThreat(1, 3, speed=1),
-    "bat": SpeciesThreat(1, 3, speed=2),
+    "bat": SpeciesThreat(1, 3, speed=1),
     "snake": SpeciesThreat(1, 4, speed=2),
-    "kestrel": SpeciesThreat(1, 4, speed=2),
+    "kestrel": SpeciesThreat(1, 4, speed=1),
     "zombie": SpeciesThreat(1, 6, speed=0),
-    "rattlesnake": SpeciesThreat(1, 6, speed=2),
+    "rattlesnake": SpeciesThreat(1, 6, speed=1),
     "wraith": SpeciesThreat(1, 6, speed=2),
     "orc": SpeciesThreat(1, 6, speed=1),
     "hobgoblin": SpeciesThreat(1, 7, speed=1),
     "vampire": SpeciesThreat(1, 10, speed=2, heavy=True),
-    "quagga": SpeciesThreat(2, 11, speed=1),
+    "quagga": SpeciesThreat(2, 11, speed=2),
     "yeti": SpeciesThreat(2, 12, speed=1),
     "xeroc": SpeciesThreat(1, 13, speed=1),
     "phantom": SpeciesThreat(1, 13, speed=2),
@@ -182,16 +182,56 @@ SPECIES_THREAT: dict[str, SpeciesThreat] = {
     "griffin": SpeciesThreat(2, 25, speed=2, heavy=True),
     "jabberwock": SpeciesThreat(2, 26, speed=1, heavy=True),
     "troll": SpeciesThreat(3, 26, speed=1, heavy=True),
-    "black unicorn": SpeciesThreat(3, 32, speed=2, heavy=True),
+    "black unicorn": SpeciesThreat(3, 32, speed=3, heavy=True),
     "dragon": SpeciesThreat(3, 34, speed=1, heavy=True),
     "medusa": SpeciesThreat(3, 35, speed=1, heavy=True),
     # Non-damaging or utility specials (speed still informs pursuit geometry).
     "ice monster": SpeciesThreat(0, 0, speed=0),
     "venus flytrap": SpeciesThreat(0, 0, speed=0),
     "aquator": SpeciesThreat(0, 0, speed=1),
-    "nymph": SpeciesThreat(0, 0, speed=2),
-    "leprechaun": SpeciesThreat(0, 0, speed=3),
+    "nymph": SpeciesThreat(0, 0, speed=3),
+    "leprechaun": SpeciesThreat(0, 0, speed=2),
 }
+
+
+class MeleeProfile(NamedTuple):
+    """Published hit dice, natural strike dice and the cost of a landed special effect in lost Health."""
+
+    hit_dice: int
+    strikes: tuple[tuple[int, int], ...]
+    special: float = 0
+
+
+# Hit dice and strikes come from scenarios/rogue/catalog. test_rogue_tactics checks that they still match.
+MELEE_PROFILES: dict[str, MeleeProfile] = {
+    "emu": MeleeProfile(1, ((1, 3),)),
+    "bat": MeleeProfile(1, ((1, 3),)),
+    "snake": MeleeProfile(1, ((1, 3),)),
+    "kestrel": MeleeProfile(1, ((1, 4),)),
+    "ice monster": MeleeProfile(1, (), special=6),
+    "rattlesnake": MeleeProfile(2, ((1, 6),), special=5),
+    "hobgoblin": MeleeProfile(2, ((1, 8),)),
+    "zombie": MeleeProfile(2, ((1, 8),)),
+    "orc": MeleeProfile(2, ((1, 8),)),
+    "quagga": MeleeProfile(3, ((1, 5), (1, 5))),
+    "leprechaun": MeleeProfile(3, ((1, 5),), special=2),
+    "nymph": MeleeProfile(3, (), special=6),
+    "yeti": MeleeProfile(4, ((1, 6), (1, 6))),
+    "centaur": MeleeProfile(5, ((1, 2), (1, 5), (1, 5))),
+    "wraith": MeleeProfile(5, ((1, 6),), special=10),
+    "aquator": MeleeProfile(5, (), special=8),
+    "troll": MeleeProfile(6, ((1, 8), (1, 8), (2, 6))),
+    "black unicorn": MeleeProfile(7, ((1, 9), (1, 9), (2, 9))),
+    "xeroc": MeleeProfile(7, ((4, 4),)),
+    "vampire": MeleeProfile(8, ((1, 10),), special=10),
+    "medusa": MeleeProfile(8, ((3, 4), (3, 4), (2, 5))),
+    "phantom": MeleeProfile(8, ((4, 4),)),
+    "venus flytrap": MeleeProfile(8, (), special=6),
+    "dragon": MeleeProfile(10, ((1, 8), (1, 8), (3, 10))),
+    "griffin": MeleeProfile(13, ((4, 3), (3, 5))),
+    "jabberwock": MeleeProfile(15, ((2, 12), (2, 4))),
+}
+STRIKE_CHANCE = 0.55
 
 
 @dataclass
@@ -270,6 +310,23 @@ class OpponentHistory:
         if observed > 0 and (profile is None or profile.strikes <= 1):
             return observed
         return max(observed, self.prior_damage(foe))
+
+    def expected_harm(self, foe: Creature, *, depth: int) -> float:
+        """Average Health lost to one natural attack sequence. Depth stands in for an unknown species."""
+        profile = None if self.hallucinating else MELEE_PROFILES.get(foe.name.casefold())
+        if profile is None:
+            return max(2.0, 0.4 * depth)
+        blows = (max(0.5, count * (sides + 1) / 2 - self.player_armor) for count, sides in profile.strikes)
+        return STRIKE_CHANCE * (sum(blows) + profile.special)
+
+    def attacks_to_kill(self, foe: Creature, hit_chance: float, *, depth: int) -> float:
+        """Expected swings to finish a foe, from its published hit dice and visible wounds."""
+        from tor_client_bot import Injury
+
+        profile = None if self.hallucinating else MELEE_PROFILES.get(foe.name.casefold())
+        hit_dice = profile.hit_dice if profile is not None else 1 + depth / 3
+        remaining = {Injury.WOUNDED: 0.75, Injury.BADLY_WOUNDED: 0.45, Injury.NEAR_DEATH: 0.2}.get(foe.injury, 1.0)
+        return max(1.0, (0.6 + 0.65 * hit_dice) * remaining) / hit_chance
 
     @staticmethod
     def species_speed(foe: Creature) -> int:

@@ -88,6 +88,10 @@ pub(crate) struct CombatWorld<A = crate::ai::Ai> {
     pub selected: Option<ActorId>,
     pub characters: BTreeSet<ActorId>,
     pub hostility: Hostility,
+    /// Allies and wariness between factions. Run configuration, fixed
+    /// before play like hostility.
+    #[serde(default, skip_serializing_if = "relations_empty")]
+    pub relations: Shared<FactionRelations>,
     #[serde(deserialize_with = "read_input_boundaries")]
     pub input_boundaries: BTreeMap<ActorId, InputEligibility>,
     /// Shared like the other per-actor tables: every command copies the game
@@ -100,6 +104,30 @@ pub(crate) struct CombatWorld<A = crate::ai::Ai> {
 /// shared by every copy of a game, and witnesses that snapshot it compare by
 /// allocation first.
 pub(crate) type Hostility = Shared<BTreeMap<String, BTreeSet<String>>>;
+
+/// Relations between factions besides hostility, each from a faction to the
+/// factions it names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactionRelations {
+    /// Factions a faction cooperates with as it does with its own members:
+    /// it answers their alarms, shares sides of a foe with them and grieves
+    /// their deaths.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub allies: BTreeMap<String, BTreeSet<String>>,
+    /// Factions a faction keeps away from: a creature that sees one of
+    /// their members near flees from it, whatever its health.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wary: BTreeMap<String, BTreeSet<String>>,
+}
+impl FactionRelations {
+    pub fn is_empty(&self) -> bool {
+        self.allies.is_empty() && self.wary.is_empty()
+    }
+}
+fn relations_empty(relations: &Shared<FactionRelations>) -> bool {
+    relations.is_empty()
+}
 
 fn read_ai_directory<'de, A: Deserialize<'de>, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -114,6 +142,7 @@ impl<A> CombatWorld<A> {
             selected: self.selected,
             characters: self.characters.clone(),
             hostility: self.hostility.clone(),
+            relations: self.relations.clone(),
             input_boundaries: self.input_boundaries.clone(),
             ai: ai.into(),
         }
@@ -699,6 +728,7 @@ impl CombatWorld {
             selected: None,
             characters: BTreeSet::new(),
             hostility: Hostility::default(),
+            relations: Shared::default(),
             input_boundaries: BTreeMap::new(),
             ai: Default::default(),
         }
@@ -913,7 +943,9 @@ impl Game {
         Ok(())
     }
 
-    /// A narrow relation for supportive targeting; nonhostility alone is not alliance.
+    /// A narrow relation for supportive targeting; nonhostility alone is not
+    /// alliance. Members of one nonempty faction are allies, and so is a
+    /// faction's declared ally.
     pub fn allied(&self, actor: ActorId, target: ActorId) -> bool {
         let faction = |id| {
             self.actors
@@ -921,9 +953,42 @@ impl Game {
                 .and_then(|actor| actor.combat.as_ref())
                 .map(|combat| combat.identity.faction.as_str())
         };
-        matches!((faction(actor), faction(target)), (Some(a), Some(b)) if !a.is_empty() && a == b)
+        matches!((faction(actor), faction(target)), (Some(a), Some(b))
+            if !a.is_empty()
+                && (a == b
+                    || self
+                        .combat
+                        .relations
+                        .allies
+                        .get(a)
+                        .is_some_and(|allies| allies.contains(b))))
             && !self.hostile(actor, target)
             && !self.faction_hostile(target, actor)
+    }
+
+    /// Whether `actor`'s faction is wary of `other`'s.
+    pub(crate) fn faction_wary(&self, actor: ActorId, other: ActorId) -> bool {
+        if self.combat.relations.wary.is_empty() {
+            return false;
+        }
+        let faction = |id| {
+            self.actors
+                .get(&id)
+                .and_then(|actor| actor.combat.as_ref())
+                .map(|combat| combat.identity.faction.as_str())
+        };
+        matches!((faction(actor), faction(other)), (Some(a), Some(b))
+            if self.combat.relations.wary.get(a).is_some_and(|wary| wary.contains(b)))
+    }
+
+    /// Declare allies and wariness between factions. Part of the run's
+    /// configuration, so only before play begins.
+    pub fn configure_faction_relations(
+        &mut self,
+        relations: FactionRelations,
+    ) -> Result<(), GameError> {
+        self.combat.relations = Shared::new(relations);
+        Ok(())
     }
 
     pub fn hostile(&self, actor: ActorId, target: ActorId) -> bool {

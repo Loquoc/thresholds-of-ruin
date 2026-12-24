@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [1440, 880],
+  "actors": [
+    {"id": "hobgoblin", "model": "Hobgoblin", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [-1.16, -0.5, 0], "yaw": 0},
+    {"id": "orc", "model": "Orc", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [0.0, -0.5, 0], "yaw": 0},
+    {"id": "troll", "model": "Troll", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [1.16, -0.5, 0], "yaw": 0},
+    {"id": "human", "model": "Human", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [7.84, -0.5, 0], "yaw": 0},
+    {"id": "scout", "model": "Scout", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [9.0, -0.5, 0], "yaw": 0},
+    {"id": "sentinel", "model": "Sentinel", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [10.16, -0.5, 0], "yaw": 0},
+    {"id": "mage", "model": "Mage", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [16.84, -0.5, 0], "yaw": 0},
+    {"id": "redmage", "model": "RedMage", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [18.0, -0.5, 0], "yaw": 0},
+    {"id": "leprechaun", "model": "Leprechaun", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [19.16, -0.5, 0], "yaw": 0},
+    {"id": "vampire", "model": "Vampire", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [25.84, -0.5, 0], "yaw": 0},
+    {"id": "zombie", "model": "Zombie", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [27.0, -0.5, 0], "yaw": 0},
+    {"id": "wraith", "model": "Wraith", "seed": 42, "body": {"woman": true, "build": 1}, "outfit": "native", "equipment": [], "position": [28.16, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "hobgoblin-orc-troll-front", "position": [0, 1.1, 3.3], "target": [0, 0.6, 0], "fov_degrees": 38},
+    {"id": "hobgoblin-orc-troll-oblique", "position": [1.3, 1.1, 3.1], "target": [0, 0.6, 0], "fov_degrees": 38},
+    {"id": "human-scout-sentinel-front", "position": [9, 1.1, 3.3], "target": [9, 0.6, 0], "fov_degrees": 38},
+    {"id": "human-scout-sentinel-oblique", "position": [10.3, 1.1, 3.1], "target": [9, 0.6, 0], "fov_degrees": 38},
+    {"id": "mage-redmage-leprechaun-front", "position": [18, 1.1, 3.3], "target": [18, 0.6, 0], "fov_degrees": 38},
+    {"id": "mage-redmage-leprechaun-oblique", "position": [19.3, 1.1, 3.1], "target": [18, 0.6, 0], "fov_degrees": 38},
+    {"id": "vampire-zombie-wraith-front", "position": [27, 1.1, 3.3], "target": [27, 0.6, 0], "fov_degrees": 38},
+    {"id": "vampire-zombie-wraith-oblique", "position": [28.3, 1.1, 3.1], "target": [27, 0.6, 0], "fov_degrees": 38}
+  ],
+  "events": [
+  ],
+  "captures": [
+    {"tick": 4, "name": "hobgoblin-orc-troll-front", "camera": "hobgoblin-orc-troll-front"},
+    {"tick": 4, "name": "hobgoblin-orc-troll-oblique", "camera": "hobgoblin-orc-troll-oblique"},
+    {"tick": 4, "name": "human-scout-sentinel-front", "camera": "human-scout-sentinel-front"},
+    {"tick": 4, "name": "human-scout-sentinel-oblique", "camera": "human-scout-sentinel-oblique"},
+    {"tick": 4, "name": "mage-redmage-leprechaun-front", "camera": "mage-redmage-leprechaun-front"},
+    {"tick": 4, "name": "mage-redmage-leprechaun-oblique", "camera": "mage-redmage-leprechaun-oblique"},
+    {"tick": 4, "name": "vampire-zombie-wraith-front", "camera": "vampire-zombie-wraith-front"},
+    {"tick": 4, "name": "vampire-zombie-wraith-oblique", "camera": "vampire-zombie-wraith-oblique"}
+  ]
+}

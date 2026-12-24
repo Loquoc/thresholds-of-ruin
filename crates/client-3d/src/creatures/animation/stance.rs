@@ -26,6 +26,63 @@ pub(super) fn relaxed(style: Style) -> bool {
     )
 }
 
+/// Counter the raised hip with an angled shoulder line and a lifted chin.
+/// Stay above the pelvis so planted feet and the Drider platform keep their
+/// solved frames. Held props retain the neutral shoulder frame for aiming;
+/// adult warriors can still lift their gaze without moving either grip.
+pub(super) fn poise(p: &mut Pose, rig: &Rig, a: &Anim, weight: f32) {
+    use CreatureModel::*;
+    // Specific adult character profiles retain their own weight and cadence.
+    // A heavy Troll uses a slower, smaller shoulder shift than a nimble scout.
+    let (turn, tilt, chin, pace) = match rig.model {
+        Orc => (0.098, 0.058, 0.067, 0.79),
+        Troll => (0.070, 0.042, 0.095, 0.50),
+        Giant => (0.106, 0.067, 0.075, 0.64),
+        DarkElf => (0.182, 0.074, 0.045, 0.94),
+        DarkAngel => (0.108, 0.048, 0.110, 0.73),
+        HornedReaper => (0.129, 0.066, 0.084, 0.78),
+        Fairy => (0.157, 0.091, 0.048, 1.29),
+        Drider => (0.176, 0.069, 0.072, 0.82),
+        _ => return,
+    };
+    if !rig.humanoid.is_some_and(|body| body.woman) {
+        return;
+    }
+    let free = a.both_grips_free(rig);
+    // Preserve the airborne Fairy's existing full-body poise rule.
+    if !free && rig.model == Fairy {
+        return;
+    }
+    // Match the side change in the shared hip gesture. Shoulders lead the
+    // change of focus, then the head settles back toward the viewer.
+    let time = a.time + a.seed * 3.7;
+    let shift = (time * 0.07 + a.seed).sin();
+    let side = 2. * ease((shift + 0.4) / 0.8) - 1.;
+    let beat = time * pace;
+    let yaw = turn * side * weight;
+    let roll = tilt * side * weight;
+    let (head_yaw, head_roll) = if free {
+        p.r(
+            J::Torso,
+            Quat::from_rotation_y(yaw * (1. + 0.18 * beat.sin()))
+                * Quat::from_rotation_z(-roll)
+                * bow(-0.023 * weight),
+        );
+        // Counter-turn against the moving shoulder line.
+        (-yaw * (0.88 + 0.18 * (beat - 0.35).sin()), 0.52 * roll)
+    } else {
+        // With the torso stationary there is no counter-turn to cancel.
+        // Keep the glance small and focused along the actor's heading.
+        (0.22 * yaw * (beat - 0.35).sin(), 0.26 * roll)
+    };
+    p.r(
+        J::Head,
+        Quat::from_rotation_y(head_yaw)
+            * Quat::from_rotation_z(head_roll)
+            * bow(-(chin + 0.018 * (beat - 0.45).cos()) * weight),
+    );
+}
+
 /// A slow transfer between the legs, with smaller movement between breaths.
 /// Keep the grip loose and let the elbows lag behind the rib cage.
 fn settle(p: &mut Pose, a: &Anim, weight: f32) {
@@ -425,5 +482,96 @@ mod tests {
             assert_eq!(jumping.rot[j as usize], plain.rot[j as usize]);
         }
         assert_ne!(jumping.rot[J::Torso as usize], plain.rot[J::Torso as usize]);
+    }
+
+    #[test]
+    fn shared_poise_preserves_occupied_grips_and_planted_body() {
+        use CreatureModel::*;
+        for model in [
+            Giant,
+            DarkAngel,
+            HornedReaper,
+            Fairy,
+            DarkElf,
+            Drider,
+            Orc,
+            Troll,
+        ] {
+            let l = Look::preview_adjusted(model, 7, |v| v.woman = true);
+            let (_, rig, _, _) = crate::creatures::rogue_tests::spawn_one(&l);
+            let sample = |time, occupied, weight| {
+                let mut a = Anim::new(2, Vec3::ZERO);
+                a.seed = 1.;
+                a.time = time;
+                a.held_props = occupied;
+                let mut p = Pose::new();
+                poise(&mut p, &rig, &a, weight);
+                p
+            };
+            let first = sample(0., [false; 2], 1.);
+            let later = sample(1., [false; 2], 1.);
+            for (i, &q) in first.rot.iter().enumerate() {
+                assert_eq!(first.off[i], Vec3::ZERO);
+                if i == J::Torso as usize || i == J::Head as usize {
+                    assert_ne!(q, later.rot[i], "{model:?}");
+                    assert!(q.is_normalized());
+                } else {
+                    assert_eq!(q, Quat::IDENTITY);
+                }
+            }
+            for held in [[false; 2], [false, true], [true, false], [true; 2]] {
+                assert_eq!(sample(0., held, 0.).rot, Pose::new().rot);
+                if held == [false; 2] {
+                    continue;
+                }
+                for time in [0., 1., 3., 8.] {
+                    for weight in [0.25, 0.5, 1.] {
+                        let held_pose = sample(time, held, weight);
+                        for (i, &q) in held_pose.rot.iter().enumerate() {
+                            assert_eq!(held_pose.off[i], Vec3::ZERO);
+                            if i == J::Head as usize && model != Fairy {
+                                assert_ne!(q, Quat::IDENTITY, "{model:?}");
+                                assert!(q.is_normalized());
+                                assert!(q.angle_between(Quat::IDENTITY) < 0.16 * weight + 0.001);
+                                assert!((q * Vec3::Z).y > 0.0);
+                            } else {
+                                assert_eq!(q, Quat::IDENTITY, "{model:?}");
+                            }
+                        }
+                    }
+                }
+            }
+
+            let male = Look::preview_adjusted(model, 7, |v| v.woman = false);
+            let (_, male_rig, _, _) = crate::creatures::rogue_tests::spawn_one(&male);
+            for held in [[false; 2], [false, true], [true, false], [true; 2]] {
+                let mut a = Anim::new(2, Vec3::ZERO);
+                a.held_props = held;
+                let mut p = Pose::new();
+                poise(&mut p, &male_rig, &a, 1.);
+                assert_eq!(p.rot, Pose::new().rot, "{model:?}");
+                assert_eq!(p.off, Pose::new().off, "{model:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn unprofiled_figures_keep_their_native_stance() {
+        for model in [
+            CreatureModel::Goblin,
+            CreatureModel::Imp,
+            CreatureModel::Leprechaun,
+            CreatureModel::BileDemon,
+            CreatureModel::Guardian,
+        ] {
+            let look = Look::preview_adjusted(model, 7, |v| v.woman = true);
+            let (_, rig, _, _) = spawn_one(&look);
+            let mut a = Anim::new(2, Vec3::ZERO);
+            a.time = 3.;
+            let mut p = Pose::new();
+            poise(&mut p, &rig, &a, 1.);
+            assert_eq!(p.rot, Pose::new().rot, "{model:?}");
+            assert_eq!(p.off, Pose::new().off, "{model:?}");
+        }
     }
 }

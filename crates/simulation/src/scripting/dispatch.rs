@@ -226,6 +226,13 @@ impl Game {
         self.settle_script_hooks()
     }
 
+    /// Whether any binding listens for `kind`: one bit test, so callers can
+    /// skip preparing a fact nobody hears.
+    #[inline]
+    pub(crate) fn hook_bound(&self, kind: HookKind) -> bool {
+        self.hook_mask & kind.bit() != 0
+    }
+
     /// Match one fact against live bindings. An unsubscribed kind costs one
     /// load and bit test and nothing else. `keys` runs only for subscribed
     /// kinds and borrows the fact's keys; `subject` runs only once some
@@ -238,7 +245,7 @@ impl Game {
         keys: impl for<'a> FnOnce(&'a Game) -> Option<FactKeys<'a>>,
         subject: impl FnOnce(&Game, &FactKeys<'_>) -> Option<FactSubject>,
     ) {
-        if self.hook_mask & kind.bit() == 0 {
+        if !self.hook_bound(kind) {
             return;
         }
         self.match_fact(kind, actor, keys, subject);
@@ -324,6 +331,82 @@ impl Game {
 
     fn actor_keys(&self, actor: ActorId) -> Option<FactKeys<'static>> {
         self.actors.get(&actor).map(|a| FactKeys::at(a.location))
+    }
+
+    /// A creature's AI fact, keyed by where it stands.
+    #[inline]
+    pub(crate) fn note_ai_hook(&mut self, kind: HookKind, actor: ActorId, subject: FactSubject) {
+        self.note_hook(
+            kind,
+            Some(actor),
+            |game| game.actor_keys(actor),
+            move |_, _| Some(subject),
+        );
+    }
+
+    /// A sound `loudness` steps loud that `source` made at each of
+    /// `origins`, reaching the cells `heard` bindings listen at. Each bound
+    /// cell hears it once, from the origin loudest there. Only bound cells
+    /// are looked at.
+    #[inline]
+    pub(crate) fn note_heard(
+        &mut self,
+        source: ActorId,
+        origins: &[Location],
+        sound: super::HeardSound,
+        loudness: u8,
+    ) {
+        if !self.hook_bound(HookKind::Heard) {
+            return;
+        }
+        self.match_heard(source, origins, sound, loudness);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn match_heard(
+        &mut self,
+        source: ActorId,
+        origins: &[Location],
+        sound: super::HeardSound,
+        loudness: u8,
+    ) {
+        let Some(state) = &self.script else {
+            return;
+        };
+        let anchors: Vec<Location> = state.index.cells(HookKind::Heard).collect();
+        let fields: Vec<_> = origins
+            .iter()
+            .map(|origin| (*origin, self.world.sound_field(*origin, loudness)))
+            .collect();
+        for anchor in anchors {
+            let Some((from, steps)) = fields
+                .iter()
+                .filter_map(|(origin, field)| Some((*origin, field.steps(anchor)?)))
+                .filter(|(_, steps)| *steps <= loudness)
+                .min_by_key(|(_, steps)| *steps)
+            else {
+                continue;
+            };
+            self.note_hook(
+                HookKind::Heard,
+                Some(source),
+                |_| {
+                    Some(FactKeys {
+                        cell: Some(anchor),
+                        ..FactKeys::default()
+                    })
+                },
+                |_, _| {
+                    Some(FactSubject::Heard {
+                        at: anchor,
+                        from,
+                        sound,
+                        volume: loudness - steps,
+                    })
+                },
+            );
+        }
     }
 
     /// Facts an ordinary action outcome offers.
@@ -959,6 +1042,18 @@ impl Game {
                     self.world.clear_face_override(*location, *face);
                 }
             }
+            ScriptEffect::Alert { actor, at } => self.script_alert(*actor, *at)?,
+            ScriptEffect::Engage { actor, target } => self.script_engage(*actor, *target)?,
+            ScriptEffect::Calm { actor } => self.script_calm(*actor)?,
+            ScriptEffect::Frighten { actor, ticks, from } => {
+                self.script_frighten(*actor, *ticks, *from)?
+            }
+            ScriptEffect::SetAiProfile { actor, profile } => {
+                self.script_set_ai_profile(*actor, profile)?
+            }
+            ScriptEffect::SetHome { actor, at } => self.script_set_home(*actor, *at)?,
+            ScriptEffect::SetPatrol { actor, points } => self.script_set_patrol(*actor, points)?,
+            ScriptEffect::SetPack { actor, pack } => self.script_set_pack(*actor, *pack)?,
         }
         Ok(())
     }

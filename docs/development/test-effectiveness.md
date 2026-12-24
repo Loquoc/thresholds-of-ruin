@@ -3550,3 +3550,272 @@ unpublished work: stepping onto another plane showed bare mist. The old client
 passed it and the new one failed every run. The warm-up now draws the blended
 rock of other planes and the dissolving surfaces of the dead. Unit tests list
 both, and the process test passes again.
+
+## Propagated sound and fixtures that assumed radius hearing
+
+Step 1 of the [AI behavior plan](../plans/ai-behavior.md) replaced radius-6
+listener hearing with sound that spreads from its source around walls and through
+doors, and took hearing out of observer footprints. Four simulation methods
+failed on the first run:
+
+- **Stale fixture geometry (two methods).**
+  `abilities::preparation_validity_tests::changes_the_owner_only_hears_keep_the_skip`
+  and
+  `awareness::tests::reconciliation_skips_an_observer_that_only_hears_the_change`
+  relied on a full wall that radius hearing could not cross, which the new sound
+  goes around. Each now muffles the sound with a closed door and checks the
+  same skip against the same independent replay.
+- **Over-broad listener selection, caught in development (two methods).**
+  `awareness::tests::attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact`
+  and
+  `awareness::tests::skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalent`
+  showed that the first implementation read every listener whose footprint saw
+  into a region the sound reached, although hearing depends only on the
+  listener's own cell. Darkening their corridors made them pass, but that hid
+  the defect rather than fixing it. Timing exposed it: AI command p95 grew
+  21%. The fix keeps each footprint's own region and selects a listener only
+  when it stands where the sound is heard or sees the bodies that made it. Both
+  tests are back on their original lit corridors and pass. Lesson: when a skip
+  test fails after a contract change, first ask whether the implementation
+  lost precision before changing the fixture.
+
+Four server methods expected the behavior policy without `investigate` and
+`alarm`: two stored-shape tests, the Rogue species-defaults test and the legacy
+gender fixture. These are stale tests; the legacy fixture now adds both
+required fields, so it still isolates gender. Two documentation tests also
+caught a stale ContentPackage number and a historical save-format mention:
+documentation defects, not stale tests. Each failing method ran once before its
+fix.
+
+## Morale and a fight that must reach a corpse
+
+Step 3 of the [AI behavior plan](../plans/ai-behavior.md) made morale move a
+creature's flee threshold by default. One process method failed on its first
+run: `test_adventure_process.AdventureProcesses.test_a_fight_is_told_blow_by_blow_and_the_corpse_can_be_taken`.
+After one heavy blow the first-dungeon ruin scout now loses its nerve, flees
+out of reach and never falls, so the method's later corpse pickup never
+started. That is the approved contract: a single strike costing a quarter of a
+creature's maximum Health frightens it. The method tests narration and pickup,
+not morale, so its copied package now gives the scout `bravery = 100`, which
+keeps the authored 25% threshold. It passes with that one change, which
+confirms morale as the cause. This is a stale test, not a production defect;
+the [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) own the
+morale contract. The documentation test also caught a historical save-format
+mention in the plan's step 2 notes: a documentation defect. Each failing method
+ran once before its fix.
+
+## Content that carries a package's AI profiles
+
+Step 4 of the [AI behavior plan](../plans/ai-behavior.md) made package content
+carry the manifest's `ai_profiles`, so scripts can switch a creature's profile
+while playing. One method failed on its first run:
+`scenario_package::tests::compiled_instances_preserve_inheritance_and_explicit_overrides`.
+It deliberately compares a creature's whole build, Content included, against
+one prepared from the manifest's creature catalog alone, and its manifest
+declares a profile. The approved contract now puts that profile in Content, so
+the expected catalog lacked it. The expected catalog now adds the manifest's
+profiles as the compiler does, and the method passes with that change alone.
+This is a stale test, not a production defect; the
+[profile plumbing test](../../crates/server/src/script_ai_hook_tests.rs) owns
+the new contract. The method ran once before its fix.
+
+## A home range measured only within one region
+
+Step 5 of the [AI behavior plan](../plans/ai-behavior.md) bounds idle wandering
+to a range of home. The first version measured that range in king moves and
+counted every cell in another region as out of range. In packages whose
+regions are single rooms joined by portals, that would have shut every idle
+creature in its spawn room. An existing method caught it during development,
+before anything was published:
+`ai::tests::explore_equal_neighbors_use_actor_rng_without_mutating_preview`
+draws exploration over 26 seeds in a two-room fixture and requires at least
+three different moves. With destinations beyond the portal filtered out, it
+saw only one. This is a production defect caught during development. The
+range is now king moves on home's own region and level, and beyond a portal or
+stairs the creature's route distance home plus its route to a cell, a bound
+that never admits a farther cell. The original method passes unchanged, and
+`ai::judgment::haunt_tests::beyond_a_portal_the_home_range_is_measured_by_the_route`
+owns the measure. The method failed once before the fix.
+
+In the same change, three new haunt tests and one new package test failed
+first because their expected values or fixtures were wrong, not the code: two
+pack expectations named the wrong anchor cell, a turn helper made an AI
+creature wait by hand, and a package test built from an edited manifest whose
+pinned hash no longer matched. These are new-test mistakes, not stale tests or
+defects, and are not counted.
+
+### A walkthrough seed that relied on a roaming monster
+
+After home ranges became the default, one process method failed:
+`test_rogue_playable_process.RoguePlayableProcesses.test_ordinary_first_floor_foes_earn_second_hd_and_ground_supplies_are_finite`.
+On seed 1 its fixed initial population put a passive bat in a room behind an
+undiscovered secret entrance. Before step 5 that bat drifted across the floor
+and met the walkthrough after about 55,000 ticks of searching, shortly before
+hunger forced the walkthrough to eat the ration it keeps for its respec. With a
+home range the bat stays in its room. Giving every species an unlimited range
+in a diagnostic copy made seed 1 pass again, which confirmed the cause. This is
+a stale test, not a defect: the walkthrough's sample depended on behavior the
+approved plan removes. Like the keyed-draws re-anchoring above, the unchanged
+method was run over seeds 2 to 11 and moved to seed 2, the lowest seed that
+passed. The method failed once before the change.
+
+### Two server defects found by re-anchoring that seed
+
+The same seed scan exposed two production defects in published code.
+Neither came from step 5's own changes, and both now have first-red
+regressions; the [server bug register](server-bugs.md) has the details. On
+seed 9 a save written after a monster's step on a floor being released could
+not reload: the step's record had no resolution.
+`immediate_start_resolves_when_its_record_detaches_the_actor` failed with no
+derived end before the fix. On seed 8 the residency shortcut missed the floor
+under a trapdoor in a region the player's view had just reached.
+`a_view_reaching_a_loaded_only_trapdoor_region_may_grow_residency` failed
+before the fix with the shortcut reporting nothing to grow. Each new method
+failed once before its fix. Seeds 3, 4 and 5 failed the walkthrough's own
+fixed-sample conditions (a second ration stack, the respec ration, an
+exhausted search sweep). After both fixes, seeds 8 and 11 still fail one way:
+a step the server executed as asked reached a different cell key than the
+walkthrough's recorded floor graph expected. That is unresolved, and it is
+not counted as a defect.
+
+## A combat estimate that valued a fright as nothing
+
+Step 6 of the [AI behavior plan](../plans/ai-behavior.md) lets an engaged
+creature weigh attacking now against closing in, by its attacks' expected
+damage. The first version counted effects other than damage as nothing, so a
+creature whose ranged attack was a fright valued it at zero and always closed
+in to melee instead. Two existing methods caught it during development, before
+anything was published:
+`arena_run::stopping_cancels_paid_preparation_without_refunding_its_start_charge`
+in the simulation integration tests, which expects a creature at range to start
+its paid fright, and
+`wizard::privileged_creature_inspection_is_authorized_readonly_and_reconstructed`
+in the server integration tests, which inspects a creature during that
+preparation. Both saw a move instead. This is a production defect caught during
+development, with one root cause behind two distinct methods. The estimate now
+values only attacks made wholly of damage, with no riders, and leaves any other
+attack to the earlier choice. Both methods pass unchanged, and
+`ai::judgment::lookahead_tests::a_caster_keeps_a_fright_the_estimate_cannot_weigh`
+owns the rule; it failed before the fix with the creature moving instead of
+frightening. Each original method failed once before the fix.
+
+In the same change, one existing server method,
+`arena_evaluation::funded_ranged_positioning_reopens_exact_actor_states_and_next_decision`,
+failed because its arcanist's melee attack outdoes its spark lance, so the
+lookahead rightly kept it in melee. The method exists to replay a step out
+and a paid cast, so its authored fixture now switches the lookahead off. Five
+simulation fixtures were pinned the same way for the same reason. These are
+stale tests under an approved behavior change, not defects.
+
+## Regions built on demand and the draws their build made
+
+A region loaded on demand is built in a scratch game and handed over as a
+record. The record held no rules draw streams, so the streams its build
+advanced (item condition and charges, a creature's guise) were lost, and the
+region's next draw repeated numbers already used. This was a production
+defect in published code, already open in the
+[server bug register](server-bugs.md) after the tutorial exposed it. The
+tutorial then worked around it with a fixed charge count. Authoring the
+Sunken Wilds brought it back: the existing method
+`scenario_package::region_lifecycle_tests::every_package_selected_regions_match_their_reference_in_any_order`
+failed once, with the lazily loaded game holding four draw streams where the
+whole build held seven. That is one root cause behind one distinct method.
+
+The independent witness is the comparison with a game built whole, which the
+package test already made; a print of each scratch game's streams showed
+exactly the missing values. Records now carry their build's streams and the
+game adopts them at first attach. The simulation regressions
+`streaming::tests::a_built_region_hands_its_build_draws_to_the_game` and
+`streaming::tests::build_draws_never_replace_a_games_own_streams` failed
+before the fix, as deliberate first-red work rather than natural detection.
+The evidence does not show any procedural Rogue floor build advancing a
+stream: a probe over every package's selected regions and the Rogue roster
+tests found none, so Rogue's generated floors play as before.
+
+Two process methods,
+`test_rogue_perception_process.RoguePerceptionProcesses.test_tuned_xeroc_continues_hostile_touch_after_recovery_and_reopen`
+and
+`test_rogue_perception_process.RoguePerceptionProcesses.test_tuned_xeroc_hostile_touch_journal_replays_without_source`,
+failed once each after the fix: the authored xeroc's ambush now hit at seed 42.
+Their tuned miss came from the defect itself, because the strike drew the same
+numbers as the guise roll. These are stale fixtures under the corrected
+behavior, not defects. A search found seed 321 with the same premise (an
+ambush miss, then a hit after reopening). Only the seed changed, and every
+assertion stands. Of the 18-hit-point seeds tried before it, each ambush hit.
+
+## Home ranges and the bundled seed-47 bot campaign
+
+`test_rogue_bot_process.RogueBotProcess.test_bundled_seed_47_replays_the_bots_decisions_and_projectile_receipts`
+failed once: its 110-action campaign produced no confirmed projectile action.
+A bisection over the unpublished AI steps found the first failing commit to be
+step 5 (home ranges, packs and patrols); the test passes on main. The hobgoblin
+the bot first sights at distance 8 now keeps to its home range, so the bot
+swaps back to its melee weapon and the run's first volley comes at action 129.
+This is a stale fixture under the intended behaviour, not a defect: one root
+cause, one distinct method. The budget rose to 160 actions, and every assertion
+about the shots, their recorded projectile choices and the fresh-memory replay
+stands.
+
+## RegionInput format literals in the compiled-input process tests
+
+Hosted CI on the AI steps' pull request failed three process methods on every
+platform's second Python shard:
+`test_streaming_process.StreamingProcesses.test_saved_inputs_without_a_bundle_resume_after_sources_are_deleted`,
+`test_compiled_inputs_process.CompiledInputProcesses.test_previous_saved_region_envelope_fails_closed_without_rewriting_save`
+and
+`test_compiled_inputs_process.CompiledInputProcesses.test_unvisited_halls_use_relocated_compiled_inputs_without_source`,
+each with `12 != 10`. They pin the compiled RegionInput format, which step 5's
+region actor fields moved to 11 and generated groups moved to 12. These are
+stale tests, not defects: one root cause, three distinct methods, counted once
+each, not per platform or profile. The local process selection for those steps
+did not include these two modules, so CI was the first to run them. The pins
+now read 12, and both modules pass in full.
+
+## Python client diagonals and bot species speeds
+
+Two production defects surfaced while reviewing recorded Rogue-O-Matic games.
+No existing test caught either, so neither counts as natural detection.
+
+The Python client required both sides of a diagonal to be clear for movement,
+remembered routes and melee contact. The server needs only one. The bot walked
+around corners it could cut and did not expect blows that landed across them.
+Four `test_bot_api.BotApiTests` methods had pinned the client's own rule and
+were stale oracles, not evidence of the server's behavior. Their maps now close
+both sides where the test needs a blocked diagonal. New tests cover the
+one-clear-side rule for steps, routes and contact, including a side not yet
+seen. They fail against the previous client at those assertions.
+
+The policy's species table gave seven monsters a speed that disagreed with the
+catalog. `test_rogue_tactics` now compares each listed species' speed, strikes
+and hit dice with `scenarios/rogue/catalog`, so a catalog change cannot leave
+the table behind unnoticed.
+
+Policy tests written for the older retreat rules assert decisions that the
+footwork planner now makes first. Those tests run with the planner abstaining,
+because the rules still decide whenever it does.
+
+## A monster born without Health
+
+One production defect stopped two development campaigns and probably a third.
+[A wandering centaur whose dice rolled no Health](server-bugs.md#a-wanderer-born-without-health-froze-the-clock)
+refused the turn that reached its arrival, and the server repeated that turn
+without end. No existing test caught it, so it does not count as natural
+detection. Roster tests build Rogue's creatures from chosen seeds, and about one
+centaur seed in 2,000 is affected.
+
+Two simulation regressions run 24 seeds of a foe that often rolls no Health,
+through the wandering and floor paths. They failed at the refused birth before
+the fix. They also run each seed under the historical rule and require the same
+game wherever that rule accepted the birth. A session test reproduced the
+endless turn before the refusal limit existed. Two tests inject the refusal,
+because the known way to provoke one is now fixed.
+
+## Bot exploration and unseen bodies
+
+The live bot process tests caught one policy defect before it was committed: a
+bot under attack from an unseen body struck at it while holding a ring or potion
+that would reveal it. One root cause, two failing methods. Two more failures
+were stale oracles. One expected a healthy bot to run from an unseen attacker,
+which it now fights; the test keeps that expectation for an injured bot, and a
+new one covers the healthy case. The other checks the food budget at a stair and
+now starts after the rest of the floor has stopped attracting the player.

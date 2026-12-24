@@ -2053,6 +2053,38 @@ fn skirts_hug_the_waist_and_clear_the_thighs_for_every_figure() {
     }
 }
 
+#[test]
+fn separately_cut_native_skirt_joins_the_actual_belt_across_figures() {
+    for (model, woman) in [
+        (CreatureModel::Vampire, true),
+        (CreatureModel::Nymph, true),
+        (CreatureModel::Nymph, false),
+    ] {
+        for build in 0..3 {
+            for shirt in [false, true] {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                if shirt {
+                    let mut gear = Equipment::default();
+                    gear.select("t-shirt").unwrap();
+                    look = look.equipped(gear);
+                }
+                let (world, rig, _, meshes) = spawn_one(&look);
+                let skirt = rig.skirt_layers[0];
+                assert!(rig.hip_garments.iter().any(|p| p.follows_belt(skirt)));
+                let at = world.get::<Transform>(skirt).unwrap().compute_affine();
+                let points: Vec<_> = points_under(&world, &meshes, skirt)
+                    .into_iter()
+                    .map(|p| at.transform_point3(p))
+                    .collect();
+                assert_skirt_meets_emitted_belt(&world, &rig, &meshes, &points);
+            }
+        }
+    }
+}
+
 /// Compare the actual sewn edge to the emitted torso shell at the same
 /// height and direction. A lower hip-band sample is not a belt seam.
 fn assert_skirt_meets_emitted_belt(
@@ -7244,6 +7276,88 @@ fn medusa_front_serpents_turn_toward_their_gaze_target() {
 }
 
 #[test]
+fn medusa_gaze_preserves_occupied_grips_and_uses_each_free_arm() {
+    let motion = Move::Gaze;
+    for (occupied, shield) in [
+        ([false, false], false),
+        ([true, false], false),
+        ([false, true], false),
+        ([true, true], false),
+        ([false, false], true),
+        ([true, false], true),
+    ] {
+        let mut look = Look::of(CreatureModel::Medusa, 42).with_grip_occupancy(occupied);
+        if shield {
+            look = look.equipped(Equipment {
+                shield: Some(tor_protocol::livery::Livery::ROYAL),
+                ..default()
+            });
+        }
+        let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        attach_test_props(&mut app, root, &mut library, occupied);
+        let mut sample = |phase: Option<f32>| {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.quiet = true;
+            anim.yaw = 0.0;
+            anim.action = phase.map(|t| (motion, t - 0.016 / motion.duration()));
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            assert_eq!(world.get::<Anim>(root).unwrap().held_props, occupied);
+            let local = |j| *world.get::<Transform>(rig.joint(j).unwrap()).unwrap();
+            (
+                GripSide::ALL.map(|side| side.arm_chain().map(|j| local(j).rotation)),
+                local(J::Head).rotation,
+                local(J::Torso).rotation,
+                rig.segments
+                    .iter()
+                    .map(|e| world.get::<Transform>(*e).unwrap().rotation)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let rest = sample(None);
+        let contact = sample(Some(motion.impact()));
+        // Both grips may be unavailable. The stare and serpent crown still
+        // animate, independent of what the character holds.
+        assert!(contact.1.angle_between(rest.1) > 0.07);
+        assert!(contact.2.angle_between(rest.2) > 0.07);
+        assert!(
+            contact.3.iter().zip(&rest.3).any(|(a, b)| a.angle_between(*b) > 0.15)
+        );
+        let free = [!occupied[0], !occupied[1] && !shield];
+        for side in GripSide::ALL {
+            let i = side.index();
+            if free[i] {
+                for j in [0, 1] {
+                    assert!(
+                        contact.0[i][j].angle_between(rest.0[i][j]) > 0.35,
+                        "{occupied:?}/shield={shield}/{side:?}: free arm lost the gaze gesture"
+                    );
+                }
+            } else {
+                for phase in [0.06, 0.12, motion.impact(), 0.75, 0.92, 0.995] {
+                    let actual = sample(Some(phase));
+                    for (a, b) in actual.0[i].into_iter().zip(rest.0[i]) {
+                        assert!(
+                            a.angle_between(b) < 0.06,
+                            "{occupied:?}/shield={shield}/{side:?}/{phase}: occupied arm left its carry"
+                        );
+                    }
+                }
+            }
+        }
+        let recovered = sample(Some(0.995));
+        for (arm, baseline) in recovered.0.into_iter().zip(rest.0) {
+            for (a, b) in arm.into_iter().zip(baseline) {
+                assert!(a.angle_between(b) < 0.06);
+            }
+        }
+    }
+}
+
+#[test]
 fn medusa_arms_ease_out_of_a_gaze_interrupted_by_death() {
     let look = Look::of(CreatureModel::Medusa, 42);
     let samples = |app: &App, root| {
@@ -8167,6 +8281,58 @@ fn fey_filch_feints_reaches_and_withdraws_without_a_step() {
                 reach[foot].distance(plain[foot]) < 0.005,
                 "{model:?}: reach displaced a foot"
             );
+        }
+    }
+}
+
+#[test]
+fn nymph_filch_open_palm_feint_clears_the_incoming_hip_pose() {
+    for build in 0..3 {
+        let look = Look::preview_adjusted(CreatureModel::Nymph, 18, |v| {
+            v.woman = true;
+            v.build = build;
+        });
+        let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+        let mut previous: Option<(Vec3, Quat)> = None;
+        for tick in 0..=40 {
+            let phase = tick as f32 / 40.0;
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.quiet = false;
+            anim.yaw = 0.0;
+            anim.action = Some((Move::Filch, phase - 0.016 / Move::Filch.duration()));
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            assert!(rig.open_palms[GripSide::Left.index()]);
+            let [arm, fore, hand] = GripSide::Left.arm_chain().map(|j| {
+                *world.get::<Transform>(rig.joint(j).unwrap()).unwrap()
+            });
+            let wrist = arm.translation
+                + arm.rotation * (fore.translation + fore.rotation * hand.translation);
+            let orientation = arm.rotation * fore.rotation * hand.rotation;
+            let span = fore.translation.length() + hand.translation.length();
+            if let Some((position, rotation)) = previous {
+                assert!(
+                    wrist.distance(position) < span * 0.20,
+                    "build={build}/{phase}: wrist moves {:.3} over arm span {span:.3}",
+                    wrist.distance(position)
+                );
+                assert!(
+                    orientation.angle_between(rotation) < 0.70,
+                    "build={build}/{phase}: wrist rotates {:.3} radians during the greeting",
+                    orientation.angle_between(rotation)
+                );
+            }
+            previous = Some((wrist, orientation));
+            if (0.30..=0.38).contains(&phase) {
+                assert!(
+                    wrist.x > arm.translation.x + 0.25 * span,
+                    "build={build}/{phase}: palm crosses the shoulder line, {wrist:?}"
+                );
+                assert!(wrist.y > arm.translation.y + 0.08 * span);
+                assert!((orientation * Vec3::NEG_X).z > 0.9);
+                assert!((orientation * Vec3::NEG_Y).y > 0.9);
+            }
         }
     }
 }

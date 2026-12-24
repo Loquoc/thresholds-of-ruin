@@ -116,8 +116,10 @@ headroom and arena execution policy. Then:
 2. Otherwise find the next actor; announce waiting if none exists.
 3. If that actor has a journey, run its next travel step.
 4. Otherwise run an eligible AI turn, which admits and executes its decision as
-   one record, or announce waiting. A failed AI turn leaves nothing queued and
-   pauses autonomy.
+   one record, or announce waiting. If the simulation refuses the chosen action,
+   the actor waits instead. A turn that fails before commit leaves nothing
+   queued and pauses autonomy. So does the 32nd consecutive refusal of one
+   actor at one tick.
 
 Human-origin work needs a controller while its actor is alive. Autonomous work
 needs autonomy enabled and a driver: a living controlled actor in adventures,
@@ -289,8 +291,8 @@ The phases are ordered, rather than independent operations to rearrange:
    skipped. These receipts cannot be reconstructed from later visibility.
    Unless geometry changed, only *affected* observers do this work:
    `Game::affected_observers` leaves out an observer when nothing in its
-   footprint changed. The footprint is every region its scene, local awareness
-   or hearing reaches. Planes, a hallucinating observer and a stale or missing
+   footprint changed. The footprint is every region its scene or local awareness
+   reaches; sound spreads from its source, so hearing needs none. Planes, a hallucinating observer and a stale or missing
    footprint prove nothing unaffected. A skipped observer would bind no receipt and keep its
    scene, validation result and navigation inputs. Debug builds still run every
    skipped observer's duties and assert exactly that. The footprint index also
@@ -523,6 +525,8 @@ Source: [sequence_execution.rs](../../crates/simulation/src/sequence_execution.r
 | Ordinary queued work becomes unavailable | No substitute target/action. Queue retirement and failed-intention journal commit if save admission succeeds; failed continuation can discard retained preparation. | Terminal intention status, not another admission or an invisible retry loop. |
 | A human action reaches a rollback-safe simulation invariant failure | The host discards the candidate and commits a failed intention against the original world. The record identifies the selected admission and whether this was its initial action or a continuation. | The controller can choose another action after the failure commits. |
 | Simulation capacity is exhausted | The host discards the candidate, including RNG and effects. | The action stays queued. The controller receives the capacity error. |
+| The simulation refuses an AI's chosen action | The actor's Wait commits in the same record. If the Wait is refused too, a failed intention commits and spends no time. | None for a Wait. After 32 consecutive refusals of one actor at one tick, autonomy pauses with the notice below. |
+| A wandering arrival cannot be created | The arrival is skipped and the next is scheduled. The turn that reached it commits. | None. |
 | An AI turn fails before commit | The host discards the whole turn, its admission included. Nothing is queued. | Autonomy pauses. Each controller receives "Autonomous action failed; simulation paused." |
 | Region settlement, projection validation or storage admission fails before publication | Candidate, knowledge, history append and staged input generations do not publish. | Error/waiting or save warning according to the failing path. |
 | Background save fails after acceptance | Accepted gameplay remains; pending save work is retained and save gate blocks later mutations. | Warning and explicit save/retry; acceptance was not durability. |

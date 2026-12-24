@@ -5,6 +5,7 @@ use bevy::prelude::Vec3 as V;
 fn straps(p: &mut Parts, f: &Figure, hide: V, metal: V) {
     let Some(bust) = f.body.bust else { return };
     let shape = f.body_support();
+    let leather_surface = atop_ribbon(BODICE_BINDING_CLEARANCE);
     for side in [-1., 1.] {
         let (c, r) = bust.mass(side, 0.);
         let shoulder = Vec2::new(f.body.shoulder(side).x * 0.68, 0.52);
@@ -14,7 +15,14 @@ fn straps(p: &mut Parts, f: &Figure, hide: V, metal: V) {
             (ring, 0.018),
             (Vec2::new(ring.x, c.y), 0.015),
         ];
-        fitted_ribbon(&mut p.matte, &shape, &strap, true, 0.009, hide * 1.3);
+        let front = FittedStrap::fit(
+            &shape,
+            &strap,
+            true,
+            leather_surface,
+            StrapEdgePolicy::EndUnsupportedRows,
+        );
+        front.emit(&mut p.matte, hide * 1.3, true);
         let back = [
             (shoulder, 0.017),
             (Vec2::new(side * 0.088, 0.451), 0.015),
@@ -28,11 +36,24 @@ fn straps(p: &mut Parts, f: &Figure, hide: V, metal: V) {
             false,
             // Keep both bindings outside the skin shell. At their crossing
             // the outer binding clears the thickness of the inner one.
-            if side < 0. { 0.013 } else { 0.020 },
+            if side < 0. {
+                leather_surface
+            } else {
+                atop_ribbon(leather_surface)
+            },
             hide,
         );
-        let pin = shape.onto(ring.extend(0.5), V::NEG_Z) + V::Z * 0.017;
-        p.gold.torus(pin, V::Z, 0.024, 0.005, 14, 5, metal);
+        if let Some(mount) = front.at_height(ring.y) {
+            p.gold.torus(
+                mount.position + mount.normal * 0.002,
+                mount.normal,
+                0.024,
+                0.005,
+                14,
+                5,
+                metal,
+            );
+        }
     }
 }
 
@@ -229,6 +250,50 @@ fn dungeon_ranger_cuts_and_hardware() {
             }
             assert!(p.matte.surface_triangles().count() > 30);
             assert!(p.matte.surface_triangles().flatten().all(|v| v.is_finite()));
+        }
+    }
+}
+
+#[test]
+fn ranger_harness_clears_binding_and_retains_both_mounted_rings() {
+    for model in [CreatureModel::DarkElf, CreatureModel::Goblin] {
+        for build in 0..3 {
+            for bust in 0..5 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = true;
+                    v.build = build;
+                    v.bust = bust;
+                });
+                let f = Figure::resolve(HumanoidBody::resolve(&look), &look);
+                let support = f.body_support();
+                let mut p = Parts::default();
+                straps(&mut p, &f, LEATHER, GILT);
+                for side in [-1., 1.] {
+                    // Each fitted ring must survive across the curved chest
+                    // and remain near the supporting strap, not a planar ray.
+                    let ring: Vec<_> = p
+                        .gold
+                        .surface_triangles()
+                        .flatten()
+                        .filter(|v| v.x * side > 0.02)
+                        .collect();
+                    assert!(
+                        ring.len() > 200,
+                        "{model:?}, {build}, {bust}, {side}: missing ring"
+                    );
+                    assert!(ring.iter().all(|v| support.distance(*v) > -0.002));
+                    assert!(ring.iter().any(|v| support.distance(*v) < 0.023));
+                }
+                let mut count = 0;
+                for v in p.matte.surface_triangles().flatten() {
+                    count += 1;
+                    assert!(
+                        support.distance(v) > BODICE_BINDING_CLEARANCE - 0.002,
+                        "{model:?}, {build}, {bust}: strap penetrates bound bodice at {v:?}"
+                    );
+                }
+                assert!(count > 600);
+            }
         }
     }
 }

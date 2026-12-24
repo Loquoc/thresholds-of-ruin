@@ -1,4 +1,5 @@
 //! Modular surfaces mounted to the shared rig. Forward is +Z.
+use super::super::outfit::HornAdornment;
 use super::*;
 use bevy::prelude::Vec3 as V;
 use CreatureModel::*;
@@ -171,39 +172,39 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
                 * (0.86 + 0.35 * rand(38, seed));
             let tint =
                 |f: f32| hue.lerp(ember, (1. - 0.84 * layer) * f.powi(3) * (0.53 + 0.47 * t));
-            // Separate swept vanes share the shaft. Split notches, a raised
-            // centre and turned edges remain visible from either side.
-            for sign in [-1., 1.] {
-                let edge = |k: usize| {
-                    let f = k as f32 / 15.;
-                    let notch = match k {
-                        7 | 11 | 13 if (seed + row + u32::from(sign > 0.)) % 3 != 0 => 0.36,
-                        _ => 1.,
-                    };
-                    let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
-                    curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f))
-                };
-                for k in 0..15 {
-                    let a = k as f32 / 15.;
-                    let b = (k + 1) as f32 / 15.;
-                    let c = tint(a) * (if sign > 0. { 1.27 } else { 0.84 });
-                    for face in [-1., 1.] {
-                        let inside = curve(a) - V::Z * face;
-                        let color = if face > 0. { c } else { c * 0.85 };
-                        if k == 14 {
-                            // Both vanes meet at a single sharp point.
-                            p.matte
-                                .tri_out([curve(a), edge(k), curve(b)], inside, color);
-                        } else {
-                            p.matte.quad_out(
-                                [curve(a), edge(k), edge(k + 1), curve(b)],
-                                inside,
-                                color,
-                            );
-                        }
+            // Thin, closed feather sections rather than coincident
+            // front/back sheets. Retain the same edge, hooked shaft and
+            // notches, with a small tapering ridge between the shared edges.
+            let edge = |k: usize, sign: f32| {
+                let f = k as f32 / 15.;
+                let notch = match k {
+                    7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => {
+                        0.36
                     }
-                }
-            }
+                    _ => 1.,
+                };
+                let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
+                curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f))
+            };
+            let rings: [[V; 4]; 16] = std::array::from_fn(|k| {
+                let ridge = curve(k as f32 / 15.);
+                let left = edge(k, -1.);
+                let right = edge(k, 1.);
+                let thickness = V::Z * (left.distance(ridge).min(right.distance(ridge)) * 0.065);
+                [left, ridge + thickness, right, ridge - thickness]
+            });
+            feather_parts::closed_vane_rings(
+                &mut p.matte,
+                &rings,
+                |k| curve(k as f32 / 15.),
+                |k, face| {
+                    // Keep the darker underside and the two differently
+                    // coloured vanes, but let ember pigment flow to the tip.
+                    let side = if face == 1 || face == 2 { 1.27 } else { 0.84 };
+                    let back = if face >= 2 { 0.85 } else { 1.0 };
+                    tint(k as f32 / 15.) * side * back
+                },
+            );
             let spine: [V; 8] = std::array::from_fn(|k| curve(k as f32 / 8.));
             let widths: [Vec2; 8] =
                 std::array::from_fn(|k| Vec2::splat(0.005 - 0.00057 * k as f32));
@@ -221,6 +222,42 @@ fn dungeon_primaries_have_a_torn_trailing_edge_and_flame_tips() {
         let vertices = p.matte.surface_triangles().flatten().collect::<Vec<_>>();
         assert!(vertices.iter().all(|v| v.is_finite() && v.x * s > 0.38));
         assert!(vertices.iter().any(|v| v.y < -0.89));
+    }
+}
+
+#[test]
+fn dungeon_angel_curved_vanes_are_closed_without_extra_surface_strips() {
+    let look = Look::of(DarkAngel, 42);
+    for side in [-1., 1.] {
+        for i in 0..14 {
+            let mut p = Parts::default();
+            plumage(&mut p, &look, side, V::ZERO, i..i + 1);
+            let triangles = p.matte.surface_triangles().collect::<Vec<_>>();
+            // Four vanes, each with 14 full strips, one welded tip and
+            // a four-triangle root cap. Only the cap adds triangles to the
+            // former duplicate front/back sheet recipe.
+            assert_eq!(triangles.len(), 4 * (14 * 8 + 4 + 4));
+            let mut edges = std::collections::BTreeMap::new();
+            let mut volume = 0.0;
+            for points in triangles {
+                assert!(points.iter().all(|p| p.is_finite()));
+                let [a, b, c] = points;
+                volume += a.dot(b.cross(c)) / 6.0;
+                let keys = points.map(|p| p.to_array().map(|x| (x * 1_000_000.).round() as i32));
+                for (a, b) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                    assert_ne!(a, b);
+                    let (key, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                    let e = edges.entry(key).or_insert((0, 0));
+                    e.0 += 1;
+                    e.1 += sign;
+                }
+            }
+            assert!(
+                edges.values().all(|&(count, winding)| count == 2 && winding == 0),
+                "side {side}, feather {i}: open or reversed vane edge"
+            );
+            assert!(volume > 0.0, "side {side}, feather {i}: empty or inverted vane");
+        }
     }
 }
 
@@ -749,8 +786,6 @@ fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
         );
     }
     if fem {
-        p.gold
-            .torus(v(0.13, 0.089, 0.026), V::Z, 0.036, 0.007, 14, 5, GILT);
         for i in 0..5 {
             let t = i as f32 / 4.;
             claw(
@@ -792,49 +827,6 @@ fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
     );
 }
 
-fn angel_diadem(p: &mut Parts, woman: bool, side: f32) {
-    let bronze = V::new(0.66, 0.406, 0.234);
-    let iron = V::new(0.207, 0.151, 0.184);
-    for row in 0..if woman { 1 } else { 2 } {
-        let edge = |i: usize, k: f32| {
-            let t = i as f32 / 14.;
-            let a = 1.71 * t;
-            let y = 0.179
-                + 0.015 * (t * 4.1).sin()
-                + if row == 1 {
-                    0.037 + 0.014 * (1. - t)
-                } else {
-                    0.
-                };
-            V::new(
-                side * 0.143 * a.sin(),
-                y + 0.027 * k,
-                0.143 * a.cos() + 0.005,
-            )
-        };
-        for i in 0..14 {
-            p.metal.quad_out(
-                [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, 1.), edge(i, 1.)],
-                V::Y * 0.19,
-                iron,
-            );
-            for k in [0., 1.] {
-                p.gold
-                    .prism(edge(i, k), edge(i + 1, k), 0.0028, 0.0028, 5, bronze, 0.);
-            }
-        }
-    }
-    let tip = V::new(0., 0.162, 0.163);
-    let top = V::new(0., if woman { 0.219 } else { 0.246 }, 0.15);
-    let mid = V::new(0., 0.196, 0.169);
-    let corner = V::new(side * 0.022, 0.205, 0.15);
-    p.metal.tri_out([tip, mid, corner], V::ZERO, iron * 1.45);
-    p.metal.tri_out([mid, top, corner], V::ZERO, iron * 1.84);
-    for end in [top, tip] {
-        p.gold.prism(corner, end, 0.0035, 0.003, 6, bronze, 0.);
-    }
-}
-
 #[test]
 fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
     for woman in [false, true] {
@@ -849,10 +841,14 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
                 .map(|q| side * q.x)
                 .fold(0., f32::max);
             assert!((x - if woman { 0.343 } else { 0.424 }).abs() < 0.005);
-            angel_diadem(&mut p, woman, side);
         }
         let mut band = Parts::default();
-        angel_diadem(&mut band, woman, 1.);
+        headwear_parts::diadem(
+            &mut band,
+            Vec3::new(0.207, 0.151, 0.184),
+            Vec3::new(0.66, 0.406, 0.234),
+            !woman,
+        );
         assert!(band
             .metal
             .surface_triangles()
@@ -861,9 +857,98 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
     }
 }
 
+/// Species facial geometry is separate from crown and ear coverage. An
+/// open hat preserves the entire face; closed face protection owns the
+/// covered lower-face silhouette, just as a breastplate owns its covered
+/// torso surface. Eyes and brows can still appear through a visor opening.
+fn dungeon_face_anatomy(p: &mut Parts, l: &Look, side: f32, wear: Headwear) {
+    let v = |x, y, z| V::new(x * side, y, z);
+    match l.model {
+        Goblin => {
+            if wear.covers_eyes() {
+                return;
+            }
+            oval(
+                &mut p.satin,
+                v(0.049, 0.144, 0.111),
+                V::new(0.041, 0.026, 0.018),
+                V::new(1., 0.9, 0.51),
+            );
+            oval(
+                &mut p.chitin,
+                v(0.041, 0.143, 0.128),
+                V::new(0.009, 0.014, 0.005),
+                INK,
+            );
+            claw(
+                &mut p.skin,
+                v(0.009, 0.156, 0.13),
+                v(0.056, 0.177, 0.119),
+                v(0.112, 0.183, 0.054),
+                0.017,
+                l.skin * 0.67,
+            );
+            if wear.covers_face() {
+                return;
+            }
+            claw(
+                &mut p.matte,
+                v(0.055, 0.052, 0.111),
+                v(0.059, 0.075, 0.136),
+                v(0.045, 0.093, 0.134),
+                0.013,
+                BONE,
+            );
+            if side > 0. {
+                claw(
+                    &mut p.skin,
+                    v(0., 0.128, 0.117),
+                    v(0., 0.105, 0.234),
+                    v(0., 0.073, 0.225),
+                    0.027,
+                    l.skin,
+                );
+            }
+        }
+        BileDemon if !wear.covers_face() => {
+            claw(
+                &mut p.chitin,
+                v(0.074, 0.045, 0.125),
+                v(0.127, 0.052, 0.192),
+                v(0.114, 0.149, 0.183),
+                0.034,
+                BONE,
+            );
+            oval(
+                &mut p.skin,
+                v(0.046, 0.116, 0.15),
+                V::new(0.068, 0.052, 0.049),
+                l.skin * 0.85,
+            );
+            oval(
+                &mut p.matte,
+                v(0.035, 0.115, 0.195),
+                V::new(0.016, 0.013, 0.007),
+                INK,
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Lower lobe coordinates for authored pointed pinnae. Their actual depth
+/// is measured from the emitted skin so build and mesh variations are fitted.
+pub(super) fn ear_lobe_site(l: &Look) -> Option<Vec2> {
+    match l.model {
+        Goblin | Drider | DarkElf | Fairy => Some(Vec2::new(0.155, 0.134)),
+        Imp => Some(Vec2::new(0.153, 0.116)),
+        _ => None,
+    }
+}
+
 pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
     let custom = matches!(l.model, Skeleton | Imp | Salamander);
-    let uncovered = matches!(wear, Headwear::Bare | Headwear::HoodDown(_));
+    let uncovered = wear.exposes_horn_mounts();
     if custom {
         let radius = if l.model == Imp && uncovered {
             0.168
@@ -877,41 +962,8 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
             l.skin,
         );
     }
-    // The folded cap is a native garment. An explicit helmet or alternate
-    // wardrobe owns the crown instead.
-    if l.model == Goblin && uncovered && l.wardrobe == Wardrobe::Native {
-        let linen = V::new(0.91, 0.79, 0.48);
-        let path = [
-            V::Y * 0.211,
-            V::Y * 0.27,
-            V::new(-0.026, 0.307, -0.017),
-            V::new(-0.097, 0.352, -0.046),
-            V::new(-0.074, 0.412, -0.081),
-        ];
-        sweep(
-            &mut p.matte,
-            path,
-            [0.139, 0.127, 0.11, 0.067, 0.013],
-            linen,
-        );
-        for k in 0..3 {
-            p.matte.torus(
-                V::Y * (0.216 + k as f32 * 0.018),
-                V::Y,
-                0.135 - k as f32 * 0.004,
-                0.014,
-                22,
-                5,
-                linen * (0.9 + k as f32 * 0.04),
-            );
-        }
-    }
     if l.model == Giant && uncovered {
         giant_hair(p, l);
-    }
-    if l.model == BileDemon {
-        p.gold
-            .torus(V::new(0., 0.084, 0.18), V::Z, 0.048, 0.009, 14, 5, GILT);
     }
     if l.model == Imp {
         oval(
@@ -999,10 +1051,10 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         );
     }
     for s in [-1.0_f32, 1.] {
+        dungeon_face_anatomy(p, l, s, wear);
         let v = |x, y, z| V::new(x * s, y, z);
         match l.model {
-            DarkElf | Goblin | Fairy | Drider if !matches!(wear,Headwear::Equipment(kind) if kind.covers_ears()) =>
-            {
+            DarkElf | Goblin | Fairy | Drider if !wear.covers_ears() => {
                 let x = if l.model == Goblin { 0.33 } else { 0.237 };
                 let tip = v(x, 0.224, -0.053);
                 claw(
@@ -1021,52 +1073,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                     0.02,
                     l.skin * 0.69,
                 );
-                if l.model == Drider {
-                    p.gold
-                        .torus(v(0.151, 0.11, 0.), V::Z, 0.029, 0.006, 12, 4, GILT);
-                }
-                if l.model == Goblin {
-                    oval(
-                        &mut p.satin,
-                        v(0.049, 0.144, 0.111),
-                        V::new(0.041, 0.026, 0.018),
-                        V::new(1., 0.9, 0.51),
-                    );
-                    oval(
-                        &mut p.chitin,
-                        v(0.041, 0.143, 0.128),
-                        V::new(0.009, 0.014, 0.005),
-                        INK,
-                    );
-                    claw(
-                        &mut p.skin,
-                        v(0.009, 0.156, 0.13),
-                        v(0.056, 0.177, 0.119),
-                        v(0.112, 0.183, 0.054),
-                        0.017,
-                        l.skin * 0.67,
-                    );
-                    claw(
-                        &mut p.matte,
-                        v(0.055, 0.052, 0.111),
-                        v(0.059, 0.075, 0.136),
-                        v(0.045, 0.093, 0.134),
-                        0.013,
-                        BONE,
-                    );
-                    p.gold
-                        .torus(v(0.155, 0.109, 0.006), V::Z, 0.025, 0.005, 12, 4, GILT);
-                }
-                if l.model == Goblin && s > 0. {
-                    claw(
-                        &mut p.skin,
-                        v(0., 0.128, 0.117),
-                        v(0., 0.105, 0.234),
-                        v(0., 0.073, 0.225),
-                        0.027,
-                        l.skin,
-                    );
-                }
             }
             HornedReaper if uncovered => reaper_crown(p, l, s),
             BileDemon if uncovered => {
@@ -1081,28 +1087,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                     [0.067, 0.052, 0.037, 0.003],
                     BONE,
                 );
-                p.gold
-                    .torus(v(0.178, 0.216, 0.), V::X, 0.055, 0.009, 14, 5, GILT);
-                claw(
-                    &mut p.chitin,
-                    v(0.074, 0.045, 0.125),
-                    v(0.127, 0.052, 0.192),
-                    v(0.114, 0.149, 0.183),
-                    0.034,
-                    BONE,
-                );
-                oval(
-                    &mut p.skin,
-                    v(0.046, 0.116, 0.15),
-                    V::new(0.068, 0.052, 0.049),
-                    l.skin * 0.85,
-                );
-                oval(
-                    &mut p.matte,
-                    v(0.035, 0.115, 0.195),
-                    V::new(0.016, 0.013, 0.007),
-                    INK,
-                );
             }
             Skeleton => oval(
                 &mut p.matte,
@@ -1112,29 +1096,31 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
             ),
             Imp => {
                 let z = if uncovered { 0.14 } else { 0.097 };
-                oval(
-                    &mut p.chitin,
-                    v(0.078, 0.15, z),
-                    V::new(0.071, 0.046, 0.035),
-                    INK,
-                );
-                oval(
-                    &mut p.satin,
-                    v(0.066, 0.165, z + 0.033),
-                    V::new(0.016, 0.006, 0.004),
-                    BONE,
-                );
-                sweep(
-                    &mut p.skin,
-                    [
-                        v(0.017, 0.134, z + 0.016),
-                        v(0.074, 0.101, z + 0.008),
-                        v(0.145, 0.133, z - 0.014),
-                    ],
-                    [0.005, 0.012, 0.005],
-                    l.skin * 0.69,
-                );
-                if uncovered {
+                if !wear.covers_eyes() {
+                    oval(
+                        &mut p.chitin,
+                        v(0.078, 0.15, z),
+                        V::new(0.071, 0.046, 0.035),
+                        INK,
+                    );
+                    oval(
+                        &mut p.satin,
+                        v(0.066, 0.165, z + 0.033),
+                        V::new(0.016, 0.006, 0.004),
+                        BONE,
+                    );
+                    sweep(
+                        &mut p.skin,
+                        [
+                            v(0.017, 0.134, z + 0.016),
+                            v(0.074, 0.101, z + 0.008),
+                            v(0.145, 0.133, z - 0.014),
+                        ],
+                        [0.005, 0.012, 0.005],
+                        l.skin * 0.69,
+                    );
+                }
+                if !wear.covers_ears() {
                     claw(
                         &mut p.skin,
                         v(0.134, 0.123, 0.),
@@ -1144,15 +1130,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                         l.skin,
                     );
                 }
-                p.gold.torus(
-                    v(if uncovered { 0.153 } else { 0.12 }, 0.093, 0.013),
-                    V::Z,
-                    0.023,
-                    0.005,
-                    10,
-                    4,
-                    GILT,
-                );
             }
             Salamander => {
                 gaze(p, v(0.087, 0.172, 0.084), 0.034, GILT);
@@ -1188,11 +1165,99 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
                 }
                 oval(&mut p.matte, v(0.028, 0.114, 0.341), V::splat(0.009), INK);
             }
-            DarkAngel if uncovered => angel_diadem(p, l.v.woman, s),
             _ => {}
         }
     }
     custom
+}
+
+#[test]
+fn dungeon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
+    use equipment_headwear::HeadwearKind;
+
+    for model in [Goblin, BileDemon] {
+        let look = Look::preview_adjusted(model, 31, |_| {});
+        let mut bare = Parts::default();
+        head(&mut bare, &look, Headwear::Bare);
+        let front = |parts: &Parts| {
+            // Measure only the actual mouth/nose anatomy, independent of ears,
+            // fabric crowns, horns or jewelry.
+            [0.085, 0.105, 0.125].map(|y| parts.skin.outer_surface(V::new(0.0, y, -0.25), V::Z))
+        };
+        let bare_front = front(&bare);
+        assert!(bare_front.iter().any(Option::is_some), "{model:?}");
+        for wear in [
+            Headwear::Equipment(HeadwearKind::Fedora),
+            Headwear::Equipment(HeadwearKind::Plumed),
+            Headwear::Equipment(HeadwearKind::Visored),
+            Headwear::Helm,
+        ] {
+            let mut worn = Parts::default();
+            head(&mut worn, &look, wear);
+            if wear.covers_face() {
+                // The closed face plate replaces the lower facial silhouette;
+                // the underlying common head is assembled by the head recipe.
+                assert!(
+                    front(&worn).iter().all(Option::is_none),
+                    "{model:?}: {wear:?}"
+                );
+            } else {
+                assert_eq!(front(&worn), bare_front, "{model:?}: {wear:?}");
+            }
+            if model == Goblin {
+                assert_eq!(
+                    worn.satin.surface_triangles().next().is_none(),
+                    wear.covers_eyes(),
+                    "{wear:?}: only an opaque eye plate owns exposed eye detail"
+                );
+            }
+            if model == Goblin && wear.covers_ears() {
+                assert!(worn
+                    .skin
+                    .surface_triangles()
+                    .flatten()
+                    .all(|at| at.x.abs() < 0.20));
+            }
+        }
+    }
+}
+
+#[test]
+fn dungeon_ear_mounts_use_the_visible_emitted_pinnae() {
+    for species in [Goblin, Drider, Imp] {
+        let look = Look::preview_adjusted(species, 31, |_| {});
+        let site = ear_lobe_site(&look).unwrap();
+        let recipe = Outfit::native(&look).trimmings.earrings.unwrap();
+        for wear in [
+            Headwear::Bare,
+            Headwear::Equipment(equipment_headwear::HeadwearKind::Fedora),
+        ] {
+            let mut parts = Parts::default();
+            head(&mut parts, &look, wear);
+            let mounts = [-1.0, 1.0].map(|side| {
+                EarAttachment::front_lobe(&parts.skin, site, side)
+                    .expect("visible native ear mount")
+            });
+            assert_eq!(parts.gold.surface_triangles().count(), 0);
+            accessory_parts::mesh_earrings(&mut parts, recipe, site);
+            for mount in mounts {
+                let ray_origin = mount.surface - V::Z * 0.02;
+                let back = parts
+                    .gold
+                    .inner_surface(ray_origin, V::Z)
+                    .expect("ring attaches to the retained ear");
+                let front = parts.gold.outer_surface(ray_origin, V::Z).unwrap();
+                assert!(
+                    back.z < mount.surface.z && front.z > mount.surface.z,
+                    "{species:?} {wear:?} {mount:?}: {back:?} {front:?}"
+                );
+            }
+        }
+        let mut covered = Parts::default();
+        head(&mut covered, &look, Headwear::Helm);
+        assert!(EarAttachment::front_lobe(&covered.skin, site, 1.0).is_none());
+        assert_eq!(covered.gold.surface_triangles().count(), 0);
+    }
 }
 
 pub(super) fn native_bones(l: &Look) -> bool {
@@ -1401,14 +1466,58 @@ fn cut_stone(b: &mut Builder, center: V, half: V, tint: V, key: u64) {
     });
 }
 
-pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look, wear: Headwear) {
-    if l.model != BileDemon || !matches!(wear, Headwear::Bare | Headwear::HoodDown(_)) {
-        return;
+/// Authored in the local horn geometry frame. A species with no compatible
+/// socket cannot acquire ornament geometry from an unrelated wardrobe.
+pub(super) struct HornMount {
+    band_center: V,
+    band_radius: f32,
+    weight_pivot: V,
+}
+
+pub(super) fn horn_mount(l: &Look) -> Option<HornMount> {
+    match l.model {
+        BileDemon => Some(HornMount {
+            band_center: V::new(0.178, 0.216, 0.),
+            band_radius: 0.055,
+            weight_pivot: V::new(0.29, 0.146, 0.),
+        }),
+        _ => None,
     }
+}
+
+pub(super) fn horn_bands(p: &mut Parts, l: &Look, recipe: HornAdornment) {
+    let Some(mount) = horn_mount(l) else { return };
+    for side in [1., -1.] {
+        let at = mount.band_center * V::new(side, 1., 1.);
+        p.gold
+            .torus(at, V::X, mount.band_radius, 0.009, 14, 5, recipe.band);
+    }
+}
+
+pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look) {
+    let (Some(mount), Some(recipe)) = (horn_mount(l), kit.head_recipe.horn_adornment()) else {
+        return;
+    };
+    use super::super::anatomy::{
+        PendantContact, BILE_SHOULDER_RADIUS, HORN_WEIGHT_DROP, HORN_WEIGHT_SPIKE_TIP, LIMB_SCALE,
+    };
     let scale = if l.v.woman { 1.1 } else { 1.14 };
+    kit.rig.pendant_contacts = Some(Box::new([(J::FlailL, J::ArmL), (J::FlailR, J::ArmR)].map(
+        |(joint, support)| PendantContact {
+            joint,
+            mount: J::Head,
+            support,
+            center: -V::Y * HORN_WEIGHT_DROP,
+            radius: HORN_WEIGHT_SPIKE_TIP,
+            support_radius: BILE_SHOULDER_RADIUS * LIMB_SCALE.max_element(),
+        },
+    )));
     for (side, j) in [(1., J::FlailL), (-1., J::FlailR)] {
-        let pivot = V::new(0.29 * side, 0.146, 0.) * scale + V::Y * 0.08;
-        kit.joint(j, head, pivot, "horn-weight", |p| {
+        let pivot = mount.weight_pivot * V::new(side, 1., 1.) * scale + V::Y * 0.08;
+        // The rigid hanging surface depends only on the resolved finish.
+        // The side-specific mount and pose belong to the rig.
+        let key = JointSource::Ordinary(format!("creature/horn-weight/{recipe:?}"));
+        kit.shared_joint(j, head, pivot, key, |p| {
             for k in 0..5 {
                 p.metal.torus(
                     -V::Y * (0.011 + 0.035 * k as f32),
@@ -1417,22 +1526,23 @@ pub(super) fn horn_weights(kit: &mut Kit, head: Entity, l: &Look, wear: Headwear
                     0.007,
                     12,
                     5,
-                    STEEL * 0.66,
+                    recipe.weight * 0.66,
                 );
             }
-            let center = -V::Y * 0.218;
-            oval(&mut p.metal, center, V::splat(0.071), STEEL * 0.41);
-            p.gold.torus(center, V::Y, 0.07, 0.007, 12, 4, GILT * 0.68);
+            let center = -V::Y * HORN_WEIGHT_DROP;
+            oval(&mut p.metal, center, V::splat(0.071), recipe.weight * 0.41);
+            p.gold
+                .torus(center, V::Y, 0.07, 0.007, 12, 4, recipe.band * 0.68);
             for i in 0..9 {
                 let t = i as f32 * 2.4;
                 let d = V::new(t.cos(), 0.69 - i as f32 * 0.27, t.sin()).normalize();
                 p.metal.prism(
                     center + d * 0.052,
-                    center + d * 0.117,
+                    center + d * HORN_WEIGHT_SPIKE_TIP,
                     0.026,
                     0.002,
                     5,
-                    STEEL,
+                    recipe.weight,
                     t,
                 );
             }
@@ -1645,8 +1755,10 @@ pub(super) fn hound(kit: &mut Kit, body: Entity, l: &Look) {
                     l.skin.lerp(l.cloth, 0.22 + 0.36 * t),
                 );
             }
+            // Authored crest roots are 318 mm forward of the joint.
+            const CREST_ROOT_DEPTH: f32 = 318.0 / 1000.0;
             for i in 0..6 {
-                let a = v(0.121 + 0.021 * i as f32, 0.178, 0.318);
+                let a = v(0.121 + 0.021 * i as f32, 0.178, CREST_ROOT_DEPTH);
                 claw(
                     &mut p.skin,
                     a,

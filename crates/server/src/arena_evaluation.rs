@@ -5,6 +5,7 @@ use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use tor_protocol::{ActorId, ErrorCode};
+use tor_simulation::diagnostics::{work_counts, WorkCounts};
 use tor_simulation::{
     abilities::{OutcomeStatus, ResolvedEffect},
     combat::CombatEvent,
@@ -14,7 +15,7 @@ use tor_simulation::{
 };
 
 /// Current offline run-report contract, shared by success and CLI failure writers.
-pub const FORMAT: &str = "tor-arena-run-v6";
+pub const FORMAT: &str = "tor-arena-run-v7";
 
 fn decimal<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(value)
@@ -103,6 +104,52 @@ pub struct ArenaParticipant {
     /// Effects this participant's resolutions applied, by kind; a condition
     /// effect is qualified by its condition, as in `apply_condition:frozen`.
     pub effects: BTreeMap<String, ArenaEffect>,
+    /// What this participant's committed autonomous decisions did.
+    pub behavior: ArenaBehavior,
+}
+
+/// Counts of a participant's committed autonomous decisions, by state and
+/// outcome. They describe behavior; no decision reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ArenaBehavior {
+    #[serde(serialize_with = "decimal")]
+    pub decisions: u64,
+    /// Decisions with a licensed threat while not frightened.
+    #[serde(serialize_with = "decimal")]
+    pub attack_decisions: u64,
+    #[serde(serialize_with = "decimal")]
+    pub attack_abilities: u64,
+    #[serde(serialize_with = "decimal")]
+    pub attack_moves: u64,
+    #[serde(serialize_with = "decimal")]
+    pub attack_waits: u64,
+    /// Waits because another creature blocked the pursuit.
+    #[serde(serialize_with = "decimal")]
+    pub blocked_waits: u64,
+    #[serde(serialize_with = "decimal")]
+    pub flee_decisions: u64,
+    #[serde(serialize_with = "decimal")]
+    pub flee_moves: u64,
+    /// Decisions that left the Flee state.
+    #[serde(serialize_with = "decimal")]
+    pub escapes: u64,
+    #[serde(serialize_with = "decimal")]
+    pub engagements_started: u64,
+}
+impl ArenaBehavior {
+    fn add(&mut self, before: &WorkCounts, after: &WorkCounts) {
+        let delta = |pick: fn(&WorkCounts) -> usize| (pick(after) - pick(before)) as u64;
+        self.decisions += delta(|c| c.ai_decisions);
+        self.attack_decisions += delta(|c| c.ai_attack_decisions);
+        self.attack_abilities += delta(|c| c.ai_attack_abilities);
+        self.attack_moves += delta(|c| c.ai_attack_moves);
+        self.attack_waits += delta(|c| c.ai_attack_waits);
+        self.blocked_waits += delta(|c| c.ai_blocked_waits);
+        self.flee_decisions += delta(|c| c.ai_flee_decisions);
+        self.flee_moves += delta(|c| c.ai_flee_moves);
+        self.escapes += delta(|c| c.ai_escapes);
+        self.engagements_started += delta(|c| c.ai_engagements_started);
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ArenaEvaluation {
@@ -182,6 +229,7 @@ fn participant(engine: &Engine, actor: u64) -> Result<ArenaParticipant, Failure>
         health_recovered: 0,
         abilities: BTreeMap::new(),
         effects: BTreeMap::new(),
+        behavior: ArenaBehavior::default(),
     })
 }
 
@@ -341,7 +389,11 @@ pub fn run_with(scenario: Scenario, options: RunOptions) -> Result<ArenaEvaluati
             break;
         };
         let journaled = engine.archive.records.len();
+        let counts = work_counts();
         engine.advance_ai(actor)?;
+        if let Some(value) = participants.get_mut(&actor.0) {
+            value.behavior.add(&counts, &work_counts());
+        }
         if let Some(timeline) = &mut timeline {
             let saved = |value: Result<serde_json::Value, _>| {
                 value.map_err(|_| invalid("Arena timeline entry is not serializable"))
@@ -456,6 +508,7 @@ mod recovery_measurement_tests {
             health_recovered: 0,
             abilities: BTreeMap::new(),
             effects: BTreeMap::new(),
+            behavior: ArenaBehavior::default(),
         }
     }
     #[test]

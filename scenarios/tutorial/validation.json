@@ -5,14 +5,14 @@
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "e707598ed8198f2851e6fd37dea0f779a4cab4b676d3be12a00485553a3624af",
+  "content_hash": "009a157cd56dfef55c9b81df7a007fe4c5ddeba9f3162698ad35f211a622e395",
   "files": {
-    "index.json": "9c436206c90fae5255abe50c5290384c9ef520060987bc0a7fddd377380b1783",
+    "index.json": "7582bc611883a0f0bd617c11167377818ec4a7073d87880428f04c1d4e8ec118",
     "rules.toml": "78c45572ca363fc54d1dfe53e70e4e4d7ab0af6807b83f10952f69cbf877e2c8",
     "scenario.toml": "79ac0b0004520c3e9687b55021076530f114168dc1fe48fc91db3de8031a407a",
     "scripts/lessons.luau": "4387b9daf3a12b374e4ea4cc791a5a34a3ce2d320720af9254d4f763d06453fc"
   },
   "regions": 1,
-  "model_hash": "ab433d2ef681482b98dd320e5420f3205b9265f491aa2a85f9146472e59827af",
+  "model_hash": "30fd013d19ad253846712a33619e2befd4112fa331c9fc60278650e660f7437c",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

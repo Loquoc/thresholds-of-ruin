@@ -1,0 +1,18 @@
+# Generated: only bounds, entries and links are authored here.
+id = 4
+name = "Geode Glade"
+zone = "glade"
+size = [30, 18, 2]
+anchors = { south = [15, 17, 0], east = [29, 9, 0] }
+portals = [{ at = [15, 17, 0], direction = "south", to = "2/north", height = 2 }, { at = [29, 9, 0], direction = "east", to = "7/west", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [7, 10]
+actors = { archetypes = ["rogue.venus_flytrap"], ai = "wild", count = [1, 2] }
+items = { archetypes = ["rogue.gold", "rogue.gold", "rogue.healing", "rogue.see_invisible"], count = [4, 7] }
+groups = [
+  { archetypes = ["rogue.nymph"], ai = "wild", count = [2, 3], pack = true, patrol = 3 },
+  { archetypes = ["rogue.leprechaun"], ai = "wild", count = [2, 3] },
+]

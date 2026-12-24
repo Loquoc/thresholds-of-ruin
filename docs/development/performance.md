@@ -3128,6 +3128,187 @@ improved, though the workload rounds still overlap (base 4.90–5.27 s, change
 4.75–5.14 s). These results are not in the
 [ledger](../../perf/ledger.jsonl): a ledger line needs an uploaded raw bundle.
 
+### Propagated sound, December 21, 2026
+
+Step 1 of the [AI behavior plan](../plans/ai-behavior.md) floods each attack's
+sound from the attacker's cell and the impact cell, and each door, footstep and
+shout from its cell (see [sound](../reference/ai.md#sound)). Its acceptance
+budget was AI command p50 within +5% of the step 0 head.
+
+The first version failed that budget in its tail. AI command p95 rose 21.5%,
+the player cycle 23.5% and the workload 19.4%. In this workload every attack
+floods two sound fields of about 95 cells, about 16,000 floods a run. Before,
+listener-side hearing built 324 scenes a run. Two changes followed:
+
+- **Flood reuse.** The world caches a sound field by source cell and reach
+  beside its sight scenes. A cached field is valid while the topology and every
+  region the flood read (cells, walls and doors) keep their versions, so reuse
+  never changes a result. Monsters attacking from the same cell reuse one flood.
+- **Listener reach.** A footprint keeps its observer's own region. A sound
+  reaches a listener only where it stands or through the attacker's body
+  regions it sees, not because it sees into a region where the sound is heard.
+  In this workload this selects the same listeners. It matters where lit
+  regions overlook a fight's neighbors, which two awareness tests cover.
+
+`scripts/perf_compare.py e85eb3e4 --case active-mobs --rounds 5 --order balanced`
+on December 21, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.269 / 0.672 ms | 0.256 / 0.658 ms (−4.9% / −2.0%) |
+| Player command | 320 | 1.113 / 5.299 ms | 1.026 / 5.807 ms (−7.8% / +9.6%) |
+| Player cycle | 320 | 82.1 / 98.6 ms | 79.5 / 101.9 ms (−3.1% / +3.4%) |
+| Workload | 5 | 5,236 / 5,504 ms | 5,150 / 5,523 ms (−1.6% / +0.3%) |
+
+Behavior changed, so the work counts differ. Sound produced 244 emitted sounds
+and 240 heeded alerts, and the attack and engagement counts matched. Smaller
+footprints without hearing cut recorded observer event receipts from 246,664
+to 111,331. Attack listeners proven unaffected fell from 575,460 to 538,270,
+because propagated sound reaches listeners that radius hearing missed. Those
+listeners now read actor references (91,260 rows, up from 80,280). The AI
+command median is within budget and faster; the workload rounds overlap (base
+5.05–5.50 s, change 4.78–5.52 s). Not in the ledger, for the same reason.
+
+### Group tactics, December 22, 2026
+
+Step 2 of the [AI behavior plan](../plans/ai-behavior.md) has a pursuer head for
+its own free side of a target it sees, assigned among visible allies, and adds
+holding back, clear-line sidesteps and retreat toward allies (see
+[group tactics](../reference/ai.md#group-tactics)). The assignment is computed
+from the creature's observation, and the route search toward the assigned side
+replaces the search toward the target, so there is still one search a turn.
+
+`scripts/perf_compare.py 9b7713c5 --case active-mobs --rounds 5 --order balanced`
+on December 22, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.215 / 0.539 ms | 0.218 / 0.546 ms (+1.2% / +1.4%) |
+| Player command | 320 | 0.884 / 4.896 ms | 0.878 / 4.855 ms (−0.7% / −0.8%) |
+| Player cycle | 320 | 68.1 / 77.3 ms | 69.5 / 78.7 ms (+2.1% / +1.9%) |
+| Workload | 5 | 4,359 / 4,429 ms | 4,373 / 4,549 ms (+0.3% / +2.7%) |
+
+Every work count matched the base, including 12,700 route searches, except the
+new tactic counts. All 80 Attack-state moves were side approaches, which here
+took the same steps the base took toward the target; no creature held back,
+sidestepped or retreated toward an ally in this workload. The added cost is the
+assignment's scan of the observation, about 1% of an AI command. The machine
+ran faster than for step 1, so compare only within one table. Not in the
+ledger, since it is a behavior change rather than an optimization.
+
+### Judgment, December 22, 2026
+
+Step 3 of the [AI behavior plan](../plans/ai-behavior.md) adds threat-scored
+target choice, morale, memory of dangerous foes, door closing, chokepoints,
+ambush and keeping range (see [judgment](../reference/ai.md#judgment)). Target
+scoring reuses the visible hostiles the decision already gathers. Morale and
+foe memory change only on a strike or a witnessed death.
+
+`scripts/perf_compare.py f1320f94 --case active-mobs --rounds 5 --order balanced`
+on December 22, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.280 / 0.709 ms | 0.276 / 0.679 ms (−1.2% / −4.3%) |
+| Player command | 320 | 1.079 / 6.127 ms | 1.074 / 5.945 ms (−0.5% / −3.0%) |
+| Player cycle | 320 | 87.5 / 106.8 ms | 86.9 / 102.2 ms (−0.7% / −4.3%) |
+| Workload | 5 | 5,611 / 5,749 ms | 5,616 / 5,737 ms (+0.1% / −0.2%) |
+
+Every behavior and work count matched the base, including 12,700 route
+searches, apart from the new counts, which were all zero: these monsters fight
+at full odds without fleeing, beside no door. Body cells computed rose by 1,520
+(0.1%), consideration work for judgment that changed no decision. Saved bytes
+grew by at most 4 KiB with the new fields. The five-sample save,
+resume and cold-activation timings spread widely in both builds (save p95 is
+one 218 ms round). The AI command change is within the round-to-round spread.
+Not in the ledger, since it is a behavior change rather than an optimization.
+
+### Script AI hooks, December 22, 2026
+
+Step 4 of the [AI behavior plan](../plans/ai-behavior.md) lets scripts steer
+creatures and hear what they do (see
+[script inputs](../reference/ai.md#script-inputs-and-hooks)). Without a binding,
+each new hook costs one bit test where it would be noted, and a fright costs
+one empty check per decision.
+
+`scripts/perf_compare.py 4b1ba791 --case active-mobs --rounds 5 --order balanced`
+on December 22, 2026 in a Linux cloud container (`r20-ai100-s64`). The container
+was slower than for step 3, so compare only within this table:
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.408 / 0.984 ms | 0.396 / 0.996 ms (−3.0% / +1.2%) |
+| Player command | 320 | 1.546 / 8.975 ms | 1.520 / 8.885 ms (−1.7% / −1.0%) |
+| Player cycle | 320 | 123.9 / 149.0 ms | 121.2 / 150.3 ms (−2.2% / +0.9%) |
+| Workload | 5 | 7,992 / 8,619 ms | 7,853 / 8,091 ms (−1.7% / −6.1%) |
+
+All 114 behavior and work counts matched the base. The AI command change is
+within the round-to-round spread. Saved bytes were 577,536 in every round but
+one, which had one more 4 KiB SQLite page. The checkpoint's size
+varies by tens of bytes between rounds in every build back to step 2, while
+the work counts stay identical, so its file occasionally crosses a page
+boundary. Step 3's head showed the same extra page in one round.
+Not in the ledger, since it is a behavior change rather than an optimization.
+
+### Homes, packs and patrols, December 23, 2026
+
+Step 5 of the [AI behavior plan](../plans/ai-behavior.md) keeps idle creatures
+near home, lets packs follow a leader, walks patrols and adds wary relations
+(see [home, packs and patrols](../reference/ai.md#home-packs-and-patrols)). The
+haunt stage runs only for an idle, unthreatened creature. `active-mobs` keeps
+every creature engaged, so it never reaches that stage there. What the
+benchmark does pay for is each decision's wariness and pack-morale checks. The
+same change made the residency shortcut check a pinned region's traps, which
+this benchmark, having no traps, only touches through empty lookups.
+
+`scripts/perf_compare.py b028c31e --case active-mobs --rounds 5 --order balanced`
+on December 23, 2026 in a Linux cloud container (`r20-ai100-s64`). The container
+was faster than for step 4, so compare only within this table:
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.241 / 0.598 ms | 0.244 / 0.613 ms (+1.3% / +2.5%) |
+| Player command | 320 | 0.970 / 5.347 ms | 0.979 / 5.463 ms (+0.9% / +2.2%) |
+| Player cycle | 320 | 76.1 / 88.1 ms | 78.2 / 89.8 ms (+2.8% / +2.0%) |
+| Workload | 5 | 4,858 / 5,044 ms | 4,972 / 5,131 ms (+2.3% / +1.7%) |
+
+All 114 behavior and work counts matched the base, so these creatures made
+the same decisions. The rounds' AI command p95 ranges overlap (base
+0.582–0.664 ms, change 0.593–0.685 ms). A cost of about 1% per AI command is
+plausible from the added checks but is not separated from round-to-round
+noise. Saved bytes again varied by one 4 KiB page between rounds, as at step 4.
+Not in the ledger, since it is a behavior change rather than an optimization.
+
+### Combat lookahead and hoarding, December 23, 2026
+
+Step 6 of the [AI behavior plan](../plans/ai-behavior.md) lets an engaged
+creature weigh attacking now against stepping to a better attack, and lets a
+greedy creature hoard Gold (see [combat lookahead](../reference/ai.md#combat-lookahead)
+and [hoarding](../reference/ai.md#hoarding)). In `active-mobs` every creature
+fights hand to hand, so the lookahead's options never arise: each attack
+decision pays only for the checks that rule them out. Hoarding runs only for
+an idle greedy creature, which this benchmark has none of.
+
+`scripts/perf_compare.py 6523ac85 --case active-mobs --rounds 5 --order balanced`
+on December 23, 2026 in a Linux cloud container (`r20-ai100-s64`). The container
+was faster than for step 5, so compare only within this table:
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 63,500 | 0.228 / 0.564 ms | 0.235 / 0.568 ms (+2.7% / +0.6%) |
+| Player command | 320 | 0.925 / 5.102 ms | 0.934 / 5.069 ms (+0.9% / -0.6%) |
+| Player cycle | 320 | 72.6 / 82.9 ms | 73.6 / 84.5 ms (+1.3% / +2.0%) |
+| Workload | 5 | 4,669 / 4,705 ms | 4,694 / 4,874 ms (+0.5% / +3.6%) |
+
+All 114 behavior and work counts matched the base, and the new
+`ai_lookahead_holds`, `ai_lookahead_closes` and `ai_hoard_drops` stayed at 0,
+so these creatures made the same decisions. The rounds' AI command p95 ranges
+overlap (base 0.549–0.571 ms, change 0.561–0.587 ms). The p50 rise is within
+the plan's 5% budget but is not separated from round-to-round noise. One slow
+save round raised save p95 by 20% (n = 5; p50 +3.9%), and saved bytes again
+varied by one 4 KiB page between rounds on both sides. Not in the ledger,
+since it is a behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a
