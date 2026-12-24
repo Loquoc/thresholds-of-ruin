@@ -563,14 +563,10 @@ pub(super) fn head_details(p: &mut Parts, l: &Look) {
             for side in [-1.0f32, 1.0] {
                 pointed_ear(p, l, side, Vec3::new(0.14, 0.21, -0.04), 0.02);
             }
-            // A dark scaled scalp from which the serpents grow.
-            p.matte.blob(
-                MEDUSA_SCALP.center,
-                MEDUSA_SCALP.radii,
-                2,
-                0.0,
-                Vec3::new(0.2, 0.32, 0.22),
-            );
+            // The serpent-bearing scalp is living skin, not a cap placed
+            // over the face. Its darker crown fades into the wearer's own
+            // skin colour at the brow, temples and nape.
+            medusa_scalp(&mut p.skin, l.skin);
         }
         Style::Phantom => {
             // Hollow shadows under bright eyes.
@@ -594,6 +590,21 @@ const MEDUSA_SCALP: LimbMass = LimbMass {
     center: Vec3::new(0.0, 0.205, -0.02),
     radii: Vec3::new(0.106, 0.095, 0.11),
 };
+
+fn medusa_scalp_pigment(skin: Vec3, radial: Vec3, at: Vec3) -> Vec3 {
+    let crown = reptile_dorsal_pigment(skin * Vec3::new(0.37, 0.53, 0.57), at);
+    skin.lerp(crown, pigment_edge(radial.y, 0.28, 0.42))
+}
+
+fn medusa_scalp(b: &mut Builder, skin: Vec3) {
+    b.blob_painted(
+        MEDUSA_SCALP.center,
+        MEDUSA_SCALP.radii,
+        2,
+        0.0,
+        &|radial, at| medusa_scalp_pigment(skin, radial, at),
+    );
+}
 
 fn medusa_scalp_root(a: f32) -> Vec3 {
     let x = a.sin() * 0.075;
@@ -735,6 +746,50 @@ fn medusa_serpent_head(p: &mut Parts, root: Vec3, ahead: Vec3, skin: Vec3, belly
 #[cfg(test)]
 mod medusa_scalp_tests {
     use super::*;
+
+    #[test]
+    fn scalp_pigment_fades_into_each_skin_without_moving_its_support() {
+        for skin_index in 0..5 {
+            let look = Look::with_choice(
+                CreatureModel::Medusa,
+                42,
+                Some(Variant {
+                    woman: true,
+                    skin: skin_index,
+                    ..default()
+                }),
+            );
+            let skin = look.skin;
+            let sample = |y: f32| {
+                let radial = Vec3::new(0.0, y, (1.0 - y * y).max(0.0).sqrt());
+                let at = MEDUSA_SCALP.center + radial * MEDUSA_SCALP.radii;
+                medusa_scalp_pigment(skin, radial, at)
+            };
+            assert_eq!(sample(-0.2), skin);
+            assert!(sample(1.0).distance(skin) > 0.30);
+            assert!(sample(0.28).distance(skin) > 0.04);
+            for i in -100..100 {
+                let a = sample(i as f32 / 100.0);
+                let b = sample((i + 1) as f32 / 100.0);
+                assert!(a.is_finite() && a.distance(b) < 0.04);
+            }
+
+            // The scalp is the same emitted ellipsoid required by the
+            // articulated-root test, not a differently shaped cover.
+            let mut original = Builder::default();
+            original.blob(
+                MEDUSA_SCALP.center,
+                MEDUSA_SCALP.radii,
+                2,
+                0.0,
+                Vec3::new(0.2, 0.32, 0.22),
+            );
+            let mut painted = Builder::default();
+            medusa_scalp(&mut painted, skin);
+            assert!(original.surface_triangles().eq(painted.surface_triangles()));
+            assert!(!original.same_pigments(&painted));
+        }
+    }
 
     #[test]
     fn miniature_serpents_have_a_soft_connected_ventral_pigment() {
@@ -2115,12 +2170,17 @@ fn dorsal_root(support: &Builder, at: Vec3, embed: f32) -> Option<Vec3> {
         .map(|hit| hit - Vec3::Y * embed)
 }
 
+/// Subtle mottling in local skin coordinates, shared by scaled anatomy.
+fn reptile_dorsal_pigment(base: Vec3, at: Vec3) -> Vec3 {
+    let cell = (at.x * 61.0).sin() * (at.y * 57.0 + at.z * 43.0).cos();
+    base * (0.93 + 0.08 * cell)
+}
+
 /// Reptile skin and ventral bands share the same soft pigment transition on
 /// each anatomical surface. Keep the pigment coordinate independent of
 /// whether the part is horizontal (tail) or upright (breast/neck).
 fn reptile_pigment(base: Vec3, belly: Vec3, at: Vec3, along: f32, ventral: f32) -> Vec3 {
-    let cell = (at.x * 61.0).sin() * (at.y * 57.0 + at.z * 43.0).cos();
-    let hide = base * (0.93 + 0.08 * cell);
+    let hide = reptile_dorsal_pigment(base, at);
     let band = ((along * 38.0).sin() * 0.5 + 0.5).powi(4);
     hide.lerp(belly * (0.92 + 0.08 * band), ventral)
 }
