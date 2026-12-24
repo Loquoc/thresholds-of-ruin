@@ -13,7 +13,8 @@ from tor_client_bot import Action, Decision, Direction, Move, Outcome, Result, S
 
 
 # An invisible body can make the server refuse a step that looks open. Stop if other steps are refused too.
-MAX_REFUSED_STEPS = 5
+# After this many refused steps in a row, wait instead. Every direction can be refused right after an impact.
+REFUSALS_BEFORE_WAITING = 2
 
 
 @dataclass(slots=True)
@@ -242,8 +243,8 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
                 elif reason == "no_disclosed_route":
                     detail["navigation"] = trace_navigation(turn, player)
                 break
-            if action == refused_action:
-                # A refused step takes no time, so let the unseen obstacle move on.
+            if action == refused_action or refused_steps >= REFUSALS_BEFORE_WAITING:
+                # A refused step takes no time, so let the unseen obstacle move on, or a brief impact pass.
                 action, reason = Wait(), "wait_after_refusal"
             if before_submit is not None:
                 action, reason = before_submit(turn, player, action, reason)
@@ -264,7 +265,7 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
             # observes the server again and the policy chooses from that fresh view.
             sleep(delay)
             continue
-        if refused_steps < MAX_REFUSED_STEPS and count < budget and is_refused_step(action, result):
+        if count < budget and is_refused_step(action, result):
             player.step_refused(turn, action)
             refused_steps += 1
             refused_action = action

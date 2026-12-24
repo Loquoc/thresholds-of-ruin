@@ -81,6 +81,8 @@ in a free slot. In a live encounter it started with both the ring and a
 recognized see-invisible potion. The phantom became visible, the ring was
 worn and the potion remained in the pack. A separate run with only the
 potion verified that the player drank it and saw the phantom.
+A player with at least 60% Health strikes an unseen body it can feel in the next
+square once it has nothing to reveal it with. An injured one moves away.
 
 The player uses the same ring ranking when deciding whether to leave its
 route for a recognized ring and when choosing which finger to put it on.

@@ -4,17 +4,18 @@ from pathlib import Path
 import sys
 import tomllib
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 # The planner uses the pure Python client, which loads without the native extension.
 sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
-from tor_client_bot import FloorMap, Move  # noqa: E402
+from tor_client_bot import Direction, FloorMap, Move  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
 from rogue_layout import COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, frontier_scores, hidden_doorway_walls, mapped_rooms  # noqa: E402
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
-from rogue_policy_fixture import player_turn, tile  # noqa: E402
+from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
 from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
 
 
@@ -240,6 +241,100 @@ class FootworkPolicyTests(unittest.TestCase):
         step = next(Move(direction) for direction in turn.walkable_directions)
         player.step_refused(turn, step)
         self.assertGreater(player.danger_until[turn.cell_at(step.direction.offset).key], 100)
+
+
+class FloorClearingTests(unittest.TestCase):
+    """When the player maps a whole floor, and when it stops spending time on one."""
+
+    nutrition = {"kind": "required", "maximum": 2000, "unit_ticks": 100, "elapsed": 0, "hunger": "nourished"}
+
+    def turn(self, x=0, *, tick=0, reserve=1200, hp=20, ground=(), length=5):
+        # A corridor with the way down at 0,0 and an unexplored end four squares east.
+        cells = [cell(f"{at},0", at - x, 0, down=at == 0) for at in range(length)]
+        return player_turn(cells, tick=tick, ground=ground, combat={"hp": hp, "max_hp": 20},
+                           stats={"nutrition": dict(self.nutrition, reserve=reserve)})
+
+    def choose(self, turn, *, depth=6, player=None):
+        player = player or Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
+        player.observe(turn)
+        return player.choose(turn)
+
+    def test_a_healthy_fed_player_maps_a_middle_floor_before_descending(self):
+        explore, descend = (Move(Direction.EAST), "explore"), (Move(Direction.DOWN), "descend")
+        for case, depth, changes, expected in (
+            ("middle floor", 6, {}, explore),
+            ("last cheap floor", 14, {}, explore),
+            ("dangerous floor", 15, {}, descend),
+            ("just enough food", 6, {"reserve": 700}, explore),
+            ("too little food", 6, {"reserve": 699}, descend),
+            ("healthy enough", 6, {"hp": 14}, explore),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.choose(self.turn(**changes), depth=depth), expected)
+
+    def test_exploration_ends_when_the_map_has_stopped_growing(self):
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=6)
+        self.assertEqual(self.choose(self.turn(tick=100), player=player)[1], "explore")
+        self.assertEqual(self.choose(self.turn(tick=12_100), player=player)[1], "explore")
+        self.assertEqual(self.choose(self.turn(tick=12_101), player=player)[1], "descend")
+
+    def test_a_square_that_leaves_and_reenters_the_map_does_not_count_as_growth(self):
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=6)
+        player.observe(self.turn(tick=100))
+        del player.maps[6].cells["4,0"]
+        for tick, length in ((200, 4), (300, 5)):
+            player.observe(self.turn(tick=tick, length=length))
+            self.assertEqual(player.map_grew_at, ((6, 5), 100))
+        player.observe(self.turn(tick=400, length=6))
+        self.assertEqual(player.map_grew_at, ((6, 6), 400))
+
+    def test_supplies_that_keep_slipping_out_of_view_are_left_alone(self):
+        potion = {"id": "vial", "class": "potion", "name": "blue potion", "quantity": 1, "identified": False}
+        ground = [{"item": potion, "reachable": False, "position": {"x": 2, "y": 0, "z": 0}}]
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=6)
+        turn = self.turn(tick=100, ground=ground)
+        self.assertEqual(self.choose(turn, player=player), (Move(Direction.EAST), "seek_supplies"))
+        player.recent_steps.extend(["0,0", "1,0"] * 3)
+        self.assertNotEqual(self.choose(turn, player=player)[1], "seek_supplies")
+        player.recent_steps.clear()
+        self.assertNotEqual(self.choose(self.turn(tick=5_099, ground=ground), player=player)[1], "seek_supplies")
+        self.assertEqual(self.choose(self.turn(tick=5_100, ground=ground), player=player)[1], "seek_supplies")
+
+
+class UnseenBodyTests(unittest.TestCase):
+    """The server discloses a body felt in the next square with no name and no attitude."""
+
+    attack = {"id": "basic_melee", "name": "Attack", "basic_attack": True, "cost": None, "cooldown_remaining": 0,
+              "target_kind": "actor", "reach": {"kind": "melee"}}
+
+    def choose(self, *, name="", hp=20, at=1, depth=18, inventory=(), struck=False):
+        body = {"id": "body", "name": name, "position": {"x": at, "y": 0, "z": 0}}
+        turn = player_turn([tile(x, 0) for x in range(-2, 4)], actors=[body], abilities=[self.attack],
+                           inventory=inventory, combat={"hp": hp, "max_hp": 20})
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
+        player.observe(turn)
+        if struck:
+            player.last_unseen_attack = turn.cell.key, turn.tick
+        return player.choose(turn)
+
+    def test_a_healthy_player_strikes_a_body_it_can_feel(self):
+        action, reason = self.choose()
+        self.assertEqual((action.target.target, reason), ("body", "strike_unseen"))
+        self.assertEqual(self.choose(hp=12)[1], "strike_unseen")
+
+    def test_an_attacker_is_revealed_before_it_is_struck(self):
+        reveal = object()
+        with patch("rogue_player.reveal_unseen_attacker", return_value=reveal):
+            self.assertEqual(self.choose()[1], "strike_unseen")
+            self.assertEqual(self.choose(struck=True), (reveal, "reveal_attacker"))
+
+    def test_other_bodies_and_an_injured_or_laden_player_are_left_out(self):
+        amulet = {"id": "goal", "identity": DEFAULT_OBJECTIVE_IDENTITY, "name": "Amulet", "class": "amulet",
+                  "identified": True, "quantity": 1}
+        for case, changes in (("named", {"name": "shopkeeper"}), ("out of reach", {"at": 2}), ("injured", {"hp": 11}),
+                              ("carrying the objective", {"inventory": [amulet]})):
+            with self.subTest(case=case):
+                self.assertNotEqual(self.choose(**changes)[1], "strike_unseen")
 
 
 class LayoutTests(unittest.TestCase):

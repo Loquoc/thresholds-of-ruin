@@ -198,7 +198,7 @@ REVIEWED_OWNERS = {
     'test_bot_api': ('BotApiTests',),
     'test_rogue_o_matic': ('RogueOMaticPolicyTests',),
     'test_rogue_o_matic_cohort': ('CohortSummaryTests',),
-    'test_rogue_tactics': ('FoeClockTests', 'FootworkPlannerTests', 'FootworkPolicyTests', 'LayoutTests', 'SpeciesTableTests'),
+    'test_rogue_tactics': ('FloorClearingTests', 'FoeClockTests', 'FootworkPlannerTests', 'FootworkPolicyTests', 'LayoutTests', 'SpeciesTableTests', 'UnseenBodyTests'),
     'test_rogue_decision_streak': ('DecisionStreakTests',),
     'test_rogue_o_matic_reference': ('RogueReferencePolicyTests',),
     'test_rogue_perception_content': ('RoguePerceptionContent',),

@@ -4058,7 +4058,10 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
         server.stop(save=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_bot_moves_when_an_invisible_enemy_attacks(self):
+    def test_injured_bot_moves_when_an_invisible_enemy_attacks(self):
+        self.check_unseen_attack(injured=True)
+
+    def test_healthy_bot_strikes_back_at_an_invisible_enemy(self):
         self.check_unseen_attack()
 
     def test_bot_reveals_an_invisible_attacker_with_a_known_potion(self):
@@ -4070,7 +4073,7 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     def test_cohort_attributes_a_live_unseen_attack_as_the_cause_of_death(self):
         self.check_unseen_attack(let_die=True)
 
-    def check_unseen_attack(self, *, sight="", let_die=False):
+    def check_unseen_attack(self, *, sight="", injured=False, let_die=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -4079,6 +4082,9 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
         region["actors"][0].update(at=[2, 2, 0], turn_ticks=100)
         character = contents["manifest"]["characters"][0]
         character["loadout"] = []
+        if injured:
+            add_injury_potion(contents["manifest"], damage=8)
+            character["loadout"].append({"archetype": "injury", "quantity": 1})
         if sight:
             character["loadout"].append({"archetype": "rogue.see_invisible", "quantity": 1})
             character["known_identities"].append("item.potion.see-invisible")
@@ -4092,7 +4098,7 @@ import os
 import time
 from rogue_player import Adventurer
 from rogue_o_matic_cohort import death_cause
-from tor_client_bot import CombatJournal, Equip, Move, Outcome, Session, UseItem, Wait
+from tor_client_bot import CombatJournal, Equip, ItemUse, Move, Outcome, Session, UseAbility, UseItem, Wait
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
 with Session.connect(address, token, 1) as player, Session.connect(address, token, 3) as phantom:
@@ -4114,10 +4120,13 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
             victim = next(c for c in enemy.creatures if c.name == "Warrior")
             attack = enemy.attack(victim)
             assert attack is not None, victim
-            result = enemy.submit(attack)
+            # A blow would interrupt the drink.
+            injury = next((i for i in turn.inventory if i.name == "injury potion"), None)
+            result = enemy.submit(Wait() if injury else attack)
             assert result.status is Outcome.CONFIRMED, result
         if turn.can_act:
-            result = turn.submit(Wait())
+            injury = next((i for i in turn.inventory if i.name == "injury potion"), None)
+            result = turn.submit(UseItem(injury, ItemUse.DRINK) if injury else Wait())
             assert result.status in {Outcome.CONFIRMED, Outcome.STALE} or result.code == "stale_context", result
         time.sleep(0.02)
     else:
@@ -4131,8 +4140,13 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
         assert isinstance(step, Equip) and step.item.identity == "item.ring.ring-see-invisible", (step, reason)
     elif sight:
         assert isinstance(step, UseItem) and reason == "reveal_attacker", (step, reason)
+    elif os.environ["BOT_TEST_INJURED"] == "1":
+        assert isinstance(step, Move) and reason == "evade_unseen_attack", (step, reason, turn.health)
     else:
-        assert isinstance(step, Move) and reason == "evade_unseen_attack", (step, reason)
+        assert isinstance(step, UseAbility) and reason == "strike_unseen", (step, reason, turn.health)
+        assert not step.target.name and turn.in_contact(step.target), step
+        assert turn.submit(step).status is Outcome.CONFIRMED
+        raise SystemExit(0)
     assert turn.submit(step).status is Outcome.CONFIRMED
     policy.admitted(turn, step)
     for _ in range(150):
@@ -4164,7 +4178,7 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
             [sys.executable, "-c", code], cwd=self.directory,
             env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TOR_SERVER_TOKEN": TOKEN,
                  "BOT_TEST_ADDRESS": self.address, "BOT_TEST_SIGHT": sight,
-                 "BOT_TEST_UNSEEN_DEATH": str(int(let_die))},
+                 "BOT_TEST_UNSEEN_DEATH": str(int(let_die)), "BOT_TEST_INJURED": str(int(injured))},
             text=True, capture_output=True, timeout=55,
         )
         server.stop(save=False)
@@ -5163,6 +5177,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.install_bot_extension()
         code = """
 import os
+import rogue_player
 from rogue_player import Adventurer
 from tor_client_bot import Direction, ItemUse, Move, Outcome, Session, UseItem
 
@@ -5197,6 +5212,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         for _ in range(2):
             turn = advance(turn, Move(Direction.WEST))
     assert not turn.ground_items and turn.hunger == "nourished"
+    if scouting:  # This contract starts once the rest of the floor no longer attracts the player.
+        player.map_grew_at = player.map_grew_at[0], turn.tick - rogue_player.FRUITLESS_EXPLORATION_TICKS - 1
     direction = Direction.UP if carrying else Direction.DOWN
     assert player.choose(turn)[0] == Move(direction)
     player.travel_times.ascent[2] = (turn.nutrition.reserve + 1) * turn.nutrition.ticks_per_unit

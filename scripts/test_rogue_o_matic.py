@@ -6169,6 +6169,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     turn = player_turn([cell("stairs", up=carrying, down=not carrying), cell("passage", 1)],
                                        inventory=[relic] if carrying else [],
                                        stats={"nutrition": dict(nutrition, reserve=reserve)})
+                    player.map_grew_at = (3, 3), -20_000  # Exploring for its own sake has already been given up here.
                     self.assertEqual(choose(player, turn)[0], Move(expected))
 
     def test_provisions_for_a_previously_measured_floor_after_retreating(self):
@@ -6214,6 +6215,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 player.travel_times.ascent[2] = 20000
                 if gain is not None:
                     player.meals.gains[ration["identity"]] = gain
+                player.map_grew_at = (3, 2), -20_000  # Exploring for its own sake has already been given up here.
                 turn = player_turn(cells, stats={"nutrition": dict(nutrition, elapsed=elapsed)}, inventory=[ration],
                                    interactions={"inventory": [{"item": "meal", "edible": True}]})
                 action, actual_reason = choose(player, turn)

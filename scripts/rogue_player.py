@@ -87,6 +87,14 @@ MAX_OUTRUN_STEPS = 40
 MAX_UNSEEN_FLIGHTS = 4
 REFUSED_STEP_TICKS = 300
 FOOTWORK_MEMORY_TICKS = 2_000
+# Footwork makes the monsters on these floors cheap to fight, and each level gained helps against later ones.
+FULLY_EXPLORED_FLOORS = range(1, 15)
+# Units of nutrition, eaten or carried, that must remain before exploring past a known stair.
+EXPLORATION_RESERVE = 700
+# Give up on the rest of a floor after this long without seeing a new square.
+FRUITLESS_EXPLORATION_TICKS = 12_000
+# Leave supplies that keep slipping out of view alone for this long.
+SUPPLY_PAUSE_TICKS = 5_000
 # Entering a square this often within the last dozen steps means the player is pacing, not escaping.
 PACING_VISITS = 3
 UNSTEADY_CONDITIONS = ("rogue.levitation", "rogue.blindness", "rogue.confused", "rogue.potion_confusion")
@@ -224,6 +232,9 @@ class Adventurer:
     outrun_steps: int = 0
     unseen_flights: int = 0
     last_footwork: int = 0
+    # Size of the current floor's map and the tick at which it last grew.
+    map_grew_at: tuple[tuple[int, int], int] = ((0, 0), 0)
+    supplies_paused_until: int = 0
     recent_steps: deque[str] = field(default_factory=lambda: deque(maxlen=12))
     confusion_read: tuple[Item, Result] | None = None
     attempted_room_light: set[int] = field(default_factory=set)
@@ -309,6 +320,9 @@ class Adventurer:
         if self.depth not in self.maps:
             self.maps[self.depth] = FloorMap()
         self.maps[self.depth].observe(turn)
+        size = self.depth, len(self.maps[self.depth].cells)
+        if size[0] != self.map_grew_at[0][0] or size > self.map_grew_at[0]:
+            self.map_grew_at = size, turn.tick
         self.observe_mapping_chart(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
@@ -915,6 +929,8 @@ class Adventurer:
             return step, "engage_blocker"
         if turn.hostiles and (decision := self.fight_visible_hostiles(turn, exposure)):
             return decision
+        if decision := self.strike_unseen_body(turn):
+            return decision
         if decision := self.respond_to_unseen_attack(turn):
             return decision
         if decision := self.continue_retreat_to_stairs(turn):
@@ -1173,6 +1189,22 @@ class Adventurer:
 
         targets = ranked_melee_targets(turn, self.opponents, blocks_usable_exit)
         return choose_melee_attack(turn, targets, make_space=make_space)
+
+    def strike_unseen_body(self, turn: Turn) -> tuple[Action, str] | None:
+        """Fight a body felt in the next square but not seen, such as a phantom, while Health allows.
+
+        The server gives such a body neither a name nor an attitude, so it is never among the hostiles.
+        Left alone it can stand in the only way out, or follow and strike for a whole floor.
+        """
+        health = turn.health
+        if turn.hostiles or health is None or 10 * health.current < 6 * health.maximum or self.carrying_objective(turn):
+            return None
+        body = next((c for c in turn.creatures if not c.name and c.hostile is None and turn.in_contact(c)), None)
+        if body is None or (attack := turn.attack(body)) is None:
+            return None
+        if self.under_unseen_attack(turn) and (action := reveal_unseen_attacker(turn)):
+            return action, "reveal_attacker"
+        return ready_weapon(turn, bow=False) or (attack, "strike_unseen")
 
     def respond_to_unseen_attack(self, turn: Turn) -> tuple[Action, str] | None:
         if self.last_unseen_attack is None or any(map(turn.in_contact, turn.hostiles)):
@@ -1954,6 +1986,16 @@ class Adventurer:
     def choose_pickup(self, turn: Turn, ground_items: tuple[GroundItem, ...], *, returning: bool) -> Item | None:
         return preferred_pickup(turn, self._non_ward_ground_items(ground_items), objective=self.objective, returning=returning)
 
+    def paces_after_supplies(self, turn: Turn, decision: tuple[Action, str]) -> bool:
+        """Leave supplies alone for a while once they keep dropping out of view and pulling the player back."""
+        action, reason = decision
+        if reason != "seek_supplies" or not isinstance(action, Move):
+            return False
+        ahead = turn.cell_at(action.direction.offset)
+        if ahead is not None and self.recent_steps.count(ahead.key) >= PACING_VISITS:
+            self.supplies_paused_until = turn.tick + SUPPLY_PAUSE_TICKS
+        return turn.tick < self.supplies_paused_until
+
     def loot_goals(self, turn: Turn, ground_items: tuple[GroundItem, ...], returning: bool) -> LootGoals:
         return loot_goals(turn, self._non_ward_ground_items(ground_items), returning=returning, objective=self.objective,
                           guarded=self.supplies_guarded_until.keys(), blocked_arrows=self.arrow_recovery.guards.keys())
@@ -2010,6 +2052,23 @@ class Adventurer:
             and (not cell.lit or any(neighbor.wall for neighbor in memory.adjacent(key)))
         }
         return memory.toward(turn, unvisited, avoid=avoid) if unvisited else None
+
+    def explore_before_descending(self, turn: Turn, memory: FloorMap) -> Action | None:
+        """Finish mapping a floor whose monsters are easy prey, for the experience and supplies on it."""
+        if (self.depth not in FULLY_EXPLORED_FLOORS or turn.hostiles or turn.nutrition is None
+                or turn.has_condition("rogue.levitation") or not memory.stairs(Direction.DOWN)
+                or turn.tick < self.retreat_pursuit_until or self.under_unseen_attack(turn)):
+            return None
+        health = turn.health
+        if health is None or 10 * health.current < 7 * health.maximum:
+            return None
+        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+        meals = 1000 if packed.has_unmeasured_meals else 0
+        if turn.nutrition.reserve + packed.known_reserve + meals < EXPLORATION_RESERVE:
+            return None
+        if turn.tick - self.map_grew_at[1] > FRUITLESS_EXPLORATION_TICKS:
+            return None
+        return self.explore_frontier(turn, memory)
 
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
         avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.fall_sites
@@ -2230,11 +2289,14 @@ class Adventurer:
         loot = self.loot_goals(turn, ground_items, returning)
         if decision := route_to_loot(turn, memory, loot, self.danger_until.keys() | self.fall_sites,
                                      guarded=self.supplies_guarded_until.keys(), recovery=self.arrow_recovery):
-            return decision
+            if not self.paces_after_supplies(turn, decision):
+                return decision
 
         if not turn.hostiles and (decision := self.provision(turn, memory, returning)):
             return decision
 
+        if not returning and (step := self.explore_before_descending(turn, memory)):
+            return step, MemoryReason.EXPLORE
         if decision := self.follow_stairs(turn, memory, returning=returning):
             return decision
 

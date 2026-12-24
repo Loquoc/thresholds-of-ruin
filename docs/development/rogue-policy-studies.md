@@ -12,6 +12,9 @@ See the [return-route evidence](rogue-o-matic-findings.md#following-a-remembered
 The ordinary bot has since changed. On 40 fresh seeds it won six games, against
 one for the previous version on the same seeds. See the
 [paired comparison](rogue-o-matic-findings.md#footwork-floor-plans-and-the-corner-rule-fresh-seeds-8200182040).
+A later revision that maps floors 1–14 before descending won seven of 20 further
+seeds, against three for that version. See
+[whole floors](rogue-o-matic-findings.md#whole-floors-unseen-bodies-and-a-server-freeze-fresh-seeds-8300183020).
 
 ## What runs in a normal game
 

@@ -635,3 +635,13 @@ second. Existing discovery already runs the module in the tooling lanes. No
 workflow, trigger, runner, destination, dependency, permission, cache, artifact
 or time budget changes. Only the reviewed registry hash is updated after this
 source review.
+
+## December 24: bot exploration test classes
+
+The planner registry names two more classes in `test_rogue_tactics`,
+`FloorClearingTests` and `UnseenBodyTests`. Like the rest of that module they
+run on staged observations, start no server, open no connection and finish in
+under a second. Existing discovery already runs the module in the tooling
+lanes. No workflow, trigger, runner, destination, dependency, permission,
+cache, artifact or time budget changes. Only the reviewed registry hash is
+updated after this source review.

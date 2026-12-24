@@ -3749,3 +3749,13 @@ the fix. They also run each seed under the historical rule and require the same
 game wherever that rule accepted the birth. A session test reproduced the
 endless turn before the refusal limit existed. Two tests inject the refusal,
 because the known way to provoke one is now fixed.
+
+## Bot exploration and unseen bodies
+
+The live bot process tests caught one policy defect before it was committed: a
+bot under attack from an unseen body struck at it while holding a ring or potion
+that would reveal it. One root cause, two failing methods. Two more failures
+were stale oracles. One expected a healthy bot to run from an unseen attacker,
+which it now fights; the test keeps that expectation for an injured bot, and a
+new one covers the healthy case. The other checks the food budget at a stair and
+now starts after the rest of the floor has stopped attracting the player.

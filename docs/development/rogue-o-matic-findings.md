@@ -3257,3 +3257,50 @@ player who always gives ground takes almost no damage from slow monsters.
 Still open: fights with several foes below floor 20, damage from invisible
 phantoms, healing while in contact with a heavy hitter, and choosing a melee
 weapon before a pursuer arrives.
+
+## Whole floors, unseen bodies and a server freeze (fresh seeds 83001–83020)
+
+The bot now finishes mapping floors 1–14 before descending. Footwork makes the
+monsters there cheap to fight, and the levels gained help against later ones. It
+stops when Health is below 70%, when fewer than 700 units of nutrition remain,
+or after 12,000 ticks without a new square. Each other change below came from a
+recorded game in which the bot was stuck:
+
+- **Unseen bodies.** The server discloses a body felt in the next square but not
+  seen, with neither name nor attitude, so the bot never counted it as hostile.
+  In one game such a body held the only exit for about 370,000 ticks. A player
+  with at least 60% Health now strikes it. It first uses a ring or potion that
+  would reveal it.
+- **Pacing after supplies.** An item that drops out of view at each turn could
+  draw the player back and forth until food ran out. The bot now leaves supplies
+  alone for 5,000 ticks once it paces.
+- **Refused steps.** Right after an impact the server can refuse every
+  direction. The bot now waits after two refusals and carries on.
+
+The committed bot and this revision played the same 20 new seeds against the
+same release server, which included the freeze fix below. Neither set was used
+during development.
+
+| | Committed | Revised |
+| --- | --- | --- |
+| Victories | 3 | 7 |
+| Reached the Amulet | 4 | 9 |
+| Mean deepest floor | 19.7 | 22.1 |
+| Median deepest floor | 20 | 25 |
+| Ticks per floor | 34,200 | 50,200 |
+
+This supports the change without settling it. The paired difference in deepest
+floor averages 2.4 with a standard error of 1.9. The revised bot went deeper on
+11 seeds and less deep on four. The development seeds 82001–82040 pointed the
+same way. After these games the bot learned to reveal an attacker before
+striking it, so the table describes the revision without that step. No game in
+either set ended in a timeout or a refused step.
+
+The earlier readiness timeouts on seeds 82008 and 82026 were a server defect. A
+[wanderer born without Health](server-bugs.md#a-wanderer-born-without-health-froze-the-clock)
+froze the clock, and the fixed server plays on from both saves. The stop on
+82030 was not saved. It looks the same from the outside, but its cause is not
+confirmed.
+
+Still open: black unicorns and griffins on floors 15–25, and long flights from
+foes the player cannot outrun.
