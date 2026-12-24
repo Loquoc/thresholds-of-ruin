@@ -2094,7 +2094,8 @@ with campaign(server, scenario, 47, database) as (game, _, _):
         from discovery_package import fixture, write_package
 
         contents = fixture(dc=100)
-        contents["regions"][0]["traps"] = []
+        # In a lit room the first searches need no approach, because one search covers every wall in view.
+        contents["regions"][0].update(traps=[], lit=False)
         scenario = write_package(self, contents, "search-study")
         self.install_bot_extension()
 
@@ -2134,8 +2135,8 @@ with campaign(server, scenario, 47, database) as (game, _, _):
         later = run_study("search-pairs", "later", "--at-tick", str(pair["tick"] + 1))
         self.assertEqual(later["pairs"], [])
         self.assertEqual(later["requested_tick"], pair["tick"] + 1)
-        # The chosen wall is two steps away, so the next move is another approach.
-        next_approach = pair["tick"] + 100
+        # The player searches three times beside the first wall, then approaches the next one.
+        next_approach = pair["tick"] + 400
         targeted = run_study("search-pairs", "targeted", "--at-tick", str(next_approach))
         self.assertEqual(targeted["pairs"][0]["tick"], next_approach)
         revisit = run_study("revisit", "replayed", "--positions", str(self.directory / "targeted"))
@@ -3388,7 +3389,8 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as session:
         server.stop(save=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         first, terminal = (json.loads(line) for line in result.stdout.splitlines())
-        self.assertEqual((first["action"]["type"], first["reason"]), ("move", "search"), first)
+        self.assertEqual((first["action"]["type"], first["action"].get("id"), first["reason"]),
+                         ("use_ability", "rogue.search", "search"), first)
         self.assertEqual(first["result"]["status"], "confirmed")
         self.assertGreater(terminal["tick"], first["tick"])
 
@@ -3498,6 +3500,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     walls = {c.key for c in memory.adjacent(end) if c.wall}
     assert len(walls) == 3
     player.search_history.wall_searches.update(walls)
+    # Earlier searches have all but ruled out the room's other walls.
+    player.search_history.missed.update({c.key: 0.0001 for c in memory.cells.values() if c.wall and c.key not in walls})
     memory.visited.update(memory.cells)
     player.search_history.completed_end_searches.update({key: 6 for key in memory.cells if key != end and memory.is_dead_end(key)})
     action, reason = player.choose(turn)
@@ -4257,12 +4261,12 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         before = turn.recovery.elapsed_ticks
         origin = turn.cell.key
         if limited:
-            assert isinstance(action, Move) and reason == "search", (action, reason)
+            assert action == player.ready_search(turn) and reason == "search", (action, reason)
         else:
             assert (action, reason) == (Wait(), "recover")
         after = submit(turn, action)
         assert after.recovery.elapsed_ticks > before
-        assert (after.cell.key == origin) == (not limited)
+        assert after.cell.key == origin
     else:
         if not limited:
             memory = player.maps[player.depth]
