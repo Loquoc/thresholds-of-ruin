@@ -45,6 +45,9 @@ fn bow(a: f32) -> Quat {
 struct Pose {
     rot: [Quat; JOINTS],
     off: [Vec3; JOINTS],
+    /// Fraction of each hand already occupied by a resting gesture this frame.
+    /// Action and contact solves are independent of this idle-only budget.
+    idle_hand_claim: [f32; 2],
 }
 
 impl Pose {
@@ -52,7 +55,15 @@ impl Pose {
         Self {
             rot: [Quat::IDENTITY; JOINTS],
             off: [Vec3::ZERO; JOINTS],
+            idle_hand_claim: [0.; 2],
         }
+    }
+    fn claim_idle_hand(&mut self, side: GripSide, weight: f32) {
+        let claim = &mut self.idle_hand_claim[side.index()];
+        *claim = claim.max(weight.clamp(0., 1.));
+    }
+    fn unclaimed_idle(&self, side: GripSide, weight: f32) -> f32 {
+        weight * (1. - self.idle_hand_claim[side.index()])
     }
     fn r(&mut self, j: J, q: Quat) {
         self.rot[j as usize] *= q;
@@ -2960,6 +2971,7 @@ fn idle(p: &mut Pose, rig: &Rig, time: f32, seed: f32, k: f32, anim: &Anim) {
                 } else {
                     0.0
                 };
+                p.claim_idle_hand(GripSide::Left, hand);
                 // Let the elbow travel outward. The forearm already has a
                 // resting bend from biped_pose, so leave room for the hand
                 // to wrap forward over the belt instead of through the ribs.
