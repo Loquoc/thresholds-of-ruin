@@ -1,6 +1,15 @@
 use super::*;
 
 pub(super) const RIBBON_THICKNESS: f32 = 0.007;
+/// Finished binding on a native cloth foundation. An ornament crossing
+/// this layer must reserve the bound edge, not just the underlying body.
+pub(super) const BODICE_BINDING_CLEARANCE: f32 = 0.004;
+
+/// Outer surface clearance for a ribbon laid across another fitted ribbon.
+/// Its underside must clear the inner surface, including the seam ease.
+pub(super) fn atop_ribbon(inner_surface: f32) -> f32 {
+    inner_surface + RIBBON_THICKNESS + 0.002
+}
 
 /// Style width and endpoint treatment, independent of the authored boundary's
 /// height curve. Both ends resolve against the actual contiguous support.

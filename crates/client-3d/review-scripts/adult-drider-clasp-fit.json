@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1100,
+    760
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Drider",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "bust": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -1.5,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Drider",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.5,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "slender-front",
+      "position": [
+        -1.5,
+        0.6,
+        1.6
+      ],
+      "target": [
+        -1.5,
+        0.35,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "slender-oblique",
+      "position": [
+        -0.55,
+        0.6,
+        1.25
+      ],
+      "target": [
+        -1.5,
+        0.35,
+        0
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "id": "sturdy-front",
+      "position": [
+        1.5,
+        0.6,
+        1.6
+      ],
+      "target": [
+        1.5,
+        0.35,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "sturdy-oblique",
+      "position": [
+        2.45,
+        0.6,
+        1.25
+      ],
+      "target": [
+        1.5,
+        0.35,
+        0
+      ],
+      "fov_degrees": 41
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plate-mail"
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plate-mail"
+        ]
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "slender",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "sturdy",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 28,
+      "actor": "slender",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 28,
+      "actor": "sturdy",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 9,
+      "name": "ready-slender-front",
+      "camera": "slender-front"
+    },
+    {
+      "tick": 9,
+      "name": "ready-slender-oblique",
+      "camera": "slender-oblique"
+    },
+    {
+      "tick": 9,
+      "name": "ready-sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 9,
+      "name": "ready-sturdy-oblique",
+      "camera": "sturdy-oblique"
+    },
+    {
+      "tick": 19,
+      "name": "equipped-slender-front",
+      "camera": "slender-front"
+    },
+    {
+      "tick": 19,
+      "name": "equipped-slender-oblique",
+      "camera": "slender-oblique"
+    },
+    {
+      "tick": 19,
+      "name": "equipped-sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 19,
+      "name": "equipped-sturdy-oblique",
+      "camera": "sturdy-oblique"
+    },
+    {
+      "tick": 40,
+      "name": "restored-strike-slender-front",
+      "camera": "slender-front"
+    },
+    {
+      "tick": 40,
+      "name": "restored-strike-slender-oblique",
+      "camera": "slender-oblique"
+    },
+    {
+      "tick": 40,
+      "name": "restored-strike-sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 40,
+      "name": "restored-strike-sturdy-oblique",
+      "camera": "sturdy-oblique"
+    }
+  ]
+}

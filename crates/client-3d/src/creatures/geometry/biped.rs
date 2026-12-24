@@ -1289,7 +1289,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     )
                 })
                 .collect();
-            fitted_ribbon(&mut p.matte, &body_shape, &path, front, 0.004, bound);
+            fitted_ribbon(
+                &mut p.matte,
+                &body_shape,
+                &path,
+                front,
+                BODICE_BINDING_CLEARANCE,
+                bound,
+            );
         }
     }
     match outfit.bodice.straps {
@@ -1309,7 +1316,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                         (Vec2::new(x, one_shoulder_top(body, x) - 0.004), 0.009)
                     })
                     .collect();
-                fitted_ribbon(&mut p.matte, &body_shape, &path, front, 0.004, bound);
+                fitted_ribbon(
+                    &mut p.matte,
+                    &body_shape,
+                    &path,
+                    front,
+                    BODICE_BINDING_CLEARANCE,
+                    bound,
+                );
             }
         }
         Straps::Panels { width } => panel_parts::bind(p, &body_shape, body, width, bound),
@@ -1437,7 +1451,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
                     path.push((cut.crossover(sh, t), binding));
                 }
             }
-            fitted_ribbon(&mut p.matte, &body_shape, &path, true, 0.004, edge);
+            fitted_ribbon(
+                &mut p.matte,
+                &body_shape,
+                &path,
+                true,
+                BODICE_BINDING_CLEARANCE,
+                edge,
+            );
         }
     }
     if let (Some(cut), Some(cord)) = (neckline, outfit.bodice.lacing) {
