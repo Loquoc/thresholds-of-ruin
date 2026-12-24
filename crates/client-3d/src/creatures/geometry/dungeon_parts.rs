@@ -172,41 +172,39 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
                 * (0.86 + 0.35 * rand(38, seed));
             let tint =
                 |f: f32| hue.lerp(ember, (1. - 0.84 * layer) * f.powi(3) * (0.53 + 0.47 * t));
-            // Separate swept vanes share the shaft. Split notches, a raised
-            // centre and turned edges remain visible from either side.
-            for sign in [-1., 1.] {
-                let edge = |k: usize| {
-                    let f = k as f32 / 15.;
-                    let notch = match k {
-                        7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => {
-                            0.36
-                        }
-                        _ => 1.,
-                    };
-                    let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
-                    curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f))
-                };
-                for k in 0..15 {
-                    let a = k as f32 / 15.;
-                    let b = (k + 1) as f32 / 15.;
-                    let c = tint(a) * (if sign > 0. { 1.27 } else { 0.84 });
-                    for face in [-1., 1.] {
-                        let inside = curve(a) - V::Z * face;
-                        let color = if face > 0. { c } else { c * 0.85 };
-                        if k == 14 {
-                            // Both vanes meet at a single sharp point.
-                            p.matte
-                                .tri_out([curve(a), edge(k), curve(b)], inside, color);
-                        } else {
-                            p.matte.quad_out(
-                                [curve(a), edge(k), edge(k + 1), curve(b)],
-                                inside,
-                                color,
-                            );
-                        }
+            // Thin, closed feather sections rather than coincident
+            // front/back sheets. Retain the same edge, hooked shaft and
+            // notches, with a small tapering ridge between the shared edges.
+            let edge = |k: usize, sign: f32| {
+                let f = k as f32 / 15.;
+                let notch = match k {
+                    7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => {
+                        0.36
                     }
-                }
-            }
+                    _ => 1.,
+                };
+                let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
+                curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f))
+            };
+            let rings: [[V; 4]; 16] = std::array::from_fn(|k| {
+                let ridge = curve(k as f32 / 15.);
+                let left = edge(k, -1.);
+                let right = edge(k, 1.);
+                let thickness = V::Z * (left.distance(ridge).min(right.distance(ridge)) * 0.065);
+                [left, ridge + thickness, right, ridge - thickness]
+            });
+            feather_parts::closed_vane_rings(
+                &mut p.matte,
+                &rings,
+                |k| curve(k as f32 / 15.),
+                |k, face| {
+                    // Keep the darker underside and the two differently
+                    // coloured vanes, but let ember pigment flow to the tip.
+                    let side = if face == 1 || face == 2 { 1.27 } else { 0.84 };
+                    let back = if face >= 2 { 0.85 } else { 1.0 };
+                    tint(k as f32 / 15.) * side * back
+                },
+            );
             let spine: [V; 8] = std::array::from_fn(|k| curve(k as f32 / 8.));
             let widths: [Vec2; 8] =
                 std::array::from_fn(|k| Vec2::splat(0.005 - 0.00057 * k as f32));
@@ -224,6 +222,42 @@ fn dungeon_primaries_have_a_torn_trailing_edge_and_flame_tips() {
         let vertices = p.matte.surface_triangles().flatten().collect::<Vec<_>>();
         assert!(vertices.iter().all(|v| v.is_finite() && v.x * s > 0.38));
         assert!(vertices.iter().any(|v| v.y < -0.89));
+    }
+}
+
+#[test]
+fn dungeon_angel_curved_vanes_are_closed_without_extra_surface_strips() {
+    let look = Look::of(DarkAngel, 42);
+    for side in [-1., 1.] {
+        for i in 0..14 {
+            let mut p = Parts::default();
+            plumage(&mut p, &look, side, V::ZERO, i..i + 1);
+            let triangles = p.matte.surface_triangles().collect::<Vec<_>>();
+            // Four vanes, each with 14 full strips, one welded tip and
+            // a four-triangle root cap. Only the cap adds triangles to the
+            // former duplicate front/back sheet recipe.
+            assert_eq!(triangles.len(), 4 * (14 * 8 + 4 + 4));
+            let mut edges = std::collections::BTreeMap::new();
+            let mut volume = 0.0;
+            for points in triangles {
+                assert!(points.iter().all(|p| p.is_finite()));
+                let [a, b, c] = points;
+                volume += a.dot(b.cross(c)) / 6.0;
+                let keys = points.map(|p| p.to_array().map(|x| (x * 1_000_000.).round() as i32));
+                for (a, b) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                    assert_ne!(a, b);
+                    let (key, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                    let e = edges.entry(key).or_insert((0, 0));
+                    e.0 += 1;
+                    e.1 += sign;
+                }
+            }
+            assert!(
+                edges.values().all(|&(count, winding)| count == 2 && winding == 0),
+                "side {side}, feather {i}: open or reversed vane edge"
+            );
+            assert!(volume > 0.0, "side {side}, feather {i}: empty or inverted vane");
+        }
     }
 }
 
