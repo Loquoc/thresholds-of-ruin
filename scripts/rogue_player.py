@@ -84,11 +84,6 @@ UNSEEN_HUNT_TICKS = 2_500
 # Consecutive steps clear of a foe before the player must take the attack on offer.
 MAX_STEPS_BETWEEN_ATTACKS = 4
 MAX_OUTRUN_STEPS = 40
-# A lone foe that keeps up this long will not be shaken off, and a longer run tends to meet a second one.
-MAX_LONE_OUTRUN_STEPS = 8
-# Share of current Health that the player will stake on beating a lone pursuer, and how long that resolve lasts.
-STAND_SHARE = 0.75
-STAND_MEMORY_TICKS = 1500
 # Typical share of the player's blows that land above floor 8, and from there down.
 HIT_CHANCE_SHALLOW, HIT_CHANCE_DEEP = 0.5, 0.65
 # Walking costs food, so a player short of it fights on or looks for an exit instead of circling to recover.
@@ -249,7 +244,6 @@ class Adventurer:
     paces: dict[str, int] = field(default_factory=dict)
     steps_since_attack: int = 0
     outrun_steps: int = 0
-    last_stand: int | None = None
     recovering_on_the_run: bool = False
     last_recovery_run: int | None = None
     unseen_flights: int = 0
@@ -263,6 +257,8 @@ class Adventurer:
     previous_losses: RestorableLosses | None = None
     danger_until: dict[str, int] = field(default_factory=dict)
     hostile_cells_until: dict[str, int] = field(default_factory=dict)
+    # Dangerous squares met since the map last grew. Exploring must not turn back to them before it finds new ground.
+    dangers_since_growth: set[str] = field(default_factory=set)
     recovering_from_pursuit: bool = False
     recovery_landing: str | None = None
     retreat_pursuit_until: int = 0
@@ -345,6 +341,8 @@ class Adventurer:
         size = self.depth, len(self.maps[self.depth].cells)
         if size[0] != self.map_grew_at[0][0] or size > self.map_grew_at[0]:
             self.map_grew_at = size, turn.tick
+            self.dangers_since_growth.clear()
+        self.dangers_since_growth.update(self.danger_until, self.hostile_cells_until)
         self.observe_mapping_chart(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
@@ -497,7 +495,7 @@ class Adventurer:
         self.foe_clocks.left_floor()
         self.walk_goal = None
         self.steps_since_attack = 0
-        self.outrun_steps, self.last_stand = 0, None
+        self.outrun_steps = 0
         self.recovering_on_the_run, self.last_recovery_run = False, None
         self.unseen_flights = 0
         self.recent_steps.clear()
@@ -860,17 +858,10 @@ class Adventurer:
         # Running on from full Health gains nothing once it has failed to shake the foe.
         if self.outrun_steps > MAX_OUTRUN_STEPS and 10 * turn.health.current >= 9 * turn.health.maximum:
             share = 0.9
-        standing = self.last_stand is not None and turn.tick - self.last_stand <= STAND_MEMORY_TICKS
-        fresh = self.outrun_steps > MAX_LONE_OUTRUN_STEPS and 10 * turn.health.current >= 9 * turn.health.maximum
-        stands = len(turn.hostiles) == len(fight.opponents) == 1 and (standing or fresh)
-        if stands:
-            share = max(share, STAND_SHARE)
         if not sustainable and rate * fight.attacks_needed > share * health:
             return None
         if plan.harm_first > 0 and 3 * plan.harm_first >= health:
             return None
-        if stands:
-            self.last_stand = turn.tick
         return plan
 
     def on_escape_stairs(self, turn: Turn) -> bool:
@@ -2185,7 +2176,7 @@ class Adventurer:
         return self.explore_frontier(turn, memory)
 
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
-        avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.dangers_since_growth | self.fall_sites
         if self.opened_exploration_door and not turn.hostiles:
             doorway = {cell.key for cell in turn.visible_cells if cell.door and cell.door.open
                        and cell.door.target == self.opened_exploration_door and cell.key not in memory.visited}

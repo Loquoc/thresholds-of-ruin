@@ -3787,6 +3787,9 @@ search. Each has a unit regression that failed first. Neither was found by a tes
 One live test of the older sweep then went stale. It relied on the staircase being
 excluded to keep the newer ranking out of the way, and now turns that ranking off.
 
+A game that starved on floor 2 exposed a loop between two unexplored edges. Its
+unit regression failed first. No test had found it.
+
 Running `test_rogue_o_matic.py` directly executes no tests, because the file has
 no entry point, and the command still succeeds. Earlier passes reported that way
 during this work were empty. Run it through `unittest` and check the test count.

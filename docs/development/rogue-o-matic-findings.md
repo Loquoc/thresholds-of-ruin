@@ -3457,11 +3457,20 @@ won 6, which is no evidence either way. The bot used magic nine times above half
 Health with two foes in contact and lived each time, against once before. Deaths
 in fights with two strong monsters did not fall: 8 in 104, against 8 in 111.
 
-- **Turning on a lone pursuer.** Those deaths often began as a run from one black
-  unicorn at full Health. In 120 games the bot met a lone one 386 times while
-  healthy. It died in none of the 250 meetings without a run, and in 14 of the 51
-  with more than 20 steps of running. Another monster joined in 35 of those 51. Harder fights
-  cause longer runs, so not all of that gap comes from running. The bot now turns
-  on a lone pursuer after 8 steps rather than 40, if it expects to win for under
-  three quarters of its Health. It then keeps fighting when wounded, where it
-  used to run again after the first blow.
+- **Turning on a lone pursuer: tried and removed.** Those deaths often began as a
+  run from one black unicorn at full Health. In 120 games the bot met a lone one
+  386 times while healthy. It died in none of the 250 meetings without a run, and
+  in 14 of the 51 with more than 20 steps of running. A trial made the bot turn
+  after 8 steps instead of 40. On seeds 89001–89020 the long runs disappeared, but
+  it died in 4 of 56 such meetings against 5 of 66, won 6 games against 7, and
+  averaged 2.2 floors less with a standard error of 1.8. Long runs seem to mark
+  hard fights more than they cause deaths.
+
+### Turning back from unexplored ground
+
+One game on seed 89013 starved on floor 2. It had two unexplored edges left, one
+beside an ice monster. On seeing the monster the bot set off for the other edge.
+The warning lapsed after 1,200 ticks, before it arrived, and the nearer edge drew
+it back. It repeated this for 250,000 ticks. The bot now remembers dangerous
+squares until its map grows. A replay of that seed finished floor 2 in 59,000
+ticks and went on to win, though replays of one seed do not repeat exactly.
