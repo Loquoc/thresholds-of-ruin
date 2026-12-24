@@ -84,6 +84,8 @@ UNSEEN_HUNT_TICKS = 2_500
 # Consecutive steps clear of a foe before the player must take the attack on offer.
 MAX_STEPS_BETWEEN_ATTACKS = 4
 MAX_OUTRUN_STEPS = 40
+# Walking costs food, so a player short of it fights on or looks for an exit instead of circling to recover.
+RECOVERY_RUN_RESERVE = 250
 MAX_UNSEEN_FLIGHTS = 4
 REFUSED_STEP_TICKS = 300
 FOOTWORK_MEMORY_TICKS = 2_000
@@ -230,6 +232,7 @@ class Adventurer:
     paces: dict[str, int] = field(default_factory=dict)
     steps_since_attack: int = 0
     outrun_steps: int = 0
+    recovering_on_the_run: bool = False
     unseen_flights: int = 0
     last_footwork: int = 0
     # Size of the current floor's map and the tick at which it last grew.
@@ -476,6 +479,7 @@ class Adventurer:
         self.walk_goal = None
         self.steps_since_attack = 0
         self.outrun_steps = 0
+        self.recovering_on_the_run = False
         self.unseen_flights = 0
         self.recent_steps.clear()
         # Climbing straight back is sound after an ordinary descent, but not back to the foes just escaped.
@@ -862,7 +866,8 @@ class Adventurer:
         here, memory = turn.cell.key, self.maps[self.depth]
         returning = self.carrying_objective(turn)
         goals: dict[str, float] = {}
-        if not returning:
+        # Unexplored ground can end in a trap or another monster, so a hurt player circles known ground instead.
+        if not returning and not self.recovering_on_the_run:
             goals.update(dict.fromkeys(memory.frontier, 4.0))
         if self.can_use_stairs(turn):
             if self.depth > 1 or returning:
@@ -876,7 +881,7 @@ class Adventurer:
                     if returning or self.last_outrun_stair != (self.depth, here):
                         return Move(Direction.UP), MemoryReason.RETREAT_UPSTAIRS
                     del goals[here]
-        budget = float("inf") if desperate else 0.4 * turn.health.current
+        budget = float("inf") if desperate else (0.1 if self.recovering_on_the_run else 0.4) * turn.health.current
         if goals and (run := fight.planner.run_for(here, fight.squares, fight.opponents, goals)):
             route, harm = run
             if harm <= budget and len(route) > 1 and (direction := direction_to(turn, route[1])):
@@ -887,8 +892,36 @@ class Adventurer:
                 return Move(direction), MemoryReason.OUTRUN
         return None
 
+    def recover_on_the_run(self, turn: Turn) -> tuple[Action, str] | None:
+        """Keep ahead of a foe that cannot strike a walking player until Health has largely come back."""
+        health, nutrition, fight = turn.health, turn.nutrition, self.engagement(turn)
+        running, self.recovering_on_the_run = self.recovering_on_the_run, False
+        if (fight is None or nutrition is None or self.carrying_objective(turn)
+                or not any(opponent.mobile for opponent in fight.opponents)):
+            return None
+        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+        if nutrition.reserve + packed.known_reserve < RECOVERY_RUN_RESERVE:
+            return None
+        if running:
+            if 10 * health.current >= 9 * health.maximum:
+                return None
+        else:
+            worst = sum(self.opponents.damage_estimate(foe) for foe in turn.hostiles if turn.distance_to(foe) <= 3)
+            if health.current > min(health.maximum / 2, 1.5 * worst):
+                return None
+        exchange = fight.planner.cheapest_exchange(turn.cell.key, fight.squares, fight.opponents)
+        if exchange is not None and fight.attacks_needed * exchange.harm / exchange.attacks <= 0.3 * health.current:
+            return None
+        circle = fight.planner.plan(turn.cell.key, fight.squares, fight.opponents, attack_value=0)
+        if circle.square in (None, turn.cell.key) or circle.harm > min(2.0, 0.1 * health.current):
+            return None
+        self.recovering_on_the_run = True
+        return self.outrun(turn)
+
     def footwork(self, turn: Turn) -> tuple[Action, str] | None:
         """Carry out the first action of an affordable melee plan."""
+        if run := self.recover_on_the_run(turn):
+            return run
         plan = self.plan_footwork(turn)
         if plan is None or turn.cell is None:
             return None
@@ -1829,6 +1862,17 @@ class Adventurer:
         sites = self.search_history.stair_connection_sites(memory, turn.cell.key, stairs, limit=limit)
         return self.search_at_sites(turn, memory, sites, search)
 
+    def search_promising_site(self, turn: Turn, memory: FloorMap) -> tuple[Action, str] | None:
+        """Search where the floor plan and earlier failures leave the best chance of a hidden door."""
+        search = self.ready_search(turn)
+        if search is None or turn.hostiles:
+            return None
+        avoid = self.danger_until.keys() | self.fall_sites | self.hostile_cells_until.keys()
+        site = self.search_history.promising_site(turn, memory, avoid=avoid)
+        if site is None:
+            return None
+        return self.search_at_sites(turn, memory, {site}, search, strict_safe=bool(self.danger_until))
+
     def search_at_sites(self, turn: Turn, memory: FloorMap, sites: set[str],
                         search: UseAbility, *, strict_safe: bool = False) -> tuple[Action, str] | None:
         """Search here if eligible, otherwise approach an eligible site."""
@@ -2132,6 +2176,8 @@ class Adventurer:
                 return mapping, "map_floor"
         here = memory.coordinates(turn.cell.key) if turn.cell else None
         if here is not None and not returning and not memory.stairs(Direction.DOWN):
+            if decision := self.search_promising_site(turn, memory):
+                return decision
             if likely := hidden_doorway_walls(memory, here[0]):
                 if decision := self.search(turn, memory, returning, allow_unseen=False,
                                            wall_limit=LIKELY_WALL_SEARCHES, likely=likely):

@@ -1,5 +1,6 @@
 """Check the footwork planner's inputs and predictions against the published rules."""
 
+from itertools import product
 from pathlib import Path
 import sys
 import tomllib
@@ -12,10 +13,12 @@ sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
 from tor_client_bot import Direction, FloorMap, Move  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
-from rogue_layout import COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, frontier_scores, hidden_doorway_walls, mapped_rooms  # noqa: E402
+from rogue_layout import (COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, doorway_weights, frontier_scores,  # noqa: E402
+                          hidden_doorway_walls, mapped_rooms)
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
+from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory  # noqa: E402
 from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
 
 
@@ -71,6 +74,8 @@ class SpeciesTableTests(unittest.TestCase):
 
 STRIKE = {"id": "basic_melee", "name": "Strike", "basic_attack": True, "target_kind": "actor",
           "reach": {"kind": "melee"}, "cooldown_remaining": 0, "cost": None}
+
+NUTRITION = {"kind": "required", "maximum": 2000, "unit_ticks": 100, "elapsed": 0, "hunger": "nourished"}
 
 
 def open_floor(radius=4):
@@ -193,6 +198,44 @@ class FootworkPolicyTests(unittest.TestCase):
         action, reason = player.choose(turn)
         self.assertEqual((action.direction.offset, reason), ((1, 0, 0), "engage_blocker"))
 
+    def test_a_hurt_player_circles_open_floor_until_nearly_healed(self):
+        def decide(player, health, tick, reserve=1000, foe="black unicorn", **changes):
+            turn = seen(open_floor(), [creature(foe, 1, **changes)], combat={"hp": health, "max_hp": 60}, tick=tick,
+                        stats={"nutrition": dict(NUTRITION, reserve=reserve)})
+            player.observe(turn)
+            return player.choose(turn)
+
+        player = self.player(depth=20)
+        action, reason = decide(player, 20, 1000)
+        self.assertEqual(reason, "outrun")
+        self.assertIsInstance(action, Move)
+        # Half Health is where a fresh player would start to run. One already running carries on well past it.
+        self.assertEqual(decide(player, 45, 1100)[1], "outrun")
+        self.assertTrue(player.recovering_on_the_run)
+        decide(player, 55, 1200)
+        self.assertFalse(player.recovering_on_the_run)
+        for case, args in {"healthy": (45, 1000), "short of food": (20, 1000, 200),
+                           "fight nearly won": (20, 1000, 1000, "kobold")}.items():
+            with self.subTest(case):
+                player = self.player(depth=20)
+                decide(player, *args)
+                self.assertFalse(player.recovering_on_the_run)
+
+    def test_a_hurt_player_does_not_run_onto_unexplored_ground(self):
+        # The floor to the west is unmapped beyond its edge, which attracts a healthy runner.
+        for health, recovering in ((20, True), (59, False)):
+            with self.subTest(health=health):
+                player = self.player(depth=20)
+                turn = seen(open_floor(), [creature("black unicorn", 1)], combat={"hp": health, "max_hp": 60},
+                            stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                player.observe(turn)
+                goals = []
+                with patch.object(FootworkPlanner, "run_for", side_effect=lambda *args: goals.append(args[-1])):
+                    player.footwork(turn)
+                    player.outrun(turn)
+                self.assertTrue(player.maps[20].frontier)
+                self.assertEqual(any(goals), not recovering)
+
     def test_the_objective_carrier_leaves_by_the_stairs_underfoot_instead_of_fighting(self):
         cells = [cell for cell in open_floor() if cell["key"] != "0,0"] + [{**tile(0, 0), "stairs_up": True}]
         for identity, expected in ((DEFAULT_OBJECTIVE_IDENTITY, "retreat_upstairs"), ("item.amulet.other", None)):
@@ -246,13 +289,12 @@ class FootworkPolicyTests(unittest.TestCase):
 class FloorClearingTests(unittest.TestCase):
     """When the player maps a whole floor, and when it stops spending time on one."""
 
-    nutrition = {"kind": "required", "maximum": 2000, "unit_ticks": 100, "elapsed": 0, "hunger": "nourished"}
 
     def turn(self, x=0, *, tick=0, reserve=1200, hp=20, ground=(), length=5):
         # A corridor with the way down at 0,0 and an unexplored end four squares east.
         cells = [cell(f"{at},0", at - x, 0, down=at == 0) for at in range(length)]
         return player_turn(cells, tick=tick, ground=ground, combat={"hp": hp, "max_hp": 20},
-                           stats={"nutrition": dict(self.nutrition, reserve=reserve)})
+                           stats={"nutrition": dict(NUTRITION, reserve=reserve)})
 
     def choose(self, turn, *, depth=6, player=None):
         player = player or Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
@@ -385,6 +427,54 @@ class LayoutTests(unittest.TestCase):
         self.assertIsInstance(action, Move)
         x, y = action.direction.offset[:2]
         self.assertTrue(x > 0 or y > 0, (action, sorted(memory.coordinates(key)[1:] for key in likely)))
+
+    def test_find_chances_match_the_published_search_check(self):
+        scenario = tomllib.loads((ROOT / "scenarios/rogue/scenario.toml").read_text("utf-8"))
+        difficulty = scenario["generation_recipes"]["exploration"]["secret_entrances"]["dc"]
+        # Three dice, or the best or worst three of four, for an adventurer with no Perception bonus.
+        for chance, count, best in zip(FIND_CHANCES, (4, 3, 4), (True, True, False)):
+            rolls = [sum(sorted(roll, reverse=best)[:3]) for roll in product(range(1, 7), repeat=count)]
+            self.assertAlmostEqual(chance, sum(total >= difficulty for total in rolls) / len(rolls), places=2)
+
+    def test_a_search_covers_lit_walls_by_distance_and_only_adjoining_dark_ones(self):
+        hall = [tile(0, 0), *(tile(x, 0) for x in range(1, 5)), tile(-1, 0, wall=True), tile(5, 0, wall=True),
+                tile(2, 1, wall=True)]
+        chances = dict(SearchCoverage.from_turn(player_turn(hall)).chances)
+        self.assertEqual(chances, {"-1,0": FIND_CHANCES[1]})
+        chances = dict(SearchCoverage.from_turn(player_turn([{**cell, "lit": True} for cell in hall])).chances)
+        self.assertEqual(chances, dict(zip(("-1,0", "2,1", "5,0"), FIND_CHANCES)))
+
+    def searchable_room(self, *, lit):
+        cells = [*self.room(0, 0, 9, 5), tile(77, 20, wall=True)]
+        cells = [{**cell, "lit": lit, "position": {**cell["position"], "x": cell["position"]["x"] - 1,
+                                                    "y": cell["position"]["y"] - 1}} for cell in cells]
+        turn = player_turn(cells)
+        memory = FloorMap()
+        memory.observe(turn)
+        return turn, memory
+
+    def test_failed_searches_send_the_player_to_other_walls(self):
+        turn, memory = self.searchable_room(lit=False)
+        history = SearchHistory()
+        first = history.promising_site(turn, memory)
+        walls = {cell.key for cell in memory.adjacent(first) if cell.wall}
+        self.assertTrue(walls)
+        history.missed.update(dict.fromkeys(walls, 0.05))
+        self.assertNotEqual(history.promising_site(turn, memory), first)
+        history.missed.update({key: 0.001 for key, cell in memory.cells.items() if cell.wall})
+        self.assertIsNone(history.promising_site(turn, memory))
+
+    def test_a_lit_room_is_searched_from_where_the_player_stands_before_its_walls(self):
+        turn, memory = self.searchable_room(lit=True)
+        self.assertEqual(SearchHistory().promising_site(turn, memory), turn.cell.key)
+
+    def test_a_side_that_shows_a_doorway_is_a_poorer_prospect(self):
+        # The room fills the squares around the origin, so its east wall stands at x = 5.
+        cells = [*self.room(-3, -2, 9, 5), tile(74, 18, wall=True)]
+        opened = [{**square, "wall": False} if square["key"] == "5,0" else square for square in cells]
+        closed, partly = (doorway_weights(memory_of(floor), 0) for floor in (cells, opened))
+        self.assertLess(partly["5,1"], closed["5,1"])
+        self.assertEqual(partly["0,2"], closed["0,2"])
 
     def test_frontiers_near_an_unmapped_slot_score_better(self):
         cells = [*self.room(0, 0, 10, 6, stairs=True), tile(77, 20, wall=True)]

@@ -16,6 +16,9 @@ from tor_client_bot import FloorMap
 COLUMNS, ROWS = 3, 3
 SLOT_WIDTH, SLOT_HEIGHT = 26, 7
 Point = tuple[int, int]
+# A known room next door already has some way in, and a side that shows a doorway rarely has another.
+FILLED_SIDE_WEIGHT = 0.25
+OPENED_SIDE_WEIGHT = 0.3
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +132,45 @@ def hidden_doorway_walls(memory: FloorMap, component: int) -> frozenset[str]:
                     for wall in walls[index]:
                         votes[wall] = votes.get(wall, 0) + 1
     return frozenset(wall for wall, count in votes.items() if 2 * count >= len(layouts))
+
+
+def doorway_weights(memory: FloorMap, component: int) -> dict[str, float]:
+    """How likely each room wall is to hide a doorway, relative to a side facing a slot that shows no room.
+
+    A side carries at most one doorway to each neighbour, so its weight is shared among its walls.
+    """
+    layouts = list(stair_prospects(memory, component))
+    if not layouts:
+        return {}
+    layouts = layouts[::max(1, len(layouts) // 12)]
+    rooms = mapped_rooms(memory, component)
+    weights: dict[str, float] = {}
+    filled = [{room.slot(origin) for room in rooms} for origin in layouts]
+    for room in rooms:
+        sides: dict[Point, set[str]] = {}
+        opened: set[Point] = set()
+        for key in room.squares:
+            _, x, y = memory.coordinates(key)
+            for cell in memory.adjacent(key):
+                at = memory.coordinates(cell.key)
+                if at is None or cell.key in room.squares:
+                    continue
+                facing = at[1] - x, at[2] - y
+                if cell.wall:
+                    sides.setdefault(facing, set()).add(cell.key)
+                else:
+                    opened.add(facing)
+        for facing, walls in sides.items():
+            total = 0.0
+            for origin, slots in zip(layouts, filled):
+                column, row = room.slot(origin)
+                beyond = column + facing[0], row + facing[1]
+                if 0 <= beyond[0] < COLUMNS and 0 <= beyond[1] < ROWS:
+                    total += FILLED_SIDE_WEIGHT if beyond in slots else 1.0
+            share = total / len(layouts) * (OPENED_SIDE_WEIGHT if facing in opened else 1.0) / len(walls)
+            for wall in walls:
+                weights[wall] = max(weights.get(wall, 0.0), share)
+    return {wall: weight for wall, weight in weights.items() if weight > 0}
 
 
 def _gap(value: int, low: int, high: int) -> int:

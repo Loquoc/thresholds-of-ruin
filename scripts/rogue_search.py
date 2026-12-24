@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Self
 
 from rogue_activity import receipt_history_expired
-from rogue_layout import frontier_scores
+from rogue_layout import doorway_weights, frontier_scores, mapped_rooms
 from tor_client_bot import ActivityPhase, Cell, FloorMap, RememberedCell, Result, Turn
 
 
@@ -15,8 +15,19 @@ DEAD_END_SEARCHES = 6
 # Secret entrances open into rooms, so a corridor's side walls are worth searching only as a last resort.
 CORRIDOR_SIDE_SEARCHES = 9
 LIKELY_WALL_SEARCHES = 6
+# Chance that one search reveals a hidden door of the scenario's difficulty: beside the player, two or three
+# squares off, and farther away in the same light. In the dark only adjoining walls are felt, at the middle rate.
+FIND_CHANCES = (0.617, 0.375, 0.175)
+# A corridor that ends has to lead somewhere, so its walls together weigh as much as a room side facing a gap.
+DEAD_END_WEIGHT = 1.0
+# Below this chance per search the floor plan has no more to say, and the general sweeps take over.
+LEAST_PROMISING_SEARCH = 0.01
 # Site distances are compared in bands of this many steps, so a better site in the same band wins.
 ROOM_BEARING_STEPS = 6
+
+
+def find_chance(distance: int) -> float:
+    return FIND_CHANCES[0 if distance <= 1 else 1 if distance <= 3 else 2]
 
 
 class SearchCoverage(NamedTuple):
@@ -24,16 +35,24 @@ class SearchCoverage(NamedTuple):
 
     nearby: frozenset[str]
     direct: frozenset[str]
+    # The chance that this search reveals a door hidden in each wall.
+    chances: tuple[tuple[str, float], ...] = ()
 
     @classmethod
     def from_turn(cls, turn: Turn) -> Self:
-        nearby, direct = set(), set()
+        nearby, direct, chances = set(), set(), {}
         by_offset = {cell.offset: cell for cell in turn.visible_cells if cell.offset[2] == 0}
         for (x, y, _), cell in by_offset.items():
             dist = max(abs(x), abs(y))
-            if not cell.wall or dist > 3:
+            if not cell.wall:
                 continue
             manhattan = abs(x) + abs(y)
+            if cell.lit:
+                chances[cell.key] = find_chance(dist)
+            elif manhattan == 1:
+                chances[cell.key] = FIND_CHANCES[1]
+            if dist > 3:
+                continue
             # Visual search in light covers distance <= 3; tactile search in darkness only reaches
             # cardinally adjacent walls or diagonal inside corners whose two cardinal neighbors are open.
             if cell.lit or manhattan == 1:
@@ -45,7 +64,7 @@ class SearchCoverage(NamedTuple):
                     nearby.add(cell.key)
             if manhattan == 1:
                 direct.add(cell.key)
-        return cls(frozenset(nearby), frozenset(direct))
+        return cls(frozenset(nearby), frozenset(direct), tuple(chances.items()))
 
 
 def junction_wall(turn: Turn) -> Cell | None:
@@ -186,10 +205,14 @@ class SearchHistory:
     wall_searches: Counter[str] = field(default_factory=Counter)
     direct_wall_searches: Counter[str] = field(default_factory=Counter)
     charted_entrances: set[str] = field(default_factory=set)
+    # For each searched wall, the chance that every search so far would have missed a door hidden in it.
+    missed: dict[str, float] = field(default_factory=dict)
 
     def _record_completion(self, origin: str, coverage: SearchCoverage, *, at_dead_end: bool) -> None:
         self.wall_searches.update(coverage.nearby)
         self.direct_wall_searches.update(coverage.direct)
+        for wall, chance in coverage.chances:
+            self.missed[wall] = self.missed.get(wall, 1.0) * (1 - chance)
         if at_dead_end:
             self.completed_end_searches[origin] += 1
 
@@ -268,6 +291,60 @@ class SearchHistory:
         if not sites:
             return set()
         return {cell.key for cell, _ in memory.reachable(origin) if cell.key in sites}
+
+    def promising_site(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset()) -> str | None:
+        """The square that offers the best chance of finding a hidden door for the time spent reaching it.
+
+        One search covers every lit wall in view, so a few searches from the middle of a room come before
+        working along its walls, and each failure lowers the odds of the walls it covered.
+        """
+        here = memory.coordinates(turn.cell.key) if turn.cell else None
+        if here is None:
+            return None
+        weights = doorway_weights(memory, here[0])
+        distances = {cell.key: (cell, distance) for cell, distance in
+                     memory.reachable(turn.cell.key, avoid=set(avoid) | memory.known_traps)}
+        ends = {}
+        for key, (cell, _) in distances.items():
+            if is_searchable_dead_end(cell, memory):
+                walls = [wall.key for wall in memory.adjacent(key) if wall.wall]
+                ends[key] = walls
+                for wall in walls:
+                    weights[wall] = max(weights.get(wall, 0.0), DEAD_END_WEIGHT / len(walls))
+        odds = {wall: weight * self.missed.get(wall, 1.0) for wall, weight in weights.items()}
+        best: tuple[float, float, str] | None = None
+
+        def offer(key: str, chance: float) -> None:
+            nonlocal best
+            if chance < LEAST_PROMISING_SEARCH:
+                return
+            candidate = chance / (1 + distances[key][1]), chance, key
+            if best is None or candidate > best:
+                best = candidate
+
+        for key, walls in ends.items():
+            rate = find_chance(1) if distances[key][0].lit else FIND_CHANCES[1]
+            offer(key, sum(odds[wall] * rate for wall in walls))
+        for room in mapped_rooms(memory, here[0]):
+            faces = {}
+            for key in room.squares:
+                for cell in memory.adjacent(key):
+                    if cell.wall and odds.get(cell.key) and (at := memory.coordinates(cell.key)) is not None:
+                        faces[cell.key] = at[1], at[2], odds[cell.key]
+            if not faces:
+                continue
+            for key in room.squares & distances.keys():
+                site = distances[key][0]
+                if site.stairs_up or site.stairs_down or key in ends:
+                    continue
+                if site.lit:
+                    _, x, y = memory.coordinates(key)
+                    offer(key, sum(odd * find_chance(max(abs(x - left), abs(y - top)))
+                                   for left, top, odd in faces.values()))
+                else:
+                    offer(key, sum(odds[cell.key] * FIND_CHANCES[1] for cell in memory.adjacent(key)
+                                   if cell.key in faces))
+        return best[2] if best else None
 
     def ranked_search_sites(self, turn: Turn, memory: FloorMap, *, returning: bool,
                            allow_unseen: bool, wall_limit: int,
