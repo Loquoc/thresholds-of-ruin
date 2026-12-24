@@ -211,8 +211,11 @@ class FootworkPolicyTests(unittest.TestCase):
         self.assertIsInstance(action, Move)
         # Half Health is where a fresh player would start to run. One already running carries on well past it.
         self.assertEqual(decide(player, 45, 1100)[1], "outrun")
+        # The pursuer drops out of sight for a moment, which does not turn the run into exploration.
+        player.observe(seen(open_floor(), combat={"hp": 45, "max_hp": 60}, tick=1500))
+        self.assertEqual(decide(player, 45, 1600)[1], "outrun")
         self.assertTrue(player.recovering_on_the_run)
-        decide(player, 55, 1200)
+        decide(player, 55, 1700)
         self.assertFalse(player.recovering_on_the_run)
         for case, args in {"healthy": (45, 1000), "short of food": (20, 1000, 200),
                            "fight nearly won": (20, 1000, 1000, "kobold")}.items():

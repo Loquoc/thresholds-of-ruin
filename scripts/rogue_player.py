@@ -86,6 +86,8 @@ MAX_STEPS_BETWEEN_ATTACKS = 4
 MAX_OUTRUN_STEPS = 40
 # Walking costs food, so a player short of it fights on or looks for an exit instead of circling to recover.
 RECOVERY_RUN_RESERVE = 250
+# A pursuer that drops back or out of sight for a moment does not end the run.
+RECOVERY_RUN_MEMORY_TICKS = 1_500
 MAX_UNSEEN_FLIGHTS = 4
 REFUSED_STEP_TICKS = 300
 FOOTWORK_MEMORY_TICKS = 2_000
@@ -233,6 +235,7 @@ class Adventurer:
     steps_since_attack: int = 0
     outrun_steps: int = 0
     recovering_on_the_run: bool = False
+    last_recovery_run: int | None = None
     unseen_flights: int = 0
     last_footwork: int = 0
     # Size of the current floor's map and the tick at which it last grew.
@@ -479,7 +482,7 @@ class Adventurer:
         self.walk_goal = None
         self.steps_since_attack = 0
         self.outrun_steps = 0
-        self.recovering_on_the_run = False
+        self.recovering_on_the_run, self.last_recovery_run = False, None
         self.unseen_flights = 0
         self.recent_steps.clear()
         # Climbing straight back is sound after an ordinary descent, but not back to the foes just escaped.
@@ -895,7 +898,9 @@ class Adventurer:
     def recover_on_the_run(self, turn: Turn) -> tuple[Action, str] | None:
         """Keep ahead of a foe that cannot strike a walking player until Health has largely come back."""
         health, nutrition, fight = turn.health, turn.nutrition, self.engagement(turn)
-        running, self.recovering_on_the_run = self.recovering_on_the_run, False
+        self.recovering_on_the_run = False
+        running = (self.last_recovery_run is not None
+                   and turn.tick - self.last_recovery_run <= RECOVERY_RUN_MEMORY_TICKS)
         if (fight is None or nutrition is None or self.carrying_objective(turn)
                 or not any(opponent.mobile for opponent in fight.opponents)):
             return None
@@ -904,6 +909,7 @@ class Adventurer:
             return None
         if running:
             if 10 * health.current >= 9 * health.maximum:
+                self.last_recovery_run = None
                 return None
         else:
             worst = sum(self.opponents.damage_estimate(foe) for foe in turn.hostiles if turn.distance_to(foe) <= 3)
@@ -915,7 +921,7 @@ class Adventurer:
         circle = fight.planner.plan(turn.cell.key, fight.squares, fight.opponents, attack_value=0)
         if circle.square in (None, turn.cell.key) or circle.harm > min(2.0, 0.1 * health.current):
             return None
-        self.recovering_on_the_run = True
+        self.recovering_on_the_run, self.last_recovery_run = True, turn.tick
         return self.outrun(turn)
 
     def footwork(self, turn: Turn) -> tuple[Action, str] | None:

@@ -5680,6 +5680,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         for key in (turn.cell.key, turn.cell_at((1, 0, 0)).key):
             player.search_history.admissions[key] = 12
             player.search_history.completed_end_searches[key] = 12
+            # Twelve searches by touch, each with three chances in eight.
+            player.search_history.missed.update({wall.key: 0.625 ** 12 for wall in memory.adjacent(key) if wall.wall})
         player.search_history.completed_end_searches[turn.cell.key] = 6
         self.assertEqual(player.choose(turn), (UseAbility(turn.abilities[0]), "search"))
         player.search_history.completed_end_searches[turn.cell.key] = 12
