@@ -3572,3 +3572,36 @@ avoidable, and two changes came from it:
 
 The last idea accepted fights costing up to 0.9 of Health instead of 0.5 while
 recovery is slow. It did not help and was dropped. No game reached the Amulet.
+
+### Ideas that did not beat the committed policy
+
+Each idea below was tried on seeds 92001–92080 against the same 80 seeds played
+by the committed policy.
+
+| Eighty games each | Mean floor | Dead by floor 3 | Reached floor 12 | Wins |
+| --- | --- | --- | --- | --- |
+| Committed policy | 8.0 | 22 | 20 | 0 |
+| Keep a mace in hand on every floor, not the bow | 7.8 | 25 | 17 | 3 |
+| Mace in hand, and exact odds for both sides | 7.0 ± 0.7 | 32 | 16 | 1 |
+| Exact odds, no charge for a drain with no Strength left, and run from a faster foe only for reachable stairs | 7.2 ± 0.6 | 25 | 14 | 0 |
+| Wait at the stairs of floors 1–3 for wandering monsters, to gain Hit Dice | 7.1 ± 0.6 | 24 | 13 | 1 |
+
+None is clearly better or worse, so none was kept. The three wins with a mace in
+hand are too few to act on.
+
+What the trials showed about the monsters:
+
+- **The odds can be computed.** A blow lands when 3d6 plus an attribute, a skill
+  rank and the weapon's bonus reaches 10 + Strength + Speed, plus 2 for Tough
+  Hide. The server shows a player its own attributes, ranks and defenses. The
+  bot still assumes a 50% chance above floor 8. On floors 4–7 it measured 55%
+  against a hobgoblin, 40% against a kestrel and 25% against a rattlesnake.
+- **Rattlesnakes cost the most.** On floors 1–7 the bot lost 9.5 Health per
+  rattlesnake killed, against 3.1 for a kestrel or hobgoblin.
+- **Every bite that lands also takes a point of Strength**, and the player starts
+  with 2. In 90 of 160 games it took four bites or more. With no bites taken it
+  hit snakes, hobgoblins, emus and orcs 56% of the time on floors 1–8. After four
+  or more, 43%, even though it had usually gained levels by then. Some of those
+  games had Strength restored by an unidentified potion, which the logs do not show.
+- **Running from a faster foe roughly breaks even.** It lost 0.09 Health a step,
+  against 0.6 for a blow traded, but it never ends the fight.
