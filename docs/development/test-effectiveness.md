@@ -3772,6 +3772,15 @@ search counters, or expected the player to walk to a wall before its first searc
 in a lit room. The process tests failed only when the full live class ran, after
 the unit suites had passed.
 
+`test_bot_launches_from_the_outer_half_of_a_shortbows_short_range` failed once on
+a busy machine. The bot's shot was correct. The test asked only once whether the
+enemy was ready to act, and if it was not, nobody advanced the clock. The test
+now keeps asking. This is a harness race, not a production defect.
+
+A new regression for the persistent search first passed with that search disabled,
+because later stages reached the same answer. It now checks that the search runs
+before them, and fails without it.
+
 Running `test_rogue_o_matic.py` directly executes no tests, because the file has
 no entry point, and the command still succeeds. Earlier passes reported that way
 during this work were empty. Run it through `unittest` and check the test count.

@@ -13,8 +13,8 @@ sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
 from tor_client_bot import Direction, FloorMap, Move  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
-from rogue_layout import (COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, doorway_weights, frontier_scores,  # noqa: E402
-                          hidden_doorway_walls, mapped_rooms)
+from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, doorway_weights,  # noqa: E402
+                          frontier_scores, hidden_doorway_walls, leftover_value, mapped_rooms)
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
@@ -482,6 +482,48 @@ class LayoutTests(unittest.TestCase):
         history.missed.update({key: 0.001 for key, cell in memory.cells.items() if cell.wall})
         self.assertIsNone(history.promising_site(turn, memory))
 
+    def test_a_thorough_search_returns_to_the_wall_that_is_still_likeliest(self):
+        turn, memory = self.searchable_room(lit=False)
+        history = SearchHistory()
+        likely = history.promising_site(turn, memory)
+        walls = {cell.key for cell in memory.adjacent(likely) if cell.wall}
+        everywhere = {key: 0.001 for key, cell in memory.cells.items() if cell.wall}
+        # Every likely wall has failed often, but the likeliest has failed a little less than its odds deserve.
+        history.missed.update(everywhere | dict.fromkeys(walls, 0.009))
+        self.assertIsNone(history.promising_site(turn, memory))
+        self.assertEqual(history.promising_site(turn, memory, thorough=True), likely)
+        history.missed.update(dict.fromkeys(everywhere, 1e-9))
+        self.assertIsNone(history.promising_site(turn, memory, thorough=True))
+
+    def test_a_thorough_search_covers_corridor_sides(self):
+        cells = [tile(x, 0) for x in range(-2, 3)] + [tile(x, y, wall=True) for x in range(-2, 3) for y in (-1, 1)]
+        turn = player_turn(cells)
+        memory = memory_of(cells)
+        self.assertIsNone(SearchHistory().promising_site(turn, memory))
+        self.assertEqual(SearchHistory().promising_site(turn, memory, thorough=True), "0,0")
+
+    def test_a_sealed_floor_is_searched_thoroughly_before_the_blind_sweeps(self):
+        cells = [{**square, "lit": True} for square in self.room(-3, -2, 7, 5)]
+        search = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
+                  "basic_attack": False, "target_kind": "self_only", "reach": {"kind": "self_only"}}
+        scroll = {"id": "scroll", "name": "scroll", "class": "scroll", "identity": "item.scroll.teleportation",
+                  "quantity": 1, "identified": True}
+        for inventory, expected in (((), "search"), ((scroll,), "find_exit_route")):
+            with self.subTest(expected=expected):
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=5)
+                turn = player_turn(cells, abilities=[search], inventory=inventory,
+                                   interactions={"inventory": [{"item": "scroll", "readable": True}]},
+                                   stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                player.observe(turn)
+                memory = player.maps[5]
+                walls = [key for key, cell in memory.cells.items() if cell.wall]
+                player.search_history.missed.update(dict.fromkeys(walls, 0.001))
+                player.search_history.wall_searches.update(dict.fromkeys(walls, 6))
+                with (patch.object(player, "explore_frontier", return_value=None),
+                      patch.object(player, "search", return_value=None) as sweep):
+                    self.assertEqual(player.explore(turn, memory, returning=False)[1], expected)
+                self.assertFalse([call for call in sweep.call_args_list if not call.kwargs.get("likely")])
+
     def test_a_lit_room_is_searched_from_where_the_player_stands_before_its_walls(self):
         turn, memory = self.searchable_room(lit=True)
         self.assertEqual(SearchHistory().promising_site(turn, memory), turn.cell.key)
@@ -574,6 +616,31 @@ class LayoutTests(unittest.TestCase):
                                                   "y": cell["position"]["y"] - 1}} for cell in cells])
         scores = frontier_scores(memory, 0, {"1,1", "8,4"})
         self.assertLess(scores["8,4"], scores["1,1"])
+
+    def test_leftover_value_favours_wide_views_and_small_remnants(self):
+        # A row of three edges and a lone one. The row's middle square is unknown on one side only.
+        memory = memory_of([tile(x, y) for x in range(5) for y in range(2)] + [tile(20, 0)])
+        frontier = {"1,1", "2,1", "3,1", "20,0"}
+        value = leftover_value(memory, frontier)
+        self.assertEqual(value.keys(), frontier)
+        self.assertAlmostEqual(value["2,1"], 1 + LONE_REMNANT_VALUE / 3)
+        self.assertAlmostEqual(value["20,0"], 4 + LONE_REMNANT_VALUE)
+
+    def test_a_floor_whose_stairs_are_known_is_finished_without_chasing_rooms(self):
+        # The nearer edge to the west is a leftover. The far one to the east faces the unmapped rooms.
+        for stairs, expected in ((False, "5,0"), (True, "-3,0")):
+            with self.subTest(stairs=stairs):
+                cells = [tile(x, 0) for x in range(-3, 6)]
+                cells += [tile(x, y, wall=True) for x in range(-3, 6) for y in (-1, 1)]
+                cells = [{**square, "stairs_down": stairs and square["key"] == "1,0"} for square in cells]
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=5)
+                turn = player_turn(cells)
+                player.observe(turn)
+                memory = player.maps[5]
+                with (patch("rogue_player.frontier_scores", return_value={"-3,0": 9.0, "5,0": 0.0}),
+                      patch.object(memory, "toward_avoiding_traps", return_value=None) as route):
+                    player._toward_useful_unexplored(turn, memory)
+                self.assertEqual(route.call_args_list[0].args[1], {expected})
 
 
 if __name__ == "__main__":

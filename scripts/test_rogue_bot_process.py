@@ -4685,10 +4685,11 @@ try:
     assert action.target.hostile and action.projectile is arrows
     result = turn.submit(action)
     assert result.status is Outcome.CONFIRMED, result
-    other = enemy.observe()
-    if other.can_act:
-        assert other.submit(Wait()).status in {Outcome.CONFIRMED, Outcome.STALE}
+    waited = False
     for _ in range(150):
+        # The enemy may only become ready after the shot is confirmed, and time stands still until it chooses.
+        if not waited and (other := enemy.observe()).can_act:
+            waited = other.submit(Wait()).status is Outcome.CONFIRMED
         after = player.observe()
         remaining = next(item.quantity for item in after.inventory if item.target == arrows.target)
         if remaining == 2:

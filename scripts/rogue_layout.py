@@ -21,6 +21,10 @@ FILLED_SIDE_WEIGHT = 0.03
 OPENED_SIDE_WEIGHT = 0.3
 # How far to trust the exits that the corridor rule predicts over the rest of the same wall.
 SURE_EXIT_WEIGHT = 0.9
+# A small unmapped remnant is worth this many extra steps in all, shared by its frontier squares.
+LONE_REMNANT_VALUE = 3.0
+# Frontier squares this close together belong to one remnant.
+REMNANT_GAP = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,3 +284,25 @@ def frontier_scores(memory: FloorMap, component: int, frontier: Set[str]) -> dic
             )
         scores[key] = total / len(layouts)
     return scores
+
+
+def leftover_value(memory: FloorMap, frontier: Set[str]) -> dict[str, float]:
+    """Steps worth spending on each frontier square once only the rest of the floor is left to map.
+
+    A square with more unknown sides shows more. A small remnant is worth finishing while it is close,
+    because coming back for it later costs far more than the few squares it hides.
+    """
+    places = {memory.coordinates(key): key for key in frontier}
+    places.pop(None, None)
+    value = {key: float(4 - len(memory.adjacent(key))) for key in frontier}
+    waiting = set(places)
+    while waiting:
+        remnant = [waiting.pop()]
+        for component, x, y in remnant:
+            near = {(component, x + dx, y + dy) for dx in range(-REMNANT_GAP, REMNANT_GAP + 1)
+                    for dy in range(-REMNANT_GAP, REMNANT_GAP + 1)} & waiting
+            waiting -= near
+            remnant.extend(near)
+        for place in remnant:
+            value[places[place]] += LONE_REMNANT_VALUE / len(remnant)
+    return value

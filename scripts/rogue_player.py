@@ -48,7 +48,7 @@ from rogue_combat import (
     below_half_health, choose_melee_attack, choose_projectile, ranked_melee_targets, includes_self_damage, recovery_deficit,
     MeleeExposure, OpponentHistory, PolymorphHistory, witnessed_unseen_attack,
 )
-from rogue_layout import frontier_scores, hidden_doorway_walls
+from rogue_layout import frontier_scores, hidden_doorway_walls, leftover_value
 from rogue_loot import (
     ArrowRecovery, LootGoals, guarded_supply_cells, loot_goals, preferred_pickup,
     remembered_item_destinations, route_to_loot, usable_melee_weapon,
@@ -1884,7 +1884,8 @@ class Adventurer:
         sites = self.search_history.stair_connection_sites(memory, turn.cell.key, stairs, limit=limit)
         return self.search_at_sites(turn, memory, sites, search)
 
-    def search_promising_site(self, turn: Turn, memory: FloorMap) -> tuple[Action, str] | None:
+    def search_promising_site(self, turn: Turn, memory: FloorMap, *,
+                              thorough: bool = False) -> tuple[Action, str] | None:
         """Search where the floor plan and earlier failures leave the best chance of a hidden door."""
         search = self.ready_search(turn)
         if search is None or turn.hostiles:
@@ -1892,7 +1893,8 @@ class Adventurer:
         avoid = self.danger_until.keys() | self.fall_sites | self.hostile_cells_until.keys()
         for _ in range(4):
             barred = {key for key, until in self.barred_search_sites.items() if turn.tick < until}
-            site = self.search_history.promising_site(turn, memory, avoid=avoid, barred=barred)
+            site = self.search_history.promising_site(turn, memory, avoid=avoid, barred=barred,
+                                                      thorough=thorough)
             if site is None:
                 return None
             decision = self.search_at_sites(turn, memory, {site}, search, strict_safe=bool(self.danger_until))
@@ -2102,18 +2104,24 @@ class Adventurer:
         return health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current
 
     def _toward_useful_unexplored(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset()) -> Action | None:
-        """Head for the unexplored edge that costs least to reach and lies closest to a room that may hold stairs."""
+        """Head for the unexplored edge that costs least to reach and lies closest to a room that may hold stairs.
+
+        Once the way down is known, the nearest leftovers come first instead.
+        """
         frontier = memory.frontier
         here = memory.coordinates(turn.cell.key) if turn.cell else None
         if here is not None and len(frontier) > 1:
             costs = memory.travel_costs(turn, avoid=avoid)
             reachable = frontier & costs.keys()
             if len(reachable) > 1:
-                beyond = frontier_scores(memory, here[0], reachable)
-                if beyond:
-                    farthest = max(beyond.values())
-                    best = min(reachable, key=lambda key: (
-                        costs[key] / 10 + FRONTIER_DISTANCE_WEIGHT * beyond.get(key, farthest), key))
+                if memory.stairs(Direction.DOWN):
+                    extra = {key: -value for key, value in leftover_value(memory, reachable).items()}
+                else:
+                    beyond = frontier_scores(memory, here[0], reachable)
+                    farthest = max(beyond.values(), default=0.0)
+                    extra = {key: FRONTIER_DISTANCE_WEIGHT * beyond.get(key, farthest) for key in reachable if beyond}
+                if extra:
+                    best = min(reachable, key=lambda key: (costs[key] / 10 + extra[key], key))
                     if step := memory.toward_avoiding_traps(turn, {best}, avoid=avoid):
                         return step
         return memory.toward(turn, frontier, avoid=avoid)
@@ -2216,6 +2224,13 @@ class Adventurer:
                                            wall_limit=LIKELY_WALL_SEARCHES, likely=likely):
                     return decision
         scroll = self.route_scroll(turn, memory, returning)
+        # Look further only while food is known to remain, as an open-ended search could otherwise never stop.
+        fed = turn.nutrition is not None and turn.nutrition.reserve > -600
+        if here is not None and not returning and cut_off and fed and scroll is None and not turn.hostiles:
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "find_exit_route"
+            if decision := self.search_promising_site(turn, memory, thorough=True):
+                return decision
         if decision := self.search(turn, memory, returning, allow_unseen=scroll is None):
             return decision
         if scroll is not None:

@@ -3355,3 +3355,39 @@ Still open: starvation, which ended four of the ten losing games in the table.
 Two of those had spent more than 260,000 ticks searching a single floor. Even
 with the sampling fix one floor took 237,000. Black unicorns also remain deadly
 on floors 17 and below.
+
+## Cheaper exploration and a persistent search
+
+Exploration is the largest use of food. On floors 1–14 it takes about 64% of all
+ticks, and 44% of those ticks revealed no new square. Real games vary too much to
+judge small changes to it, so these were measured on generated floors without
+monsters. A local simulator copied the shipped room, corridor, lighting and
+hidden-door rules, and its exploration cost at depth 10 (53,000 ticks) was close
+to recorded games (about 50,000). It has no monsters, items, traps or mazes.
+
+- **Hidden doors lie on middle lines.** The generator joins the centres of
+  neighbouring rooms, so a doorway lies on a room's own middle row or column, or
+  on its neighbour's where the corridor turns inside the room. The bot now
+  weights walls that way. On 124 recorded hidden doors the true one ranked in
+  the top six 90 times, up from 72.
+- **Rooms the player cannot reach** count as new places for a door to lead.
+- **Unreachable search sites are set aside.** A site that takes over 120 steps
+  to approach without a search is skipped for a while.
+- **Leftovers first once the stairs are known.** The bot chose edges near rooms
+  that might hold the stairs even after it had found them. It now takes the
+  closest edges, preferring wide views and small remnants that would be costly
+  to come back for.
+- **Persistent search.** After the likely walls failed, the bot fell back on
+  sweeps that ignored what it knew. It now keeps the same ranking and gives every
+  other wall a small chance, so bad luck at the right wall sends it back there.
+
+| Generated floors | Before | After |
+| --- | --- | --- |
+| Exploration, depth 5 (80 floors) | 39,600 | 37,100 |
+| Exploration, depth 12 (80 floors) | 53,000 | 49,400 |
+| Search, depth 12 (80 floors) | 9,400 | 4,200 |
+| Search, depth 18 (160 floors) | 2,500 | 2,500 |
+
+Values are mean ticks per floor. The search gain at depth 12 comes from one floor
+that fell from 550,000 ticks to 136,000. The other floors did not change, so it
+says little about the average. The exploration floors were not used for tuning.

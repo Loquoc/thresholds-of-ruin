@@ -22,6 +22,10 @@ FIND_CHANCES = (0.617, 0.375, 0.175)
 DEAD_END_WEIGHT = 1.0
 # Below this chance per search the floor plan has no more to say, and the general sweeps take over.
 LEAST_PROMISING_SEARCH = 0.01
+# A thorough search also allows every other wall this chance of hiding a door, so bad luck beside the right wall
+# sends the player back to it in time. It ends only when nothing within reach is worth another look.
+STRAY_DOOR_WEIGHT = 0.005
+LEAST_THOROUGH_SEARCH = 1e-6
 # Site distances are compared in bands of this many steps, so a better site in the same band wins.
 ROOM_BEARING_STEPS = 6
 
@@ -296,11 +300,12 @@ class SearchHistory:
         return {cell.key for cell, _ in memory.reachable(origin) if cell.key in sites}
 
     def promising_site(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset(),
-                       barred: Set[str] = frozenset()) -> str | None:
+                       barred: Set[str] = frozenset(), thorough: bool = False) -> str | None:
         """The square that offers the best chance of finding a hidden door for the time spent reaching it.
 
         One search covers every lit wall in view, so a few searches from the middle of a room come before
-        working along its walls, and each failure lowers the odds of the walls it covered.
+        working along its walls, and each failure lowers the odds of the walls it covered. A thorough search
+        considers every wall within reach, for a floor whose likely places have all failed.
         """
         here = memory.coordinates(turn.cell.key) if turn.cell else None
         if here is None:
@@ -315,6 +320,15 @@ class SearchHistory:
                 ends[key] = walls
                 for wall in walls:
                     weights[wall] = max(weights.get(wall, 0.0), DEAD_END_WEIGHT / len(walls))
+        beside_walls = {}
+        if thorough:
+            for key, (cell, _) in distances.items():
+                walls = [wall.key for wall in memory.adjacent(key) if wall.wall]
+                if walls and key not in ends and not cell.stairs_up and not cell.stairs_down:
+                    beside_walls[key] = walls
+                    for wall in walls:
+                        weights[wall] = max(weights.get(wall, 0.0), STRAY_DOOR_WEIGHT)
+        least_chance = LEAST_THOROUGH_SEARCH if thorough else LEAST_PROMISING_SEARCH
         odds = {wall: weight * self.missed.get(wall, 1.0) for wall, weight in weights.items()}
         best: tuple[float, float, str] | None = None
 
@@ -324,7 +338,7 @@ class SearchHistory:
                 return
             if (covered := self.covered_from.get(key)) is not None:
                 chance = sum(odds.get(wall, 0.0) * rate for wall, rate in covered)
-            if chance < LEAST_PROMISING_SEARCH:
+            if chance < least_chance:
                 return
             candidate = chance / (1 + distances[key][1]), chance, key
             if best is None or candidate > best:
@@ -333,6 +347,8 @@ class SearchHistory:
         for key, walls in ends.items():
             rate = find_chance(1) if distances[key][0].lit else FIND_CHANCES[1]
             offer(key, sum(odds[wall] * rate for wall in walls))
+        for key, walls in beside_walls.items():
+            offer(key, sum(odds[wall] * FIND_CHANCES[1] for wall in walls))
         for room in mapped_rooms(memory, here[0]):
             faces = {}
             for key in room.squares:
