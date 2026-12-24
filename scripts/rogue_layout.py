@@ -19,6 +19,8 @@ Point = tuple[int, int]
 # A known room next door already has some way in, and a side that shows a doorway rarely has another.
 FILLED_SIDE_WEIGHT = 0.03
 OPENED_SIDE_WEIGHT = 0.3
+# How far to trust the exits that the corridor rule predicts over the rest of the same wall.
+SURE_EXIT_WEIGHT = 0.9
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,19 +146,64 @@ def hidden_doorway_walls(memory: FloorMap, component: int) -> frozenset[str]:
     return frozenset(wall for wall, count in votes.items() if 2 * count >= len(layouts))
 
 
-def doorway_weights(memory: FloorMap, component: int) -> dict[str, float]:
-    """How likely each room wall is to hide a doorway, relative to a side facing a slot that shows no room.
+def _center_odds(slot: int, sizes: range) -> tuple[float, ...]:
+    """How often the middle of an unseen room falls on each line of its slot."""
+    odds = [0.0] * slot
+    for size in sizes:
+        starts = range(1, slot - size)
+        for start in starts:
+            odds[start + size // 2] += 1 / len(starts) / len(sizes)
+    return tuple(odds)
 
-    A side carries at most one doorway to each neighbour, so its weight is shared among its walls.
+
+CENTER_COLUMNS = _center_odds(SLOT_WIDTH, range(4, 25))
+CENTER_ROWS = _center_odds(SLOT_HEIGHT, range(3, 6))
+
+
+def _corridor_exits(room: MappedRoom, columns: dict[int, float], rows: dict[int, float],
+                    toward: Point) -> dict[Point, float]:
+    """Where a corridor to a neighbour would cut this room's wall, given where the neighbour's middle may be.
+
+    Corridors join the middles of two rooms with at most one turn. One that turns inside this room leaves along
+    the neighbour's middle line, and any other leaves along this room's own.
+    """
+    middle_x = room.west + (room.east - room.west + 1) // 2
+    middle_y = room.north + (room.south - room.north + 1) // 2
+    dx, dy = toward
+    beyond_x = {-1: room.west - 1, 1: room.east + 1}
+    beyond_y = {-1: room.north - 1, 1: room.south + 1}
+    exits: dict[Point, float] = {}
+    for x, chance in columns.items():
+        if room.west <= x <= room.east and dy:
+            at = x, beyond_y[dy]
+        else:
+            at = beyond_x[1 if x > middle_x else -1], middle_y
+        exits[at] = exits.get(at, 0.0) + chance / 2
+    for y, chance in rows.items():
+        if room.north <= y <= room.south and dx:
+            at = beyond_x[dx], y
+        else:
+            at = middle_x, beyond_y[1 if y > middle_y else -1]
+        exits[at] = exits.get(at, 0.0) + chance / 2
+    return exits
+
+
+def doorway_weights(memory: FloorMap, component: int, reachable: Set[str] | None = None) -> dict[str, float]:
+    """How likely each room wall is to hide a doorway that leads somewhere new.
+
+    Each room can join each neighbouring slot by one corridor. A neighbour the player can already reach is a poor
+    prospect. One it has only seen, perhaps before a teleport, is as good as one it has not.
     """
     layouts = spread_layouts(stair_prospects(memory, component))
     if not layouts:
         return {}
     rooms = mapped_rooms(memory, component)
     weights: dict[str, float] = {}
-    filled = [{room.slot(origin) for room in rooms} for origin in layouts]
+    occupants = [{room.slot(origin): room for room in rooms} for origin in layouts]
+    joined = {id(room) for room in rooms if reachable is None or room.squares & reachable}
     for room in rooms:
         sides: dict[Point, set[str]] = {}
+        walls: dict[Point, str] = {}
         opened: set[Point] = set()
         for key in room.squares:
             _, x, y = memory.coordinates(key)
@@ -167,18 +214,41 @@ def doorway_weights(memory: FloorMap, component: int) -> dict[str, float]:
                 facing = at[1] - x, at[2] - y
                 if cell.wall:
                     sides.setdefault(facing, set()).add(cell.key)
+                    walls[at[1:]] = cell.key
                 else:
                     opened.add(facing)
-        for facing, walls in sides.items():
+        # The middle of a half-seen or oddly shaped area is unknown, so spread its prospects along each side.
+        regular = room.complete and len(room.squares) == (room.east - room.west + 1) * (room.south - room.north + 1)
+        found: dict[str, float] = {}
+        for facing in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             total = 0.0
-            for origin, slots in zip(layouts, filled):
+            factor = (OPENED_SIDE_WEIGHT if facing in opened else 1.0) / len(layouts)
+            for origin, slots in zip(layouts, occupants):
                 column, row = room.slot(origin)
                 beyond = column + facing[0], row + facing[1]
-                if 0 <= beyond[0] < COLUMNS and 0 <= beyond[1] < ROWS:
-                    total += FILLED_SIDE_WEIGHT if beyond in slots else 1.0
-            share = total / len(layouts) * (OPENED_SIDE_WEIGHT if facing in opened else 1.0) / len(walls)
-            for wall in walls:
-                weights[wall] = max(weights.get(wall, 0.0), share)
+                if not (0 <= beyond[0] < COLUMNS and 0 <= beyond[1] < ROWS):
+                    continue
+                neighbor = slots.get(beyond)
+                weight = factor * (FILLED_SIDE_WEIGHT if neighbor is not None and id(neighbor) in joined else 1.0)
+                total += weight
+                if not regular:
+                    continue
+                if neighbor is not None and neighbor.complete:
+                    columns = {neighbor.west + (neighbor.east - neighbor.west + 1) // 2: 1.0}
+                    rows = {neighbor.north + (neighbor.south - neighbor.north + 1) // 2: 1.0}
+                else:
+                    left, top = origin[0] + SLOT_WIDTH * beyond[0], origin[1] + SLOT_HEIGHT * beyond[1]
+                    columns = {left + x: chance for x, chance in enumerate(CENTER_COLUMNS) if chance}
+                    rows = {top + y: chance for y, chance in enumerate(CENTER_ROWS) if chance}
+                for at, chance in _corridor_exits(room, columns, rows, facing).items():
+                    if (wall := walls.get(at)) is not None:
+                        found[wall] = found.get(wall, 0.0) + SURE_EXIT_WEIGHT * weight * chance
+            side = sides.get(facing, ())
+            for wall in side:
+                spread = total * (1 - SURE_EXIT_WEIGHT if regular else 1.0) / len(side)
+                found[wall] = found.get(wall, 0.0) + spread
+        for wall, weight in found.items():
+            weights[wall] = max(weights.get(wall, 0.0), weight)
     return {wall: weight for wall, weight in weights.items() if weight > 0}
 
 

@@ -91,6 +91,9 @@ RECOVERY_RUN_RESERVE = 250
 # A pursuer that drops back or out of sight for a moment does not end the run.
 RECOVERY_RUN_MEMORY_TICKS = 1_500
 MAX_UNSEEN_FLIGHTS = 4
+# Set a search site aside for a while after this many steps toward sites without a search, or once no route leads to it.
+MAX_SEARCH_APPROACH_STEPS = 120
+BARRED_SITE_TICKS = 20_000
 # The share of Health worth spending on a foe that never follows. Breaking off from it costs only a few steps.
 ROOTED_FIGHT_SHARE = 0.75
 REFUSED_STEP_TICKS = 300
@@ -218,6 +221,9 @@ class Adventurer:
 
     last_unseen_attack: tuple[str, int] | None = None
     walk_goal: str | None = None
+    # Search sites that the player could not reach, and the steps taken toward sites since its last search.
+    barred_search_sites: dict[str, int] = field(default_factory=dict)
+    steps_since_search: int = 0
     previous_health: int | None = None
     opponents: OpponentHistory = field(default_factory=OpponentHistory)
     defer_potion_sampling: bool = field(default=False, kw_only=True)
@@ -1884,10 +1890,19 @@ class Adventurer:
         if search is None or turn.hostiles:
             return None
         avoid = self.danger_until.keys() | self.fall_sites | self.hostile_cells_until.keys()
-        site = self.search_history.promising_site(turn, memory, avoid=avoid)
-        if site is None:
-            return None
-        return self.search_at_sites(turn, memory, {site}, search, strict_safe=bool(self.danger_until))
+        for _ in range(4):
+            barred = {key for key, until in self.barred_search_sites.items() if turn.tick < until}
+            site = self.search_history.promising_site(turn, memory, avoid=avoid, barred=barred)
+            if site is None:
+                return None
+            decision = self.search_at_sites(turn, memory, {site}, search, strict_safe=bool(self.danger_until))
+            # A body in the way can turn the player back to other sites each time it comes into view.
+            if decision is not None and self.steps_since_search < MAX_SEARCH_APPROACH_STEPS:
+                self.steps_since_search = 0 if isinstance(decision[0], UseAbility) else self.steps_since_search + 1
+                return decision
+            self.steps_since_search = 0
+            self.barred_search_sites[site] = turn.tick + BARRED_SITE_TICKS
+        return None
 
     def search_at_sites(self, turn: Turn, memory: FloorMap, sites: set[str],
                         search: UseAbility, *, strict_safe: bool = False) -> tuple[Action, str] | None:

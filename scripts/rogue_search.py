@@ -295,7 +295,8 @@ class SearchHistory:
             return set()
         return {cell.key for cell, _ in memory.reachable(origin) if cell.key in sites}
 
-    def promising_site(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset()) -> str | None:
+    def promising_site(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset(),
+                       barred: Set[str] = frozenset()) -> str | None:
         """The square that offers the best chance of finding a hidden door for the time spent reaching it.
 
         One search covers every lit wall in view, so a few searches from the middle of a room come before
@@ -304,9 +305,9 @@ class SearchHistory:
         here = memory.coordinates(turn.cell.key) if turn.cell else None
         if here is None:
             return None
-        weights = doorway_weights(memory, here[0])
         distances = {cell.key: (cell, distance) for cell, distance in
                      memory.reachable(turn.cell.key, avoid=set(avoid) | memory.known_traps)}
+        weights = doorway_weights(memory, here[0], {cell.key for cell, _ in memory.reachable(turn.cell.key)})
         ends = {}
         for key, (cell, _) in distances.items():
             if is_searchable_dead_end(cell, memory):
@@ -319,6 +320,8 @@ class SearchHistory:
 
         def offer(key: str, chance: float) -> None:
             nonlocal best
+            if key in barred:
+                return
             if (covered := self.covered_from.get(key)) is not None:
                 chance = sum(odds.get(wall, 0.0) * rate for wall, rate in covered)
             if chance < LEAST_PROMISING_SEARCH:

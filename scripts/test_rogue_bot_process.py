@@ -2135,11 +2135,14 @@ with campaign(server, scenario, 47, database) as (game, _, _):
         later = run_study("search-pairs", "later", "--at-tick", str(pair["tick"] + 1))
         self.assertEqual(later["pairs"], [])
         self.assertEqual(later["requested_tick"], pair["tick"] + 1)
-        # The player searches three times beside the first wall, then approaches the next one.
-        next_approach = pair["tick"] + 400
-        targeted = run_study("search-pairs", "targeted", "--at-tick", str(next_approach))
+        # The player searches beside the first wall, then approaches the next one. How often it searches is policy.
+        for steps in range(1, 11):
+            next_approach = pair["tick"] + 100 * steps
+            targeted = run_study("search-pairs", f"targeted-{steps}", "--at-tick", str(next_approach))
+            if targeted["pairs"]:
+                break
         self.assertEqual(targeted["pairs"][0]["tick"], next_approach)
-        revisit = run_study("revisit", "replayed", "--positions", str(self.directory / "targeted"))
+        revisit = run_study("revisit", "replayed", "--positions", str(self.directory / f"targeted-{steps}"))
         self.assertEqual(revisit["pairs"], targeted["pairs"])
 
     def test_early_identification_changes_recovery_only_when_the_dose_helps(self):

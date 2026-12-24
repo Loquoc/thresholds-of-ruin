@@ -512,8 +512,53 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(bottom - top, SLOT_HEIGHT - 1)
                 above = sum(weight for (_, y), weight in sides.items() if y == top)
                 below = sum(weight for (_, y), weight in sides.items() if y == bottom)
-                self.assertAlmostEqual(above, 2 / 3, delta=0.05)
-                self.assertAlmostEqual(below, 2 / 3, delta=0.05)
+                self.assertGreater(above, 0.3)
+                self.assertAlmostEqual(above, below, delta=0.05)
+
+    def test_doorways_are_expected_on_the_middle_lines_of_rooms(self):
+        # The interior is nine by four with its middle at (4, 2). A corridor to a neighbour leaves on that row or column unless it turns
+        # inside the room.
+        cells = [*self.room(0, 0, 11, 6), tile(77, 20, wall=True)]
+        memory = memory_of([{**cell, "position": {**cell["position"], "x": cell["position"]["x"] - 1,
+                                                  "y": cell["position"]["y"] - 1}} for cell in cells])
+        weights = {memory.coordinates(key)[1:]: weight for key, weight in doorway_weights(memory, 0).items()}
+        east = {at: weight for at, weight in weights.items() if at[0] == 9}
+        south = {at: weight for at, weight in weights.items() if at[1] == 4}
+        self.assertEqual(max(east, key=east.get), (9, 2))
+        self.assertEqual(max(south, key=south.get), (4, 4))
+        self.assertGreater(south[4, 4], 5 * south[0, 4])
+
+    def test_a_seen_room_out_of_reach_is_still_worth_a_door(self):
+        # A teleport can leave both rooms known with no route between them.
+        cells = [*self.room(0, 0, 11, 6), *self.room(30, 0, 11, 6), tile(77, 20, wall=True)]
+        memory = memory_of([{**cell, "position": {**cell["position"], "x": cell["position"]["x"] - 1,
+                                                  "y": cell["position"]["y"] - 1}} for cell in cells])
+        near = {key for key in memory.cells if not memory.cells[key].wall and memory.coordinates(key)[1] < 15}
+        both = {key for key in memory.cells if not memory.cells[key].wall}
+
+        def facing_the_other_room(reachable):
+            return sum(weight for key, weight in doorway_weights(memory, 0, reachable).items()
+                       if memory.coordinates(key)[1] == 9)
+        # A corridor to the slot below can also leave by the east wall, so some weight remains either way.
+        self.assertGreater(facing_the_other_room(near), 3 * facing_the_other_room(both))
+
+    def test_a_search_site_that_cannot_be_approached_is_set_aside(self):
+        turn, memory = self.searchable_room(lit=False)
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=4)
+        offered = []
+
+        def approach(_turn, _memory, sites, *_args, **_kwargs):
+            offered.append(*sites)
+            return None if len(offered) == 1 else (Move(Direction.WEST), "search")
+
+        with patch.object(player, "ready_search", return_value=object()), \
+                patch.object(player, "search_at_sites", side_effect=approach):
+            self.assertEqual(player.search_promising_site(turn, memory), (Move(Direction.WEST), "search"))
+            self.assertEqual(len(set(offered)), 2)
+            # Walking between sites without ever searching is not progress either.
+            for _ in range(200):
+                player.search_promising_site(turn, memory)
+        self.assertGreater(len(set(offered)), 2)
 
     def test_a_side_that_shows_a_doorway_is_a_poorer_prospect(self):
         # The room fills the squares around the origin, so its east wall stands at x = 5.
