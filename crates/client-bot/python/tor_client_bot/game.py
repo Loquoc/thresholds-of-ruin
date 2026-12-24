@@ -353,7 +353,12 @@ class Turn:
         )
 
     def in_contact(self, creature: Creature, *, from_offset: tuple[int, int, int] = (0, 0, 0)) -> bool:
-        """Whether the observer's translated body touches the creature through disclosed open terrain."""
+        """Whether the observer's translated body touches the creature through disclosed open terrain.
+
+        On one level a diagonal touch needs one clear side, like a diagonal step. Reaching up or down
+        needs every intervening cell clear.
+        """
+        others = self._occupied - set(creature.cells)
         dx, dy, dz = from_offset
         for x, y, z in self.body:
             source = x + dx, y + dy, z + dz
@@ -361,13 +366,15 @@ class Turn:
                 if max(abs(a - b) for a, b in zip(source, target)) != 1:
                     continue
                 corners = product({source[0], target[0]}, {source[1], target[1]}, {source[2], target[2]})
-                if all(
-                    (cell := self._local_map.get(at))
+                clear = [
+                    (cell := self._local_map.get(at)) is not None
                     and not cell.wall
                     and (not cell.door or cell.door.open)
+                    and (source[2] != target[2] or at not in others)
                     for at in corners
                     if at not in (source, target)
-                ):
+                ]
+                if all(clear) or (source[2] == target[2] and any(clear)):
                     return True
         return False
 
@@ -459,11 +466,14 @@ class Turn:
                     yield cell
 
         if dx and dy:
-            for x, y in ((dx, 0), (0, dy)):
-                if (ox + x, oy + y, oz) not in self._local_map or any(
+            # One clear side is enough, as long as the whole body fits through it.
+            if all(
+                (ox + x, oy + y, oz) not in self._local_map or any(
                     cell is None or (cell.door and not cell.door.open) for cell in translated_cells(x, y)
-                ):
-                    return None
+                )
+                for x, y in ((dx, 0), (0, dy))
+            ):
+                return None
         if (ox + dx, oy + dy, oz) not in self._local_map:
             return None
         closed = None

@@ -3710,3 +3710,52 @@ stale tests, not defects: one root cause, three distinct methods, counted once
 each, not per platform or profile. The local process selection for those steps
 did not include these two modules, so CI was the first to run them. The pins
 now read 12, and both modules pass in full.
+
+## Python client diagonals and bot species speeds
+
+Two production defects surfaced while reviewing recorded Rogue-O-Matic games.
+No existing test caught either, so neither counts as natural detection.
+
+The Python client required both sides of a diagonal to be clear for movement,
+remembered routes and melee contact. The server needs only one. The bot walked
+around corners it could cut and did not expect blows that landed across them.
+Four `test_bot_api.BotApiTests` methods had pinned the client's own rule and
+were stale oracles, not evidence of the server's behavior. Their maps now close
+both sides where the test needs a blocked diagonal. New tests cover the
+one-clear-side rule for steps, routes and contact, including a side not yet
+seen. They fail against the previous client at those assertions.
+
+The policy's species table gave seven monsters a speed that disagreed with the
+catalog. `test_rogue_tactics` now compares each listed species' speed, strikes
+and hit dice with `scenarios/rogue/catalog`, so a catalog change cannot leave
+the table behind unnoticed.
+
+Policy tests written for the older retreat rules assert decisions that the
+footwork planner now makes first. Those tests run with the planner abstaining,
+because the rules still decide whenever it does.
+
+## A monster born without Health
+
+One production defect stopped two development campaigns and probably a third.
+[A wandering centaur whose dice rolled no Health](server-bugs.md#a-wanderer-born-without-health-froze-the-clock)
+refused the turn that reached its arrival, and the server repeated that turn
+without end. No existing test caught it, so it does not count as natural
+detection. Roster tests build Rogue's creatures from chosen seeds, and about one
+centaur seed in 2,000 is affected.
+
+Two simulation regressions run 24 seeds of a foe that often rolls no Health,
+through the wandering and floor paths. They failed at the refused birth before
+the fix. They also run each seed under the historical rule and require the same
+game wherever that rule accepted the birth. A session test reproduced the
+endless turn before the refusal limit existed. Two tests inject the refusal,
+because the known way to provoke one is now fixed.
+
+## Bot exploration and unseen bodies
+
+The live bot process tests caught one policy defect before it was committed: a
+bot under attack from an unseen body struck at it while holding a ring or potion
+that would reveal it. One root cause, two failing methods. Two more failures
+were stale oracles. One expected a healthy bot to run from an unseen attacker,
+which it now fights; the test keeps that expectation for an injured bot, and a
+new one covers the healthy case. The other checks the food budget at a stair and
+now starts after the rest of the floor has stopped attracting the player.

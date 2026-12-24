@@ -261,8 +261,10 @@ flytrap once failed with `InvalidPlan` when the flytrap's Clutch resolved first.
 It no longer reproduces in 2,000 study encounters. A process test now requires
 a held adventurer to attack after the Clutch with no failed turn; see the
 [server bug register](../development/server-bugs.md#a-held-adventurers-melee-failed-after-a-flytrap-clutch).
-Since archive v98 a failed AI turn discards its admission and pauses autonomy
-rather than retrying the same queued choice.
+Since archive v98 an AI turn that cannot be recorded discards its admission and
+pauses autonomy rather than retrying the same queued choice. A choice that the
+simulation refuses becomes a Wait; see
+[a wanderer born without Health](../development/server-bugs.md#a-wanderer-born-without-health-froze-the-clock).
 
 ## Layer 2: run-shape targets
 

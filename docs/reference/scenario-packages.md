@@ -833,6 +833,11 @@ floor-order or global-counter parity. Explicit named wizard births do not advanc
 this first-entry history; wandering/create-monster births remain without stock.
 No new counter or inventory field is stored.
 
+A creature is always born alive. When its Hit Dice roll no more than its Health
+penalties take away, the roll is replaced by the next one from the birth's own
+stream. An author can still write penalties that no roll outweighs. Such a
+creature is refused at floor entry and never arrives as a wanderer.
+
 No death roll, replacement stock, species switch or extra inventory ledger exists.
 Initial and later entries both discard the whole candidate on construction,
 identity, decision-capacity or Store failure; legal-cell exhaustion alone remains

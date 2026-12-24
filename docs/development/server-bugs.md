@@ -392,6 +392,55 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+### A wanderer born without Health froze the clock
+
+**Fixed two Rogue-O-Matic campaigns that stopped with no activity and no
+notice.** On revision `7759d323`, seed 82008 stopped at tick 655,508 and seed
+82026 at tick 878,902, each during a decision the player never received.
+Replaying each trace's recorded actions on a fresh server stopped at the same
+tick, so timing and load play no part. As with seed 4104, the server refused one
+monster's turn, recorded `IntentionFailed { cause: Simulation }`, left the clock
+alone and chose the same monster again.
+
+The monster's own action was sound. Its turn also carried the clock to the next
+wandering arrival, a centaur. A centaur rolls five Hit Dice, the first at its
+maximum, and its species takes 15 Health away. The other four dice came up so
+low that nothing was left. Configuring a dead creature returns
+`BuildError::InvalidDefinition`, which rolled back the whole turn, with the
+arrival still due. About one centaur in 2,000 rolls this way. Vampires, dragons
+and phantoms can too, but more rarely. When the player's own action reaches such
+an arrival, every action that spends time is refused instead. Floor population
+used the same construction, so an unlucky roll there would refuse a staircase
+for good.
+
+Four changes keep a refusal from holding the clock:
+
+- A population birth that rolls no Health is rolled again from its own stream.
+  A first roll with any Health is unchanged.
+- A wandering arrival that still cannot be created is skipped, and the next one
+  is scheduled as usual. It no longer refuses the turn that reached it.
+- An AI action that the simulation refuses becomes a Wait within the same turn.
+  A refusal changes nothing, so the same choice would otherwise repeat.
+- If one actor's turns are still refused 32 times at one tick, the server pauses
+  autonomy and sends "Autonomous action failed; simulation paused." The player's
+  next action or Continue tries again. Before this, only a turn that could not
+  be recorded paused autonomy.
+
+Checkpoint validation and journal replay verify a recorded failure under the
+rules it was recorded under. On copies of both saves the fixed server opened
+the journal, resolved the stuck turn and played 25 player waits. Each save was
+then opened again and played 25 more, with no refused turn. The regressions are
+`a_wanderer_whose_rolls_leave_no_health_is_rolled_again`,
+`a_floor_foe_whose_rolls_leave_no_health_is_rolled_again`,
+`a_wanderer_that_can_never_live_is_skipped_without_refusing_the_turn`,
+`a_refused_ai_action_becomes_a_wait_so_the_clock_moves_on`,
+`a_wanderer_that_cannot_be_born_does_not_stop_the_clock` and
+`an_ai_turn_refused_repeatedly_pauses_autonomy_and_tells_the_player`.
+
+A human action that reaches some other broken world event is still refused each
+time, with an ordinary failed-action status. Only wandering arrivals are
+isolated from the turn that reaches them.
+
 ### Seed 4105 times out observing the floor after a confirmed ascent
 
 On the format-83 Windows debug server built from the merged main at

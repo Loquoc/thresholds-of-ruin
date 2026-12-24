@@ -117,6 +117,26 @@ impl PreparedAction {
     }
 }
 
+/// Which AI actions a unit test makes the simulation refuse.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum RefusedAiActions {
+    None,
+    AllButWait,
+    All,
+}
+#[cfg(test)]
+impl RefusedAiActions {
+    fn refuses(self, action: &Action) -> bool {
+        self == Self::All || (self == Self::AllButWait && *action != Action::Wait)
+    }
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REFUSED_AI_ACTIONS: std::cell::Cell<RefusedAiActions> =
+        const { std::cell::Cell::new(RefusedAiActions::None) };
+}
+
 impl Game {
     /// Apply one valid action atomically. Invalid original requests are free;
     /// a confused stay or obstructed sample pays the validated movement cost.
@@ -239,6 +259,11 @@ impl Game {
     /// Choose and execute an admitted AI decision in one uninterrupted call.
     /// Every paid preparation receives its issued admission identity. Replay
     /// validates recorded actions through the same ordinary action boundary.
+    ///
+    /// A refused action spends no time and changes nothing, so the same actor
+    /// would choose it again forever. The actor waits instead, which keeps the
+    /// clock moving. Only a turn that cannot even wait is refused.
+    /// Verifying a recorded failure keeps the rule it was recorded under.
     pub(crate) fn act_ai_with_intention(
         &mut self,
         id: ActorId,
@@ -248,6 +273,38 @@ impl Game {
             return Err(GameError::NotActorsTurn);
         }
         let ordinary_scenes = crate::diagnostics::work_counts().ordinary_scenes;
+        let decision = self
+            .choose_executable_ai(id)?
+            .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
+        if self.replaying_intention_failure || decision.action == Action::Wait {
+            return self.execute_ai_decision(id, intention, decision, ordinary_scenes);
+        }
+        self.execute_ai_decision(id, intention, decision, ordinary_scenes)
+            .or_else(|refusal| {
+                // The refusal changed nothing, so this is the same decision.
+                let mut wait = self.choose_executable_ai(id)?.ok_or(refusal)?;
+                wait.action = Action::Wait;
+                wait.plan = None;
+                wait.numeric_budget_refusal = false;
+                wait.enter_lair_sleep = false;
+                wait.blocked = true;
+                wait.tactic = None;
+                self.execute_ai_decision(id, intention, wait, ordinary_scenes)
+                    .map_err(|_| refusal)
+            })
+    }
+
+    fn execute_ai_decision(
+        &mut self,
+        id: ActorId,
+        intention: crate::IntentionId,
+        decision: crate::ai::AiDecision,
+        ordinary_scenes: usize,
+    ) -> Result<(Action, ActionOutcome), GameError> {
+        #[cfg(test)]
+        if REFUSED_AI_ACTIONS.with(|refused| refused.get().refuses(&decision.action)) {
+            return Err(GameError::InvalidLocation);
+        }
         let crate::ai::AiDecision {
             action,
             ai,
@@ -257,9 +314,7 @@ impl Game {
             enter_lair_sleep,
             blocked,
             tactic,
-        } = self
-            .choose_executable_ai(id)?
-            .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
+        } = decision;
         let committed = self.classify_ai_decision(id, &action, &ai, &behavior, blocked, tactic);
         if self.chosen_ai_escape(id, &action, Some(&ai)) {
             let Action::Move(direction) = action else {

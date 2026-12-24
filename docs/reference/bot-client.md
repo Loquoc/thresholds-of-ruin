@@ -149,6 +149,11 @@ closes admission before the next picture necessarily replaces the prompt.
   When several destinations are eligible, `memory.route_avoiding_traps(turn, goals)`
   returns the first action and the selected destination key, or `None` if no
   trap-free approach exists.
+  A diagonal step needs only one of its two sides clear, matching the server.
+  An unseen side counts as unknown, so one side seen clear is enough to route through.
+  Use `memory.travel_costs(turn, avoid=cells)` to compare many destinations at once.
+  It maps each reachable square to its trap-free cost from here, at 10 per
+  cardinal and 14 per diagonal step.
   Use `memory.toward_unexplored(turn, avoid=dangerous_cells)` to explore.
   It prefers an unvisited cell bordering unknown terrain, then any reachable
   unvisited floor cell. It returns a move, a door-opening action, or `None`
@@ -295,6 +300,7 @@ the decision to stand and fight to the caller when every known step keeps
 the foe as close or moves closer. Against several enemies, count
 `turn.in_contact(foe, from_offset=step.offset)` for each candidate direction
 to find a step that leaves fewer opponents in melee reach.
+Two bodies on a diagonal are in contact when either side between them is clear.
 
 The `turn.health` and `turn.recovery` properties describe current health
 and its recovery clock. For an injured player, `turn.recovery.ticks_to_regain(2)`

@@ -181,6 +181,51 @@ fn multi_member_foe_fixture(activation: bool) -> Scenario {
     scenario
 }
 
+/// Living first-floor rats, and a wanderer whose Health penalty no roll can
+/// outweigh. It is due at tick 500 and can never arrive.
+pub(crate) fn impossible_wanderer_fixture() -> Scenario {
+    let mut scenario = multi_member_foe_fixture(true);
+    let original = scenario.package.as_ref().unwrap();
+    let mut source = serde_json::to_value(&original.manifest).unwrap();
+    source["characters"].as_array_mut().unwrap().truncate(1);
+    let mut species = source["creatures"]["species"]["cave_rat"].clone();
+    species["modifiers"].as_array_mut().unwrap().push(json!({
+        "scope":"always",
+        "op":{"kind":"add","stat":{"kind":"health"},"value":-1000}
+    }));
+    source["creatures"]["species"]["shadow_rat"] = species;
+    let mut shadow = source["archetypes"]["rat"].clone();
+    shadow["creature"]["species"] = json!("shadow_rat");
+    source["archetypes"]["shadow"] = shadow;
+    let activation = &mut source["floor_activation"];
+    let stages = activation["profiles"]["baseline"]["stages"]
+        .as_array_mut()
+        .unwrap();
+    stages[2]["bands"][0]["depth"]["minimum"] = json!(1);
+    let mut wanderers = stages[2].clone();
+    wanderers["id"] = json!("wanderers");
+    wanderers["count"] = json!([0, 0]);
+    wanderers["bands"][0]["choices"][0]["archetype"] = json!("shadow");
+    stages.push(wanderers);
+    activation["wandering"] = json!({
+        "stage_id":"wanderers","excluded_wandering_content":[],
+        "initial_delay":[500,500],"retry_ticks":100,
+        "chance":{"numerator":1,"denominator":1},"living_cap":null
+    });
+    scenario.package = Some(Arc::new(
+        Package::from_parts_scripted(
+            serde_json::from_value(source).unwrap(),
+            vec![],
+            &original.rules_source,
+            original.scripts.clone(),
+        )
+        .unwrap(),
+    ));
+    let streaming = scenario.streaming.as_mut().unwrap();
+    streaming.active_radius = streaming.load_radius;
+    scenario
+}
+
 fn authority(engine: &Engine) -> Value {
     let mut shared = tor_simulation::checkpoint::SharedState::default();
     let game = engine.game.checkpoint(&mut shared);
