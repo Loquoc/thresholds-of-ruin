@@ -524,8 +524,12 @@ class AsciiInteractionProcesses(ProcessTestCase):
                 frame = self.key(window, "enter", wait_for_admission=True)
             else:
                 frame = self.key(window, "right", wait_for_admission=True)
-            if quantities(frame) != remaining:
-                frame = wait_for(lambda f: quantities(f) == remaining and f["can_admit_intention"])
+            # The arrow leaves before recovery ends, and another creature's turn can show that moment.
+            def settled(f):
+                return quantities(f) == remaining and int(view(f)["combat"]["recovery_remaining"]) == 0
+
+            if not settled(frame):
+                frame = wait_for(lambda f: settled(f) and f["can_admit_intention"])
             self.assertGreater(int(view(frame)["tick"]), int(view(before)["tick"]))
             self.assertIsNone(frame["weapon_preview"], "direction must not open a confirmation")
             self.assertIsNone(frame["projectile_selection"])

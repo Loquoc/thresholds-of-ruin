@@ -57,6 +57,22 @@ class ReferenceTargets(unittest.TestCase):
         self.assertIsNone(aquator.foe_actions_to_kill, "zero-damage contact never kills")
         self.assertEqual(rows["E"].signature_per_action, 0)
 
+    def test_a_duel_counts_wins_and_attacks(self):
+        sure, never = {1: Fraction(1)}, {0: Fraction(1)}
+        one, three = {1: Fraction(1)}, {3: Fraction(1)}
+        # Certain one-Health kills: whoever swings first wins.
+        self.assertEqual(targets.duel(one, sure, one, sure), (0.5, 1.0))
+        self.assertEqual(targets.duel(one, sure, one, sure, player_first=True), (1.0, 0.0))
+        # A harmless foe loses, one reply behind when struck first.
+        wins, tempo = targets.duel(three, sure, one, never, player_first=True)
+        self.assertEqual(wins, 1.0)
+        self.assertAlmostEqual(tempo, 2 / 3)
+
+    def test_the_gaze_is_one_save_per_meeting(self):
+        medusa = next(row for row in targets.targets() if row.glyph == "M")
+        self.assertAlmostEqual(medusa.signature_per_action,
+                               1 - float(targets.save_chance(medusa.player_level, targets.SAVE_MAGIC)))
+
     def test_report_is_strict_json(self):
         output = io.StringIO()
         with redirect_stdout(output):

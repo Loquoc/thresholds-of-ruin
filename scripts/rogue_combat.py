@@ -159,38 +159,39 @@ class SpeciesThreat:
     burst: int
     speed: int = 1
     heavy: bool = False
+    quick: bool = False  # answers a blow with a short wind-up and a long recovery
 
 
 # Public Rogue catalog profiles derived from scenarios/rogue/catalog/creatures.toml.
 # Physical armor reduction applies once per strike.
 SPECIES_THREAT: dict[str, SpeciesThreat] = {
-    "emu": SpeciesThreat(1, 3, speed=1),
-    "bat": SpeciesThreat(1, 3, speed=1),
+    "emu": SpeciesThreat(1, 3, speed=2),
+    "bat": SpeciesThreat(1, 3, speed=5, quick=True),
     "snake": SpeciesThreat(1, 4, speed=2),
-    "kestrel": SpeciesThreat(1, 4, speed=1),
-    "zombie": SpeciesThreat(1, 6, speed=0),
-    "rattlesnake": SpeciesThreat(1, 6, speed=1),
-    "wraith": SpeciesThreat(1, 6, speed=2),
-    "orc": SpeciesThreat(1, 6, speed=1),
-    "hobgoblin": SpeciesThreat(1, 7, speed=1),
+    "kestrel": SpeciesThreat(1, 4, speed=5),
+    "zombie": SpeciesThreat(1, 6, speed=2),
+    "rattlesnake": SpeciesThreat(1, 6, speed=5),
+    "wraith": SpeciesThreat(1, 6, speed=2, quick=True),
+    "orc": SpeciesThreat(1, 6, speed=2),
+    "hobgoblin": SpeciesThreat(1, 7, speed=2),
     "vampire": SpeciesThreat(1, 10, speed=2, heavy=True),
     "quagga": SpeciesThreat(2, 11, speed=2),
-    "yeti": SpeciesThreat(2, 12, speed=1),
-    "xeroc": SpeciesThreat(1, 13, speed=1),
-    "phantom": SpeciesThreat(1, 13, speed=2),
-    "centaur": SpeciesThreat(3, 15, speed=1),
+    "yeti": SpeciesThreat(2, 12, speed=2, quick=True),
+    "xeroc": SpeciesThreat(1, 13, speed=2, quick=True),
+    "phantom": SpeciesThreat(1, 13, speed=3, quick=True),
+    "centaur": SpeciesThreat(3, 15, speed=2, quick=True),
     "griffin": SpeciesThreat(2, 25, speed=2, heavy=True),
-    "jabberwock": SpeciesThreat(2, 26, speed=1, heavy=True),
-    "troll": SpeciesThreat(3, 26, speed=1, heavy=True),
+    "jabberwock": SpeciesThreat(2, 26, speed=2, heavy=True, quick=True),
+    "troll": SpeciesThreat(3, 26, speed=2, heavy=True),
     "black unicorn": SpeciesThreat(3, 32, speed=3, heavy=True),
-    "dragon": SpeciesThreat(3, 34, speed=1, heavy=True),
-    "medusa": SpeciesThreat(3, 35, speed=1, heavy=True),
+    "dragon": SpeciesThreat(3, 34, speed=2, heavy=True),
+    "medusa": SpeciesThreat(3, 35, speed=2, heavy=True),
     # Non-damaging or utility specials (speed still informs pursuit geometry).
-    "ice monster": SpeciesThreat(0, 0, speed=0),
+    "ice monster": SpeciesThreat(0, 0, speed=2, quick=True),
     "venus flytrap": SpeciesThreat(0, 0, speed=0),
-    "aquator": SpeciesThreat(0, 0, speed=1),
-    "nymph": SpeciesThreat(0, 0, speed=3),
-    "leprechaun": SpeciesThreat(0, 0, speed=2),
+    "aquator": SpeciesThreat(0, 0, speed=2),
+    "nymph": SpeciesThreat(0, 0, speed=2, quick=True),
+    "leprechaun": SpeciesThreat(0, 0, speed=3, quick=True),
 }
 
 
@@ -200,36 +201,37 @@ class MeleeProfile(NamedTuple):
     hit_dice: int
     strikes: tuple[tuple[int, int], ...]
     special: float = 0
+    health_die: int = 8
 
 
 # Hit dice and strikes come from scenarios/rogue/catalog. test_rogue_tactics checks that they still match.
 MELEE_PROFILES: dict[str, MeleeProfile] = {
-    "emu": MeleeProfile(1, ((1, 3),)),
-    "bat": MeleeProfile(1, ((1, 3),)),
+    "emu": MeleeProfile(1, ((1, 2),)),
+    "bat": MeleeProfile(1, ((1, 2),)),
     "snake": MeleeProfile(1, ((1, 3),)),
     "kestrel": MeleeProfile(1, ((1, 4),)),
     "ice monster": MeleeProfile(1, (), special=6),
-    "rattlesnake": MeleeProfile(2, ((1, 6),), special=5),
-    "hobgoblin": MeleeProfile(2, ((1, 8),)),
-    "zombie": MeleeProfile(2, ((1, 8),)),
-    "orc": MeleeProfile(2, ((1, 8),)),
-    "quagga": MeleeProfile(3, ((1, 5), (1, 5))),
-    "leprechaun": MeleeProfile(3, ((1, 5),), special=2),
-    "nymph": MeleeProfile(3, (), special=6),
-    "yeti": MeleeProfile(4, ((1, 6), (1, 6))),
-    "centaur": MeleeProfile(5, ((1, 2), (1, 5), (1, 5))),
-    "wraith": MeleeProfile(5, ((1, 6),), special=10),
-    "aquator": MeleeProfile(5, (), special=8),
-    "troll": MeleeProfile(6, ((1, 8), (1, 8), (2, 6))),
-    "black unicorn": MeleeProfile(7, ((1, 9), (1, 9), (2, 9))),
-    "xeroc": MeleeProfile(7, ((4, 4),)),
-    "vampire": MeleeProfile(8, ((1, 10),), special=10),
-    "medusa": MeleeProfile(8, ((3, 4), (3, 4), (2, 5))),
-    "phantom": MeleeProfile(8, ((4, 4),)),
-    "venus flytrap": MeleeProfile(8, (), special=6),
-    "dragon": MeleeProfile(10, ((1, 8), (1, 8), (3, 10))),
-    "griffin": MeleeProfile(13, ((4, 3), (3, 5))),
-    "jabberwock": MeleeProfile(15, ((2, 12), (2, 4))),
+    "rattlesnake": MeleeProfile(1, ((1, 6),), special=5),
+    "hobgoblin": MeleeProfile(1, ((1, 8),)),
+    "zombie": MeleeProfile(1, ((1, 8),), health_die=12),
+    "orc": MeleeProfile(1, ((1, 8),)),
+    "quagga": MeleeProfile(2, ((1, 5), (1, 5))),
+    "leprechaun": MeleeProfile(3, (), special=2, health_die=6),
+    "nymph": MeleeProfile(2, (), special=6, health_die=6),
+    "yeti": MeleeProfile(2, ((1, 6), (1, 6))),
+    "centaur": MeleeProfile(4, ((1, 2), (1, 5), (1, 5))),
+    "wraith": MeleeProfile(2, ((1, 6),), special=10, health_die=12),
+    "aquator": MeleeProfile(3, (), special=8),
+    "troll": MeleeProfile(4, ((1, 8), (1, 8), (2, 6))),
+    "black unicorn": MeleeProfile(4, ((1, 9), (1, 9), (2, 9)), health_die=10),
+    "xeroc": MeleeProfile(5, ((4, 4),)),
+    "vampire": MeleeProfile(4, ((1, 10),), special=10, health_die=12),
+    "medusa": MeleeProfile(6, ((3, 4), (3, 4), (2, 5))),
+    "phantom": MeleeProfile(3, ((4, 4),), health_die=12),
+    "venus flytrap": MeleeProfile(6, (), special=6),
+    "dragon": MeleeProfile(6, ((1, 8), (1, 8), (3, 10)), health_die=12),
+    "griffin": MeleeProfile(7, ((4, 3), (3, 5)), health_die=10),
+    "jabberwock": MeleeProfile(10, ((2, 12), (2, 4))),
 }
 STRIKE_CHANCE = 0.55
 
@@ -320,18 +322,30 @@ class OpponentHistory:
         return STRIKE_CHANCE * (sum(blows) + profile.special)
 
     def attacks_to_kill(self, foe: Creature, hit_chance: float, *, depth: int) -> float:
-        """Expected swings to finish a foe, from its published hit dice and visible wounds."""
+        """Expected swings to finish a foe, from its published hit dice and visible wounds.
+
+        The first Hit Die is maximum, later ones average, and Strength adds about two; a mace blow
+        averages six. The arena encounter study measures the same counts within about a blow.
+        """
         from tor_client_bot import Injury
 
         profile = None if self.hallucinating else MELEE_PROFILES.get(foe.name.casefold())
-        hit_dice = profile.hit_dice if profile is not None else 1 + depth / 3
+        hit_dice, die = (profile.hit_dice, profile.health_die) if profile is not None else (1 + depth / 3, 8)
+        health = die + (hit_dice - 1) * (die + 1) / 2 + 2
         remaining = {Injury.WOUNDED: 0.75, Injury.BADLY_WOUNDED: 0.45, Injury.NEAR_DEATH: 0.2}.get(foe.injury, 1.0)
-        return max(1.0, (0.6 + 0.65 * hit_dice) * remaining) / hit_chance
+        return max(1.0, (0.4 + health / 6) * remaining) / hit_chance
 
     @staticmethod
     def species_speed(foe: Creature) -> int:
         profile = SPECIES_THREAT.get(foe.name.casefold())
         return profile.speed if profile is not None else 1
+
+    @staticmethod
+    def species_timing(foe: Creature):
+        from rogue_tactics import timing_for_speed
+
+        profile = SPECIES_THREAT.get(foe.name.casefold(), SpeciesThreat(1, 0))
+        return timing_for_speed(profile.speed, quick=profile.quick)
 
     @staticmethod
     def is_heavy_threat(foe: Creature) -> bool:

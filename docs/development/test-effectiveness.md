@@ -3759,3 +3759,23 @@ were stale oracles. One expected a healthy bot to run from an unseen attacker,
 which it now fights; the test keeps that expectation for an injured bot, and a
 new one covers the healthy case. The other checks the food budget at a stair and
 now starts after the rest of the floor has stopped attracting the player.
+
+## Species rebuilt from Hit Dice
+
+Rebuilding the Rogue species gave their attacks the adventurer's 72-tick tempo.
+That exposed fixtures which had pinned the old one, not production defects. Six
+process methods needed changes. The repeated Flytrap hold expected a strike every
+200 ticks and outlived its level-one adventurer. The Medusa variant expected one
+move after her gaze. The two Xeroc touches sent the same adventurer against a
+level-12 mimic. The tutorial's trap search depended on a seed whose passive roll
+missed the trap.
+
+The sixth, the ASCII quiver test, had a race: it began the next aim while the
+last shot was still recovering. Neither `can_admit_intention` nor
+`character_ready` means that recovery is over. Another creature's turn can
+publish that moment, so the test now waits for `recovery_remaining` to reach
+zero. It passed 25 consecutive runs after failing about a third.
+
+The encounter study had its own blind spot. Per-blow ratios were in band while
+foes swung as rarely as a tenth as often as Rogue's, so fights were far too easy.
+It now also judges attack tempo and win rate.

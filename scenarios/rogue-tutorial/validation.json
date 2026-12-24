@@ -1,22 +1,22 @@
 {
   "validator": "tor-scenario-53",
   "ruleset": "interactions-v74",
-  "ruleset_hash": "90b2dc1b96592789892a0bc0c50fd565b3169bbb805b97faa7fec74f598d273e",
+  "ruleset_hash": "6526aa7a51626595189180442852370bb90d32d9a752eec312cac7b980d9c290",
   "ruleset_dependencies": {
     "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
   },
-  "content_hash": "3ab1402ad49a8e3cdd3624ab21d8e20c2d79ba4f591e42c72f5956fab70fd265",
+  "content_hash": "b617e913e55babc0440b16254bca706e8a3b46383c049ee11fe4e6f48b6c32ab",
   "files": {
-    "catalog/actors.toml": "a1a3f02c962cbf6cec6e454c665607f69ba5a675773674947953964cd4a72d69",
-    "catalog/bodies.toml": "52555c3c9e589aad0c7f59f0470aa7c4444ac1d87010617dcd92ae4d449534ba",
-    "catalog/creatures.toml": "b3b7c0ae1f6872f834d8ad4039248f429c4eb0e2c8d7b1f5db6b30c17d7a6bba",
+    "catalog/actors.toml": "04d29505c546952630818e735c8358cc3c12b75d444d4e2ff7d3a0e3fada6c98",
+    "catalog/bodies.toml": "7e8b8a9576faae0dca1e1bdef9611342d38ca765d7deb5aad0f1e9ad654a9c37",
+    "catalog/creatures.toml": "cf116bdf3e60a1a9440f281ab632578f46762abf86af4f8262766086bed6df87",
     "catalog/items.toml": "6e0ab77a8ca01c4e779e6b959b9c74f1547b7801dee59595aed9de7304a57190",
     "index.json": "cfc1791801ae60c812d1963113a0d33610903d265d62a8d83bdffcbd2fe5f341",
-    "rules.toml": "1aea34f79516b06e0500f345064908583290778e39d5adc2a5470a663db6e277",
+    "rules.toml": "d66d18ffc615c2814e7b25263b18b8d091903f35c19a41c0f1d31c92b54f150b",
     "scenario.toml": "ad84539f769200cb0d9ba9e2217d58584ee2d785ed0c9459e2eb32fa0bd3b008",
     "scripts/lessons.luau": "e8d275d9831b5183316c5885568692af1cf7ea4c346405fedf0d9ce70ec46c6e"
   },
   "regions": 6,
-  "model_hash": "7cbd1e7edd23bc33492529381342ee7d54cc55bc88f6043e2debb3f1bb38025e",
+  "model_hash": "4c2ed36529f445a01128aba1df78bb86238db5b25074cc6a8e5dcc4e5f1e3f3b",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

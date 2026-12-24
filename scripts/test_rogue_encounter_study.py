@@ -8,8 +8,8 @@ import unittest
 import rogue_encounter_study as study
 
 
-def participant(actor, checks, hits, damage, maximum, effects=None):
-    return {"actor": str(actor), "attack_checks": str(checks), "hits": str(hits),
+def participant(actor, checks, hits, damage, maximum, effects=None, dead=False):
+    return {"final_state": {"dead": dead}, "actor": str(actor), "attack_checks": str(checks), "hits": str(hits),
             "damage_dealt": str(damage), "initial": {"maximum_health": str(maximum)},
             "effects": {name: {"applications": str(count)} for name, count in (effects or {}).items()}}
 
@@ -45,6 +45,29 @@ class EncounterPackages(unittest.TestCase):
         self.assertEqual(measured["foe_damage_per_action"], 6 * 2 / 6)
         self.assertEqual(measured["player_actions_to_kill"], 8 / 3)
         self.assertEqual(measured["foe_actions_to_kill"], 20 / 2)
+
+    def test_measure_reports_tempo_and_decided_wins(self):
+        reports = [{"participants": [participant(1, 4, 2, 10, 20), participant(3, 6, 3, 6, 8, dead=True)]},
+                   {"participants": [participant(1, 6, 2, 8, 20, dead=True), participant(3, 9, 0, 0, 8)]},
+                   # A thief that got away decides nothing but still swung.
+                   {"participants": [participant(1, 0, 0, 0, 20), participant(3, 0, 0, 0, 8)]}]
+        measured = study.measure(reports, 1, 3, foe_strikes=3)
+        self.assertAlmostEqual(measured["attack_tempo"], (15 / 3) / 10)
+        self.assertEqual(measured["win_rate"], 0.5)
+        undecided = study.measure(reports[2:], 1, 3, foe_strikes=1)
+        self.assertIsNone(undecided["win_rate"])
+
+    def test_a_gaze_is_measured_per_encounter(self):
+        reports = [{"participants": [participant(1, 4, 2, 10, 20), participant(3, 9, 3, 6, 8, {"gaze": count})]}
+                   for count in (1, 0)]
+        measured = study.measure(reports, 1, 3, 3, signature=("gaze",), per_encounter=True)
+        self.assertEqual(measured["signature_per_action"], 0.5)
+
+    def test_win_rates_are_judged_by_difference(self):
+        target = next(row for row in study.reference.targets() if row.glyph == "G")
+        for wins, within in ((target.win_rate + 0.14, True), (target.win_rate + 0.16, False)):
+            measured = {metric: None for metric in study.METRICS} | {"win_rate": wins}
+            self.assertIs(study.compare(target, measured, 0.35)["win_rate"]["within"], within)
 
     def test_signature_effects_are_pooled_per_foe_action(self):
         reports = [{"participants": [participant(1, 4, 2, 10, 20),
@@ -149,7 +172,7 @@ class EncounterProcess(unittest.TestCase):
             report = study.study(Path(output), binaries / ("tor-scenario" + suffix),
                                  binaries / ("tor-arena" + suffix), [0], "K")
         [row] = report["species"]
-        self.assertEqual(row["encounters"], 2)
+        self.assertEqual(row["encounters"], len(study.PLACEMENTS))
         self.assertGreater(row["counts"]["player_checks"], 0)
         self.assertIsNotNone(row["comparison"]["player_hit"]["measured"])
 
@@ -160,7 +183,7 @@ class EncounterProcess(unittest.TestCase):
             report = study.study(Path(output), binaries / ("tor-scenario" + suffix),
                                  binaries / ("tor-arena" + suffix), [0], "F")
         [row] = report["species"]
-        self.assertEqual(row["encounters"], 2 * study.EXTRA_SEEDS["F"])
+        self.assertEqual(row["encounters"], len(study.PLACEMENTS) * study.EXTRA_SEEDS["F"])
         self.assertFalse([outcome for outcome in row["outcomes"] if outcome.startswith("failure")])
         self.assertGreater(row["counts"]["foe_checks"], 0)
 
@@ -175,10 +198,10 @@ class EncounterProcess(unittest.TestCase):
         adventurer = str(manifest["characters"][0]["id"])
         held_then_attacking = failed = 0
         with tempfile.TemporaryDirectory(dir=study.ROOT / "target") as output:
-            for mirrored in (False, True):
-                directory = Path(output) / ("mirrored" if mirrored else "forward")
+            for placement in study.PLACEMENTS:
+                directory = Path(output) / placement
                 package, region = study.encounter(manifest, actors, "F", target.player_level,
-                                                  mirrored, target.depth)
+                                                  placement, target.depth)
                 study.write_package(directory, package, region, binaries / ("tor-scenario" + suffix))
                 for seed in range(study.EXTRA_SEEDS["F"]):
                     report = study.run(binaries / ("tor-arena" + suffix), directory, seed,
@@ -235,7 +258,7 @@ class EncounterProcess(unittest.TestCase):
             report = study.study(Path(output), binaries / ("tor-scenario" + suffix),
                                  binaries / ("tor-arena" + suffix), [0], "O")
         [row] = report["species"]
-        self.assertEqual(row["encounters"], 2 * study.EXTRA_SEEDS["O"])
+        self.assertEqual(row["encounters"], len(study.PLACEMENTS) * study.EXTRA_SEEDS["O"])
         self.assertFalse([outcome for outcome in row["outcomes"] if outcome.startswith("failure")])
         self.assertGreater(row["counts"]["foe_checks"], 0)
 

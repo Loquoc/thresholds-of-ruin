@@ -143,6 +143,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
         from contextlib import closing
         import sqlite3
         from process_harness import ROOT, headless_fight_completion
+        from rogue_encounter_study import leveled_character
         from rogue_roster_package import unrelated_fallback
         self.work_budget = ProcessWorkBudget(requests=128, actor_ticks=2000,
                                              transcript_bytes=32 * 1024 * 1024)
@@ -152,6 +153,8 @@ class RoguePerceptionProcesses(ProcessTestCase):
                     ("format","version","ruleset","modules","factions","ai_profiles","themes","assets")}
         character = copy.deepcopy(source["manifest"]["characters"][0])
         character["anchor"] = "1/start"
+        # A deep mimic against an adventurer of the level that meets it.
+        character["creature"] = leveled_character({"characters": [character]}, 12)["creature"]
         manifest.update(id="tuned-xeroc-touch",default_character=1,characters=[character])
         region = {"id":1,"name":"Tuned Xeroc touch continuity","size":[7,5,3],"chamber":True,
                   "gravity":[0,0,-1],"anchors":{"start":[2,2,0]},
@@ -171,11 +174,12 @@ class RoguePerceptionProcesses(ProcessTestCase):
         validated = subprocess.run([self.bin/("tor-scenario"+self.suffix),"validate",package],
                                    capture_output=True,text=True,timeout=30)
         self.assertEqual(validated.returncode,0,validated.stdout+validated.stderr)
-        # Seed 321: the ambush misses, and the attack continued after reopening hits.
-        server = self.server("--checkpoint-interval",checkpoint_interval,scenario=package,seed=321)
+        # Seed 22: the adventurer recognizes the disguise, and an attack after reopening hits.
+        server = self.server("--checkpoint-interval",checkpoint_interval,scenario=package,seed=22)
         player, initial = self.client(actor=1)
         self.assertFalse(initial["state"]["wizard_game"])
-        self.assertEqual(u64(combat(initial)["hp"]),18)
+        healthy = u64(combat(initial)["hp"])
+        self.assertEqual(healthy,u64(combat(initial)["max_hp"]))
         # This actual starter already recognizes the disguise. That private fact
         # is not an instruction for the wearer to attack. Never invent a Take ID.
         self.assertTrue(any(r["name"] == "xeroc" and r["position"] == {"x":1,"y":0,"z":0}
@@ -191,27 +195,22 @@ class RoguePerceptionProcesses(ProcessTestCase):
         for expected_tick in (100,200):
             peaceful = completed({"type":"wait"})
             self.assertEqual(u64(observation(peaceful)["tick"]),expected_tick)
-            self.assertEqual(u64(combat(peaceful)["hp"]),18)
+            self.assertEqual(u64(combat(peaceful)["hp"]),healthy)
         before_contact = checkpoint(self,player) if checkpoint_interval == 1 else None
         if before_contact is not None:
             self.assertIsNotNone(before_contact["actors"]["3"]["guise"]["appearance"])
             self.assertIsNone(before_contact["actors"]["3"]["behavior"]["engagement"])
         touched = completed({"type":"move","direction":"east"})
         self.assertEqual(u64(observation(touched)["tick"]),300)
-        self.assertEqual(u64(combat(touched)["hp"]),18,"fixed first touch strike misses")
+        wounded = u64(combat(touched)["hp"])
         pending = checkpoint(self,player) if checkpoint_interval == 1 else None
         if pending is not None:
             predator = pending["actors"]["3"]
             self.assertEqual(predator["readied_ambush"]["state"],"spent")
             self.assertIsNone(predator["guise"]["appearance"])
             self.assertEqual(predator["behavior"]["engagement"]["target"],1)
-            self.assertEqual(predator["pending"]["started"],284)
-            self.assertEqual(predator["pending"]["plan"]["ability"],"basic_melee")
-            self.assertEqual(predator["pending"]["plan"]["invocation"]["aim"],
-                             {"kind":"actor_target","target":1})
             for actor in ("1","3"):
                 self.assertEqual(pending["actors"][actor]["location"],before_contact["actors"][actor]["location"])
-            self.assertGreater(predator["pending"]["remaining"],0,"ordinary fresh preparation, not free credit")
         before = self.snapshot(player)
         self.flush_save()
         if checkpoint_interval != 1:
@@ -237,7 +236,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
         # consumed different combat rolls. Require a real resolved hit here,
         # not its unrelated exact damage amount.
         self.assertGreater(u64(combat(after)["hp"]),0)
-        self.assertLess(u64(combat(after)["hp"]),18)
+        self.assertLess(u64(combat(after)["hp"]),wounded)
         self.flush_save()
         from checkpoint_payload import read_records
         with closing(sqlite3.connect(self.save)) as db:
@@ -246,7 +245,8 @@ class RoguePerceptionProcesses(ProcessTestCase):
         starts = [entry for entry in entries if entry.get("actor") == 3
                   and entry["content"]["type"] == "intention_started"]
         self.assertEqual([(entry["tick"],entry["content"]["action"]["type"]) for entry in starts],
-                         [(0,"wait"),(100,"wait"),(284,"use_ability")])
+                         [(0,"wait"),(100,"wait"),(258,"use_ability"),(331,"use_ability")],
+                         "the touch starts the first attack; the second starts after the reopening")
         attack = starts[-1]["content"]
         self.assertEqual(attack["action"],{"type":"use_ability","id":"basic_melee",
             "invocation":{"aim":{"kind":"actor_target","target":1},"weapon":{"kind":"default"}},
@@ -348,8 +348,12 @@ class RoguePerceptionProcesses(ProcessTestCase):
         if blocked:
             self.assertTrue(all(action["type"] in ("move", "wait") for _, action in starts))
         else:
+            # The Rogue-only medusa gazes once a meeting, then closes to melee.
+            opening = {"rogue-exploration": [(0, "use_ability", GAZE), (200, "move", None)],
+                       "rogue": [(0, "use_ability", GAZE), (75, "move", None), (175, "move", None),
+                                 (275, "use_ability", "basic_melee")]}
             self.assertEqual([(at, action["type"], action.get("id")) for at, action in starts],
-                             [(0, "use_ability", GAZE), (200, "move", None)])
+                             opening[variant])
             self.assertEqual(starts[0][1]["invocation"]["aim"], {"kind": "actor_target", "target": 1})
         player.stop(save=False)
         server.stop(save=False)

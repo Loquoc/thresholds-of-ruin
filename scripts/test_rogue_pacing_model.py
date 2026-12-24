@@ -10,11 +10,12 @@ class PacingModel(unittest.TestCase):
         self.manifest, self.actors, self.species, self.stages = pacing.load_population()
 
     def test_growth_values_come_from_the_package_overrides(self):
-        self.assertEqual((self.growth.threshold_base, self.growth.threshold_per_tier), (85, 0))
+        self.assertEqual((self.growth.threshold_base, self.growth.threshold_per_tier), (160, 0))
         self.assertEqual(self.growth.reward(3, 2), self.growth.reward_base
                          + self.growth.reward_per_relative_tier)
-        self.assertEqual(self.growth.reward(1, 40), self.growth.minimum_reward)
-        self.assertEqual(self.growth.threshold(7), 85)
+        self.assertEqual(self.growth.minimum_reward, 5)
+        self.assertEqual(self.growth.reward(1, 40), 5)
+        self.assertEqual(self.growth.threshold(7), 160)
 
     def test_hobgoblin_threat_tier_by_hand(self):
         # Racial + Warrior HD (2 x 70), two starting ranks (2 x 5), species,
@@ -38,7 +39,7 @@ class PacingModel(unittest.TestCase):
             self.assertLessEqual(abs(levels[depth] - expected), 1, depth)
 
     def test_steeper_thresholds_fall_behind_deep(self):
-        self.growth.threshold_base, self.growth.threshold_per_tier = 60, 40
+        self.growth.threshold_base, self.growth.threshold_per_tier = 120, 60
         levels = pacing.levels_by_depth(self.growth)
         self.assertLess(levels[26], pacing.reference_levels()[26] - 2)
 

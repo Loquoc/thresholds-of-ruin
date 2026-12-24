@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import tomllib
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -10,13 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # The planner uses the pure Python client, which loads without the native extension.
 sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
 from tor_client_bot import Direction, FloorMap, Move  # noqa: E402
-from rogue_combat import MELEE_PROFILES, SPECIES_THREAT  # noqa: E402
+from rogue_combat import MELEE_PROFILES, SPECIES_THREAT, OpponentHistory  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
 from rogue_layout import COLUMNS, ROWS, SLOT_HEIGHT, SLOT_WIDTH, frontier_scores, hidden_doorway_walls, mapped_rooms  # noqa: E402
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
-from rogue_tactics import ROOTED_TICKS, FoeClocks, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
+from rogue_tactics import ROOTED_TICKS, FoeClocks, FoeTiming, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
 
 
 def catalog_species() -> dict[str, dict]:
@@ -60,13 +61,32 @@ class SpeciesTableTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(threat.speed, effective_speed(species[name]))
 
+    def test_natural_attack_timing_matches_the_catalog(self):
+        species = catalog_species()
+        for name, threat in SPECIES_THREAT.items():
+            with self.subTest(name=name):
+                melee, scale = species[name]["melee"], 5 + effective_speed(species[name])
+                timing = timing_for_speed(threat.speed, quick=threat.quick)
+                self.assertAlmostEqual(timing.wind_up, melee["wind_up"] * 5 / scale, delta=1)
+                self.assertAlmostEqual(timing.recovery, melee["recovery"] * 5 / scale, delta=1.5)
+
     def test_strikes_and_hit_dice_match_the_catalog(self):
         species = catalog_species()
+        rules = tomllib.loads((ROOT / "crates/simulation/data/default-ruleset.toml").read_text("utf-8"))
+        dice = {row["id"]: row["health_die"] for row in rules["creature_types"]}
         hit_dice = racial_hit_dice(tomllib.loads((ROOT / "scenarios/rogue/catalog/actors.toml").read_text("utf-8")))
         for name, profile in MELEE_PROFILES.items():
             with self.subTest(name=name):
                 self.assertEqual(profile.strikes, natural_strikes(species[name]))
                 self.assertEqual(profile.hit_dice, hit_dice[name])
+                self.assertEqual(profile.health_die, dice[species[name]["kind"]])
+
+    def test_attacks_to_kill_agree_with_the_arena_encounter_study(self):
+        # Landed blows measured per kill, seeds 0-15 (docs/plans/rogue-tuning.md).
+        for name, blows in (("orc", 1.85), ("troll", 4.5), ("vampire", 6.7), ("griffin", 8.0), ("jabberwock", 8.8)):
+            with self.subTest(name=name):
+                foe = SimpleNamespace(name=name, injury=None)
+                self.assertAlmostEqual(OpponentHistory().attacks_to_kill(foe, 1.0, depth=10), blows, delta=1)
 
 
 STRIKE = {"id": "basic_melee", "name": "Strike", "basic_attack": True, "target_kind": "actor",
@@ -91,47 +111,54 @@ def memory_of(cells) -> FloorMap:
     return memory
 
 
+# Planner fixtures: foes slower than, as quick as and quicker than a 72-tick attack.
+SLOW, EVEN, FAST = FoeTiming(112, 84, 84), FoeTiming(100, 72, 72), FoeTiming(91, 63, 63)
+
+
 class FootworkPlannerTests(unittest.TestCase):
-    def plan(self, speed, *, step=100, attack=72, cells=None, ready=0, mobile=True, foe="1,0"):
+    def plan(self, timing, *, step=100, attack=72, cells=None, ready=0, mobile=True, foe="1,0"):
         planner = FootworkPlanner(memory_of(cells or open_floor()), step_ticks=step, attack_ticks=attack)
-        opponents = (Opponent(timing_for_speed(speed), 5.0, mobile=mobile),)
+        opponents = (Opponent(timing, 5.0, mobile=mobile),)
         return planner.cheapest_exchange("0,0", ((foe, ready),), opponents)
 
-    def test_published_timing_scales_with_speed(self):
-        self.assertEqual(timing_for_speed(0), (125, 100, 100))
-        self.assertEqual(timing_for_speed(1), (112, 84, 84))
-        self.assertEqual(timing_for_speed(2), (100, 72, 72))
-        self.assertEqual(timing_for_speed(3), (91, 63, 63))
+    def test_published_pace_scales_with_speed_but_attack_tempo_does_not(self):
+        self.assertEqual(timing_for_speed(0), (125, 43, 29))
+        self.assertEqual(timing_for_speed(2), (100, 43, 29))
+        self.assertEqual(timing_for_speed(3, quick=True), (91, 15, 58))
+
+    def test_a_foe_at_the_catalog_tempo_gives_no_free_blows(self):
+        slow, steady = self.plan(SLOW), self.plan(timing_for_speed(2))
+        self.assertGreater(steady.harm / steady.attacks, 2 * slow.harm / slow.attacks)
 
     def test_a_slow_foe_is_struck_from_each_new_square_without_reply(self):
-        plan = self.plan(1)
+        plan = self.plan(SLOW)
         self.assertGreaterEqual(plan.attacks, 8)
         self.assertLess(plan.harm / plan.attacks, 0.7)
 
     def test_a_foe_as_fast_as_the_player_costs_more_than_a_slow_one(self):
-        slow, fast = self.plan(1), self.plan(3)
+        slow, fast = self.plan(SLOW), self.plan(FAST)
         self.assertGreater(fast.harm / fast.attacks, 2 * slow.harm / slow.attacks)
 
     def test_extra_player_speed_escapes_the_reply_of_a_fast_foe(self):
-        ordinary, quick = self.plan(2), self.plan(2, step=84, attack=57)
+        ordinary, quick = self.plan(EVEN), self.plan(EVEN, step=84, attack=57)
         self.assertLess(quick.harm / quick.attacks, 0.5 * ordinary.harm / ordinary.attacks)
 
     def test_a_boxed_in_player_can_only_trade_blows(self):
         cells = [tile(0, 0), tile(1, 0), tile(2, 0), tile(-1, 0, wall=True), tile(0, -1, wall=True),
                  tile(0, 1, wall=True)]
-        plan = self.plan(1, cells=cells)
+        plan = self.plan(SLOW, cells=cells)
         self.assertIsNone(plan.square)
         self.assertGreater(plan.harm, 10)
 
     def test_no_exchange_is_planned_for_a_foe_that_cannot_come_within_reach(self):
         cells = [tile(0, 0), tile(1, 0, wall=True), tile(2, 0)]
-        self.assertIsNone(self.plan(1, cells=cells, foe="2,0"))
+        self.assertIsNone(self.plan(SLOW, cells=cells, foe="2,0"))
 
 
 class FoeClockTests(unittest.TestCase):
     def observe(self, clocks, foe, tick, strikers=()):
         turn = seen(open_floor(), [foe], tick=tick)
-        clocks.observe(turn, set(strikers), lambda _: 1)
+        clocks.observe(turn, set(strikers), lambda _: SLOW)
         return turn.hostiles[0]
 
     def test_a_foe_that_stays_put_beside_the_player_is_rooted_whatever_it_is_called(self):
@@ -151,16 +178,16 @@ class FoeClockTests(unittest.TestCase):
     def test_a_foe_lost_in_the_dark_still_counts_as_a_pursuer_for_a_moment(self):
         clocks = FoeClocks()
         self.observe(clocks, creature("troll", 1), 0)
-        clocks.observe(seen([tile(0, 0), tile(-1, 0)], tick=100), set(), lambda _: 1)
+        clocks.observe(seen([tile(0, 0), tile(-1, 0)], tick=100), set(), lambda _: SLOW)
         self.assertEqual([row.cell for row in clocks.unseen_pursuers(100)], ["1,0"])
-        clocks.observe(seen([tile(0, 0), tile(-1, 0)], tick=1000), set(), lambda _: 1)
+        clocks.observe(seen([tile(0, 0), tile(-1, 0)], tick=1000), set(), lambda _: SLOW)
         self.assertEqual(clocks.unseen_pursuers(1000), [])
 
     def test_leaving_the_floor_forgets_the_foes_on_it(self):
         clocks = FoeClocks()
         self.observe(clocks, creature("troll", 1), 0)
         clocks.left_floor()
-        clocks.observe(seen([tile(5, 5)], tick=100), set(), lambda _: 1)
+        clocks.observe(seen([tile(5, 5)], tick=100), set(), lambda _: SLOW)
         self.assertEqual(clocks.unseen_pursuers(100), [])
 
 
