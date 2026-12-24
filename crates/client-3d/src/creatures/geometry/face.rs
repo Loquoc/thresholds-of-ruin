@@ -847,21 +847,33 @@ pub(in crate::creatures) fn brow_profile(l: &Look, side: f32) -> Vec<(Vec3, (f32
         _ => -0.002,
     } * if fem { 0.6 } else { 1.0 };
     if fem {
-        let lift = portrait(l).map_or(0., |paint| paint.arch);
-        let scowl = scowl + lift * 0.78;
+        const INNER: Vec2 = Vec2::new(0.017, 0.192);
+        const PEAK: Vec2 = Vec2::new(0.051, 0.197);
+        const OUTER: Vec2 = Vec2::new(0.068, 0.191);
+        // Portrait lift both lowers the inner end and raises the peak.
+        // Budget their combined rise against the authored brow span, so
+        // a stronger expression does not turn into a sharply pointed arch.
+        const INNER_SHARE: f32 = 0.78;
+        const PEAK_SHARE: f32 = 0.47;
+        const MAX_ARCH_SLOPE: f32 = 0.215;
+        let rise = PEAK.y - INNER.y + scowl;
+        let remaining_rise = ((OUTER.x - INNER.x) * MAX_ARCH_SLOPE - rise).max(0.0);
+        let lift = portrait(l).map_or(0., |paint| paint.arch)
+            .min(remaining_rise / (INNER_SHARE + PEAK_SHARE));
+        let scowl = scowl + lift * INNER_SHARE;
         let (w, h) = (0.0048, 0.0025);
         vec![
             (
-                Vec3::new(side * 0.017, 0.192 - scowl, 0.101),
+                Vec3::new(side * INNER.x, INNER.y - scowl, 0.101),
                 (w * 0.65, h * 0.65),
             ),
             (Vec3::new(side * 0.033, 0.196 - scowl * 0.3, 0.1), (w, h)),
             (
-                Vec3::new(side * 0.051, 0.197 + lift * 0.47, 0.097),
+                Vec3::new(side * PEAK.x, PEAK.y + lift * PEAK_SHARE, 0.097),
                 (w * 0.85, h * 0.85),
             ),
             (
-                Vec3::new(side * 0.068, 0.191 + scowl * 0.2, 0.089),
+                Vec3::new(side * OUTER.x, OUTER.y + scowl * 0.2, 0.089),
                 (w * 0.25, h * 0.25),
             ),
         ]
