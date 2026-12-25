@@ -915,7 +915,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             with self.subTest(blocked_corners=wall):
                 room = [cell("here"), cell("east", 1, wall=wall), cell("south", y=1, wall=wall), diagonal]
                 fight = player_turn(room, actors=[foe], hostiles=["orc"], inventory=inventory,
-                                    abilities=[strike], interactions={"slots": [slot], "inventory": offers})
+                                    abilities=[strike], interactions={"slots": [slot], "inventory": offers},
+                                    combat={"hp": 40, "max_hp": 40})
                 expected = ((Unequip(fight.equipment[0]), "change_weapon") if wall
                             else (fight.attack(fight.hostiles[0]), "melee"))
                 self.assertEqual(choose(player, fight), expected)

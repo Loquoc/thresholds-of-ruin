@@ -1108,6 +1108,22 @@ pub(crate) fn effects_valid(effects: &[PlannedEffect], rules: &crate::rules::Rul
             }
         })
 }
+/// Add an attacker's attribute and rank to the first damage roll of one hit.
+pub(super) fn add_skill_modifier(
+    effects: &mut [PlannedEffect],
+    modifier: i64,
+) -> Result<(), GameError> {
+    if let Some(PlannedEffect::Damage { damage }) = effects
+        .iter_mut()
+        .find(|effect| matches!(effect, PlannedEffect::Damage { .. }))
+    {
+        *damage = damage
+            .with_skill_modifier(modifier)
+            .map_err(|_| GameError::Rule(RuleError::NumericBudget))?;
+    }
+    Ok(())
+}
+
 fn damage_matches_definition(
     expected: &DamageExpr,
     actual: &DamageSpec,

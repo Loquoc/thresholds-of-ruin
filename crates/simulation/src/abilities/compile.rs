@@ -66,6 +66,34 @@ impl<'a> Compiler<'a> {
         }
         .bonus(creature.derived().attributes, creature.derived().skills))
     }
+    /// The attacker's attribute and rank behind one primary check, as they join
+    /// its damage roll. A weapon's own hit modifier affects only the check.
+    /// `None` means that no attacker skill governs the check.
+    fn damage_modifier(&self, check: &CheckDef) -> Result<Option<i64>, GameError> {
+        let derived = self.caster.derived();
+        let skill = |selector: &SkillSelector| match selector {
+            SkillSelector::SelectedWeapon if !self.natural_source => {
+                Ok(self.selected_attack.skill_modifier())
+            }
+            SkillSelector::SelectedWeapon | SkillSelector::NaturalAttack => {
+                Ok(derived.natural_attack.skill_modifier())
+            }
+            SkillSelector::Named { .. } => self.skill_bonus(selector, self.actor, CheckActor::User),
+        };
+        Ok(match (check.actor, &check.against) {
+            (CheckActor::User, _) => Some(skill(&check.skill)?),
+            (CheckActor::Target, Against::Opposed { skill: selector }) => Some(skill(selector)?),
+            (CheckActor::Target, Against::Difficulty { formula }) => {
+                let rank = formula.skill.as_ref().map(skill).transpose()?;
+                let attribute = formula
+                    .attribute
+                    .map(|attribute| i64::from(derived.attributes.get(attribute)));
+                (rank.is_some() || attribute.is_some())
+                    .then(|| rank.unwrap_or(0) + attribute.unwrap_or(0))
+            }
+            (CheckActor::Target, Against::Defense { .. }) => None,
+        })
+    }
     fn skill_edge(&self, selector: &SkillSelector, subject: ActorId) -> Result<i64, GameError> {
         Ok(match selector {
             SkillSelector::Named { skill } => self
@@ -343,7 +371,20 @@ impl<'a> Compiler<'a> {
             }
         };
         let mut on_success = capture_primary(&definition.on_success)?;
-        let on_failure = capture_primary(&definition.on_failure)?;
+        let mut on_failure = capture_primary(&definition.on_failure)?;
+        // A landed attack adds the attacker's skill to its damage roll. A miss, a
+        // successful dodge and the riders keep their authored damage.
+        if let Some(check) = &definition.check {
+            if let Some(modifier) = self.damage_modifier(check)? {
+                super::plan::add_skill_modifier(
+                    match check.actor {
+                        CheckActor::User => &mut on_success,
+                        CheckActor::Target => &mut on_failure,
+                    },
+                    modifier,
+                )?;
+            }
+        }
         for effect in &mut on_success {
             if let PlannedEffect::SearchAdjacentGuises { check } = effect {
                 *check = self.discovery_check(index)?;

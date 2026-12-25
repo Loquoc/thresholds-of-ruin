@@ -148,8 +148,8 @@ impl Game {
                 .actors
                 .get(&plan.actor())
                 .is_some_and(|actor| actor.alive())
-            && owner.creature().map_or_else(
-                || {
+            && owner.creature().map_or(
+                {
                     matches!(
                         plan,
                         Plan::Equip { .. }
@@ -288,8 +288,8 @@ impl Game {
                 .actors
                 .get(&plan.actor())
                 .is_some_and(|actor| actor.alive())
-            && self.creature(plan.actor()).map_or_else(
-                || {
+            && self.creature(plan.actor()).map_or(
+                {
                     matches!(
                         plan,
                         Plan::Equip { .. }

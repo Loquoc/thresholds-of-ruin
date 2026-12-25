@@ -478,7 +478,7 @@
     {
       "owner": "test_rogue_profile_content.RogueProfileContent",
       "resource": "tooling",
-      "assertion_review": "Reads TOML; independently checks locked schedule, capability flags, kit, exact source differences and item/rider/healing rules.",
+      "assertion_review": "Reads TOML; independently checks locked schedule, capability flags, kit, exact source differences, unpaid species modifiers, natural attacks, behavior and item/rider/healing rules.",
       "witness_methods": [
         "test_one_preset_with_a_locked_scheduled_build",
         "test_capabilities_disable_owner_choices_corpses_and_flight",
@@ -488,7 +488,10 @@
         "test_only_listed_sources_differ_from_the_starter_package",
         "test_confusion_lengthens_as_in_rogue",
         "test_signature_effects_follow_rogue_rates",
-        "test_orcs_are_greedy_and_every_other_species_keeps_its_disposition",
+        "test_monsters_have_no_unpaid_health_defense_accuracy_or_damage",
+        "test_innate_defense_is_a_talent_bought_with_hit_dice",
+        "test_natural_attacks_roll_rogues_dice_at_the_adventurers_tempo",
+        "test_monsters_pursue_and_fight_as_in_rogue",
         "test_rogue_monsters_never_flee_on_low_health",
         "test_rogue_value_tuning_in_rules"
       ]
@@ -529,15 +532,13 @@
     {
       "owner": "test_rogue_species_tuning.SpeciesTuning",
       "resource": "tooling",
-      "assertion_review": "Synthetic TOML and study rows test bounded tuning proposals, comment-preserving edits, natural accuracy and zero removal.",
+      "assertion_review": "Synthetic species rows and hand-computed checks, Health and purchase budgets; reads the committed TOML builds and compares their predictions with the targets.",
       "witness_methods": [
-        "test_proposals_move_health_to_target_and_step_other_values_by_one",
-        "test_ratios_inside_the_band_keep_values",
-        "test_apply_edits_values_in_place",
-        "test_inline_melee_tables_are_tuned_in_place",
-        "test_rejected_births_back_off_health",
-        "test_natural_attack_accuracy_uses_an_attack_attribute_modifier",
-        "test_zero_values_remove_the_modifier"
+        "test_unpaid_health_defense_accuracy_and_damage_are_named",
+        "test_health_is_a_full_first_die_plus_rolled_dice_plus_strength",
+        "test_prediction_by_hand",
+        "test_candidates_spend_no_more_points_than_their_hit_dice",
+        "test_committed_builds_match_their_targets"
       ]
     },
     {

@@ -9,6 +9,21 @@ reproduction. If the cause proves to be elsewhere, record that finding here.
 
 ## Server fixes
 
+### Attribute and skill rank never reached damage
+
+An attack added its governing attribute and skill rank to the check but not to the
+damage, although the design follows the Cosmere RPG in using the same bonus for
+both. A strong or well-trained creature hit more often but no harder. The
+maintainer identified it while the Rogue monsters were being retuned, when
+matching Rogue's damage seemed to need a flat bonus on their dice.
+
+**Fixed in ruleset `interactions-v75`** for every creature and scenario; the
+[combat rules](../reference/combat.md) state exactly what receives the bonus. The
+regressions `a_landed_attack_adds_the_attackers_attribute_and_rank_to_one_damage_roll`
+and `a_dodged_ray_rolls_damage_with_the_sources_attribute_and_rank` cover both kinds
+of contest. Only the Rogue scenario was retuned for the new damage. Fights in the
+other scenarios are more lethal on both sides.
+
 ### Regions built on demand lost the draws their build made
 
 PR #243 exposed a difference in the seed-0 authored tutorial between an eager

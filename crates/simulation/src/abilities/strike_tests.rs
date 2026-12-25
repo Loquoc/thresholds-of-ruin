@@ -4549,3 +4549,149 @@ fn each_preparation_visit_is_a_unit_of_the_pass() {
     assert!(units[1].reads.regions.contains(&target), "{units:?}");
     assert!(reads.regions.is_superset(&units[1].reads.regions));
 }
+
+/// Bonuses of every damage roll captured by one strike, in effect order.
+fn roll_bonuses(effects: &[super::PlannedEffect]) -> Vec<i32> {
+    effects
+        .iter()
+        .map(|effect| {
+            let super::PlannedEffect::Damage { damage } = effect else {
+                panic!("damage")
+            };
+            let crate::damage::DamageAmount::Rolled(pool) = damage.components()[0].amount() else {
+                panic!("rolled")
+            };
+            pool.bonus()
+        })
+        .collect()
+}
+
+#[test]
+fn a_landed_attack_adds_the_attackers_attribute_and_rank_to_one_damage_roll() {
+    use crate::attributes::{Attribute, Skill};
+    use crate::rules::*;
+    let roll = || Effect::Damage {
+        damage: DamageExpr::Components {
+            components: vec![DamageComponentExpr {
+                category: crate::combat::DamageType::Impact,
+                descriptor: None,
+                amount: AmountExpr::Rolled {
+                    dice: DiceExpr {
+                        count: 2,
+                        sides: 6,
+                        bonus: 1,
+                    },
+                },
+            }],
+        },
+    };
+    let persuasion = || SkillSelector::Named {
+        skill: Skill::Persuasion,
+    };
+    let agility = || SkillSelector::Named {
+        skill: Skill::Agility,
+    };
+    let physical = || Against::Defense {
+        defense: DefenseKind::Physical,
+    };
+    // Presence 3 and one Persuasion rank make 4; Strength and Speed 3 without
+    // weapon ranks make 3, whatever the natural attack's own hit modifier.
+    for (label, check, on_success, on_failure) in [
+        (
+            "the attacker's hit",
+            Some((CheckActor::User, persuasion(), physical())),
+            5,
+            1,
+        ),
+        (
+            "a natural hit without its accuracy modifier",
+            Some((CheckActor::User, SkillSelector::SelectedWeapon, physical())),
+            4,
+            1,
+        ),
+        (
+            "a failed dodge",
+            Some((
+                CheckActor::Target,
+                agility(),
+                Against::Opposed {
+                    skill: persuasion(),
+                },
+            )),
+            1,
+            5,
+        ),
+        (
+            "a failed resistance",
+            Some((
+                CheckActor::Target,
+                agility(),
+                Against::Difficulty {
+                    formula: Formula {
+                        base: 10,
+                        skill: Some(persuasion()),
+                        attribute: None,
+                    },
+                },
+            )),
+            1,
+            5,
+        ),
+        ("no attacker skill", None, 1, 1),
+    ] {
+        let (game, _) = sequence_game_custom(
+            &[0],
+            |ability| {
+                let StrikeSource::Authored { strikes } = &mut ability.strikes else {
+                    unreachable!()
+                };
+                let checked = check.is_some();
+                strikes[0].check = check.map(|(actor, skill, against)| CheckDef {
+                    actor,
+                    skill,
+                    against,
+                });
+                strikes[0].on_success = vec![roll(), roll()];
+                strikes[0].on_failure = if checked { vec![roll()] } else { vec![] };
+                strikes[0].riders = vec![RiderDef {
+                    cancellable: false,
+                    condition: None,
+                    trigger: RiderTrigger::Success,
+                    check: None,
+                    effects: vec![roll()],
+                    descriptors: vec![],
+                }];
+            },
+            |_, species| {
+                for attribute in [Attribute::Strength, Attribute::Speed, Attribute::Presence] {
+                    species.modifiers.push(Modifier {
+                        cancellable: false,
+                        scope: Scope::Always,
+                        op: ModifierOp::Set {
+                            stat: Stat::Attribute { attribute },
+                            value: 3,
+                        },
+                    });
+                }
+                let melee = &species.melee;
+                species.melee = crate::attacks::NaturalAttack::new(
+                    melee.skill(),
+                    2,
+                    melee.wind_up(),
+                    melee.recovery(),
+                    melee.strikes().to_vec(),
+                )
+                .unwrap();
+            },
+        );
+        let plan = &game.preparation(crate::ActorId(1)).unwrap().plan;
+        assert!(game.plan_source_valid(plan), "{label}");
+        let strike = &plan.as_ability().unwrap().strikes[0];
+        // Only the first damage roll of the branch that lands gains the bonus.
+        assert_eq!(roll_bonuses(&strike.on_success), [on_success, 1], "{label}");
+        if !strike.on_failure.is_empty() {
+            assert_eq!(roll_bonuses(&strike.on_failure), [on_failure], "{label}");
+        }
+        assert_eq!(roll_bonuses(&strike.riders[0].effects), [1], "{label}");
+    }
+}

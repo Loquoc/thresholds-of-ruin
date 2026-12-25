@@ -451,7 +451,11 @@ pub(super) fn gear_score(game: &Game, actor: ActorId) -> Option<GearScore> {
         Err(crate::attacks::SelectedDamageError::InvalidDefinition) => return None,
     };
     let damage = damage
-        .map(|damage| damage.with_roll_bonus(derived.attack_damage_roll_bonus))
+        .map(|damage| {
+            damage
+                .with_skill_modifier(derived.selected_attack.skill_modifier())?
+                .with_roll_bonus(derived.attack_damage_roll_bonus)
+        })
         .transpose()
         .ok()?;
     let mut estimates = std::collections::BTreeMap::new();
