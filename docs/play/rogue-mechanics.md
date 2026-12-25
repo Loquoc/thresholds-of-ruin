@@ -674,11 +674,11 @@ successful natural, melee or projectile hit; a miss does not waste the charge,
 and repeated reads do not accumulate charges. Confused foes use the same movement
 rules as a confused PC, not random targeting or changed allegiance.
 
-Stand on a dropped **Scare monster** scroll to make approaching hostile AI
-creatures flee briefly, without a resistance roll. Mind-affecting immunity still
-applies, and cornered creatures can defend themselves. Standing in range does not
-keep refreshing the fear. The scroll's recorded location is the threat; its
-occupant is not continuously tracked.
+A dropped **Scare monster** scroll bars its square for 10,000 simulation ticks
+(100 ordinary turns). Creatures outside your faction cannot step onto it, but
+their attacks still reach you if you stay there. Drop it in a corridor or doorway
+and step past it, so that a pursuer has to find another way round. A scroll that
+you find already lying on the floor bars nothing until you pick it up and drop it.
 
 Reading **Scare monster** affects monsters on visible squares; an ordinary read
 makes susceptible monsters flee if they fail the Lore contest, while a cursed

@@ -3764,6 +3764,11 @@ games reaching floor 12 from 30 to 37. Each version found two Amulets, and wins 
 from one to two. That favours the fix but is not conclusive, being one and a half
 standard errors.
 
+A second trial, on another 120 unplayed seeds, went the other way: 8.8 floors before the
+fix and 8.4 after (−0.4 ± 0.7), with deaths by floor 3 going from 40 to 38 and games
+reaching floor 12 from 39 to 35. Over both trials the difference is +0.2 ± 0.4 floors.
+The first gain was mostly luck. The fix is kept because the reversals were a real fault.
+
 ### Starving in a sealed area with a way out
 
 One of those games ended with the player giving up. It was starving in a small sealed
@@ -3774,3 +3779,26 @@ one game among 240.
 
 Deaths while resuming an interrupted action were also checked, 29 in 360 games. Nearly
 all were last attempts by a player already losing the fight, so nothing was changed.
+
+### Escapes that came too late
+
+Run reports now list what the player carried when it died, which led to two faults.
+
+**Standing on a scare-monster scroll.** The player dropped the scroll and stayed on it,
+as in the original game, where monsters will not attack someone standing there. Here the
+scroll only stops foes from entering its square, and their attacks still land. While on
+it the player also ruled out fleeing, footwork and teleporting. In 840 recorded games it
+did this 15 times and died within 600 ticks 8 times. It now drops the scroll only where
+the known map gives pursuers no other way through, then steps past it. In three uses in
+check games the pursuer was held back, and the player took no damage from it after
+stepping past the scroll. Reading the scroll is no alternative, because picking it up
+curses it and a cursed copy ends fear. The guide to [Rogue
+mechanics](../play/rogue-mechanics.md#monster-control-scrolls) described the old rule
+and has been corrected.
+
+**Reading teleportation too late.** A known scroll was read only when a single exchange
+of blows could kill, but reading takes about as long as one exchange. Of 23 readings
+begun below 10 Health, 12 ended in death; of 15 begun at 20 or more, 1 did. The player
+already stopped its own attack to escape once two exchanges could kill, but could then
+attack or step away again without reading. It now reads the scroll at that point if it
+cannot outrun the foe and is not about to finish it.

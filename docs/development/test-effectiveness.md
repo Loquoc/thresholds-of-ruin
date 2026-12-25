@@ -3899,3 +3899,9 @@ The existing test of that rule covered only a well-fed player. The new one adds 
 Run reports could not show such cases by themselves: the list of what a player still
 carried was always empty after a death, because it was read once the player was dead.
 It now keeps the last inventory seen alive.
+
+That list then exposed a sixth and a seventh policy defect, both
+[escapes that came too late](rogue-o-matic-findings.md#escapes-that-came-too-late). No
+policy test covered a dropped scare-monster scroll, and the policy followed a rule from
+the original game that the server had replaced. The late teleport had a test, but only at
+the point where one blow could kill.

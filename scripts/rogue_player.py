@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Iterable, Set
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NamedTuple
@@ -120,6 +120,8 @@ SUPPLY_PAUSE_TICKS = 5_000
 PACING_VISITS = 3
 # Once foes have broken off this many trips for food on a floor, leave it until the player is hungry.
 MAX_BROKEN_FOOD_TRIPS = 4
+# How long a dropped scare-monster scroll bars its square.
+SCARE_WARD_TICKS = 10_000
 UNSTEADY_CONDITIONS = ("rogue.levitation", "rogue.blindness", "rogue.confused", "rogue.potion_confusion")
 
 
@@ -300,7 +302,8 @@ class Adventurer:
     pending_melee_upgrade: bool = False
     recent_descent: tuple[int, str, int] | None = None
     stair_bounces: Counter[tuple[int, str]] = field(default_factory=Counter)
-    scare_wards: dict[int, set[str]] = field(default_factory=dict)
+    # Dropped scare-monster scrolls on each floor, with the tick each one fell.
+    scare_wards: dict[int, dict[str, int]] = field(default_factory=dict)
 
     @property
     def pending_stair(self) -> PendingStair | None:
@@ -634,7 +637,7 @@ class Adventurer:
             case Pickup() if action.item.category == "food":
                 self.food_scouts.before_food_pickup(self.depth, turn)
             case Drop() if reason == MemoryReason.WARD_SCARE_MONSTER and turn.cell:
-                self.scare_wards.setdefault(self.depth, set()).add(turn.cell.key)
+                self.scare_wards.setdefault(self.depth, {})[turn.cell.key] = turn.tick
             case Zap():
                 self.remember_zap(turn, action, receipt, reason)
             case Move():
@@ -753,21 +756,43 @@ class Adventurer:
                     return Move(Direction.NORTH), "escape_bear_trap"
         return Wait(), "wait_for_restraint"
 
-    def on_scare_ward(self, turn: Turn) -> bool:
-        """Whether the player is standing on a dropped scare-monster ward."""
-        return turn.cell is not None and turn.cell.key in self.scare_wards.get(self.depth, ())
+    def bar_pursuit(self, turn: Turn) -> tuple[Action, str] | None:
+        """Drop a scare-monster scroll where pursuers have no other way through, then step behind it.
 
-    def drop_scare_monster(self, turn: Turn) -> tuple[Drop, str] | None:
-        """Drop one scare-monster scroll underfoot as an unconditional fear ward (reading a cursed copy reverses it)."""
-        if turn.cell is None or turn.has_condition("rogue.levitation") or self.on_scare_ward(turn):
+        The scroll only keeps foes from entering its square. Their blows still reach a player who stays on it.
+        """
+        if turn.cell is None or not turn.hostiles or self.restrained(turn):
             return None
-        scroll = next(
-            (item for item in turn.inventory if item.identity == "item.scroll.scare-monster"),
-            None,
-        )
-        if scroll is None:
+        close = [foe for foe in turn.hostiles if turn.distance_to(foe) <= 2]
+        dropped = self.scare_wards.get(self.depth, {}).get(turn.cell.key)
+        if dropped is None:
+            scroll = next((item for item in turn.inventory if item.identity == "item.scroll.scare-monster"), None)
+            pressed = below_half_health(turn.health) or self.opponents.melee_exposure(turn).threatens(
+                turn.health, rounds=2)
+            if scroll is None or not close or not pressed or turn.has_condition("rogue.levitation"):
+                return None
+            if not any(self.opponents.is_heavy_threat(foe) or turn.health is not None
+                       and 2 * self.opponents.damage_estimate(foe) >= turn.health.current for foe in close):
+                return None
+        elif not close or turn.tick - dropped >= SCARE_WARD_TICKS:
             return None
-        return Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER
+        if (direction := self.barred_side(turn)) is None:
+            return None
+        if dropped is None:
+            return Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER
+        return Move(direction), "step_behind_ward"
+
+    def barred_side(self, turn: Turn) -> Direction | None:
+        """A step that no visible foe can follow without crossing the player's square, as far as the map shows."""
+        memory = self.maps.get(self.depth)
+        squares = [ground_square(turn, foe) for foe in turn.hostiles]
+        if memory is None or turn.cell is None or None in squares:
+            return None
+        exposed = {cell.key for square in squares if square
+                   for cell, _ in memory.reachable(square, avoid={turn.cell.key})}
+        closed = exposed | memory.known_traps | self.fall_sites
+        return next((direction for direction in turn.walkable_directions
+                     if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in closed), None)
 
     def under_unseen_attack(self, turn: Turn) -> bool:
         if turn.hostiles or self.last_unseen_attack is None:
@@ -782,35 +807,26 @@ class Adventurer:
             return UseItem(potion, ItemUse.DRINK), "heal"
 
         if exposure.threatens(health, rounds=1):
-            if ward := self.drop_scare_monster(turn):
-                return ward
-            protected_by_ward = self.on_scare_ward(turn) and not any(
-                foe.name.casefold() == "dragon" for foe in turn.hostiles
-            )
-            if not protected_by_ward:
-                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
-                    return teleport, "escape_pursuit"
-                if any(turn.distance_to(foe) <= 2 for foe in turn.hostiles):
-                    if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
-                        return hold, "hold_threat"
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
+            if any(turn.distance_to(foe) <= 2 for foe in turn.hostiles):
+                if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
+                    return hold, "hold_threat"
         elif self.under_unseen_attack(turn) and health is not None and (
             below_half_health(health) or health.current <= 20
         ):
             if potion := choose_healing_potion(turn, two_hit_threat=health.current <= 24):
                 return UseItem(potion, ItemUse.DRINK), "heal"
             if self.restrained(turn) or health.current <= 16:
-                if ward := self.drop_scare_monster(turn):
-                    return ward
-                if not self.on_scare_ward(turn):
-                    if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
-                        return teleport, "escape_pursuit"
-                    if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
-                        return hold, "hold_threat"
-                    if self.restrained(turn) and health.current <= 20:
-                        if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
-                            return trial
-                        if trial := self.sample_unknown_potion(turn):
-                            return trial
+                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                    return teleport, "escape_pursuit"
+                if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
+                    return hold, "hold_threat"
+                if self.restrained(turn) and health.current <= 20:
+                    if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
+                        return trial
+                    if trial := self.sample_unknown_potion(turn):
+                        return trial
         elif turn.hostiles and turn.hunger in URGENT_HUNGER:
             if meal := choose_meal(turn, self.meals.gains):
                 return UseItem(meal, ItemUse.EAT), "eat"
@@ -1043,19 +1059,24 @@ class Adventurer:
             # A run of fights must not postpone an urgent meal, unless a single exchange could be fatal.
             if not self.opponents.melee_exposure(turn).threatens(turn.health, rounds=2):
                 return UseItem(meal, ItemUse.EAT), "eat"
-        if pursued and not self.on_scare_ward(turn) and (decision := self.footwork(turn)):
+        if decision := self.bar_pursuit(turn):
+            return decision
+        if pursued and (decision := self.footwork(turn)):
             return decision
         exposure = self.opponents.melee_exposure(turn)
-        fleeing = pursued and not self.on_scare_ward(turn)
-        if fleeing and self.on_escape_stairs(turn) and (decision := self.outrun(turn)):
+        if pursued and self.on_escape_stairs(turn) and (decision := self.outrun(turn)):
             return decision
         if decision := self.survival_consumable(turn, exposure):
             return decision
-        if fleeing and exposure.foes and exposure.threatens(turn.health, rounds=2):
+        if pursued and exposure.foes and exposure.threatens(turn.health, rounds=2):
             if decision := self.counter_threat(turn, turn.health.current, in_melee=True):
                 return decision
-        if fleeing and (decision := self.stand_against_faster_foe(turn) or self.outrun(turn)):
+        if pursued and (decision := self.stand_against_faster_foe(turn) or self.outrun(turn)):
             return decision
+        # Reading takes about as long as an exchange of blows, so leave while a further exchange is still survivable.
+        if exposure.foes and exposure.threatens(turn.health, rounds=2) and not self.nearly_beaten(exposure.foes):
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
 
         if step := self.approach_blocker(turn):
             return step, "engage_blocker"
@@ -1071,6 +1092,11 @@ class Adventurer:
         if turn.holds:
             return Escape(turn.holds[0]), "escape_hold"
         return None
+
+    def nearly_beaten(self, foes: Sequence[Creature]) -> bool:
+        """Whether one more blow is likely to finish the only foe in contact."""
+        chance = HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW
+        return len(foes) == 1 and self.opponents.attacks_to_kill(foes[0], chance, depth=self.depth) <= 1.5
 
     def approach_blocker(self, turn: Turn) -> Move | None:
         """Close with a lone foe that has held one square for a long time instead of turning back from it again."""
@@ -1103,24 +1129,22 @@ class Adventurer:
         surrounded = len(adjacent) >= 2
         injured = below_half_health(health)
         two_hit_threat = exposure.threatens(health, rounds=2)
-        on_ward = self.on_scare_ward(turn)
-        if not on_ward:
-            if adjacent and (two_hit_threat or injured or surrounded):
-                if zap := self.aim_combat_wand(turn, adjacent, {"item.wand.wand-teleport-away"}):
-                    return zap, "displace_threat"
-            elif not adjacent:
-                ranged_displace = [
-                    foe for foe in turn.hostiles
-                    if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and (
-                        injured
-                        or (health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
-                        or (turn.distance_to(foe) <= 3 and (
-                            self.opponents.is_heavy_threat(foe) or self.opponents.is_drainer(foe)
-                        ))
-                    )
-                ]
-                if ranged_displace and (zap := self.aim_combat_wand(turn, ranged_displace, {"item.wand.wand-teleport-away"})):
-                    return zap, "displace_threat"
+        if adjacent and (two_hit_threat or injured or surrounded):
+            if zap := self.aim_combat_wand(turn, adjacent, {"item.wand.wand-teleport-away"}):
+                return zap, "displace_threat"
+        elif not adjacent:
+            ranged_displace = [
+                foe for foe in turn.hostiles
+                if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and (
+                    injured
+                    or (health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
+                    or (turn.distance_to(foe) <= 3 and (
+                        self.opponents.is_heavy_threat(foe) or self.opponents.is_drainer(foe)
+                    ))
+                )
+            ]
+            if ranged_displace and (zap := self.aim_combat_wand(turn, ranged_displace, {"item.wand.wand-teleport-away"})):
+                return zap, "displace_threat"
 
         if any(self.opponents.is_rust_threat(turn, foe) for foe in turn.hostiles):
             if protect := offered_item_use(turn, "item.scroll.protect-armor", ItemUse.READ):
@@ -1152,27 +1176,22 @@ class Adventurer:
                         if shot is not None and shot.launcher is not None:
                             return shot, "launch_projectile"
 
-        if not on_ward and (decision := self.respond_to_pursuit(turn, in_contact=bool(adjacent), injured=injured,
-                                                                two_hit_threat=two_hit_threat)):
+        if decision := self.respond_to_pursuit(turn, in_contact=bool(adjacent), injured=injured,
+                                               two_hit_threat=two_hit_threat):
             return decision
 
-        if adjacent and not on_ward and (surrounded or two_hit_threat):
-            if (injured or two_hit_threat) and (ward := self.drop_scare_monster(turn)):
-                return ward
+        if adjacent and (surrounded or two_hit_threat):
             if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
                 return hold, "hold_threat"
 
         fight_blocker = self.should_fight_blocking_threat(turn)
         needs_distance = (
-            not on_ward
-            and (
-                injured or self.recovering_from_pursuit or surrounded or two_hit_threat
-                or (not fight_blocker and any(
-                    self.avoids_drainer(turn, foe)
-                    or (self.opponents.is_rust_threat(turn, foe) and turn.distance_to(foe) <= 2)
-                    for foe in turn.hostiles
-                ))
-            )
+            injured or self.recovering_from_pursuit or surrounded or two_hit_threat
+            or (not fight_blocker and any(
+                self.avoids_drainer(turn, foe)
+                or (self.opponents.is_rust_threat(turn, foe) and turn.distance_to(foe) <= 2)
+                for foe in turn.hostiles
+            ))
         )
         if needs_distance and not self.restrained(turn):
             if decision := self.evade(turn):
@@ -1182,7 +1201,7 @@ class Adventurer:
                     return decision
 
         # Magic takes several turns to help, so a player who cannot win or leave has to start while still healthy.
-        if surrounded and not on_ward and self.is_pinned(turn):
+        if surrounded and self.is_pinned(turn):
             if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
                 return teleport, "escape_pursuit"
             if zap := self.try_desperate_wand(turn, adjacent):
@@ -1199,7 +1218,7 @@ class Adventurer:
             and health is not None
             and (injured or health.current <= 25)
         )
-        if desperate and not on_ward:
+        if desperate:
             if zap := self.drain_life_wand(turn, emergency=True):
                 return zap, "drain_life"
             if zap := self.try_desperate_wand(turn, exposure.foes):
@@ -1210,7 +1229,7 @@ class Adventurer:
             if trial := self.sample_unknown_potion(turn):
                 return trial
 
-        if exposure.threatens(health, rounds=2) and not on_ward:
+        if exposure.threatens(health, rounds=2):
             if decision := self.outrun(turn, desperate=True):
                 return decision
 
@@ -2450,7 +2469,7 @@ class Adventurer:
         if not urgent:
             return False
         if (
-            self.drop_scare_monster(turn) is not None
+            self.bar_pursuit(turn) is not None
             or offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ) is not None
             or (any(turn.distance_to(foe) <= 2 for foe in turn.hostiles)
                 and offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ) is not None)

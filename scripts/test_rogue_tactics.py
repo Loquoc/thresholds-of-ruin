@@ -277,6 +277,61 @@ class FootworkPolicyTests(unittest.TestCase):
                 player.observe(turn)
                 self.assertEqual(player.choose(turn)[1], expected)
 
+    def test_a_scare_scroll_bars_a_corridor_and_does_not_shelter_the_player_on_it(self):
+        # The dropped scroll stops foes entering its square. Blows still reach a player who stands there.
+        hall = [tile(x, 0) for x in range(-6, 7)]
+        hall += [tile(x, y, wall=True) for x in range(-6, 7) for y in (-1, 1)]
+        scare = {"id": "scare", "name": "scroll", "class": "scroll", "quantity": 1, "identified": True,
+                 "identity": "item.scroll.scare-monster"}
+        teleport = {**scare, "id": "escape", "identity": "item.scroll.teleportation"}
+        hurt = {"hp": 24, "max_hp": 60}
+
+        def decide(player, cells, foes, items, **observation):
+            offers = {"inventory": [{"item": item["id"], "readable": True} for item in items]}
+            turn = seen(cells, foes, combat=hurt, inventory=items, interactions=offers,
+                        stats={"nutrition": dict(NUTRITION, reserve=1000)}, **observation)
+            player.observe(turn)
+            return turn, player.choose(turn)
+
+        for x in (1, 2):
+            with self.subTest("a pursuer in a corridor", distance=x):
+                player = self.player(depth=20)
+                turn, (action, reason) = decide(player, hall, [creature("griffin", x)], (scare,))
+                self.assertEqual(reason, "ward_scare_monster")
+                player.admitted(turn, action, "drop", reason=reason)
+                self.assertEqual(decide(player, hall, [creature("griffin", 1)], (), tick=50)[1],
+                                 (Move(Direction.WEST), "step_behind_ward"))
+        with self.subTest("open ground leaves a way around"):
+            self.assertNotEqual(decide(self.player(depth=20), open_floor(), [creature("griffin", 1)],
+                                       (scare,))[1][1], "ward_scare_monster")
+        with self.subTest("foes on both sides"):
+            foes = [creature("griffin", 1), creature("troll", -1)]
+            player = self.player(depth=20)
+            self.assertNotEqual(decide(player, hall, foes, (scare,))[1][1], "ward_scare_monster")
+            # Standing on a ward must not rule out the other means of escape.
+            player.scare_wards[20] = {"0,0": 0}
+            self.assertEqual(decide(player, hall, foes, (teleport,))[1][1], "escape_pursuit")
+        with self.subTest("an even fight"):
+            self.assertNotEqual(decide(self.player(depth=20), hall, [creature("bat", 1)], (scare,))[1][1],
+                                "ward_scare_monster")
+
+    def test_a_known_teleport_is_read_while_the_player_can_survive_the_reading(self):
+        # Reading takes about as long as an exchange of blows, so waiting until one blow can kill is too late.
+        hall = [tile(x, 0) for x in range(-6, 7)]
+        hall += [tile(x, y, wall=True) for x in range(-6, 7) for y in (-1, 1)]
+        scroll = {"id": "escape", "name": "scroll", "class": "scroll", "quantity": 1, "identified": True,
+                  "identity": "item.scroll.teleportation"}
+        offers = {"inventory": [{"item": "escape", "readable": True}]}
+        for foe, damage, health, reads in (("troll", 14, 52, False), ("troll", 14, 26, True), ("bat", 2, 26, False)):
+            with self.subTest(foe=foe, health=health):
+                player = self.player(depth=13)
+                player.opponents.damage_by_target[foe] = damage
+                turn = seen(hall, [creature(foe, 1)], combat={"hp": health, "max_hp": 52}, inventory=(scroll,),
+                            interactions=offers, stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                player.observe(turn)
+                with patch.object(player, "outrun", return_value=None):
+                    self.assertEqual(player.choose(turn)[1] == "escape_pursuit", reads)
+
     def test_exploration_does_not_return_to_a_foe_before_reaching_the_other_edge(self):
         # Unexplored ground lies three steps west, past the foe, and eight steps east.
         hall = [tile(x, 0) for x in range(-3, 9)] + [tile(x, y, wall=True) for x in range(-3, 9) for y in (-1, 1)]
