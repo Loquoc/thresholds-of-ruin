@@ -15,12 +15,23 @@ def carried_device_report(turn: Turn) -> list[dict]:
     ]
 
 
+def carried_supplies(turn: Turn) -> list[dict]:
+    """Name what the player carries, so that a report can show unused means of escape."""
+    worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
+    return [
+        {"item": item.identity or item.name, "category": item.category, "quantity": item.quantity,
+         "recognized": item.identity is not None, "worn": item.target in worn}
+        for item in turn.inventory
+    ]
+
+
 class EquipmentHistory:
     """Count distinct player-visible items reaching each stage of a run."""
 
     def __init__(self) -> None:
         self.stages: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
         self.last_devices: list[dict] = []
+        self.last_supplies: list[dict] = []
         self.last_inventory_tick: int | None = None
 
     def record(self, item: Item, stage: str) -> None:
@@ -45,6 +56,7 @@ class EquipmentHistory:
         if not turn.terminal and (self.last_inventory_tick is None or turn.tick >= self.last_inventory_tick):
             self.last_inventory_tick = turn.tick
             self.last_devices = carried_device_report(turn)
+            self.last_supplies = carried_supplies(turn)
         for ground in turn.ground_items:
             self.record(ground.item, "seen_on_ground")
         for item in turn.inventory:
@@ -69,4 +81,5 @@ class EquipmentHistory:
             "equipment_opportunities": self.counts(),
             "last_inventory_tick": self.last_inventory_tick,
             "last_carried_devices": self.last_devices,
+            "carried": self.last_supplies,
         }

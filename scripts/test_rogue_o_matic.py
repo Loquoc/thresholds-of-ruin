@@ -4991,6 +4991,9 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(history.counts(), {"wand": {"carried": 3, "recognized": 3}})
         self.assertEqual([row["item"] for row in history.report()["last_carried_devices"]],
                          ["spent", "unknown-charges", "unavailable"])
+        # A dead player shows no inventory, so the report keeps what it last held.
+        self.assertEqual([(row["item"], row["category"], row["recognized"], row["worn"])
+                          for row in history.report()["carried"]], [("item.wand.wand-light", "wand", True, False)] * 3)
         self.assertEqual(history.last_inventory_tick, 100)
         self.assertEqual([(row["activation_offered"], row["charges"]) for row in history.last_devices],
                          [(True, 0), (True, None), (False, None)])
@@ -5017,7 +5020,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         history = EquipmentHistory()
         history.observe(player_turn([], tick=300, combat={"terminal": True}))
         self.assertEqual(history.report(), {
-            "equipment_opportunities": {}, "last_inventory_tick": None, "last_carried_devices": [],
+            "equipment_opportunities": {}, "last_inventory_tick": None, "last_carried_devices": [], "carried": [],
         })
 
         wand = {"id": "wand", "class": "wand", "identified": False, "name": "staff", "quantity": 1}
@@ -5026,7 +5029,7 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(history.report(), {
             "equipment_opportunities": {"wand": {"carried": 1}},
             "last_inventory_tick": 500,
-            "last_carried_devices": [],
+            "last_carried_devices": [], "carried": [],
         })
 
     def test_budget_report_snapshots_the_return_estimate_for_each_floor(self):

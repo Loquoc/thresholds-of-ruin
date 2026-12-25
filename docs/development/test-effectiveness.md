@@ -3896,3 +3896,6 @@ nothing checked when it should be set. The new regression makes the swap itself.
 The next recordings exposed a fifth policy defect, in which a player
 [starved beside an unread teleportation scroll](rogue-o-matic-findings.md#starving-in-a-sealed-area-with-a-way-out).
 The existing test of that rule covered only a well-fed player. The new one adds hunger.
+Run reports could not show such cases by themselves: the list of what a player still
+carried was always empty after a death, because it was read once the player was dead.
+It now keeps the last inventory seen alive.

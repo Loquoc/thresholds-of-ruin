@@ -160,16 +160,6 @@ def trace_threats(turn: Turn) -> dict:
     ]}
 
 
-def trace_supplies(turn: Turn) -> dict:
-    """Name what the player still carried when the run ended, including unused means of escape."""
-    worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
-    return {"carried": [
-        {"item": item.identity or item.name, "category": item.category, "quantity": item.quantity,
-         "recognized": item.identity is not None, "worn": item.target in worn}
-        for item in turn.inventory
-    ]}
-
-
 def trace_decision(decision: Decision, player: Adventurer, *, record_decisions: bool) -> dict:
     """Describe what was visible when the player chose the current action."""
     turn = decision.turn
@@ -291,7 +281,6 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
     detail.update(
         **trace_health(turn),
         **equipment.report(),
-        **trace_supplies(turn),
         **trace_first_sightings(turn, player.depth, seen_hostiles),
         estimated_ascent_ticks_by_floor=ascent_by_floor,
         estimated_ascent_ticks=sum(ascent_by_floor.values()),
