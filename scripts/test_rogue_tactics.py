@@ -225,6 +225,15 @@ class FoeClockTests(unittest.TestCase):
         clocks.observe(seen([tile(5, 5)], tick=100), set(), lambda _: SLOW)
         self.assertEqual(clocks.unseen_pursuers(100), [])
 
+    def test_a_foe_that_follows_by_the_stairs_has_only_just_arrived(self):
+        clocks = FoeClocks()
+        upstairs = creature("troll", 1)
+        upstairs["position"]["z"] = 16
+        clocks.observe(seen(open_floor(), [upstairs], tick=0), set(), lambda _: SLOW)
+        foe = self.observe(clocks, creature("troll", 1), 142)
+        # It could not start winding up before taking the 112-tick step that brought it here.
+        self.assertEqual(clocks.ready_in(foe, 142), -30)
+
 
 class FootworkPolicyTests(unittest.TestCase):
     def player(self, depth=10):
@@ -238,6 +247,29 @@ class FootworkPolicyTests(unittest.TestCase):
         self.assertIn(reason, ("melee", "step_clear"))
         if reason == "step_clear":
             self.assertFalse(turn.in_contact(turn.hostiles[0], from_offset=action.direction.offset))
+
+    def test_a_hurt_player_walks_on_from_a_follower_when_little_of_the_floor_is_known(self):
+        health = {"hp": 7, "max_hp": 16}
+        stats = {"nutrition": dict(NUTRITION, reserve=1000)}
+        for radius in (1, 2, 4):
+            with self.subTest(radius=radius):
+                player = self.player(depth=3)
+                upstairs = creature("hobgoblin", 0)
+                upstairs["position"]["z"] = 16
+                player.observe(seen(open_floor(radius), [upstairs], tick=0, combat=health, stats=stats))
+                turn = seen(open_floor(radius), [creature("hobgoblin", -1)], tick=100, combat=health, stats=stats)
+                player.observe(turn)
+                action, reason = player.choose(turn)
+                self.assertEqual(reason, "outrun")
+                self.assertFalse(turn.in_contact(turn.hostiles[0], from_offset=action.direction.offset))
+
+    def test_a_hurt_player_still_stands_where_walking_on_leads_nowhere(self):
+        room = [tile(x, 0) for x in (-1, 0, 1)]
+        room += [tile(x, y, wall=True) for x in range(-2, 3) for y in (-1, 0, 1) if (x, y) not in ((-1, 0), (0, 0), (1, 0))]
+        player = self.player(depth=3)
+        turn = seen(room, [creature("hobgoblin", -1)], combat={"hp": 7, "max_hp": 16})
+        player.observe(turn)
+        self.assertEqual(player.choose(turn), (turn.attack(turn.hostiles[0]), "melee"))
 
     def test_trades_blows_with_a_flytrap_that_cannot_follow(self):
         player = self.player()

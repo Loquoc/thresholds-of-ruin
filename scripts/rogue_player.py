@@ -940,6 +940,12 @@ class Adventurer:
             return None
         if fight.planner.plan(here, fight.squares, fight.opponents, attack_value=0).harm < harm:
             return None
+        # That plan treats the edge of the map as a wall. A foe no faster than the player can be led on past it.
+        if all(opponent.timing.step >= self.step_ticks for opponent in fight.opponents):
+            edge = dict.fromkeys(self.maps[self.depth].frontier - {here}, 0.0)
+            run = fight.planner.run_for(here, fight.squares, fight.opponents, edge) if edge else None
+            if run and run[1] < harm:
+                return None
         if self.can_use_stairs(turn) and self.depth < self.retrieval_depth:
             exits = dict.fromkeys(self.maps[self.depth].stairs(Direction.DOWN), 0.0)
             if exits and (run := fight.planner.run_for(here, fight.squares, fight.opponents, exits)):

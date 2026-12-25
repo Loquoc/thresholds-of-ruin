@@ -3911,3 +3911,8 @@ Timing measured in the same recordings exposed an eighth, in which
 Tests checked each species' Speed and attack timing against the catalog, but its walking
 pace only at Speeds 0 to 3. The new regressions check the pace of every species, and when a
 rattlesnake's first blow lands.
+
+A ninth had the player
+[turn on a follower at the foot of the stairs](rogue-o-matic-findings.md#turning-to-fight-a-follower-at-the-foot-of-the-stairs).
+Policy tests placed fights on open, fully seen floors, where the rule behaved. The new
+regression repeats the decision with one and two squares seen around the player.

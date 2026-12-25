@@ -69,6 +69,8 @@ class FoeClocks:
     ties: dict[str, tuple[int, int]] = field(default_factory=dict)
     # The square each foe occupies, when it was first seen there, and whether the player has come close since.
     posts: dict[str, tuple[str, int, bool]] = field(default_factory=dict)
+    # Foes last seen on another level, such as a pursuer at the far end of the stairs just taken.
+    off_level: set[str] = field(default_factory=set)
 
     def attack_admitted(self, tick: int, attack_ticks: int, timing_of: Callable[[Creature], FoeTiming]) -> None:
         """Note which foes are due to strike at the very end of the player's attack."""
@@ -91,15 +93,18 @@ class FoeClocks:
             self.ties[target] = landed + (target in strikers), seen + 1
         self.due_with_attack = set()
         current: dict[str, _Sighting] = {}
+        was_off_level, self.off_level = self.off_level, set()
         for foe in turn.hostiles:
             square = ground_square(turn, foe)
             if square is None:
+                self.off_level.add(foe.target)
                 continue
             timing = timing_of(foe)
             before = self.sightings.get(foe.target)
             ready = before.ready_at if before else since
             if before is None or before.cell != square:
-                ready = max(ready, since + (timing.step if before else 0))
+                # A foe that came by the stairs spent a step on them, so it has not been winding up meanwhile.
+                ready = max(ready, since + (timing.step if before or foe.target in was_off_level else 0))
             if foe.target in strikers:
                 ready = max(ready, since + timing.recovery)
             contact = None

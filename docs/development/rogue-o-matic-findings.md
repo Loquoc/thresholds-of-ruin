@@ -3830,3 +3830,28 @@ rattlesnake's or kestrel's blow 27 ticks into the attack. Most of those that hur
 15: 707 for rattlesnakes and 327 for kestrels, with none at 27 among the five commonest
 times. The table now covers Speed 5, and a test checks every species against the published
 pace.
+
+### Turning to fight a follower at the foot of the stairs
+
+A hurt player could walk away from a hobgoblin for dozens of steps, regaining Health, take
+the stairs, and then turn and attack it on arrival with 5 Health left. The planner treats
+the edge of the map as a wall. On a new floor only a few squares are known, so it expected
+the player to be cornered, and the rule for faster foes, which strike a walking player
+anyway, made it stand and fight a foe that was no faster.
+
+In 360 recorded games a lone foe no faster than the player followed it by the stairs while
+it was below 60% Health 32 times. Of the 4 players that attacked at once, 3 died within
+1,500 ticks. The 13 that walked on toward new ground lost no Health. The player now makes
+that stand against such a foe only if no way past the known map is open.
+
+The planner also assumed that a follower had been ready to strike since the player arrived.
+It needs a step to come through, so its first blow is now expected that much later.
+
+### Retreat steps that avoid diagonals
+
+In 360 recorded games a foe struck on 0.1% of the steps that carried straight on, and 38%
+of those that turned a corner. Beside a rattlesnake, a diagonal step was attacked nearly
+every time. A trial version swapped such retreat steps for safer ones, and also weighed
+longer routes without diagonals. It was dropped. On seeds 101001–101120 the mean went from
+8.5 to 8.3 floors (−0.1 ± 0.6). The diagonal steps themselves hardly became rarer, at 143
+against 170, probably because most are taken where there is no other way out.
