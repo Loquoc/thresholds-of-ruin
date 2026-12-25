@@ -416,6 +416,58 @@ class BotApiTests(unittest.TestCase):
             aimed = turn.aim_device(device, foe, clear_horizontal_ray=True)
             self.assertEqual(aimed.target.offset if aimed else None, (2, 2, 0) if side_open else None)
 
+    @staticmethod
+    def firing_range(foe, *, walls=(), bystanders=(), closed=(), opened=(), unseen=()):
+        """Six squares by six with the shooter in a corner. Returns the turn and the foe."""
+        def position(at):
+            return {"x": at[0], "y": at[1], "z": 0}
+
+        cells = [{"key": f"{x},{y}", "position": position((x, y)), "wall": (x, y) in walls,
+                  "stairs_up": False, "stairs_down": False,
+                  **({"door": {"id": f"{x},{y}", "reachable": False, "open": (x, y) in opened}}
+                     if (x, y) in {*closed, *opened} else {})}
+                 for x in range(6) for y in range(6) if (x, y) not in unseen]
+        actors = [{"id": name, "name": name, "position": position(at)}
+                  for name, places in (("self", [(0, 0)]), ("foe", foe), ("bystander", bystanders)) for at in places]
+        view = {"self_target": "self", "visible_cells": cells, "visible_actors": actors}
+        turn = Turn({"state": {"observation": view}, "readiness": {}})
+        return turn, next(creature for creature in turn.creatures if creature.target == "foe")
+
+    def test_line_of_flight_stops_at_walls_doors_and_bodies(self):
+        def reaches(*foe, **surroundings):
+            turn, target = self.firing_range(foe, **surroundings)
+            return turn.flight_reaches((*foe[-1], 0), target)
+
+        self.assertTrue(reaches((4, 0)))
+        self.assertFalse(reaches((4, 0), walls=[(2, 0)]))
+        self.assertTrue(reaches((4, 0), walls=[(5, 0), (2, 1)]))
+        self.assertFalse(reaches((4, 0), closed=[(2, 0)]))
+        self.assertTrue(reaches((4, 0), opened=[(2, 0)]))
+        self.assertFalse(reaches((4, 0), bystanders=[(2, 0)]))
+        self.assertTrue(reaches((4, 0), bystanders=[(5, 0)]))
+        self.assertTrue(reaches((3, 0), (4, 0)))
+        self.assertTrue(reaches((4, 0), unseen=[(2, 0)]))
+        # A line to (3, 1) passes (1, 0) and (2, 1), and slants between them around (2, 0) and (1, 1).
+        self.assertFalse(reaches((3, 1), walls=[(2, 1)]))
+        self.assertTrue(reaches((3, 1), walls=[(2, 0)]))
+        self.assertTrue(reaches((3, 1), walls=[(1, 1)]))
+        self.assertFalse(reaches((3, 1), walls=[(2, 0), (1, 1)]))
+        with self.assertRaises(ValueError):
+            turn, foe = self.firing_range([(4, 0)])
+            turn.flight_reaches((0, 0, 0), foe)
+
+    def test_aims_beside_a_foe_when_a_corner_stops_the_direct_line(self):
+        turn, foe = self.firing_range([(4, 2)])
+        self.assertEqual(turn.clear_aim(foe, 5), (4, 2, 0))
+        # The direct line begins (1, 1). Aiming at (5, 2) passes (1, 0), (2, 1), (3, 1) and (4, 2) instead.
+        turn, foe = self.firing_range([(4, 2)], walls=[(1, 1)])
+        self.assertFalse(turn.flight_reaches((4, 2, 0), foe))
+        self.assertEqual(list(turn.flight((5, 2, 0))), [(1, 0, 0), (2, 1, 0), (3, 1, 0), (4, 2, 0), (5, 2, 0)])
+        self.assertEqual(turn.clear_aim(foe, 5), (5, 2, 0))
+        self.assertIsNone(turn.clear_aim(foe, 4), "The aimed cell has to be within reach")
+        turn, foe = self.firing_range([(4, 0)], walls=[(2, 0), (2, 1)])
+        self.assertIsNone(turn.clear_aim(foe, 5))
+
     def test_reflecting_device_requires_disclosed_clearance_for_the_shooters_body(self):
         def aim(terrain, target, body=((0, 0),), *, steps=6):
             def position(xy):

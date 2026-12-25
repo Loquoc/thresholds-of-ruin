@@ -4645,6 +4645,60 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_bot_aims_past_a_corner_that_stops_the_direct_shot(self):
+        self.check_slanting_shot(wall=(2, 3), direct=False)
+
+    def test_bot_takes_a_slanting_shot_that_passes_one_side_of_a_corner(self):
+        self.check_slanting_shot(wall=(2, 2), direct=True)
+
+    def check_slanting_shot(self, *, wall, direct):
+        """The foe stands four east and two south, and is in view either way. The first step slants."""
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        character["loadout"] = [{"archetype": "rogue.shortbow", "equipped_slot": 0, "quantity": 1},
+                                {"archetype": "rogue.arrow", "quantity": 3}]
+        character["known_identities"].extend(("item.weapon.shortbow", "item.weapon.arrow"))
+        region, = contents["regions"]
+        region["walls"] = [[*wall, z] for z in range(2)]
+        region["actors"] = [{"archetype": "rogue.hobgoblin", "id": 3, "controller": "external",
+                             "at": [5, 4, 0], "turn_ticks": 1000000}]
+        self.check_policy_scenario(contents, "slanting-shot", f"""
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as enemy:
+    turn = game.wait_for_decision()
+    foe, = turn.hostiles
+    shot = next(shot for shot in turn.ranged_attacks(hostile_only=True) if shot.launcher)
+    assert shot.offset == (4, 2, 0), shot.offset
+    policy = Adventurer(26, "item.amulet.amulet-of-yendor")
+    policy.observe(turn)
+    chosen, reason = policy.ranged_combat(turn, [])
+    assert reason == "launch_projectile" and chosen.target == foe, (chosen, reason)
+    assert (chosen.offset == shot.offset) is {direct}, chosen.offset
+    assert turn.flight_reaches(shot.offset, foe) is {direct}
+
+    def shoot(turn, shot):
+        assert turn.submit(shot).status is Outcome.CONFIRMED
+        if turn.tick == 0:
+            assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+        after = game.wait_for_decision()
+        return after, any(effect.target == foe.target for effect in after.recent_combat.outgoing)
+
+    # Take the direct shot first, even when the bot would not, to see what the server makes of it.
+    turn, reached = shoot(turn, shot)
+    assert reached is {direct}
+    if not reached:
+        again, _ = policy.ranged_combat(turn, [])
+        assert again.offset == chosen.offset, again
+        turn, reached = shoot(turn, again)
+        assert reached, chosen.offset
+""")
+
     def test_bot_launches_at_a_dangerous_enemy_from_a_clear_distance(self):
         self.check_archer_opening(distance=4)
 

@@ -212,6 +212,14 @@ closes admission before the next picture necessarily replaces the prompt.
   reach in cells for that delivery. An offset is in range when its largest
   absolute component, including height, is at most `long_cells`.
   `ranged_attacks(max_distance=n)` also applies the caller's distance limit.
+- `turn.flight_reaches(shot.offset, foe)` reports whether a projectile aimed at
+  that offset would meet the creature before a wall, closed door or other creature
+  in view. A creature can be visible past a corner that stops an arrow. Cells out
+  of view count as open.
+- `turn.clear_aim(foe, max_distance)` returns an offset whose line does reach the
+  creature, or `None`. When a corner stops every direct line, this can be a cell
+  beside or beyond the creature. Give it to a shot with
+  `dataclasses.replace(shot, offset=aim)`.
 
 ### Comparing armor
 

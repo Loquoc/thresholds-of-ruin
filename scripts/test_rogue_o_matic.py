@@ -3036,8 +3036,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             (["shortbow", "mace"], "equip_bow", "shortbow"),
         ):
             with self.subTest(offered=offered):
-                turn = player_turn([cell("here")], actors=[foe], hostiles=["enemy"], inventory=inventory,
-                                   interactions={"slots": [slot], "inventory": [
+                turn = player_turn([cell("here"), cell("enemy", 5)], actors=[foe], hostiles=["enemy"],
+                                   inventory=inventory, interactions={"slots": [slot], "inventory": [
                                        {"item": name, "slot": slot} for name in offered]})
                 action, reason = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)
                 self.assertEqual(reason, expected)
@@ -3051,11 +3051,54 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             with self.subTest(nearest=nearest):
                 foes = [{"id": str(x), "name": "orc", "position": cell(str(x), x)["position"]}
                         for x in (8, nearest)]
-                turn = player_turn([cell("here")], actors=foes, hostiles=[foe["id"] for foe in foes],
+                turn = player_turn([cell(str(x), x) for x in (0, nearest, 8)], actors=foes,
+                                   hostiles=[foe["id"] for foe in foes],
                                    inventory=inventory, interactions={"slots": [slot],
                                    "inventory": [{"item": "shortbow", "slot": slot}]})
                 decision = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY).ranged_combat(turn, [])
                 self.assertEqual(decision[1] if decision else None, expected)
+
+    def test_a_foe_behind_a_corner_does_not_prompt_the_bow_until_it_closes_in(self):
+        inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",
+                      "identified": True, "quantity": 1} for name in ("mace", "shortbow", "arrow")]
+        slot = {"id": "weapon", "name": "Weapon"}
+
+        def decide(before, now, *, corner):
+            # The pillar stands on the line to the foe, which is still in view past it.
+            cells = [tile(x, y, wall=corner and (x, y) == (5, 1)) for x in range(13) for y in range(3)]
+            player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+            for tick, distance in enumerate((before, now)):
+                turn = player_turn(cells, inventory=inventory, tick=100 * tick, hostiles=["orc"],
+                                   actors=[{"id": "orc", "name": "orc", "position": tile(distance, 1)["position"]}],
+                                   interactions={"slots": [slot], "inventory": [
+                                       {"item": name, "slot": slot, "equipped_slot": 0 if name == "mace" else None}
+                                       for name in ("mace", "shortbow")]})
+                player.observe(turn)
+            return player.ranged_combat(turn, []) is not None
+
+        self.assertTrue(decide(8, 8, corner=False))
+        self.assertFalse(decide(8, 8, corner=True))
+        self.assertTrue(decide(9, 8, corner=True))
+
+    def test_passes_over_a_shot_that_would_strike_a_wall(self):
+        from unittest.mock import Mock
+        from tor_client_bot import Shot
+
+        ability = {"id": "launch", "name": "launch", "target_kind": "directional_projectile", "basic_attack": False,
+                   "reach": {"kind": "projectile"}, "cooldown_remaining": "0", "cost": None}
+        inventory = [{"id": name, "name": name, "class": "weapon", "quantity": 1, "identified": False}
+                     for name in ("arrow", "bow")]
+        actors = [{"id": name, "name": "orc", "position": tile(*at)["position"]}
+                  for name, at in (("covered", (3, 0)), ("open", (0, 4)))]
+        cells = [tile(x, y, wall=(x, y) == (2, 0)) for x in range(5) for y in range(5)]
+        for hostiles, expected in ((["covered", "open"], "open"), (["covered"], None)):
+            with self.subTest(hostiles=hostiles):
+                turn = player_turn(cells, actors=actors, hostiles=hostiles, abilities=[ability], inventory=inventory)
+                arrow, bow = turn.inventory
+                turn.ranged_attacks = Mock(return_value=[
+                    Shot(turn.abilities[0], foe, foe.cells[0], arrow, bow, 0) for foe in turn.hostiles])
+                decision = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY).ranged_combat(turn, [])
+                self.assertEqual(decision and decision[0].target.target, expected)
 
     def test_a_closing_foe_is_met_with_a_melee_weapon_in_hand(self):
         inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",

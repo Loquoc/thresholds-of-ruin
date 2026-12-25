@@ -3657,3 +3657,30 @@ The tuning study matches how often a bite poisons, at 0.25 a foe action against
 Rogue's 0.20. It does not judge what a point is worth. A Rogue character starts
 with 16 Strength, and this one with 2, where each point changes the player's hit
 chance, damage and defense.
+
+### Shooting at a foe behind a corner
+
+The bot could see a foe and shoot at it without checking the arrow's path, which
+differs from the line of sight. A corner can stop an arrow short of a visible foe.
+In one game it spent about 240,000 ticks on floor 2, mostly shooting at an ice
+monster it could not hit. In eight games replayed for their poor shooting, 1,351
+of 1,362 shots with a blocked path reached nothing.
+
+`Turn.flight_reaches` and `Turn.clear_aim` now repeat the server's path on the
+cells the player can see. The bot aims beside or beyond a foe when that gets past
+the corner, and does not shoot when no aim does. It draws the bow only for a foe
+that is closing in or that it has a clear aim at. Two process tests check the
+predicted path against the real server.
+
+On the same 120 new seeds:
+
+| 120 games each | Shots | Reached the foe | No result after 3 or more in a row | Mean floor | Dead by floor 3 | Reached floor 12 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before | 11,482 | 65% | 866 | 8.2 | 35 | 28 |
+| With the path check | 10,456 | 77% | 96 | 8.0 | 40 | 30 |
+
+"Reached" counts misses as well as hits. "In a row" means from the same cell at the
+same foe. Shooting improved but the bot went no deeper: the paired difference is
+−0.2 ± 0.6 floors. All games ended in death without the Amulet, and five in each
+group ended out of food. The change is kept because it corrects a false assumption
+and stops the long standoffs, not because it wins more games.

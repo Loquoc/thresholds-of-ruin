@@ -45,7 +45,8 @@ from tor_client_bot import (
 
 from rogue_combat import choose_healing_potion as choose_healing_potion
 from rogue_combat import (
-    below_half_health, choose_melee_attack, choose_projectile, ranked_melee_targets, includes_self_damage, recovery_deficit,
+    below_half_health, choose_melee_attack, choose_projectile, clear_shots, ranked_melee_targets,
+    includes_self_damage, recovery_deficit,
     MeleeExposure, OpponentHistory, PolymorphHistory, witnessed_unseen_attack,
 )
 from rogue_layout import frontier_scores, hidden_doorway_walls, leftover_value
@@ -1137,7 +1138,7 @@ class Adventurer:
                     slot = primary_weapon_slot(turn)
                     if slot and slot.occupant and slot.occupant.identity == "item.weapon.shortbow":
                         aim_distance = max(8, slot.occupant.launch_range.short_cells if slot.occupant.launch_range else 8)
-                        shot = choose_projectile(turn.ranged_attacks(max_distance=aim_distance, hostile_only=True))
+                        shot = choose_projectile(clear_shots(turn, aim_distance))
                         if shot is not None and shot.launcher is not None:
                             return shot, "launch_projectile"
 
@@ -1294,7 +1295,10 @@ class Adventurer:
         if self.has_arrows(turn):
             nearest = min(turn.distance_to(foe) for foe in turn.hostiles)
             closing = any(foe.target in self.approaching and turn.distance_to(foe) == nearest for foe in turn.hostiles)
-            if (self.depth < 12 or nearest <= 2) and (weapon := ready_weapon_for_range(turn, nearest, closing=closing)):
+            # A foe that stays behind a corner is no reason to draw the bow. Aiming past it needs a little more reach.
+            wants_bow = closing or any(turn.clear_aim(foe, foe.distance + 2) for foe in turn.hostiles)
+            if (self.depth < 12 or nearest <= 2) and (
+                    weapon := ready_weapon_for_range(turn, nearest, closing=closing, wants_bow=wants_bow)):
                 return weapon
             slot = primary_weapon_slot(turn)
             if slot and slot.occupant and slot.occupant.launch_range:
@@ -1302,7 +1306,7 @@ class Adventurer:
 
         if self.last_shot_tick is not None and turn.tick <= self.last_shot_tick:
             return None
-        shot = choose_projectile(turn.ranged_attacks(max_distance=aim_distance, hostile_only=True))
+        shot = choose_projectile(clear_shots(turn, aim_distance))
         if shot is None:
             return None
         if shot.launcher is not None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import product
+from itertools import permutations, product
 import json
 import logging
 import time
@@ -884,6 +884,79 @@ class Turn:
                     option.equipped_throw,
                     option.range,
                 )
+
+    def flight(self, offset: tuple[int, int, int], length: int | None = None) -> Iterator[tuple[int, int, int]]:
+        """Cells a projectile aimed at this offset passes through, up to the first obstacle in view.
+
+        This follows the server's line of flight, one step along the longest axis at
+        a time, for `length` steps or as far as the aimed cell. A wall or closed door
+        ends it. A slanting step needs one open way around its corner. Cells out of
+        view count as open. Creatures are left to the caller.
+        """
+        aim = max(map(abs, offset))
+        if not aim:
+            raise ValueError("A projectile needs somewhere to go")
+
+        def solid(at: tuple[int, int, int]) -> bool:
+            cell = self.cell_at(at)
+            return cell is not None and (cell.wall or (cell.door is not None and not cell.door.open))
+
+        def passes(at: tuple[int, int, int], step: list[int]) -> bool:
+            for axes in permutations([axis for axis in range(3) if step[axis]]):
+                corner = list(at)
+                for axis in axes:
+                    corner[axis] += step[axis]
+                    if solid(tuple(corner)):
+                        break
+                else:
+                    return True
+            return False
+
+        at, phase = (0, 0, 0), [aim // 2] * 3
+        for _ in range(length or aim):
+            step = [0, 0, 0]
+            for axis, distance in enumerate(offset):
+                phase[axis] += abs(distance)
+                if phase[axis] >= aim:
+                    phase[axis] -= aim
+                    step[axis] = 1 if distance > 0 else -1
+            if not passes(at, step):
+                return
+            at = at[0] + step[0], at[1] + step[1], at[2] + step[2]
+            yield at
+
+    def flight_reaches(self, offset: tuple[int, int, int], creature: Creature) -> bool:
+        """Would a projectile aimed at this offset meet this creature before anything else in view?"""
+        length = max(max(map(abs, at)) for at in creature.cells)
+        for at in self.flight(offset, length):
+            if at in creature.cells:
+                return True
+            if at in self._occupied and at not in self.body:
+                return False
+        return False
+
+    def clear_aim(self, creature: Creature, max_distance: int) -> tuple[int, int, int] | None:
+        """A cell to aim at so that a projectile meets this creature, or None if nothing in view allows it.
+
+        This prefers the creature's own cells. When a corner stops those lines, a cell
+        beside or beyond the creature can give a slightly different line that passes.
+        """
+        own = self._aim_offsets(creature, max_distance)
+        for offset in own:
+            if self.flight_reaches(offset, creature):
+                return offset
+        if not own:
+            return None
+        nearest = max(map(abs, own[0]))
+        for offset in sorted(self._local_map, key=lambda at: (max(map(abs, at)), at)):
+            length = max(map(abs, offset))
+            if not nearest <= length <= max_distance:
+                continue
+            # The line has to pass the creature's distance within one cell of it.
+            if all(abs(aim * nearest - at * length) <= length for aim, at in zip(offset, own[0])) and (
+                    self.flight_reaches(offset, creature)):
+                return offset
+        return None
 
     def projectiles(self) -> Iterator[ProjectileOption]:
         """Query compatible projectile choices even when there are no visible targets."""

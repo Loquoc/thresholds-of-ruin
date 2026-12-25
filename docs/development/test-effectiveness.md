@@ -3861,3 +3861,12 @@ the general rule copied the game whenever work came due. Existing tests
 caught that before it was committed: they require a direct action to roll back
 completely, and a release to make no extra copy. The rule now applies only when an
 admitted turn has already been refused.
+
+## Shots that could not reach their target
+
+One bot policy defect surfaced while reviewing recorded Rogue-O-Matic games that
+ended in hunger: [the bot shot at foes it could see but not hit](rogue-o-matic-findings.md#shooting-at-a-foe-behind-a-corner).
+It does not count as natural detection. Policy fixtures offered a shot without
+asking whether it could arrive, and two were stale: they put a foe where no floor
+was known. They now include the floor. New process tests compare the predicted
+path with what the real server's arrow does.
