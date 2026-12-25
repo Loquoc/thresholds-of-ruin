@@ -3839,3 +3839,17 @@ The seeds were chosen again for the unchanged assertions. Two expected values no
 come from the attacker's own hit check, so they no longer depend on a creature's
 rolled attributes. One seed could no longer show an absorbed bite whose venom still
 lands, so that assertion moved to a sample with a deliberately weakened bite.
+
+## Work that fails during someone else's turn
+
+Two production defects stopped four development campaigns:
+[armor corroded while a scroll was read, and a form past the skill cap](server-bugs.md#work-that-could-not-finish-froze-the-clock).
+Neither counts as natural detection. An existing test covered a changed armor
+condition, but only as a refusal by the validator. No test finished the reading
+during another actor's turn, where that refusal stops the clock.
+
+The regressions failed with the errors the campaigns recorded. A first version of
+the general rule copied the game whenever work came due. Existing tests
+caught that before it was committed: they require a direct action to roll back
+completely, and a release to make no extra copy. The rule now applies only when an
+admitted turn has already been refused.

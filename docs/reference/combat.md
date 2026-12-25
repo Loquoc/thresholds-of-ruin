@@ -94,6 +94,7 @@ unexpected recipient.
 | Actor/target life, active/frozen participation, effective whole ability availability | Live lifecycle checks. Loss of the whole grant can cancel unresolved work. |
 | Melee contact/reach and collision geometry | Live. A previous legal target can become unavailable and can return before a later strike. |
 | Recipient protection, current Health, condition slots, exposure resistance and effect state | Live at application. A frozen damage expression does not freeze old armor or current Health. |
+| Items a scroll alters | Which items, captured. Their condition is live at application; one no longer worn or carried is left out and not replaced. |
 | Projectile source check/payload, threatened-at-launch state, direction, origin and ranges | Captured. Actual recipient and its Physical defense/incoming check modifiers are live at collision. |
 | Ray source skill/edge/effect operands, direction, origin and launch footprint | Captured. Recipient named skill, protection, eligibility and incoming tokens are live at each encounter. |
 | Multiattack cursor and qualifying hit/attempt receipts | Mutable preparation state, retained across pause, freeze and restore. Not recomputed from visible events. |

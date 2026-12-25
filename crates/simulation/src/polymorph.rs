@@ -92,11 +92,20 @@ impl Game {
         if !self.body_fits(outcome.id, actor.location, actor.orientation, &package.body) {
             return Ok(BodyTransitionResult::Blocked);
         }
-        let replacement = combat
+        let replacement = match combat
             .creature()
             .build()
             .validated_body_replacement(package.clone())
-            .map_err(GameError::Build)?;
+        {
+            Ok(replacement) => replacement,
+            // Both definitions are sound, but the creature's own skills and the
+            // form's together pass the cap. That is a form that does not fit.
+            // Verifying a recorded failure keeps the rule it was recorded under.
+            Err(BuildError::RankCap) if !self.replaying_intention_failure => {
+                return Ok(BodyTransitionResult::Blocked);
+            }
+            Err(error) => return Err(GameError::Build(error)),
+        };
         let selection = replacement.selection();
         let anatomy = selection.anatomy.clone();
         let mut equipment = BTreeMap::new();

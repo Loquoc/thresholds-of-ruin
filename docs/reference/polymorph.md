@@ -58,7 +58,8 @@ Returning to a body with room reveals the retained gains again; ownership,
 funding, milestone occupancy and magical acquisition counts do not change. Fresh
 attribute allocation and magical acquisition still reject gains past their
 admission caps: saturation is not permission to buy hidden improvements. Initial
-authored/unowned validation and mental/skill caps remain strict. A body change or
+authored/unowned validation and mental/skill caps remain strict: a form that would
+raise one of the creature's skills past its cap does not fit. A body change or
 Cancellation does not fail solely because retained physical improvements overflow.
 
 Drain removes personal HD before package HD and retains exact ownership. Package

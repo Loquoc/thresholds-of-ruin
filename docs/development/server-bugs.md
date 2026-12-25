@@ -407,6 +407,48 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+### Work that could not finish froze the clock
+
+**Fixed four Rogue-O-Matic campaigns that stopped during another creature's
+turn.** The server already had the 32-refusal limit described
+[below](#a-wanderer-born-without-health-froze-the-clock), so each paused autonomy
+and said so. Continue tried again and failed the same way, so the game was lost.
+Any player could meet either cause.
+
+Seeds 94043, 92079 and 92015 were reading a scroll that improves armor beside an
+aquator, at ticks 455,321, 546,965 and 619,133. A reading captured its target's
+exact condition when it began. The aquator corroded that armor before the
+reading ended, and finishing it returned `ItemUnavailable`. Seed 89005 stopped in
+the same situation on an earlier build.
+
+Seed 92053 had polymorphed a medusa, at tick 856,660. A changed creature keeps its
+own trained skills. A jabberwock's body trains Discipline and Survival to the cap
+of 5, so a medusa's Discipline would have reached 6 and the change returned
+`RankCap`. Nine species of Rogue's roster cannot become a jabberwock for this
+reason. Every other pairing stays within the cap.
+
+Both errors refused whichever creature's turn reached them. The work stayed due,
+so every later turn was refused as well. Three changes keep that from happening:
+
+- A scroll still alters only the items chosen when the reading began, but in the
+  condition they have when it ends. An item no longer worn or carried is left out,
+  and nothing takes its place.
+- A form whose skills would pass the cap does not fit. The change is blocked and
+  stays paid, like one without room.
+- If a turn is refused while another actor has work under way, the turn is taken
+  again. Any of that work which cannot finish is interrupted, and its item is not
+  spent. This covers causes not yet known. It does not cover work that fails while
+  a turn waits for regions to load.
+
+Verifying a recorded failure keeps the rules it was recorded under. The fixed
+server opened copies of all four saves, finished the stuck turn, played on and
+opened each again. Two of those characters then died in the fights they were in.
+The regressions are
+`armor_corroded_during_a_reading_is_still_enchanted_as_it_now_stands`,
+`armor_lost_during_a_reading_is_not_replaced_by_another_target`,
+`a_form_whose_skills_exceed_the_rank_cap_blocks_the_change` and
+`work_that_cannot_finish_is_interrupted_without_refusing_another_actors_turn`.
+
 ### A wanderer born without Health froze the clock
 
 **Fixed two Rogue-O-Matic campaigns that stopped with no activity and no

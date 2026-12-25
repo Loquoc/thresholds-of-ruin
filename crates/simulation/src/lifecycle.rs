@@ -769,6 +769,7 @@ impl Game {
             crate::abilities::EffectRecipient::Target => outcome.target,
             crate::abilities::EffectRecipient::Source => outcome.actor,
         };
+        self.refresh_equipment_alterations(recipient_id, &mut outcome.effects)?;
         self.validate_equipment_alterations(recipient_id, &outcome.effects)?;
         let mut transition = self.settled_actor_outcome(recipient_id)?;
         transition.disclosure_origin = Some(disclosure_origin.clone());

@@ -591,22 +591,28 @@ impl Game {
                 {
                     Err(GameError::InvalidLocation)
                 } else {
-                    self.act_with_context(
-                        actor,
-                        action,
-                        Some(intention.id),
-                        intention.movement_context,
-                        allow_stair_fallback,
-                    )
+                    self.retry_without_unfinishable_work(actor, |game| {
+                        game.act_with_context(
+                            actor,
+                            action.clone(),
+                            Some(intention.id),
+                            intention.movement_context,
+                            allow_stair_fallback,
+                        )
+                    })
                 },
             ),
-            IntentionWork::AiDecision => match self.act_ai_with_intention(actor, intention.id) {
+            IntentionWork::AiDecision => match self.retry_without_unfinishable_work(actor, |game| {
+                game.act_ai_with_intention(actor, intention.id)
+            }) {
                 Ok((action, outcome)) => (Some(action), Ok(outcome)),
                 Err(error) => (None, Err(error)),
             },
             IntentionWork::ResumePreparation { work } => {
                 let action = work.action();
-                let mut outcome = self.resume_preparation_with_intention(actor, work, intention.id);
+                let mut outcome = self.retry_without_unfinishable_work(actor, |game| {
+                    game.resume_preparation_with_intention(actor, work.clone(), intention.id)
+                });
                 if outcome.is_err() {
                     if let Err(error) = self.discard_intention_preparation(actor, intention.id) {
                         outcome = Err(error);
@@ -655,6 +661,31 @@ impl Game {
             intention,
             action,
             outcome,
+        })
+    }
+
+    /// Take a turn. If it is refused while another actor has work under way,
+    /// take it again, interrupting any of that work which cannot finish. A
+    /// refusal changes nothing, so the same work would otherwise refuse every
+    /// turn that reaches it and stop the clock. The refusal stands if the retry
+    /// fails too. Verifying a recorded failure keeps the rule it was recorded
+    /// under.
+    fn retry_without_unfinishable_work<T>(
+        &mut self,
+        actor: ActorId,
+        mut turn: impl FnMut(&mut Self) -> Result<T, GameError>,
+    ) -> Result<T, GameError> {
+        turn(self).or_else(|refusal| {
+            let others_working = self.actors.iter().any(|(id, other)| {
+                *id != actor && other.pending.as_ref().is_some_and(|work| work.active)
+            });
+            if self.replaying_intention_failure || !others_working {
+                return Err(refusal);
+            }
+            self.abandoning_work_during = Some(actor);
+            let retried = turn(self);
+            self.abandoning_work_during = None;
+            retried.map_err(|_| refusal)
         })
     }
 
