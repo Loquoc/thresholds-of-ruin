@@ -3808,3 +3808,14 @@ the mean went from 8.6 to 8.5 floors (−0.1 ± 0.5). Both escapes are rare. The
 up in 3 of 120 games; it held the pursuer back each time and no one died near it. The
 teleportation scroll was read 8 times, with 3 deaths, against 13 times with 3 deaths
 before, which is too few to compare.
+
+### Reading unknown scrolls on the first floors
+
+The player reads an unknown scroll calmly only at a safe exit, from floor 3 down. In 120
+recorded games 38 players died with unread scrolls, many of them on floors 1–5. A trial
+version also read them on floors 1–4 wherever nothing hostile had been seen lately.
+
+It was no better, so it was dropped. On seeds 101001–101120 the mean went from 8.5 to 8.0
+floors (−0.5 ± 0.5), with 30 and 29 deaths by floor 3 and 33 and 26 games reaching floor
+12. The early readings did no direct harm: 135 on floors 1 and 2 were followed by no death
+within 600 ticks. What the scrolls gave so early just did not save the player later.
