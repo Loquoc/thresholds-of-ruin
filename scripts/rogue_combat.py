@@ -314,6 +314,11 @@ class OpponentHistory:
             return observed
         return max(observed, self.prior_damage(foe))
 
+    def can_wound(self, foe: Creature) -> bool:
+        """Whether this foe's blows take Health, before any has landed. An unknown species is assumed to."""
+        profile = SPECIES_THREAT.get(foe.name.casefold())
+        return profile is None or profile.strikes > 0 or self.observed_damage(foe) > 0
+
     def expected_harm(self, foe: Creature, *, depth: int) -> float:
         """Average Health lost to one natural attack sequence. Depth stands in for an unknown species."""
         profile = None if self.hallucinating else MELEE_PROFILES.get(foe.name.casefold())
