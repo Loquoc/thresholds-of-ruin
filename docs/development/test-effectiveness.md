@@ -3887,3 +3887,8 @@ Recorded Rogue-O-Matic games exposed three bot policy defects in which
 None counts as natural detection. Policy tests checked single decisions, and each
 decision was reasonable alone. Two of the new regressions play a short sequence and
 follow where the player ends up. The third counts broken-off trips across turns.
+
+A later set of recordings exposed a fourth, in which
+[weapon swaps for the bow turned back halfway](rogue-o-matic-findings.md#bow-draws-that-turned-back-halfway).
+An existing test covered the memory of a stowed weapon, but set that memory by hand, so
+nothing checked when it should be set. The new regression makes the swap itself.

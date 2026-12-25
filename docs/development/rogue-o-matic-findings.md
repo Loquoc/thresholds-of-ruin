@@ -3738,3 +3738,22 @@ Two more loops turned up in the new games:
 - **Broken-off food trips.** One player set out for the same food 102 times and
   turned back each time a snake came into view. Other floors had at most three such
   trips. After four, the food now waits until the player is hungry.
+
+On 120 seeds that had not been played before, all of these fixes together made no
+measurable difference: the mean floor was 8.9 before and after (0.0 ± 0.5), 35 games
+of each reached floor 12, and Amulets went from 0 to 3. The gain above therefore came
+from the choice of seeds, or from luck. The loops themselves are rarer: four games
+had lost more than 5,000 ticks to pacing, and two did afterwards. They are real
+faults, but too few games meet them to move the average.
+
+### Bow draws that turned back halfway
+
+The fresh games showed one more loop. An orc 15 squares away kept slipping in and out
+of view. The player put its sword away to draw the bow, lost sight of the orc, and
+drew the sword again, 443 times on one floor and for 77,000 ticks.
+
+The player remembers when it has stowed a weapon for a better one, so that it does not
+pick up the bow by mistake. That memory was also set when the weapon was stowed for
+the bow. It is now set only when a better melee weapon is waiting. The fault was not
+confined to the long loops. About a quarter of all bow draws against distant foes ended
+with the sword back in hand, in some 95 of every 120 games.

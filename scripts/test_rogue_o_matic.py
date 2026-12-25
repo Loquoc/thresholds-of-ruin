@@ -7566,6 +7566,30 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertIsInstance(action, Equip)
         self.assertEqual((action.item.target, reason), ("sword", "equip_melee"))
 
+    def test_drawing_the_bow_is_finished_when_the_foe_drops_out_of_view(self):
+        from tor_client_bot import Equip, Unequip
+
+        slot = {"id": "weapon", "name": "Weapon"}
+        inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",
+                      "identified": True, "quantity": 1} for name in ("mace", "shortbow", "arrow")]
+        cells = [cell(str(x), x) for x in range(13)]
+
+        def picture(tick, held=None, foe=False):
+            return player_turn(
+                cells, inventory=inventory, tick=tick, hostiles=["orc"] if foe else [],
+                actors=[{"id": "orc", "name": "orc", "position": cell("", 10)["position"]}] if foe else [],
+                interactions={"slots": [slot], "inventory": [
+                    {"item": name, "slot": slot, "equipped_slot": 0 if name == held else None}
+                    for name in ("mace", "shortbow")]})
+
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=7)
+        sighted = picture(0, held="mace", foe=True)
+        self.assertEqual(choose(player, sighted), (Unequip(sighted.equipment[0]), "change_weapon"))
+        player.admitted(sighted, Unequip(sighted.equipment[0]), reason="change_weapon")
+        action, reason = choose(player, picture(100))
+        self.assertIsInstance(action, Equip)
+        self.assertEqual((action.item.target, reason), ("shortbow", "equip_bow"))
+
     def test_food_trips_that_foes_keep_breaking_off_wait_until_the_player_is_hungry(self):
         ration = {"id": "f", "name": "ration", "class": "food", "identity": "item.food.ration",
                   "identified": True, "quantity": 1}

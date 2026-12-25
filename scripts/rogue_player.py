@@ -619,7 +619,9 @@ class Adventurer:
         if reason == "change_weapon":
             slot = primary_weapon_slot(turn)
             if slot is not None and slot.occupant is not None and slot.occupant.identity != "item.weapon.shortbow":
-                self.pending_melee_upgrade = True
+                # A weapon stowed to free the hand for the bow leaves no better one waiting. Drawing it again when
+                # the foe slips out of view would start the swap over at the next glimpse.
+                self.pending_melee_upgrade = ready_weapon(turn, bow=False) is not None
         elif reason in {"equip_melee", "equip_bow"}:
             self.pending_melee_upgrade = False
 
