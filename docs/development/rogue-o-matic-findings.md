@@ -3622,3 +3622,18 @@ What the trials showed about the monsters:
   monster struck the player in the last 4,000 ticks.
 - **Running from a faster foe roughly breaks even.** It lost 0.09 Health a step,
   against 0.6 for a blow traded, but it never ends the fight.
+
+**Holding potions back for a losing fight** also failed. The committed policy drank
+223 of 224 untried potions at 80% Health or more in 80 games, where one that heals
+is mostly wasted. A trial held back two, and drank them below a third of Health
+when a close fight was going badly. It tried them at once when Strength had been
+drained. The trial had to go clearly deeper with fewer deaths by floor 3 over both
+seed sets, and it did not:
+
+| 160 games each | Mean floor | Dead by floor 3 | Amulets | Wins |
+| --- | --- | --- | --- | --- |
+| Committed policy | 7.4 | 56 | 2 | 1 |
+| Potions held back | 7.1 | 54 | 3 | 1 |
+
+The potions worked as expected. Of 115 drunk in such a fight, 21 healed, and in 40
+cases the player was alive 5,000 ticks later. That did not carry it any deeper.
