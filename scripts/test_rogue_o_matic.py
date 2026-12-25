@@ -3695,6 +3695,38 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 self.assertEqual(dict(player.opponents.damage_by_target), expected)
                 self.assertEqual(player.opponents.damage_by_name.get("orc"), expected.get("hunter"))
 
+    def test_loot_that_keeps_slipping_out_of_view_does_not_hold_the_player(self):
+        potion = {"id": "dose", "class": "potion", "name": "blue potion", "quantity": 1, "identified": False}
+        ration = {"id": "ration", "class": "food", "name": "ration", "identity": "item.food.ration",
+                  "quantity": 1, "identified": True}
+
+        def farthest_west(item):
+            """Walk a corridor where the loot is in view from one square only and the way on leads west."""
+            player, here, reached = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), 0, 0
+            for tick in range(0, 4000, 100):
+                tiles = [cell(str(x), x - here) for x in range(max(-6, here - 2), 4)]
+                ground = [{**tiles[-1], "item": item, "reachable": False}] if here == 0 else []
+                turn = player_turn(tiles, ground=ground, tick=tick)
+                action, reason = choose(player, turn)
+                if isinstance(action, Move):
+                    player.admitted(turn, action, reason=reason)
+                    here += action.direction.offset[0]
+                reached = min(reached, here)
+            return reached
+
+        for item in (potion, ration):
+            with self.subTest(item=item["name"]):
+                self.assertLess(farthest_west(item), -3)
+
+    def test_every_kind_of_loot_trip_is_dropped_once_it_turns_into_pacing(self):
+        turn = player_turn([cell("here"), cell("ahead", 1)])
+        for reason in ("seek_supplies", "seek_item", "recover_arrows"):
+            for visits, dropped in ((2, False), (3, True)):
+                with self.subTest(reason=reason, visits=visits):
+                    player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                    player.recent_steps.extend(["ahead", "here"] * visits)
+                    self.assertEqual(player.paces_after_supplies(turn, (Move(Direction.EAST), reason)), dropped)
+
     def test_makes_a_short_safe_detour_for_a_visible_unidentified_potion(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         potion = {"id": "dose", "class": "potion", "name": "blue potion",

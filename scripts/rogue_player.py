@@ -114,7 +114,7 @@ FULLY_EXPLORED_FLOORS = range(1, 15)
 EXPLORATION_RESERVE = 700
 # Give up on the rest of a floor after this long without seeing a new square.
 FRUITLESS_EXPLORATION_TICKS = 12_000
-# Leave supplies that keep slipping out of view alone for this long.
+# Leave loot that keeps slipping out of view alone for this long.
 SUPPLY_PAUSE_TICKS = 5_000
 # Entering a square this often within the last dozen steps means the player is pacing, not escaping.
 PACING_VISITS = 3
@@ -2177,9 +2177,9 @@ class Adventurer:
         return preferred_pickup(turn, self._non_ward_ground_items(ground_items), objective=self.objective, returning=returning)
 
     def paces_after_supplies(self, turn: Turn, decision: tuple[Action, str]) -> bool:
-        """Leave supplies alone for a while once they keep dropping out of view and pulling the player back."""
-        action, reason = decision
-        if reason != "seek_supplies" or not isinstance(action, Move):
+        """Leave loot alone for a while once it keeps dropping out of view and pulling the player back."""
+        action, _ = decision
+        if not isinstance(action, Move):
             return False
         ahead = turn.cell_at(action.direction.offset)
         if ahead is not None and self.recent_steps.count(ahead.key) >= PACING_VISITS:
@@ -2509,6 +2509,7 @@ class Adventurer:
                                      guarded=self.supplies_guarded_until.keys(), recovery=self.arrow_recovery):
             if not self.paces_after_supplies(turn, decision):
                 return decision
+            self.arrow_recovery.proposed = None
 
         if not turn.hostiles and (decision := self.provision(turn, memory, returning)):
             return decision
