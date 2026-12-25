@@ -118,6 +118,8 @@ FRUITLESS_EXPLORATION_TICKS = 12_000
 SUPPLY_PAUSE_TICKS = 5_000
 # Entering a square this often within the last dozen steps means the player is pacing, not escaping.
 PACING_VISITS = 3
+# Once foes have broken off this many trips for food on a floor, leave it until the player is hungry.
+MAX_BROKEN_FOOD_TRIPS = 4
 UNSTEADY_CONDITIONS = ("rogue.levitation", "rogue.blindness", "rogue.confused", "rogue.potion_confusion")
 
 
@@ -242,6 +244,8 @@ class Adventurer:
     wand_trials: WandTrials = field(default_factory=WandTrials)
     supplies_guarded_until: dict[str, int] = field(default_factory=dict)
     food_guards: dict[str, set[str]] = field(default_factory=dict)
+    fetching_food: bool = False
+    broken_food_trips: Counter[int] = field(default_factory=Counter)
     attempted_cancellation: set[str] = field(default_factory=set)
     attempted_slow: set[str] = field(default_factory=set)
     polymorph: PolymorphHistory = field(default_factory=PolymorphHistory)
@@ -399,6 +403,9 @@ class Adventurer:
     def observe_food_guards(self, turn: Turn, combat: CombatReport) -> None:
         """Remember which living hostiles guard a food pile until killed or seen clear."""
         if turn.hostiles:
+            if self.fetching_food:
+                self.broken_food_trips[self.depth] += 1
+            self.fetching_food = False
             for ground in turn.ground_items:
                 if ground.cell is None or ground.item.category != "food":
                     continue
@@ -577,6 +584,7 @@ class Adventurer:
                  *, reason: str | None = None) -> None:
         """Record the policy decision and the admitted action, which can both change memory."""
         self.arrow_recovery.admitted(reason)
+        self.fetching_food = reason == "forage"
         if reason in (MemoryReason.STEP_CLEAR, MemoryReason.AWAIT_APPROACH):
             self.steps_since_attack += 1
             self.last_footwork = turn.tick
@@ -1158,7 +1166,7 @@ class Adventurer:
             and (
                 injured or self.recovering_from_pursuit or surrounded or two_hit_threat
                 or (not fight_blocker and any(
-                    self.opponents.nearby_drainer(turn, foe)
+                    self.avoids_drainer(turn, foe)
                     or (self.opponents.is_rust_threat(turn, foe) and turn.distance_to(foe) <= 2)
                     for foe in turn.hostiles
                 ))
@@ -1526,6 +1534,14 @@ class Adventurer:
         return {key for key in self.maps[self.depth].stairs(direction)
                 if self.stair_is_safe(key, direction, turn.tick)}
 
+    def avoids_drainer(self, turn: Turn, foe: Creature) -> bool:
+        """Keep away from a close drainer, unless a healthy player is only pacing in front of one that stays put."""
+        if not self.opponents.nearby_drainer(turn, foe):
+            return False
+        health = turn.health
+        healthy = health is not None and health.current * 4 >= health.maximum * 3
+        return not healthy or max(Counter(self.recent_steps).values(), default=0) < PACING_VISITS
+
     def should_fight_blocking_threat(self, turn: Turn) -> bool:
         """Fight threats we have already fled repeatedly when healthy enough to engage safely."""
         if not turn.hostiles or self.carrying_objective(turn):
@@ -1570,7 +1586,7 @@ class Adventurer:
                 or (self.opponents.is_heavy_threat(foe)
                     and health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
             ))
-            or self.opponents.nearby_drainer(turn, foe)
+            or self.avoids_drainer(turn, foe)
             for foe in turn.hostiles
         )
         if not (dangerous or pressed or self.recovering_from_pursuit):
@@ -2104,7 +2120,8 @@ class Adventurer:
             return None
         if packed.spare_ticks_after_travel(nutrition, required) >= 0:
             return None
-        if step := self.route_to_food(turn, memory):
+        if (self.broken_food_trips[self.depth] < MAX_BROKEN_FOOD_TRIPS
+                and (step := self.route_to_food(turn, memory))):
             return step, "forage"
         if returning or self.depth >= self.retrieval_depth:
             return None

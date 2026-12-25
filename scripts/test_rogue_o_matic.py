@@ -3237,6 +3237,30 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                 decision = choose(player, turn)
                 self.assertEqual(decision == (Move(Direction.UP), "retreat_upstairs"), should_retreat)
 
+    def test_healthy_player_stops_stepping_back_from_a_drainer_that_does_not_follow(self):
+        attack = {"id": "basic_melee", "name": "Attack", "target_kind": "actor", "basic_attack": True,
+                  "reach": {"kind": "melee"}, "cost": None, "cooldown_remaining": "0"}
+
+        def outcome(health):
+            """Play against a drainer that stays put and in view between the player and the rest of the floor."""
+            player, here = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=4), 0
+            player.opponents.draining_names.add("rattlesnake")
+            for tick in range(0, 4000, 100):
+                tiles = [cell(str(x), x - here, up=x == -8) for x in range(-8, 5)]
+                snake = {"id": "snake", "name": "rattlesnake", "position": {"x": 4 - here, "y": 0, "z": 0}}
+                turn = player_turn(tiles, actors=[snake], hostiles=["snake"], tick=tick,
+                                   combat={"hp": health, "max_hp": 36, "own_stats": {"abilities": [attack]}})
+                action, reason = choose(player, turn)
+                if reason in ("melee", "retreat_upstairs"):
+                    return reason, here
+                if isinstance(action, Move):
+                    player.admitted(turn, action, reason=reason)
+                    here += action.direction.offset[0]
+            return "pacing", here
+
+        self.assertEqual(outcome(36)[0], "melee")
+        self.assertEqual(outcome(12), ("retreat_upstairs", -8))
+
     def test_stair_retreat_does_not_reverse_into_the_same_pursuit(self):
         snake = {"id": "snake", "name": "rattlesnake", "position": {"x": 2, "y": 0, "z": 0}}
         policy = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=6)
@@ -7541,6 +7565,34 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         action, reason = choose(player, turn)
         self.assertIsInstance(action, Equip)
         self.assertEqual((action.item.target, reason), ("sword", "equip_melee"))
+
+    def test_food_trips_that_foes_keep_breaking_off_wait_until_the_player_is_hungry(self):
+        ration = {"id": "f", "name": "ration", "class": "food", "identity": "item.food.ration",
+                  "identified": True, "quantity": 1}
+        corridor = [cell(str(x), x) for x in range(5)]
+        foe = {"id": "foe", "name": "snake", "position": {"x": 0, "y": 9, "z": 0}}
+
+        def stats(hunger, reserve):
+            return {"nutrition": {"kind": "required", "hunger": hunger, "reserve": reserve, "maximum": 2000,
+                                  "unit_ticks": 100, "elapsed": 0}}
+
+        for setbacks, sought in ((3, True), (4, False)):
+            with self.subTest(setbacks=setbacks):
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=3)
+                player.travel_times.descent.update({1: 3000, 2: 3000})
+                player.travel_times.ascent.update({1: 1000, 2: 1000})
+                ground = [{**corridor[4], "item": ration, "reachable": False}]
+                for trip in range(setbacks):
+                    calm = player_turn(corridor, ground=ground, tick=2 * trip, stats=stats("nourished", 200))
+                    player.observe(calm)
+                    player.admitted(calm, Move(Direction.EAST), reason="forage")
+                    player.observe(player_turn(corridor, ground=ground, tick=2 * trip + 1, actors=[foe],
+                                               hostiles=["foe"], stats=stats("nourished", 200)))
+                fed = player_turn(corridor, ground=ground, tick=9000, stats=stats("nourished", 200))
+                player.observe(fed)
+                self.assertEqual(player.provision(fed, player.maps[3], False) == (Move(Direction.EAST), "forage"), sought)
+                hungry = player_turn(corridor, ground=ground, tick=9001, stats=stats("hungry", 100))
+                self.assertEqual(choose(player, hungry), (Move(Direction.EAST), "forage"))
 
     def test_guarded_food_and_food_detection_chart_prevent_wasted_detours(self):
         from tor_client_bot import CombatReport

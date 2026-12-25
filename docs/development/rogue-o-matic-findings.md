@@ -3715,3 +3715,26 @@ The paired difference is −0.5 ± 0.5 floors, so the change was reverted. It fi
 wand below half Health 36 times, against 9 before. In 10 of the 36 cases the player
 was alive 5,000 ticks later. In 30 games it still died with an untried wand, against
 37 before, so holding a wand at death mostly marks a fight that was already lost.
+
+### Pacing between two squares
+
+The recordings above showed a player stepping between two squares with no foe in
+sight, once for 195,000 ticks. An item can be in view from one square only. The
+player stepped towards it, lost sight of it, turned back for another goal, and saw
+it again. A guard against this covered only one kind of loot trip. It now covers
+weapons, food and spent arrows too.
+
+On the same 120 seeds, the mean floor went from 8.6 to 9.8 (+1.2 ± 0.6), and 41
+games reached floor 12 against 26. Ten games had lost more than 5,000 ticks to
+pacing before, and three did afterwards. These seeds include the games in which the
+fault was found, so they favour the fix.
+
+Two more loops turned up in the new games:
+
+- **A drainer that does not follow.** The player stepped back from a rattlesnake at
+  full Health, came forward again, and repeated this for 220,000 ticks until it
+  starved. A dodge only counted once every foe was out of sight. A player with at
+  least three quarters of its Health now stops backing away once it is pacing.
+- **Broken-off food trips.** One player set out for the same food 102 times and
+  turned back each time a snake came into view. Other floors had at most three such
+  trips. After four, the food now waits until the player is hungry.

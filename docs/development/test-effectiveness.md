@@ -3879,3 +3879,11 @@ Neither counts as natural detection. Existing falling tests always landed on a b
 floor, and three places in the library already worked around the missing square
 instead of correcting it. The regression reproduces the fall on the real server and
 failed because the bot tried to walk away.
+
+## Goals that undo each other
+
+Recorded Rogue-O-Matic games exposed three bot policy defects in which
+[two goals took turns moving the player](rogue-o-matic-findings.md#pacing-between-two-squares).
+None counts as natural detection. Policy tests checked single decisions, and each
+decision was reasonable alone. Two of the new regressions play a short sequence and
+follow where the player ends up. The third counts broken-off trips across turns.
