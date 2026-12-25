@@ -649,6 +649,29 @@ class BotApiTests(unittest.TestCase):
         self.assertEqual(turn.identification.choice, "next")
         self.assertTrue(turn.needs_identification)
 
+    def test_repeatable_cells_have_the_same_keys_in_two_games_with_different_server_keys(self):
+        from tor_client_bot import Session
+
+        def play(server_key, *, repeatable, reverse=False):
+            """Keys by square for a view of squares 0 to 2, then of 1 to 3 after one step east."""
+            pictures = []
+            for origin in (0, 1):
+                cells = [{"key": server_key(square), "position": {"x": square - origin, "y": 0, "z": 0}}
+                         for square in range(origin, origin + 3)]
+                pictures.append(Mock(**{"data.return_value": {"readiness": {}, "state": {"observation": {
+                    "visible_cells": cells[::-1] if reverse else cells}}}}))
+            transport = Mock()
+            transport.observe.side_effect = pictures
+            game = Session(transport, repeatable_cells=repeatable)
+            return [{origin + cell.offset[0]: cell.key for cell in game.observe().visible_cells} for origin in (0, 1)]
+
+        first, second = play("a{}".format, repeatable=True)
+        self.assertEqual([first, second], play("z{}".format, repeatable=True, reverse=True))
+        self.assertEqual({square: first[square] for square in (1, 2)}, {square: second[square] for square in (1, 2)})
+        self.assertEqual(len(set({**first, **second}.values())), 4)
+        # Without the option the server's own keys stand.
+        self.assertEqual(play(str, repeatable=False), [{0: "0", 1: "1", 2: "2"}, {1: "1", 2: "2", 3: "3"}])
+
     def test_readiness_timeout_retains_the_last_observed_turn(self):
         from tor_client_bot import ReadinessTimeout, Session
 

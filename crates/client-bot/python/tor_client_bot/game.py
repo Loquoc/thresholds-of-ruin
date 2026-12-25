@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
+from hashlib import sha256
 from itertools import permutations, product
 import json
 import logging
@@ -1164,11 +1165,39 @@ class ReadinessTimeout(TimeoutError):
         super().__init__(message)
 
 
+class CellNames:
+    """Give each cell the same name whenever the same game is played the same way.
+
+    The server's keys are stable within a game but random between games, so a policy that settles a tie by key
+    would play one seed differently every time. These names depend only on the order in which cells were first
+    seen. They are digests, so their own order favours neither age nor compass direction. They start again with
+    each connection: a map remembered through one connection must not be used with another.
+    """
+
+    def __init__(self) -> None:
+        self._names: dict[str, str] = {}
+
+    def apply(self, picture: dict) -> dict:
+        """The same picture with its cells renamed and listed by position."""
+        observation = picture["state"]["observation"]
+        if not observation.get("visible_cells"):
+            return picture
+        rows = sorted(observation["visible_cells"], key=lambda row: tuple(row["position"][axis] for axis in "zyx"))
+        cells = [{**row, "key": self._name(row["key"])} for row in rows]
+        return {**picture, "state": {**picture["state"], "observation": {**observation, "visible_cells": cells}}}
+
+    def _name(self, key: str) -> str:
+        if (name := self._names.get(key)) is None:
+            name = self._names[key] = sha256(str(len(self._names)).encode()).hexdigest()[:32]
+        return name
+
+
 class Session:
     """An ordinary player connection to a running game."""
 
-    def __init__(self, connection: _native.Session):
+    def __init__(self, connection: _native.Session, *, repeatable_cells: bool = False):
         self._connection = connection
+        self._cell_names = CellNames() if repeatable_cells else None
 
     @cached_property
     def training(self) -> Training:
@@ -1176,14 +1205,18 @@ class Session:
         return Training(self._connection)
 
     @classmethod
-    def connect(cls, address: str, token: str, actor: int) -> Session:
+    def connect(cls, address: str, token: str, actor: int, *, repeatable_cells: bool = False) -> Session:
+        """Attach to a player. Repeatable cells carry the same keys each time one game is played the same way."""
         from . import _native
 
-        return cls(_native.Session.connect(address, token, actor))
+        return cls(_native.Session.connect(address, token, actor), repeatable_cells=repeatable_cells)
 
     def observe(self) -> Turn:
         snapshot = self._connection.observe(diagnostics=False)
-        return Turn(snapshot.data(), connection=self._connection, snapshot=snapshot)
+        picture = snapshot.data()
+        if self._cell_names is not None:
+            picture = self._cell_names.apply(picture)
+        return Turn(picture, connection=self._connection, snapshot=snapshot)
 
     def command_receipt(self, request_id: str) -> Result | None:
         """Look up an exact command receipt without retrying the command.

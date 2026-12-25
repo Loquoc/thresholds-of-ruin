@@ -51,6 +51,28 @@ class CohortSummaryTests(unittest.TestCase):
                 result = play_on_server(server, "test", 1, 1, 15, root / "turns.jsonl", 26, "amulet", entry, False)
             self.assertEqual(result["terminal"], "action_budget")
 
+    def test_each_game_uses_one_hash_seed_so_that_a_seed_can_be_replayed(self):
+        import json
+        import os
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from rogue_o_matic_cohort import play_on_server
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = root / "client.py"
+            client.write_text("import json\nprint(json.dumps({'terminal': 'action_budget', 'order': hash('cell')}))\n"
+                              "raise SystemExit(1)\n")
+            server = Mock()
+            server.until.return_value = '{"address":"localhost:1"}'
+            orders = set()
+            for inherited in ("1", "2"):
+                with patch.dict(os.environ, {"PYTHONHASHSEED": inherited}):
+                    play_on_server(server, "test", 1, 1, 15, root / "turns.jsonl", 26, "amulet", client, False)
+                orders.add(json.loads((root / "turns.jsonl").read_text())["order"])
+            self.assertEqual(len(orders), 1)
+
     def test_unknown_request_outcome_survives_a_legacy_client_report(self):
         import tempfile
         from pathlib import Path

@@ -396,8 +396,8 @@ approach at tick 120480. One moved south and one moved west. One exhausted
 its routes on floor 4; the other reached floor 8. A policy regression
 independently reproduced a cause of variation: exchanging the opaque keys of
 two otherwise equivalent search sites reversed the preferred direction.
-Search now breaks ties using map traversal order. Other sources of run-to-run
-variation remain possible.
+Search now breaks ties using map traversal order. The remaining variation is
+explained under [Paired games that were not paired](#paired-games-that-were-not-paired).
 
 ## Save backlog and an unknown movement outcome
 
@@ -3855,3 +3855,19 @@ every time. A trial version swapped such retreat steps for safer ones, and also 
 longer routes without diagonals. It was dropped. On seeds 101001–101120 the mean went from
 8.5 to 8.3 floors (−0.1 ± 0.6). The diagonal steps themselves hardly became rarer, at 143
 against 170, probably because most are taken where there is no other way out.
+
+### Paired games that were not paired
+
+A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
+The mean deepest floor fell from 9.2 to 8.0 (a paired difference of -1.1, standard error 0.6), with 38 and 27
+games reaching floor 12 and one Amulet against none.
+
+The records were then searched for the first decision where each pair differed. In 73 of the 120 pairs it was
+an exploration step taken from the same state, which neither fix can alter. The server names cells at random
+for each game, and the bot settled ties between equally good routes by comparing names. After that step the two
+games were unrelated. Most of the noise in every earlier paired trial had this source, so pairing gave
+those trials little.
+
+The bot now asks for repeatable cell names, and the cohort runner fixes Python's hash seed. Eight seeds played
+twice gave the same game decision for decision, 28,516 decisions in all. The earlier trials are not
+invalid, but their standard errors of about half a floor are those of nearly independent games.

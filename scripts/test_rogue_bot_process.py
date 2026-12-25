@@ -656,6 +656,26 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                   for event in turn["events_since_previous_action"]]
         self.assertTrue(any(event["type"] == "ability" for event in events), events)
 
+    def test_one_seed_played_twice_gives_the_same_game(self):
+        """The server names cells at random in each game, so a tie settled by name would split the two."""
+        self.install_bot_extension()
+        games = []
+        for name in ("first", "second"):
+            output = self.directory / name
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/rogue_o_matic_cohort.py"),
+                 "--server", str(self.bin / ("tor-server" + self.suffix)),
+                 "--output", str(output), "--budget", "250", "102003"],
+                cwd=self.directory, env={**os.environ, "PYTHONPATH": str(self.directory)},
+                text=True, capture_output=True, timeout=100,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = map(json.loads, (output / "seed-102003/turns.jsonl").read_text(encoding="utf-8").splitlines())
+            games.append([(row["tick"], row["reason"], row["action"].get("direction"), row["health"])
+                          for row in rows if "action" in row])
+        self.assertEqual(len(games[0]), 250)
+        self.assertEqual(games[0], games[1])
+
     def test_bot_does_not_repeat_a_failed_throw_at_a_stalled_tick(self):
         from discovery_package import write_package
         from utility_potions_package import fixture
