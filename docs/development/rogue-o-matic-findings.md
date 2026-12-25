@@ -3757,3 +3757,20 @@ pick up the bow by mistake. That memory was also set when the weapon was stowed 
 the bow. It is now set only when a better melee weapon is waiting. The fault was not
 confined to the long loops. About a quarter of all bow draws against distant foes ended
 with the sword back in hand, in some 95 of every 120 games.
+
+On 120 more seeds that had not been played before, such reversals fell from 407 to 23.
+The mean floor went from 8.0 to 8.8 (+0.8 ± 0.5), deaths by floor 3 from 36 to 28, and
+games reaching floor 12 from 30 to 37. Each version found two Amulets, and wins went
+from one to two. That favours the fix but is not conclusive, being one and a half
+standard errors.
+
+### Starving in a sealed area with a way out
+
+One of those games ended with the player giving up. It was starving in a small sealed
+area, looking for a hidden door, and carried an identified scroll of teleportation. Both
+rules that read the scroll there required some food to be left, and the search before
+them had used it up. A starving player now reads the scroll before searching. This was
+one game among 240.
+
+Deaths while resuming an interrupted action were also checked, 29 in 360 games. Nearly
+all were last attempts by a player already losing the fight, so nothing was changed.

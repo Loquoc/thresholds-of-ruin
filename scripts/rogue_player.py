@@ -2357,6 +2357,10 @@ class Adventurer:
         # A teleport can leave the player sealed off from stairs already seen, which is no better than not knowing them.
         cut_off = turn.cell is None or memory.distance(turn.cell.key, memory.stairs(exit_direction)) is None
         if here is not None and not returning and cut_off:
+            # A search can outlast the food. A starving player leaves the sealed area while it still can.
+            if turn.hunger in URGENT_HUNGER and not turn.hostiles:
+                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                    return teleport, "find_exit_route"
             if decision := self.search_promising_site(turn, memory):
                 return decision
             if likely := hidden_doorway_walls(memory, here[0]):

@@ -3892,3 +3892,7 @@ A later set of recordings exposed a fourth, in which
 [weapon swaps for the bow turned back halfway](rogue-o-matic-findings.md#bow-draws-that-turned-back-halfway).
 An existing test covered the memory of a stowed weapon, but set that memory by hand, so
 nothing checked when it should be set. The new regression makes the swap itself.
+
+The next recordings exposed a fifth policy defect, in which a player
+[starved beside an unread teleportation scroll](rogue-o-matic-findings.md#starving-in-a-sealed-area-with-a-way-out).
+The existing test of that rule covered only a well-fed player. The new one adds hunger.

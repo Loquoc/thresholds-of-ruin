@@ -756,6 +756,23 @@ class LayoutTests(unittest.TestCase):
                     self.assertEqual(player.explore(turn, memory, returning=False)[1], expected)
                 self.assertFalse([call for call in sweep.call_args_list if not call.kwargs.get("likely")])
 
+    def test_a_starving_player_on_a_sealed_floor_teleports_before_searching(self):
+        cells = [{**square, "lit": True} for square in self.room(-3, -2, 7, 5)]
+        search = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
+                  "basic_attack": False, "target_kind": "self_only", "reach": {"kind": "self_only"}}
+        scroll = {"id": "scroll", "name": "scroll", "class": "scroll", "identity": "item.scroll.teleportation",
+                  "quantity": 1, "identified": True}
+        for hunger, reserve, expected in (("nourished", 1000, "search"), ("weak", 100, "find_exit_route"),
+                                          ("empty", -800, "find_exit_route")):
+            with self.subTest(hunger=hunger, reserve=reserve):
+                turn = player_turn(cells, abilities=[search], inventory=[scroll],
+                                   interactions={"inventory": [{"item": "scroll", "readable": True}]},
+                                   stats={"nutrition": dict(NUTRITION, reserve=reserve, hunger=hunger)})
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=5)
+                player.observe(turn)
+                with patch.object(player, "explore_frontier", return_value=None):
+                    self.assertEqual(player.explore(turn, player.maps[5], returning=False)[1], expected)
+
     def test_a_lit_room_is_searched_from_where_the_player_stands_before_its_walls(self):
         turn, memory = self.searchable_room(lit=True)
         self.assertEqual(SearchHistory().promising_site(turn, memory), turn.cell.key)
