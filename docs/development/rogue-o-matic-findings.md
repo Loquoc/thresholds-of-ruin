@@ -3586,8 +3586,21 @@ by the committed policy.
 | Exact odds, no charge for a drain with no Strength left, and run from a faster foe only for reachable stairs | 7.2 ± 0.6 | 25 | 14 | 0 |
 | Wait at the stairs of floors 1–3 for wandering monsters, to gain Hit Dice | 7.1 ± 0.6 | 24 | 13 | 1 |
 
-None is clearly better or worse, so none was kept. The three wins with a mace in
-hand are too few to act on.
+| Go down from floors 3–12 as soon as stairs are known | 6.5 ± 0.6 | 32 | 14 | 1 |
+| Go down from floors 3–25 as soon as stairs are known | 7.7 ± 0.6 | 27 | 19 | 0 |
+
+None is clearly better, so none was kept. The mace in hand had three wins and four
+Amulets against none, so it met the committed policy again on fresh seeds
+94002–94081. It would be kept only if it reached the Amulet more often again
+without losing depth. It did not:
+
+| Eighty games each, fresh seeds | Mean floor | Dead by floor 3 | Amulets | Wins |
+| --- | --- | --- | --- | --- |
+| Committed policy | 6.7 ± 0.7 | 34 | 2 | 1 |
+| Keep a mace in hand on every floor | 7.4 ± 0.6 | 23 | 1 | 0 |
+
+The committed policy's 8.0 above was partly luck. Over all 160 games it averages
+7.4 floors, with two Amulets and one win.
 
 What the trials showed about the monsters:
 
@@ -3603,5 +3616,9 @@ What the trials showed about the monsters:
   hit snakes, hobgoblins, emus and orcs 56% of the time on floors 1–8. After four
   or more, 43%, even though it had usually gained levels by then. Some of those
   games had Strength restored by an unidentified potion, which the logs do not show.
+- **They are hard to avoid.** The bot met 264 in 80 games, and first saw 138 of
+  them within two squares.
+- **Most early deaths are single fights.** In 33 of 54 deaths by floor 8, only one
+  monster struck the player in the last 4,000 ticks.
 - **Running from a faster foe roughly breaks even.** It lost 0.09 Health a step,
   against 0.6 for a blow traded, but it never ends the fight.
