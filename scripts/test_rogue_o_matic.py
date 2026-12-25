@@ -6899,27 +6899,6 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             self.assertIsNone(player.try_unknown_wand(turn))
         aim.assert_called_once()
 
-    def test_a_losing_player_spends_attack_wands_before_running(self):
-        def decide(hp, *, identity=None, distance=1, name="rattlesnake"):
-            cells = [cell(f"{x},{y}", x, y) for x in range(-8, 9) for y in range(-8, 9)]
-            foe = {"id": "foe", "name": name, "position": cell("foe", distance)["position"]}
-            wand = {"id": "wand", "name": "oak wand", "class": "wand", "identity": identity,
-                    "identified": identity is not None, "quantity": 1}
-            turn = player_turn(cells, actors=[foe], hostiles=["foe"], inventory=[wand],
-                               combat={"hp": hp, "max_hp": 40},
-                               interactions={"inventory": [{"item": "wand", "zappable": True, "charges": 3,
-                                                            "device_activation": "direction"}]})
-            return choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=5), turn)[1]
-
-        self.assertEqual(decide(9), "test_unknown_device")
-        self.assertEqual(decide(9, distance=2), "test_unknown_device")
-        self.assertEqual(decide(9, identity="item.wand.wand-magic-missile"), "magic_missile")
-        self.assertEqual(decide(9, identity="item.wand.wand-cold"), "elemental_ray")
-        # A wand that would help the foe stays unused, and so does any wand while the player is winning.
-        for spared in (decide(9, identity="item.wand.wand-haste"), decide(9, name="aquator"),
-                       decide(40), decide(40, identity="item.wand.wand-magic-missile")):
-            self.assertNotIn(spared, {"test_unknown_device", "magic_missile", "elemental_ray"})
-
     def test_player_samples_a_wand_appearance_once_and_only_with_clearance(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
         cells = [cell(str(x), x) for x in range(5)]

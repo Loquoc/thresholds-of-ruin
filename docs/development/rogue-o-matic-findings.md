@@ -3698,3 +3698,20 @@ distance from the head. It now always counts the square the player stands on, an
 the bot strikes a low creature underfoot when it would otherwise try to step away.
 Two process tests cover a low creature, which holds the player in the shaft, and a
 tall one, which leaves them free to walk away on the floor above.
+
+### Using wands before running from a losing fight
+
+In 64 of the 240 games above the bot died holding a wand it had never tried. When a
+fight cannot be won cheaply it starts to run before it reaches its rules for wands.
+A trial fired a known attack wand, or tried an unknown one, once Health was below
+half and a foe that can wound was within two squares. On the same 120 new seeds:
+
+| 120 games each | Mean floor | Dead by floor 3 | Reached floor 12 | Amulets | Wins |
+| --- | --- | --- | --- | --- | --- |
+| Committed policy | 8.6 | 31 | 26 | 3 | 2 |
+| Wands before running | 8.2 | 31 | 29 | 1 | 1 |
+
+The paired difference is −0.5 ± 0.5 floors, so the change was reverted. It fired a
+wand below half Health 36 times, against 9 before. In 10 of the 36 cases the player
+was alive 5,000 ticks later. In 30 games it still died with an untried wand, against
+37 before, so holding a wand at death mostly marks a fight that was already lost.

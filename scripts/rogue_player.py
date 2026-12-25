@@ -1044,8 +1044,6 @@ class Adventurer:
         if fleeing and exposure.foes and exposure.threatens(turn.health, rounds=2):
             if decision := self.counter_threat(turn, turn.health.current, in_melee=True):
                 return decision
-        if fleeing and (decision := self.spend_attack_wand(turn)):
-            return decision
         if fleeing and (decision := self.stand_against_faster_foe(turn) or self.outrun(turn)):
             return decision
 
@@ -1461,22 +1459,8 @@ class Adventurer:
                 return zap
         return None
 
-    def spend_attack_wand(self, turn: Turn) -> tuple[Zap, MemoryReason | str] | None:
-        """Zap a foe that is winning before running from it, since most deaths end a run with wands unused."""
-        if not below_half_health(turn.health):
-            return None
-        pressing = [foe for foe in turn.hostiles if turn.distance_to(foe) <= 2 and self.opponents.can_wound(foe)]
-        if not pressing:
-            return None
-        if zap := self.aim_combat_wand(turn, pressing, ELEMENTAL_WANDS, reflected_ray_range=ELEMENTAL_RAY_RANGE):
-            return zap, "elemental_ray"
-        if zap := self.aim_combat_wand(turn, pressing, {"item.wand.wand-magic-missile"}):
-            return zap, "magic_missile"
-        zap = self.try_desperate_wand(turn, pressing)
-        return (zap, MemoryReason.TEST_UNKNOWN_DEVICE) if zap else None
-
     def try_desperate_wand(self, turn: Turn, foes: Iterable[Creature]) -> Zap | None:
-        """When losing a fight, gamble an unidentified wand against a nearby threat."""
+        """When facing a lethal melee hit, gamble an unidentified wand against an adjacent threat."""
         device = next((wand for wand in turn.devices if self.wand_trials.can_experiment(wand)), None)
         if device is None:
             return None
