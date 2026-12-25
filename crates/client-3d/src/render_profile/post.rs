@@ -1,5 +1,6 @@
 //! Cheaper passes over the finished picture for slow graphics chips, which
 //! spend much of a frame moving it to and from memory.
+use super::merged::Straight;
 use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::{load_internal_asset, uuid_handle},
@@ -7,6 +8,7 @@ use bevy::{
         tonemapping::{tonemapping, DebandDither, Tonemapping, TonemappingLuts},
         Core3d, Core3dSystems, FullscreenShader,
     },
+    ecs::system::SystemParam,
     prelude::*,
     render::{
         extract_component::{ExtractComponent, ExtractComponentPlugin},
@@ -35,6 +37,9 @@ pub(super) fn build(app: &mut App, profile: &super::RenderProfile) {
         return;
     }
     if profile.quick_finish {
+        if profile.merged_passes {
+            super::merged::build(app);
+        }
         load_internal_asset!(app, SHADER, "../finish.wesl", Shader::from_wesl);
         app.add_plugins(ExtractComponentPlugin::<QuickFinish>::default());
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
@@ -70,7 +75,7 @@ pub(super) fn quicken(camera: &mut EntityCommands) {
 }
 
 #[derive(Resource)]
-struct Pipeline {
+pub(super) struct Pipeline {
     layout: BindGroupLayoutDescriptor,
     screen: FullscreenShader,
     made: Vec<(TextureFormat, CachedRenderPipelineId)>,
@@ -118,43 +123,83 @@ impl Pipeline {
     }
 }
 
+/// Has the pipelines made for both the picture and the screen, whichever the
+/// view will finish on.
 fn prepare(
     mut pipeline: ResMut<Pipeline>,
     cache: Res<PipelineCache>,
-    views: Query<&ExtractedView, With<QuickFinish>>,
+    views: Query<(&ExtractedView, Option<&ViewTarget>), With<QuickFinish>>,
 ) {
-    for view in &views {
-        if pipeline.get(view.target_format).is_none() {
-            let id = cache.queue_render_pipeline(pipeline.describe(view.target_format));
-            pipeline.made.push((view.target_format, id));
+    for (view, target) in &views {
+        let screen = target.and_then(ViewTarget::out_texture_view_format);
+        for format in [Some(view.target_format), screen].into_iter().flatten() {
+            if pipeline.get(format).is_none() {
+                let id = cache.queue_render_pipeline(pipeline.describe(format));
+                pipeline.made.push((format, id));
+            }
         }
     }
 }
 
-fn finish(
-    view: ViewQuery<(&ViewTarget, &ExtractedView), With<QuickFinish>>,
-    pipeline: Res<Pipeline>,
-    cache: Res<PipelineCache>,
-    luts: Res<TonemappingLuts>,
-    images: Res<RenderAssets<GpuImage>>,
+/// What the finishing pass draws with.
+#[derive(SystemParam)]
+pub(super) struct Quick<'w> {
+    pipeline: Option<Res<'w, Pipeline>>,
+    cache: Res<'w, PipelineCache>,
+    luts: Res<'w, TonemappingLuts>,
+    images: Res<'w, RenderAssets<GpuImage>>,
+}
+
+impl Quick<'_> {
+    /// Whether a picture of this format can be finished now.
+    pub(super) fn ready(&self, format: TextureFormat) -> bool {
+        self.pipeline
+            .as_ref()
+            .and_then(|pipeline| self.cache.get_render_pipeline(pipeline.get(format)?))
+            .is_some()
+            && self.images.get(&self.luts.tony_mc_mapface).is_some()
+    }
+
+    pub(super) fn bind(
+        &self,
+        format: TextureFormat,
+        picture: &TextureView,
+        device: &RenderDevice,
+    ) -> Option<(&RenderPipeline, BindGroup)> {
+        let pipeline = self.pipeline.as_ref()?;
+        let ready = self.cache.get_render_pipeline(pipeline.get(format)?)?;
+        let table = self.images.get(&self.luts.tony_mc_mapface)?;
+        let bindings = device.create_bind_group(
+            "quick_finish",
+            &self.cache.get_bind_group_layout(&pipeline.layout),
+            &BindGroupEntries::sequential((picture, &table.texture_view, &table.sampler)),
+        );
+        Some((ready, bindings))
+    }
+}
+
+pub(super) fn finish(
+    view: ViewQuery<(&ViewTarget, &ExtractedView), (With<QuickFinish>, Without<Straight>)>,
+    quick: Quick,
     mut ctx: RenderContext,
 ) {
     let (target, view) = view.into_inner();
-    let Some(ready) = pipeline
-        .get(view.target_format)
-        .and_then(|id| cache.get_render_pipeline(id))
+    // Asking first keeps the picture as it is when it cannot be finished yet.
+    if quick
+        .bind(
+            view.target_format,
+            target.main_texture_view(),
+            ctx.render_device(),
+        )
+        .is_none()
+    {
+        return;
+    }
+    let post = target.post_process_write();
+    let Some((ready, bindings)) = quick.bind(view.target_format, post.source, ctx.render_device())
     else {
         return;
     };
-    let Some(table) = images.get(&luts.tony_mc_mapface) else {
-        return;
-    };
-    let post = target.post_process_write();
-    let bindings = ctx.render_device().create_bind_group(
-        "quick_finish",
-        &cache.get_bind_group_layout(&pipeline.layout),
-        &BindGroupEntries::sequential((post.source, &table.texture_view, &table.sampler)),
-    );
     let mut pass = ctx
         .command_encoder()
         .begin_render_pass(&RenderPassDescriptor {

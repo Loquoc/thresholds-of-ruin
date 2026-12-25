@@ -8,6 +8,8 @@ use bevy::{
 // Larger surfaces (for example horse bodies) are more useful as
 // independently shared meshes than as part of a per-outfit skin.
 const MAX_BATCH_TRIANGLES: usize = 16_384;
+/// The most limbs one mesh can number.
+const MAX_JOINTS: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum BatchLevels {
@@ -23,6 +25,8 @@ enum BatchLevels {
 pub(super) struct Key {
     compact: bool,
     limbs: Vec<AssetId<Mesh>>,
+    /// The surface of each limb where one mesh joins several.
+    surfaces: Vec<u8>,
     pub(super) small_mid: bool,
 }
 
@@ -31,6 +35,8 @@ pub(in crate::creatures) struct Cache {
     live: HashMap<Key, Weak<Variants>>,
     fixed: HashMap<Key, Weak<Handle<Mesh>>>,
     levels: HashMap<(bool, AssetId<Mesh>), BatchLevels>,
+    /// Lighter copies of single limbs. Another outfit joins the same ones.
+    limbs: HashMap<AssetId<Mesh>, Option<Clustered>>,
 }
 
 impl Cache {
@@ -61,6 +67,199 @@ impl Cache {
             weak.strong_count() > 0 && key.limbs.iter().all(|id| meshes.contains(*id))
         });
         self.levels.retain(|(_, id), _| meshes.contains(*id));
+        self.limbs.retain(|id, _| meshes.contains(*id));
+    }
+}
+
+/// A limb of one surface that keeps its shape, so a joint can carry it.
+struct Limb {
+    entity: Entity,
+    mesh: AssetId<Mesh>,
+    material: Handle<StandardMaterial>,
+    /// Its material's place among `PropMaterials::model_surfaces`.
+    surface: u8,
+}
+
+fn solid_limbs(
+    world: &mut World,
+    meshes: &Assets<Mesh>,
+    library: &crate::props::PropLibrary,
+) -> Vec<Limb> {
+    let recipes = library.materials.model_surfaces();
+    let mut rigid = world.query_filtered::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>), (
+        With<BodySurface>,
+        With<Aabb>,
+        Without<Children>,
+        Without<SkinnedMesh>,
+        Without<crate::picking::LooseBounds>,
+        Without<bevy::light::NotShadowCaster>,
+    )>();
+    rigid
+        .iter(world)
+        .filter_map(|(entity, handle, material)| {
+            let surface = recipes
+                .iter()
+                .position(|(m, r)| **m == material.0 && r.alpha == 1.)?;
+            let mesh = meshes.get(handle).expect("worker body mesh");
+            (mesh.primitive_topology() == PrimitiveTopology::TriangleList
+                && mesh.indices().is_some()
+                && mesh.attributes().count() == 3
+                && mesh.contains_attribute(Mesh::ATTRIBUTE_POSITION)
+                && mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL)
+                && mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR))
+            .then(|| Limb {
+                entity,
+                mesh: handle.0.id(),
+                material: material.0.clone(),
+                surface: surface as u8,
+            })
+        })
+        .collect()
+}
+
+/// Marks a limb that a joined figure draws, so it needs no levels of its own.
+#[derive(Component)]
+pub(super) struct Joined;
+
+/// Join every solid limb of a figure, whatever its surface, into one mesh for
+/// the distances at which a small device usually shows it. There a draw costs
+/// more than the few hundred triangles in it, and a figure has twenty limbs.
+/// Close up the limbs draw themselves in full.
+pub(in crate::creatures) fn join_figure(
+    world: &mut World,
+    meshes: &mut Assets<Mesh>,
+    library: &crate::props::PropLibrary,
+    lift: Entity,
+    detail: &mut Vec<Candidate>,
+    cache: &mut Cache,
+) -> Vec<(String, crate::props::Model)> {
+    cache.prune(meshes);
+    let mut limbs = solid_limbs(world, meshes, library);
+    limbs.retain(|limb| {
+        let mesh = meshes.get(limb.mesh).unwrap();
+        let levels = cache
+            .limbs
+            .entry(limb.mesh)
+            .or_insert_with(|| clustered_levels(mesh, true));
+        // One dense limb without lighter copies would weigh down them all.
+        levels.is_some() || mesh.indices().unwrap().len() <= MAX_BATCH_TRIANGLES * 3
+    });
+    let recipes: HashMap<_, _> = library
+        .part_recipes()
+        .filter(|(id, _)| cache.limbs.contains_key(id))
+        .collect();
+    let mut reusable = Vec::new();
+    for limbs in limbs.chunks(MAX_JOINTS).filter(|limbs| limbs.len() > 1) {
+        let key = Key {
+            compact: true,
+            limbs: limbs.iter().map(|limb| limb.mesh).collect(),
+            surfaces: limbs.iter().map(|limb| limb.surface).collect(),
+            small_mid: false,
+        };
+        let (handle, geometry) = if let Some(shared) = cache.lookup(&key, BatchLevels::Far) {
+            (meshes.reserve_handle(), shared)
+        } else {
+            let level = |far: bool| {
+                let parts = limbs.iter().map(|limb| match &cache.limbs[&limb.mesh] {
+                    Some(levels) if far => &levels.far,
+                    Some(levels) => levels.mid.as_ref().unwrap_or(&levels.far),
+                    None => meshes.get(limb.mesh).unwrap(),
+                });
+                let mut mesh = join(parts);
+                tell_surfaces(&mut mesh, &key.surfaces);
+                mesh
+            };
+            let (mut mesh, far) = (level(false), level(true));
+            pack_shading(&mut mesh);
+            let mut far = Reduced::new(far, mesh.indices().unwrap().len() / 3);
+            // Nothing else holds the nearer mesh, so it counts here.
+            far.bytes +=
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len();
+            let handle = meshes.add(mesh);
+            let recipe = limbs
+                .iter()
+                .map(|limb| recipes.get(&limb.mesh))
+                .collect::<Option<Vec<_>>>();
+            if let Some(recipe) = recipe {
+                reusable.push((
+                    format!("joined-figure/{:?}/{recipe:?}", key.surfaces),
+                    crate::props::Model {
+                        parts: vec![crate::props::ModelPart {
+                            mesh: handle.clone(),
+                            material: library.materials.joined().clone(),
+                            bounds: None,
+                            skinned: true,
+                        }],
+                        ..default()
+                    },
+                ));
+            }
+            let reductions = Reductions { far, mid: None };
+            (handle, Geometry::New(Box::new(reductions)))
+        };
+        let joints: Vec<_> = limbs.iter().map(|limb| limb.entity).collect();
+        for &limb in &joints {
+            world.entity_mut(limb).insert(Joined);
+        }
+        let source = handle.id();
+        let node = spawn_posed(
+            world,
+            lift,
+            handle,
+            library.materials.joined().clone(),
+            joints.clone(),
+        );
+        detail.push(Candidate {
+            source,
+            nodes: vec![node],
+            geometry,
+            batch: Some(key),
+            limbs: joints,
+        });
+    }
+    reusable
+}
+
+/// A mesh whose vertices each follow one of `joints` from its own space.
+fn spawn_posed(
+    world: &mut World,
+    lift: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    joints: Vec<Entity>,
+) -> Entity {
+    let inverse_bindposes = world
+        .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
+        .add(SkinnedMeshInverseBindposes::from(vec![
+            Mat4::IDENTITY;
+            joints.len()
+        ]));
+    world
+        .spawn((
+            ChildOf(lift),
+            BodySurface,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            SkinnedMesh {
+                joints,
+                inverse_bindposes,
+            },
+            Aabb::default(),
+            DynamicSkinnedMeshBounds,
+        ))
+        .id()
+}
+
+/// Rigid vertices use one of their four joint numbers. The next one, which has
+/// no weight, tells the shader which surface the vertex belongs to.
+fn tell_surfaces(mesh: &mut Mesh, surfaces: &[u8]) {
+    let Some(VertexAttributeValues::Uint8x4(joints)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        unreachable!("joined joint numbers")
+    };
+    for joint in joints {
+        joint[1] = surfaces[usize::from(joint[0])];
     }
 }
 
@@ -77,35 +276,12 @@ pub(in crate::creatures) fn batch(
     let mut reusable = Vec::new();
     let mut groups =
         HashMap::<(Handle<StandardMaterial>, BatchLevels), Vec<(Entity, AssetId<Mesh>)>>::new();
-    let recipes = library.materials.model_surfaces();
-    let mut rigid = world.query_filtered::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>), (
-        With<BodySurface>,
-        With<Aabb>,
-        Without<Children>,
-        Without<SkinnedMesh>,
-        Without<crate::picking::LooseBounds>,
-        Without<bevy::light::NotShadowCaster>,
-    )>();
-    for (entity, handle, material) in rigid.iter(world) {
-        if !recipes
-            .iter()
-            .any(|(m, r)| **m == material.0 && r.alpha == 1.)
-        {
+    for limb in solid_limbs(world, meshes, library) {
+        let (entity, id, material) = (limb.entity, limb.mesh, limb.material);
+        let mesh = meshes.get(id).unwrap();
+        if mesh.indices().unwrap().len() > MAX_BATCH_TRIANGLES * 3 {
             continue;
         }
-        let mesh = meshes.get(handle).expect("worker body mesh");
-        if mesh.primitive_topology() != PrimitiveTopology::TriangleList
-            || mesh
-                .indices()
-                .is_none_or(|i| i.len() > MAX_BATCH_TRIANGLES * 3)
-            || mesh.attributes().count() != 3
-            || !mesh.contains_attribute(Mesh::ATTRIBUTE_POSITION)
-            || !mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL)
-            || !mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR)
-        {
-            continue;
-        }
-        let id = handle.0.id();
         // Cluster in the local frame of each joint before joining. Split
         // groups by available levels so one limb cannot force all the
         // others back to full resolution at intermediate distances.
@@ -133,7 +309,7 @@ pub(in crate::creatures) fn batch(
             levels
         };
         groups
-            .entry((material.0.clone(), levels))
+            .entry((material, levels))
             .or_default()
             .push((entity, id));
     }
@@ -149,7 +325,7 @@ pub(in crate::creatures) fn batch(
     }
     for ((material, levels), parts) in groups {
         // Avoid paying for a separate skin and its palette for tiny groups.
-        if !(3..=256).contains(&parts.len()) {
+        if !(3..=MAX_JOINTS).contains(&parts.len()) {
             continue;
         }
         // The joint index stream depends on part order. Include each recipe
@@ -157,6 +333,7 @@ pub(in crate::creatures) fn batch(
         let batch = Key {
             compact: clustering.compact,
             limbs: parts.iter().map(|&(_, id)| id).collect(),
+            surfaces: Vec::new(),
             small_mid: levels == BatchLevels::SmallMidAndFar,
         };
         let (handle, geometry) = if let Some(shared) = cache.lookup(&batch, levels) {
@@ -199,33 +376,14 @@ pub(in crate::creatures) fn batch(
                 .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
             joints.push(entity);
         }
-        // Local vertices are already in the owning joint's space.
-        let inverse_bindposes = world
-            .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
-            .add(SkinnedMeshInverseBindposes::from(vec![
-                Mat4::IDENTITY;
-                joints.len()
-            ]));
         let source = handle.id();
-        let node = world
-            .spawn((
-                ChildOf(lift),
-                BodySurface,
-                Mesh3d(handle),
-                MeshMaterial3d(material),
-                SkinnedMesh {
-                    joints,
-                    inverse_bindposes,
-                },
-                Aabb::default(),
-                DynamicSkinnedMeshBounds,
-            ))
-            .id();
+        let node = spawn_posed(world, lift, handle, material, joints);
         detail.push(Candidate {
             source,
             nodes: vec![node],
             geometry,
             batch: Some(batch),
+            limbs: Vec::new(),
         });
     }
     reusable

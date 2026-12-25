@@ -26,6 +26,7 @@ use std::time::Instant;
 #[cfg(any(target_os = "android", test))]
 mod android;
 mod baked;
+mod merged;
 mod pacer;
 mod pointer;
 mod post;
@@ -81,7 +82,7 @@ pub(crate) struct RenderProfile {
     /// The same scale for the player's own body, which otherwise never drops
     /// below the intermediate meshes.
     pub player_lod: Option<f32>,
-    /// Override automatic grouping of small rigid NPC surfaces for comparisons.
+    /// Override the automatic joining of rigid limbs into fewer meshes.
     pub rigid_batches: Option<bool>,
     /// Stagger the hip panels of distant resting NPCs.
     pub pace_hips: bool,
@@ -115,6 +116,8 @@ pub(crate) struct RenderProfile {
     pub antialiasing: bool,
     /// Smooth edges and map colors in one short pass instead of the engine's two.
     pub quick_finish: bool,
+    /// Draw the scene in one pass, and finish it with the interface in another.
+    pub merged_passes: bool,
     /// Keep the picture in half the memory between passes.
     pub compact_color: bool,
     pub shadows: bool,
@@ -170,6 +173,7 @@ impl RenderProfile {
             queue: 3,
             antialiasing: true,
             quick_finish: false,
+            merged_passes: false,
             compact_color: false,
             shadows: true,
             local_glows: false,
@@ -210,6 +214,7 @@ impl RenderProfile {
             queue: 2,
             antialiasing: true,
             quick_finish: true,
+            merged_passes: true,
             compact_color: true,
             shadows: false,
             local_glows: true,
@@ -348,6 +353,7 @@ impl RenderProfile {
                 }
                 "antialiasing" => profile.antialiasing = switch()?,
                 "quick_finish" => profile.quick_finish = switch()?,
+                "merged_passes" => profile.merged_passes = switch()?,
                 "compact_color" => profile.compact_color = switch()?,
                 "shadows" => profile.shadows = switch()?,
                 "local_glows" => profile.local_glows = switch()?,
@@ -404,6 +410,11 @@ impl RenderProfile {
             cfg!(target_os = "android"),
             &std::env::var("TOR_RENDER_PROFILE").unwrap_or_default(),
         )
+    }
+
+    /// Whether figures use the short shader for unshadowed lights.
+    pub(crate) fn compact_figures(&self) -> bool {
+        self.rock_lighting == RockLighting::Diffuse && !self.shadows && !self.ambient_occlusion
     }
 
     pub(crate) fn paints_rock(&self) -> bool {

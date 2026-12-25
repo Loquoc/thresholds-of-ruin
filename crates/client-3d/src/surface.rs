@@ -39,6 +39,9 @@ pub(crate) const REST_POSITION: MeshVertexAttribute = MeshVertexAttribute::new(
     VertexFormat::Float32x3,
 );
 
+/// How many recipes `PropMaterials::model_surfaces` lists.
+pub(crate) const SURFACES: usize = 12;
+
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelExtension>;
 
 /// Procedural surface archetype interpreted by `model.wesl`.
@@ -365,7 +368,18 @@ impl SurfaceRecipe {
                 self.albedo_variation,
             ),
             finish: Vec4::new(self.rim_strength, self.wear, self.edge_light(), 0.0),
+            joined: [Vec4::ZERO; SURFACES],
         }
+    }
+
+    /// What the compact shader needs of one surface in a joined mesh.
+    fn to_joined_surface(self) -> Vec4 {
+        Vec4::new(
+            self.metallic,
+            self.perceptual_roughness,
+            self.reflectance,
+            self.kind.as_u32() as f32 + 0.5 * self.edge_light(),
+        )
     }
 
     pub fn to_model_material(
@@ -400,6 +414,8 @@ pub enum ModelDetailKey {
     Detailed,
     Standard,
     Compact,
+    /// Compact, with the surface told by each vertex.
+    Joined,
 }
 
 impl From<&ModelExtension> for ModelDetailKey {
@@ -407,6 +423,8 @@ impl From<&ModelExtension> for ModelDetailKey {
         let flags = extension.params.kind_and_flags;
         if flags.y != 0 {
             Self::Detailed
+        } else if flags.w == 2 {
+            Self::Joined
         } else if flags.w != 0 {
             Self::Compact
         } else {
@@ -431,6 +449,16 @@ impl ModelDetailKey {
             Self::Standard => return Ok(()),
             Self::Compact => {
                 fragment.shader_defs.push("MODEL_COMPACT_LIGHTING".into());
+                return Ok(());
+            }
+            Self::Joined => {
+                fragment.shader_defs.push("MODEL_COMPACT_LIGHTING".into());
+                // The surface travels beside the joint, so there must be one.
+                if layout.0.contains(Mesh::ATTRIBUTE_JOINT_INDEX) {
+                    vertex.shader = MODEL_VERTEX;
+                    vertex.shader_defs.push("MODEL_JOINED".into());
+                    fragment.shader_defs.push("MODEL_JOINED".into());
+                }
                 return Ok(());
             }
             Self::Detailed => {}
@@ -694,7 +722,8 @@ impl ModelSurfaceTable {
 
 #[derive(PartialEq)]
 struct ModelSurfaceInputs {
-    standard: [AssetId<StandardMaterial>; 12],
+    standard: [AssetId<StandardMaterial>; SURFACES],
+    joined: AssetId<StandardMaterial>,
     embroidery: Option<AssetId<Image>>,
     noise: Option<AssetId<Image>>,
     mode: ModelDetailKey,
@@ -717,12 +746,9 @@ fn sync_model_surface_table(
     // The compact shader handles the game's unshadowed point and directional
     // lights. Keep Bevy's full lighting whenever a screen or shadow pass is needed.
     let mode = match profile.as_deref() {
+        Some(p) if p.compact_figures() => ModelDetailKey::Compact,
         Some(p) if p.rock_lighting == crate::render_profile::RockLighting::Diffuse => {
-            if p.shadows || p.ambient_occlusion {
-                ModelDetailKey::Standard
-            } else {
-                ModelDetailKey::Compact
-            }
+            ModelDetailKey::Standard
         }
         _ => ModelDetailKey::Detailed,
     };
@@ -743,6 +769,7 @@ fn sync_model_surface_table(
         .and_then(|m| m.base_color_texture.as_ref());
     let inputs = ModelSurfaceInputs {
         standard: surfaces.map(|(standard, _)| standard.id()),
+        joined: library.materials.joined().id(),
         embroidery: embroidery.map(Handle::id),
         noise: noise.as_ref().map(Handle::id),
         mode,
@@ -751,10 +778,27 @@ fn sync_model_surface_table(
         return;
     }
     table.by_standard.retain(|id, _| {
-        inputs.standard.contains(id) || (embroidery.is_some() && *id == brocade::MATERIAL.id())
+        inputs.standard.contains(id)
+            || *id == inputs.joined
+            || (embroidery.is_some() && *id == brocade::MATERIAL.id())
     });
     for (handle, recipe) in surfaces {
         table.register(handle, &recipe, &mut model_materials, noise.clone(), mode);
+    }
+    let joined = table.register(
+        library.materials.joined(),
+        &SurfaceRecipe::WOOL,
+        &mut model_materials,
+        noise.clone(),
+        mode,
+    );
+    // Only the compact shader can read the surface of each vertex, and only
+    // compact figures are joined.
+    if mode == ModelDetailKey::Compact {
+        let mut joined = model_materials.get_mut(&joined).unwrap();
+        let params = &mut joined.extension.params;
+        params.kind_and_flags.w = 2;
+        params.joined = surfaces.map(|(_, recipe)| recipe.to_joined_surface());
     }
     if let Some(texture) = embroidery {
         let handle = table.register(
@@ -810,6 +854,72 @@ pub(crate) fn upgrade_model_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_joined_figure_wears_the_same_surfaces_as_its_limbs() {
+        use crate::render_profile::RenderProfile;
+        let run = |settings: &str| {
+            let mut app = App::new();
+            app.init_resource::<Assets<StandardMaterial>>()
+                .init_resource::<Assets<ModelMaterial>>()
+                .init_resource::<Assets<Image>>()
+                .init_resource::<ModelSurfaceTable>()
+                .insert_resource(RenderProfile::parse(true, settings).unwrap());
+            let materials = crate::props::PropMaterials::new(
+                &mut app.world_mut().resource_mut::<Assets<StandardMaterial>>(),
+            );
+            app.insert_resource(crate::props::PropLibrary::new(materials))
+                .add_systems(Update, sync_model_surface_table);
+            app.update();
+            app
+        };
+        let app = run("low");
+        let materials = &app
+            .world()
+            .resource::<crate::props::PropLibrary>()
+            .materials;
+        let table = app.world().resource::<ModelSurfaceTable>();
+        let models = app.world().resource::<Assets<ModelMaterial>>();
+        let model = |standard: &Handle<StandardMaterial>| {
+            models.get(table.get(standard.id()).unwrap()).unwrap()
+        };
+        let joined = model(materials.joined());
+        assert_eq!(
+            ModelDetailKey::from(&joined.extension),
+            ModelDetailKey::Joined
+        );
+        for ((standard, recipe), told) in materials
+            .model_surfaces()
+            .into_iter()
+            .zip(joined.extension.params.joined)
+        {
+            let own = model(standard);
+            let params = own.extension.params;
+            assert_eq!(told.x, own.base.metallic, "{}", recipe.name);
+            assert_eq!(told.y, own.base.perceptual_roughness, "{}", recipe.name);
+            assert_eq!(told.z, own.base.reflectance, "{}", recipe.name);
+            assert_eq!(told.w.floor() as u32, params.kind_and_flags.x);
+            assert!((told.w.fract() * 2.0 - params.finish.z).abs() < 1e-5);
+            // A joined mesh keeps one pigment and glow for all its limbs.
+            if recipe.alpha == 1.0 {
+                assert_eq!(own.base.base_color, joined.base.base_color);
+                assert_eq!(own.base.emissive, joined.base.emissive);
+            }
+        }
+        // Shadows need the engine's lighting, which knows one surface a draw.
+        let app = run("low,shadows=on");
+        let materials = &app
+            .world()
+            .resource::<crate::props::PropLibrary>()
+            .materials;
+        let table = app.world().resource::<ModelSurfaceTable>();
+        let models = app.world().resource::<Assets<ModelMaterial>>();
+        let joined = models.get(table.get(materials.joined().id()).unwrap());
+        assert_eq!(
+            ModelDetailKey::from(&joined.unwrap().extension),
+            ModelDetailKey::Standard
+        );
+    }
 
     fn detail_pipeline(
         cpu_deformed: bool,

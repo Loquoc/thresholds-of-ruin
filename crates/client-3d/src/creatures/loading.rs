@@ -423,6 +423,8 @@ enum Detail {
     Compact,
     Batched,
     CompactBatched,
+    /// Compact, with every solid limb in one mesh except close up.
+    Joined,
 }
 
 impl Detail {
@@ -432,15 +434,27 @@ impl Detail {
         }
         // The player's mesh budget is independent of NPC draw grouping.
         if profile.lod && profile.lod_scale < 1.0 {
-            Self::Compact
+            if Self::joins(profile) {
+                Self::Joined
+            } else {
+                Self::Compact
+            }
         } else {
             Self::Full
         }
     }
 
+    /// Only the compact shader can tell the surfaces of a joined mesh apart.
+    fn joins(profile: &crate::render_profile::RenderProfile) -> bool {
+        profile.compact_figures() && profile.rigid_batches != Some(false)
+    }
+
     fn for_npc(profile: &crate::render_profile::RenderProfile) -> Self {
         if !profile.lod {
             return Self::Full;
+        }
+        if profile.lod_scale < 1.0 && Self::joins(profile) {
+            return Self::Joined;
         }
         // Windows crowds benefit even in a single lighting pass. Elsewhere
         // reserve the extra skin data for parts drawn in multiple passes.
@@ -518,7 +532,10 @@ impl Generator {
             hair.batch(&mut world, &mut self.meshes);
         }
         let mut detail = Vec::new();
-        let compact = matches!(mode, Detail::Compact | Detail::CompactBatched);
+        let compact = matches!(
+            mode,
+            Detail::Compact | Detail::CompactBatched | Detail::Joined
+        );
         let mut clustering = detail::Clustering::new(compact);
         let batches = if matches!(mode, Detail::Batched | Detail::CompactBatched) {
             detail::rigid::batch(
@@ -528,6 +545,15 @@ impl Generator {
                 rig.joint(J::Lift).expect("live rig root"),
                 &mut detail,
                 &mut clustering,
+                &mut self.sources.batches,
+            )
+        } else if mode == Detail::Joined {
+            detail::rigid::join_figure(
+                &mut world,
+                &mut self.meshes,
+                &self.library,
+                rig.joint(J::Lift).expect("live rig root"),
+                &mut detail,
                 &mut self.sources.batches,
             )
         } else {

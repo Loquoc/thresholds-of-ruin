@@ -33,11 +33,27 @@ struct SurfaceParams {
     detail: vec4<f32>,
     // x: rim_strength, y: wear, z: edge light
     finish: vec4<f32>,
+    // x: metallic, y: roughness, z: reflectance, w: SurfaceKind plus half the edge light
+    joined: array<vec4<f32>, 12>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: SurfaceParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var surface_noise: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var surface_noise_sampler: sampler;
+
+// The surface at this pixel. A joined mesh wears several.
+@if(MODEL_JOINED)
+var<private> surface_kind: u32;
+@if(MODEL_JOINED)
+var<private> edge_strength: f32;
+@if(MODEL_JOINED)
+fn kind_here() -> u32 { return surface_kind; }
+@else
+fn kind_here() -> u32 { return surface.kind_and_flags.x; }
+@if(MODEL_JOINED)
+fn edge_here() -> f32 { return edge_strength; }
+@else
+fn edge_here() -> f32 { return surface.finish.z; }
 
 @if(MODEL_REST_POSITION)
 fn hash3(p: vec3<f32>) -> f32 {
@@ -183,7 +199,7 @@ fn edge_light(key: f32, facing: f32, base: vec3<f32>) -> vec3<f32> {
     // A narrow band: any wider and it veils the dark surfaces it outlines.
     let band = smoothstep(0.58, 0.96, 1.0 - facing);
     let shaded = 1.0 - key;
-    return (vec3(0.03, 0.045, 0.09) + base * vec3(0.45, 0.62, 1.0)) * (band * shaded * surface.finish.z);
+    return (vec3(0.03, 0.045, 0.09) + base * vec3(0.45, 0.62, 1.0)) * (band * shaded * edge_here());
 }
 
 // The carried torch hangs beside the head it lights. Roll strong light off
@@ -200,7 +216,7 @@ fn roll_off(color: vec3<f32>) -> vec3<f32> {
 // each near its own pigment, and keep part of the light's color. Metal shows
 // what it reflects, so it takes the light as it comes.
 fn hold_pigment(color: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
-    if (surface.kind_and_flags.x == 2u) { return color; }
+    if (kind_here() == 2u) { return color; }
     let weights = vec3(0.2126, 0.7152, 0.0722);
     let own = base * (dot(color, weights) / max(dot(base, weights), 0.02));
     return mix(color, own, 0.55);
@@ -235,9 +251,9 @@ fn contour(key: f32, facing: f32) -> f32 {
 // The key fades where the room is already bright, as beside the torch.
 fn form(key: f32, lit: vec3<f32>) -> vec3<f32> {
     var shade = vec3(0.52, 0.49, 0.72);
-    if (surface.kind_and_flags.x == 4u) { shade = vec3(0.80, 0.46, 0.48); }
+    if (kind_here() == 4u) { shade = vec3(0.80, 0.46, 0.48); }
     // Metal is made of reflections; a painted shadow would only dull it.
-    if (surface.kind_and_flags.x == 2u) { shade = vec3(0.70, 0.72, 0.86); }
+    if (kind_here() == 2u) { shade = vec3(0.70, 0.72, 0.86); }
     let bright = max(lit.r, max(lit.g, lit.b));
     let full = vec3(1.0) + vec3(1.45, 1.38, 1.22) / (1.0 + 3.0 * bright * bright);
     return mix(shade, full, key);
@@ -278,9 +294,19 @@ fn fragment(
     in: VertexOutput,
     @if(MODEL_REST_POSITION)
     @location(8) rest_position: vec3<f32>,
+    @if(MODEL_JOINED)
+    @location(8) @interpolate(flat) joined_surface: u32,
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
     var pbr_input = surface_input(in, is_front);
+    @if(MODEL_JOINED) {
+        let worn = surface.joined[joined_surface];
+        pbr_input.material.metallic = worn.x;
+        pbr_input.material.perceptual_roughness = worn.y;
+        pbr_input.material.reflectance = vec3(worn.z);
+        surface_kind = u32(worn.w);
+        edge_strength = fract(worn.w) * 2.0;
+    }
     @if(VERTEX_COLORS) {
         // Opacity ends at one. Solid parts store three less their baked contact
         // shade there, and the pigment stays exactly as painted.

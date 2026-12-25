@@ -453,7 +453,18 @@ impl Rock {
             .flat_map(|grown| triangles.iter().map(move |first| (grown, first)))
         {
             let flat = [0, 1, 2].map(|k| chart.texel(slot, self.positions[first + k]));
-            let factor = if grown { growth(flat) } else { 1.0 };
+            let low = Vec2::new(
+                f32::from(slot % (EDGE / SLOT) as u16),
+                f32::from(slot / (EDGE / SLOT) as u16),
+            ) * SLOT as f32;
+            let factor = match growth(flat) {
+                _ if !grown => 1.0,
+                Some(factor) => factor,
+                None => {
+                    self.surround(first, flat, low, out);
+                    continue;
+                }
+            };
             let grow3 = |v: [Vec3; 3]| {
                 let middle = (v[0] + v[1] + v[2]) / 3.0;
                 v.map(|p| middle + (p - middle) * factor)
@@ -462,10 +473,6 @@ impl Rock {
                 let middle = (v[0] + v[1] + v[2]) / 3.0;
                 v.map(|p| middle + (p - middle) * factor)
             };
-            let low = Vec2::new(
-                f32::from(slot % (EDGE / SLOT) as u16),
-                f32::from(slot / (EDGE / SLOT) as u16),
-            ) * SLOT as f32;
             let at = grow2(flat).map(|p| p.clamp(low, low + SLOT as f32));
             let world = grow3(self.corners(first));
             let normal = grow3([0, 1, 2].map(|k| self.normals[first + k]));
@@ -482,11 +489,44 @@ impl Rock {
             }
         }
     }
+
+    /// Lay a box that reaches [`BLEED`] past a sliver on every side. The rock
+    /// varies along its longest edge only; across, it is a few texels wide.
+    fn surround(&self, first: usize, flat: [Vec2; 3], low: Vec2, out: &mut Vec<Dab>) {
+        let length = |k: usize| flat[k].distance(flat[(k + 1) % 3]);
+        let from = (0..3)
+            .max_by(|&a, &b| length(a).total_cmp(&length(b)))
+            .expect("three edges");
+        let to = (from + 1) % 3;
+        let along = (flat[to] - flat[from]).normalize_or(Vec2::X);
+        let across = along.perp();
+        let depth = (flat[(from + 2) % 3] - flat[from]).dot(across);
+        let sides = [depth.min(0.0) - BLEED, depth.max(0.0) + BLEED];
+        let corner = |end: usize, side: f32| {
+            let outward = if end == from { -BLEED } else { BLEED };
+            let at = flat[end] + along * outward + across * side;
+            let clip = at.clamp(low, low + SLOT as f32) / EDGE as f32 * 2.0 - 1.0;
+            Dab {
+                at: [clip.x, -clip.y],
+                world: self.positions[first + end].to_array(),
+                normal: self.normals[first + end].to_array(),
+                owner: self.owners[first + end],
+                mix: self.mixes[first + end],
+            }
+        };
+        let [a, b, c, d] = [
+            corner(from, sides[0]),
+            corner(to, sides[0]),
+            corner(to, sides[1]),
+            corner(from, sides[1]),
+        ];
+        out.extend([a, b, c, a, c, d]);
+    }
 }
 
 /// How much to scale a triangle about its middle so that every edge moves out
-/// by [`BLEED`]. Slivers are held back; their neighbors cover for them.
-fn growth(p: [Vec2; 3]) -> f32 {
+/// by [`BLEED`], or nothing for a sliver, whose points would shoot far away.
+fn growth(p: [Vec2; 3]) -> Option<f32> {
     let double_area = (p[1] - p[0]).perp_dot(p[2] - p[0]).abs();
     let longest = (p[1] - p[0])
         .length()
@@ -494,7 +534,8 @@ fn growth(p: [Vec2; 3]) -> f32 {
         .max((p[0] - p[2]).length());
     // A third of the smallest height reaches from the middle to that edge.
     let reach = double_area / longest.max(1e-6) / 3.0;
-    (1.0 + BLEED / reach.max(1e-6)).min(3.0)
+    let factor = 1.0 + BLEED / reach.max(1e-6);
+    (factor <= 3.0).then_some(factor)
 }
 
 /// Where a face lies on its square: its two in-plane axes, scaled to fit.

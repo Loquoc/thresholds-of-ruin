@@ -271,6 +271,9 @@ const LAYOUTS: usize = 6;
 
 /// Every vertex layout a figure or prop is drawn with, and whether it is
 /// posed by joints. The commonest come first, for a player in a hurry.
+/// The place of joined rigid limbs among the [`swatch_layouts`].
+const JOINTED: usize = 1;
+
 pub(crate) fn swatch_layouts() -> [(Mesh, bool); LAYOUTS] {
     let plain = crate::graphics::painted_triangles(
         vec![[0.0, 0.0, 0.0], [0.02, 0.0, 0.0], [0.0, 0.02, 0.0]],
@@ -355,10 +358,14 @@ fn spawn_swatch(
         .nth(layout)
         .expect("a swatch layout");
     let mesh = meshes.add(mesh);
+    let joined = library.materials.joined().clone();
     let mut worn: Vec<_> = [shared, dissolving]
         .into_iter()
         .flat_map(|root| surfaces.iter().map(move |material| (root, material)))
         .collect();
+    if layout == JOINTED {
+        worn.extend([shared, dissolving, unseen].map(|root| (root, &joined)));
+    }
     if !posed {
         worn.extend([(shared, &contact), (unseen, &surfaces[0])]);
     }

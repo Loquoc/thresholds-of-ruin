@@ -70,7 +70,7 @@ fn stand_in_budget_survives_reuse_after_gpu_extraction() {
 
 #[test]
 fn repeated_rigid_parts_skip_payload_copies_and_survive_owner_replacement() {
-    for mode in [Detail::Batched, Detail::CompactBatched] {
+    for mode in [Detail::Batched, Detail::CompactBatched, Detail::Joined] {
         check_repeat_payload(mode);
     }
 }
@@ -157,9 +157,14 @@ fn unbatched_profile_keeps_rigid_parts_shared_and_reduces_large_surfaces() {
     assert_eq!(Detail::for_npc(&profile), Detail::Batched);
     profile.shadows = false;
     profile.lod_scale = RenderProfile::low().lod_scale;
+    // Ambient occlusion rules out the shader that joined figures need.
     assert_eq!(
         Detail::for_npc(&profile),
-        Detail::for_npc(&RenderProfile::low())
+        if cfg!(target_os = "windows") {
+            Detail::CompactBatched
+        } else {
+            Detail::Compact
+        }
     );
     profile.lod = false;
     assert_eq!(Detail::for_npc(&profile), Detail::Full);
@@ -181,9 +186,14 @@ fn only_compact_live_players_prepare_distance_variants() {
             Detail::for_npc(&profile)
         );
     }
-    for settings in ["low,rigid_batches=off", "low,rigid_batches=on"] {
+    for (settings, expected) in [
+        ("low,rigid_batches=off", Detail::Compact),
+        ("low,shadows=on", Detail::Compact),
+        ("low", Detail::Joined),
+        ("low,rigid_batches=on", Detail::Joined),
+    ] {
         let profile = RenderProfile::parse(true, settings).unwrap();
-        assert_eq!(Detail::for_actor(&profile, true), Detail::Compact);
+        assert_eq!(Detail::for_actor(&profile, true), expected, "{settings}");
     }
 }
 
@@ -192,7 +202,11 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     use crate::render_profile::RenderProfile;
     let mode = |settings| Detail::for_npc(&RenderProfile::parse(false, settings).unwrap());
     assert_eq!(mode("full,rigid_batches=off"), Detail::Reduced);
-    assert_eq!(mode("low,rigid_batches=on"), Detail::CompactBatched);
+    assert_eq!(mode("low,rigid_batches=on"), Detail::Joined);
+    assert_eq!(
+        mode("low,shadows=on,rigid_batches=on"),
+        Detail::CompactBatched
+    );
     assert_eq!(mode("full,shadows=off,rigid_batches=on"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,occlusion=off"), Detail::Batched);
     assert_eq!(mode("full,rigid_batches=on,lod=off"), Detail::Full);
@@ -206,8 +220,12 @@ fn rigid_batch_override_is_independent_of_the_lighting_passes() {
     } else {
         Detail::Compact
     };
-    assert_eq!(mode("low"), automatic);
-    assert_eq!(mode("low,rigid_batches=on,rigid_batches=auto"), automatic);
+    assert_eq!(mode("low,shadows=on"), automatic);
+    assert_eq!(mode("low"), Detail::Joined);
+    assert_eq!(
+        mode("low,rigid_batches=off,rigid_batches=auto"),
+        Detail::Joined
+    );
     assert_eq!(mode("low,lod=off"), Detail::Full);
     assert!(RenderProfile::parse(true, "rigid_batches=sometimes").is_err());
 }
@@ -316,6 +334,112 @@ fn dense_rigid_batches_preserve_per_limb_triangle_counts_across_zoom() {
     };
     assert_eq!(counts(Detail::Batched), counts(Detail::Reduced));
     assert_eq!(counts(Detail::CompactBatched), counts(Detail::Compact));
+}
+
+/// Everything a joined figure promises: one draw at a distance, its own limbs
+/// close up, and the same joints, surfaces and pointer targets throughout.
+#[test]
+fn a_joined_figure_draws_its_solid_limbs_at_once_until_seen_up_close() {
+    use bevy::camera::{
+        primitives::Aabb,
+        visibility::{DynamicSkinnedMeshBounds, VisibilityClass},
+    };
+    use bevy::{ecs::system::RunSystemOnce, mesh::VertexAttributeValues};
+    let mut world = world();
+    let mut generator = generator(&world);
+    let look = Look::of(CreatureModel::Hobgoblin, 22);
+    let root = world.spawn(Transform::default()).id();
+    let rig = generator
+        .prepare_with_detail(&look, Detail::Joined)
+        .install(&mut world, root, &mut generator.sources);
+    world.entity_mut(root).insert(rig);
+    let mut drawn = world.query_filtered::<(Entity, &Mesh3d), With<BodySurface>>();
+    let mut nodes =
+        world.query_filtered::<(Entity, &SkinnedMesh), With<DynamicSkinnedMeshBounds>>();
+    let (node, limbs) = nodes
+        .iter(&world)
+        .map(|(node, skin)| (node, skin.joints.clone()))
+        .next()
+        .expect("one joined figure");
+    assert_eq!(nodes.iter(&world).count(), 1);
+    let close: HashMap<_, _> = drawn.iter(&world).map(|(e, m)| (e, m.0.clone())).collect();
+    assert!(!close.contains_key(&node));
+    assert!(limbs.iter().all(|limb| close.contains_key(limb)));
+    let surfaces: Vec<_> = {
+        let materials = &world.resource::<PropLibrary>().materials;
+        let place = |limb: &Entity| {
+            let worn = &world
+                .get::<MeshMaterial3d<StandardMaterial>>(*limb)
+                .unwrap()
+                .0;
+            materials
+                .model_surfaces()
+                .iter()
+                .position(|(m, _)| *m == worn)
+        };
+        limbs
+            .iter()
+            .map(|limb| place(limb).unwrap() as u8)
+            .collect()
+    };
+    assert!(
+        surfaces.iter().collect::<HashSet<_>>().len() > 1,
+        "limbs of one surface alone show nothing"
+    );
+
+    let mut meshes_seen = HashSet::new();
+    // Up close, at the usual zoom, far off, and back.
+    for (pixels, joined) in [(200., false), (60., true), (25., true), (200., false)] {
+        world
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut rigs: Query<&mut Rig>,
+                      mut meshes: Query<&mut Mesh3d>| {
+                    for mut rig in &mut rigs {
+                        rig.detail.select(pixels, &mut meshes);
+                        rig.detail.dress(&mut commands);
+                    }
+                },
+            )
+            .unwrap();
+        let now: HashMap<_, _> = drawn.iter(&world).map(|(e, m)| (e, m.0.clone())).collect();
+        if !joined {
+            assert_eq!(now, close, "at {pixels}");
+            continue;
+        }
+        let gone: HashSet<_> = close
+            .keys()
+            .filter(|e| !now.contains_key(*e))
+            .copied()
+            .collect();
+        assert_eq!(gone, limbs.iter().copied().collect(), "at {pixels}");
+        for &limb in &limbs {
+            assert!(world.get::<Aabb>(limb).is_some(), "still a pointer target");
+            assert!(world.get::<VisibilityClass>(limb).is_none());
+        }
+        let mesh = world
+            .resource::<Assets<Mesh>>()
+            .get(&now[&node])
+            .expect("the joined mesh");
+        meshes_seen.insert(now[&node].id());
+        let Some(VertexAttributeValues::Uint8x4(told)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+        else {
+            panic!("joined vertices name their limb");
+        };
+        let used: HashSet<_> = told.iter().map(|joint| joint[0]).collect();
+        assert_eq!(used.len(), limbs.len(), "a limb is missing at {pixels}");
+        for joint in told {
+            assert_eq!(joint[1], surfaces[usize::from(joint[0])]);
+        }
+        let Some(VertexAttributeValues::Unorm8x4(weights)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        else {
+            panic!("joined weights");
+        };
+        assert!(weights.iter().all(|w| *w == [255, 0, 0, 0]));
+    }
+    assert_eq!(meshes_seen.len(), 2, "a nearer and a farther mesh");
 }
 
 #[test]
@@ -1938,7 +2062,7 @@ fn every_layout_a_creature_uses_was_drawn_before_play() {
         CreatureModel::Vampire,
         CreatureModel::Human,
     ] {
-        for mode in [Detail::Batched, Detail::CompactBatched] {
+        for mode in [Detail::Batched, Detail::CompactBatched, Detail::Joined] {
             let prepared = generator.prepare_with_detail(&Look::of(model, 0), mode);
             assert!(!prepared.meshes.is_empty());
             for (_, mesh) in &prepared.meshes {

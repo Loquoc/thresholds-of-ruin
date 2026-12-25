@@ -125,6 +125,8 @@ pub struct PropMaterials {
     ghost: Handle<StandardMaterial>,
     /// Sheer fabric: chiffon, gauze and veils, seen through from both sides.
     sheer: Handle<StandardMaterial>,
+    /// Every opaque surface above at once, for meshes that say which they mean.
+    joined: Handle<StandardMaterial>,
     glow: HashMap<Accent, Handle<StandardMaterial>>,
     /// The same accents nearly put out, for the glow on the dead.
     dim: HashMap<Accent, Handle<StandardMaterial>>,
@@ -194,6 +196,7 @@ impl PropMaterials {
             glass: materials.add(crate::surface::SurfaceRecipe::GLASS.to_standard_material()),
             ghost: materials.add(crate::surface::SurfaceRecipe::SPECTRAL.to_standard_material()),
             sheer: materials.add(crate::surface::SurfaceRecipe::SHEER.to_standard_material()),
+            joined: materials.add(crate::surface::SurfaceRecipe::WOOL.to_standard_material()),
             glow,
             dim,
         }
@@ -215,10 +218,16 @@ impl PropMaterials {
         self.glow[&accent].clone()
     }
 
+    /// The material of a figure whose limbs share one mesh.
+    pub(crate) fn joined(&self) -> &Handle<StandardMaterial> {
+        &self.joined
+    }
+
     /// The shared handles and recipes used by procedural creature and prop meshes.
     pub(crate) fn model_surfaces(
         &self,
-    ) -> [(&Handle<StandardMaterial>, crate::surface::SurfaceRecipe); 12] {
+    ) -> [(&Handle<StandardMaterial>, crate::surface::SurfaceRecipe); crate::surface::SURFACES]
+    {
         use crate::surface::SurfaceRecipe;
         [
             (&self.matte, SurfaceRecipe::WOOL),

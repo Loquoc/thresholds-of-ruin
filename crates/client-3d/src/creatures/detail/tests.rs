@@ -94,7 +94,7 @@ fn oriented_faces(mesh: &Mesh, cell: f32) -> (usize, HashSet<[[i32; 3]; 3]>) {
 
 #[test]
 fn generated_body_grids_keep_every_distinct_oriented_face() {
-    use crate::creatures::{CreatureModel, Look, spawn};
+    use crate::creatures::{spawn, CreatureModel, Look};
     use crate::props::{PropLibrary, PropMaterials};
     let mut world = World::new();
     let mut materials = Assets::default();
@@ -479,6 +479,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
                     mid: None,
                 })),
                 batch: None,
+                limbs: Vec::new(),
             }],
             &mut Sources::default(),
             &[(id, id)].into(),
@@ -537,6 +538,7 @@ fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
                     mid: Some(mid),
                 })),
                 batch: None,
+                limbs: Vec::new(),
             }],
             &mut Sources::default(),
             &[(id, id)].into(),

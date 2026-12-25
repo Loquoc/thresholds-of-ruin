@@ -58,8 +58,9 @@ impl Pacer {
     const RETRY: f64 = 60.0;
     const RAISE: f64 = 15.0;
     const LONGEST: f64 = 480.0;
-    /// One window in which about one frame in twenty-five missed its refresh.
-    const QUICK_MS: f64 = 17.3;
+    /// One window in which about one frame in fifty missed its refresh. Rarer
+    /// misses are chance; more show as a limp, and a smaller picture cures it.
+    const QUICK_MS: f64 = 16.98;
     /// One in ten. With no smaller picture left, that still walks better than
     /// holding every frame twice as long.
     const SMALLEST_MS: f64 = 18.4;
@@ -343,5 +344,24 @@ mod tests {
         tablet.play(&crowd, 60.0);
         tablet.play(&ROGUE, 120.0);
         assert_eq!(tablet.pacer.hold(), 1);
+    }
+
+    #[test]
+    fn a_picture_that_often_misses_a_refresh_gives_way_to_a_smaller_one() {
+        let run = |mean_ms: f64| {
+            let mut pacer = Pacer {
+                quick: true,
+                proven: true,
+                ..default()
+            };
+            let mut governor = ScaleGovernor::default();
+            for _ in 0..3 {
+                pacer.observe(&mut governor, mean_ms, 2.0, 118);
+            }
+            governor.step
+        };
+        // Every sixtieth frame late, then every thirtieth.
+        assert_eq!(run(16.94), 0);
+        assert_eq!(run(17.22), 1);
     }
 }

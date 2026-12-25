@@ -277,3 +277,67 @@ fn rock_divides_at_the_cut_without_changing_shape() {
         }
     }
 }
+
+/// One upright strip of a wall, as rounded timber is made of.
+fn strip(width: f32) -> Mesh {
+    let [a, b, c, d] = [
+        [0.4, -0.5, 0.0],
+        [0.4 + width, -0.5, 0.0],
+        [0.4 + width, 0.5, 0.0],
+        [0.4, 0.5, 0.0],
+    ];
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![a, b, c, a, c, d])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 6])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0_f32; 2]; 6])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0_f32; 2]; 6])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; 6]);
+    mesh.compress_normals().unwrap();
+    mesh
+}
+
+/// A pixel on an edge blends the four texels around it. An unpainted one among
+/// them shows as a dark speck.
+#[test]
+fn filtering_at_the_edge_of_a_narrow_strip_finds_only_paint() {
+    for width in [0.2, 0.05, 0.02, 0.004] {
+        let mut mesh = strip(width);
+        let jobs = place(&mut atlas(), IVec3::ZERO, &mut mesh);
+        let on_texture =
+            |clip: [f32; 2]| Vec2::new(clip[0] + 1.0, 1.0 - clip[1]) * 0.5 * EDGE as f32;
+        let painted: Vec<[Vec2; 3]> = jobs
+            .iter()
+            .flat_map(|job| job.dabs.as_chunks::<3>().0)
+            .map(|tri| tri.map(|dab| on_texture(dab.at)))
+            .collect();
+        let covered = |texel: Vec2| {
+            painted.iter().any(|&[a, b, c]| {
+                let sides = [(a, b), (b, c), (c, a)].map(|(p, q)| (q - p).perp_dot(texel - p));
+                sides.iter().all(|&s| s >= -0.01) || sides.iter().all(|&s| s <= 0.01)
+            })
+        };
+        // Every texel that bilinear filtering mixes in for a point on the strip.
+        let places: Vec<_> = places(&mesh)
+            .iter()
+            .map(|at| Vec2::new(at.x.rem_euclid(2.0), at.y) * EDGE as f32)
+            .collect();
+        for tri in places.as_chunks::<3>().0 {
+            for k in 0..3 {
+                for step in 0..=200 {
+                    let at = tri[k].lerp(tri[(k + 1) % 3], step as f32 / 200.0);
+                    let first = (at - 0.5).floor() + 0.5;
+                    for near in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
+                        assert!(
+                            covered(first + near),
+                            "{width} wide: nothing painted at {} beside {at}",
+                            first + near
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

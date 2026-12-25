@@ -5,7 +5,7 @@ pub(super) mod rigid;
 use super::{BodySurface, Rig};
 use bevy::{
     asset::{AssetId, RenderAssetUsages},
-    camera::primitives::Aabb,
+    camera::{primitives::Aabb, visibility::VisibilityClass},
     math::DVec3,
     mesh::{
         skinning::SkinnedMesh, AttributeQuantization, PrimitiveTopology, VertexAttributeValues,
@@ -457,6 +457,8 @@ pub(super) struct Candidate {
     nodes: Vec<Entity>,
     geometry: Geometry,
     batch: Option<rigid::Key>,
+    /// The limbs that a joined figure stands in for, or none.
+    limbs: Vec<Entity>,
 }
 
 struct Reductions {
@@ -568,6 +570,7 @@ pub(super) fn prepare(
     let mut surfaces = world
         .query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>, Has<BodySurface>), (
             With<Aabb>,
+            Without<rigid::Joined>,
             Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
             Without<crate::picking::LooseBounds>,
         )>();
@@ -608,6 +611,7 @@ pub(super) fn prepare(
                 nodes,
                 geometry,
                 batch: None,
+                limbs: Vec::new(),
             })
         })
         .collect();
@@ -711,6 +715,16 @@ pub(crate) struct Levels {
     fixed: Vec<Arc<Handle<Mesh>>>,
     parts: Vec<(Entity, Arc<Variants>)>,
     level: Level,
+    figures: Vec<Figure>,
+    /// Whether the joined figures are drawn now, and not their limbs.
+    joined: bool,
+}
+
+/// A joined mesh and the limbs that draw themselves in its place up close.
+struct Figure {
+    node: Entity,
+    variants: Arc<Variants>,
+    limbs: Vec<(Entity, Handle<Mesh>)>,
 }
 
 impl Levels {
@@ -743,8 +757,17 @@ impl Levels {
                 nodes,
                 geometry,
                 batch,
+                limbs,
             } in candidates
             {
+                // Rigs start close up. Without a mesh nothing draws a node.
+                if !limbs.is_empty() {
+                    for node in &nodes {
+                        world
+                            .entity_mut(entities[node])
+                            .remove::<(Mesh3d, VisibilityClass)>();
+                    }
+                }
                 let full = &meshes[&source];
                 let variants = match geometry {
                     Geometry::Fixed(cached) => {
@@ -797,6 +820,18 @@ impl Levels {
                 } else {
                     sources.parts.insert(source, Arc::downgrade(&variants));
                 }
+                if !limbs.is_empty() {
+                    let drawn = |limb| {
+                        let limb = entities[&limb];
+                        let mesh = world.get::<Mesh3d>(limb).expect("drawn limb");
+                        (limb, mesh.0.clone())
+                    };
+                    self.figures.push(Figure {
+                        node: entities[&nodes[0]],
+                        variants: variants.clone(),
+                        limbs: limbs.into_iter().map(drawn).collect(),
+                    });
+                }
                 self.parts.extend(
                     nodes
                         .into_iter()
@@ -809,10 +844,11 @@ impl Levels {
     pub(crate) fn distant(&self) -> bool {
         self.level == Level::Far
             || (self.level != Level::Full
-                && self
-                    .parts
-                    .iter()
-                    .any(|(_, v)| v.handle(self.level) != &v.full))
+                && (!self.figures.is_empty()
+                    || self
+                        .parts
+                        .iter()
+                        .any(|(_, v)| v.handle(self.level) != &v.full)))
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
@@ -836,6 +872,33 @@ impl Levels {
             }
         }
         self.level = next;
+    }
+
+    /// Draw a joined figure or its limbs, as the level asks. A limb without a
+    /// mesh still moves its joint and answers to the pointer.
+    pub(super) fn dress(&mut self, commands: &mut Commands) {
+        let joined = self.level != Level::Full;
+        if self.joined == joined {
+            return;
+        }
+        self.joined = joined;
+        let mut show = |entity: Entity, mesh: Option<&Handle<Mesh>>| {
+            let Ok(mut entity) = commands.get_entity(entity) else {
+                return;
+            };
+            if let Some(mesh) = mesh {
+                entity.try_insert(Mesh3d(mesh.clone()));
+            } else {
+                entity.try_remove::<(Mesh3d, VisibilityClass)>();
+            }
+        };
+        for figure in &self.figures {
+            let mesh = figure.variants.handle(self.level);
+            show(figure.node, joined.then_some(mesh));
+            for (limb, mesh) in &figure.limbs {
+                show(*limb, (!joined).then_some(mesh));
+            }
+        }
     }
 }
 
@@ -869,6 +932,7 @@ impl ScreenScale {
 }
 
 pub(crate) fn update(
+    mut commands: Commands,
     view: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
     portrait: Option<Res<crate::portrait::Portrait>>,
     profile: Option<Res<crate::render_profile::RenderProfile>>,
@@ -898,6 +962,7 @@ pub(crate) fn update(
             Some(scale) if body.own => rig.detail.select(pixels * scale, &mut meshes),
             _ => rig.detail.select(pixels * lod_scale, &mut meshes),
         }
+        rig.detail.dress(&mut commands);
     }
 }
 

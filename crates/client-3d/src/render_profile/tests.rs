@@ -47,6 +47,7 @@ fn full_keeps_every_effect_and_uses_baked_noise() {
             queue: 3,
             antialiasing: true,
             quick_finish: false,
+            merged_passes: false,
             compact_color: false,
             shadows: true,
             depth_prepass: true,
@@ -209,7 +210,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
              bloom=1, antialiasing=false, shadows=true, cascades=2, \
              scheduling=parallel, parallel_models=on, cloaks=3, pin=0, lod=off, pace_hips=off, \
              prepass=on, paint=off, hdr=on, tonemap=tony, refreshes=off, queue=3, player_lod=0.75, \
-             quick_finish=off, compact_color=off"
+             quick_finish=off, merged_passes=off, compact_color=off"
         ),
         Ok(RenderProfile {
             lod: false,
@@ -229,6 +230,7 @@ fn a_name_replaces_the_profile_and_settings_change_one_thing_each() {
             queue: 3,
             antialiasing: false,
             quick_finish: false,
+            merged_passes: false,
             compact_color: false,
             shadows: true,
             depth_prepass: true,
