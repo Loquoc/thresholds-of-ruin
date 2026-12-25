@@ -611,6 +611,15 @@ impl Game {
         self.prepare_actor_outcome(outcome)?;
         Ok(Some((owner, equipment)))
     }
+    /// Remove an item for good, with any impact it made this turn. An impact
+    /// that outlives its item would make the game invalid, so no region could
+    /// load until the next turn began.
+    pub(crate) fn retire_item(&mut self, id: ItemId) {
+        self.items.remove(&id);
+        self.physics
+            .impacts
+            .retain(|impact| impact.entity != crate::PhysicsEntity::Item(id));
+    }
     pub(crate) fn merge_destination_available(&self, id: ItemId) -> bool {
         self.items.get(&id).is_some_and(|item| {
             !item.spec.has_instance_condition()
@@ -782,7 +791,7 @@ impl Game {
                 .checked_sub(plan.quantity)
                 .ok_or(GameError::InvalidQuantity)?;
             if remainder == 0 {
-                self.items.remove(&plan.source);
+                self.retire_item(plan.source);
             } else {
                 let (claims, _) = ProjectileClaims::split(
                     &plan.expected_source.projectile_claims,
@@ -1323,7 +1332,7 @@ impl Game {
         let remainder = transferred.quantity - quantity;
         let origin = transferred.origin;
         if remainder == 0 {
-            self.items.remove(&source);
+            self.retire_item(source);
         } else {
             self.items
                 .edit(source, |item| {
@@ -1342,7 +1351,7 @@ impl Game {
                 .ok_or(GameError::ItemUnavailable)?;
         } else {
             if let Some(merge) = merge {
-                self.items.remove(&merge);
+                self.retire_item(merge);
             }
             self.items.insert(
                 result,

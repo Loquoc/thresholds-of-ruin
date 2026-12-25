@@ -407,6 +407,24 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+### An arrow landing on a fresh pile froze the clock
+
+**Fixed a Rogue-O-Matic campaign that stopped while shooting at a bat.** On an
+earlier build, seed 90016 stopped at tick 56,510. A creature's turn failed with a
+storage error, so autonomy paused, and Continue failed the same way.
+
+Merging an arrow into a pile replaces the pile with a new item. The older pile had
+struck the floor at tick 56,515, earlier in the same turn, and its impact stayed
+on record after the merge. Loading a region checks the whole game, and an impact
+of an item that no longer exists is invalid. The turn needed region 7, so it was
+rejected each time. A save written at that moment would not have opened either.
+
+An item removed for good now takes its impacts with it, whether it was merged,
+spent or removed by a script. A copy of the save opened on its own revision with
+this fix finished the turn and played on. The regression
+`a_pile_that_landed_and_then_merged_leaves_no_impact_behind` failed at the same
+check before the fix.
+
 ### Work that could not finish froze the clock
 
 **Fixed four Rogue-O-Matic campaigns that stopped during another creature's

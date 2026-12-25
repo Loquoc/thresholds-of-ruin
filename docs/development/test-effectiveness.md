@@ -3840,6 +3840,14 @@ come from the attacker's own hit check, so they no longer depend on a creature's
 rolled attributes. One seed could no longer show an absorbed bite whose venom still
 lands, so that assertion moved to a sample with a deliberately weakened bite.
 
+## An impact that outlived its item
+
+One production defect stopped a development campaign:
+[an arrow merged with a pile that had just landed](server-bugs.md#an-arrow-landing-on-a-fresh-pile-froze-the-clock).
+It does not count as natural detection. Existing tests already merged a landed
+arrow and restored the result, but their older pile never had an impact on record.
+The regression adds one and fails at the validity check that rejected the region.
+
 ## Work that fails during someone else's turn
 
 Two production defects stopped four development campaigns:
