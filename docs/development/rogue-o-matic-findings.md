@@ -3637,3 +3637,23 @@ seed sets, and it did not:
 
 The potions worked as expected. Of 115 drunk in such a fight, 21 healed, and in 40
 cases the player was alive 5,000 ticks later. That did not carry it any deeper.
+
+### What the rattlesnake's Strength drain costs
+
+To see how far one rule holds the bot back, the committed policy also played a
+private copy of the package in which a venomous bite takes no Strength. Nothing
+else differed, and the package in the repository is unchanged. On the same 144 seeds:
+
+| 144 games each | Mean floor | Dead by floor 3 | Reached floor 12 | Amulets | Wins |
+| --- | --- | --- | --- | --- | --- |
+| Current package | 7.5 | 49 | 30 | 2 | 1 |
+| Bites take no Strength | 10.0 | 41 | 50 | 3 | 3 |
+
+The bot went 2.5 ± 0.7 floors deeper without the drain. No policy change tried on
+the rebuilt monsters did as much. The run was stopped before its last 16 games,
+and four games still in progress count at the floor they had reached.
+
+The tuning study matches how often a bite poisons, at 0.25 a foe action against
+Rogue's 0.20. It does not judge what a point is worth. A Rogue character starts
+with 16 Strength, and this one with 2, where each point changes the player's hit
+chance, damage and defense.
