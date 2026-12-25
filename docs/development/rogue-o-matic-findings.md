@@ -3802,3 +3802,9 @@ begun below 10 Health, 12 ended in death; of 15 begun at 20 or more, 1 did. The 
 already stopped its own attack to escape once two exchanges could kill, but could then
 attack or step away again without reading. It now reads the scroll at that point if it
 cannot outrun the foe and is not about to finish it.
+
+Together the two changes made no measurable difference to depth. On seeds 101001–101120
+the mean went from 8.6 to 8.5 floors (−0.1 ± 0.5). Both escapes are rare. The barrier came
+up in 3 of 120 games; it held the pursuer back each time and no one died near it. The
+teleportation scroll was read 8 times, with 3 deaths, against 13 times with 3 deaths
+before, which is too few to compare.
