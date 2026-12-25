@@ -83,7 +83,7 @@ The low profile starts at half the screen width and height and holds each frame
 for one refresh. Every two seconds the client checks mean frame time. A trial
 that misses shrinks the picture, straight to the smallest above 22 ms. Once a
 pace has lasted ten seconds, it takes two slow checks in a row. The limit is
-17.3 ms, or 18.4 ms at the smallest picture, where a few misses still look better
+17 ms, about one missed refresh in fifty, or 18.4 ms at the smallest picture, where a few misses still look better
 than half the frames. If that fails too, frames are held for two refreshes at the
 selected scale. The client tries one refresh again after a minute, or after four
 seconds if the scene has become a fifth lighter.

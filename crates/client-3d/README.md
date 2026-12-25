@@ -525,11 +525,12 @@ An unknown name, setting or value stops the client with an error.
 | `player_lod` | `off`, `0.5` to `1` | Let the player's own body use simpler geometry too, choosing it by this fraction of its size on screen |
 | `refreshes` | `off`, `auto`, `1`, `2` | On Android, start each frame on the display's tick and hold it for this many refreshes. `auto`, the Android default, tries one refresh first and falls back to two. It needs `adaptive=on` |
 | `quick_finish` | `on`, `off` | Smooth edges and map colors to the screen in one pass instead of two. On in low |
+| `merged_passes` | `on`, `off` | Draw the whole scene in one render pass, then finish it and draw the interface in a second. A tile-based chip loads and stores the picture less often. On in low; needs `quick_finish=on` |
 | `compact_color` | `on`, `off` | Light the scene in a smaller color format where the device can draw to it. On in low |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |
 | `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full. Low uses 0.5 on Android and 0.9 on desktop. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
-| `rigid_batches` | `auto`, `on`, `off` | Group opaque rigid NPC surfaces by material and available detail levels. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
+| `rigid_batches` | `auto`, `on`, `off` | Group opaque rigid NPC surfaces by material and available detail levels. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. With the short figure shader (`lighting=diffuse` without shadows or ambient occlusion) and a `lod_scale` below 1, `auto` and `on` instead join all of a figure's solid limbs into one mesh; `off` draws each limb. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and in Android’s `low` profile. Desktop `low` defaults to one generator. |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Both profiles default to `auto`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
@@ -650,6 +651,12 @@ With rigid batching enabled, the worker simplifies each limb in its own
 joint space before combining three or more surfaces with the same material
 and detail levels. The same grids apply with grouping on or off. Grouping
 only affects NPCs. The player retains the same detail policy in both runs. Each joint retains its own transform and picking bounds.
+In low, a figure away from the camera goes further: all its solid rigid limbs
+become one mesh whatever their materials, for the player too. Each vertex names
+its joint and its surface, and the figure shader looks the surface up in a small
+table. Close up, the limbs draw themselves again. They keep their joints, bounds
+and pointer targets throughout. In the Peaceful Menagerie this took the creature
+meshes on screen from about 260 to 50.
 Surfaces above 16,384 triangles stay separate so large parts such as horse
 bodies can be shared across outfits.
 

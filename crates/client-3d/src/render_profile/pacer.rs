@@ -352,7 +352,7 @@ mod tests {
             let mut pacer = Pacer {
                 quick: true,
                 proven: true,
-                ..default()
+                ..Default::default()
             };
             let mut governor = ScaleGovernor::default();
             for _ in 0..3 {

@@ -72,7 +72,8 @@ fn every_corner_is_painted_with_its_own_world_position() {
             (at, Vec3::from_array(dab.world))
         })
         .collect();
-    assert_eq!(painted.len(), 2 * uv.len(), "one grown and one exact copy");
+    // One exact copy, and one grown copy or, around a sliver, a box of two.
+    assert!((2 * uv.len()..=3 * uv.len()).contains(&painted.len()));
     for (uv, world) in uv.iter().zip(&rock.positions) {
         assert!(painted
             .iter()
@@ -83,6 +84,7 @@ fn every_corner_is_painted_with_its_own_world_position() {
 #[test]
 fn exact_triangles_go_over_every_grown_one() {
     let mut mesh = floor();
+    let rock = Rock::read(&mesh).unwrap();
     let jobs = place(&mut atlas(), IVec3::ZERO, &mut mesh);
     let mut faces: HashMap<UVec2, Vec<[Dab; 3]>> = HashMap::default();
     for triangle in jobs[0].dabs.as_chunks::<3>().0 {
@@ -92,19 +94,29 @@ fn exact_triangles_go_over_every_grown_one() {
         faces.entry(slot_of(texel)).or_default().push(*triangle);
     }
     assert!(faces.len() >= 16);
-    let world = |t: &[Dab; 3]| t.map(|dab| Vec3::from_array(dab.world));
+    // The rock itself, by the square that each triangle was given.
+    let mut own: HashMap<UVec2, Vec<[Vec3; 3]>> = HashMap::default();
+    for (i, at) in places(&mesh).as_chunks::<3>().0.iter().enumerate() {
+        let middle = (at[0] + at[1] + at[2]) / 3.0 * EDGE as f32;
+        own.entry(slot_of(middle))
+            .or_default()
+            .push(rock.corners(3 * i));
+    }
     let area = |t: &[Dab; 3]| {
-        let [a, b, c] = world(t);
-        (b - a).cross(c - a).length()
+        let [a, b, c] = t.map(|dab| Vec2::from_array(dab.at));
+        (b - a).perp_dot(c - a).abs()
     };
-    let middle = |t: &[Dab; 3]| world(t).iter().sum::<Vec3>() / 3.0;
-    for order in faces.values() {
+    for (slot, order) in &faces {
         // Every grown copy of the face comes before its first exact triangle.
-        let (grown, exact) = order.split_at(order.len() / 2);
-        for (grown, exact) in grown.iter().zip(exact) {
-            assert!(middle(grown).distance(middle(exact)) < 1e-4);
-            assert!(area(grown) > area(exact));
+        let own = &own[slot];
+        let (grown, exact) = order.split_at(order.len() - own.len());
+        assert!(grown.len() >= own.len());
+        for corners in own {
+            assert!(exact
+                .iter()
+                .any(|t| (0..3).all(|k| Vec3::from_array(t[k].world).distance(corners[k]) < 1e-4)));
         }
+        assert!(grown.iter().map(area).sum::<f32>() > exact.iter().map(area).sum());
     }
 }
 
