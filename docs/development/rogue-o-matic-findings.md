@@ -3587,7 +3587,7 @@ by the committed policy.
 | Wait at the stairs of floors 1–3 for wandering monsters, to gain Hit Dice | 7.1 ± 0.6 | 24 | 13 | 1 |
 
 | Go down from floors 3–12 as soon as stairs are known | 6.5 ± 0.6 | 32 | 14 | 1 |
-| Go down from floors 3–25 as soon as stairs are known | 7.7 ± 0.6 | 27 | 19 | 0 |
+| Go down from floors 3–25 as soon as stairs are known | 8.0 ± 0.6 | 27 | 21 | 0 |
 
 None is clearly better, so none was kept. The mace in hand had three wins and four
 Amulets against none, so it met the committed policy again on fresh seeds
