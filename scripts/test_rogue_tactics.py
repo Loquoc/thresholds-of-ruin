@@ -20,7 +20,7 @@ from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
 from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory, visit_value  # noqa: E402
-from rogue_tactics import ROOTED_TICKS, FoeClocks, FoeTiming, FootworkPlanner, Opponent, timing_for_speed  # noqa: E402
+from rogue_tactics import ROOTED_TICKS, FoeClocks, FoeTiming, FootworkPlanner, Opponent, _Foe, timing_for_speed  # noqa: E402
 
 
 def catalog_species() -> dict[str, dict]:
@@ -144,6 +144,22 @@ class FootworkPlannerTests(unittest.TestCase):
         self.assertEqual(timing_for_speed(0), (125, 43, 29))
         self.assertEqual(timing_for_speed(2), (100, 43, 29))
         self.assertEqual(timing_for_speed(3, quick=True), (91, 15, 58))
+
+    def test_every_species_walks_at_the_published_pace(self):
+        # The walking rule in docs/reference/combat.md, in feet per Move of 2,500 / feet ticks a step.
+        published = {0: 125, 2: 100, 3: 91, 5: 72}
+        for name, threat in SPECIES_THREAT.items():
+            with self.subTest(name=name):
+                self.assertEqual(timing_for_speed(threat.speed).step, published[threat.speed])
+
+    def test_a_rattlesnake_lands_its_bite_fifteen_ticks_after_the_player_stops(self):
+        planner = FootworkPlanner(memory_of(open_floor()))
+        snake = (Opponent(timing_for_speed(5), 5.0),)
+        # Measured on the server: it catches up 72 ticks into the player's step and needs 43 more to strike.
+        chasing, harm = planner._advance((_Foe("1,0", 0),), snake, "-1,0", 100, moved_from="0,0")
+        self.assertEqual((chasing, harm), ((_Foe("0,0", -28),), 0))
+        self.assertEqual(planner._advance(chasing, snake, "-1,0", 14, moved_from=None)[1], 0)
+        self.assertEqual(planner._advance(chasing, snake, "-1,0", 16, moved_from=None)[1], 5.0)
 
     def test_a_foe_at_the_catalog_tempo_gives_no_free_blows(self):
         slow, steady = self.plan(SLOW), self.plan(timing_for_speed(2))

@@ -3819,3 +3819,14 @@ It was no better, so it was dropped. On seeds 101001–101120 the mean went from
 floors (−0.5 ± 0.5), with 30 and 29 deaths by floor 3 and 33 and 26 games reaching floor
 12. The early readings did no direct harm: 135 on floors 1 and 2 were followed by no death
 within 600 ticks. What the scrolls gave so early just did not save the player later.
+
+### Fast monsters thought slower than they are
+
+The footwork planner's table of walking paces stopped at Speed 4 and used that pace for
+anything faster. Bats, kestrels and rattlesnakes have Speed 5 and walk a step in 72 ticks,
+not 84, by the [published walking rule](../reference/combat.md). Recorded games gave it
+away. When the player stepped straight back and then attacked, the planner expected a
+rattlesnake's or kestrel's blow 27 ticks into the attack. Most of those that hurt landed at
+15: 707 for rattlesnakes and 327 for kestrels, with none at 27 among the five commonest
+times. The table now covers Speed 5, and a test checks every species against the published
+pace.

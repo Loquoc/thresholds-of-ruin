@@ -3905,3 +3905,9 @@ That list then exposed a sixth and a seventh policy defect, both
 policy test covered a dropped scare-monster scroll, and the policy followed a rule from
 the original game that the server had replaced. The late teleport had a test, but only at
 the point where one blow could kill.
+
+Timing measured in the same recordings exposed an eighth, in which
+[fast monsters were thought slower than they are](rogue-o-matic-findings.md#fast-monsters-thought-slower-than-they-are).
+Tests checked each species' Speed and attack timing against the catalog, but its walking
+pace only at Speeds 0 to 3. The new regressions check the pace of every species, and when a
+rattlesnake's first blow lands.

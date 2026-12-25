@@ -41,7 +41,7 @@ STEADY_ATTACK, QUICK_ATTACK = (43, 29), (15, 58)
 
 def timing_for_speed(speed: int, *, quick: bool = False) -> FoeTiming:
     """Published walking pace and natural attack timing at the species' own Speed."""
-    feet = {0: 20.0, 1: 22.5, 2: 25.0, 3: 27.5, 4: 30.0}.get(speed, 30.0)
+    feet = {0: 20.0, 1: 22.5, 2: 25.0, 3: 27.5, 4: 30.0, 5: 35.0}.get(speed, 40.0)
     return FoeTiming(ceil(2500 / feet), *(QUICK_ATTACK if quick else STEADY_ATTACK))
 
 
