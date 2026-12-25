@@ -2604,6 +2604,66 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert take(current, Move(Direction.UP)).cell.stairs_down
 """)
 
+    def drop_onto(self, archetype, name, code):
+        """Walk east onto a trapdoor whose landing square holds a creature of this kind."""
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        upper, = contents["regions"]
+        upper.update(actors=[], traps=[{"id": 1, "at": [2, 2, 0], "dc": 12,
+                                       "kind": {"kind": "trap_door", "open": False,
+                                                "destination": {"region": 2, "name": "landing"}}}])
+        contents["regions"].append(
+            {"id": 2, "name": "Lower room", "size": [7, 7, 2], "chamber": True, "gravity": [0, 0, -1],
+             "anchors": {"landing": [3, 3, 1]},
+             "actors": [{"archetype": archetype, "id": 3, "controller": "external",
+                         "at": [3, 3, 0], "turn_ticks": 1000000}]})
+        self.check_policy_scenario(contents, name, """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Direction, Move, Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as enemy:
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    assert game.wait_for_decision().submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+    assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    while turn.falling:
+        assert turn.submit(Wait()).status is Outcome.CONFIRMED
+        turn = game.wait_for_decision()
+""" + code)
+
+    def test_bot_fights_its_way_down_when_a_low_creature_stops_its_fall(self):
+        self.drop_onto("rogue.aquator", "held-up", """
+    foe, = turn.hostiles
+    hanging = turn.cell.key
+    assert turn.held_up_by == foe and turn.in_contact(foe), (turn.body, foe.cells)
+    for direction in (step for step in Direction if step.offset[2] == 0):
+        assert turn.submit(Move(direction)).status is Outcome.REJECTED, direction
+        turn = game.observe()
+
+    for _ in range(40):
+        player.observe(turn)
+        action, reason = player.choose(turn)
+        if turn.cell.key != hanging:
+            break
+        assert reason in ("strike_underfoot", "melee", "settle_fall"), (action, reason)
+        assert turn.submit(action).status is Outcome.CONFIRMED
+        turn = game.wait_for_decision()
+    assert turn.cell.key != hanging and not turn.hostiles
+    assert turn.submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+""")
+
+    def test_a_tall_creature_below_a_trapdoor_leaves_the_bot_free_to_walk_away(self):
+        self.drop_onto("rogue.hobgoblin", "held-above", """
+    assert turn.hostiles and turn.held_up_by is None
+    origin = turn.cell.key
+    assert turn.submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    assert turn.cell.key != origin and not turn.falling
+""")
+
     def test_pursuit_study_attacks_after_two_moves_leave_a_vampire_in_contact(self):
         from utility_potions_package import fixture
 

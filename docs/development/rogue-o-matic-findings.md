@@ -3684,3 +3684,17 @@ same foe. Shooting improved but the bot went no deeper: the paired difference is
 −0.2 ± 0.6 floors. All games ended in death without the Amulet, and five in each
 group ended out of food. The change is kept because it corrects a false assumption
 and stops the long standoffs, not because it wins more games.
+
+### Stuck on a creature under a trapdoor
+
+The trial above also held one game that stood still for 470,000 ticks and starved at
+full Health. It had fallen through a trapdoor onto an aquator, where the server
+[refuses every step](server-bugs.md#a-fall-onto-a-low-creature-leaves-the-player-stuck-in-the-shaft).
+Of about 1,460 recorded games, two ended while stuck like this.
+
+The bot did not strike the aquator because the client library thought it was out of
+reach. The server's picture left out the player's feet, and the library measured
+distance from the head. It now always counts the square the player stands on, and
+the bot strikes a low creature underfoot when it would otherwise try to step away.
+Two process tests cover a low creature, which holds the player in the shaft, and a
+tall one, which leaves them free to walk away on the floor above.

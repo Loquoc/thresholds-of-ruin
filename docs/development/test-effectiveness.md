@@ -3870,3 +3870,12 @@ It does not count as natural detection. Policy fixtures offered a shot without
 asking whether it could arrive, and two were stale: they put a foe where no floor
 was known. They now include the floor. New process tests compare the predicted
 path with what the real server's arrow does.
+
+## A body measured without its feet
+
+Reviewing a recorded Rogue-O-Matic game that starved at full Health exposed one
+client library defect and one [open server defect](server-bugs.md#a-fall-onto-a-low-creature-leaves-the-player-stuck-in-the-shaft).
+Neither counts as natural detection. Existing falling tests always landed on a bare
+floor, and three places in the library already worked around the missing square
+instead of correcting it. The regression reproduces the fall on the real server and
+failed because the bot tried to walk away.

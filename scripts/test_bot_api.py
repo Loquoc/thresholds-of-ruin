@@ -309,6 +309,27 @@ class BotApiTests(unittest.TestCase):
                     meeting = picture(cells, [*bodies, foe])
                     self.assertEqual(meeting.in_contact(next(c for c in meeting.creatures if c.target == "foe")), open_side)
 
+    def test_a_body_hanging_above_a_low_creature_can_strike_what_holds_it_up(self):
+        def hang(*below, feet=False):
+            rows = [("me", z) for z in ((0, 1) if feet else (1,))] + [("foe", z) for z in below]
+            actors = [{"id": name, "name": name, "position": {"x": 0, "y": 0, "z": z}} for name, z in rows]
+            cells = [{"key": str(z), "position": {"x": 0, "y": 0, "z": z}, "wall": False,
+                      "stairs_up": False, "stairs_down": False} for z in range(-2, 2)]
+            return Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": actors,
+                                                   "self_target": "me"}}, "readiness": {}})
+
+        # The server's picture leaves out the feet, which hang in the opening.
+        for feet in (False, True):
+            with self.subTest(feet=feet):
+                turn = hang(-1, feet=feet)
+                foe, = turn.creatures
+                self.assertEqual(turn.body, ((0, 0, 0), (0, 0, 1)))
+                self.assertEqual(turn.distance_to(foe), 1)
+                self.assertTrue(turn.in_contact(foe))
+                self.assertEqual(turn.held_up_by, foe)
+        self.assertIsNone(hang(-1, -2).held_up_by)
+        self.assertIsNone(hang(-2).held_up_by)
+
     def test_travel_costs_weigh_diagonals_and_skip_blocked_squares(self):
         cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y, "z": 0}, "wall": False,
                   "stairs_up": False, "stairs_down": False}

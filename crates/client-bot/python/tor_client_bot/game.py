@@ -336,12 +336,25 @@ class Turn:
 
     @cached_property
     def body(self) -> tuple[tuple[int, int, int], ...]:
-        """Occupied cells of the observer that appear in this picture."""
-        return tuple(
+        """Occupied cells of the observer that appear in this picture, always with the origin it stands on.
+
+        The picture can omit the origin, as when the observer hangs in a trapdoor's shaft above another floor.
+        """
+        cells = tuple(
             (row["position"]["x"], row["position"]["y"], row["position"]["z"])
             for row in self._view["visible_actors"]
             if row["id"] == self.self_target
         )
+        return cells if not cells or (0, 0, 0) in cells else ((0, 0, 0), *cells)
+
+    @cached_property
+    def held_up_by(self) -> Creature | None:
+        """A low creature directly underfoot, which stopped the observer's fall before it reached the floor.
+
+        A taller creature stops the fall higher up, where the observer can still walk away.
+        """
+        return next((creature for creature in self.creatures
+                     if (0, 0, -1) in creature.cells and (0, 0, -2) not in creature.cells), None)
 
     def distance_to(self, creature: Creature, *, from_offset: tuple[int, int, int] = (0, 0, 0)) -> int:
         """Minimum Chebyshev distance between visible bodies after translating the observer."""
@@ -452,9 +465,7 @@ class Turn:
         dx, dy = HORIZONTAL[direction]
         ox, oy, oz = origin
 
-        footprint = self.body
-        if (0, 0, 0) not in footprint:
-            footprint = ((0, 0, 0), *footprint)
+        footprint = self.body or ((0, 0, 0),)
 
         def translated_cells(x: int, y: int) -> Iterator[Cell | None]:
             for bx, by, bz in footprint:
@@ -599,8 +610,7 @@ class Turn:
         if reflected_range is not None:
             if not self.body:
                 return False
-            # The launch origin may be below the visible body. Include its anchor and all observed body columns.
-            body = {(bx, by) for bx, by, _ in self.body} | {(0, 0)}
+            body = {(bx, by) for bx, by, _ in self.body}
         for step in range(1, (reflected_range or distance) + 1):
             step_x, step_y = step * dx, step * dy
             if not open_terrain(step_x, step_y) or (step < distance and (step_x, step_y, 0) in self._occupied):

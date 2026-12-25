@@ -2470,7 +2470,12 @@ class Adventurer:
 
     def choose_ready_action(self, turn: Turn) -> tuple[Action | None, str]:
         """Choose a gameplay action once prompts, interruptions and falling are handled."""
-        if decision := self.combat(turn):
+        decision = self.combat(turn)
+        if (foe := turn.held_up_by) and (decision is None or isinstance(decision[0], Move | Wait)):
+            # The server refuses every step from here, so the way down is through the creature.
+            if foe in turn.hostiles and (attack := turn.attack(foe)):
+                return attack, "strike_underfoot"
+        if decision:
             action, _ = decision
             if not (isinstance(action, Move) and self.crossings.deferred_departure == (turn.cell.key, action.direction)):
                 return decision

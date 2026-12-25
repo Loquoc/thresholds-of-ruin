@@ -407,6 +407,27 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+### A fall onto a low creature leaves the player stuck in the shaft
+
+**Open. The bot has a workaround.** A trapdoor drops a player into a room two squares
+high. If a creature one square tall, such as an aquator or snake, is on the landing
+square, the player comes to rest on it with their feet in the room and their head in
+the shaft. The server then refuses every horizontal step with "Intention is
+unavailable", because head and feet would arrive on different floors. Creatures
+below can still strike. Moving up is accepted, but the player falls straight back
+and can take fall damage.
+
+In a campaign on seed 96073 the player hung over floor 15 for 470,000 ticks at full
+Health, until it starved. On seed 92039 it was killed while stuck above floor 6. The process test
+`test_bot_fights_its_way_down_when_a_low_creature_stops_its_fall` reproduces it on
+the release server.
+
+The player can strike the creature underfoot, and falls to the floor when it dies.
+The bot now does that. Two problems remain for the server. The refusal does not say
+what holds the player, and the player's picture leaves out their own feet. Whether a
+fall should instead displace the creature or the player is a rules decision: a
+simulation test deliberately gives an occupied landing no alternative square.
+
 ### An arrow landing on a fresh pile froze the clock
 
 **Fixed a Rogue-O-Matic campaign that stopped while shooting at a bat.** On an

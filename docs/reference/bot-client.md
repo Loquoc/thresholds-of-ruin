@@ -175,6 +175,8 @@ closes admission before the next picture necessarily replaces the prompt.
   Chebyshev distance between the visible bodies after translating the observer.
   Use `turn.walkable_directions` to choose candidate steps before scoring them.
   When `turn.falling` is true, Rogue-O-Matic waits until it lands before choosing a step.
+  A trapdoor can drop the observer onto a low creature, where every step is refused.
+  `turn.held_up_by` names that creature. Killing it lets the observer fall the rest of the way.
   In Rogue, a Move while caught in a bear trap spends one turn attempting to
   break free in place. Even a blocked direction works for this attempt. Waiting
   does not release the trap. The actor can still choose available melee actions.
