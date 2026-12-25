@@ -60,11 +60,20 @@ the frames that stayed on screen for exactly one 60 Hz refresh.
 | Scene | Frame rate | Picture scale | One refresh |
 | --- | --- | --- | --- |
 | `rogue`, start | 60 fps | 50% | 100% |
-| `peaceful-menagerie`, 27 creatures | 53 to 60 fps over 100 seconds | 40% to 42.5% | 96% at the end |
+| `peaceful-menagerie`, 27 creatures | 53 to 60 fps in the first minute, then 57 to 60 for two more | 40% to 45% | 93% at the end |
 
 Both ran at 30 fps or less before. The menagerie sits at the edge of what fits,
-so it misses some refreshes. These runs predate the middle level's extra merging
-and the darker contact shadows, which have not been measured on the tablet.
+so it misses some refreshes, but it no longer falls back to 30 fps. These runs
+used merged passes and joined figures. They predate the 17 ms limit below, which
+settles on the smaller picture sooner, and the edge paint around rounded
+timber; neither has been measured on the tablet.
+
+Drawing each stage of a menagerie frame several more times put a price on it at
+40% scale: about 7.5 ms for solid surfaces, 2.1 ms to finish the picture, 0.5 ms
+for the interface and 0.3 ms for transparent surfaces. The frame took about
+16 ms, so some of its time belongs to no single stage. Letting one frame's
+vertex work overlap the last frame's pixels, by dropping `wgpu`'s wait between
+submissions, gained nothing measurable. Neither did a fifth fewer creature triangles.
 
 Older measurements used a server on another machine:
 

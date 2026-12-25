@@ -3855,3 +3855,18 @@ The seeds were chosen again for the unchanged assertions. Two expected values no
 come from the attacker's own hit check, so they no longer depend on a creature's
 rolled attributes. One seed could no longer show an absorbed bite whose venom still
 lands, so that assertion moved to a sample with a deliberately weakened bite.
+
+## 3D client render passes and painted rock
+
+Two production defects reached a running client because no test looked there.
+The merged render passes asked for the same data twice, which the engine reports
+only when a system first runs, after the window opens. A unit test now initializes
+every pass beside a world. Painted rock left unpainted texels beside narrow
+or slanted triangles, so rounded timber showed dark specks. A screenshot found
+it. The new test checks every texel that filtering can reach from a narrow
+strip. It failed before the first fix, but it only tried upright strips, and a
+second screenshot showed specks on slanted posts. It now tries both.
+
+Two paint tests were stale after that fix. They assumed one enlarged triangle
+under each exact one, and the paint now runs in strips along outer edges. They
+still require all of it to go down before any exact triangle.

@@ -72,8 +72,7 @@ fn every_corner_is_painted_with_its_own_world_position() {
             (at, Vec3::from_array(dab.world))
         })
         .collect();
-    // One exact copy, and one grown copy or, around a sliver, a box of two.
-    assert!((2 * uv.len()..=3 * uv.len()).contains(&painted.len()));
+    assert!(painted.len() > uv.len(), "exact copies and paint around them");
     for (uv, world) in uv.iter().zip(&rock.positions) {
         assert!(painted
             .iter()
@@ -82,7 +81,7 @@ fn every_corner_is_painted_with_its_own_world_position() {
 }
 
 #[test]
-fn exact_triangles_go_over_every_grown_one() {
+fn exact_triangles_go_over_all_paint_around_them() {
     let mut mesh = floor();
     let rock = Rock::read(&mesh).unwrap();
     let jobs = place(&mut atlas(), IVec3::ZERO, &mut mesh);
@@ -102,21 +101,16 @@ fn exact_triangles_go_over_every_grown_one() {
             .or_default()
             .push(rock.corners(3 * i));
     }
-    let area = |t: &[Dab; 3]| {
-        let [a, b, c] = t.map(|dab| Vec2::from_array(dab.at));
-        (b - a).perp_dot(c - a).abs()
-    };
     for (slot, order) in &faces {
-        // Every grown copy of the face comes before its first exact triangle.
+        // All paint around the face comes before its first exact triangle.
         let own = &own[slot];
-        let (grown, exact) = order.split_at(order.len() - own.len());
-        assert!(grown.len() >= own.len());
+        let (around, exact) = order.split_at(order.len() - own.len());
+        assert!(!around.is_empty());
         for corners in own {
             assert!(exact
                 .iter()
                 .any(|t| (0..3).all(|k| Vec3::from_array(t[k].world).distance(corners[k]) < 1e-4)));
         }
-        assert!(grown.iter().map(area).sum::<f32>() > exact.iter().map(area).sum());
     }
 }
 
@@ -290,13 +284,13 @@ fn rock_divides_at_the_cut_without_changing_shape() {
     }
 }
 
-/// One upright strip of a wall, as rounded timber is made of.
-fn strip(width: f32) -> Mesh {
+/// One strip of a wall, as rounded timber is made of, whose top leans over.
+fn strip(width: f32, lean: f32) -> Mesh {
     let [a, b, c, d] = [
-        [0.4, -0.5, 0.0],
-        [0.4 + width, -0.5, 0.0],
-        [0.4 + width, 0.5, 0.0],
-        [0.4, 0.5, 0.0],
+        [0.2, -0.5, 0.0],
+        [0.2 + width, -0.5, 0.0],
+        [0.2 + lean + width, 0.5, 0.0],
+        [0.2 + lean, 0.5, 0.0],
     ];
     let mut mesh = Mesh::new(
         bevy::mesh::PrimitiveTopology::TriangleList,
@@ -315,8 +309,9 @@ fn strip(width: f32) -> Mesh {
 /// them shows as a dark speck.
 #[test]
 fn filtering_at_the_edge_of_a_narrow_strip_finds_only_paint() {
-    for width in [0.2, 0.05, 0.02, 0.004] {
-        let mut mesh = strip(width);
+    let widths = [0.2, 0.05, 0.02, 0.004];
+    for (width, lean) in widths.into_iter().flat_map(|w| [(w, 0.0), (w, 0.3)]) {
+        let mut mesh = strip(width, lean);
         let jobs = place(&mut atlas(), IVec3::ZERO, &mut mesh);
         let on_texture =
             |clip: [f32; 2]| Vec2::new(clip[0] + 1.0, 1.0 - clip[1]) * 0.5 * EDGE as f32;
@@ -344,7 +339,7 @@ fn filtering_at_the_edge_of_a_narrow_strip_finds_only_paint() {
                     for near in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
                         assert!(
                             covered(first + near),
-                            "{width} wide: nothing painted at {} beside {at}",
+                            "{width} wide, {lean} over: nothing painted at {} beside {at}",
                             first + near
                         );
                     }

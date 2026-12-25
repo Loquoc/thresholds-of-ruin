@@ -436,10 +436,9 @@ impl Rock {
         state.finish()
     }
 
-    /// Lay a face's triangles on its square, the outermost last. A slightly
-    /// oversized copy of each goes down first, so filtering at an edge finds
-    /// more of the same rock instead of an unpainted texel. Only the exact ones
-    /// may cover a neighbor: a grown pebble has points like a star.
+    /// Lay a face's triangles on its square, the outermost last. A strip along
+    /// every outer edge goes down first, so filtering there finds more of the
+    /// same rock instead of an unpainted texel. Triangles that meet need none.
     fn dab(&self, chart: &Chart, slot: u16, mut triangles: Vec<usize>, out: &mut Vec<Dab>) {
         let height = |first: &usize| {
             self.corners(*first)
@@ -448,94 +447,55 @@ impl Rock {
                 .sum::<f32>()
         };
         triangles.sort_by(|a, b| height(a).total_cmp(&height(b)));
-        for (grown, &first) in [true, false]
-            .into_iter()
-            .flat_map(|grown| triangles.iter().map(move |first| (grown, first)))
-        {
-            let flat = [0, 1, 2].map(|k| chart.texel(slot, self.positions[first + k]));
-            let low = Vec2::new(
-                f32::from(slot % (EDGE / SLOT) as u16),
-                f32::from(slot / (EDGE / SLOT) as u16),
-            ) * SLOT as f32;
-            let factor = match growth(flat) {
-                _ if !grown => 1.0,
-                Some(factor) => factor,
-                None => {
-                    self.surround(first, flat, low, out);
+        let place = |i: usize| chart.texel(slot, self.positions[i]);
+        let ends = |a: usize, b: usize| {
+            let [a, b] = [a, b].map(|i| place(i).to_array().map(f32::to_bits));
+            (a.min(b), a.max(b))
+        };
+        let edges = |first: usize| [0, 1, 2].map(|k| (first + k, first + (k + 1) % 3));
+        let mut uses: HashMap<_, u32> = HashMap::default();
+        for (a, b) in triangles.iter().flat_map(|&first| edges(first)) {
+            *uses.entry(ends(a, b)).or_default() += 1;
+        }
+        let low = Vec2::new(
+            f32::from(slot % (EDGE / SLOT) as u16),
+            f32::from(slot / (EDGE / SLOT) as u16),
+        ) * SLOT as f32;
+        for &first in &triangles {
+            for (a, b) in edges(first) {
+                if uses[&ends(a, b)] > 1 {
                     continue;
                 }
-            };
-            let grow3 = |v: [Vec3; 3]| {
-                let middle = (v[0] + v[1] + v[2]) / 3.0;
-                v.map(|p| middle + (p - middle) * factor)
-            };
-            let grow2 = |v: [Vec2; 3]| {
-                let middle = (v[0] + v[1] + v[2]) / 3.0;
-                v.map(|p| middle + (p - middle) * factor)
-            };
-            let at = grow2(flat).map(|p| p.clamp(low, low + SLOT as f32));
-            let world = grow3(self.corners(first));
-            let normal = grow3([0, 1, 2].map(|k| self.normals[first + k]));
-            let mix = grow2([0, 1, 2].map(|k| Vec2::from_array(self.mixes[first + k])));
-            for k in 0..3 {
-                let clip = at[k] / EDGE as f32 * 2.0 - 1.0;
-                out.push(Dab {
-                    at: [clip.x, -clip.y],
-                    world: world[k].to_array(),
-                    normal: normal[k].normalize_or(Vec3::Y).to_array(),
-                    owner: self.owners[first + k],
-                    mix: mix[k].to_array(),
-                });
+                let [from, to] = [place(a), place(b)];
+                let along = (to - from).normalize_or(Vec2::X) * BLEED;
+                let across = along.perp();
+                // The rock varies along the edge only; the strip is narrow.
+                let corner = |i: usize, at: Vec2| self.painted(i, at.clamp(low, low + SLOT as f32));
+                let [p, q, r, s] = [
+                    corner(a, from - along - across),
+                    corner(b, to + along - across),
+                    corner(b, to + along + across),
+                    corner(a, from - along + across),
+                ];
+                out.extend([p, q, r, p, r, s]);
             }
+        }
+        for first in triangles {
+            out.extend([0, 1, 2].map(|k| self.painted(first + k, place(first + k))));
         }
     }
 
-    /// Lay a box that reaches [`BLEED`] past a sliver on every side. The rock
-    /// varies along its longest edge only; across, it is a few texels wide.
-    fn surround(&self, first: usize, flat: [Vec2; 3], low: Vec2, out: &mut Vec<Dab>) {
-        let length = |k: usize| flat[k].distance(flat[(k + 1) % 3]);
-        let from = (0..3)
-            .max_by(|&a, &b| length(a).total_cmp(&length(b)))
-            .expect("three edges");
-        let to = (from + 1) % 3;
-        let along = (flat[to] - flat[from]).normalize_or(Vec2::X);
-        let across = along.perp();
-        let depth = (flat[(from + 2) % 3] - flat[from]).dot(across);
-        let sides = [depth.min(0.0) - BLEED, depth.max(0.0) + BLEED];
-        let corner = |end: usize, side: f32| {
-            let outward = if end == from { -BLEED } else { BLEED };
-            let at = flat[end] + along * outward + across * side;
-            let clip = at.clamp(low, low + SLOT as f32) / EDGE as f32 * 2.0 - 1.0;
-            Dab {
-                at: [clip.x, -clip.y],
-                world: self.positions[first + end].to_array(),
-                normal: self.normals[first + end].to_array(),
-                owner: self.owners[first + end],
-                mix: self.mixes[first + end],
-            }
-        };
-        let [a, b, c, d] = [
-            corner(from, sides[0]),
-            corner(to, sides[0]),
-            corner(to, sides[1]),
-            corner(from, sides[1]),
-        ];
-        out.extend([a, b, c, a, c, d]);
+    /// The rock of one corner, painted at a texel.
+    fn painted(&self, i: usize, at: Vec2) -> Dab {
+        let clip = at / EDGE as f32 * 2.0 - 1.0;
+        Dab {
+            at: [clip.x, -clip.y],
+            world: self.positions[i].to_array(),
+            normal: self.normals[i].normalize_or(Vec3::Y).to_array(),
+            owner: self.owners[i],
+            mix: self.mixes[i],
+        }
     }
-}
-
-/// How much to scale a triangle about its middle so that every edge moves out
-/// by [`BLEED`], or nothing for a sliver, whose points would shoot far away.
-fn growth(p: [Vec2; 3]) -> Option<f32> {
-    let double_area = (p[1] - p[0]).perp_dot(p[2] - p[0]).abs();
-    let longest = (p[1] - p[0])
-        .length()
-        .max((p[2] - p[1]).length())
-        .max((p[0] - p[2]).length());
-    // A third of the smallest height reaches from the middle to that edge.
-    let reach = double_area / longest.max(1e-6) / 3.0;
-    let factor = 1.0 + BLEED / reach.max(1e-6);
-    (factor <= 3.0).then_some(factor)
 }
 
 /// Where a face lies on its square: its two in-plane axes, scaled to fit.
