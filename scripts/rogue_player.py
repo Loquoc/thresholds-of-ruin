@@ -68,7 +68,9 @@ from rogue_food import (
     MEAL_HUNGER, URGENT_HUNGER, FoodScoutHistory, MealHistory, choose_meal,
     edible_items, estimate_carried_food, FloorTravelTimes,
 )
-from rogue_tactics import FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square
+from rogue_tactics import (
+    CIRCLING_RADIUS, FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square,
+)
 from rogue_gear import (
     can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear,
     identification_target, needs_identification, offered_item_use, primary_weapon_slot, ready_weapon,
@@ -261,6 +263,7 @@ class Adventurer:
     steps_since_attack: int = 0
     outrun_steps: int = 0
     recovering_on_the_run: bool = False
+    circling_ground_sought: bool = False
     last_recovery_run: int | None = None
     unseen_flights: int = 0
     last_footwork: int = 0
@@ -1015,7 +1018,7 @@ class Adventurer:
     def recover_on_the_run(self, turn: Turn) -> tuple[Action, str] | None:
         """Keep ahead of a foe that cannot strike a walking player until Health has largely come back."""
         health, nutrition, fight = turn.health, turn.nutrition, self.engagement(turn)
-        self.recovering_on_the_run = False
+        self.recovering_on_the_run = self.circling_ground_sought = False
         running = (self.last_recovery_run is not None
                    and turn.tick - self.last_recovery_run <= RECOVERY_RUN_MEMORY_TICKS)
         if (fight is None or nutrition is None or self.carrying_objective(turn)
@@ -1031,15 +1034,40 @@ class Adventurer:
         else:
             worst = sum(self.opponents.damage_estimate(foe) for foe in turn.hostiles if turn.distance_to(foe) <= 3)
             if health.current > min(health.maximum / 2, 1.5 * worst):
-                return None
+                # Circling that costs nothing is worth starting at half Health, or as soon as one blow could kill.
+                if (health.current > max(health.maximum / 2, worst)
+                        or self.circle_on_open_ground(turn, fight) is None):
+                    return None
         exchange = fight.planner.cheapest_exchange(turn.cell.key, fight.squares, fight.opponents)
         if exchange is not None and fight.attacks_needed * exchange.harm / exchange.attacks <= 0.3 * health.current:
             return None
+        if step := self.circle_on_open_ground(turn, fight):
+            self.recovering_on_the_run = self.circling_ground_sought = True
+            self.last_recovery_run = turn.tick
+            return step
         circle = fight.planner.plan(turn.cell.key, fight.squares, fight.opponents, attack_value=0)
         if circle.square in (None, turn.cell.key) or circle.harm > min(2.0, 0.1 * health.current):
             return None
         self.recovering_on_the_run, self.last_recovery_run = True, turn.tick
         return self.outrun(turn)
+
+    def circle_on_open_ground(self, turn: Turn, fight: Engagement) -> tuple[Action, str] | None:
+        """Lead foes that can be circled for nothing to known open ground, and walk around it there."""
+        planner, here = fight.planner, turn.cell.key
+        if not planner.circles_freely(fight.opponents) or not (ground := planner.open_ground()):
+            return None
+        # Getting into the circle may cost a blow. Once in it, the player is not struck again.
+        budget, square = 0.4 * turn.health.current, None
+        if any(planner.distances_to(here).get(middle, 99) <= CIRCLING_RADIUS for middle in ground):
+            circle = planner.plan(here, fight.squares, fight.opponents, attack_value=0)
+            if circle.harm <= budget and circle.square != here:
+                square = circle.square
+        elif run := planner.run_for(here, fight.squares, fight.opponents, dict.fromkeys(ground, 0.0)):
+            route, harm = run
+            if harm <= budget and len(route) > 1:
+                square = route[1]
+        direction = direction_to(turn, square) if square else None
+        return (Move(direction), MemoryReason.OUTRUN) if direction else None
 
     def footwork(self, turn: Turn) -> tuple[Action, str] | None:
         """Carry out the first action of an affordable melee plan."""

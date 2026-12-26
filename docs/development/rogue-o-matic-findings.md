@@ -3922,8 +3922,51 @@ everything that says whether a step can be struck at, so a player going back ove
 ground was sent onto the diagonal. The bot now takes the planner's free step when
 the chosen one would let a foe strike. It still prefers a stair, and never steps beside
 another foe to do so. Other steps are unchanged, unlike the trial described above, which
-rerouted walks to the stairs as well. The effect on depth has not
-been measured yet.
+rerouted walks to the stairs as well.
+
+On seeds 106001–106120 it changed 16 of 120 games. Diagonal `retreat` steps beside a foe
+that cost Health fell from 47 to 34, and the mean floor stayed at 8.0 (−0.06 ± 0.04). It is
+kept as a correction, not as a gain.
+
+### Open ground where a pursuer never lands a blow
+
+In 360 recorded games, a player at half Health or less with a foe within three squares was
+back above 80% Health in only 32 of 1,008 cases, and 340 of the cases ended in death. Yet a
+foe that walks no faster than the player and winds up slowly can be led in a circle for
+nothing. Turning a corner costs the player 142 ticks. Such a foe needs at least 100 to
+follow and 43 more to strike.
+
+How much room that takes was simulated with the planner's own pursuit rules, over 150 steps:
+
+| Clear floor | Blows from a foe with a step of 100 and a wind-up of 43 |
+| --- | --- |
+| 3 × 3 | 208 |
+| 4 × 4 | 98 |
+| 8 × 4 | 42 |
+| 5 × 5 | 0 |
+| 12 × 5 | 0 |
+
+From every starting position in a 5 × 5 room, blows stop within 12 steps. Getting into the circle
+costs half a blow on average. Quicker walkers and quick strikers do land blows, about one at
+every turn. The species that can be circled include hobgoblins, orcs, zombies, quaggas and
+trolls, but not centaurs, rattlesnakes or kestrels.
+
+The bot already circled to heal when it happened to stand in a good place. Three things
+kept it from doing so more often:
+
+- It never went to such a place.
+- While circling, it left by any stairs it could reach, with the foe following.
+- The rule compared Health with the worst blow seen, which is 0 for a hobgoblin, orc or
+  zombie that has not yet hit the player.
+
+A hurt player now makes for known open ground when every pursuer can be circled there, and
+walks around it until 90% Health. It starts at half Health, or as soon as one blow could
+kill. The food reserve still limits it. Known floor is needed: in a dark room or a first
+passage the old rules apply.
+
+In eight replayed games that had ended on floors 1 or 2, two players went on to floors 15
+and 17. The others still died on floors 1 or 2. Those games were chosen because the change
+might help them, so they say nothing about the average. A trial of that is under way.
 
 ### Paired games that were not paired
 

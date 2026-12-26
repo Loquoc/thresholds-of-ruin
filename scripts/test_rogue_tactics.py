@@ -530,6 +530,69 @@ class FootworkPolicyTests(unittest.TestCase):
                 decide(player, *args)
                 self.assertFalse(player.recovering_on_the_run)
 
+    def hall_and_passage(self, size=5):
+        """A walled room of the given size whose east side opens on a passage four squares long with stairs at its end."""
+        half = size // 2
+        floor = {(x, y) for x in range(-size, 0) for y in range(-half, size - half)} | {(x, 0) for x in range(5)}
+        walls = {(x + dx, y + dy) for x, y in floor for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - floor
+        cells = [tile(x, y) for x, y in floor] + [tile(x, y, wall=True) for x, y in walls]
+        next(cell for cell in cells if (cell["position"]["x"], cell["position"]["y"]) == (4, 0))["stairs_down"] = True
+        return cells
+
+    def flee(self, foe, at, *, foe_at, size=5, hp=4, max_hp=13, depth=2, reserve=1000, blow=0):
+        player = self.player(depth=depth)
+        player.opponents.damage_estimate = lambda foe: blow
+        cells = [{**cell, "position": {**cell["position"], "x": cell["position"]["x"] - at[0],
+                                       "y": cell["position"]["y"] - at[1]}} for cell in self.hall_and_passage(size)]
+        turn = seen(cells, [creature(foe, foe_at[0] - at[0], foe_at[1] - at[1])], combat={"hp": hp, "max_hp": max_hp},
+                    stats={"nutrition": dict(NUTRITION, reserve=reserve)})
+        player.observe(turn)
+        return player, player.choose(turn)
+
+    def test_a_hurt_player_makes_for_open_ground_to_circle_a_foe_no_faster_than_itself(self):
+        # The stairs are two squares east with the hobgoblin behind them, and it would follow the player down.
+        for foe in ("hobgoblin", "orc", "troll"):
+            with self.subTest(foe=foe):
+                player, decision = self.flee(foe, (1, 0), foe_at=(2, 0))
+                self.assertEqual(decision, (Move(Direction.WEST), "outrun"))
+                self.assertTrue(player.recovering_on_the_run)
+
+    def test_a_player_circling_open_ground_does_not_leave_it_for_the_stairs(self):
+        player, (action, reason) = self.flee("hobgoblin", (-2, 0), foe_at=(-1, 0))
+        self.assertEqual(reason, "outrun")
+        x, y = -2 + action.direction.offset[0], action.direction.offset[1]
+        self.assertTrue(-5 <= x < 0 and -2 <= y <= 2, (x, y))
+        self.assertTrue(player.recovering_on_the_run)
+
+    def test_open_ground_is_no_refuge_when_a_turn_can_be_struck_or_food_is_short(self):
+        for case, changes in {"room too narrow to turn in": {"size": 4}, "quick striker": {"foe": "yeti"},
+                              "faster walker": {"foe": "rattlesnake"}, "short of food": {"reserve": 100}}.items():
+            with self.subTest(case):
+                player, _ = self.flee(changes.pop("foe", "hobgoblin"), (1, 0), foe_at=(2, 0), **changes)
+                self.assertFalse(player.circling_ground_sought)
+
+    def test_a_player_one_blow_from_death_starts_circling_above_half_health(self):
+        for hp, blow, circles in ((6, 0, True), (7, 0, False), (8, 8, True), (9, 8, False)):
+            with self.subTest(hp=hp, blow=blow):
+                player, _ = self.flee("hobgoblin", (1, 0), foe_at=(2, 0), hp=hp, blow=blow)
+                self.assertEqual(player.recovering_on_the_run, circles)
+
+    def test_a_circle_on_open_ground_is_never_struck(self):
+        memory = memory_of([tile(x, y, wall=max(abs(x), abs(y)) == 3) for x in range(-3, 4) for y in range(-3, 4)])
+        planner = FootworkPlanner(memory)
+        self.assertEqual(planner.open_ground(), {"0,0"})
+        for foe, struck in ((timing_for_speed(1), False), (timing_for_speed(1, quick=True), True)):
+            opponents = (Opponent(foe, 1.0),)
+            self.assertEqual(planner.circles_freely(opponents), not struck)
+            # The foe starts in the middle, the worst place for it to be, so the first few steps may cost a blow.
+            at, chasing, harm = "1,0", (_Foe("0,0", 0),), 0.0
+            for count in range(60):
+                step = planner.plan(at, chasing, opponents, attack_value=0).square
+                ticks = 100 if dict(planner.exits(at)).get(step, True) else 142
+                chasing, blows = planner._advance(chasing, opponents, step, ticks, moved_from=at)
+                at, harm = step, harm + (blows if count >= 12 else 0)
+            self.assertEqual(harm > 0, struck)
+
     def test_a_hurt_player_does_not_run_onto_unexplored_ground(self):
         # The floor to the west is unmapped beyond its edge, which attracts a healthy runner.
         for health, recovering in ((20, True), (59, False)):

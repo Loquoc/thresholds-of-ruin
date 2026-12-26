@@ -26,6 +26,8 @@ DEFAULT_REST_TICKS = 900
 SLICE_TICKS = 50
 SLICE_WIDTH = 24
 PLANNING_TICKS = 1800
+# A block five squares across is the smallest in which a follower never gets a blow in.
+CIRCLING_RADIUS = 2
 
 
 class FoeTiming(NamedTuple):
@@ -232,6 +234,21 @@ class FootworkPlanner:
             ))
             self._exits[square] = known
         return known
+
+    def circles_freely(self, opponents: tuple[Opponent, ...]) -> bool:
+        """Can a player turn corners ahead of these foes without giving any of them time to strike?"""
+        turning = round(self.step_ticks * DIAGONAL_SCALE)
+        return all(foe.timing.step >= self.step_ticks and foe.timing.step + foe.timing.wind_up > turning
+                   for foe in opponents)
+
+    def open_ground(self) -> set[str]:
+        """Squares at the middle of a clear block wide enough to circle in."""
+        place = self.memory.coordinates
+        clear = {place(key) for key, cell in self.memory.cells.items()
+                 if not cell.wall and not cell.closed_door and key not in self.avoid}
+        around = range(-CIRCLING_RADIUS, CIRCLING_RADIUS + 1)
+        return {key for key in self.memory.cells if (at := place(key)) in clear and at is not None
+                and all((at[0], at[1] + x, at[2] + y) in clear for x in around for y in around)}
 
     def touching(self, a: str, b: str) -> bool:
         return any(key == b for key, _ in self.exits(a))
