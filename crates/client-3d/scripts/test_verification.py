@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -290,6 +291,22 @@ class NativeMouseContract(unittest.TestCase):
         actor.tap = tap
         with self.assertRaises(ObservedPredicate):
             actor.test_map_journal_shares_the_disclosed_map_and_preserves_note_typing()
+
+
+class ScreenCadence(unittest.TestCase):
+    def test_a_repeated_picture_counts_every_refresh_it_hid(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import screen_cadence
+        finally:
+            sys.path.pop(0)
+        # One picture each refresh, then one held for two and one for six.
+        report = screen_cadence.summarize([0, 16.7, 33.3, 66.7, 83.3, 183.3])
+        self.assertEqual(report["refreshes_held"], {1: 3, 2: 1, 6: 1})
+        self.assertEqual(report["refreshes_skipped"], 6)
+        self.assertEqual(report["longest_ms"], 100.0)
+        with self.assertRaises(SystemExit):
+            screen_cadence.summarize([0])
 
 
 class NativeDisplayContracts(unittest.TestCase):

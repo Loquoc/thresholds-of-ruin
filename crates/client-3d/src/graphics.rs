@@ -31,7 +31,20 @@ pub(super) fn painted_triangles(
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
+/// For previews and captures: a pipeline is ready on the frame that needs it.
 pub(super) fn plugins() -> PluginGroupBuilder {
+    plugins_compiling(true)
+}
+
+/// For the game: pipelines compile on other threads. The warm-up holds the
+/// first world back until its own are ready, so the title keeps moving and no
+/// world is drawn without its meshes. A pipeline the warm-up missed delays
+/// only what is drawn with it, never the frame.
+pub(super) fn live_plugins() -> PluginGroupBuilder {
+    plugins_compiling(false)
+}
+
+fn plugins_compiling(synchronous: bool) -> PluginGroupBuilder {
     let requested_compiler =
         std::env::var_os("WGPU_DX12_COMPILER").map(|value| value.to_string_lossy().into_owned());
     let settings = platform_settings(
@@ -51,14 +64,73 @@ pub(super) fn plugins() -> PluginGroupBuilder {
     DefaultPlugins
         .set(RenderPlugin {
             render_creation: settings.into(),
-            // A ready world must not draw only its UI while asynchronously
-            // compiling the material pipelines needed by its meshes.
-            synchronous_pipeline_compilation: true,
+            synchronous_pipeline_compilation: synchronous,
             ..default()
         })
         .add(crate::surface::brocade::BrocadePlugin)
         .add(SoftwareFramePacingPlugin)
+        .add(WindowPacingPlugin)
+        .add(SlowFramePlugin)
         .add(compiler_log)
+}
+
+/// With `TOR_3D_PROFILE_BUILD=1`, reports each long rendered frame and the
+/// pipelines first needed by it, beside the build lines that explain the rest.
+struct SlowFramePlugin;
+impl Plugin for SlowFramePlugin {
+    fn build(&self, app: &mut App) {
+        if crate::props::profile_builds() {
+            app.sub_app_mut(RenderApp)
+                .add_systems(Render, report_slow_frame.in_set(RenderSystems::Cleanup));
+        }
+    }
+}
+
+const SLOW_FRAME_MS: f64 = 40.0;
+
+fn report_slow_frame(
+    cache: Res<bevy::render::render_resource::PipelineCache>,
+    mut last: Local<Option<std::time::Instant>>,
+    mut known: Local<usize>,
+) {
+    use bevy::render::render_resource::PipelineDescriptor;
+    use bevy::shader::ShaderDefVal;
+    let now = std::time::Instant::now();
+    let ms = last
+        .replace(now)
+        .map_or(0.0, |last| (now - last).as_secs_f64() * 1000.0);
+    let before = std::mem::replace(&mut *known, cache.pipelines().count());
+    if ms < SLOW_FRAME_MS {
+        return;
+    }
+    eprintln!("3d_slow_frame ms={ms:.1} new_pipelines={}", *known - before);
+    for pipeline in cache.pipelines().skip(before) {
+        if let PipelineDescriptor::RenderPipelineDescriptor(render) = &pipeline.descriptor {
+            let mut defs: Vec<_> = render
+                .fragment
+                .iter()
+                .flat_map(|f| &f.shader_defs)
+                .map(|def| match def {
+                    ShaderDefVal::Bool(name, true) => name.to_string(),
+                    other => format!("{other:?}"),
+                })
+                .collect();
+            defs.sort_unstable();
+            eprintln!(
+                "3d_new_pipeline label={:?} shader={:?} attributes={} samples={} defs={}",
+                render.label,
+                render.fragment.as_ref().map(|f| f.shader.id()),
+                render
+                    .vertex
+                    .buffers
+                    .iter()
+                    .map(|b| b.attributes.len())
+                    .sum::<usize>(),
+                render.multisample.count,
+                defs.join(","),
+            );
+        }
+    }
 }
 
 // Software DX12 and Vulkan can submit frames faster than they execute them,
@@ -71,6 +143,37 @@ impl Plugin for SoftwareFramePacingPlugin {
             Render,
             wait_for_software_frame.in_set(RenderSystems::Cleanup),
         );
+    }
+}
+
+/// Bevy drives a window without focus from a 60 Hz timer. Windows rounds such
+/// waits to its own clock, so frames arrive in pairs and every movement
+/// stutters beside a chat or a second screen. The display paces a visible
+/// window; only a minimized one, which draws nothing, needs a timer.
+struct WindowPacingPlugin;
+impl Plugin for WindowPacingPlugin {
+    fn build(&self, app: &mut App) {
+        // Android suspends an app that is out of sight.
+        if cfg!(not(target_os = "android")) {
+            app.insert_resource(bevy::winit::WinitSettings::continuous())
+                .add_systems(Last, pace_windows);
+        }
+    }
+}
+
+fn pace_windows(windows: Query<&Window>, mut settings: ResMut<bevy::winit::WinitSettings>) {
+    use bevy::winit::UpdateMode;
+    let visible = windows
+        .iter()
+        .any(|window| window.physical_width() > 0 && window.physical_height() > 0);
+    let mode = if visible {
+        UpdateMode::Continuous
+    } else {
+        UpdateMode::reactive_low_power(std::time::Duration::from_secs_f64(1.0 / 60.0))
+    };
+    if settings.unfocused_mode != mode {
+        settings.focused_mode = mode;
+        settings.unfocused_mode = mode;
     }
 }
 
@@ -210,6 +313,32 @@ fn platform_settings(mut settings: WgpuSettings, os: &str, explicit: bool) -> Wg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Beside a chat or on a second screen the game keeps the display's pace.
+    /// Bevy's default drives such a window from a coarse timer.
+    #[test]
+    fn a_window_without_focus_is_paced_by_the_display() {
+        use bevy::winit::{UpdateMode, WinitSettings};
+        let mut app = App::new();
+        app.add_plugins(WindowPacingPlugin);
+        let window = app.world_mut().spawn(Window::default()).id();
+        app.update();
+        let settings = |app: &App| app.world().resource::<WinitSettings>().clone();
+        for focused in [true, false] {
+            assert_eq!(settings(&app).update_mode(focused), UpdateMode::Continuous);
+        }
+        let mut shown = app.world_mut().get_mut::<Window>(window).unwrap();
+        shown.resolution.set_physical_resolution(0, 0);
+        app.update();
+        for focused in [true, false] {
+            // Nothing is drawn, so the display no longer holds the loop back.
+            assert_ne!(settings(&app).update_mode(focused), UpdateMode::Continuous);
+        }
+        let mut shown = app.world_mut().get_mut::<Window>(window).unwrap();
+        shown.resolution.set_physical_resolution(800, 600);
+        app.update();
+        assert_eq!(settings(&app).update_mode(false), UpdateMode::Continuous);
+    }
 
     #[test]
     fn software_vulkan_frames_are_bounded_before_next_submission() {

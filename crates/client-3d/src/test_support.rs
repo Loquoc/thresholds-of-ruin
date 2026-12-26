@@ -64,6 +64,25 @@ pub(crate) fn view(revision: u64) -> View {
     }
 }
 
+/// A peaceful creature standing at the origin, told apart by its id.
+pub(crate) fn actor(id: u8) -> tor_client_3d_model::Actor {
+    tor_client_3d_model::Actor {
+        appearance_seed: None,
+        gender: None,
+        model: tor_client_3d_model::CreatureModel::Placeholder,
+        wearing: Default::default(),
+        attire: Default::default(),
+        id: ActorTarget::from_digest([id; 32]),
+        name: String::new(),
+        description: String::new(),
+        position: Position { x: 0, y: 0, z: 0 },
+        hostile: false,
+        injury: None,
+        airborne: false,
+        is_self: false,
+    }
+}
+
 pub(crate) fn input(command: Cmd) -> tor_client_3d_model::Input {
     tor_client_3d_model::Input {
         shown: view(0).shown,

@@ -167,6 +167,11 @@ impl RoofLip {
 }
 
 impl CaveWorld {
+    /// Where walls that hide the character open, as `discard_cutaway` has it.
+    pub fn cut_height(&self) -> Option<f32> {
+        self.cut_level.map(|level| level as f32 - 0.15)
+    }
+
     pub fn update_cutaway(&mut self, level: i32, lips: HashMap<IVec3, RoofLip>) -> HashSet<IVec3> {
         let mut dirty = HashSet::new();
         if self.cut_level != Some(level) {

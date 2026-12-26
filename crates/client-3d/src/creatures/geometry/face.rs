@@ -1217,6 +1217,8 @@ pub(super) fn eye_lid(b: &mut Builder, eye: &EyeSurface, upper: bool, color: Vec
     closed_eye_grid(b, &grid, 4, color);
 }
 
+const IRIS_RIM: Vec3 = Vec3::new(0.20, 0.14, 0.13);
+
 fn fitted_eye(
     p: &mut Parts,
     eye: &EyeSurface,
@@ -1236,6 +1238,14 @@ fn fitted_eye(
         } else {
             Vec3::new(0.82, 0.81, 0.76)
         },
+    );
+    // A dark rim sets the iris off from the white at any distance.
+    eye_patch(
+        &mut p.matte,
+        eye,
+        Some((Vec2::splat(eye.size * 0.80), -eye.size * 0.04)),
+        0.00025,
+        IRIS_RIM,
     );
     eye_patch(
         if glow.is_some() {
@@ -1303,10 +1313,10 @@ fn fitted_eye(
     let glint_xy = eye.at.truncate() + Vec2::new(-0.18, 0.1) * eye.size;
     p.matte.blob(
         eye.point(glint_xy, 0.0015),
-        Vec3::splat(eye.size * 0.075),
+        Vec3::splat(eye.size * 0.12),
         0,
         0.0,
-        Vec3::splat(1.3),
+        Vec3::splat(1.6),
     );
 }
 

@@ -16,9 +16,14 @@ meets a wall. Rotate the camera with F2 or F3 to inspect the room from another s
 
 Windows defaults to Direct3D 12 for live play and both offline showcases.
 All three modes use single-sample rendering and Bevy's built-in FXAA.
-New shader pipelines compile before drawing, so a ready scene does not briefly
-show only its HUD while world geometry is missing. The first use of a shader
-variant can pause that frame while compilation completes.
+Live play compiles shader pipelines on background threads. The first view waits
+for every pipeline the warm-up asked for, or for a minute at most. A variant the
+warm-up missed appears a moment late and never holds up a frame. Previews and
+captures compile before drawing, so each picture is complete.
+The display paces the game window whether or not it has focus; only a minimized
+window runs from a timer. Presentation queues frames in bursts, so the game
+clock moves by the recent average frame time and works off the difference
+slowly. Movement stays even while `Time<Real>` keeps the measured intervals.
 On CPU Direct3D 12 adapters, rendering waits for each submitted frame to finish
 before queuing another, bounding the software GPU's outstanding resources while
 retaining the same models, materials, shadows, and resolution.
@@ -79,6 +84,12 @@ The live client leaves the first dungeon view queued for one render frame.
 This lets the renderer upload the cavern light maps before it selects terrain
 shaders. With `TOR_3D_PROFILE_BUILD=1`, the `3d_first_render` marker precedes
 the first `3d_scene_build` timing.
+Before that view, still behind the splash or the title screen, the client
+draws real cave rock, a few model parts and a speck of every model surface in
+every vertex layout, under a shadowed light, so that their shaders compile
+there. A layout or surface added to the game needs a speck too:
+`3d_new_pipeline` lines during play show what is missing. Later views publish changed terrain a few chunks per
+frame, nearest first. An unchanged chart rebuilds nothing.
 The game window opens after its first scene frames are prepared. You can then
 move while remaining creatures use their egg stand-ins. Escape or closing the
 splash cancels startup and cleans up its owned processes. Small and high-DPI
@@ -340,6 +351,8 @@ and stops it on exit. Other options:
   `over_30hz` count timed frame intervals longer than 1/60 and 1/30 second.
   Each interval counts once per exceeded budget regardless of its length.
   These counts cannot identify frames discarded by the compositor.
+  `jitter_ms` is the mean change from one interval to the next, which an even
+  frame rate can hide, and `motion_jitter_ms` the same for the game clock.
   The report gives the mean, nearest-rank
   p50/p95/p99 and maximum frame times; instantiated creatures, mesh entities,
   skinned meshes, point and shadowed lights, the longest creature or crystal
@@ -432,6 +445,7 @@ and stops it on exit. Other options:
 - `TOR_3D_CURSORS=DIR` saves the cursor icons, enlarged, for inspection
 - `TOR_3D_PROFILE_BUILD=1` enables local startup timings for model cache misses
   and scene construction phases, plus live/idle model-cache payload and evictions.
+  `3d_slow_frame` reports frames over 40 ms and any pipelines compiled in them.
   The background character generator shares unpainted surfaces across matching
   ordered sculpts, grids and vertex placement modes. It applies each wearer's
   pigment, coverage cuts and transforms on emission. The 128 MiB idle worker
@@ -497,27 +511,51 @@ An unknown name, setting or value stops the client with an error.
 | Setting | Values | Effect |
 | --- | --- | --- |
 | `scale` | 0.25 to 1 | Fraction of the screen's width and height that is drawn. Applied on Android only so far |
-| `adaptive` | `on`, `off` | On Android, lower the selected scale by 5% for small misses or 10% at 25 FPS or below, down to 80% of the selected scale. Retry higher resolutions after sustained recovery. |
+| `adaptive` | `on`, `off` | On Android, shrink the picture while frames miss their pace, down to 80% of the selected scale, and try larger ones again after a steady stretch |
 | `noise` | `hashed`, `baked` | Compute surface noise in the shader or use textures baked at startup for rock and detailed model surfaces |
 | `lighting` | `full`, `diffuse` | Full rock lighting and model micro-detail, or matte rock lighting and simpler model lighting |
-| `grounding` | `on`, `off` | Add soft contact shadows to lit, grounded actors in live play without shadow maps. Enabled on low. The full profile keeps its mapped shadows. |
+| `paint` | `on`, `off` | Run each rock face's recipe once into a texture and draw rock from it. Needs `noise=baked` and `lighting=diffuse`. On in low |
+| `prepass` | `on`, `off` | Draw depth before color. On in full; it cost more than it saved on the tablet |
+| `grounding` | `on`, `off` | Add soft contact shadows to lit, grounded actors in live play without shadow maps. They lean away from the player's lamp. Enabled on low. The full profile keeps its mapped shadows. |
 | `local_glows` | `on`, `off` | Limit crystal and creature lights to 2.5 world units on low. Full keeps their original ranges. The player torch, doors, stairs and action effects keep their reach on both profiles. |
 | `occlusion`, `bloom`, `antialiasing`, `shadows` | `on`, `off` | Keep or drop each effect |
+| `queue` | `1`, `2`, `3` | Frames that may wait for the display. A longer queue hides a late frame but can show an action one refresh later. Three on full, two on low |
+| `hdr` | `on`, `off` | Light the scene in sixteen bits a channel and map it to the screen in a pass of its own. Bloom needs this pass and keeps it |
+| `tonemap` | `tony`, `fitted` | Map colors to the screen with a lookup texture, or with a formula |
+| `player_lod` | `off`, `0.5` to `1` | Let the player's own body use simpler geometry too, choosing it by this fraction of its size on screen |
+| `refreshes` | `off`, `auto`, `1`, `2` | On Android, start each frame on the display's tick and hold it for this many refreshes. `auto`, the Android default, tries one refresh first and falls back to two. It needs `adaptive=on` |
+| `quick_finish` | `on`, `off` | Smooth edges and map colors to the screen in one pass instead of two. On in low |
+| `merged_passes` | `on`, `off` | Draw the whole scene in one render pass, then finish it and draw the interface in a second. A tile-based chip loads and stores the picture less often. On in low; needs `quick_finish=on` |
+| `compact_color` | `on`, `off` | Light the scene in a smaller color format where the device can draw to it. On in low |
 | `cascades` | `2`, `3` | Live directional shadow maps. Three covers 12, 24 and 48 units. Two covers 12 and 48 with less mid-distance detail. Neither mode enables shadows when disabled. |
 | `scheduling` | `parallel`, `serial` | Spread the engine's systems over worker threads, or run them in turn on one thread for the game and one for rendering. Serial Android play also limits Bevy's compute pool to one worker to reduce stalls during transform propagation. Background model loading and I/O keep their own pools. |
-| `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full. Low uses 0.8 on Android and 0.9 on desktop. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
-| `rigid_batches` | `auto`, `on`, `off` | Group opaque rigid NPC surfaces by material and available detail levels. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
+| `lod_scale` | `0.5` to `1.0` | Multiply projected NPC mesh size for detail selection. Defaults to 1 on full. Low uses 0.5 on Android and 0.9 on desktop. Smaller values select simpler geometry earlier while preserving surface resolution, UI, the player and portraits. |
+| `rigid_batches` | `auto`, `on`, `off` | Group opaque rigid NPC surfaces by material and available detail levels. Windows groups these surfaces automatically. Other platforms group them when shadows and ambient occlusion are both active. With the short figure shader (`lighting=diffuse` without shadows or ambient occlusion) and a `lod_scale` below 1, `auto` and `on` instead join all of a figure's solid limbs into one mesh; `off` draws each limb. Set the same explicit value on both runs when comparing those effects. Disabling LOD also disables grouping. |
 | `parallel_models` | `on`, `off` | Allow two background model workers when the async pool has at least three threads. Enabled in `full` and in Android’s `low` profile. Desktop `low` defaults to one generator. |
 | `cloaks` | `auto`, `priority` or a nonnegative integer | Both profiles default to `auto`. Zero fits every CPU-driven cloak every frame. A positive interval gives one wearer a turn every N frames. |
 | `pin` | `on`, `off` | Keep the game and render threads on the fastest cores, where the host supports it |
 
 With `lighting=diffuse`, shadows off and ambient occlusion off, the model
-shader evaluates one GGX specular lobe for the game's point and directional
-lights. It retains emissive surfaces, alpha, fog and cavern reflections.
+shader adds up the diffuse part of every point and directional light, then
+draws one GGX highlight from the direction most of that light comes from. It
+retains emissive surfaces, alpha, distance fog and cavern reflections, which
+it computes from the same formula that paints the reflection cube.
 A roughness floor of 0.28 softens the sharpest highlights at tablet resolution.
 Use Bevy's standard lighting for scenes that need spotlights or additional
 material layers. Enabling shadows or ambient occlusion selects standard
 lighting, while `lighting=full` also enables procedural surface detail.
+
+Frame times measured inside the client miss skipped refreshes, and Windows paces
+a covered window differently from one in view. `scripts/screen_cadence.py PID
+SECONDS` raises a running client and counts the refreshes each picture stayed on
+screen. On a 60 Hz laptop with an RTX 2060, a `rogue` hunt with seed 23 skipped
+163 and 130 refreshes in two 40-second runs with `queue=2`, and 2 and 1 with
+`queue=3`. The laptop lowers its clocks until the work just fits a refresh, so
+an uncapped run of a hunt still reached 122 FPS. Three 50-second hunts with other
+seeds skipped 1 refresh between them. The 100-character crowd skipped 6 in 40
+seconds. These runs used the optimized development build. Send the client's
+output to a fast disk or nowhere when measuring: with `TOR_3D_PROFILE_BUILD=1`,
+writing its log to a full hard disk stalled frames for up to 0.9 seconds.
 
 Live play and the bestiary use three cascades by default. To isolate the
 shadow change compare `full,cascades=2` with `full` at the same camera distance.
@@ -561,6 +599,19 @@ changes in topology and frames with an upload limit use Bevy's allocator.
 Detail fades between 0.4 and 1 noise cell per pixel
 to reduce shimmer. The diffuse profile skips this shader work.
 
+Where two rocks meet, full lighting samples both and blends them. Diffuse
+lighting picks one rock for each pixel along a ragged, slightly darkened
+edge. The blend holds both samples live in every pixel of a styled room,
+seam or not. On a Fire tablet that alone cost four fifths of the frame rate.
+With `paint=on` the recipe leaves the scene shader altogether. Each face of
+exposed rock gets a 64-texel tile in two shared 4096-texel textures, one for
+color and one for its bumps and glow, and is painted there once. Drawing it
+then costs two texture reads plus light and fog. Digging or building repaints
+only the faces whose shape changed. Rock beyond the 4,095 tiles is drawn plain.
+All styled rock still shares one pipeline per profile. A pipeline for each
+surface ran a little faster there, but took twice as long to compile at
+startup.
+
 Both profiles share a baked noise volume between cave and model materials.
 The two textures use about 8 MiB of texel data. The noise repeats every
 16 noise units, giving smoother strata and straighter floor cracks. To compare
@@ -579,13 +630,18 @@ removes at least two thirds of the vertices and triangles. The intermediate
 grid must remove at least half of each and retain more triangles than the
 far mesh.
 
-In compact mode (the Android default), rigid parts with at least 768
-triangles can switch at the far level if they save at least half the
-vertices and triangles. The worker rejects results with fewer than 32
-triangles or a collapsed cell with no surviving neighbor among the 26
-adjacent cells. This protects thin, separate features that could otherwise
-vanish. Parts below 4,096 triangles keep their original shape at intermediate
-and close distances.
+Compact mode (the Android default) spends triangles where a surface bends
+instead. The worker welds vertices closer than 0.006 model units, then folds
+vertices into their neighbors while the surface stays within 0.004 units for
+the intermediate mesh and 0.01 for the far one. The far mesh carries on from the
+intermediate one. Changes in pigment, facing and joint weights count as
+distance, and open rims and seams never move. Parts of 256 triangles or more
+take part if the far mesh saves at least half. Hands, rags, leaves and other
+fixed parts outside the body do too from 1,024 triangles.
+
+Cloth that moves point by point keeps every vertex. Its triangle list alone is
+shortened, with no edge folded over more than 0.05 units so that it can still
+bend. Patches that repeat a point share one vertex if the copies look alike.
 
 The worker counts triangles after keeping one face per winding
 for each set of three cells. This preserves thin surfaces seen from either
@@ -595,6 +651,12 @@ With rigid batching enabled, the worker simplifies each limb in its own
 joint space before combining three or more surfaces with the same material
 and detail levels. The same grids apply with grouping on or off. Grouping
 only affects NPCs. The player retains the same detail policy in both runs. Each joint retains its own transform and picking bounds.
+In low, a figure away from the camera goes further: all its solid rigid limbs
+become one mesh whatever their materials, for the player too. Each vertex names
+its joint and its surface, and the figure shader looks the surface up in a small
+table. Close up, the limbs draw themselves again. They keep their joints, bounds
+and pointer targets throughout. In the Peaceful Menagerie this took the creature
+meshes on screen from about 260 to 50.
 Surfaces above 16,384 triangles stay separate so large parts such as horse
 bodies can be shared across outfits.
 
@@ -908,8 +970,11 @@ done only once the server has run everything due before your next turn, not
 when it acknowledges the request, so every mob's move in a turn arrives and
 plays together. Input then waits until that playback has finished. A turn
 whose messages stop for three seconds reports an uncertain outcome instead of
-waiting further. Acting early fast-forwards to the caught-up
-scene ("Caught up. Act again.") without sending; the next press acts. A
+waiting further. Acting early keeps that one action and
+fast-forwards to the caught-up scene after a fifth of a second, then sends
+it, so a quick tap in a fight is not lost. A newer action replaces the kept
+one. It is dropped when a new hostile appears, hit points fall to a warning
+level, the scene changes, or its target moves, and after four seconds. A
 click-to-travel errand keeps walking while the picture stays within about
 1.5 seconds of the game, so long walks are continuous rather than stepwise.
 
@@ -1189,7 +1254,8 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   decoration when the player returns. [Understone Passage](../../docs/reference/scenario-packages.md#understone-passage)
 - When known rock blocks the camera's view of a currently perceived floor,
   item or creature, the shader lowers the obstructing column and caps it with
-  a dark stone cross section. Remembered terrain stays dim. Most ceilings
+  a dark stone cross section. Remembered terrain stays dim, cool and gray, with
+  its texture and shape. Most ceilings
   are omitted, but a visible ceiling edge can retain stalactites, coffers or
   hardened lava drips where it meets a disclosed wall.
 - Creatures are reported by a body cell, so each is stood on the first solid
@@ -1463,6 +1529,15 @@ richer resource presentation and pause/accessibility settings remain unfinished.
   turned to lie along open ground. Corpses found later are the creature's own
   model in that pose. With the same disclosed appearance and cell, a corpse keeps its rig and
   pose between views. Newly identified remains adopt their disclosed creature recipe.
+- Form: solid model parts bake how closely their surfaces crowd each other into
+  the vertex alpha, as three minus the remaining light, and brighten raised
+  edges. The model shader darkens collars, belts and folds by it. It weighs a
+  figure's light by a painter's key that follows the camera, up and to the left:
+  warm on lit planes, violet in shadow, red through shaded skin. A dark contour
+  parts overlapping limbs on the lit side and a thin cool edge does so on the
+  other. Pigments keep part of their own color under the torch, and the
+  brightest light rolls off before it clips. Metal takes light as it comes.
+  Rock keeps its own palette.
 - Light: each current cell carries server-owned illumination. Lit cells get
   warm room fill and decorative glow. Dark body awareness stays readable as
   muted unlit geometry; point lights and emissive accents are suppressed there.

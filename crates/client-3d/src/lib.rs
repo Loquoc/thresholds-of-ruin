@@ -6,9 +6,38 @@
 //! window keeps one steady world and the camera glides after the player.
 // The frame diagnostics report is one large `serde_json::json!` object.
 #![recursion_limit = "256"]
-/// Set by the Android host: restricts the calling thread to the given cores.
+/// Set by the Android host: restricts the calling thread to the given cores, if
+/// any, and asks for their full speed.
 #[cfg(target_os = "android")]
 pub static THREAD_PINNER: std::sync::OnceLock<fn(&[usize])> = std::sync::OnceLock::new();
+/// The refresh a frame counts as started on. A late frame keeps the grid it
+/// missed, so the next one makes up for it; a whole hold behind starts anew.
+pub fn next_start(now: u64, due: u64, hold: u64) -> u64 {
+    if now.saturating_sub(due) < hold {
+        due
+    } else {
+        now
+    }
+}
+
+/// What the Android host adds to the client.
+#[cfg(target_os = "android")]
+pub struct AndroidHost {
+    /// Sleeps until the display has refreshed this many times since the last
+    /// call. Returns the refresh this frame counts as started on, in
+    /// nanoseconds of the system's monotonic clock.
+    pub wait: fn(u32) -> Option<u64>,
+    /// Presents frames in place of the engine, held for whole refreshes or not.
+    pub present: fn(&mut bevy::prelude::App, bool),
+}
+#[cfg(target_os = "android")]
+pub static ANDROID_HOST: std::sync::OnceLock<AndroidHost> = std::sync::OnceLock::new();
+/// The refresh the present frame started on and how many it is held for, while
+/// frames are held evenly.
+#[cfg(target_os = "android")]
+#[derive(bevy::prelude::Resource, Clone, Copy, Default)]
+pub struct FrameStart(pub Option<(u64, u32)>);
+
 mod autoplay;
 mod bestiary;
 mod cave;
@@ -21,12 +50,14 @@ mod drag;
 mod embedded;
 pub use embedded::install_scenarios;
 mod equipment;
+mod even_time;
 mod frame_stats;
 mod gallery;
 mod graphics;
 mod hud;
 mod interact;
 mod inventory;
+mod lamps;
 mod launch;
 mod lighting;
 mod local_host;
@@ -43,6 +74,7 @@ mod playtest_capture;
 mod portrait;
 mod progression;
 mod props;
+mod queued_input;
 #[cfg(test)]
 mod render_contracts;
 mod render_profile;
@@ -55,6 +87,7 @@ mod startup;
 mod surface;
 #[cfg(test)]
 mod test_support;
+mod warm_up;
 use diagnostics::capture;
 mod camera;
 mod character;
@@ -427,7 +460,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     let shown_at_once = standalone.is_some();
     let mut app = App::new();
     let windowless = diagnostics.capture_headless;
-    let mut plugins = graphics::plugins().set(WindowPlugin {
+    let mut plugins = graphics::live_plugins().set(WindowPlugin {
         primary_window: (!windowless).then(|| Window {
             title: "Thresholds of Ruin — 3D prototype".into(),
             resolution: WindowResolution::new(1440, 900),
@@ -438,6 +471,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 cfg!(target_os = "android"),
                 diagnostics.frame_stats.is_some() && !diagnostics.frame_stats_vsync,
             ),
+            desired_maximum_frame_latency: std::num::NonZero::new(render_profile.queue),
             ..default()
         }),
         exit_condition: if windowless {
@@ -456,6 +490,8 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
     }
     app.add_plugins(plugins)
         .add_plugins(startup::PresentationPlugin)
+        .add_plugins(warm_up::WarmUpPlugin)
+        .add_plugins(even_time::EvenTimePlugin)
         .add_plugins(surface::ProceduralMaterialPlugin)
         .add_systems(Update, camera::update_mist_sky)
         .insert_resource(ClearColor(FOG))
@@ -527,7 +563,10 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
             Update,
             (
                 (
-                    receive.run_if(startup::ready_for_scene),
+                    (receive, scene::stream_chunks)
+                        .chain()
+                        .run_if(startup::ready_for_scene)
+                        .run_if(warm_up::finished),
                     creatures::loading::poll,
                     scene::evict_dormant,
                     startup::fit_window,
@@ -536,6 +575,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                     .chain(),
                 (
                     playback::release,
+                    queued_input::flush,
                     react,
                     settings::resume_travel,
                     settings::toggles,
@@ -589,7 +629,7 @@ pub fn run_with(arguments: Vec<String>) -> Result<(), Error> {
                 interact::click.run_if(session::has_input),
                 interact::pursue,
                 interact::show_hover,
-                rig_camera,
+                (rig_camera, scene::turn_studio_lights).chain(),
                 update_cave_params,
                 follow_actors,
                 creatures::animate,
@@ -910,6 +950,12 @@ struct Game {
     discontinuous_snap: bool,
     labels: HashSet<Entity>,
     items: Vec<Entity>,
+    /// What each of those stands for, so an unchanged one is kept.
+    ground: HashMap<scene::GroundKey, scene::GroundModel>,
+    /// The frame offset and pinned item cells the terrain was last built for.
+    terrain_built: Option<scene::BuiltTerrain>,
+    /// Chunks whose rock changed and still shows its previous mesh.
+    pending_chunks: HashSet<IVec3>,
     log: VecDeque<String>,
     /// Message lines ever received, so the HUD can tell when new ones arrive.
     log_received: u64,
@@ -931,6 +977,8 @@ struct Game {
     busy: bool,
     fatal: bool,
     since_send: f32,
+    /// The player's newest action, waiting for the last turn to finish.
+    queued: Option<queued_input::Queued>,
     /// Seconds of red torchlight left after taking a wound.
     hurt: f32,
     /// Scheduled impact countdowns (seconds) before triggering `hurt` (`NoHurtBeforeImpact`).
@@ -961,20 +1009,54 @@ impl Game {
     }
 
     /// Input owns the context used to interpret it. The worker cannot upgrade it
-    /// to a newer revision, control grant, stream, or branch.
+    /// to a newer revision, control grant, stream, or branch. Returns whether
+    /// the command was sent now; otherwise it waits, or was refused.
     fn send(&mut self, net: &Net, command: Cmd) -> bool {
-        if self.busy || self.fatal {
+        self.submit(net, command, false)
+    }
+
+    /// Send now, or keep the action until the last turn has been answered and
+    /// shown. Acting early fast-forwards that turn; it never loses the action.
+    fn submit(&mut self, net: &Net, command: Cmd, chains: bool) -> bool {
+        if self.fatal || self.capture.is_some() {
             return false;
         }
-        // Input waits until what already happened has been shown. Trying to act
-        // early fast-forwards it; the next attempt acts on the caught-up scene.
-        if !self.playback.drained() || !self.presentation_queue.is_empty() {
-            self.playback.skip();
-            self.flush_presentation = true;
+        let settled = self.playback.drained() && self.presentation_queue.is_empty();
+        if !self.busy && settled {
+            self.queued = None;
+            return self.dispatch(net, command);
+        }
+        if !self.busy {
+            self.catch_up();
+        }
+        if queued_input::can_wait(&command) {
+            if let Some(view) = &self.view {
+                self.queued = Some(queued_input::Queued::new(
+                    command,
+                    chains,
+                    view,
+                    self.feet_world,
+                ));
+            }
+        } else if !self.busy {
             self.status = "Caught up. Act again.".into();
-            return false;
         }
-        self.dispatch(net, command)
+        false
+    }
+
+    /// Present at once everything the server has already settled.
+    fn catch_up(&mut self) {
+        self.playback.skip();
+        self.flush_presentation = true;
+    }
+
+    /// Whether the player's action would be sent or kept for this turn.
+    fn accepts_action(&self) -> bool {
+        !self.fatal
+            && self.view.as_ref().is_some_and(|view| {
+                view.has_control
+                    && (view.can_act || self.busy || !self.presentation_queue.is_empty())
+            })
     }
 
     /// The client's own plan (a clicked errand) sends while playback is within
@@ -988,18 +1070,14 @@ impl Game {
 
     /// Movement input chains smoothly onto an in-progress walk while playback
     /// is quiet and within its bounded lead, avoiding accidental fast-forward
-    /// snaps that suppress the walk cycle. Held-key repeats (`allow_skip ==
-    /// false`) never fast-forward; explicit taps or clicks beyond the lead (or
-    /// while combat happenings are playing) still catch up via [`Self::send`].
-    fn send_move(&mut self, net: &Net, command: Cmd, allow_skip: bool) -> bool {
-        if self.playback.quiet() && self.playback.within_lead() {
+    /// snaps that suppress the walk cycle. Held-key repeats (`tapped ==
+    /// false`) never wait or fast-forward: the key is still down next frame.
+    fn send_move(&mut self, net: &Net, command: Cmd, tapped: bool) -> bool {
+        if !self.busy && self.playback.quiet() && self.playback.within_lead() {
+            self.queued = None;
             return self.send_planned(net, command);
         }
-        if allow_skip {
-            self.send(net, command)
-        } else {
-            false
-        }
+        tapped && self.submit(net, command, true)
     }
 
     fn dispatch(&mut self, net: &Net, command: Cmd) -> bool {
@@ -1156,6 +1234,8 @@ struct Palette {
     mixed_mats: HashMap<cave::MixKey, Handle<CaveMaterial>>,
     crystal_mat: [Handle<StandardMaterial>; 2],
     hostile_ring: Handle<StandardMaterial>,
+    /// Holds live rock painted ahead of time, where the profile asks for it.
+    atlas: Option<cave::atlas::RockAtlas>,
 }
 
 fn terrain_material(params: cave::CaveParams, roughness: f32) -> CaveMaterial {
@@ -1172,6 +1252,23 @@ fn terrain_material(params: cave::CaveParams, roughness: f32) -> CaveMaterial {
     }
 }
 
+/// A material for the dungeon in play, which reads its rock from the atlas
+/// when there is one. Its meshes must have been placed there.
+fn live_terrain(
+    params: cave::CaveParams,
+    roughness: f32,
+    atlas: Option<&cave::atlas::RockAtlas>,
+) -> CaveMaterial {
+    let mut material = terrain_material(params, roughness);
+    if let Some(atlas) = atlas {
+        let [paint, relief] = atlas.images.clone();
+        material.extension.paint = Some(paint);
+        material.extension.relief = Some(relief);
+        material.extension.lamps = Some(lamps::TABLE);
+    }
+    material
+}
+
 impl Palette {
     fn surface_mat(
         &mut self,
@@ -1181,7 +1278,11 @@ impl Palette {
         self.surface_mats
             .entry(surface)
             .or_insert_with(|| {
-                materials.add(terrain_material(surface.cave_params(), surface.roughness()))
+                materials.add(live_terrain(
+                    surface.cave_params(),
+                    surface.roughness(),
+                    self.atlas.as_ref(),
+                ))
             })
             .clone()
     }
@@ -1194,7 +1295,11 @@ impl Palette {
         self.mixed_mats
             .entry(key)
             .or_insert_with(|| {
-                materials.add(terrain_material(key.cave_params(), key.base_roughness()))
+                materials.add(live_terrain(
+                    key.cave_params(),
+                    key.base_roughness(),
+                    self.atlas.as_ref(),
+                ))
             })
             .clone()
     }
@@ -1289,7 +1394,14 @@ fn setup(
     };
     // The loading room draws the default rock before the first live view.
     let rock = cave::CaveSurface::Sculpted;
-    let cave_mat = cave_materials.add(terrain_material(rock.cave_params(), rock.roughness()));
+    let atlas = profile
+        .paints_rock()
+        .then(|| cave::atlas::RockAtlas::new(&mut images));
+    let cave_mat = cave_materials.add(live_terrain(
+        rock.cave_params(),
+        rock.roughness(),
+        atlas.as_ref(),
+    ));
     let palette = Palette {
         ring: meshes.add(Torus::new(0.36, 0.44)),
         surface_mats: HashMap::from([(rock, cave_mat.clone())]),
@@ -1312,6 +1424,7 @@ fn setup(
             }),
         ],
         hostile_ring: lit(&mut materials, Color::BLACK, LinearRgba::rgb(2.5, 0.2, 0.1)),
+        atlas,
     };
     commands.insert_resource(palette);
     commands.insert_resource(PropLibrary::new(PropMaterials::new(&mut materials)));
@@ -1350,7 +1463,7 @@ fn setup(
         Torch,
         PointLight {
             color: Color::srgb(1.0, 0.72, 0.42),
-            intensity: 260_000.0,
+            intensity: camera::TORCH_INTENSITY,
             range: 16.0,
             shadow_maps_enabled: true,
             ..default()

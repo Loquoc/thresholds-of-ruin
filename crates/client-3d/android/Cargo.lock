@@ -4933,9 +4933,11 @@ dependencies = [
 name = "tor-client-3d-android"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "bevy",
  "libc",
  "tor-client-3d",
+ "wgpu",
 ]
 
 [[package]]

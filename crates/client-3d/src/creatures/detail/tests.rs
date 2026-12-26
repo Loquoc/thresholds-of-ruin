@@ -13,9 +13,9 @@ fn tablet_gameplay_zoom_reduces_npcs_without_changing_player_or_desktop_detail()
     assert!(level(false) == Level::Mid);
     assert!(Level::Full.player(pixels) == Level::Mid);
     let scale = RenderProfile::for_platform(true).lod_scale;
-    assert!(Level::Far.select(68. * scale) == Level::Far);
-    assert!(Level::Far.select(80. * scale) == Level::Mid);
-    assert!(Level::Far.select(200. * scale) == Level::Full);
+    assert!(Level::Far.select(108. * scale) == Level::Far);
+    assert!(Level::Far.select(128. * scale) == Level::Mid);
+    assert!(Level::Far.select(320. * scale) == Level::Full);
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn oriented_faces(mesh: &Mesh, cell: f32) -> (usize, HashSet<[[i32; 3]; 3]>) {
 
 #[test]
 fn generated_body_grids_keep_every_distinct_oriented_face() {
-    use crate::creatures::{CreatureModel, Look, spawn};
+    use crate::creatures::{spawn, CreatureModel, Look};
     use crate::props::{PropLibrary, PropMaterials};
     let mut world = World::new();
     let mut materials = Assets::default();
@@ -269,7 +269,7 @@ fn compact_limbs_get_a_guarded_middle_level_before_falling_back_to_full() {
     // the large body threshold. A wider piece needs the 16 mm compact grid.
     for (size, spacing, grid) in [(33, 0.006, MID_GRID), (65, 0.0085, COMPACT_BODY_GRID)] {
         let source = patch(size, spacing);
-        let levels = clustered_levels(&source, true).expect("far level");
+        let levels = grid_levels(&source, true).expect("far level");
         let mid = levels.mid.expect("intermediate level");
         let expected = clustered_mesh(
             &source,
@@ -286,6 +286,14 @@ fn compact_limbs_get_a_guarded_middle_level_before_falling_back_to_full() {
         );
         assert!(mid.indices().unwrap().len() > levels.far.indices().unwrap().len());
         assert!(mid.indices().unwrap().len() * 2 <= source.indices().unwrap().len());
+        // Merging starts from the source, not from these grids. It must still
+        // at least halve the piece, with any middle level in between.
+        let merged = clustered_levels(&source, true).expect("merged levels");
+        let count = |mesh: &Mesh| mesh.indices().unwrap().len();
+        assert!(count(&merged.far) * 2 <= count(&source));
+        assert!(merged
+            .mid
+            .is_none_or(|m| count(&m) > count(&merged.far) && count(&m) < count(&source)));
         assert!(clustered_levels(&source, false).is_none_or(|levels| levels.mid.is_none()));
     }
 }
@@ -294,8 +302,15 @@ fn compact_limbs_get_a_guarded_middle_level_before_falling_back_to_full() {
 fn ungrouped_limbs_take_the_original_batch_reduction_and_remember_rejections() {
     let mut meshes = Assets::<Mesh>::default();
     let dense = meshes.add(sheet());
-    let sparse = meshes.add(sheet_with_spacing(0.03));
-    for compact in [false, true] {
+    // A compact device merges a flat sheet that the grids reject, but not a
+    // scrap that costs as much to draw at any size.
+    let sheet = meshes.add(sheet_with_spacing(0.03));
+    let scrap = meshes.add(patch(9, 0.03));
+    let compact_only = Clustering::new(true)
+        .for_batch(sheet.id(), meshes.get(&sheet).unwrap())
+        .map(|levels| levels.far.indices().unwrap().len());
+    assert!(compact_only.is_some_and(|far| far < 65 * 65 * 6 / 4));
+    for (compact, sparse) in [(false, &sheet), (true, &scrap)] {
         let mut job = Clustering::new(compact);
         let mesh = meshes.get(&dense).unwrap();
         let buffers = |pair: &Clustered| {
@@ -304,7 +319,7 @@ fn ungrouped_limbs_take_the_original_batch_reduction_and_remember_rejections() {
         };
         let original = buffers(job.for_batch(dense.id(), mesh).unwrap());
         assert_eq!(buffers(job.for_batch(dense.id(), mesh).unwrap()), original);
-        let rejected = meshes.get(&sparse).unwrap();
+        let rejected = meshes.get(sparse).unwrap();
         assert!(job.for_batch(sparse.id(), rejected).is_none());
         assert!(matches!(job.parts.get(&sparse.id()), Some(None)));
         assert!(job.standalone(sparse.id(), rejected).is_none());
@@ -318,7 +333,7 @@ fn sheet() -> Mesh {
     sheet_with_spacing(0.006)
 }
 
-fn sheet_with_spacing(spacing: f32) -> Mesh {
+pub(super) fn sheet_with_spacing(spacing: f32) -> Mesh {
     patch(65, spacing)
 }
 
@@ -464,6 +479,7 @@ fn levels_share_handles_restore_without_chatter_and_release_on_despawn() {
                     mid: None,
                 })),
                 batch: None,
+                limbs: Vec::new(),
             }],
             &mut Sources::default(),
             &[(id, id)].into(),
@@ -522,6 +538,7 @@ fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
                     mid: Some(mid),
                 })),
                 batch: None,
+                limbs: Vec::new(),
             }],
             &mut Sources::default(),
             &[(id, id)].into(),
@@ -558,4 +575,49 @@ fn intermediate_mesh_has_its_own_hysteresis_and_shares_the_budget() {
     world.get_mut::<Mesh3d>(id).unwrap().0 = other.clone();
     levels.select(80., &mut state.get_mut(&mut world).unwrap());
     assert_eq!(world.get::<Mesh3d>(id).unwrap().0, other);
+}
+
+#[test]
+fn compact_devices_also_simplify_dense_parts_outside_the_body() {
+    let mut meshes = Assets::<Mesh>::default();
+    let mut part = |mesh| crate::props::ModelPart {
+        mesh: meshes.add(mesh),
+        material: default(),
+        bounds: None,
+        skinned: false,
+    };
+    let (rags, button) = (part(sheet_with_spacing(0.01)), part(patch(9, 0.03)));
+    let ids = [rags.mesh.id(), button.mesh.id()];
+    let handles = [rags.mesh.clone(), button.mesh.clone()];
+    let models = [(
+        "rags".to_string(),
+        crate::props::Model {
+            parts: vec![rags, button],
+            ..default()
+        },
+    )];
+    let found = |compact, loose| {
+        let mut world = World::new();
+        for handle in &handles {
+            let mut part = world.spawn((Mesh3d(handle.clone()), Aabb::default()));
+            if loose {
+                part.insert(crate::picking::LooseBounds);
+            }
+        }
+        let clustering = Clustering::new(compact);
+        prepare(
+            &mut world,
+            &meshes,
+            &mut Sources::default(),
+            &models,
+            clustering,
+        )
+        .iter()
+        .map(|candidate| candidate.source)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(found(true, false), [ids[0]]);
+    // Moving cloth is thinned in place, and other devices keep these parts.
+    assert!(found(true, true).is_empty());
+    assert!(found(false, false).is_empty());
 }

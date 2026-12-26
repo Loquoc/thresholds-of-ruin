@@ -37,6 +37,53 @@ pub(crate) struct DockState {
     built_projectile: Option<crate::net::ProjectilePrompt>,
     built_aiming: bool,
     built_loot_latched: bool,
+    /// What each part of the dock shows. A turn seldom changes any of it, and
+    /// a rebuilt button has no size to press until the next layout.
+    built: Sections,
+}
+
+#[derive(Default)]
+struct Sections {
+    bars: Option<Vec<Bar>>,
+    tiles: Option<(Vec<Tile>, u32)>,
+    pills: Option<Vec<Pill>>,
+    popover: Option<Popover>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Bar {
+    id: String,
+    name: String,
+    balance: u32,
+    reserved: u32,
+    maximum: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Tile {
+    label: String,
+    quantity: Option<u64>,
+    dimmed: bool,
+    highlighted: bool,
+    icon: Option<(tor_protocol::ItemClass, tor_client_3d_model::ItemModel)>,
+}
+
+/// One button above the dock, or a plain note when it does nothing.
+#[derive(Clone, Debug, PartialEq)]
+struct Pill {
+    action: Option<DockButton>,
+    label: String,
+    color: Color,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Popover {
+    title: Option<String>,
+    rows: Vec<Pill>,
+    /// Buttons in a row beneath the list.
+    navigation: Vec<Pill>,
+    min_width: f32,
+    title_size: f32,
 }
 
 impl DockState {
@@ -53,6 +100,7 @@ impl DockState {
         self.rmb_picker_open = false;
         self.dirty = true;
         self.built_for = None;
+        self.built = Sections::default();
     }
 
     pub(crate) fn start_swap(
@@ -137,7 +185,7 @@ pub(crate) fn activate_entry(
     let Some(view) = game.view.clone() else {
         return;
     };
-    if game.busy || game.fatal || !view.has_control || !view.can_act {
+    if !game.accepts_action() {
         return;
     }
     match entry {
@@ -308,7 +356,7 @@ pub(crate) fn reconcile(net: Res<Net>, mut game: ResMut<Game>, mut dock: ResMut<
     }
 
     // Auto-advance projectile prompts when sticky memory or a sole choice matches.
-    if game.busy || game.fatal {
+    if game.busy || game.fatal || game.queued.is_some() {
         return;
     }
     let Some(prompt) = &game.projectile else {
@@ -388,335 +436,406 @@ pub(crate) fn draw(
     dock.built_aiming = aiming;
     dock.built_loot_latched = loot_latched;
     let is_touch = touch.is_some();
-    let slot_px = if is_touch { 52.0 } else { 44.0 };
+    let slot_px: f32 = if is_touch { 52.0 } else { 44.0 };
     let view = game.view.as_ref();
 
     // 1. Secondary resource bars (anything beyond the Right Orb's primary pool).
     if let Ok(container) = bars_q.single() {
-        commands.entity(container).despawn_related::<Children>();
-        if let Some(view) = view {
-            let primary_id = primary_resource(view).map(|p| p.id.as_str());
-            let extras: Vec<_> = view
-                .hud
-                .resources
-                .iter()
-                .filter(|p| p.maximum > 0 && Some(p.id.as_str()) != primary_id)
-                .collect();
-            if !extras.is_empty() {
-                commands.entity(container).with_children(|row| {
-                    for pool in extras {
-                        let [r, g, b] = resource_rgb(&pool.id);
-                        let max = pool.maximum.max(1) as f32;
-                        let fill_pct = (pool.balance as f32 / max * 100.0).clamp(0.0, 100.0);
-                        let res_pct =
-                            (pool.reserved as f32 / max * 100.0).clamp(0.0, 100.0 - fill_pct);
-                        row.spawn((
-                            Node {
-                                flex_grow: 1.0,
-                                height: Val::Px(14.0),
-                                border: UiRect::all(Val::Px(1.0)),
-                                overflow: Overflow::clip(),
-                                align_items: AlignItems::Center,
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.92)),
-                            BorderColor::all(chrome::GOLD),
-                        ))
-                        .with_children(|bar| {
-                            bar.spawn((
-                                Node {
-                                    width: Val::Percent(fill_pct),
-                                    height: Val::Percent(100.0),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(
-                                    (r / 255.0) as f32,
-                                    (g / 255.0) as f32,
-                                    (b / 255.0) as f32,
-                                )),
-                            ));
-                            if res_pct > 0.0 {
-                                bar.spawn((
-                                    Node {
-                                        width: Val::Percent(res_pct),
-                                        height: Val::Percent(100.0),
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.65, 0.45, 0.15, 0.55)),
-                                ));
-                            }
-                            let label = if pool.reserved > 0 {
-                                format!(
-                                    "{} {}/{} [-{}]",
-                                    pool.name, pool.balance, pool.maximum, pool.reserved
-                                )
-                            } else {
-                                format!("{} {}/{}", pool.name, pool.balance, pool.maximum)
-                            };
-                            bar.spawn((
-                                Text::new(label),
-                                chrome::text(11.0, Color::WHITE),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: Val::Px(6.0),
-                                    ..default()
-                                },
-                            ));
-                        });
-                    }
-                });
-            }
+        let bars = bars(view);
+        if dock.built.bars.as_ref() != Some(&bars) {
+            commands.entity(container).despawn_related::<Children>();
+            commands.entity(container).with_children(|row| {
+                for bar in &bars {
+                    spawn_bar(row, bar);
+                }
+            });
+            dock.built.bars = Some(bars);
         }
     }
 
-    // 2. Universal 1-0 Hotbar + RMB Active Slot.
+    // 2. Universal 1-0 Hotbar + RMB Active Slot, one tile at a time.
     if let Ok(container) = hotbar_q.single() {
-        commands.entity(container).despawn_related::<Children>();
-        commands.entity(container).with_children(|row| {
-            for index in 0..HOTBAR_SLOTS {
-                let entry = dock.hotbar.slots[index].as_ref();
-                let (label, qty, dimmed, icon) = resolve_slot_visual(view, &dock.hotbar, entry);
-                let is_rmb = entry.is_some() && dock.hotbar.rmb.as_ref() == entry;
-                spawn_hotbar_tile(
-                    row,
-                    DockButton::HotbarSlot(index),
-                    Hotbar::key_label(index),
-                    &label,
-                    qty,
-                    dimmed,
-                    is_rmb,
-                    icon,
-                    slot_px,
-                );
-            }
-            // Divider + RMB / Active Skill slot.
-            row.spawn((
-                Node {
-                    width: Val::Px(2.0),
-                    height: Val::Px(slot_px - 6.0),
-                    margin: UiRect::horizontal(Val::Px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(chrome::GOLD),
-            ));
-            let (rmb_label, rmb_qty, rmb_dim, rmb_icon) =
-                resolve_slot_visual(view, &dock.hotbar, dock.hotbar.rmb.as_ref());
-            spawn_hotbar_tile(
-                row,
-                DockButton::RmbSlot,
-                if is_touch { "ACT" } else { "RMB" },
-                &rmb_label,
-                rmb_qty,
-                rmb_dim,
-                true,
-                rmb_icon,
-                slot_px,
-            );
-        });
+        let tiles = tiles(view, &dock.hotbar);
+        let built = Some((tiles, slot_px.to_bits()));
+        if dock.built.tiles != built {
+            dock.built.tiles = built;
+            let Some((tiles, _)) = &dock.built.tiles else {
+                unreachable!("the tiles were just stored")
+            };
+            commands.entity(container).despawn_related::<Children>();
+            commands.entity(container).with_children(|row| {
+                for (index, tile) in tiles.iter().enumerate() {
+                    let (action, key) = if index < HOTBAR_SLOTS {
+                        (DockButton::HotbarSlot(index), Hotbar::key_label(index))
+                    } else {
+                        // Divider + RMB / Active Skill slot.
+                        row.spawn((
+                            Node {
+                                width: Val::Px(2.0),
+                                height: Val::Px(slot_px - 6.0),
+                                margin: UiRect::horizontal(Val::Px(3.0)),
+                                ..default()
+                            },
+                            BackgroundColor(chrome::GOLD),
+                        ));
+                        (DockButton::RmbSlot, if is_touch { "ACT" } else { "RMB" })
+                    };
+                    spawn_hotbar_tile(
+                        row,
+                        action,
+                        key,
+                        &tile.label,
+                        tile.quantity,
+                        tile.dimmed,
+                        tile.highlighted,
+                        tile.icon,
+                        slot_px,
+                    );
+                }
+            });
+        }
     }
 
     // 3. Status & Contextual 1-tap pills above the dock.
     if let Ok(container) = pills_q.single() {
-        commands.entity(container).despawn_related::<Children>();
-        commands.entity(container).with_children(|row| {
-            if aiming {
-                spawn_pill(
-                    row,
-                    DockButton::CancelAim,
-                    "Cancel Aim [Esc]",
-                    Color::srgb(0.45, 0.14, 0.14),
-                );
-            }
-            if let Some(view) = view {
-                if !view.has_control {
-                    spawn_pill(
-                        row,
-                        DockButton::TakeControl,
-                        "Take Control [F6]",
-                        chrome::HOT,
-                    );
+        let pills = pills(view, aiming, loot_latched, is_touch);
+        if dock.built.pills.as_ref() != Some(&pills) {
+            commands.entity(container).despawn_related::<Children>();
+            commands.entity(container).with_children(|row| {
+                for pill in &pills {
+                    pill.spawn(row);
                 }
-                if let Some(warning) = view.hud.hunger_warning {
-                    spawn_static_pill(row, warning.label(), Color::srgb(0.52, 0.22, 0.10));
-                }
-                for hold in &view.holds {
-                    spawn_pill(
-                        row,
-                        DockButton::EscapeHold(hold.target),
-                        &format!("Escape: {}", hold.label),
-                        Color::srgb(0.55, 0.16, 0.16),
-                    );
-                }
-                if let Some(seq) = &view.hud.sequence {
-                    spawn_static_pill(row, seq, chrome::BUTTON);
-                } else if let Some(atk) = view.hud.attacking {
-                    spawn_static_pill(row, atk, chrome::BUTTON);
-                }
-                if view.hud.travelling {
-                    spawn_static_pill(row, "Travelling", chrome::BUTTON);
-                }
-                // Contextual 1-tap world affordances (great on tablet & desktop!).
-                if view.has_control {
-                    if let Some(cell) = view.visible.iter().find(|c| c.position == view.feet) {
-                        if cell.stairs_up {
-                            spawn_pill(
-                                row,
-                                DockButton::ContextStairs(Direction::Up),
-                                "Climb Up [<]",
-                                chrome::BUTTON,
-                            );
-                        }
-                        if cell.stairs_down {
-                            spawn_pill(
-                                row,
-                                DockButton::ContextStairs(Direction::Down),
-                                "Descend [>]",
-                                chrome::BUTTON,
-                            );
-                        }
-                    }
-                    if let Some(item) = view.items.iter().filter(|i| i.reachable).min_by_key(|i| {
-                        (i.position.x - view.feet.x).abs() + (i.position.y - view.feet.y).abs()
-                    }) {
-                        spawn_pill(
-                            row,
-                            DockButton::ContextTake(item.id),
-                            &format!("Take {} [,]", short_name(&item.name, 18)),
-                            chrome::BUTTON,
-                        );
-                    }
-                    if let Some(door) = view
-                        .visible
-                        .iter()
-                        .filter_map(|c| c.door.as_ref())
-                        .find(|d| d.reachable)
-                    {
-                        let verb = if door.open {
-                            "Close Door [c]"
-                        } else {
-                            "Open Door [o]"
-                        };
-                        spawn_pill(
-                            row,
-                            DockButton::ContextDoor(door.id, !door.open),
-                            verb,
-                            chrome::BUTTON,
-                        );
-                    }
-                }
-                // Always offer a visible Loot Labels toggle pill (plus Shift/Alt hold when off).
-                spawn_pill(
-                    row,
-                    DockButton::ToggleLootLabels,
-                    if loot_latched {
-                        "Loot: ON [F4]"
-                    } else {
-                        "Loot: OFF [F4]"
-                    },
-                    if loot_latched {
-                        chrome::HOT
-                    } else {
-                        chrome::BUTTON
-                    },
-                );
-                if is_touch {
-                    spawn_pill(row, DockButton::ToggleAutomap, "Automap", chrome::BUTTON);
-                }
-            }
-        });
+            });
+            dock.built.pills = Some(pills);
+        }
     }
 
     // 4. Inline popovers (Projectile chooser or RMB skill picker).
     if let Ok(container) = popover_q.single() {
-        commands.entity(container).despawn_related::<Children>();
-        if let Some(prompt) = game.projectile.as_ref().filter(|p| p.choosing) {
-            commands.entity(container).with_children(|pop| {
-                pop.spawn((
-                    chrome::BlockWorld,
-                    ControlState::default(),
-                    chrome::frame(Node {
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(Val::Px(10.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        row_gap: Val::Px(5.0),
-                        min_width: Val::Px(260.0),
-                        ..default()
-                    }),
-                ))
-                .with_children(|box_ui| {
-                    box_ui.spawn((Text::new(&prompt.title), chrome::text(16.0, chrome::GOLD)));
-                    for (idx, row_text) in prompt.rows.iter().enumerate() {
-                        spawn_pill(
-                            box_ui,
-                            DockButton::ProjectilePick(idx),
-                            row_text,
-                            chrome::BUTTON,
-                        );
-                    }
-                    box_ui
-                        .spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            column_gap: Val::Px(6.0),
-                            ..default()
-                        })
-                        .with_children(|nav| {
-                            if prompt.previous {
-                                spawn_pill(nav, DockButton::ProjectilePrev, "Prev", chrome::BUTTON);
-                            }
-                            if prompt.next {
-                                spawn_pill(nav, DockButton::ProjectileNext, "Next", chrome::BUTTON);
-                            }
-                            spawn_pill(nav, DockButton::ProjectileCancel, "Cancel", chrome::BUTTON);
-                        });
-                });
-            });
-        } else if dock.rmb_picker_open {
-            if let Some(view) = view {
+        let popover = popover(&game, dock.rmb_picker_open);
+        if dock.built.popover.as_ref() != Some(&popover) {
+            commands.entity(container).despawn_related::<Children>();
+            if let Some(title) = &popover.title {
                 commands.entity(container).with_children(|pop| {
-                    pop.spawn((
-                        chrome::BlockWorld,
-                        ControlState::default(),
-                        chrome::frame(Node {
-                            flex_direction: FlexDirection::Column,
-                            padding: UiRect::all(Val::Px(10.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            row_gap: Val::Px(5.0),
-                            min_width: Val::Px(220.0),
-                            ..default()
-                        }),
-                    ))
-                    .with_children(|box_ui| {
-                        box_ui.spawn((
-                            Text::new("Assign Right-Click Skill"),
-                            chrome::text(15.0, chrome::GOLD),
-                        ));
-                        for ability in &view.abilities {
-                            spawn_pill(
-                                box_ui,
-                                DockButton::PickRmb(Some(HotbarEntry::Ability(ability.id.clone()))),
-                                &ability.label,
-                                chrome::BUTTON,
-                            );
-                        }
-                        for item in view.inventory.iter().filter(|i| i.device.is_some()) {
-                            spawn_pill(
-                                box_ui,
-                                DockButton::PickRmb(Some(HotbarEntry::Item(item.id))),
-                                &item.name,
-                                chrome::BUTTON,
-                            );
-                        }
-                        spawn_pill(
-                            box_ui,
-                            DockButton::PickRmb(None),
-                            "Clear RMB",
-                            chrome::BUTTON,
-                        );
-                    });
+                    spawn_popover(pop, title, &popover);
                 });
             }
+            dock.built.popover = Some(popover);
         }
     }
+}
+
+fn bars(view: Option<&View>) -> Vec<Bar> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    let primary = primary_resource(view).map(|pool| pool.id.as_str());
+    view.hud
+        .resources
+        .iter()
+        .filter(|pool| pool.maximum > 0 && Some(pool.id.as_str()) != primary)
+        .map(|pool| Bar {
+            id: pool.id.clone(),
+            name: pool.name.clone(),
+            balance: pool.balance,
+            reserved: pool.reserved,
+            maximum: pool.maximum,
+        })
+        .collect()
+}
+
+fn spawn_bar(row: &mut ChildSpawnerCommands, pool: &Bar) {
+    let [r, g, b] = resource_rgb(&pool.id);
+    let max = pool.maximum.max(1) as f32;
+    let fill_pct = (pool.balance as f32 / max * 100.0).clamp(0.0, 100.0);
+    let res_pct = (pool.reserved as f32 / max * 100.0).clamp(0.0, 100.0 - fill_pct);
+    row.spawn((
+        Node {
+            flex_grow: 1.0,
+            height: Val::Px(14.0),
+            border: UiRect::all(Val::Px(1.0)),
+            overflow: Overflow::clip(),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.05, 0.04, 0.04, 0.92)),
+        BorderColor::all(chrome::GOLD),
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            Node {
+                width: Val::Percent(fill_pct),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(
+                (r / 255.0) as f32,
+                (g / 255.0) as f32,
+                (b / 255.0) as f32,
+            )),
+        ));
+        if res_pct > 0.0 {
+            bar.spawn((
+                Node {
+                    width: Val::Percent(res_pct),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.65, 0.45, 0.15, 0.55)),
+            ));
+        }
+        let label = if pool.reserved > 0 {
+            format!(
+                "{} {}/{} [-{}]",
+                pool.name, pool.balance, pool.maximum, pool.reserved
+            )
+        } else {
+            format!("{} {}/{}", pool.name, pool.balance, pool.maximum)
+        };
+        bar.spawn((
+            Text::new(label),
+            chrome::text(11.0, Color::WHITE),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(6.0),
+                ..default()
+            },
+        ));
+    });
+}
+
+/// The ten hotbar slots, then the active skill.
+fn tiles(view: Option<&View>, hotbar: &Hotbar) -> Vec<Tile> {
+    let tile = |entry: Option<&HotbarEntry>, highlighted| {
+        let (label, quantity, dimmed, icon) = resolve_slot_visual(view, hotbar, entry);
+        Tile {
+            label,
+            quantity,
+            dimmed,
+            highlighted,
+            icon,
+        }
+    };
+    (0..HOTBAR_SLOTS)
+        .map(|index| {
+            let entry = hotbar.slots[index].as_ref();
+            tile(entry, entry.is_some() && hotbar.rmb.as_ref() == entry)
+        })
+        .chain(std::iter::once_with(|| tile(hotbar.rmb.as_ref(), true)))
+        .collect()
+}
+
+impl Pill {
+    fn button(action: DockButton, label: impl Into<String>, color: Color) -> Self {
+        Self {
+            action: Some(action),
+            label: label.into(),
+            color,
+        }
+    }
+    fn note(label: impl Into<String>, color: Color) -> Self {
+        Self {
+            action: None,
+            label: label.into(),
+            color,
+        }
+    }
+    fn spawn(&self, parent: &mut ChildSpawnerCommands) {
+        match &self.action {
+            Some(action) => spawn_pill(parent, action.clone(), &self.label, self.color),
+            None => spawn_static_pill(parent, &self.label, self.color),
+        }
+    }
+}
+
+fn pills(view: Option<&View>, aiming: bool, loot_latched: bool, is_touch: bool) -> Vec<Pill> {
+    let mut row = Vec::new();
+    if aiming {
+        row.push(Pill::button(
+            DockButton::CancelAim,
+            "Cancel Aim [Esc]",
+            Color::srgb(0.45, 0.14, 0.14),
+        ));
+    }
+    let Some(view) = view else {
+        return row;
+    };
+    if !view.has_control {
+        row.push(Pill::button(
+            DockButton::TakeControl,
+            "Take Control [F6]",
+            chrome::HOT,
+        ));
+    }
+    if let Some(warning) = view.hud.hunger_warning {
+        row.push(Pill::note(warning.label(), Color::srgb(0.52, 0.22, 0.10)));
+    }
+    for hold in &view.holds {
+        row.push(Pill::button(
+            DockButton::EscapeHold(hold.target),
+            format!("Escape: {}", hold.label),
+            Color::srgb(0.55, 0.16, 0.16),
+        ));
+    }
+    if let Some(seq) = &view.hud.sequence {
+        row.push(Pill::note(seq.as_str(), chrome::BUTTON));
+    } else if let Some(atk) = view.hud.attacking {
+        row.push(Pill::note(atk, chrome::BUTTON));
+    }
+    if view.hud.travelling {
+        row.push(Pill::note("Travelling", chrome::BUTTON));
+    }
+    // Contextual 1-tap world affordances (great on tablet & desktop!).
+    if view.has_control {
+        if let Some(cell) = view.visible.iter().find(|c| c.position == view.feet) {
+            if cell.stairs_up {
+                row.push(Pill::button(
+                    DockButton::ContextStairs(Direction::Up),
+                    "Climb Up [<]",
+                    chrome::BUTTON,
+                ));
+            }
+            if cell.stairs_down {
+                row.push(Pill::button(
+                    DockButton::ContextStairs(Direction::Down),
+                    "Descend [>]",
+                    chrome::BUTTON,
+                ));
+            }
+        }
+        if let Some(item) =
+            view.items.iter().filter(|i| i.reachable).min_by_key(|i| {
+                (i.position.x - view.feet.x).abs() + (i.position.y - view.feet.y).abs()
+            })
+        {
+            row.push(Pill::button(
+                DockButton::ContextTake(item.id),
+                format!("Take {} [,]", short_name(&item.name, 18)),
+                chrome::BUTTON,
+            ));
+        }
+        if let Some(door) = view
+            .visible
+            .iter()
+            .filter_map(|c| c.door.as_ref())
+            .find(|d| d.reachable)
+        {
+            row.push(Pill::button(
+                DockButton::ContextDoor(door.id, !door.open),
+                if door.open {
+                    "Close Door [c]"
+                } else {
+                    "Open Door [o]"
+                },
+                chrome::BUTTON,
+            ));
+        }
+    }
+    // Always offer a visible Loot Labels toggle pill (plus Shift/Alt hold when off).
+    let (label, color) = if loot_latched {
+        ("Loot: ON [F4]", chrome::HOT)
+    } else {
+        ("Loot: OFF [F4]", chrome::BUTTON)
+    };
+    row.push(Pill::button(DockButton::ToggleLootLabels, label, color));
+    if is_touch {
+        row.push(Pill::button(
+            DockButton::ToggleAutomap,
+            "Automap",
+            chrome::BUTTON,
+        ));
+    }
+    row
+}
+
+fn popover(game: &Game, picking_skill: bool) -> Popover {
+    let button = |action, label: &str| Pill::button(action, label, chrome::BUTTON);
+    if let Some(prompt) = game.projectile.as_ref().filter(|p| p.choosing) {
+        let mut navigation = Vec::new();
+        if prompt.previous {
+            navigation.push(button(DockButton::ProjectilePrev, "Prev"));
+        }
+        if prompt.next {
+            navigation.push(button(DockButton::ProjectileNext, "Next"));
+        }
+        navigation.push(button(DockButton::ProjectileCancel, "Cancel"));
+        return Popover {
+            title: Some(prompt.title.clone()),
+            rows: prompt
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, text)| button(DockButton::ProjectilePick(index), text))
+                .collect(),
+            navigation,
+            min_width: 260.0,
+            title_size: 16.0,
+        };
+    }
+    let Some(view) = game.view.as_ref().filter(|_| picking_skill) else {
+        return Popover::default();
+    };
+    let mut rows: Vec<_> = view
+        .abilities
+        .iter()
+        .map(|ability| {
+            let entry = HotbarEntry::Ability(ability.id.clone());
+            button(DockButton::PickRmb(Some(entry)), &ability.label)
+        })
+        .collect();
+    rows.extend(
+        view.inventory
+            .iter()
+            .filter(|item| item.device.is_some())
+            .map(|item| {
+                let entry = HotbarEntry::Item(item.id);
+                button(DockButton::PickRmb(Some(entry)), &item.name)
+            }),
+    );
+    rows.push(button(DockButton::PickRmb(None), "Clear RMB"));
+    Popover {
+        title: Some("Assign Right-Click Skill".into()),
+        rows,
+        navigation: Vec::new(),
+        min_width: 220.0,
+        title_size: 15.0,
+    }
+}
+
+fn spawn_popover(pop: &mut ChildSpawnerCommands, title: &str, popover: &Popover) {
+    pop.spawn((
+        chrome::BlockWorld,
+        ControlState::default(),
+        chrome::frame(Node {
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(Val::Px(10.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            row_gap: Val::Px(5.0),
+            min_width: Val::Px(popover.min_width),
+            ..default()
+        }),
+    ))
+    .with_children(|list| {
+        list.spawn((
+            Text::new(title),
+            chrome::text(popover.title_size, chrome::GOLD),
+        ));
+        for row in &popover.rows {
+            row.spawn(list);
+        }
+        if !popover.navigation.is_empty() {
+            list.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|row| {
+                for pill in &popover.navigation {
+                    pill.spawn(row);
+                }
+            });
+        }
+    });
 }
 
 /// Handle clicks on dock hotbar slots, RMB picker, contextual pills, and popovers.
@@ -1017,4 +1136,37 @@ fn idle_dock_stays_unchanged_until_a_new_view_or_an_edit() {
     world.clear_trackers();
     world.run_system_once(reconcile).unwrap();
     assert!(world.is_resource_changed::<DockState>());
+}
+
+#[test]
+fn a_turn_that_changes_nothing_keeps_every_dock_button() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    world.init_resource::<DockState>();
+    world.init_resource::<Game>();
+    let hotbar = world.spawn(HotbarContainer).id();
+    let pills = world.spawn(PillsContainer).id();
+    let mut view = crate::test_support::view(0);
+    view.has_control = true;
+    world.resource_mut::<Game>().view = Some(view);
+    let children = |world: &World, at| world.get::<Children>(at).unwrap().to_vec();
+    world.run_system_once(draw).unwrap();
+    let before = (children(&world, hotbar), children(&world, pills));
+    assert_eq!(before.0.len(), HOTBAR_SLOTS + 2);
+
+    world.resource_mut::<Game>().view_serial += 1;
+    world.run_system_once(draw).unwrap();
+    assert_eq!(
+        before,
+        (children(&world, hotbar), children(&world, pills)),
+        "a finger already on a button must still find it"
+    );
+
+    // Losing control changes the pills and leaves the hotbar alone.
+    let mut game = world.resource_mut::<Game>();
+    game.view_serial += 1;
+    game.view.as_mut().unwrap().has_control = false;
+    world.run_system_once(draw).unwrap();
+    assert_eq!(before.0, children(&world, hotbar));
+    assert_ne!(before.1, children(&world, pills));
 }

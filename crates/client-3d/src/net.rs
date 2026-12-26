@@ -1069,7 +1069,11 @@ mod tests {
         // Explicit click/tap beyond the lead fast-forwards to catch up.
         assert!(!game.send_move(&net, Cmd::Travel("cell-key".into()), true));
         assert_eq!(game.playback.skips, 1);
-        assert_eq!(game.status, "Caught up. Act again.");
+        assert!(
+            game.queued.is_some(),
+            "the tap waits for the caught-up scene"
+        );
+        assert!(commands.try_recv().is_err());
     }
 
     #[test]

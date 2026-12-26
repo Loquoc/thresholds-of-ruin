@@ -8,20 +8,30 @@ import bevy_pbr::prepass::io::FragmentOutput;
 @if(PREPASS_PIPELINE && !CAVE_SHADOW_PASS && MOTION_VECTOR_PREPASS)
 import bevy_pbr::render::pbr_prepass_functions::calculate_motion_vector;
 
-@if(!PREPASS_PIPELINE)
+@if(!PREPASS_PIPELINE && !CAVE_PAINT)
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings as view_bindings,
 };
-@if(!PREPASS_PIPELINE && !CAVE_DIFFUSE)
+@if(!PREPASS_PIPELINE && !CAVE_DIFFUSE && !CAVE_PAINT)
 import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
-@if(!PREPASS_PIPELINE && CAVE_DIFFUSE)
+@if(!PREPASS_PIPELINE && CAVE_DIFFUSE && !CAVE_PAINT)
 import bevy_pbr::render::{
     clustered_forward as clustering,
     shadows,
     pbr_types::PbrInput,
+};
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+import tor_client_3d::lamps::lamplight;
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+import bevy_pbr::render::{
+    fog::linear_fog,
+    forward_io::{Vertex, decompress_vertex},
+    mesh_functions,
+    pbr_types::pbr_input_new,
+    view_transformations::position_world_to_clip,
 };
 
 struct CaveParams {
@@ -71,6 +81,14 @@ fn bedrock_gap(p: vec2<f32>) -> f32 {
 fn bedrock_gap(p: vec2<f32>) -> f32 {
     return stone_cells(p).y;
 }
+
+// Each face's finished color, and its bumped normal with how much it glows.
+@if(CAVE_PAINTED)
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var rock_paint: texture_2d<f32>;
+@if(CAVE_PAINTED)
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var rock_paint_sampler: sampler;
+@if(CAVE_PAINTED)
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var rock_relief: texture_2d<f32>;
 
 fn hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.3183099 + vec3<f32>(0.71, 0.113, 0.419));
@@ -201,6 +219,7 @@ fn cut_column(cell: vec2<i32>) -> bool {
     return (cave.cut_columns[word / 4u][word % 4u] & (1u << (u32(tile.x) % 32u))) != 0u;
 }
 
+@if(!CAVE_PAINT)
 fn discard_cutaway(in: VertexOutput) {
     let wp = in.world_position.xyz;
     if (cave.cut_origin.w < 0) {
@@ -265,7 +284,7 @@ fn fragment(
     return out;
 }
 
-@if(!PREPASS_PIPELINE && CAVE_DIFFUSE)
+@if(!PREPASS_PIPELINE && CAVE_DIFFUSE && !CAVE_PAINT)
 // Ambient, clustered point lights and directional lights on a matte surface,
 // for GPUs that cannot afford the full model: no highlights, and shadows only
 // from directional lights that cast them.
@@ -2327,7 +2346,7 @@ fn eval_surface(
     );
 }
 
-@if(!CAVE_SCULPTED_ONLY)
+@if(!CAVE_SCULPTED_ONLY && !CAVE_DIFFUSE)
 fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
     let face_u = select(wp.x, wp.z, abs(n.x) > 0.5);
     switch (mode) {
@@ -2460,7 +2479,357 @@ fn surface_height(mode: i32, wp: vec3<f32>, n: vec3<f32>, floor_w: f32) -> f32 {
 
 // Advect a broad bank and fold a finer density field through it. Both
 // passes sample the same volume, including where a wall meets the floor.
-@if(!PREPASS_PIPELINE)
+@if(CAVE_DIFFUSE && !CAVE_SCULPTED_ONLY)
+struct PickedRecipe {
+    sample: SurfaceSample,
+    /// The secondary rock of a mixed material.
+    second: bool,
+}
+
+@if(CAVE_DIFFUSE && !CAVE_SCULPTED_ONLY)
+fn pick_recipe(
+    wp: vec3<f32>,
+    n: vec3<f32>,
+    floor_w: f32,
+    mix_uv: vec2<f32>,
+    cross_section: bool,
+) -> PickedRecipe {
+    var picked: PickedRecipe;
+    var recipe = i32(round(cave.light.w));
+    var pal = SurfacePalette(
+        cave.wall_a,
+        cave.wall_b,
+        cave.floor_a,
+        cave.floor_b,
+        cave.moss,
+        cave.accent,
+    );
+    var rim = 0.0;
+    if (cave.mix_meta.x >= 0.0) {
+        let share = clamp(mix_uv.x, 0.0, 1.0);
+        // Zero at either end, where the neighbouring cell is one rock.
+        let blend = 4.0 * share * (1.0 - share);
+        // The covering material gathers low on a wall.
+        let settle = (0.5 - clamp(mix_uv.y, 0.0, 1.0)) * (1.0 - floor_w) * sign(cave.mix_meta.z);
+        let ragged = fbm(wp * 1.7 + vec3(3.7, 0.4, 9.1)) - 0.5;
+        let contact = share - 0.5 + blend * (1.1 * ragged + 0.16 * settle);
+        if (contact > 0.0) {
+            recipe = i32(round(cave.mix_meta.x));
+            pal = SurfacePalette(
+                cave.wall_a2,
+                cave.wall_b2,
+                cave.floor_a2,
+                cave.floor_b2,
+                cave.moss2,
+                cave.accent2,
+            );
+            picked.second = true;
+        }
+        rim = blend * (1.0 - smoothstep(0.0, 0.07, abs(contact)));
+    }
+    if (!cross_section) {
+        // Modes 0 through 7 have no room-scale weathering.
+        var macro_var = 0.5;
+        if (recipe >= 8) {
+            macro_var = fbm(wp * 0.18 + vec3(3.7, 0.4, 9.1));
+        }
+        picked.sample = eval_surface(recipe, pal, wp, n, floor_w, macro_var);
+        picked.sample.color *= 1.0 - 0.34 * rim;
+    }
+    return picked;
+}
+
+// Caps, crystals, timber and roots are told apart by the owner tag, not by
+// the recipe, and replace some or all of its channels.
+fn dress_tagged(
+    sample: SurfaceSample,
+    tag: vec2<f32>,
+    wp: vec3<f32>,
+    n: vec3<f32>,
+    cross_section: bool,
+) -> SurfaceSample {
+    var color = sample.color;
+    var fleck = sample.fleck;
+    var moss = sample.moss;
+    var wet = sample.wet;
+    var root_slope = sample.root_slope;
+    var detail_grad = sample.detail_grad;
+    var roughness_override = sample.roughness_override;
+    var reflectance_override = sample.reflectance_override;
+    let cap_tag = tag.x;
+    let inferred_tag = tag.y;
+    let relief_tag = inferred_tag > 0.125 && inferred_tag < 0.375;
+    let is_bark = cap_tag < 0.03125 && relief_tag;
+    if (cap_tag >= 0.03125 && cap_tag <= 0.125 && relief_tag) {
+        // Flat prism normals carry the cleaved faces through the torch lighting.
+        let tip = smoothstep(0.22, 0.85, n.y);
+        color = mix(vec3(0.24, 0.105, 0.33), vec3(0.55, 0.36, 0.67), tip);
+        roughness_override = 0.32;
+        reflectance_override = 0.52;
+        detail_grad = vec3(0.0);
+        root_slope = vec3(0.0);
+        wet = 0.0;
+        moss = 0.0;
+        fleck = 0.0;
+    }
+    if (cap_tag <= 0.125 && inferred_tag > 0.62501) {
+        let iron = inferred_tag > 0.90625;
+        let cover = clamp((inferred_tag - 0.625) * 4.0, 0.0, 1.0);
+        let lengthwise = smoothstep(0.012, 0.050, cap_tag);
+        let upright = vec3(wp.x * 25.0, wp.y * 1.5, wp.z * 25.0);
+        let rail = vec3((wp.x + wp.z) * 1.8, wp.y * 27.0, (wp.x - wp.z) * 3.0);
+        let fibres = vnoise(mix(upright, rail, lengthwise));
+        let wood = mix(vec3(0.12, 0.070, 0.039), vec3(0.34, 0.22, 0.126), fibres);
+        color = mix(color, select(wood, vec3(0.16, 0.17, 0.18), iron), cover);
+        fleck *= 1.0 - cover;
+        wet *= 1.0 - cover;
+        moss *= 1.0 - cover;
+        detail_grad *= 1.0 - cover;
+        root_slope *= 1.0 - cover;
+        roughness_override = mix(select(0.88, roughness_override, roughness_override >= 0.0), select(0.88, 0.56, iron), cover);
+        reflectance_override = mix(select(0.30, reflectance_override, reflectance_override >= 0.0), select(0.24, 0.6, iron), cover);
+    }
+    if (is_bark) {
+        let grain = vnoise(wp * 10.0 + vec3(5.7,2.3,1.9));
+        let fibre = vnoise(wp * vec3(24.0, 6.0, 18.0));
+        color = mix(vec3(0.075,0.043,0.024),vec3(0.29,0.19,0.105),0.64*grain+0.36*fibre);
+        fleck = 0.0;
+        wet = 0.0;
+        moss = 0.0;
+        detail_grad = vec3(0.0);
+        root_slope = vec3(0.0);
+        roughness_override = 0.89;
+        reflectance_override = 0.27;
+    }
+    if (cross_section) {
+        root_slope = vec3(0.0);
+        // Sliced cutaway caps and unobserved/inferred exterior skirts (e.g. the
+        // vertical drop-off below a floor slab) render as neutral solid
+        // cross-section rock rather than decorated interior walls.
+        let cap_strata = fbm(wp * 2.4 + vec3(3.1, 0.0, 5.7));
+        let cap_grain = vnoise(wp * 11.0);
+        color = mix(cave.wall_a.rgb, cave.wall_b.rgb, cap_strata) * (0.36 + 0.16 * cap_grain);
+        wet = 0.0;
+        moss = 0.0;
+        fleck = 0.0;
+        detail_grad = vec3((cap_grain - 0.5) * 0.45, 0.0, (cap_strata - 0.5) * 0.45);
+        roughness_override = 0.90;
+        reflectance_override = 0.28;
+    }
+    var dressed = sample;
+    dressed.color = color;
+    dressed.fleck = fleck;
+    dressed.moss = moss;
+    dressed.wet = wet;
+    dressed.root_slope = root_slope;
+    dressed.detail_grad = detail_grad;
+    dressed.roughness_override = roughness_override;
+    dressed.reflectance_override = reflectance_override;
+    return dressed;
+}
+
+fn grounded(wp: vec3<f32>, floor_w: f32) -> f32 {
+    // Per-cell ground-contact occlusion at wall-floor junctions so pits,
+    // balconies, and multi-level rooms ground cleanly independent of player elevation.
+    let local_floor_y = floor(wp.y + 0.5) - 0.5;
+    let ground_contact = smoothstep(local_floor_y + 0.36, local_floor_y - 0.04, wp.y) * (1.0 - floor_w);
+    return 1.0 - 0.18 * ground_contact;
+}
+
+// The facets carry fine grain plus the recipe's own mortar bevels, plank seams,
+// lava ridges and flowstone flutes, so torchlight rakes across every surface.
+fn bumped(mode: i32, floor_w: f32, grain: vec3<f32>, detail_grad: vec3<f32>) -> vec3<f32> {
+    let bump_scale = select(mix(0.05, 0.03, floor_w), 0.016,
+                            mode == 1 || mode == 2 || mode == 5 || mode == 6 || mode == 7 || mode == 10 || mode == 11);
+    return grain * bump_scale + detail_grad * 0.14;
+}
+
+struct Dab {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) owner: vec2<f32>,
+    @location(3) mix_uv: vec2<f32>,
+}
+
+struct Paint {
+    /// rgb: color; a: one where a mixed material shows its second rock.
+    @location(0) color: vec4<f32>,
+    /// rgb: bumped normal; a: moss on floors, mineral flecks on walls.
+    @location(1) relief: vec4<f32>,
+}
+
+@if(CAVE_PAINT)
+@vertex
+fn paint_vertex(
+    @location(0) at: vec2<f32>,
+    @location(1) world: vec3<f32>,
+    @location(2) normal: vec3<f32>,
+    @location(3) owner: vec2<f32>,
+    @location(4) mix_uv: vec2<f32>,
+) -> Dab {
+    return Dab(vec4(at, 0.0, 1.0), world, normal, owner, mix_uv);
+}
+
+// Everything about a rock face that neither light, camera nor cutaway changes.
+@if(CAVE_PAINT)
+@fragment
+fn paint_fragment(in: Dab) -> Paint {
+    let wp = in.world;
+    let n = normalize(in.normal);
+    let floor_w = smoothstep(0.55, 0.85, n.y);
+    let tag = in.owner - floor(in.owner + vec2(0.015625));
+    let is_cap = tag.x > 0.125 && tag.x < 0.375;
+    let is_inferred = tag.x <= 0.125 && tag.y > 0.375 && tag.y < 0.5625;
+    let cross_section = is_cap || is_inferred;
+    let picked = pick_recipe(wp, n, floor_w, in.mix_uv, cross_section);
+    var sample = picked.sample;
+    sample.color *= grounded(wp, floor_w);
+    sample = dress_tagged(sample, tag, wp, n, cross_section);
+    let mode = i32(round(cave.light.w));
+    let grain_slope = textureSampleLevel(cave_sums, cave_noise_sampler, wp * 0.25, 0.0).gba;
+    let slope = bumped(mode, floor_w, (grain_slope * 2.0 - 1.0) * 12.0, sample.detail_grad)
+        + sample.root_slope;
+    let bent = normalize(n - (slope - n * dot(slope, n)));
+    let glow = mix(sample.fleck, sample.moss, floor_w);
+    return Paint(
+        vec4(sample.color, select(0.0, 1.0, picked.second)),
+        vec4(bent * 0.5 + 0.5, glow),
+    );
+}
+
+// Light, haze and the cutaway change slowly enough to work out at the corners
+// of these small triangles. A small GPU then only reads the paint and weighs it
+// per pixel, and without a discard it can skip rock hidden behind nearer rock.
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+struct PaintedRock {
+    @builtin(position) position: vec4<f32>,
+    /// xy: place on the shared texture; z: mist; w: distance from the eye.
+    @location(0) place: vec4<f32>,
+    /// Shade, with a the light and memory mask.
+    @location(1) shade: vec4<f32>,
+    /// xyz: normal; w: height.
+    @location(2) normal: vec4<f32>,
+    /// See `Lamplight` in lamps.wesl.
+    @location(3) glow: vec3<f32>,
+    @location(4) toward: vec3<f32>,
+}
+
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var rock_lamps: texture_2d<f32>;
+
+// Every triangle lies wholly above or wholly below the cut, so all three of
+// its corners agree. See `split_at` in atlas.rs and discard_cutaway above.
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+fn cut_away(uv: vec2<f32>, above: bool) -> bool {
+    if (cave.cut_origin.w < 0) { return false; }
+    let tile_f = floor(uv + vec2(0.015625));
+    let owner = vec2<i32>(tile_f);
+    let tag = uv - tile_f;
+    let clipped = cut_column(owner);
+    if (tag.x > 0.375) {
+        var sides = array<vec2<i32>, 4>(vec2<i32>(1,0), vec2<i32>(-1,0), vec2<i32>(0,1), vec2<i32>(0,-1));
+        let neighbour = owner + sides[clamp(i32(round(tag.y * 8.0)), 0, 3)];
+        return clipped || !above || !cut_column(neighbour);
+    }
+    if (tag.x > 0.125) { return !clipped; }
+    return clipped && above;
+}
+
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+@vertex
+fn painted_vertex(input: Vertex) -> PaintedRock {
+    var out: PaintedRock;
+    let v = decompress_vertex(input, input.instance_index);
+    // The placer adds two to the first coordinate of rock above the cut.
+    let above = v.uv_b.x > 1.5;
+    if (cut_away(v.uv, above)) {
+        // Three equal corners cover no pixel.
+        out.position = vec4(2.0, 2.0, 2.0, 1.0);
+        return out;
+    }
+    let world_from_local = mesh_functions::get_world_from_local(input.instance_index);
+    let wp = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(v.position, 1.0)).xyz;
+    let n = normalize(mesh_functions::mesh_normal_local_to_world(v.normal, input.instance_index));
+    out.position = position_world_to_clip(wp);
+    out.shade = v.color;
+    out.normal = vec4(n, wp.y);
+
+    let mode = i32(round(cave.light.w));
+    let haze_strength = select(cave.wall_a.w, max(cave.wall_a.w, 0.45), mode == 5);
+    var mist = 0.0;
+    if (haze_strength > 0.01) {
+        let wisp = fbm(wp * 0.9 + vec3(3.0, 1.5, 6.0));
+        mist = clamp(haze_strength * (0.55 + 0.35 * smoothstep(cave.player.w, cave.player.w + 1.6, wp.y) + 0.18 * wisp), 0.0, 0.58);
+    }
+    out.place = vec4(v.uv_b.x - select(0.0, 2.0, above), v.uv_b.y, mist,
+        distance(wp, view_bindings::view.world_position.xyz));
+
+    // Remembered rock keeps no lamplight.
+    if (v.color.a >= 0.25) {
+        let lamps = lamplight(rock_lamps, wp);
+        out.glow = lamps.glow;
+        out.toward = lamps.toward;
+    }
+    return out;
+}
+
+// The recipe has already run on this face's square of the shared texture. Add
+// only what changes from frame to frame: haze, cut wall tops, light and fog.
+@if(!PREPASS_PIPELINE && CAVE_PAINTED)
+@fragment
+fn painted_fragment(in: PaintedRock) -> FragmentOutput {
+    let n = in.normal.xyz;
+    let floor_w = smoothstep(0.55, 0.85, n.y);
+    let paint = textureSampleLevel(rock_paint, rock_paint_sampler, in.place.xy, 0.0);
+    let relief = textureSampleLevel(rock_relief, rock_paint_sampler, in.place.xy, 0.0);
+    // No normal is all zeros: this face found no room and shows plain rock.
+    let bare = dot(relief.rgb, vec3(1.0)) < 0.1;
+    let plain = mix(mix(cave.wall_a.rgb, cave.wall_b.rgb, 0.5),
+        mix(cave.floor_a.rgb, cave.floor_b.rgb, 0.5), floor_w);
+    var color = mix(select(paint.rgb, plain, bare), vec3(0.58, 0.62, 0.69), in.place.z);
+    let cut_top = floor_w * smoothstep(cave.player.w + 1.5, cave.player.w + 1.7, in.normal.w);
+    let cap_dark = mix(vec3(0.022, 0.021, 0.028), cave.wall_a.rgb * 0.14, 0.45);
+    color = mix(color, cap_dark, cut_top);
+    let N = normalize(mix(select(relief.rgb * 2.0 - 1.0, n, bare), n, cut_top));
+
+    let coverage = in.shade.a;
+    let lit = select(0.0, 1.0, coverage > 0.75);
+    let shade = in.shade.rgb;
+    var shown: vec3<f32>;
+    if (coverage < 0.25) {
+        let gray = dot(color * shade, vec3(0.2126, 0.7152, 0.0722));
+        let facing = 0.55 + 0.45 * saturate(dot(n, normalize(vec3(-0.35, 0.80, 0.48))));
+        shown = vec3(0.84, 0.97, 1.20) * ((0.030 + 0.30 * gray) * facing);
+    } else {
+        let second = paint.a > 0.5;
+        let moss = select(cave.moss, cave.moss2, second);
+        let accent = select(cave.accent, cave.accent2, second);
+        let mineral = relief.a * (moss.rgb * moss.w * floor_w + accent.rgb * 0.25 * (1.0 - floor_w));
+        let room = max(color, vec3(0.055)) * shade
+            * mix(vec3(0.64, 0.76, 0.95), vec3(1.0, 0.9, 0.78), lit) * cave.light.x;
+        var light = view_bindings::lights.ambient_color.rgb
+            + in.glow * saturate(dot(N, in.toward));
+        let suns = view_bindings::lights.n_directional_lights;
+        for (var i: u32 = 0u; i < suns; i = i + 1u) {
+            light += view_bindings::lights.directional_lights[i].color.rgb
+                * (saturate(dot(N, view_bindings::lights.directional_lights[i].direction_to_light.xyz)) * 0.318309886);
+        }
+        shown = (color * shade * light + (mineral * shade * lit + room) * (1.0 - cut_top))
+            * view_bindings::view.exposure;
+        shown = select(shown * vec3(1.05, 1.12, 1.20), shown, lit > 0.5);
+    }
+    var out: FragmentOutput;
+    out.color = vec4(shown, 1.0);
+    // The dungeon's fog is linear, and none of its light scatters.
+    @if(DISTANCE_FOG)
+    out.color = linear_fog(view_bindings::fog, out.color, in.place.w, vec3(0.0));
+    // Tone mapping, where the picture has no later pass for it.
+    out.color = main_pass_post_lighting_processing(pbr_input_new(), out.color);
+    return out;
+}
+
+@if(!PREPASS_PIPELINE && !CAVE_PAINT)
 fn echo_mist(p: vec3<f32>) -> vec2<f32> {
     let flow = p * vec3(0.78, 1.12, 0.86) - view_bindings::globals.time * vec3(0.21, 0.14, -0.07);
     let bend = fbm(flow * 0.82 + vec3(4.3, 1.9, 6.1));
@@ -2470,7 +2839,7 @@ fn echo_mist(p: vec3<f32>) -> vec2<f32> {
     return vec2(bank, wisp);
 }
 
-@if(!PREPASS_PIPELINE)
+@if(!PREPASS_PIPELINE && !CAVE_PAINT && !CAVE_PAINTED)
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -2517,7 +2886,22 @@ fn fragment(
             sample = eval_surface(0, pal_a, wp, n, floor_w, 0.5);
         }
     }
-    @else {
+    // A small GPU pays for a blend in every pixel of every styled room, even
+    // where nothing meets: both samples and the contact stay live throughout.
+    // Give each pixel one recipe and let the two rocks interlock instead.
+    @if(CAVE_DIFFUSE && !CAVE_SCULPTED_ONLY) {
+        var share = vec2(0.0);
+        @if(VERTEX_UVS_B) {
+            share = in.uv_b;
+        }
+        let picked = pick_recipe(wp, n, floor_w, share, cross_section);
+        sample = picked.sample;
+        if (picked.second) {
+            active_moss_pal = cave.moss2;
+            active_accent_pal = cave.accent2;
+        }
+    }
+    @if(!CAVE_DIFFUSE && !CAVE_SCULPTED_ONLY) {
         var pass_count = 1;
         var first_mode = mode;
         var first_pal = pal_a;
@@ -2944,81 +3328,18 @@ fn fragment(
             }
         }
     }
+    sample.color *= grounded(wp, floor_w);
+    @if(VERTEX_UVS_A) {
+        sample = dress_tagged(sample, tag, wp, n, cross_section);
+    }
     var color = sample.color;
-    var fleck = sample.fleck;
-    var moss = sample.moss;
+    let fleck = sample.fleck;
+    let moss = sample.moss;
     var wet = sample.wet;
-    var root_slope = sample.root_slope;
+    let root_slope = sample.root_slope;
     var detail_grad = sample.detail_grad;
     var roughness_override = sample.roughness_override;
     var reflectance_override = sample.reflectance_override;
-    // Per-cell ground-contact occlusion at wall-floor junctions so pits,
-    // balconies, and multi-level rooms ground cleanly independent of player elevation.
-    let local_floor_y = floor(wp.y + 0.5) - 0.5;
-    let ground_contact = smoothstep(local_floor_y + 0.36, local_floor_y - 0.04, wp.y) * (1.0 - floor_w);
-    color *= 1.0 - 0.18 * ground_contact;
-    @if(VERTEX_UVS_A) {
-        let cap_tag = tag.x;
-        let inferred_tag = tag.y;
-        let relief_tag = inferred_tag > 0.125 && inferred_tag < 0.375;
-        let is_bark = cap_tag < 0.03125 && relief_tag;
-        if (cap_tag >= 0.03125 && cap_tag <= 0.125 && relief_tag) {
-            // Flat prism normals carry the cleaved faces through the torch lighting.
-            let tip = smoothstep(0.22, 0.85, n.y);
-            color = mix(vec3(0.24, 0.105, 0.33), vec3(0.55, 0.36, 0.67), tip);
-            roughness_override = 0.32;
-            reflectance_override = 0.52;
-            detail_grad = vec3(0.0);
-            root_slope = vec3(0.0);
-            wet = 0.0;
-            moss = 0.0;
-            fleck = 0.0;
-        }
-        if (cap_tag <= 0.125 && inferred_tag > 0.62501) {
-            let iron = inferred_tag > 0.90625;
-            let cover = clamp((inferred_tag - 0.625) * 4.0, 0.0, 1.0);
-            let lengthwise = smoothstep(0.012, 0.050, cap_tag);
-            let upright = vec3(wp.x * 25.0, wp.y * 1.5, wp.z * 25.0);
-            let rail = vec3((wp.x + wp.z) * 1.8, wp.y * 27.0, (wp.x - wp.z) * 3.0);
-            let fibres = vnoise(mix(upright, rail, lengthwise));
-            let wood = mix(vec3(0.12, 0.070, 0.039), vec3(0.34, 0.22, 0.126), fibres);
-            color = mix(color, select(wood, vec3(0.16, 0.17, 0.18), iron), cover);
-            fleck *= 1.0 - cover;
-            wet *= 1.0 - cover;
-            moss *= 1.0 - cover;
-            detail_grad *= 1.0 - cover;
-            root_slope *= 1.0 - cover;
-            roughness_override = mix(select(0.88, roughness_override, roughness_override >= 0.0), select(0.88, 0.56, iron), cover);
-            reflectance_override = mix(select(0.30, reflectance_override, reflectance_override >= 0.0), select(0.24, 0.6, iron), cover);
-        }
-        if (is_bark) {
-            let grain = vnoise(wp * 10.0 + vec3(5.7,2.3,1.9));
-            let fibre = vnoise(wp * vec3(24.0, 6.0, 18.0));
-            color = mix(vec3(0.075,0.043,0.024),vec3(0.29,0.19,0.105),0.64*grain+0.36*fibre);
-            fleck = 0.0;
-            wet = 0.0;
-            moss = 0.0;
-            detail_grad = vec3(0.0);
-            root_slope = vec3(0.0);
-            roughness_override = 0.89;
-            reflectance_override = 0.27;
-        }
-        if (cross_section) {
-            root_slope = vec3(0.0);
-            // Sliced cutaway caps and unobserved/inferred exterior skirts (e.g. the
-            // vertical drop-off below a floor slab) render as neutral solid
-            // cross-section rock rather than decorated interior walls.
-            let cap_strata = fbm(wp * 2.4 + vec3(3.1, 0.0, 5.7));
-            let cap_grain = vnoise(wp * 11.0);
-            color = mix(cave.wall_a.rgb, cave.wall_b.rgb, cap_strata) * (0.36 + 0.16 * cap_grain);
-            wet = 0.0;
-            moss = 0.0;
-            fleck = 0.0;
-            detail_grad = vec3((cap_grain - 0.5) * 0.45, 0.0, (cap_strata - 0.5) * 0.45);
-            roughness_override = 0.90;
-            reflectance_override = 0.28;
-        }
-    }
     let haze_strength = select(cave.wall_a.w, max(cave.wall_a.w, 0.45), mode == 5);
     if (haze_strength > 0.01) {
         // Orthogonal mist overlay softens outlines without erasing underlying material identity.
@@ -3074,11 +3395,15 @@ fn fragment(
     if (coverage < 0.25) {
         // Map memory has texture and shape, but cannot pick up a moving
         // torch, cast a colorful reflection or masquerade as current sight.
-        // Floor the luminance so dark biomes remain clearly legible in memory.
-        let gray = max(dot(color * shade, vec3(0.2126, 0.7152, 0.0722)), 0.24);
-        let value = gray * (0.20 + 0.20 * floor_w);
+        // Lift dark biomes by a constant instead of clamping them: a clamp
+        // turned nearly every rock into the same flat slab, brighter than the
+        // room in sight. A fixed light from above keeps the shape readable.
+        let gray = dot(color * shade, vec3(0.2126, 0.7152, 0.0722));
+        let facing = 0.55 + 0.45 * saturate(dot(pbr_input.N, normalize(vec3(-0.35, 0.80, 0.48))));
+        let value = (0.030 + 0.30 * gray) * facing;
         var remembered: FragmentOutput;
-        remembered.color = main_pass_post_lighting_processing(pbr_input, vec4(vec3(value), 1.0));
+        remembered.color = main_pass_post_lighting_processing(
+            pbr_input, vec4(vec3(0.84, 0.97, 1.20) * value, 1.0));
         return remembered;
     }
 
@@ -3099,9 +3424,7 @@ fn fragment(
                     fbm((wp + vec3(0.0, e, 0.0)) * 4.0) - h0,
                     fbm((wp + vec3(0.0, 0.0, e)) * 4.0) - h0) / e;
     }
-    let bump_scale = select(mix(0.05, 0.03, floor_w), 0.016,
-                            mode == 1 || mode == 2 || mode == 5 || mode == 6 || mode == 7 || mode == 10 || mode == 11);
-    let combined_grad = grad * bump_scale + detail_grad * 0.14 + root_slope * (1.0 - cut_top);
+    let combined_grad = bumped(mode, floor_w, grad, detail_grad) + root_slope * (1.0 - cut_top);
     let tangent_grad = combined_grad - pbr_input.N * dot(combined_grad, pbr_input.N);
     pbr_input.N = normalize(pbr_input.N - tangent_grad);
     if (cave.echo.w > 0.0) {

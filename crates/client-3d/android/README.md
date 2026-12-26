@@ -42,19 +42,38 @@ per game with a `launch.json` naming its scenario and seed.
 ## What does not
 
 - No multi-touch; the camera turns and zooms only through its buttons.
-- The first launch freezes on the title screen for about half a minute while
-  shaders compile. The title says so, but cannot animate during the freeze.
+- The first game of each launch waits until its shaders are compiled, which took
+  about seven seconds after the title appeared. They compile on other threads, so
+  the title stays live. The wait has since gained the shaders for other planes
+  and for fading corpses, and has not been measured on a tablet again.
 - Saves stay on the device; there is no import or export.
 - Each touch logs one "could not set cursor position" error from the window
   library, which has no pointer to move on Android.
 
 ## Measured
 
-These historical Fire HD 10 measurements used the `low` profile and a
-server on another machine. The current default checks the player's cloak
-every frame and staggers distant idle NPCs. Small idle swings can reuse
-the previous fit within a quarter render pixel. Use `low,cloaks=2` to
-schedule one wearer every two frames as in the earlier build.
+These Fire HD 10 measurements used debug builds with the default `low` profile,
+seed 7, playing alone and standing still. The frame rate is the mean of the
+client's two-second reports. The last column comes from SurfaceFlinger and counts
+the frames that stayed on screen for exactly one 60 Hz refresh.
+
+| Scene | Frame rate | Picture scale | One refresh |
+| --- | --- | --- | --- |
+| `rogue`, start | 60 fps | 50% | 100% |
+| `peaceful-menagerie`, 27 creatures | 48 to 60 fps in the first 20 seconds, then 56 to 60 for two minutes | 40% to 42.5% | 91% at the end |
+
+Both ran at 30 fps or less before. The menagerie sits at the edge of what fits,
+so it misses some refreshes, but it no longer falls back to 30 fps. In the mob
+arena, 14 taps on Wait 0.4 seconds apart gave 14 turns at 60 fps.
+
+Drawing each stage of a menagerie frame several more times put a price on it at
+40% scale: about 7.5 ms for solid surfaces, 2.1 ms to finish the picture, 0.5 ms
+for the interface and 0.3 ms for transparent surfaces. The frame took about
+16 ms, so some of its time belongs to no single stage. Letting one frame's
+vertex work overlap the last frame's pixels, by dropping `wgpu`'s wait between
+submissions, gained nothing measurable. Neither did a fifth fewer creature triangles.
+
+Older measurements used a server on another machine:
 
 | Scene | Frame rate |
 | --- | --- |
@@ -67,10 +86,19 @@ a second.
 
 ## Adaptive resolution checks
 
-The low profile starts at half the screen width and height. Every two
-seconds the client checks mean frame time. Above 35 ms it removes five
+The low profile starts at half the screen width and height and holds each frame
+for one refresh. Every two seconds the client checks mean frame time. A trial
+that misses shrinks the picture, straight to the smallest above 22 ms. Once a
+pace has lasted ten seconds, it takes two slow checks in a row. The limit is
+17 ms, about one missed refresh in fifty, or 18.4 ms at the smallest picture, where a few misses still look better
+than half the frames. If that fails too, frames are held for two refreshes at the
+selected scale. The client tries one refresh again after a minute, or after four
+seconds if the scene has become a fifth lighter.
+
+With two refreshes, or with `refreshes=off`, a mean above 35 ms removes five
 percentage points of the requested scale, or ten at 40 ms and above.
-It ignores loading windows above 100 ms and lets the surface settle for
+It ignores one loading window above 100 ms, but a second in a row counts as
+slow, because a scene that is always that slow needs the help most. It lets the surface settle for
 350 ms after a resize before sampling again. The default can render at
 50%, 47.5%, 45%, 42.5% or 40% of native width. Touch targets retain
 their logical size.
@@ -83,7 +111,7 @@ wait before the next attempt, up to two minutes.
 
 To check on a device, use `TOR_RENDER_PROFILE=low TOR_RENDER_REPORT=5`
 in a live session. Watch the `Render scale now` messages for at least a
-minute. A 36 ms window at 45% should lead to 42.5%. If a subsequent
+minute. With `refreshes=off`, a 36 ms window at 45% should lead to 42.5%. If a subsequent
 45% trial fails, the first correction should return to 42.5%. Check
 the HUD after the transition and verify that tapping the map control
 still opens the map. Use `low,adaptive=off,scale=0.45` to isolate
@@ -104,6 +132,22 @@ The two packed runs measured 27.58 and 27.50 FPS. Intervals lasting at
 least three refreshes fell from 428 of 1,715 to 338 of 1,763. The 95th
 percentile remained near 50 ms. The extra channels cost 768 KiB.
 
+### Styled rock
+
+The `rogue` scenario draws themed rooms and `rogue-exploration` plain rock.
+These debug builds stood still at the seed 7 start with 50% scale and
+`adaptive=off`. Each figure is one run's steady two-second reports.
+
+| Rock shader | Scenario | FPS |
+| --- | --- | --- |
+| Blends two surfaces in every pixel | `rogue` | 5.9 to 6.1 |
+| One surface per pixel | `rogue` | 26.5 to 26.6 |
+| A pipeline for each surface | `rogue` | 30.3 to 30.6 |
+| Plain rock, unchanged | `rogue-exploration` | 37.9 to 38.1 |
+
+Title-screen compilation took 9 seconds with the shared pipelines and 20
+with one for each surface, so the shared one-surface shader is the default.
+
 ## Workarounds to revisit
 
 - **Surface size.** A smaller picture is drawn by shrinking the window's
@@ -114,6 +158,14 @@ percentile remained near 50 ms. The extra channels cost 768 KiB.
 - **Thread pinning.** The game and render threads are kept on the fastest
   cores through `sched_setaffinity`. Without it, about one frame in six misses
   its deadline instead of one in twenty-five.
+- **Speed hint.** Both threads also ask the scheduler for full speed through
+  `sched_setattr`. They sleep through part of each frame, so the processor looks
+  idle. Once background model building ended, about 18 seconds into the
+  menagerie, Android dropped the small cores from 2.0 to 0.5 GHz and frames
+  went from 16.7 to 20 ms at any picture scale. Keeping a small core busy from
+  outside undid that, and so does the hint. Half strength does not. The effect on
+  battery life has not been measured. Android 12 has a supported interface for
+  this, which could replace the hint.
 - **Startup splash.** The desktop client shows its splash from a second
   process, which Android cannot start; the splash is skipped there.
 

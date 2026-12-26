@@ -772,7 +772,7 @@ mod tests {
                         "spectral train must have coherent core and lower-density fringe: {samples:?}"
                     );
                 } else {
-                    assert!(colors.iter().all(|c| c[3] == 1.0));
+                    assert!(colors.iter().all(|c| c[3] >= 1.0), "solid cloth");
                 }
                 points.clone()
             };

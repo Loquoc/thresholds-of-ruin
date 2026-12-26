@@ -1,6 +1,6 @@
 //! Reconcile disclosed views into render entities.
 use super::*;
-mod plane_echoes;
+pub(crate) mod plane_echoes;
 use std::time::Instant;
 use tor_client_3d_model::ItemSurface;
 #[cfg(test)]
@@ -432,6 +432,7 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
     for entity in game.items.drain(..) {
         commands.entity(entity).try_despawn();
     }
+    game.ground.clear();
     for (_, body) in game.corpses.drain() {
         commands.entity(body.entity).try_despawn();
     }
@@ -439,6 +440,8 @@ fn align(commands: &mut Commands, game: &mut Game, view: &View) {
         commands.entity(body.entity).try_despawn();
     }
     game.cave = CaveWorld::default();
+    game.terrain_built = None;
+    game.pending_chunks.clear();
     game.door_leaves.clear();
     game.pending.clear();
     game.revealed_deaths.clear();
@@ -568,6 +571,45 @@ fn roof_edges(
     (lips, high_walls)
 }
 
+/// The chart the terrain was last built from: everything `build_cells` reads.
+pub(crate) struct BuiltTerrain {
+    offset: IVec3,
+    /// Cells pinned for items are only ever added, so their number tells.
+    pinned: usize,
+    feet: Position,
+    visible: Vec<tor_protocol::CellView>,
+    memory: Vec<tor_protocol::RememberedMapCell>,
+    atmosphere: Option<tor_protocol::AtmosphereView>,
+    cell_styles: Vec<tor_protocol::AtmosphereView>,
+    object_models: std::collections::BTreeMap<Position, ItemModel>,
+}
+
+impl BuiltTerrain {
+    fn of(view: &View, offset: IVec3, pinned: usize) -> Self {
+        Self {
+            offset,
+            pinned,
+            feet: view.feet,
+            visible: view.visible.clone(),
+            memory: view.memory.clone(),
+            atmosphere: view.atmosphere.clone(),
+            cell_styles: view.cell_styles.clone(),
+            object_models: view.object_models.clone(),
+        }
+    }
+
+    fn shows(&self, view: &View, offset: IVec3, pinned: usize) -> bool {
+        self.offset == offset
+            && self.pinned == pinned
+            && self.feet == view.feet
+            && self.visible == view.visible
+            && self.memory == view.memory
+            && self.atmosphere == view.atmosphere
+            && self.cell_styles == view.cell_styles
+            && self.object_models == view.object_models
+    }
+}
+
 fn build_cells(
     commands: &mut Commands,
     game: &mut Game,
@@ -577,13 +619,25 @@ fn build_cells(
     cave_materials: &mut Assets<CaveMaterial>,
     view: &View,
 ) {
+    let pins = game.cave.pin_items(
+        view.items
+            .iter()
+            .map(|item| bevy_cell(ivec(item.position) + game.offset)),
+    );
+    // Most views in a fight move only creatures. The chart they stand in is
+    // compared as a whole before any of it is hashed again.
+    let pinned = pins.len();
+    if game
+        .terrain_built
+        .as_ref()
+        .is_some_and(|built| built.shows(view, game.offset, pinned))
+    {
+        return;
+    }
     let mut solids = HashMap::new();
     let mut open = HashMap::new();
-    let mut blocked: HashSet<IVec3> = view
-        .items
-        .iter()
-        .map(|i| bevy_cell(ivec(i.position) + game.offset))
-        .collect();
+    let mut blocked = pins.clone();
+    game.terrain_built = Some(BuiltTerrain::of(view, game.offset, pinned));
     let feet_z = view.feet.z;
     let (roof_lips, high_walls) = roof_edges(view, game.offset);
     let mut wanted: HashMap<IVec3, tor_client_3d_model::Terrain<'_>> = HashMap::new();
@@ -747,7 +801,14 @@ fn build_cells(
     dirty.extend(game.cave.update_cutaway(feet_z + game.offset.z, roof_lips));
     dirty.extend(game.cave.update_styles(cell_styles, face_styles));
     let count = dirty.len();
-    rebuild_chunks(commands, game, palette, meshes, cave_materials, dirty);
+    game.pending_chunks.extend(dirty);
+    if game.chunks.is_empty() {
+        // Nothing is drawn yet: show the first scene whole.
+        if let Some(atlas) = &mut palette.atlas {
+            atlas.clear();
+        }
+        publish_chunks(commands, game, palette, meshes, cave_materials, usize::MAX);
+    }
     if props::profile_builds() {
         eprintln!(
             "3d_cave_update blockers={} chunks={count} ms={:.3}",
@@ -963,6 +1024,94 @@ fn leaf_rotation(open: bool) -> Quat {
     Quat::from_rotation_y(if open { -1.5 } else { 0.0 })
 }
 
+/// Rebuild waiting rock over the next frames. Entering a room can change
+/// dozens of chunks at once, and one frame that meshed them all would hold up
+/// the step that revealed them.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stream_chunks(
+    mut commands: Commands,
+    mut game: ResMut<Game>,
+    mut palette: ResMut<Palette>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut cave_materials: ResMut<Assets<CaveMaterial>>,
+) {
+    if game.pending_chunks.is_empty() {
+        return;
+    }
+    // One batch for the pool, so a frame costs about one chunk per thread.
+    let limit = bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default)
+        .thread_num()
+        .clamp(2, 8);
+    publish_chunks(
+        &mut commands,
+        &mut game,
+        &mut palette,
+        &mut meshes,
+        &mut cave_materials,
+        limit,
+    );
+}
+
+/// Rebuild up to `limit` waiting chunks, the nearest to the character first.
+/// Each is meshed from the cave as it is known now, however long it waited.
+fn publish_chunks(
+    commands: &mut Commands,
+    game: &mut Game,
+    palette: &mut Palette,
+    meshes: &mut Assets<Mesh>,
+    cave_materials: &mut Assets<CaveMaterial>,
+    limit: usize,
+) {
+    let feet = crate::cave::chunk_of(bevy_cell(game.feet_world));
+    let mut waiting: Vec<_> = game.pending_chunks.iter().copied().collect();
+    waiting.sort_unstable_by_key(|chunk| {
+        let away = *chunk - feet;
+        (away.length_squared(), away.to_array())
+    });
+    waiting.truncate(limit);
+    for chunk in &waiting {
+        game.pending_chunks.remove(chunk);
+    }
+    rebuild_chunks(commands, game, palette, meshes, cave_materials, &waiting);
+}
+
+/// Give a rebuilt chunk's rock its places on the atlas.
+fn place_rock(
+    palette: &mut Palette,
+    materials: &mut Assets<CaveMaterial>,
+    chunk: IVec3,
+    (floor, cut): (f32, Option<f32>),
+    built: &mut crate::cave::ChunkMeshes,
+) {
+    use std::hash::BuildHasher;
+    let mut rock: Vec<(u64, Handle<CaveMaterial>, &mut Mesh)> = Vec::new();
+    let hasher = bevy::platform::hash::FixedHasher;
+    if let Some(mesh) = &mut built.rock {
+        rock.push((0, palette.cave_mat.clone(), mesh));
+    }
+    for (surface, mesh) in &mut built.styled_rock {
+        let material = palette.surface_mat(*surface, materials);
+        rock.push((hasher.hash_one(*surface), material, mesh));
+    }
+    for (key, mesh) in &mut built.mixed_rock {
+        let material = palette.mixed_mat(*key, materials);
+        rock.push((hasher.hash_one(*key), material, mesh));
+    }
+    let mut pieces: Vec<_> = rock
+        .iter_mut()
+        .filter_map(|(surface, material, mesh)| {
+            Some(crate::cave::atlas::Piece {
+                surface: *surface,
+                params: &materials.get(&*material)?.extension.params,
+                mesh,
+            })
+        })
+        .collect();
+    if let Some(atlas) = &mut palette.atlas {
+        atlas.place(chunk, floor, cut, &mut pieces);
+    }
+}
+
 /// Rebuild the cave meshes of changed chunks: rock, crystals and their light.
 fn rebuild_chunks(
     commands: &mut Commands,
@@ -970,10 +1119,15 @@ fn rebuild_chunks(
     palette: &mut Palette,
     meshes: &mut Assets<Mesh>,
     cave_materials: &mut Assets<CaveMaterial>,
-    dirty: HashSet<IVec3>,
+    dirty: &[IVec3],
 ) {
-    let dirty: Vec<_> = dirty.into_iter().collect();
-    game.cave.build_chunks(&dirty, |chunk, built| {
+    // The surface underfoot, where damp and plinths rise from.
+    let floor = bevy_cell(game.feet_world).y as f32 - 0.5;
+    let cut = game.cave.cut_height();
+    game.cave.build_chunks(dirty, |chunk, mut built| {
+        if palette.atlas.is_some() {
+            place_rock(palette, cave_materials, chunk, (floor, cut), &mut built);
+        }
         if let Some(entity) = game.chunks.remove(&chunk) {
             commands.entity(entity).despawn();
         }
@@ -1768,13 +1922,14 @@ fn lying_yaw(game: &Game, at: Vec3) -> f32 {
 /// Undropped bodies settle before fading. A disclosed corpse instead keeps
 /// the fallen rig as its persistent, selectable item presentation.
 const CORPSE_FADE_SECS: f32 = 2.5;
+const FADE_STEPS: f32 = 20.0;
 
 pub(super) fn tend_the_dead(
     mut commands: Commands,
     time: Res<Time>,
     mut game: ResMut<Game>,
     animations: Query<(&Anim, Has<creatures::Rig>)>,
-    fading: Query<(), With<lighting::CorpseOpacity>>,
+    fading: Query<&lighting::CorpseOpacity>,
     pace: Option<Res<crate::playback::Pace>>,
 ) {
     let dt = crate::playback::Pace::of(pace, time.delta_secs());
@@ -1810,11 +1965,18 @@ pub(super) fn tend_the_dead(
             commands.entity(body.entity).despawn();
             return false;
         }
-        if dt > 0.0 || !fading.contains(body.entity) {
-            commands
-                .entity(body.entity)
-                .insert(lighting::CorpseOpacity(1.0 - progress));
+        // Every step rewrites each material the body wears.
+        let step = (progress * FADE_STEPS - 1e-3).ceil().max(1.0);
+        let opacity = 1.0 - step / FADE_STEPS;
+        if fading
+            .get(body.entity)
+            .is_ok_and(|shown| shown.0 == opacity)
+        {
+            return true;
         }
+        commands
+            .entity(body.entity)
+            .insert(lighting::CorpseOpacity(opacity));
         true
     });
 }
@@ -1872,6 +2034,45 @@ pub(crate) fn ground_item_spread(index: u32, count: u32) -> Vec3 {
     }
 }
 
+/// What one ground model stands for, across views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum GroundKey {
+    Item(tor_protocol::ItemTarget),
+    Pile(IVec3),
+}
+
+/// Everything a ground model was built from.
+#[derive(Clone, Debug, PartialEq)]
+struct GroundLook {
+    kinds: Vec<(ItemModel, ItemSurface)>,
+    position: Vec3,
+}
+
+pub(super) struct GroundModel {
+    entity: Entity,
+    look: GroundLook,
+}
+
+/// Reuse the model already lying there when nothing about it changed.
+fn keep_or_spawn(
+    commands: &mut Commands,
+    lying: &mut HashMap<GroundKey, GroundModel>,
+    key: GroundKey,
+    look: GroundLook,
+    spawn: impl FnOnce(&mut Commands) -> Entity,
+) -> GroundModel {
+    if let Some(old) = lying.remove(&key) {
+        if old.look == look {
+            return old;
+        }
+        commands.entity(old.entity).despawn();
+    }
+    GroundModel {
+        entity: spawn(commands),
+        look,
+    }
+}
+
 fn build_items(
     commands: &mut Commands,
     game: &mut Game,
@@ -1879,9 +2080,10 @@ fn build_items(
     meshes: &mut Assets<Mesh>,
     view: &View,
 ) {
-    for entity in game.items.drain(..) {
-        commands.entity(entity).despawn();
-    }
+    // Loose items rarely change between two turns. Keep the model of each one
+    // that still lies as it did, and build only what is new.
+    game.items.clear();
+    let mut lying = std::mem::take(&mut game.ground);
     for body in &mut game.dying {
         body.holds = false;
         // Keep dying/fallen bodies shaded by their cell's actual visibility instead of
@@ -1998,35 +2200,51 @@ fn build_items(
         let pile_kinds = &kinds_by_cell[&at];
         if pile_kinds.len() > crate::pile_picker::SMALL_PILE_LIMIT {
             if piled.insert(at) {
-                let entity = spawn_ground_pile(
-                    commands,
-                    library,
-                    meshes,
-                    pile_kinds,
-                    stand_on(&game.cave, at),
-                );
-                commands.entity(entity).insert((
-                    lit,
-                    crate::picking::Pick(tor_client_3d_model::Focus::Cell(item.position)),
+                let look = GroundLook {
+                    kinds: pile_representatives(pile_kinds),
+                    position: stand_on(&game.cave, at),
+                };
+                let entity = keep_or_spawn(commands, &mut lying, GroundKey::Pile(at), look, |c| {
+                    spawn_ground_pile(c, library, meshes, pile_kinds, stand_on(&game.cave, at))
+                });
+                lit.apply(commands, entity.entity);
+                // A pile's cell is named in the observer's frame, which moves.
+                commands.entity(entity.entity).insert(crate::picking::Pick(
+                    tor_client_3d_model::Focus::Cell(item.position),
                 ));
-                game.items.push(entity);
+                game.items.push(entity.entity);
+                game.ground.insert(GroundKey::Pile(at), entity);
             }
             continue;
         }
-        let entity = spawn_ground_item(
-            commands,
-            library,
-            meshes,
-            item.model,
-            item.surface,
-            stand_on(&game.cave, at) + spread,
-            angle,
-        );
-        commands.entity(entity).insert((
-            lit,
-            crate::picking::Pick(tor_client_3d_model::Focus::Item(item.id)),
-        ));
-        game.items.push(entity);
+        let position = stand_on(&game.cave, at) + spread;
+        let look = GroundLook {
+            kinds: vec![(item.model, item.surface)],
+            position,
+        };
+        let key = GroundKey::Item(item.id);
+        let entity = keep_or_spawn(commands, &mut lying, key, look, |c| {
+            let entity = spawn_ground_item(
+                c,
+                library,
+                meshes,
+                item.model,
+                item.surface,
+                position,
+                angle,
+            );
+            c.entity(entity)
+                .insert(crate::picking::Pick(tor_client_3d_model::Focus::Item(
+                    item.id,
+                )));
+            entity
+        });
+        lit.apply(commands, entity.entity);
+        game.items.push(entity.entity);
+        game.ground.insert(key, entity);
+    }
+    for (_, gone) in lying {
+        commands.entity(gone.entity).despawn();
     }
     prune_corpses(commands, game, &seen_corpses);
 }
@@ -2157,6 +2375,31 @@ pub(crate) fn studio_lights(commands: &mut Commands) {
     );
 }
 
+/// Where a studio light stands while the camera faces north.
+#[derive(Component)]
+pub(super) struct StudioLight(Vec3);
+
+/// Keep the figures lit for the camera as it turns around them. Without this,
+/// a view from the far side sees only faces turned away from every light. A
+/// light that casts mapped shadows stays put, or its shadows would swing.
+pub(super) fn turn_studio_lights(
+    rig: Res<CameraRig>,
+    mut turned: Local<Option<f32>>,
+    mut lights: Query<(&StudioLight, &DirectionalLight, &mut Transform)>,
+) {
+    if turned.is_some_and(|yaw| (yaw - rig.yaw).abs() < 0.002) || lights.is_empty() {
+        return;
+    }
+    *turned = Some(rig.yaw);
+    let turn = Quat::from_rotation_y(-rig.yaw);
+    for (light, directional, mut transform) in &mut lights {
+        if !directional.shadow_maps_enabled {
+            *transform =
+                Transform::from_translation(turn * light.0).looking_at(Vec3::ZERO, Vec3::Y);
+        }
+    }
+}
+
 pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades: usize) {
     for (color, lux, from, shadows) in [
         (
@@ -2179,6 +2422,7 @@ pub(super) fn studio_lights_with_cascades(commands: &mut Commands, num_cascades:
         ),
     ] {
         let mut light = commands.spawn((
+            StudioLight(from),
             DirectionalLight {
                 color,
                 illuminance: lux,
@@ -2442,6 +2686,7 @@ mod residency_tests {
             mixed_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
+            atlas: None,
         });
         world.insert_resource(materials);
         world.insert_resource(meshes);
