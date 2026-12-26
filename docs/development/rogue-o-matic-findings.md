@@ -4009,6 +4009,30 @@ Staying is kept as a correction that costs nothing measurable. The other two rul
 dropped. In the first set, 96 of 105 longer circling stretches took no blow, and 11 were
 followed by death within 60 decisions. That leaves little for a better circle to save.
 
+### Running from a second monster, and running onto new ground
+
+Most deaths involve company. In 480 recorded games, fights with one foe within three squares
+ended in death 1.4% of the time, with two 11%, and with three or more 24%. Fights with two
+or more foes account for 252 of 463 deaths, and in 187 of those the second foe arrived later.
+
+Health when the second foe arrives matters most. At half Health or less 66% died; above
+that, 10%. Between 50% and 85% Health, players who mostly ran died in 25% of cases and those
+who mostly fought in 13%. The bot tends to run from the harder fights, so this does not
+show that fighting is safer.
+
+Runs at half Health or less onto unexplored ground ended in death within 30 decisions 48% of
+the time, against 29% on known ground. New ground is often the last option left, so this
+comparison is confounded too. Two variants of the flight planner tested it. One charged more
+for ending a run at unexplored ground the more Health the player had. The other let a player at
+half Health or less use it only when nothing else worked.
+
+| Paired difference in mean deepest floor | Seeds 108001 to 108120 | Seeds 109001 to 109120 | All 240 |
+| --- | --- | --- | --- |
+| Dearer unexplored ground | +0.33 ± 0.25 | +0.06 ± 0.29 | +0.20 ± 0.19 |
+| Unexplored ground last when hurt | -0.12 ± 0.05 | +0.30 ± 0.22 | +0.09 ± 0.11 |
+
+Neither gain held on both sets, so neither was adopted.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
