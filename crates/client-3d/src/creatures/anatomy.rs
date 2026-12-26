@@ -468,6 +468,9 @@ impl RiderArms {
 /// in their recipes; changing those does not require reconstructing anatomy.
 #[derive(Clone, Copy)]
 pub(super) struct HumanoidBody {
+    /// A skeletal wearer has its own load-bearing surface, not flesh
+    /// disguised by a particular costume.
+    pub skeletal: bool,
     pub woman: bool,
     pub build: f32,
     pub profile: BuildProfile,
@@ -874,6 +877,7 @@ impl HumanoidBody {
         };
         let organic_legs = look.v.woman && !matches!(look.style, Style::Guardian | Style::Yeti);
         Self {
+            skeletal: look.model == super::CreatureModel::Skeleton,
             woman: look.v.woman,
             build,
             profile,
@@ -949,6 +953,15 @@ impl HumanoidBody {
                     )
                 },
             ),
+        }
+    }
+
+    /// The socket belongs to the anatomy, not the size of its current glove.
+    pub fn grip_scale(self) -> f32 {
+        if self.skeletal {
+            1.0
+        } else {
+            HAND_SCALE
         }
     }
 

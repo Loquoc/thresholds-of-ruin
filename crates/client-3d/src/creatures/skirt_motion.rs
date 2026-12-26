@@ -408,6 +408,8 @@ pub(super) struct ReliefLegs {
     pub ankle_y: f32,
     pub knee: [Vec3; 2],
     pub ankle: [Vec3; 2],
+    /// Inverse of actual posed shin frames, needed only by an armored relief panel.
+    pub hip_to_shin: Option<[Affine3A; 2]>,
 }
 
 impl ReliefLegs {
@@ -431,6 +433,53 @@ impl ReliefLegs {
     }
 }
 
+/// A conservative local-space cop and wing envelope derived from the
+/// same geometry used for the rendered plate. Only long armored relief
+/// panels acquire this dependency.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct KneeContact {
+    pub cop: (Vec3, Vec3),
+    pub wing: (Vec3, Vec3),
+    pub margin: f32,
+}
+
+impl KneeContact {
+    /// Return the far intersection of an outward ray with a posed ellipsoid.
+    /// A point already beyond it needs no displacement. A point on the
+    /// inner side of the plate must escape the visible outer surface.
+    fn exit(point: Vec3, out: Vec3, center: Vec3, radii: Vec3, frame: Affine3A) -> f32 {
+        let from = (frame.transform_point3(point) - center) / radii;
+        let dir = frame.transform_vector3(out) / radii;
+        let a = dir.length_squared();
+        let b = from.dot(dir);
+        let c = from.length_squared() - 1.0;
+        let discriminant = b * b - a * c;
+        if a <= 1e-12 || discriminant <= 0.0 {
+            return 0.0;
+        }
+        ((-b + discriminant.sqrt()) / a).max(0.0)
+    }
+
+    fn clearance(self, point: Vec3, frames: [Affine3A; 2]) -> Vec3 {
+        let out = point.with_y(0.).normalize_or_zero();
+        if out == Vec3::ZERO {
+            return point;
+        }
+        let mut depth = 0.0_f32;
+        for (i, frame) in frames.into_iter().enumerate() {
+            let wing_center = self.wing.0 * Vec3::new(if i == 0 { 1. } else { -1. }, 1., 1.);
+            for (center, radii) in [self.cop, (wing_center, self.wing.1)] {
+                depth = depth.max(Self::exit(point, out, center, radii, frame));
+            }
+        }
+        if depth > 0.0 {
+            point + out * (depth + self.margin)
+        } else {
+            point
+        }
+    }
+}
+
 /// How a long garment yields around its posed knees and shins.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LegRelief {
@@ -439,6 +488,7 @@ pub(super) struct LegRelief {
     upper_gain: f32,
     lower_gain: f32,
     follow_at_rest: bool,
+    knee_contact: Option<KneeContact>,
 }
 
 impl LegRelief {
@@ -451,6 +501,7 @@ impl LegRelief {
         upper_gain: 1.10,
         lower_gain: 1.04,
         follow_at_rest: false,
+        knee_contact: None,
     };
     pub const FITTED: Self = Self {
         seam: 0.012,
@@ -458,6 +509,7 @@ impl LegRelief {
         upper_gain: 1.22,
         lower_gain: 1.10,
         follow_at_rest: false,
+        knee_contact: None,
     };
 
     // Narrow, closed skirts meet the knees even in a relaxed stance.
@@ -470,6 +522,17 @@ impl LegRelief {
     /// Give the thighs the same clearance as a closed skirt, but avoid
     /// dragging the whole split hem forward with each shin.
     pub const CLOSE_SPLIT: Self = Self::CLOSE.with_hem_yield(0.60);
+
+    pub fn with_knee_contact(self, knee_contact: KneeContact) -> Self {
+        Self {
+            knee_contact: Some(knee_contact),
+            ..self
+        }
+    }
+
+    pub fn has_knee_contact(self) -> bool {
+        self.knee_contact.is_some()
+    }
 
     pub fn pose_weight(self, travel: f32) -> f32 {
         if self.follow_at_rest {
@@ -501,10 +564,15 @@ impl LegRelief {
         let upper = animation::ease((-self.seam - point.y) / self.upper_span) * (1.0 - hanging);
         let side = animation::ease((out.x + 0.125) / 0.25);
         let near = pressure[0] * side + pressure[1] * (1.0 - side);
-        point
+        let moved = point
             + out
                 * (pressure[0].max(pressure[1]) * hanging * self.lower_gain
-                    + near * upper * self.upper_gain)
+                    + near * upper * self.upper_gain);
+        if let (Some(contact), Some(frames)) = (self.knee_contact, legs.hip_to_shin) {
+            contact.clearance(moved, frames)
+        } else {
+            moved
+        }
     }
 }
 
@@ -840,6 +908,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.13; 2],
             ankle: [Vec3::Z * 0.09; 2],
+            hip_to_shin: None,
         };
         for anchored in [true, false] {
             let mut meshes = Assets::<Mesh>::default();
@@ -921,6 +990,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.2; 2],
             ankle: [Vec3::Z * 0.12; 2],
+            hip_to_shin: None,
         };
         let fit = |panel: &mut Panel, meshes: &mut Assets<Mesh>, shift, relief, tolerance| {
             place(
@@ -1010,6 +1080,24 @@ mod tests {
                 rig.skirt_layers.len() >= 2,
                 "preserve the original skirt under armour"
             );
+            let shared = rig
+                .hip_garments
+                .iter()
+                .find(|panel| panel.entity == rig.skirt_layers[0])
+                .and_then(Panel::leg_relief)
+                .expect("outer relief");
+            assert!(
+                shared.has_knee_contact(),
+                "{model:?}: the stack has knee armor"
+            );
+            assert_eq!(
+                LegRelief {
+                    knee_contact: None,
+                    ..shared
+                },
+                profile,
+                "{model:?}: retain the authored common pressure profile"
+            );
             for (index, &layer) in rig.skirt_layers[..2].iter().enumerate() {
                 let panel = rig
                     .hip_garments
@@ -1018,8 +1106,8 @@ mod tests {
                     .expect("moving layer");
                 assert_eq!(
                     panel.motion,
-                    PanelMotion::Relief(profile),
-                    "{model:?}: every directly stacked layer must follow the same relief"
+                    PanelMotion::Relief(shared),
+                    "{model:?}: every directly stacked layer must follow the same relief, including posed armor contact"
                 );
                 assert_eq!(
                     panel.belt.is_some(),
@@ -1119,6 +1207,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.129 * weight, Vec3::Z * 0.089 * weight],
             ankle: [Vec3::Z * 0.04 * weight; 2],
+            hip_to_shin: None,
         };
         let knee = Vec3::new(0.08, -0.35, 0.13);
         assert!(profile.clearance(knee, legs).z > knee.z + 0.08);
@@ -1135,6 +1224,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::ZERO; 2],
             ankle: [Vec3::ZERO; 2],
+            hip_to_shin: None,
         };
         let stepping = ReliefLegs {
             knee: [Vec3::new(0.0, 0.05, 0.18), Vec3::NEG_Z * 0.12],
@@ -1836,4 +1926,29 @@ mod tests {
             assert!(panel.last.is_none());
         }
     }
+}
+
+#[test]
+fn knee_contact_ray_exit_tracks_the_full_posed_shin_frame() {
+    let pose = Affine3A::from_rotation_translation(
+        Quat::from_rotation_y(0.55) * Quat::from_rotation_x(0.31),
+        Vec3::new(0.12, -0.34, 0.18),
+    );
+    let center = Vec3::new(0., 0., 0.03);
+    let radii = Vec3::new(0.07, 0.07, 0.06);
+    let world_center = pose.transform_point3(center);
+    let direction = pose.transform_vector3(Vec3::Z);
+    let point = world_center - direction * 0.1;
+    let distance = KneeContact::exit(point, direction, center, radii, pose.inverse());
+    assert!((distance - 0.16).abs() < 1e-5);
+    let outside = world_center + direction * 0.08;
+    assert_eq!(
+        KneeContact::exit(outside, direction, center, radii, pose.inverse()),
+        0.
+    );
+    let beside = world_center + pose.transform_vector3(Vec3::X) * 0.2;
+    assert_eq!(
+        KneeContact::exit(beside, direction, center, radii, pose.inverse()),
+        0.
+    );
 }

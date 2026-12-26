@@ -504,9 +504,28 @@ pub(super) fn spawn(
                     let station =
                         -(original_lower - Vec3::new(0.0, 0.04, pelvis.z + 0.03)).dot(down);
                     let lower = original_lower + Vec3::Z * fold_shift(&folds[0], station);
-                    if let Some((center, normal)) = loincloth_ring_mount(body, waist_support, lower)
-                    {
-                        p.metal.torus(center, normal, 0.035, 0.01, 14, 4, ring);
+                    if let Some(mount) = loincloth_ring_mount(body, waist_support, lower) {
+                        p.metal
+                            .torus(mount.center, mount.normal, 0.035, 0.01, 14, 4, ring);
+                        if let Some([belt, tube]) = mount.hanger {
+                            // Sewn leather tab meets the actual belt and loops into
+                            // the upper tube. The ring itself remains rigid.
+                            let along = (tube - belt).normalize();
+                            let length = belt.distance(tube);
+                            p.satin.extrude(
+                                &[
+                                    Vec2::new(-0.014, -0.003),
+                                    Vec2::new(0.014, -0.003),
+                                    Vec2::new(0.010, length + 0.004),
+                                    Vec2::new(-0.010, length + 0.004),
+                                ],
+                                belt,
+                                Vec3::X,
+                                along,
+                                0.006,
+                                edge,
+                            );
+                        }
                     } else {
                         // A failed fit is visible and diagnosable, never a floating substitute.
                         warn!("Loincloth ring fit rejected for build {b}, lower={lower:?}");
@@ -636,12 +655,10 @@ pub(super) fn spawn(
     }
     if let Some(trim) = details.shoulder_discs {
         // Bronze discs on the shoulders.
-        for (arm, side) in [(J::ArmL, 1.0f32), (J::ArmR, -1.0)] {
-            if let Some(joint) = kit.rig.joint(arm) {
-                kit.attach(joint, Transform::IDENTITY, &format!("disc{side}"), |p| {
-                    ornament_parts::shoulder_disc(p, side, b, trim);
-                });
-            }
+        for (grip, side) in [(GripSide::Left, 1.0f32), (GripSide::Right, -1.0)] {
+            kit.fitted_arm_part(grip, &format!("disc{side}"), |p, support| {
+                ornament_parts::fitted_shoulder_disc(p, support, side, b, trim);
+            });
         }
     }
 
@@ -732,11 +749,17 @@ fn original_ring_contact(body: HumanoidBody) -> Vec3 {
     Vec3::new(0.0, 0.025, body.pelvis_radii().z + 0.03 + 0.015 * 0.12) + cloth_normal * 0.006
 }
 
+struct RingMount {
+    center: Vec3,
+    normal: Vec3,
+    hanger: Option<[Vec3; 2]>,
+}
+
 fn loincloth_ring_mount(
     body: HumanoidBody,
     waist: &crate::sdf::Sculpt,
     lower: Vec3,
-) -> Option<(Vec3, Vec3)> {
+) -> Option<RingMount> {
     let scale = storybook_part(Plan::Biped, J::Torso);
     let upper = |height: f32| {
         // Query in torso-local coordinates, then restore the actual joint offset.
@@ -744,14 +767,19 @@ fn loincloth_ring_mount(
         let point = waist_parts::point(body, waist, unscaled_height, 0.0, 0.003);
         (point - body.torso) * scale + body.torso
     };
-    let mut low = 0.065;
-    let mut high = 0.095;
-    if upper(low).distance(lower) > 0.07 || upper(high).distance(lower) < 0.07 {
-        warn!(
-            "Loincloth ring bracket rejected: lower={lower:?}, spans=[{}, {}]",
-            upper(low).distance(lower),
-            upper(high).distance(lower)
-        );
+    // The belt band owns its supported height interval. A thicker equipped
+    // torso may require a lower contact than the native garment, but the
+    // ring must still bridge the same two actual surfaces at its fixed radius.
+    let belt_height = |height: f32| body.torso.y + (height - body.torso.y) * scale.y;
+    let mut low = belt_height(BELT_BOTTOM_Y);
+    let mut high = belt_height(BELT_TOP_Y);
+    if upper(low).distance(lower) > 0.07 {
+        // When an outer garment pushes the cloth farther from the belt than
+        // the diameter, a fitted leather hanger bridges the extra distance.
+        // Its root is on the actual belt, not on an offset from the body.
+        return ring_with_hanger(lower, upper(belt_height(BELT_CENTER_Y)));
+    }
+    if upper(high).distance(lower) < 0.07 {
         return None;
     }
     for _ in 0..24 {
@@ -766,7 +794,26 @@ fn loincloth_ring_mount(
         "Loincloth ring fitted: lower={lower:?}, upper={:?}",
         upper((low + high) * 0.5)
     );
-    ring_from_diameter(lower, upper((low + high) * 0.5))
+    let (center, normal) = ring_from_diameter(lower, upper((low + high) * 0.5))?;
+    Some(RingMount {
+        center,
+        normal,
+        hanger: None,
+    })
+}
+
+fn ring_with_hanger(lower: Vec3, belt: Vec3) -> Option<RingMount> {
+    let direction = (belt - lower).try_normalize()?;
+    if belt.distance(lower) <= 0.07 {
+        return None;
+    }
+    let upper = lower + direction * 0.07;
+    let (center, normal) = ring_from_diameter(lower, upper)?;
+    Some(RingMount {
+        center,
+        normal,
+        hanger: Some([belt, upper + normal * 0.0105]),
+    })
 }
 
 fn ring_from_diameter(lower: Vec3, upper: Vec3) -> Option<(Vec3, Vec3)> {
@@ -793,6 +840,18 @@ mod loincloth_ring_tests {
         assert!((contact_center.distance(upper) - 0.035).abs() < 1e-6);
         assert!(axis.dot(direction).abs() < 1e-6);
         assert!((axis.length() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn leather_hanger_bridges_extra_span_without_resizing_the_ring() {
+        let lower = Vec3::new(0.0, 0.025, 0.24);
+        let belt = Vec3::new(0.0, 0.07, 0.15);
+        let mount = ring_with_hanger(lower, belt).unwrap();
+        let [root, tube] = mount.hanger.unwrap();
+        assert_eq!(root, belt);
+        assert!((tube.distance(mount.center) - 0.035).abs() < 1e-6);
+        assert!((tube.distance(lower + mount.normal * 0.0105) - 0.07).abs() < 1e-6);
+        assert!(ring_with_hanger(lower, lower + Vec3::Y * 0.04).is_none());
     }
 
     #[test]

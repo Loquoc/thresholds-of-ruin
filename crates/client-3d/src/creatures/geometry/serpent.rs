@@ -337,8 +337,10 @@ pub(in crate::creatures) fn snake_ground_height(index: usize, roll: f32, style: 
     }
 }
 
-/// A fixed-length band step shared by the stored and animated paths.
+/// A fixed-length band step shared by the live and settling paths.
+/// Approach support heights gradually enough to retain a horizontal heading.
 pub(in crate::creatures) fn snake_link(dy: f32, yaw: f32) -> Vec3 {
+    let dy = dy.clamp(-0.06, 0.06);
     let horizontal = (SNAKE_LINK_LENGTH.powi(2) - dy * dy).max(0.0).sqrt();
     Vec3::new(-yaw.sin() * horizontal, dy, -yaw.cos() * horizontal)
 }
@@ -386,7 +388,7 @@ impl SnakeLivePath {
                 let tail_lift = (f + 4.0 - n as f32).max(0.0) * 0.04 * self.warning;
                 let y =
                     snake_ground_height(i, 0.0, style) + raised * ease(front) + idle + tail_lift;
-                let dy = (y - at.y).clamp(-0.06, 0.06);
+                let dy = y - at.y;
                 // Keep the first link aimed forward and ease the ends of the
                 // bend into the neck and tail. The travelling wave takes over
                 // continuously as the animal starts moving.

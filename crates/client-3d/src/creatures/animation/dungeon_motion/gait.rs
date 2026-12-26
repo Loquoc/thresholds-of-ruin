@@ -135,10 +135,23 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, k: f32) {
                     p.rot[i] = p.rot[i].slerp(target, k);
                     p.off[i] *= 1. - k;
                 }
+                // The Fairy's separate hindwings sweep behind the arms.
+                // Carry the arms forward instead of trailing into that stroke,
+                // while preserving the existing action-weight ownership.
+                let carry = if fairy {
+                    // The folded wings are still moving as the feet settle.
+                    // Bring the arms into clearance before full lift, and
+                    // relinquish that clearance only as the wings fold.
+                    // Easing the occupancy keeps both endpoints continuous.
+                    let clearance = ease(1. - (1. - a.flight).powi(5)) * (1. - a.death_fall());
+                    roll(s * clearance * (0.54 + 0.12 * bank)) * fwd(0.57 * clearance)
+                } else {
+                    roll(s * k * 0.34) * bow(0.29 * k)
+                };
                 p.r(
                     arm,
                     Quat::IDENTITY.slerp(
-                        roll(s * k * if fairy { 0.68 + 0.18 * bank } else { 0.34 }) * bow(0.29 * k),
+                        carry,
                         a.action
                             .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.21, 0.79, 1.)),
                     ),

@@ -904,6 +904,18 @@ impl PropLibrary {
         build: impl FnOnce() -> Parts,
         prepare_mesh: impl Fn(&mut Mesh),
     ) -> Model {
+        self.get_prepared_with_meshes(key, meshes, |_| build(), prepare_mesh)
+    }
+
+    /// A dependent attachment may inspect retained source geometry only on
+    /// a cold cache miss. A warm cache returns before invoking this callback.
+    pub(crate) fn get_prepared_with_meshes(
+        &mut self,
+        key: String,
+        meshes: &mut Assets<Mesh>,
+        build: impl FnOnce(&mut Assets<Mesh>) -> Parts,
+        prepare_mesh: impl Fn(&mut Mesh),
+    ) -> Model {
         self.get_source(key, meshes, build, prepare_mesh, false)
     }
 
@@ -915,14 +927,14 @@ impl PropLibrary {
         meshes: &mut Assets<Mesh>,
         build: impl FnOnce() -> Parts,
     ) -> Model {
-        self.get_source(key, meshes, build, |_| {}, self.worker)
+        self.get_source(key, meshes, |_| build(), |_| {}, self.worker)
     }
 
     fn get_source(
         &mut self,
         key: String,
         meshes: &mut Assets<Mesh>,
-        build: impl FnOnce() -> Parts,
+        build: impl FnOnce(&mut Assets<Mesh>) -> Parts,
         prepare_mesh: impl Fn(&mut Mesh),
         shared_source: bool,
     ) -> Model {
@@ -950,7 +962,7 @@ impl PropLibrary {
         if started.is_some() {
             eprintln!("3d_model_build_begin key={key:?}");
         }
-        let parts = build();
+        let parts = build(meshes);
         let parts_ms = started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         let model = parts.finish_prepared(meshes, &self.materials, prepare_mesh);
         // Measure while the newly added meshes are still in main-world Assets.
@@ -2518,7 +2530,6 @@ impl Builder {
     }
 
     /// The box enclosing everything built so far.
-    #[cfg(test)]
     pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
         self.positions.iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
@@ -3069,6 +3080,16 @@ impl Builder {
         paint: &dyn Fn(Vec3, Vec3, f32) -> Vec3,
     ) {
         self.tube_framed(path, radii, sides, paint, None);
+    }
+
+    /// The centerline of a painted tube, sampled with the same detail policy
+    /// as its emitted rings. Attachments can use its interior without
+    /// maintaining a second spline or guessing the tube's shape.
+    pub(crate) fn tube_centerline(&self, path: &[Vec3], radii: &[Vec2]) -> Vec<Vec3> {
+        tube_path::sample(path, radii, self.smooth, true)
+            .into_iter()
+            .map(|sample| sample.center)
+            .collect()
     }
 
     /// Uniform pigment needs only the geometric curvature samples. Keep

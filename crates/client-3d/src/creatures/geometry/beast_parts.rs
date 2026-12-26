@@ -266,6 +266,34 @@ impl FangArc {
     }
 }
 
+/// A recurved tooth seated against emitted jaw skin, rather than a guessed
+/// ellipsoid or a different body's mouth frame.
+pub(super) struct SeatedFang {
+    pub origin: Vec3,
+    pub growth: Vec3,
+    pub curve: Vec3,
+    pub length: f32,
+    pub radius: f32,
+}
+
+impl SeatedFang {
+    pub fn emit(self, skin: &Builder, teeth: &mut Builder, color: Vec3) {
+        let growth = self.growth.normalize_or(Vec3::Y);
+        let Some(seat) = skin.outer_surface(self.origin, growth) else {
+            return;
+        };
+        let root = seat - growth * (self.radius * 0.65);
+        let mid = seat + growth * (self.length * 0.48) + self.curve * 0.18;
+        let tip = seat + growth * self.length + self.curve;
+        teeth.tube(
+            &[root, mid, tip],
+            &[self.radius, self.radius * 0.64, 0.001].map(Vec2::splat),
+            7,
+            &|_, _, t| color * (0.81 + 0.19 * t),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

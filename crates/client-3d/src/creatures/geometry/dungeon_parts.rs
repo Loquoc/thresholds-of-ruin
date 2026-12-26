@@ -22,23 +22,115 @@ fn claw(b: &mut Builder, a: V, mid: V, end: V, r: f32, c: V) {
     );
 }
 fn gaze(p: &mut Parts, at: V, r: f32, color: V) {
-    oval(&mut p.chitin, at, V::new(1., 0.88, 0.76) * r, INK);
+    gaze_toward(p, at, V::Z, r, color);
+}
+/// Aim the same socket, iris and highlight along an authored face direction.
+fn gaze_toward(p: &mut Parts, at: V, normal: V, r: f32, color: V) {
+    let rotation = Quat::from_rotation_arc(V::Z, normal);
+    if normal == V::Z {
+        oval(&mut p.chitin, at, V::new(1., 0.88, 0.76) * r, INK);
+    } else {
+        p.chitin.blob_shaped(
+            V::ZERO,
+            V::new(1., 0.88, 0.76) * r,
+            7,
+            0.,
+            |point| at + rotation * point,
+            &|_, _| INK,
+        );
+    }
     oval(
         &mut p.satin,
-        at + V::Z * r * 0.34,
+        at + normal * r * 0.34,
         V::splat(r * 0.61),
         color,
     );
     oval(
         &mut p.satin,
-        at + V::new(-0.24, 0.26, 0.87) * r,
+        at + rotation * V::new(-0.24, 0.26, 0.87) * r,
         V::splat(r * 0.13),
         V::ONE,
     );
 }
+/// Seat a directional socket in the actual emitted shell instead of assuming
+/// that the facial dimensions match a particular head recipe.
+fn shell_gaze(p: &mut Parts, origin: V, normal: V, r: f32, color: V) {
+    if let Some(surface) = p.chitin.outer_surface(origin, normal) {
+        gaze_toward(p, surface - normal * r * 0.34, normal, r, color);
+    }
+}
+#[test]
+fn shell_gaze_seats_the_socket_in_the_emitted_surface() {
+    use super::test_support::front_ray_depth;
+
+    for radii in [V::new(0.241, 0.16, 0.232), V::new(0.19, 0.22, 0.30)] {
+        for side in [-1., 1.] {
+            let mut p = Parts::default();
+            let origin = V::new(0., 0.04, 0.016);
+            let normal = V::new(side * 0.62, 0.21, 0.76).normalize();
+            oval(&mut p.chitin, origin, radii, BONE);
+            let surface: Vec<_> = p.chitin.surface_triangles().collect();
+            let right = V::Y.cross(normal).normalize();
+            let up = normal.cross(right);
+            let project = |v: V| V::new(v.dot(right), v.dot(up), v.dot(normal));
+            let projected: Vec<_> = surface.iter().map(|tri| tri.map(project)).collect();
+            shell_gaze(&mut p, origin, normal, 0.053, GILT);
+            let mut seated = 0;
+            let mut exposed = 0;
+            for tri in p.chitin.surface_triangles().skip(surface.len()) {
+                for point in tri.map(project) {
+                    let shell = projected
+                        .iter()
+                        .filter_map(|&tri| front_ray_depth(tri, point.truncate()))
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    if point.z < shell - 0.001 {
+                        seated += 1;
+                    } else if point.z > shell + 0.001 && shell.is_finite() {
+                        exposed += 1;
+                    }
+                }
+            }
+            assert!(
+                seated > 20 && exposed > 20,
+                "socket must straddle its shell"
+            );
+            assert!(p.satin.surface_triangles().count() > 0);
+        }
+    }
+}
+
 mod arthropods;
 pub(super) use arthropods::arthropod;
 pub(super) use arthropods::drider::drider_harness;
+/// The articulated support for each feather fan, in its owning wing's frame.
+fn angel_wing_profile(side: f32, outer: bool) -> ([V; 4], [f32; 4]) {
+    let v = |x, y, z| V::new(x * side, y, z);
+    if outer {
+        (
+            [
+                V::ZERO,
+                v(0.159, -0.056, -0.014),
+                v(0.298, -0.212, -0.035),
+                v(0.403, -0.446, -0.061),
+            ],
+            [0.048, 0.044, 0.035, 0.007],
+        )
+    } else {
+        (
+            [
+                V::ZERO,
+                v(0.154, 0.143, -0.043),
+                v(0.324, 0.472, -0.088),
+                v(0.454, 0.536, -0.121),
+            ],
+            [0.062, 0.065, 0.054, 0.04],
+        )
+    }
+}
+fn angel_wing_support(b: &mut Builder, side: f32, outer: bool, color: V) {
+    let (path, radii) = angel_wing_profile(side, outer);
+    sweep(b, path, radii, color);
+}
 fn wings(kit: &mut Kit, parent: Entity, l: &Look, at: V) {
     for (side, root, tip) in [(1_f32, J::WingL, J::WingTipL), (-1., J::WingR, J::WingTipR)] {
         let v = |x, y, z| V::new(side * x, y, z);
@@ -47,31 +139,11 @@ fn wings(kit: &mut Kit, parent: Entity, l: &Look, at: V) {
             let mantle = INK.lerp(V::new(0.26, 0.149, 0.218), 0.61);
             let wrist = v(0.454, 0.536, -0.121);
             let arm = kit.joint(root, parent, shoulder, &format!("mantle{side}"), |p| {
-                sweep(
-                    &mut p.matte,
-                    [
-                        V::ZERO,
-                        v(0.154, 0.143, -0.043),
-                        v(0.324, 0.472, -0.088),
-                        wrist,
-                    ],
-                    [0.062, 0.065, 0.054, 0.04],
-                    mantle,
-                );
+                angel_wing_support(&mut p.matte, side, false, mantle);
                 plumage(p, l, side, V::ZERO, 0..7);
             });
             kit.joint(tip, arm, wrist, &format!("primaries{side}"), |p| {
-                sweep(
-                    &mut p.matte,
-                    [
-                        V::ZERO,
-                        v(0.159, -0.056, -0.014),
-                        v(0.298, -0.212, -0.035),
-                        v(0.403, -0.446, -0.061),
-                    ],
-                    [0.048, 0.044, 0.035, 0.007],
-                    mantle,
-                );
+                angel_wing_support(&mut p.matte, side, true, mantle);
                 plumage(p, l, side, wrist, 7..14);
                 // Narrow swept quills break the rounded contour over the wrist.
                 for (k, reach) in [0.32, 0.49, 0.615].into_iter().enumerate() {
@@ -119,10 +191,20 @@ fn wings(kit: &mut Kit, parent: Entity, l: &Look, at: V) {
 fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<usize>) {
     let v = |x, y, z| V::new(x * side, y, z);
     let ember = V::new(0.64, 0.10, 0.129);
+    let outer = range.start >= 7;
+    debug_assert!(range.end <= if outer { 14 } else { 7 });
+    let offset = if outer {
+        v(0.454, 0.536, -0.121)
+    } else {
+        V::ZERO
+    } - pivot;
+    let (path, radii) = angel_wing_profile(side, outer);
+    let support = p
+        .matte
+        .tube_centerline(&path.map(|point| point + offset), &radii.map(Vec2::splat));
     for i in range {
         let seed = i as u32;
         let t = i as f32 / 13.;
-        let outer = i >= 7;
         let u = if outer { (t - 0.5) * 2. } else { t * 2. };
         // Anchor each shaft on its own side of the wrist. Stagger the
         // coverts so the primaries slip behind them as the wing folds.
@@ -158,6 +240,11 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
             } else {
                 0.016 + 0.121 * u + layer * 0.084
             };
+            // Move only the attachment and its neck; keep the staggered,
+            // hooked outer shaft and its original trailing silhouette.
+            let root = feather_parts::root_on_tube(&support, base);
+            let shift = root - base;
+            let join = (0.25 + shift.length() / length).clamp(0.25, 0.68);
             let curve = |f: f32| {
                 let hook = if outer { 0.33 } else { 0.074 };
                 let bend = hook * (1. - layer) * (0.24 + 0.76 * u);
@@ -165,7 +252,7 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
                     reach * f + bend * (PI * f).sin() - 0.122 * u * f.powi(3) * (1. - layer),
                     -length * f,
                     -0.108 * f + 0.049 * (PI * f).sin(),
-                )
+                ) + shift * (1.0 - ease((f / join).clamp(0.0, 1.0)))
             };
             let dark = INK.lerp(l.cloth, 0.18 + 0.16 * layer);
             let hue = dark.lerp(V::new(0.27, 0.231, 0.334), 0.49 * layer)
@@ -178,13 +265,12 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
             let edge = |k: usize, sign: f32| {
                 let f = k as f32 / 15.;
                 let notch = match k {
-                    7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => {
-                        0.36
-                    }
+                    7 | 11 | 13 if !(seed + row + u32::from(sign > 0.)).is_multiple_of(3) => 0.36,
                     _ => 1.,
                 };
-                let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch;
-                curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f))
+                let collar = 0.28 + 0.72 * ease((f / 0.18).min(1.0));
+                let w = width * (0.49 + 0.76 * (PI * f).sin()) * (1. - f).sqrt() * notch * collar;
+                curve(f) + v(sign * w, -w * (0.47 + 0.7 * f), -0.024 * (1. - f) * collar)
             };
             let rings: [[V; 4]; 16] = std::array::from_fn(|k| {
                 let ridge = curve(k as f32 / 15.);
@@ -211,6 +297,52 @@ fn plumage(p: &mut Parts, l: &Look, side: f32, pivot: V, range: std::ops::Range<
             p.satin.tube(&spine, &widths, 5, &|_, _, f| tint(f) * 1.6);
         }
     }
+}
+
+#[test]
+fn dungeon_angel_feather_insertions_enter_the_emitted_wing_support() {
+    use super::test_support::front_ray_depth;
+
+    let look = Look::of(DarkAngel, 42);
+    let mut detached = Vec::new();
+    for smooth in [false, true] {
+        for side in [-1., 1.] {
+            for outer in [false, true] {
+                let pivot = if outer {
+                    V::new(0.454 * side, 0.536, -0.121)
+                } else {
+                    V::ZERO
+                };
+                let mut support = Parts::default();
+                support.matte.smooth = smooth;
+                angel_wing_support(&mut support.matte, side, outer, INK);
+                let shell: Vec<_> = support.matte.surface_triangles().collect();
+                let range = if outer { 7..14 } else { 0..7 };
+                for i in range {
+                    let mut feathers = Parts::default();
+                    feathers.matte.smooth = smooth;
+                    plumage(&mut feathers, &look, side, pivot, i..i + 1);
+                    let triangles: Vec<_> = feathers.matte.surface_triangles().collect();
+                    assert_eq!(triangles.len(), 4 * 120);
+                    for row in 0..4 {
+                        // Each independently closed vane's last four faces
+                        // meet at its shaft insertion in this joint frame.
+                        let root = triangles[(row + 1) * 120 - 4][0];
+                        let depths: Vec<_> = shell
+                            .iter()
+                            .filter_map(|&triangle| front_ray_depth(triangle, root.truncate()))
+                            .collect();
+                        let low = depths.iter().copied().fold(f32::INFINITY, f32::min);
+                        let high = depths.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                        if !(low + 0.0005 <= root.z && root.z <= high - 0.0005) {
+                            detached.push((smooth, side, i, row, root, low, high));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(detached.is_empty(), "detached feather roots: {detached:?}");
 }
 
 #[test]
@@ -253,10 +385,15 @@ fn dungeon_angel_curved_vanes_are_closed_without_extra_surface_strips() {
                 }
             }
             assert!(
-                edges.values().all(|&(count, winding)| count == 2 && winding == 0),
+                edges
+                    .values()
+                    .all(|&(count, winding)| count == 2 && winding == 0),
                 "side {side}, feather {i}: open or reversed vane edge"
             );
-            assert!(volume > 0.0, "side {side}, feather {i}: empty or inverted vane");
+            assert!(
+                volume > 0.0,
+                "side {side}, feather {i}: empty or inverted vane"
+            );
         }
     }
 }
@@ -1260,13 +1397,6 @@ fn dungeon_ear_mounts_use_the_visible_emitted_pinnae() {
     }
 }
 
-pub(super) fn native_bones(l: &Look) -> bool {
-    l.model == Skeleton
-        && l.wardrobe == Wardrobe::Native
-        && l.equipment.body.is_none()
-        && l.equipment.shirt.is_none()
-        && l.equipment.back.is_none()
-}
 pub(super) fn pelvis(p: &mut Parts, l: &Look) {
     for s in [-1., 1.] {
         oval(
@@ -1286,54 +1416,119 @@ pub(super) fn pelvis(p: &mut Parts, l: &Look) {
         );
     }
 }
-pub(super) fn ribs(p: &mut Parts, l: &Look) {
+fn spine(b: &mut Builder, c: V) {
     for k in 0..13 {
         let t = k as f32 / 12.;
         oval(
-            &mut p.matte,
+            b,
             V::new(0., t * 0.5, -0.047 * (PI * t).sin()),
             V::new(0.038, 0.026, 0.041),
-            l.skin * (0.92 + 0.08 * (k % 2) as f32),
+            c * (0.92 + 0.08 * (k % 2) as f32),
         );
     }
-    for s in [-1., 1.] {
-        sweep(
-            &mut p.matte,
-            [
-                V::Y * 0.43,
-                V::new(0.11 * s, 0.472, 0.027),
-                V::new(0.218 * s, 0.453, 0.),
-            ],
-            [0.025, 0.021, 0.031],
-            l.skin,
-        );
-        for k in 0..7 {
-            let t = k as f32 / 6.;
-            let y = 0.167 + t * 0.247;
-            let r = 0.143 + 0.042 * (PI * t).sin();
-            let path: [V; 10] = std::array::from_fn(|i| {
-                let a = i as f32 * PI / 9.;
-                V::new(
-                    s * r * a.sin(),
-                    y - 0.029 * a.sin(),
-                    -0.046 * a.cos() + 0.061 * (a * 0.5).sin(),
-                )
-            });
-            sweep(&mut p.matte, path, [0.014; 10], l.skin);
-        }
-    }
+}
+
+fn clavicle(b: &mut Builder, side: f32, c: V) {
     sweep(
-        &mut p.matte,
+        b,
+        [
+            V::Y * 0.43,
+            V::new(0.11 * side, 0.472, 0.027),
+            V::new(0.218 * side, 0.453, 0.),
+        ],
+        [0.025, 0.021, 0.031],
+        c,
+    );
+}
+
+const RIB_COUNT: usize = 7;
+const RIB_SPACING: f32 = 0.247 / (RIB_COUNT - 1) as f32;
+
+fn rib(b: &mut Builder, side: f32, k: usize, c: V) {
+    let t = k as f32 / (RIB_COUNT - 1) as f32;
+    let y = 0.167 + t * 0.247;
+    let r = 0.143 + 0.042 * (PI * t).sin();
+    let path: [V; 10] = std::array::from_fn(|i| {
+        let a = i as f32 * PI / 9.;
+        V::new(
+            side * r * a.sin(),
+            y - 0.029 * a.sin(),
+            -0.046 * a.cos() + 0.061 * (a * 0.5).sin(),
+        )
+    });
+    sweep(b, path, [0.014; 10], c);
+}
+
+fn sternum(b: &mut Builder, c: V) {
+    sweep(
+        b,
         [
             V::new(0., 0.16, 0.105),
             V::new(0., 0.37, 0.102),
             V::new(0., 0.44, 0.085),
         ],
         [0.012, 0.025, 0.023],
-        l.skin,
+        c,
     );
 }
-fn bone(p: &mut Parts, end: V, r: f32, twin: bool, c: V) {
+
+pub(super) fn ribs(p: &mut Parts, l: &Look) {
+    spine(&mut p.matte, l.skin);
+    for s in [-1., 1.] {
+        clavicle(&mut p.matte, s, l.skin);
+        for k in 0..RIB_COUNT {
+            rib(&mut p.matte, s, k, l.skin);
+        }
+    }
+    sternum(&mut p.matte, l.skin);
+}
+
+/// A smooth garment support, not another rendered body. Each section bounds
+/// the actual emitted bone recipe; rib pairs overlap so cloth spans their
+/// openings rather than following the separate curved tubes. Geometry is
+/// invariant in this frame, so derive the support once, without per-frame
+/// mesh queries or a species-specific allowance on each individual item.
+pub(super) fn skeletal_torso_support() -> crate::sdf::Sculpt {
+    use crate::sdf::{Sculpt, Shape::Ellipsoid};
+    static SUPPORT: std::sync::OnceLock<Sculpt> = std::sync::OnceLock::new();
+    SUPPORT
+        .get_or_init(|| {
+            let mut support = Sculpt::default();
+            let mut section = |minimum_height: f32, emit: &dyn Fn(&mut Builder)| {
+                let mut parts = Parts::creature(None);
+                emit(&mut parts.matte);
+                let b = &parts.matte;
+                let (low, high) = b.bounds();
+                let center = (low + high) * 0.5;
+                let mut radii = (high - low) * 0.5;
+                radii.y = radii.y.max(minimum_height);
+                let stretch = b
+                    .surface_triangles()
+                    .flatten()
+                    .map(|point| ((point - center) / radii).length())
+                    .fold(1.0f32, f32::max);
+                // One mesh-cell tolerance is common to the fitted clothing
+                // surfaces; an enclosing primitive must include the tube ends.
+                support.add(Ellipsoid(center, radii * stretch + V::splat(0.006)), 0.02);
+            };
+            section(0.0, &|b| spine(b, V::ONE));
+            for k in 0..RIB_COUNT {
+                section(RIB_SPACING, &|b| {
+                    for side in [-1., 1.] {
+                        rib(b, side, k, V::ONE);
+                    }
+                });
+            }
+            for side in [-1., 1.] {
+                section(0.0, &|b| clavicle(b, side, V::ONE));
+            }
+            section(0.0, &|b| sternum(b, V::ONE));
+            support
+        })
+        .clone()
+}
+
+pub(super) fn bone(p: &mut Parts, end: V, r: f32, twin: bool, c: V) {
     for k in 0..if twin { 2 } else { 1 } {
         let shift = if twin {
             V::X * (k as f32 - 0.5) * r * 1.51
@@ -1351,65 +1546,37 @@ fn bone(p: &mut Parts, end: V, r: f32, twin: bool, c: V) {
         }
     }
 }
-pub(super) fn limbs(kit: &mut Kit, l: &Look, b: HumanoidBody, hips: Entity, torso: Entity) {
-    for (s, a, f, h, u, k, t) in [
-        (1., J::ArmL, J::ForeL, J::HandL, J::LegL, J::ShinL, J::FootL),
-        (
-            -1.,
-            J::ArmR,
-            J::ForeR,
-            J::HandR,
-            J::LegR,
-            J::ShinR,
-            J::FootR,
-        ),
-    ] {
-        let arm = kit.joint(a, torso, b.shoulder(s), "humerus", |p| {
-            bone(p, b.elbow(), 0.028, false, l.skin)
-        });
-        let fore = kit.joint(f, arm, b.elbow(), "radius", |p| {
-            bone(p, b.hand, 0.017, true, l.skin)
-        });
-        let grip = kit.joint(h, fore, b.hand, &format!("digits{s}"), |p| {
-            for i in 0..4 {
-                let z = (i as f32 - 1.5) * 0.022;
-                sweep(
-                    &mut p.matte,
-                    [
-                        V::ZERO,
-                        V::new(0.031 * s, -0.039, z),
-                        V::new(0.013 * s, -0.095, z),
-                        V::new(-0.02 * s, -0.083, z),
-                    ],
-                    [0.014, 0.012, 0.01, 0.007],
-                    l.skin,
-                );
-            }
-        });
-        if s > 0. {
-            super::shield::mount(kit, grip, s, l);
-        }
-        let thigh = kit.joint(u, hips, b.leg_root(s), "femur", |p| {
-            bone(p, b.knee(), 0.036, false, l.skin)
-        });
-        let shin = kit.joint(k, thigh, b.knee(), "tibia", |p| {
-            bone(p, b.ankle(), 0.021, true, l.skin)
-        });
-        kit.joint(t, shin, b.ankle(), "toes", |p| {
-            for i in 0..5 {
-                let x = (i as f32 - 2.) * 0.022;
-                sweep(
-                    &mut p.matte,
-                    [
-                        V::ZERO,
-                        V::new(x, -0.037, 0.074),
-                        V::new(x, -0.042, 0.149 - x.abs() * 0.5),
-                    ],
-                    [0.028, 0.013, 0.009],
-                    l.skin,
-                );
-            }
-        });
+/// Bare articulated digits; equipment can replace just this occurrence.
+pub(super) fn digits(p: &mut Parts, side: f32, color: V) {
+    for i in 0..4 {
+        let z = (i as f32 - 1.5) * 0.022;
+        sweep(
+            &mut p.matte,
+            [
+                V::ZERO,
+                V::new(0.031 * side, -0.039, z),
+                V::new(0.013 * side, -0.095, z),
+                V::new(-0.02 * side, -0.083, z),
+            ],
+            [0.014, 0.012, 0.01, 0.007],
+            color,
+        );
+    }
+}
+
+pub(super) fn toes(p: &mut Parts, color: V) {
+    for i in 0..5 {
+        let x = (i as f32 - 2.) * 0.022;
+        sweep(
+            &mut p.matte,
+            [
+                V::ZERO,
+                V::new(x, -0.037, 0.074),
+                V::new(x, -0.042, 0.149 - x.abs() * 0.5),
+            ],
+            [0.028, 0.013, 0.009],
+            color,
+        );
     }
 }
 /// Stepped sandstone scales separated by inset metallic seams.

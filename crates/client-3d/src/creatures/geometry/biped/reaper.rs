@@ -295,12 +295,63 @@ fn greave(p: &mut Parts, dye: Finish, b: f32, side: f32) {
     }
 }
 
+/// The rigid regalia is worn around the hip shelf, not around a nominal
+/// ellipse suspended above the cut of the pelvis. All dependent mounts
+/// share the same fitted support and coordinate frame.
+struct PelvicRegalia {
+    support: crate::sdf::Sculpt,
+    scale: V,
+}
+
+impl PelvicRegalia {
+    fn of(f: &Figure) -> Self {
+        Self {
+            support: pelvis_shape(f.body),
+            scale: storybook_part(Plan::Biped, J::Hips),
+        }
+    }
+
+    fn point(&self, offset: f32, angle: f32, clearance: f32) -> V {
+        // The front dip remains, but the top of the rigid band stays below
+        // the seat's upper cut so torso bending cannot expose a loose hoop.
+        let height = 0.007 - 0.024 * angle.cos().max(0.).powi(8) + offset;
+        radial_parts::support_point(&self.support, 0., height, angle, clearance) * self.scale
+    }
+
+    fn ring(
+        &self,
+        b: &mut Builder,
+        color: V,
+        offset: f32,
+        half_height: f32,
+        clearance: f32,
+        radial_half: f32,
+    ) {
+        let ring = radial_parts::RoundedBandProfile {
+            height: offset,
+            half_height,
+            clearance,
+            radial_half,
+            sides: 48,
+            sections: 8,
+        }
+        .resolve(|y, angle, gap| Some(self.point(y, angle, gap)), color)
+        .expect("resolved pelvic support");
+        for triangle in ring.surface_triangles() {
+            b.tri(triangle, color);
+        }
+    }
+
+    fn sash_mount(&self, face: f32) -> V {
+        self.point(0.005, if face > 0. { 0. } else { PI }, 0.018)
+    }
+}
+
 // The jewel and chains ride with the pelvis, independently of the moving silk.
 fn hip_chains(p: &mut Parts, f: &Figure, dye: Finish) {
-    let r = f.body.pelvis_radii();
+    let fit = PelvicRegalia::of(f);
     let angel = f.look.model == CreatureModel::DarkAngel;
-    let z = r.z * 1.08 + 0.044;
-    let center = V::new(0., 0.009, z + 0.018);
+    let center = fit.point(0., 0., 0.026);
     let gem = if angel {
         V::new(0.68, 0.025, 0.072)
     } else {
@@ -314,17 +365,15 @@ fn hip_chains(p: &mut Parts, f: &Figure, dye: Finish) {
             let count = if row == 0 { 14 } else { 18 };
             let at = |i: usize| {
                 let t = i as f32 / count as f32;
-                let a = 1.337 * t;
-                let sag = if row == 0 { 0.054 } else { 0.101 };
-                V::new(
-                    side * (r.x * 1.12 + 0.016) * a.sin(),
-                    0.009 + t * 0.054 - sag * (std::f32::consts::PI * t).sin(),
-                    (z + 0.018) * a.cos(),
-                )
+                let angle = side * 1.337 * t;
+                let sag = if row == 0 { 0.045 } else { 0.073 };
+                let offset = -sag * (PI * t).sin();
+                fit.point(offset, angle, 0.024)
             };
-            for i in 0..count {
-                let c = at(i);
-                p.gold.prism(c, at(i + 1), 0.004, 0.004, 5, dye.trim, 0.);
+            let points: Vec<_> = (0..=count).map(at).collect();
+            for (i, pair) in points.windows(2).enumerate() {
+                let c = pair[0];
+                p.gold.prism(c, pair[1], 0.004, 0.004, 5, dye.trim, 0.);
                 if i % 2 == 1 {
                     p.gold.blob(c, V::splat(0.008), 3, 0., dye.trim * 1.16);
                 }
@@ -333,81 +382,90 @@ fn hip_chains(p: &mut Parts, f: &Figure, dye: Finish) {
     }
 }
 
-pub(super) fn sash(p: &mut Parts, f: &Figure, dye: Finish) {
-    let hips = f.body.pelvis_radii();
-    let z = hips.z * 1.08 + 0.032;
-    // Split, uneven points retain a common top edge as the cloth swings.
-    for face in [-1., 1.] {
-        let at = |i: usize, k: usize| {
-            let x = i as f32 / 8. - 1.;
-            let t = k as f32 / 7.;
-            let tear = if i % 4 == 2 { 0.091 } else { 0. };
-            let angel = f.look.model == CreatureModel::DarkAngel;
-            let hem = if !f.fem {
-                0.61 - 0.178 * x.abs() - tear
-            } else if angel {
-                0.68 - 0.18 * x.abs() - 0.12 * x - 0.53 * tear
-            } else {
-                0.43 - 0.15 * x.abs() - 0.42 * tear
-            };
-            let bias = if f.fem && angel { 0.074 * t * t } else { 0. };
-            V::new(
-                x * 0.103 * (1. - if f.fem { 0.46 } else { 0.3 } * t) + bias,
-                0.047 - hem * t,
-                face * (z + 0.049 * t + (x * 10.).cos() * 0.011 * t),
-            )
+fn sash_panel(p: &mut Parts, f: &Figure, dye: Finish, fit: &PelvicRegalia, face: f32, pivot: V) {
+    // Each front/back panel has its own belt-mounted pivot. Its upper seam
+    // follows the ring; the hem still swings independently of the metal.
+    let top: [V; 17] = std::array::from_fn(|i| {
+        let x = i as f32 / 8. - 1.;
+        let angle = (if face > 0. { 0. } else { PI }) + face * x * 0.62;
+        fit.point(0.005, angle, 0.02)
+    });
+    let at = |i: usize, k: usize| {
+        let x = i as f32 / 8. - 1.;
+        let t = k as f32 / 7.;
+        let tear = if i % 4 == 2 { 0.091 } else { 0. };
+        let angel = f.look.model == CreatureModel::DarkAngel;
+        let hem = if !f.fem {
+            0.61 - 0.178 * x.abs() - tear
+        } else if angel {
+            0.68 - 0.18 * x.abs() - 0.12 * x - 0.53 * tear
+        } else {
+            0.43 - 0.15 * x.abs() - 0.42 * tear
         };
-        for i in 0..16 {
-            for k in 0..7 {
-                let corners = [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)];
-                let c = if f.fem && (i == 0 || i == 15 || k == 6) {
-                    dye.trim * 0.85
-                } else {
-                    dye.cloth * (1.12 - 0.052 * k as f32)
-                };
-                p.matte.quad_out(corners, V::ZERO, c);
-                p.matte.quad_out(corners, V::Z * face, c * 0.64);
-            }
+        let bias = if f.fem && angel { 0.074 * t * t } else { 0. };
+        let top = top[i];
+        V::new(
+            top.x * (1. - if f.fem { 0.46 } else { 0.3 } * t) + bias,
+            top.y - hem * t,
+            top.z + face * (0.049 * t + (x * 10.).cos() * 0.011 * t),
+        ) - pivot
+    };
+    for i in 0..16 {
+        for k in 0..7 {
+            let corners = [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)];
+            let c = if f.fem && (i == 0 || i == 15 || k == 6) {
+                dye.trim * 0.85
+            } else {
+                dye.cloth * (1.12 - 0.052 * k as f32)
+            };
+            p.matte.quad_out(corners, -pivot, c);
+            p.matte.quad_out(corners, -pivot + V::Z * face, c * 0.64);
         }
     }
 }
 
+#[cfg(test)]
+pub(super) fn sash(p: &mut Parts, f: &Figure, dye: Finish) {
+    let fit = PelvicRegalia::of(f);
+    for face in [-1., 1.] {
+        sash_panel(p, f, dye, &fit, face, V::ZERO);
+    }
+}
+
 pub(super) fn belt(p: &mut Parts, f: &Figure, dye: Finish) {
-    let hips = f.body.pelvis_radii();
-    let z = hips.z * 1.08 + 0.032;
-    let belt = |i: usize| {
-        let a = i as f32 * std::f32::consts::TAU / 24.;
-        V::new(
-            (hips.x * 1.1 + 0.004) * a.sin(),
-            0.062 - 0.057 * a.cos().max(0.).powi(8),
-            z * a.cos(),
-        )
-    };
-    for i in 0..24 {
-        let a = belt(i);
-        let b = belt(i + 1);
-        p.metal.prism(a, b, 0.031, 0.031, 6, dye.plate, 0.);
-        for d in [-1., 1.] {
-            let edge = |v: V| v * V::new(1.1, 1., 1.1) + V::Y * d * 0.022;
-            p.gold
-                .prism(edge(a), edge(b), 0.009, 0.009, 6, dye.trim, 0.);
-        }
+    let fit = PelvicRegalia::of(f);
+    fit.ring(&mut p.metal, dye.plate, 0., 0.021, 0.003, 0.009);
+    for d in [-1., 1.] {
+        fit.ring(&mut p.gold, dye.trim, d * 0.017, 0.004, 0.014, 0.003);
     }
     if !f.fem {
-        let center = belt(0) + V::Z * 0.044;
+        let center = fit.point(0., 0., 0.031);
         p.gold.torus(center, V::Z, 0.046, 0.013, 4, 6, dye.trim);
         p.metal
             .blob(center, V::new(0.033, 0.039, 0.013), 4, 0., dye.plate);
     }
     for side in [-1., 1.] {
-        p.gold.torus(
-            V::new(0.103 * side, 0.045, z * 1.01),
-            V::Z,
-            0.03,
-            0.009,
-            12,
-            4,
-            dye.trim,
+        let angle = 0.60 * side;
+        let center = fit.point(0., angle, 0.025);
+        let out = V::new(angle.sin(), 0., angle.cos());
+        p.gold.torus(center, out, 0.03, 0.009, 12, 4, dye.trim);
+    }
+}
+
+pub(super) fn attach_regalia(kit: &mut Kit, f: &Figure, dye: Finish, hips: Entity, prefix: &str) {
+    kit.attach(hips, Transform::IDENTITY, &format!("{prefix}-belt"), |p| {
+        belt(p, f, dye)
+    });
+    let fit = PelvicRegalia::of(f);
+    for face in [-1., 1.] {
+        let pivot = fit.sash_mount(face);
+        let side = if face > 0. { "front" } else { "back" };
+        kit.drape(
+            hips,
+            Transform::from_translation(pivot),
+            Drape::Skirt(0.55),
+            &format!("{prefix}-sash-{side}"),
+            |p| sash_panel(p, f, dye, &fit, face, pivot),
         );
     }
 }
@@ -459,25 +517,15 @@ pub(super) fn bindings(kit: &mut Kit, f: &Figure, dye: Finish) {
             hip_chains(p, f, dye)
         });
         for (side, joint) in [(1., J::LegL), (-1., J::LegR)] {
-            let parent = kit.rig.joint(joint).expect("native thigh");
-            kit.attach(
-                parent,
-                Transform::from_scale(storybook_part(Plan::Biped, joint)),
-                &format!("bound-thigh{side}"),
-                |p| thigh_band(p, f, dye, side),
-            );
+            kit.attach_fitted_joint(joint, &format!("bound-thigh{side}"), |p| {
+                thigh_band(p, f, dye, side)
+            });
         }
     }
     if f.look.equipment.shirt.is_some() {
         return;
     }
-    let torso = kit.rig.joint(J::Torso).expect("native torso");
-    kit.attach(
-        torso,
-        Transform::from_scale(storybook_part(Plan::Biped, J::Torso)),
-        "bound-cuirass",
-        |p| cuirass(p, f, dye),
-    );
+    kit.attach_fitted_joint(J::Torso, "bound-cuirass", |p| cuirass(p, f, dye));
 }
 
 pub(super) fn cuirass(p: &mut Parts, f: &Figure, dye: Finish) {
@@ -553,16 +601,7 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure) {
     ];
     if gear.body.is_none() && f.outfit.robe.is_none() {
         bindings(kit, f, dye);
-        kit.attach(hips, Transform::IDENTITY, "reaper-belt", |p| {
-            belt(p, f, dye)
-        });
-        kit.drape(
-            hips,
-            Transform::IDENTITY,
-            Drape::Skirt(0.55),
-            "reaper-sash",
-            |p| sash(p, f, dye),
-        );
+        attach_regalia(kit, f, dye, hips, "reaper");
     }
     for (side, arm, fore, shin) in limbs {
         if gear.body.is_none() && f.outfit.robe.is_none() {
@@ -601,6 +640,45 @@ pub(super) fn boots(f: &Figure) -> bool {
 
 pub(super) fn foot(p: &mut Parts, f: &Figure) {
     sabaton(p, Finish::of(f), f.build)
+}
+
+#[test]
+fn dungeon_regalia_belt_stays_supported_by_the_emitted_pelvis() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::DarkAngel, CreatureModel::HornedReaper] {
+        for woman in [true, false] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let body = HumanoidBody::resolve(&look);
+                let f = Figure::resolve(body, &look);
+                let pelvis = pelvis_shape(body);
+                let mut part = Parts::default();
+                belt(&mut part, &f, Finish::of(&f));
+                // The male front buckle projects by design. Trace the band
+                // itself from the side and back, in the same resolved frame
+                // as the seat emitted by the common biped path.
+                let scale = storybook_part(Plan::Biped, J::Hips);
+                let distances: Vec<_> = part
+                    .metal
+                    .surface_triangles()
+                    .flatten()
+                    .map(|v| v / scale)
+                    .filter(|v| v.z < 0. || v.x.abs() > 0.082 * body.build)
+                    .map(|v| pelvis.distance(v))
+                    .collect();
+                assert!(distances.len() >= 100, "substantial band surface");
+                let min = distances.iter().copied().fold(f32::INFINITY, f32::min);
+                let max = distances.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                if min < -0.012 || max > 0.037 {
+                    failures.push((model, woman, build, min, max));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "detached or buried band: {failures:?}");
 }
 
 #[test]

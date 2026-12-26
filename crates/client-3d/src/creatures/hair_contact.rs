@@ -269,7 +269,9 @@ struct ContactMesh {
     deforming: bool,
     rest: Vec<Vec3>,
     bindings: Vec<SurfaceBinding<(usize, usize, f32)>>,
+    #[cfg(test)]
     triangles: Vec<[usize; 3]>,
+    face_contacts: Vec<FaceContact>,
     edges: Vec<[usize; 2]>,
     influence: Vec<f32>,
 }
@@ -371,6 +373,7 @@ pub(super) fn spawn(
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
+        let face_contacts = FaceContact::prepare(&triangles, &influence);
         let deforming = influence.iter().any(|&weight| weight > 0.0);
         let handle = if deforming {
             let mut private = mesh.clone();
@@ -400,7 +403,9 @@ pub(super) fn spawn(
             deforming,
             rest,
             bindings,
+            #[cfg(test)]
             triangles,
+            face_contacts,
             edges,
             influence,
         });
@@ -743,7 +748,7 @@ pub(super) fn solve(
                 .collect();
             constrain_faces(
                 &mut points,
-                &part.triangles,
+                &part.face_contacts,
                 &edges,
                 &part.influence,
                 &|p| hair_distance(&hair.support, p),
@@ -782,26 +787,55 @@ pub(super) fn solve(
     })
 }
 
+const FACE_SAMPLES: [[f32; 3]; 4] = [
+    [1.0 / 3.0; 3],
+    [0.5, 0.5, 0.0],
+    [0.0, 0.5, 0.5],
+    [0.5, 0.0, 0.5],
+];
+
+/// Contact mobility is fixed by authored attachment ownership, not pose.
+/// Retain only faces with movable samples, in the original traversal order.
+struct FaceContact {
+    triangle: [usize; 3],
+    active: u8,
+}
+impl FaceContact {
+    fn prepare(triangles: &[[usize; 3]], influence: &[f32]) -> Vec<Self> {
+        triangles
+            .iter()
+            .filter_map(|&triangle| {
+                let mut active = 0;
+                for (i, weights) in FACE_SAMPLES.into_iter().enumerate() {
+                    if sample_mobility(triangle, weights, influence) >= 1e-6 {
+                        active |= 1 << i;
+                    }
+                }
+                (active != 0).then_some(Self { triangle, active })
+            })
+            .collect()
+    }
+}
+fn sample_mobility(triangle: [usize; 3], weights: [f32; 3], influence: &[f32]) -> f32 {
+    (0..3)
+        .map(|i| weights[i] * weights[i] * influence[triangle[i]])
+        .sum()
+}
+
 /// Resolve face/edge contact on shared vertices after the lock-volume fit.
 /// Samples use barycentric weights; fixed attachment vertices have zero mobility.
 fn constrain_faces(
     points: &mut [Vec3],
-    triangles: &[[usize; 3]],
+    contacts: &[FaceContact],
     edges: &[(usize, usize, f32)],
     influence: &[f32],
     distance: &impl Fn(Vec3) -> f32,
 ) {
-    const SAMPLES: [[f32; 3]; 4] = [
-        [1.0 / 3.0; 3],
-        [0.5, 0.5, 0.0],
-        [0.0, 0.5, 0.5],
-        [0.5, 0.0, 0.5],
-    ];
     // Field values are keyed by the exact bits of the sample position. Edge
     // midpoints shared by neighbouring faces are queried once, and later
     // passes requery only samples that contact or stretching moved.
     let mut known: std::collections::HashMap<[u32; 3], f32> =
-        std::collections::HashMap::with_capacity(triangles.len() * 3);
+        std::collections::HashMap::with_capacity(contacts.len() * 3);
     for _ in 0..24 {
         let mut corrected = false;
         // Edge relaxation is cheap relative to support queries. Diffuse the
@@ -816,8 +850,12 @@ fn constrain_faces(
                 break;
             }
         }
-        for tri in triangles {
-            for weights in SAMPLES {
+        for contact in contacts {
+            let tri = contact.triangle;
+            for (sample, weights) in FACE_SAMPLES.into_iter().enumerate() {
+                if contact.active & (1 << sample) == 0 {
+                    continue;
+                }
                 let p = points[tri[0]] * weights[0]
                     + points[tri[1]] * weights[1]
                     + points[tri[2]] * weights[2];
@@ -830,12 +868,7 @@ fn constrain_faces(
                 if gap >= 0.006 {
                     continue;
                 }
-                let mobility: f32 = (0..3)
-                    .map(|i| weights[i] * weights[i] * influence[tri[i]])
-                    .sum();
-                if mobility < 1e-6 {
-                    continue;
-                }
+                let mobility = sample_mobility(tri, weights, influence);
                 let e = 0.001;
                 let gradient = Vec3::new(
                     distance(p + Vec3::X * e) - distance(p - Vec3::X * e),
@@ -989,6 +1022,58 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    #[ignore = "local CPU diagnostic, not a CI performance threshold"]
+    fn profile_long_lock_surface_work() {
+        use std::hash::{Hash, Hasher};
+        for (model, build) in [
+            (CreatureModel::Phantom, 0),
+            (CreatureModel::Phantom, 1),
+            (CreatureModel::Phantom, 2),
+            (CreatureModel::Human, 1),
+        ] {
+            let look = if model == CreatureModel::Human {
+                long_haired_woman()
+            } else {
+                Look::preview_adjusted(model, 42, |v| {
+                    v.woman = true;
+                    v.build = build;
+                    v.hair = 2;
+                })
+            };
+            let (_, mut rig, _, mut meshes) = super::super::rogue_tests::spawn_one(&look);
+            let hair = rig.hair.as_mut().expect("loose hair");
+            let frame = hair.rest_frame.unwrap();
+            let mut stage_samples = Vec::new();
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            let mut triangles = 0;
+            let mut pinned = 0;
+            for part in hair.meshes.iter().filter(|p| p.deforming) {
+                triangles += part.triangles.len();
+                pinned += part
+                    .triangles
+                    .iter()
+                    .filter(|t| t.iter().all(|&i| part.influence[i] == 0.0))
+                    .count();
+            }
+            for step in 0..30 {
+                let pose = frame * Affine3A::from_rotation_x(0.15 * (step as f32 * 0.28).sin());
+                let solved = solve(hair, pose, 0.02, true, ContactDetail::Surface).unwrap();
+                stage_samples.push(solved.stages().map(|stage| stage.as_secs_f64() * 1000.0));
+                for (_, points) in &solved.writes {
+                    for point in points {
+                        point.map(f32::to_bits).hash(&mut hash);
+                    }
+                }
+                apply(solved, &mut meshes, ContactDetail::Surface);
+            }
+            let averages: [f64; 4] = std::array::from_fn(|i| {
+                stage_samples.iter().map(|s| s[i]).sum::<f64>() / stage_samples.len() as f64
+            });
+            eprintln!("profile {model:?} build={build} triangles={triangles} pinned={pinned} stages_ms={averages:?} fingerprint={:016x}", hash.finish());
+        }
     }
 
     #[test]
@@ -1751,6 +1836,18 @@ mod tests {
 }
 
 #[cfg(test)]
+fn constrain_test_faces(
+    points: &mut [Vec3],
+    triangles: &[[usize; 3]],
+    edges: &[(usize, usize, f32)],
+    influence: &[f32],
+    distance: &impl Fn(Vec3) -> f32,
+) {
+    let contacts = FaceContact::prepare(triangles, influence);
+    constrain_faces(points, &contacts, edges, influence, distance);
+}
+
+#[cfg(test)]
 mod face_constraint_tests {
     use super::*;
     use std::cell::Cell;
@@ -1767,13 +1864,62 @@ mod face_constraint_tests {
             calls.set(calls.get() + 1);
             p.x.abs() - 0.02
         };
-        constrain_faces(&mut points, &[], &[(0, 1, 0.001)], &[1.0; 2], &field);
+        constrain_test_faces(&mut points, &[], &[(0, 1, 0.001)], &[1.0; 2], &field);
         assert_eq!(points, original, "contact blocks inward shortening");
         assert_eq!(
             calls.get(),
             28,
             "one pre-sweep and one post-sweep, two endpoints with seven field queries each"
         );
+    }
+
+    #[test]
+    fn fixed_face_samples_do_not_query_the_contact_field() {
+        let mut points = [
+            Vec3::new(-10.0, 0.10, 0.0),
+            Vec3::new(-10.0, 0.20, 0.05),
+            Vec3::new(-10.0, 0.20, -0.05),
+            Vec3::new(-0.01, 0.10, 0.0),
+            Vec3::new(-0.01, 0.20, 0.05),
+            Vec3::new(-0.01, 0.20, -0.05),
+        ];
+        let original = points;
+        let pinned = Cell::new(0usize);
+        let field = |p: Vec3| {
+            if p.x < -5.0 {
+                pinned.set(pinned.get() + 1);
+            }
+            p.x
+        };
+        constrain_test_faces(
+            &mut points,
+            &[[0, 1, 2], [3, 4, 5]],
+            &[],
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            &field,
+        );
+        assert_eq!(points[..3], original[..3]);
+        assert!(points[3].x >= 0.0);
+        assert_eq!(pinned.get(), 0, "immobile samples cannot be corrected");
+    }
+
+    #[test]
+    fn mixed_face_skips_its_fixed_edge_but_keeps_movable_samples() {
+        let mut points = [
+            Vec3::new(0.0, 0.10, 0.0),
+            Vec3::new(0.20, 0.10, 0.0),
+            Vec3::new(0.10, 0.20, 0.0),
+        ];
+        let original = points;
+        let calls = Cell::new(0usize);
+        let field = |p: Vec3| {
+            assert_ne!(p, Vec3::new(0.10, 0.10, 0.0), "fixed midpoint");
+            calls.set(calls.get() + 1);
+            1.0
+        };
+        constrain_test_faces(&mut points, &[[0, 1, 2]], &[], &[0.0, 0.0, 1.0], &field);
+        assert_eq!(points, original);
+        assert_eq!(calls.get(), 3);
     }
 
     #[test]
@@ -1795,7 +1941,7 @@ mod face_constraint_tests {
             }
             p.x
         };
-        constrain_faces(&mut points, &triangles, &[], &[1.0; 6], &field);
+        constrain_test_faces(&mut points, &triangles, &[], &[1.0; 6], &field);
         assert!(
             points[0].x >= 0.0,
             "the pressed face is cleared: {points:?}"
@@ -1826,7 +1972,7 @@ mod shared_sample_tests {
             }
             1.0
         };
-        constrain_faces(&mut points, &[[0, 1, 2], [3, 2, 1]], &[], &[1.0; 4], &field);
+        constrain_test_faces(&mut points, &[[0, 1, 2], [3, 2, 1]], &[], &[1.0; 4], &field);
         assert_eq!(hits.get(), 1, "the shared edge midpoint is queried once");
     }
 }

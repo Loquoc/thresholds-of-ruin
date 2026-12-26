@@ -224,8 +224,14 @@ impl Recipe {
     /// Fit over an actual equipped torso shell and retain that support for
     /// pose-aware upper-back clearance during the cloak's eased swing.
     pub fn reserve_body_layer(&mut self, layer: &crate::sdf::Sculpt) {
-        self.support.union(layer.clone(), 0.0);
         self.contact = true;
+        self.reserve_static_body_layer(layer);
+    }
+
+    /// A fixed inner shell participates in the initial fitted sheet without
+    /// forcing a free-hanging cloak into the per-frame contact solver.
+    pub fn reserve_static_body_layer(&mut self, layer: &crate::sdf::Sculpt) {
+        self.support.union(layer.clone(), 0.0);
         self.reserve_back_layer(0.0);
     }
 

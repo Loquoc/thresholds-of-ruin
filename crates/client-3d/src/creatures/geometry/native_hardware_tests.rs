@@ -29,7 +29,14 @@ fn supported_native_hardware_preserves_centers_counts_and_style() {
                 for smooth in [false, true] {
                     let mut parts = Parts::default();
                     parts.metal.smooth = smooth;
-                    ornament_parts::emit(&mut parts, ornament, body, &garment, &skin, None, None);
+                    ornament_parts::emit(
+                        &mut parts,
+                        ornament,
+                        body,
+                        &garment,
+                        &skin,
+                        ornament_parts::Fit::default(),
+                    );
                     let mut expected = Builder::default();
                     expected.smooth = smooth;
                     let mut stud = |x, y, radius, color| {
@@ -102,7 +109,14 @@ fn leaf_bodice_pins_contact_the_composed_support_and_remain_exposed() {
                 let ornament = figure.outfit.torso_ornament.expect("leaf ornament");
                 assert!(matches!(ornament, TorsoOrnament::LeafBodice { .. }));
                 let mut parts = Parts::default();
-                ornament_parts::emit(&mut parts, ornament, body, &garment, &skin, None, None);
+                ornament_parts::emit(
+                    &mut parts,
+                    ornament,
+                    body,
+                    &garment,
+                    &skin,
+                    ornament_parts::Fit::default(),
+                );
                 let points: Vec<_> = parts.metal.surface_triangles().flatten().collect();
                 assert!(!points.is_empty(), "pin remains present");
                 let min = points

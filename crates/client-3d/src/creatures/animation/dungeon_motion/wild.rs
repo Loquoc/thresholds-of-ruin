@@ -1,7 +1,7 @@
 //! Character gestures layered over the planted gaits and contact solves.
 use super::*;
 
-pub(super) fn animate(p: &mut Pose, rig: &Rig, _a: &Anim, c: Beats) {
+pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, c: Beats) {
     use CreatureModel::*;
     let yaw = Quat::from_rotation_y;
     let roll = Quat::from_rotation_z;
@@ -165,7 +165,7 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, _a: &Anim, c: Beats) {
                     * roll(0.23 * fall),
             );
             // Raise the free fist as a counterweight to the weapon stroke.
-            if rig.shield.is_none() {
+            if a.free_grip(rig, GripSide::Left) {
                 p.r(
                     J::ArmL,
                     roll(0.26 * wind + 0.44 * hit + 0.31 * dying) * bow(-0.51 * wind + 0.17 * hit),
@@ -180,6 +180,60 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, _a: &Anim, c: Beats) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dungeon_colossus_counterweight_respects_occupied_grips() {
+        let (_, rig, _, _) =
+            crate::creatures::rogue_tests::spawn_one(&Look::of(CreatureModel::MagicColossus, 7));
+        let rest = Beats {
+            idle: 0.,
+            time: 0.,
+            wind: 0.,
+            hit: 0.,
+            recover: 0.,
+            fall: 0.,
+            dying: 0.,
+        };
+        let arm = Quat::from_rotation_z(0.31) * bow(-0.23);
+        let fore = bow(0.27);
+        let sample = |occupied, beats| {
+            let mut a = Anim::new(7, Vec3::ZERO);
+            a.held_props = occupied;
+            let mut p = Pose::new();
+            p.r(J::ArmL, arm);
+            p.r(J::ForeL, fore);
+            animate(&mut p, &rig, &a, beats);
+            p
+        };
+        for beats in [
+            Beats { wind: 1., ..rest },
+            Beats { hit: 1., ..rest },
+            Beats {
+                recover: 1.,
+                ..rest
+            },
+            Beats { dying: 1., ..rest },
+            Beats { fall: 1., ..rest },
+        ] {
+            let free = sample([false, false], beats);
+            let right = sample([true, false], beats);
+            assert_eq!(free.rot, right.rot);
+            assert!(
+                free.rot[J::ArmL as usize].angle_between(arm) > 0.01
+                    || free.rot[J::ForeL as usize].angle_between(fore) > 0.01
+            );
+            for occupied in [[false, true], [true, true]] {
+                let got = sample(occupied, beats);
+                assert_eq!(got.rot[J::ArmL as usize], arm);
+                assert_eq!(got.rot[J::ForeL as usize], fore);
+                for (i, rotation) in got.rot.iter().enumerate() {
+                    if i != J::ArmL as usize && i != J::ForeL as usize {
+                        assert_eq!(*rotation, free.rot[i]);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn dungeon_wild_gestures_move_actual_joints_and_settle() {

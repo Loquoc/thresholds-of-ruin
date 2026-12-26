@@ -1017,6 +1017,21 @@ pub(crate) struct FittedRobe {
     pub fold_seed: u8,
 }
 
+/// The authored cut, fitted in the owning forearm frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ForearmBindingCut {
+    ThreeBands,
+    StuddedBracer,
+}
+
+/// Fitted leather bindings and their independent metal fasteners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ForearmBindings {
+    pub cut: ForearmBindingCut,
+    pub leather: Vec3,
+    pub metal: Vec3,
+}
+
 /// Independently composable sewn or attached garment details. The wearer
 /// supplies fitting dimensions; these recipes retain authored pigments and cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1024,6 +1039,7 @@ pub(crate) struct GarmentDetails {
     pub hip: Option<HipDecoration>,
     pub shoulder_discs: Option<Vec3>,
     pub sleeve_tatters: Option<Vec3>,
+    pub forearm_bindings: Option<ForearmBindings>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

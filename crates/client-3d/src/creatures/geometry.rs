@@ -919,6 +919,9 @@ struct Kit<'a, 'w, 's> {
     study_hand_contacts: bool,
     /// Only a dependent study mantle needs the actual head at its collar.
     study_head_contacts: bool,
+    /// Source models retained only when an outfit requests fitted arm details.
+    fit_arm_details: bool,
+    fitted_arms: [Option<Model>; 2],
 }
 
 impl Kit<'_, '_, '_> {
@@ -1000,6 +1003,16 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::from_translation(at), Visibility::default()))
             .id();
         let proportion = storybook_part(self.rig.plan, j);
+        if self.fit_arm_details {
+            let side = match j {
+                J::ArmL => Some(GripSide::Left),
+                J::ArmR => Some(GripSide::Right),
+                _ => None,
+            };
+            if let Some(side) = side {
+                self.fitted_arms[side.index()] = Some(model.clone());
+            }
+        }
         // A high-back panel uses its own joints. Build contact profiles
         // only when a dependent garment needs them, but retain source
         // geometry for biped parts a later composition can reuse.
@@ -1219,6 +1232,51 @@ impl Kit<'_, '_, '_> {
         entity
     }
 
+    /// Cache a dependent detail against the actual rendered arm's local
+    /// surface, including the renderer's per-body part scale. No geometry
+    /// sampling is performed for an already cached attachment.
+    fn fitted_arm_part(
+        &mut self,
+        side: GripSide,
+        part: &str,
+        build: impl FnOnce(&mut Parts, &Builder),
+    ) {
+        let arm = side.arm_chain()[0];
+        let Some(joint) = self.rig.joint(arm) else {
+            return;
+        };
+        let Some(source) = self.fitted_arms[side.index()].as_ref() else {
+            return;
+        };
+        let scale = storybook_part(self.rig.plan, arm);
+        let key = format!("creature/{}/fitted/{part}", self.keys.for_part(part));
+        let surfaces = self.library.surfaces.clone();
+        let ghost = self.ghost;
+        let model = self.library.get_prepared_with_meshes(
+            key,
+            self.meshes,
+            |meshes| {
+                let mut faces = Vec::new();
+                for part in &source.parts {
+                    let mesh = super::retained_mesh(meshes, &part.mesh);
+                    super::visual_contact::append_mesh_faces(mesh, |p| p * scale, &mut faces);
+                }
+                let mut support = Builder::default();
+                for tri in faces {
+                    support.tri(tri, Vec3::ONE);
+                }
+                let mut parts = Parts::creature(surfaces);
+                build(&mut parts, &support);
+                if ghost {
+                    parts.ghostify();
+                }
+                parts
+            },
+            |_| {},
+        );
+        self.attach_model(joint, Transform::IDENTITY, part, model);
+    }
+
     fn attach(
         &mut self,
         parent: Entity,
@@ -1228,6 +1286,18 @@ impl Kit<'_, '_, '_> {
     ) {
         let model = self.part(part, build);
         self.attach_model(parent, at, part, model);
+    }
+
+    /// Attach a rigid detail authored in the owning body's unscaled joint
+    /// coordinates. Unlike a free accessory, it must follow the same
+    /// storybook proportions as the surface it was fitted against.
+    fn attach_fitted_joint(&mut self, joint: J, part: &str, build: impl FnOnce(&mut Parts)) {
+        let parent = self
+            .rig
+            .joint(joint)
+            .expect("fitted detail needs its owning joint");
+        let proportion = storybook_part(self.rig.plan, joint);
+        self.attach(parent, Transform::from_scale(proportion), part, build);
     }
 
     fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
@@ -1256,7 +1326,7 @@ impl Kit<'_, '_, '_> {
                         side.arm_chain().to_vec(),
                         &model,
                         self.meshes,
-                        Vec3::ONE,
+                        at.scale,
                         self.study_hand_contacts,
                     ));
             }
@@ -1500,6 +1570,8 @@ pub(super) fn spawn_with_mount(
         keys: ModelKeys::new(look),
         head_key: head_recipe.key(look),
         head_recipe,
+        fit_arm_details: false,
+        fitted_arms: [None, None],
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
         loose_hair: loose_fall(look),
