@@ -250,6 +250,12 @@ class FootworkPlanner:
         return {key for key in self.memory.cells if (at := place(key)) in clear and at is not None
                 and all((at[0], at[1] + x, at[2] + y) in clear for x in around for y in around)}
 
+    def block_around(self, ground: set[str]) -> set[str]:
+        """Every square of the clear blocks whose middles these are."""
+        middles, around = {self.memory.coordinates(key) for key in ground}, range(-CIRCLING_RADIUS, CIRCLING_RADIUS + 1)
+        return {key for key in self.memory.cells if (at := self.memory.coordinates(key)) is not None
+                and any((at[0], at[1] + x, at[2] + y) in middles for x in around for y in around)}
+
     def touching(self, a: str, b: str) -> bool:
         return any(key == b for key, _ in self.exits(a))
 
@@ -340,8 +346,12 @@ class FootworkPlanner:
 
     def plan(self, player: str, foes: tuple[tuple[str, int], ...], opponents: tuple[Opponent, ...],
              *, attack_value: float, caution: float = 1.0, horizon: int = PLANNING_TICKS,
-             attack_first: bool = False) -> Footwork:
-        """Search forward to the horizon and return the first action of the best plan found."""
+             attack_first: bool = False, within: Set[str] | None = None) -> Footwork:
+        """Search forward to the horizon and return the first action of the best plan found.
+
+        Squares outside `within` cost a tenth of a blow each, so that a plan leaves it only to avoid being struck.
+        """
+        straying = 0.1 * sum(opponent.harm for opponent in opponents)
         if self._opponents != opponents:
             self._opponents, self._resolved = opponents, {}
         slices: list[dict] = [{} for _ in range(horizon // SLICE_TICKS + 1)]
@@ -358,7 +368,8 @@ class FootworkPlanner:
                         continue
                     total = elapsed + option.ticks
                     worth = (value - option.harm * caution - option.ticks * self.tick_cost
-                             + (attack_value if option.move is None else 0))
+                             + (attack_value if option.move is None else 0)
+                             - (straying if within is not None and option.at not in within else 0))
                     begun = first or option
                     record = worth, attacks + (option.move is None), harm + option.harm, begun, total
                     if total >= horizon or index + 1 == len(slices):

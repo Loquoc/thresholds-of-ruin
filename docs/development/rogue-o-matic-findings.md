@@ -3982,6 +3982,17 @@ Over all 240 pairs the difference is +0.33 ± 0.15. The gain is small, a little 
 standard errors, and positive in both sets. Games ending by floor 3 fell from 74 to 69, and
 games reaching floor 12 rose from 60 to 64. Amulets (4) and wins (3) were the same.
 
+Fifty-one of the 240 games with the change still ended beside foes that can all be circled.
+Replaying them with the planner's reasoning logged showed players who reached open ground and
+then left it. In one game the player led a troll about 20 squares down a passage and met an
+aquator; in another, a quagga landed a 14-point blow on the way. The planner looks only a
+few steps ahead, and a free step into a passage looked as good to it as a free step inside
+the room. In a simulated chase, 8 of 80 steps left the room.
+
+Steps outside the open ground now cost a tenth of a blow each. The player leaves it only to
+avoid being struck, and the simulated chase stays inside without a blow. The effect on whole
+games has not been measured yet.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

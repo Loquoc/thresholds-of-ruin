@@ -564,6 +564,30 @@ class FootworkPolicyTests(unittest.TestCase):
         self.assertTrue(-5 <= x < 0 and -2 <= y <= 2, (x, y))
         self.assertTrue(player.recovering_on_the_run)
 
+    def test_a_player_circling_open_ground_does_not_wander_off_down_a_passage(self):
+        # Every step here is free, the one into the passage included, but the passage ends in a dead end.
+        for foe_at in ((-1, 1), (-1, -1), (-2, 1)):
+            with self.subTest(foe_at=foe_at):
+                player, (action, reason) = self.flee("hobgoblin", (-1, 0), foe_at=foe_at)
+                self.assertEqual(reason, "outrun")
+                x, y = -1 + action.direction.offset[0], action.direction.offset[1]
+                self.assertTrue(-5 <= x < 0 and -2 <= y <= 2, (x, y))
+
+    def test_a_long_circle_stays_on_its_open_ground_without_being_struck(self):
+        planner = FootworkPlanner(memory_of(self.hall_and_passage()))
+        ground = planner.open_ground()
+        block = planner.block_around(ground)
+        self.assertEqual(len(block), 25)
+        opponents = (Opponent(timing_for_speed(1), 5.0),)
+        at, chasing, harm = "-3,0", (_Foe("-5,0", 0),), 0.0
+        for count in range(80):
+            step = planner.plan(at, chasing, opponents, attack_value=0, within=block).square
+            self.assertIn(step, block)
+            ticks = 100 if dict(planner.exits(at)).get(step, True) else 142
+            chasing, blows = planner._advance(chasing, opponents, step, ticks, moved_from=at)
+            at, harm = step, harm + (blows if count >= 12 else 0)
+        self.assertEqual(harm, 0)
+
     def test_open_ground_is_no_refuge_when_a_turn_can_be_struck_or_food_is_short(self):
         for case, changes in {"room too narrow to turn in": {"size": 4}, "quick striker": {"foe": "yeti"},
                               "faster walker": {"foe": "rattlesnake"}, "short of food": {"reserve": 100}}.items():

@@ -3921,3 +3921,9 @@ A tenth sent a fleeing player onto
 [a diagonal that a foe could strike at, when a free step was open](rogue-o-matic-findings.md#walks-that-were-working-until-the-last-step).
 Tests of the last-resort step ranked squares by contact and distance, and none checked it
 against the planner's timing. The new regression does, for three species.
+
+An eleventh let a player who was safely circling open ground
+[walk back out of it into a passage](rogue-o-matic-findings.md#open-ground-where-a-pursuer-never-lands-a-blow).
+Tests checked one step from a square where staying happened to be best, and a long chase in a
+closed room with no way out. The new regressions add positions beside the passage and an
+80-step chase in a room that has one.

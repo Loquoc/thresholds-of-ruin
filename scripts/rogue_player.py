@@ -1059,7 +1059,8 @@ class Adventurer:
         # Getting into the circle may cost a blow. Once in it, the player is not struck again.
         budget, square = 0.4 * turn.health.current, None
         if any(planner.distances_to(here).get(middle, 99) <= CIRCLING_RADIUS for middle in ground):
-            circle = planner.plan(here, fight.squares, fight.opponents, attack_value=0)
+            circle = planner.plan(here, fight.squares, fight.opponents, attack_value=0,
+                                  within=planner.block_around(ground))
             if circle.harm <= budget and circle.square != here:
                 square = circle.square
         elif run := planner.run_for(here, fight.squares, fight.opponents, dict.fromkeys(ground, 0.0)):
