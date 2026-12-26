@@ -879,6 +879,25 @@ durability question. The original runs lack writer-stage timings, so the
 specific reason for their delay under build load remains unknown.
 [Original close observations](rogue-o-matic-findings.md#save-lag-at-close)
 
+### A dropped scare-monster scroll does not stop melee attacks
+
+**Open; no server change made.** The Rogue scenario's dropped scroll keeps other factions from
+entering its square, but an adjacent monster still attacks someone standing on it. In Rogue 5.4 the
+same check that keeps a monster off the square also prevents the attack: `chase()` in `chase.c` skips
+a square holding the scroll, and `do_chase()` attacks only when `chase()` has chosen the player's
+square. `rndmove()` applies the check to confused monsters and bats. Dragon fire is decided before
+the check, so it still reaches the player.
+
+Two other differences come from the same item rule. The original has no time limit, where ours lapses
+after 10,000 ticks, and a scroll that has never been picked up also bars its square there but not here.
+The rule arrived in `8163a53d`, which meant to move the scenario closer to 5.4.4, and
+[the player guide](../play/rogue-mechanics.md#monster-control-scrolls) describes it. The attack check is
+missing where wards are applied, `wards_allow_move` in `crates/simulation/src/items.rs`.
+
+**Bot workaround.** The Rogue-o-matic no longer stands on the scroll. It drops it where pursuers have
+no other way through and steps past it.
+[Recorded games](rogue-o-matic-findings.md#escapes-that-came-too-late)
+
 ## Verified historical fixes
 
 ### Seed 49 queues an ordinary move on the amulet return
