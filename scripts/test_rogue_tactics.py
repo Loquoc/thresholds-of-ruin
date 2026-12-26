@@ -17,7 +17,7 @@ from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
 from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, corridor_bends,  # noqa: E402
                           doorway_weights, frontier_scores, hidden_doorway_walls, leftover_value, mapped_rooms)
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
-from rogue_player import Adventurer  # noqa: E402
+from rogue_player import HIT_CHANCE_DEEP, Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
 from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory, visit_value  # noqa: E402
 from rogue_tactics import ROOTED_TICKS, FoeClocks, FoeTiming, FootworkPlanner, Opponent, _Foe, timing_for_speed  # noqa: E402
@@ -254,6 +254,23 @@ class FootworkPolicyTests(unittest.TestCase):
         self.assertIn(reason, ("melee", "step_clear"))
         if reason == "step_clear":
             self.assertFalse(turn.in_contact(turn.hostiles[0], from_offset=action.direction.offset))
+
+    def test_a_fallen_foe_strikes_no_more_in_the_price_of_a_fight(self):
+        # The nearest falls first. Each foe strikes until its own fall, so the order of unequal foes matters.
+        for species in (("orc",), ("orc", "orc"), ("hobgoblin", "troll"), ("troll", "hobgoblin"), ("orc", "orc", "orc")):
+            with self.subTest(species=species):
+                player = self.player()
+                foes = [creature(name, x, target=name + str(x)) for name, x in zip(species, (1, -2, 3))]
+                turn = seen(open_floor(), foes, combat={"hp": 60, "max_hp": 60})
+                player.observe(turn)
+                player.approaching = {foe.target for foe in turn.hostiles}
+                fight = player.engagement(turn)
+                self.assertEqual(len(fight.opponents), len(species))
+                taken = elapsed = 0.0
+                for foe in sorted(turn.hostiles, key=turn.distance_to):
+                    elapsed += player.opponents.attacks_to_kill(foe, HIT_CHANCE_DEEP, depth=10)
+                    taken += elapsed * player.opponents.expected_harm(foe, depth=10)
+                self.assertAlmostEqual(fight.attacks_needed * sum(foe.harm for foe in fight.opponents), taken)
 
     def test_a_hurt_player_walks_on_from_a_follower_when_little_of_the_floor_is_known(self):
         health = {"hp": 7, "max_hp": 16}

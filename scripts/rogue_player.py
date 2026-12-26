@@ -163,7 +163,10 @@ CONTROL_DEVICES = (
 
 
 class Engagement(NamedTuple):
-    """Nearby foes in the planner's terms and the swings still needed to beat them all."""
+    """Nearby foes in the planner's terms and the price of beating them all.
+
+    ``attacks_needed`` counts the player's attacks, weighted by the share of the foes' harm still standing for each.
+    """
 
     planner: FootworkPlanner
     squares: tuple[tuple[str, int], ...]
@@ -874,11 +877,11 @@ class Adventurer:
             return None
         hit_chance = HIT_CHANCE_SHALLOW if self.depth < 8 else HIT_CHANCE_DEEP
         squares, opponents = [], []
-        attacks_needed = 0.0
+        attacks = []
         for foe, square in located[:4]:
             if square is None or square == turn.cell.key:
                 return None
-            attacks_needed += self.opponents.attacks_to_kill(foe, hit_chance, depth=self.depth)
+            attacks.append(self.opponents.attacks_to_kill(foe, hit_chance, depth=self.depth))
             squares.append((square, self.foe_clocks.ready_in(foe, turn.tick)))
             opponents.append(Opponent(
                 self.opponents.species_timing(foe),
@@ -886,6 +889,9 @@ class Adventurer:
                 mobile=not self.foe_clocks.is_rooted(foe, turn.tick),
                 tie_risk=self.foe_clocks.tie_risk(foe),
             ))
+        # Foes fall nearest first and each stops striking then, so later attacks meet only part of the harm.
+        harms = [opponent.harm for opponent in opponents]
+        attacks_needed = sum(count * sum(harms[index:]) for index, count in enumerate(attacks)) / (sum(harms) or 1)
         pacing = {key for key, visits in Counter(self.recent_steps).items() if visits >= PACING_VISITS}
         planner = FootworkPlanner(memory, step_ticks=self.step_ticks, attack_ticks=self.attack_ticks,
                                   rest_ticks=turn.recovery.period_ticks if turn.recovery else 900,

@@ -3927,3 +3927,8 @@ An eleventh let a player who was safely circling open ground
 Tests checked one step from a square where staying happened to be best, and a long chase in a
 closed room with no way out. The new regressions add positions beside the passage and an
 80-step chase in a room that has one.
+
+A twelfth had [every foe strike until the last one fell](rogue-o-matic-findings.md#foes-that-kept-striking-after-they-fell)
+when pricing a fight. Tests checked the attacks needed against one foe at a time, and none
+priced a group. The new regression adds up each foe's blows until its own fall, for groups of
+two and three.

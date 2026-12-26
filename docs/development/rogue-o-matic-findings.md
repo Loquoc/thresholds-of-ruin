@@ -4033,6 +4033,24 @@ half Health or less use it only when nothing else worked.
 
 Neither gain held on both sets, so neither was adopted.
 
+### Foes that kept striking after they fell
+
+The price of a fight was the number of attacks needed to kill every foe, multiplied by the
+harm of all of them together. That has the first foe strike until the last one falls. Two equal
+foes were overpriced by a third and three by half, which made running look better than it was.
+
+Each attack is now weighted by the harm of the foes still standing, with the nearest falling
+first. The price of a single fight is unchanged.
+
+| | Seeds 108001 to 108120 | Seeds 109001 to 109120 | All 240 |
+| --- | --- | --- | --- |
+| Paired difference in mean deepest floor | +0.12 ± 0.31 | +0.28 ± 0.31 | +0.20 ± 0.22 |
+| Games ending by floor 3 | 35 to 31 | 42 to 42 | 77 to 73 |
+| Games reaching floor 12 | 27 to 29 | 24 to 24 | 51 to 53 |
+| Wins | 1 to 0 | 0 to 2 | 1 to 2 |
+
+The difference is within its error, so this is kept as a correction and not as a proven gain.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
