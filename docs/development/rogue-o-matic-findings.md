@@ -3886,7 +3886,20 @@ The bot now asks for repeatable cell names, and the cohort runner fixes Python's
 twice gave the same game decision for decision, 28,516 decisions in all. The earlier trials are not
 invalid, but their standard errors of about half a floor are those of nearly independent games.
 
-With replayable games, the pace correction for Speed 5 monsters raised the mean deepest floor on seeds
-103001 to 103120 from 8.0 to 8.9 (a paired difference of 0.9, standard error 0.4). In 27 pairs it changed
-nothing and the two games were identical. Adding the follower changes in their first, wider form took 0.5
-off that mean (standard error 0.4).
+With replayable games, the pace correction for Speed 5 monsters looked like a gain on one set of seeds and
+not on the next. Each row is 120 pairs, given as mean deepest floor and paired difference with its
+standard error:
+
+| Change | Seeds 103001 to 103120 | Seeds 104001 to 104120 |
+| --- | --- | --- |
+| Pace correction | 8.0 to 8.9, +0.9 ± 0.4 | 9.2 to 8.6, -0.6 ± 0.5 |
+| Follower changes, first and wider form | 8.9 to 8.4, -0.5 ± 0.4 | not run |
+| Follower changes, narrowed | not run | 8.6 to 8.9, +0.3 ± 0.3 |
+
+Over both sets the pace correction is worth +0.2 ± 0.3, so it has no measurable effect on depth. It stays
+because the old table was wrong. The narrowed follower changes show no sign of harm and stay for the same
+reason. A difference of two standard errors on one set of seeds did not survive a second set, so a gain
+needs a repeat on fresh seeds before it is reported.
+
+Games do not end at any one floor. Over 600 games from these trials, 6% to 13% of the players that reached
+each of floors 1 to 9 died there, then mostly 10% to 20% down to floor 20.
