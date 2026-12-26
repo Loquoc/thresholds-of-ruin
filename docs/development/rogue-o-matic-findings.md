@@ -3658,6 +3658,14 @@ Rogue's 0.20. It does not judge what a point is worth. A Rogue character starts
 with 16 Strength, and this one with 2, where each point changes the player's hit
 chance, damage and defense.
 
+Later records show how a long rattlesnake fight defeats itself. Over 17,809 attacks on a lone
+rattlesnake, the bot hit 41% of the time before its first bite, 26% after two, 19% after
+three or four and 16% after six or more. Standing still therefore looked much worse than stepping
+away between attacks, at 11 to 15 Health lost per kill against 4 to 5. With the number of bites held
+equal the two hit about as often, so the difference came from who was already weakened. Changing
+weapon is no way round it: the shortbow uses Speed, which the bite spares, but at four squares or
+more it hit a rattlesnake only 17% of the time. Fleeing instead made no visible difference to survival.
+
 ### Shooting at a foe behind a corner
 
 The bot could see a foe and shoot at it without checking the arrow's path, which
@@ -3880,4 +3888,5 @@ invalid, but their standard errors of about half a floor are those of nearly ind
 
 With replayable games, the pace correction for Speed 5 monsters raised the mean deepest floor on seeds
 103001 to 103120 from 8.0 to 8.9 (a paired difference of 0.9, standard error 0.4). In 27 pairs it changed
-nothing and the two games were identical.
+nothing and the two games were identical. Adding the follower changes in their first, wider form took 0.5
+off that mean (standard error 0.4).
