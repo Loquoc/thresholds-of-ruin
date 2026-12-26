@@ -3671,6 +3671,18 @@ of death there. Centaurs lead on floors 7 to 9, with 43 of 78, and trolls and ce
 with 22 and 21 of 90. A rattlesnake cannot open a door, and the bot has never closed one, but there is
 little to gain. Ordinary room entrances have no door, and the bot opened only 622 over 1,074 floors.
 
+### Fights the bot could have declined
+
+Bats, centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms, wraiths and yetis are born asleep.
+The server does not tell the player that one is asleep, though it can be guessed from a lair species that stays
+put. The bot treats a sleeper like any other foe, and strikes or shoots first in most of these fights: 304 of
+455 centaurs in one count of 360 games.
+
+Over 600 games it started 3,764 such fights, and 54 ended in its death there. Of 497 against centaurs, 28 did.
+The plainly bad bets were the 26 centaur fights begun below 80% Health, of which 8 were fatal. That is about
+1% of games, too little for a trial to detect, and leaving sleepers alone would also give up their experience.
+No rule was added.
+
 ### Shooting at a foe behind a corner
 
 The bot could see a foe and shoot at it without checking the arrow's path, which
