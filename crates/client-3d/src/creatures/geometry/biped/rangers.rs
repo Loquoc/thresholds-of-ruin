@@ -122,15 +122,8 @@ fn tails(p: &mut Parts, r: V, cloth: V) {
     }
 }
 
-fn bracer(p: &mut Parts, b: f32, calf: bool, hide: V, metal: V) {
-    let at = |t: f32| {
-        -V::Y
-            * (if calf {
-                0.177 + t * 0.203
-            } else {
-                0.069 + t * 0.268
-            })
-    };
+fn calf_binding(p: &mut Parts, b: f32, hide: V, metal: V) {
+    let at = |t: f32| -V::Y * (0.177 + t * 0.203);
     let width = |t: f32| b * (0.078 - 0.024 * t);
     p.matte
         .prism(at(0.), at(1.), width(0.), width(1.), 14, hide, 0.);
@@ -194,21 +187,13 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
             |p| tails(p, r, cloth),
         );
     }
-    for (calf, j) in [
-        (true, J::ShinR),
-        (true, J::ShinL),
-        (false, J::ForeL),
-        (false, J::ForeR),
-    ] {
-        if (calf && (elf || gear.feet.is_some()))
-            || (!calf && (gear.hands.is_some() || gear.shirt.is_some()))
-        {
-            continue;
-        }
-        if let Some(parent) = kit.rig.joint(j) {
-            kit.attach(parent, Transform::IDENTITY, "studded-bindings", |p| {
-                bracer(p, f.build, calf, hide, metal)
-            });
+    if !elf && gear.feet.is_none() {
+        for j in [J::ShinR, J::ShinL] {
+            if let Some(parent) = kit.rig.joint(j) {
+                kit.attach(parent, Transform::IDENTITY, "studded-bindings", |p| {
+                    calf_binding(p, f.build, hide, metal)
+                });
+            }
         }
     }
 }

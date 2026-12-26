@@ -1834,6 +1834,81 @@ fn worn_gear_changes_do_not_snap_a_walking_body_to_its_goal() {
 }
 
 #[test]
+fn skeletal_glove_refits_keep_a_walking_actor_and_its_sword() {
+    use crate::playback::{Path, Pose};
+    use tor_client_3d_model::WearableLook;
+
+    let mut app = app(CreatureModel::Skeleton);
+    app.world_mut().resource_mut::<Fixture>().0.actors[0]
+        .wearing
+        .weapons[0] = Some(ItemModel::LongSword);
+    update(&mut app);
+
+    let id = app.world().resource::<Fixture>().0.actors[0].id;
+    let mut current = app.world().resource::<Game>().actors[&id];
+    let (hand, (kind, mut sword)) = held_one(&app);
+    assert_eq!(kind, ItemModel::LongSword);
+    let grip_scale = app.world().get::<Transform>(hand).unwrap().scale;
+    let sword_at = *app.world().get::<Transform>(sword).unwrap();
+    let from = stand(IVec3::X);
+    let goal = stand(IVec3::X * 2);
+    let mid = from.lerp(goal, 0.5);
+    {
+        let world = app.world_mut();
+        let mut body = world.get_mut::<ActorBody>(current).unwrap();
+        body.goal = goal;
+        body.walk.push(Path {
+            from,
+            to: goal,
+            start: 1.0,
+            end: 2.0,
+            span: (0, 0),
+            skips: 0,
+            own_frame: None,
+        });
+        assert_eq!(body.walk.at(1.5, 0), Pose::At(mid));
+        world.get_mut::<Transform>(current).unwrap().translation = mid;
+        let mut anim = world.get_mut::<Anim>(current).unwrap();
+        anim.yaw = 1.23;
+        anim.target_yaw = Some(2.34);
+        anim.action = Some((creatures::Move::Strike, 0.27));
+        world.resource_mut::<Fixture>().0.actors[0].position.x = 2;
+    }
+    for equipped in [true, false] {
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let wearing = &mut fixture.0.actors[0].wearing;
+            wearing.hands = equipped.then_some(ItemModel::LeatherArmor);
+            wearing.hands_look = equipped.then_some(WearableLook::RidingGloves);
+        }
+        update(&mut app);
+        let fresh = app.world().resource::<Game>().actors[&id];
+        assert_ne!(fresh, current, "equipment really replaced the rig");
+        assert!(app.world().get_entity(current).is_err());
+        assert!(app.world().get_entity(sword).is_err(), "old sword removed");
+        let (hand, (kind, next_sword)) = held_one(&app);
+        assert_eq!(kind, ItemModel::LongSword);
+        let world = app.world_mut();
+        assert_eq!(world.resource::<Game>().hands[&fresh].right(), Some(hand));
+        assert_eq!(world.get::<ChildOf>(next_sword).unwrap().parent(), hand);
+        assert_eq!(world.get::<Transform>(hand).unwrap().scale, grip_scale);
+        assert_eq!(*world.get::<Transform>(next_sword).unwrap(), sword_at);
+        let anim = world.get::<Anim>(fresh).unwrap();
+        assert_eq!(anim.yaw, 1.23);
+        assert_eq!(anim.target_yaw, Some(2.34));
+        assert_eq!(anim.action, Some((creatures::Move::Strike, 0.27)));
+        assert_eq!(world.get::<Transform>(fresh).unwrap().translation, mid);
+        assert_eq!(world.get::<ActorBody>(fresh).unwrap().goal, goal);
+        assert_eq!(
+            world.get_mut::<ActorBody>(fresh).unwrap().walk.at(1.75, 0),
+            Pose::At(from.lerp(goal, 0.75)),
+        );
+        current = fresh;
+        sword = next_sword;
+    }
+}
+
+#[test]
 fn livery_swap_keeps_the_uniform_and_changes_the_held_shield() {
     use tor_protocol::livery::Livery;
     let mut app = app(CreatureModel::Sentinel);

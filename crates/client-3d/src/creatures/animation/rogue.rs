@@ -966,48 +966,6 @@ pub(super) fn biped_move(
 // Idle fidgets: true when this replaces the shared idle; people add their
 // fidget on top of it.
 
-/// Fit a hand target in the torso frame using the actual two-bone lengths.
-/// The elbow hint selects the plane of the bend; the palm orientation is
-/// independent of the arm's reach. Blend over the incoming pose.
-fn reach_hand(
-    p: &mut Pose,
-    rig: &Rig,
-    side: GripSide,
-    wrist: Vec3,
-    elbow_hint: Vec3,
-    hand: Quat,
-    weight: f32,
-) {
-    let [arm_joint, fore_joint, hand_joint] = side.arm_chain();
-    let upper = rig.rest[fore_joint as usize];
-    let lower = rig.rest[hand_joint as usize];
-    let shoulder = rig.rest[arm_joint as usize] + p.off[arm_joint as usize];
-    let reach = wrist - shoulder;
-    let a = upper.length();
-    let b = lower.length();
-    if a.min(b) <= 0.001 || reach.length_squared() <= 1e-8 {
-        return;
-    }
-    let axis = reach.normalize();
-    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
-    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
-    let bend = elbow_hint - axis * elbow_hint.dot(axis);
-    if bend.length_squared() <= 1e-8 {
-        return;
-    }
-    let elbow = axis * along + bend.normalize() * (a * a - along * along).max(0.0).sqrt();
-    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
-    let fore = arm.inverse()
-        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
-    for (joint, target) in [
-        (arm_joint, arm),
-        (fore_joint, fore),
-        (hand_joint, (arm * fore).inverse() * hand),
-    ] {
-        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
-    }
-}
-
 /// Reach the crown with the open, non-equipment hand. Solve in the torso
 /// frame so the claws follow the actual tilted head and each build's arm
 /// lengths rather than describing a fixed arc below the chin.

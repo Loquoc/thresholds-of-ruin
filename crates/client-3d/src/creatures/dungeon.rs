@@ -404,6 +404,175 @@ mod tests {
             .is_none());
     }
     #[test]
+    fn skeleton_uncovered_anatomy_survives_independent_equipment() {
+        use bevy::mesh::VertexAttributeValues;
+        let own_points = |world: &World, rig: &Rig, meshes: &Assets<Mesh>, joint: J| {
+            let entity = rig.joint(joint).expect("articulated skeleton");
+            // The ordinary palm is attached one level below its wrist
+            // socket, while the original bone digits are directly attached.
+            // No shield or held prop participates in this fixture.
+            if matches!(joint, J::HandL | J::HandR) {
+                let points = super::super::rogue_tests::points_under(world, meshes, entity);
+                assert!(!points.is_empty(), "{joint:?}: actual hand surface");
+                return points;
+            }
+            let mut points = Vec::new();
+            for child in world.get::<Children>(entity).unwrap().iter() {
+                // A free-sheet cloak may itself be a direct mesh child of
+                // the torso. Compare the owning anatomical surface, not
+                // the additional independently animated drape.
+                if rig.drapes.iter().any(|(drape, _)| *drape == child) {
+                    continue;
+                }
+                let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                    continue;
+                };
+                let Some(VertexAttributeValues::Float32x3(vertices)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("native skeletal vertex positions");
+                };
+                let transform = world.get::<Transform>(child).unwrap().compute_affine();
+                points.extend(
+                    vertices
+                        .iter()
+                        .map(|&v| transform.transform_point3(Vec3::from(v))),
+                );
+            }
+            assert!(!points.is_empty(), "{joint:?}: actual joint mesh");
+            points
+        };
+        let all = [
+            J::Hips,
+            J::Torso,
+            J::ArmL,
+            J::ArmR,
+            J::ForeL,
+            J::ForeR,
+            J::HandL,
+            J::HandR,
+            J::LegL,
+            J::LegR,
+            J::ShinL,
+            J::ShinR,
+            J::FootL,
+            J::FootR,
+        ];
+        let mut failures = Vec::new();
+        for woman in [false, true] {
+            for build in 0..=2 {
+                let look = Look::with_choice(
+                    Skeleton,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                let (mut world, rig, mut library, mut meshes) =
+                    super::super::rogue_tests::spawn_one(&look);
+                let original = all.map(|joint| own_points(&world, &rig, &meshes, joint));
+                let mut draw = |look: &Look, world: &mut World, meshes: &mut Assets<Mesh>| {
+                    let parent = world.spawn(Transform::default()).id();
+                    let mut queue = bevy::ecs::world::CommandQueue::default();
+                    let rig = super::super::geometry::spawn(
+                        &mut Commands::new(&mut queue, world),
+                        &mut library,
+                        meshes,
+                        parent,
+                        look,
+                    );
+                    queue.apply(world);
+                    rig
+                };
+                for (name, covered) in [
+                    ("cloak", &[][..]),
+                    (
+                        "riding-gloves",
+                        &[J::ForeL, J::ForeR, J::HandL, J::HandR][..],
+                    ),
+                    (
+                        "riding-boots",
+                        &[J::ShinL, J::ShinR, J::FootL, J::FootR][..],
+                    ),
+                    ("t-shirt", &[J::Torso, J::ArmL, J::ArmR][..]),
+                    (
+                        "chain-mail",
+                        &[J::Torso, J::Hips, J::ArmL, J::ArmR, J::ForeL, J::ForeR][..],
+                    ),
+                    (
+                        "plate-mail",
+                        &[
+                            J::Torso,
+                            J::Hips,
+                            J::ArmL,
+                            J::ArmR,
+                            J::ForeL,
+                            J::ForeR,
+                            J::LegL,
+                            J::LegR,
+                            J::ShinL,
+                            J::ShinR,
+                        ][..],
+                    ),
+                ] {
+                    let mut equipment = Equipment::default();
+                    equipment.select(name).unwrap();
+                    let equipped = look.clone().equipped(equipment);
+                    let worn_rig = draw(&equipped, &mut world, &mut meshes);
+                    assert_eq!(rig.rest, worn_rig.rest, "{name}: skeleton joint anchors");
+                    // Non-vacuity: the requested piece must produce geometry
+                    // in its own region, not merely leave the bones unchanged.
+                    if name == "cloak" {
+                        let (drape, _) = worn_rig
+                            .drapes
+                            .iter()
+                            .find(|(_, d)| *d == Drape::Cloak)
+                            .expect("equipped cloak has an articulated drape");
+                        assert!(
+                            !super::super::rogue_tests::points_under(&world, &meshes, *drape)
+                                .is_empty()
+                        );
+                    } else {
+                        let owner = match name {
+                            "riding-gloves" => J::HandL,
+                            "riding-boots" => J::FootL,
+                            _ => J::Torso,
+                        };
+                        assert_ne!(
+                            own_points(&world, &rig, &meshes, owner),
+                            own_points(&world, &worn_rig, &meshes, owner),
+                            "{name}: actual gear occupies its own region",
+                        );
+                    }
+                    for (index, joint) in all.into_iter().enumerate() {
+                        if covered.contains(&joint) {
+                            continue;
+                        }
+                        if original[index] != own_points(&world, &worn_rig, &meshes, joint) {
+                            failures.push((woman, build, name, joint));
+                        }
+                    }
+                    let restored = draw(&look, &mut world, &mut meshes);
+                    assert_eq!(restored.rest, rig.rest);
+                    for (index, joint) in all.into_iter().enumerate() {
+                        assert_eq!(
+                            original[index],
+                            own_points(&world, &restored, &meshes, joint),
+                            "{name}: native region {joint:?} restored from warm cache"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "uncovered skeletal geometry changed: {failures:?}"
+        );
+    }
+
+    #[test]
     fn dungeon_expression_joints_follow_visible_eye_coverage() {
         for model in [Goblin, BileDemon, Imp, Drider, DarkElf] {
             let native = Look::of(model, 31);

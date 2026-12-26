@@ -15,18 +15,32 @@ pub(super) fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
     1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
 }
 
+/// Color a bound panel on its owning surface. A narrow, continuous
+/// transition across each edge avoids stair steps on the sampled mesh
+/// without another layer, more triangles, or an animated attachment.
+fn bound_panel(base: Vec3, welt: Vec3, panel: Vec3, edge: f32, width: f32, blend: f32) -> Vec3 {
+    let enter = ease((edge + width + blend) / (2.0 * blend));
+    let leave = ease((edge + blend) / (2.0 * blend));
+    base.lerp(welt, enter).lerp(panel, leave)
+}
+
 // Color the existing fitted surface so the facing follows skinning and
 // stays flush under straps. Leave a dark welt along the lower edge.
 pub(super) fn vest_yoke(leather: Vec3, at: Vec3, build: f32) -> Vec3 {
-    let rise = if at.z > 0.0 { 0.68 } else { 0.24 };
+    // Join the deep front cut to the shallow back arc around the sides.
+    let facing = ease(0.5 + at.z / (0.08 * build));
+    let rise = 0.24 + (0.68 - 0.24) * facing;
     let edge = at.y - (0.27 + rise * at.x.abs() / build);
-    if edge >= 0.0 {
-        Vec3::new(0.085, 0.51, 0.48)
-    } else if edge > -0.019 {
-        leather * 0.55
-    } else {
-        leather
-    }
+    // The fitted shell is sampled on a 7.5mm grid. Blend across roughly
+    // one cell on either side; retain the darker core of the sewn welt.
+    bound_panel(
+        leather,
+        leather * 0.55,
+        Vec3::new(0.085, 0.51, 0.48),
+        edge,
+        0.019,
+        0.0075,
+    )
 }
 
 // The patch runs up toward the existing stitched tear. A frayed edge
@@ -67,6 +81,30 @@ fn wrap_facing_follows_the_wearer_to_the_waist_without_coloring_the_back() {
             assert_eq!(cut.wrap_facing(at - Vec3::Z * 0.2, shoulders), 0.);
             assert_eq!(cut.wrap_facing(at + Vec3::X * 0.12, shoulders), 0.);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fitted_vest_welt_has_continuous_pigment_at_its_seams() {
+    for build in [0.8, 1.0, 1.2] {
+        for z in [-0.13, 0.13] {
+            for x in [0.0, 0.07, 0.12] {
+                let rise = if z > 0.0 { 0.68 } else { 0.24 };
+                let threshold = 0.27 + rise * x;
+                for edge in [threshold - 0.019, threshold] {
+                    let paint = |y| vest_yoke(LEATHER, Vec3::new(x * build, y, z), build);
+                    assert!(
+                        paint(edge - 0.0001).distance(paint(edge + 0.0001)) < 0.025,
+                        "discontinuous panel boundary: build={build} z={z} x={x} edge={edge}"
+                    );
+                }
+            }
+        }
+        // The front cut and rear shallow arc must meet on the side rather
+        // than jumping between two disconnected pigment recipes.
+        let side = |z| vest_yoke(LEATHER, Vec3::new(0.12 * build, 0.33, z), build);
+        assert!(side(-0.0001).distance(side(0.0001)) < 0.025);
     }
 }
 

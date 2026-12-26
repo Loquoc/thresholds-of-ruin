@@ -31,26 +31,24 @@ pub(in super::super) fn arthropod(kit: &mut Kit, lift: Entity, l: &Look) {
         oval(&mut p.chitin, V::ZERO, V::new(0.216, 0.18, 0.197), l.cloth);
         for s in [-1.0_f32, 1.] {
             let v = |x, y, z| V::new(s * x, y, z);
-            gaze(
-                p,
-                if beetle {
-                    v(0.161, -0.003, 0.144)
-                } else {
-                    v(0.129, 0.05, 0.123)
-                },
-                if fly {
-                    0.15
-                } else if beetle {
-                    0.042
-                } else {
-                    0.06
-                },
-                if l.model == Beetle {
-                    GILT
-                } else {
-                    V::new(0.89, 0.12, 0.05)
-                },
-            );
+            if beetle {
+                // On the domed crown, forward-facing eyes buried below the
+                // lip disappear at ordinary elevated gameplay camera angles.
+                shell_gaze(
+                    p,
+                    V::new(0., 0.04, 0.016),
+                    v(0.62, 0.21, 0.76).normalize(),
+                    0.053,
+                    GILT,
+                );
+            } else {
+                gaze(
+                    p,
+                    v(0.129, 0.05, 0.123),
+                    if fly { 0.15 } else { 0.06 },
+                    V::new(0.89, 0.12, 0.05),
+                );
+            }
             if spider {
                 for (x, y, z) in [
                     (0.045, 0.093, 0.162),
@@ -226,6 +224,80 @@ fn dungeon_abdomen_variants_clear_the_floor() {
         assert!(large > abdomen_radius(model, false));
         assert!(large < 0.41 + 0.07);
     }
+}
+
+#[test]
+fn beetle_eyes_are_visible_from_elevated_gameplay_views() {
+    use super::super::test_support::{front_ray_depth, joint_meshes};
+    use bevy::mesh::VertexAttributeValues;
+
+    let mut failures = Vec::new();
+    let linear = Color::srgb(GILT.x, GILT.y, GILT.z).to_linear();
+    let iris_color = V::new(linear.red, linear.green, linear.blue).normalize();
+    for woman in [false, true] {
+        let look = Look::preview_adjusted(Beetle, 42, |v| v.woman = woman);
+        let (world, rig, _, meshes) = crate::creatures::rogue_tests::spawn_one(&look);
+        let head = rig.joint(J::Head).unwrap();
+        let mut faces = Vec::new();
+        for part in joint_meshes(&world, &rig, &meshes, head) {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                part.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("colors")
+            };
+            let indices: Vec<_> = part.mesh.indices().unwrap().iter().collect();
+            for triangle in indices.as_chunks::<3>().0 {
+                let is_iris = triangle.iter().all(|&i| {
+                    let [r, g, b, _] = colors[i];
+                    V::new(r, g, b).normalize_or_zero().distance(iris_color) < 0.015
+                });
+                faces.push((
+                    triangle.map(|i| part.transform.transform_point3(points[i].into())),
+                    is_iris,
+                ));
+            }
+        }
+        for side in [-1.0_f32, 1.0] {
+            for oblique in [0.0, 0.55] {
+                let view = V::new(side * oblique, 0.65, 1.0).normalize();
+                let right = V::Y.cross(view).normalize();
+                let up = view.cross(right);
+                let project = |p: V| V::new(p.dot(right), p.dot(up), p.dot(view));
+                let projected: Vec<_> = faces.iter().map(|(t, _)| t.map(project)).collect();
+                let mut total = 0.0;
+                let mut visible = 0.0;
+                for (i, (triangle, iris)) in faces.iter().enumerate() {
+                    if !iris || side * triangle.iter().map(|p| p.x).sum::<f32>() <= 0.0 {
+                        continue;
+                    }
+                    let [a, b, c] = projected[i];
+                    let area = ((b - a).cross(c - a)).z.abs() * 0.5;
+                    let at = (a + b + c) / 3.0;
+                    total += area;
+                    let front = projected
+                        .iter()
+                        .filter_map(|&tri| front_ray_depth(tri, at.truncate()))
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    if at.z + 0.0005 >= front {
+                        visible += area;
+                    }
+                }
+                let fraction = visible / total.max(1e-9);
+                // The iris is a closed sphere, so at most half its two-sided
+                // projected area is on the visible hemisphere. Require at
+                // least half of that hemisphere to remain readable.
+                if visible < 0.001 || fraction < 0.25 {
+                    failures.push(format!("woman={woman} side={side} oblique={oblique}: projected iris area {total:.6}, visible area {visible:.6}, fraction {fraction:.3}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn lantern(p: &mut Parts, l: &Look) {

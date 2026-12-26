@@ -2,12 +2,15 @@
 //! This is a bounded composition plan, not a general occlusion solver. Open
 //! sleeves, scallops and translucent drapes retain all their existing pieces.
 use super::*;
-use crate::creatures::outfit::outerwear::OuterwearAppearance;
+use crate::creatures::outfit::{
+    outerwear::OuterwearAppearance, ForearmBindingCut, ForearmBindings,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Surface {
     Stone(Vec3),
     Bare(Vec3),
+    Bone(Vec3),
     Sleeve(Vec3),
     Metal(Vec3),
     NoOrganicBase,
@@ -30,6 +33,7 @@ enum Cuff {
         material: BellMaterial,
     },
     EasedSleeve(Vec3),
+    FittedBindings(ForearmBindings),
     RetainedMetal(Vec3),
 }
 
@@ -91,7 +95,12 @@ impl Plan {
         } else if outfit.arms.bare()
             && !styled.is_some_and(|s| matches!(s.cut, SleeveCut::Gauntlet | SleeveCut::Draped))
         {
-            Surface::Bare(outfit.forearm(look.skin))
+            let color = outfit.forearm(look.skin);
+            if look.model == CreatureModel::Skeleton {
+                Surface::Bone(color)
+            } else {
+                Surface::Bare(color)
+            }
         } else {
             Surface::Sleeve(outfit.forearm(look.skin))
         };
@@ -128,6 +137,15 @@ impl Plan {
                     BellMaterial::Matte
                 },
             })
+        } else if let Some(bindings) = outfit.details.forearm_bindings.filter(|_| {
+            matches!(surface, Surface::Bare(_))
+                && look.equipment.hands.is_none()
+                && !look
+                    .equipment
+                    .outerwear()
+                    .is_some_and(OuterwearAppearance::has_sleeves)
+        }) {
+            Some(Cuff::FittedBindings(bindings))
         } else {
             outfit.cuffs.map(|color| {
                 if metal {
@@ -159,7 +177,10 @@ impl Plan {
 
     fn glove_under_cloth_bell(self) -> bool {
         self.glove.is_some()
-            && matches!(self.surface, Surface::Bare(_) | Surface::Sleeve(_))
+            && matches!(
+                self.surface,
+                Surface::Bare(_) | Surface::Bone(_) | Surface::Sleeve(_)
+            )
             && matches!(
                 self.cuff,
                 Some(Cuff::AuthoredBell {
@@ -187,7 +208,7 @@ impl Plan {
         let shape = [body.build, body.arm_length, body.profile.muscle].map(f32::to_bits);
         let wrist = self.glove.map(|_| body.hand.to_array().map(f32::to_bits));
         let key = format!("creature/forearm/{shape:x?}/{wrist:x?}/{under_bell}/{self:?}/{part}");
-        if self.glove.is_none() && !matches!(self.surface, Surface::Bare(_)) {
+        if self.glove.is_none() && !matches!(self.surface, Surface::Bare(_) | Surface::Bone(_)) {
             JointSource::Frequent(key)
         } else {
             JointSource::Ordinary(key)
@@ -240,6 +261,9 @@ impl Plan {
                     .blob(Vec3::ZERO, Vec3::splat(0.058 * b), 2, 0.0, color);
                 metal_forearm(&mut p.metal, b, length, body.profile.muscle, color);
             }
+            Surface::Bone(color) => {
+                dungeon_parts::bone(p, body.hand, 0.017, true, color);
+            }
             Surface::Bare(color) => {
                 organic_forearm(&mut p.matte, b, length, body.profile.muscle, true, color)
             }
@@ -281,6 +305,7 @@ impl Plan {
                 color,
                 color * 0.86,
             ),
+            Some(Cuff::FittedBindings(bindings)) => fitted_bindings(p, body, bindings),
             Some(Cuff::RetainedMetal(color)) => metal_forearm_cuff(&mut p.metal, b, length, color),
             None => {}
         }
@@ -316,6 +341,128 @@ impl Plan {
             equipment_gloves::emit_cuff(p, (glove, self.glove_finish), body.hand, b, length);
         }
     }
+}
+
+/// Fit all three independently to the same emitted forearm surface. No
+/// runtime contact work and no solid disk through the wrist.
+fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) {
+    if binding.cut == ForearmBindingCut::StuddedBracer {
+        fitted_studded_bracer(p, body, binding);
+        return;
+    }
+    let mut bands = Vec::with_capacity(3);
+    for i in 0..3 {
+        let center = -(0.169 + 0.036 * i as f32) * body.arm_length;
+        let half = 0.012 * body.arm_length;
+        let profile = radial_parts::LimbShellProfile {
+            heights: Vec2::new(center + half, center - half),
+            clearance: 0.0012 * body.build,
+            thickness: 0.0032 * body.build,
+            rows: 3,
+            sides: 16,
+        };
+        let shell = profile.resolve(
+            &|height, angle| {
+                let origin = Vec3::Y * height;
+                let out = Vec3::new(angle.sin(), 0., angle.cos());
+                p.matte
+                    .outer_surface(origin, out)
+                    .map(|point| (point - origin).length())
+            },
+            binding.leather,
+            binding.leather * 0.85,
+            true,
+        );
+        if let Some(shell) = shell {
+            bands.push((center, shell));
+        }
+    }
+    for (center, band) in bands {
+        if let Some(front) = band.outer_surface(Vec3::Y * center, Vec3::Z) {
+            let radius = 0.0045 * body.build;
+            p.gold.blob(
+                front + Vec3::Z * radius * 0.35,
+                Vec3::splat(radius),
+                3,
+                0.,
+                binding.metal,
+            );
+        }
+        p.matte.absorb_fitted(band, |at| at);
+    }
+}
+
+/// The continuous leather vambrace is its own support for the crossed
+/// bindings and end studs. Fit all layers in the same forearm frame.
+fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) {
+    let radius = |surface: &Builder, height, angle: f32| {
+        let origin = Vec3::Y * height;
+        let direction = Vec3::new(angle.sin(), 0., angle.cos());
+        surface
+            .outer_surface(origin, direction)
+            .map(|point| (point - origin).length())
+    };
+    let length = body.arm_length;
+    let build = body.build;
+    let shell = radial_parts::LimbShellProfile {
+        heights: Vec2::new(-0.048, -0.252) * length,
+        clearance: 0.0015 * build,
+        thickness: 0.006 * build,
+        rows: 5,
+        sides: 14,
+    };
+    let Some(mut bracer) = shell.resolve(
+        &|height, angle| radius(&p.matte, height, angle),
+        binding.leather,
+        binding.leather * 0.85,
+        true,
+    ) else {
+        return;
+    };
+    // Both diagonal bands fit the leather sleeve. The second fits over the
+    // first at the crossings; neither depends on an independently placed solid.
+    for (center, slope, studs) in [
+        (0.065, 0., true),
+        (0.148, 0.026, false),
+        (0.148, -0.026, false),
+        (0.235, 0., true),
+    ] {
+        let profile = radial_parts::LimbShellProfile {
+            heights: Vec2::new(-center + 0.012, -center - 0.012) * length,
+            clearance: 0.0008 * build,
+            thickness: 0.004 * build,
+            rows: 2,
+            sides: 14,
+        };
+        let Some(band) = profile.resolve_sloped(
+            &|height, angle| radius(&bracer, height, angle),
+            binding.leather * 1.56,
+            binding.leather * 1.32,
+            true,
+            slope * length,
+        ) else {
+            continue;
+        };
+        if studs {
+            let origin = Vec3::Y * (-center * length);
+            for i in 0..8 {
+                let angle = i as f32 * TAU / 8.;
+                let direction = Vec3::new(angle.sin(), 0., angle.cos());
+                if let Some(at) = band.outer_surface(origin, direction) {
+                    let stud = 0.006 * build;
+                    p.gold.blob(
+                        at + direction * stud * 0.35,
+                        Vec3::splat(stud),
+                        2,
+                        0.,
+                        binding.metal,
+                    );
+                }
+            }
+        }
+        bracer.absorb_fitted(band, |at| at);
+    }
+    p.matte.absorb_fitted(bracer, |at| at);
 }
 
 #[cfg(test)]

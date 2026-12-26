@@ -746,6 +746,13 @@ pub(super) fn grows_scalp_hair(l: &Look) -> bool {
     )
 }
 
+/// The authored cut occupies the nape, including rigid bobs and braids.
+/// Headwear does not change the underlying haircut or its garment clearance.
+pub(super) fn nape_hair(l: &Look) -> bool {
+    grows_scalp_hair(l)
+        && matches!((l.v.woman, hair_style(l)), (true, 0 | 1 | 3 | 4) | (false, 4))
+}
+
 /// A long fall or tied tail carried by the independent hair rig.
 pub(in crate::creatures) fn loose_fall(l: &Look) -> bool {
     l.plan == Plan::Biped

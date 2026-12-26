@@ -1,4 +1,5 @@
 use super::*;
+use crate::creatures::geometry::test_support::triangle_distance;
 
 fn fixture(model: CreatureModel, woman: bool, build: u8) -> (HumanoidBody, crate::sdf::Sculpt) {
     fixture_in(model, woman, build, Wardrobe::Cleric)
@@ -71,31 +72,6 @@ fn anchor_cord(p: &mut Parts, body: HumanoidBody, support: &crate::sdf::Sculpt) 
         })
         .collect();
     tube(&mut p.metal, &path, &vec![(0.005, 0.005); path.len()], GILT);
-}
-
-fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
-    let edge = b - a;
-    p.distance(a + edge * ((p - a).dot(edge) / edge.length_squared()).clamp(0.0, 1.0))
-}
-
-// Independent closest-point geometry, not the production radial ray query.
-fn triangle_distance(p: Vec3, tri: [Vec3; 3]) -> f32 {
-    let [a, b, c] = tri;
-    let n = (b - a).cross(c - a);
-    let edges = [(a, b), (b, c), (c, a)];
-    if n.length_squared() > 1e-18 {
-        let q = p - n * (p - a).dot(n) / n.length_squared();
-        if edges
-            .iter()
-            .all(|&(u, v)| (v - u).cross(q - u).dot(n) >= -1e-14)
-        {
-            return p.distance(q);
-        }
-    }
-    edges
-        .into_iter()
-        .map(|(a, b)| segment_distance(p, a, b))
-        .fold(f32::INFINITY, f32::min)
 }
 
 fn tail_root(triangles: &[[Vec3; 3]], _side: f32) -> Vec3 {

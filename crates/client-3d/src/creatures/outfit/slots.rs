@@ -352,7 +352,10 @@ fn inventory(o: &Outfit) -> Slots {
         (ArmholeTrim, o.armhole_edge.is_some()),
         (TorsoTrim, o.torso_ornament.is_some()),
         (Regalia, o.regalia.is_some()),
-        (Cuffs, o.cuffs.is_some()),
+        (
+            Cuffs,
+            o.cuffs.is_some() || o.details.forearm_bindings.is_some(),
+        ),
         (ShoulderFringe, o.trimmings.shoulders.is_some()),
         (ShoulderDisc, o.details.shoulder_discs.is_some()),
         (ShoulderPeaks, o.trimmings.peaks.is_some()),
@@ -452,6 +455,7 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(Cuffs) {
         o.cuffs = None;
+        o.details.forearm_bindings = None;
     }
     if removed.has(ArmholeTrim) {
         o.armhole_edge = None;
