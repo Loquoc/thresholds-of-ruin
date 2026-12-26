@@ -540,6 +540,7 @@ fn membrane_wing(p: &mut Parts, l: &Look, side: f32, hind: bool) {
 
 pub(super) fn eye(kit: &mut Kit, lift: Entity, l: &Look) {
     let core = kit.joint(J::Core, lift, V::Y * 1.1, "orb", |p| {
+        p.study_ground_support = true;
         oval(&mut p.chitin, V::ZERO, V::splat(0.405), l.skin);
         p.gold
             .torus(V::Z * 0.225, V::Z, 0.322, 0.033, 32, 7, l.trim);
@@ -558,6 +559,7 @@ pub(super) fn eye(kit: &mut Kit, lift: Entity, l: &Look) {
         }
     });
     kit.joint(J::Head, core, V::Z * 0.193, "iris", |p| {
+        p.study_ground_support = true;
         oval(&mut p.satin, V::ZERO, V::new(0.306, 0.307, 0.275), BONE);
         oval(
             &mut p.satin,
@@ -601,6 +603,7 @@ pub(super) fn eye(kit: &mut Kit, lift: Entity, l: &Look) {
         let d = V::new(a.cos(), a.sin(), 0.);
         let t = V::Z.cross(d);
         kit.joint(j, core, d * 0.28 - V::Z * 0.13, &format!("stalk{i}"), |p| {
+            p.study_ground_support = true;
             let tip = d * 0.432 + t * 0.086 + V::Z * 0.169;
             sweep(
                 &mut p.skin,
@@ -1904,7 +1907,11 @@ pub(super) fn hound(kit: &mut Kit, body: Entity, l: &Look) {
         kit.attach(body, Transform::IDENTITY, &format!("ruff{s}"), |p| {
             sweep(
                 &mut p.skin,
-                [v(0.07, 0.029, 0.25), v(0.135, 0.163, 0.34), at],
+                [
+                    v(0.07, 0.029, 0.25),
+                    super::super::anatomy::hound_ruff_pivot(s),
+                    at,
+                ],
                 [0.165, 0.149, 0.124],
                 l.skin,
             );

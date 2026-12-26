@@ -965,7 +965,15 @@ impl Kit<'_, '_, '_> {
         part: &str,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
-        let model = self.part(part, build);
+        let study_ground_support =
+            matches!(
+                self.rig.model,
+                CreatureModel::Hellhound | CreatureModel::DragonWhelp
+            ) && matches!(j, J::Head | J::Jaw | J::SecondHead | J::SecondJaw);
+        let model = self.part(part, |parts| {
+            build(parts);
+            parts.study_ground_support |= study_ground_support;
+        });
         self.attach_joint(j, parent, at, model)
     }
 
@@ -1003,6 +1011,14 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::from_translation(at), Visibility::default()))
             .id();
         let proportion = storybook_part(self.rig.plan, j);
+        if let Some(points) = model.ground_support.as_ref() {
+            self.rig
+                .ground_support
+                .push(super::anatomy::JointFloorSupport {
+                    joint: j,
+                    points: points.iter().map(|point| *point * proportion).collect(),
+                });
+        }
         if self.fit_arm_details {
             let side = match j {
                 J::ArmL => Some(GripSide::Left),
@@ -1558,6 +1574,7 @@ pub(super) fn spawn_with_mount(
             scalp_exposed: false,
             open_palms: look.open_palms(),
             palm_reach: [0.0; 2],
+            ground_support: Vec::new(),
             shield: None,
             ankle_floor: 0.081,
             legs: 1.0,

@@ -266,6 +266,8 @@ pub struct Model {
     pub parts: Vec<ModelPart>,
     /// Rest centre, give and facing for each soft joint.
     pub soft: Vec<(Vec3, f32, f32)>,
+    /// Actual surface extrema for contact-aware articulated parts.
+    pub(crate) ground_support: Option<Arc<[Vec3]>>,
 }
 
 /// Keep attachment data with its mesh. After render extraction the CPU
@@ -387,6 +389,7 @@ impl Model {
                 })
                 .collect(),
             soft: Vec::new(),
+            ground_support: None,
         }
     }
 
@@ -397,7 +400,11 @@ impl Model {
                 let mesh = meshes.get(&part.mesh).expect("new model mesh");
                 mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
             })
-            .sum()
+            .sum::<usize>()
+            + self
+                .ground_support
+                .as_ref()
+                .map_or(0, |points| points.len() * std::mem::size_of::<Vec3>())
     }
 
     /// Spawn the model's meshes as children of an entity.
@@ -489,6 +496,42 @@ impl Model {
     }
 }
 
+/// Sample the support function at the face, edge and corner directions
+/// of a subdivided cube. Keep the real vertices, not empty box corners.
+/// Contact can then query any posed normal without retaining a source mesh.
+fn surface_extrema(points: impl Iterator<Item = Vec3>) -> Arc<[Vec3]> {
+    let mut directions = Vec::with_capacity(98);
+    for x in -2i32..=2 {
+        for y in -2i32..=2 {
+            for z in -2i32..=2 {
+                if x.abs().max(y.abs()).max(z.abs()) == 2 {
+                    directions.push((
+                        Vec3::new(x as f32, y as f32, z as f32),
+                        f32::NEG_INFINITY,
+                        Vec3::ZERO,
+                    ));
+                }
+            }
+        }
+    }
+    for point in points {
+        for (direction, best, vertex) in &mut directions {
+            let support = point.dot(*direction);
+            if support > *best {
+                *best = support;
+                *vertex = point;
+            }
+        }
+    }
+    let mut samples = Vec::with_capacity(directions.len());
+    for (_, best, point) in directions {
+        if best.is_finite() && !samples.contains(&point) {
+            samples.push(point);
+        }
+    }
+    samples.into()
+}
+
 /// A model under construction.
 #[derive(Default)]
 pub(crate) struct Parts {
@@ -510,6 +553,8 @@ pub(crate) struct Parts {
     pub accent: Option<Accent>,
     /// Soft regions shared by the parts they influence.
     pub soft: Vec<SoftRegion>,
+    /// Retain compact actual support samples only for contact-aware parts.
+    pub(crate) study_ground_support: bool,
 }
 
 impl Parts {
@@ -564,6 +609,23 @@ impl Parts {
         }
         if !model.parts.iter().any(|part| part.skinned) {
             model.soft.clear();
+        }
+        if self.study_ground_support {
+            model.ground_support = Some(surface_extrema(
+                model
+                    .parts
+                    .iter()
+                    .filter_map(|part| {
+                        let mesh = meshes.get(&part.mesh)?;
+                        match mesh.attribute(Mesh::ATTRIBUTE_POSITION)? {
+                            VertexAttributeValues::Float32x3(points) => Some(points.as_slice()),
+                            _ => None,
+                        }
+                    })
+                    .flatten()
+                    .copied()
+                    .map(Vec3::from),
+            ));
         }
         model
     }

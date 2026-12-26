@@ -7759,6 +7759,183 @@ fn fallen_winged_beasts_rest_their_heads_on_the_floor() {
 }
 
 #[test]
+fn small_beast_heads_clear_the_floor_on_both_fallen_flanks() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Hellhound, CreatureModel::DragonWhelp] {
+        for build in 0..3 {
+            for seed in [2.0, 7.0] {
+                let look = Look::preview_adjusted(model, 42, |v| v.build = build);
+                let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.seed = seed;
+                anim.dead = Some(1.0);
+                app.update();
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let lowest = |chain: &[J]| {
+                    let joint = rig.joint(*chain.last().unwrap()).unwrap();
+                    let points = points_under(world, meshes, joint);
+                    assert!(!points.is_empty());
+                    let frame = chain.iter().fold(Affine3A::IDENTITY, |at, &j| {
+                        at * world
+                            .get::<Transform>(rig.joint(j).unwrap())
+                            .unwrap()
+                            .compute_affine()
+                    });
+                    points
+                        .into_iter()
+                        .map(|p| frame.transform_point3(p).y / rig.scale)
+                        .fold(f32::INFINITY, f32::min)
+                };
+                let heads = if model == CreatureModel::Hellhound {
+                    [
+                        lowest(&[J::Lift, J::Body, J::Head]),
+                        lowest(&[J::Lift, J::Body, J::SecondHead]),
+                    ]
+                } else {
+                    [lowest(&[J::Lift, J::Body, J::Neck, J::Head]), f32::INFINITY]
+                };
+                let floor = heads[0].min(heads[1]);
+                println!("{model:?} build={build} seed={seed}: head minima={heads:?}");
+                if !(-0.035..=0.055).contains(&floor) {
+                    failures.push(format!(
+                        "{model:?} build={build} seed={seed}: head minima={heads:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn rigid_ground_support_survives_cached_spawns_and_standins() {
+    for (model, expected_count) in [
+        (CreatureModel::Hellhound, 4),
+        (CreatureModel::DragonWhelp, 2),
+        (CreatureModel::MagicEye, 10),
+        (CreatureModel::Tentacle, 0),
+    ] {
+        let look = Look::of(model, 42);
+        let (mut world, cold, mut library, mut meshes) = spawn_one(&look);
+        let root = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let warm = spawn(
+            &mut Commands::new(&mut queue, &world),
+            &mut library,
+            &mut meshes,
+            root,
+            &look,
+        );
+        queue.apply(&mut world);
+        let standin = warm.clone_standin(|entity| entity);
+        assert_eq!(cold.ground_support.len(), expected_count);
+        for other in [&warm, &standin] {
+            assert_eq!(cold.ground_support.len(), other.ground_support.len());
+            for (expected, actual) in cold.ground_support.iter().zip(&other.ground_support) {
+                assert_eq!(expected.joint, actual.joint);
+                assert_eq!(expected.points, actual.points);
+                assert!(!actual.points.is_empty() && actual.points.len() <= 98);
+            }
+        }
+    }
+}
+
+#[test]
+fn small_beast_heads_follow_continuous_death_and_get_up() {
+    for model in [CreatureModel::Hellhound, CreatureModel::DragonWhelp] {
+        for seed in [2.0, 7.0] {
+            for motion in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+                let chains: &[&[J]] = if model == CreatureModel::Hellhound {
+                    &[
+                        &[J::Lift, J::Body, J::Head],
+                        &[J::Lift, J::Body, J::SecondHead],
+                    ]
+                } else {
+                    &[&[J::Lift, J::Body, J::Neck, J::Head]]
+                };
+                let sample = |app: &App| {
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    chains
+                        .iter()
+                        .map(|chain| {
+                            let frame = chain.iter().fold(Affine3A::IDENTITY, |at, &j| {
+                                at * world
+                                    .get::<Transform>(rig.joint(j).unwrap())
+                                    .unwrap()
+                                    .compute_affine()
+                            });
+                            let points = points_under(
+                                world,
+                                world.resource::<Assets<Mesh>>(),
+                                rig.joint(*chain.last().unwrap()).unwrap(),
+                            );
+                            let floor = points
+                                .into_iter()
+                                .map(|p| frame.transform_point3(p).y / rig.scale)
+                                .fold(f32::INFINITY, f32::min);
+                            (Vec3::from(frame.translation) / rig.scale, floor)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let mut previous = sample(&app);
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.seed = seed;
+                anim.preview_death(motion);
+                let mut worst_floor = f32::INFINITY;
+                let mut max_step: f32 = 0.0;
+                for _ in 0..240 {
+                    app.update();
+                    let current = sample(&app);
+                    let fall = app.world().get::<Anim>(root).unwrap().death_fall();
+                    for ((at, floor), (prior, _)) in current.iter().zip(&previous) {
+                        assert!(at.is_finite() && floor.is_finite());
+                        max_step = max_step.max(at.distance(*prior));
+                        if fall >= 0.80 {
+                            worst_floor = worst_floor.min(*floor);
+                        }
+                    }
+                    previous = current;
+                    if fall == 1.0 {
+                        break;
+                    }
+                }
+                println!("{model:?} {seed} {motion:?}: late floor {worst_floor:.4}, max step {max_step:.4}");
+                assert!(
+                    worst_floor >= -0.035,
+                    "{model:?} {motion:?} {seed} late contact {worst_floor}"
+                );
+                assert!(
+                    max_step < 0.12,
+                    "{model:?} {motion:?} {seed} head snapped {max_step}"
+                );
+                // Revival uses residual fall, not a separate abrupt head pose.
+                app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                for _ in 0..160 {
+                    app.update();
+                    let current = sample(&app);
+                    for ((at, _), (prior, _)) in current.iter().zip(&previous) {
+                        assert!(at.distance(*prior) < 0.12, "{model:?} revival head snapped");
+                    }
+                    previous = current;
+                    if app.world().get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                        break;
+                    }
+                }
+                assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 0.0);
+            }
+        }
+    }
+}
+
+#[test]
 fn long_beast_tails_settle_without_piercing_the_floor() {
     use bevy::mesh::VertexAttributeValues;
 
@@ -9147,4 +9324,144 @@ fn ranger_mesh_budget_receipt() {
             }
         }
     }
+}
+
+#[test]
+fn magic_eye_surface_clears_the_floor_during_motion_and_death() {
+    let mut failures = Vec::new();
+    for build in 0..3 {
+        for seed in [2., 7.] {
+            let look = Look::preview_adjusted(CreatureModel::MagicEye, 42, |v| v.build = build);
+            let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+            app.world_mut().get_mut::<Anim>(root).unwrap().seed = seed;
+            let lowest = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let points = points_under(world, world.resource::<Assets<Mesh>>(), root);
+                assert!(!points.is_empty());
+                points
+                    .into_iter()
+                    .map(|p| p.y / rig.scale)
+                    .fold(f32::INFINITY, f32::min)
+            };
+            let mut travel_min = f32::INFINITY;
+            for step in 0..48 {
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation
+                    .z = step as f32 * 0.025;
+                app.update();
+                travel_min = travel_min.min(lowest(app.world()));
+            }
+            let mut idle_min = f32::INFINITY;
+            for _ in 0..48 {
+                app.update();
+                idle_min = idle_min.min(lowest(app.world()));
+            }
+            let mut attack_min = f32::INFINITY;
+            for motion in [Move::Strike, Move::Gaze] {
+                app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((motion, 0.0));
+                for _ in 0..80 {
+                    app.update();
+                    attack_min = attack_min.min(lowest(app.world()));
+                }
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .set_flight(true, false);
+            let mut flight_min = f32::INFINITY;
+            for _ in 0..48 {
+                app.update();
+                flight_min = flight_min.min(lowest(app.world()));
+            }
+            assert!(lowest(app.world()) > 0.05, "airborne eye retains clearance");
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .set_flight(false, false);
+            for _ in 0..30 {
+                app.update();
+                flight_min = flight_min.min(lowest(app.world()));
+            }
+            let core_at = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                world
+                    .get::<Transform>(rig.joint(J::Core).unwrap())
+                    .unwrap()
+                    .translation
+            };
+            let mut death_min = f32::INFINITY;
+            let mut max_step = 0.0f32;
+            for motion in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let mut previous = core_at(app.world());
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .preview_death(motion);
+                for _ in 0..240 {
+                    app.update();
+                    let at = core_at(app.world());
+                    max_step = max_step.max(at.distance(previous));
+                    previous = at;
+                    death_min = death_min.min(lowest(app.world()));
+                    if app.world().get::<Anim>(root).unwrap().death_fall() == 1.0 {
+                        break;
+                    }
+                }
+                assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 1.0);
+                let settled = lowest(app.world());
+                assert!(settled <= 0.055, "corpse must contact the floor: {settled}");
+                // The mass itself must settle, not stay propped up on one
+                // rigid extended stalk like a standing creature.
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let core = rig.joint(J::Core).unwrap();
+                let lift = rig.joint(J::Lift).unwrap();
+                let core_frame = world.get::<Transform>(lift).unwrap().compute_affine()
+                    * world.get::<Transform>(core).unwrap().compute_affine();
+                let mut core_floor = f32::INFINITY;
+                for child in world.get::<Children>(core).unwrap().iter() {
+                    if world.get::<Mesh3d>(child).is_none() {
+                        continue;
+                    }
+                    let at = core_frame * world.get::<Transform>(child).unwrap().compute_affine();
+                    for vertex in points_under(world, meshes, child) {
+                        core_floor = core_floor.min(at.transform_point3(vertex).y / rig.scale);
+                    }
+                }
+                assert!(core_floor.is_finite());
+                assert!(core_floor <= 0.085, "corpse remains perched: {core_floor}");
+
+                app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                for _ in 0..160 {
+                    app.update();
+                    let at = core_at(app.world());
+                    max_step = max_step.max(at.distance(previous));
+                    previous = at;
+                    death_min = death_min.min(lowest(app.world()));
+                    if app.world().get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                        break;
+                    }
+                }
+            }
+            println!("Eye build={build} seed={seed}: travel={travel_min:.3} idle={idle_min:.3} attack={attack_min:.3} flight={flight_min:.3} death={death_min:.3} step={max_step:.3}");
+            if travel_min
+                .min(idle_min)
+                .min(attack_min)
+                .min(flight_min)
+                .min(death_min)
+                < -0.035
+                || max_step > 0.12
+            {
+                failures.push(format!("Eye build={build} seed={seed}: travel={travel_min:.3} idle={idle_min:.3} attack={attack_min:.3} flight={flight_min:.3} death={death_min:.3} step={max_step:.3}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

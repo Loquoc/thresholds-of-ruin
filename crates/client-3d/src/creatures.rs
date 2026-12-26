@@ -1445,6 +1445,8 @@ pub struct Rig {
     open_palms: [bool; 2],
     /// Distal reach of each rendered hand from its grip, including hand scale.
     palm_reach: [f32; 2],
+    /// Compact surface samples for rigid joints that require ground contact.
+    ground_support: Vec<anatomy::JointFloorSupport>,
     shield: Option<Entity>,
     stride: f32,
     hunch: f32,
@@ -1658,6 +1660,7 @@ impl Rig {
             scalp_exposed: self.scalp_exposed,
             open_palms: self.open_palms,
             palm_reach: self.palm_reach,
+            ground_support: self.ground_support.clone(),
             shield: self.shield.map(&entity),
             stride: self.stride,
             hunch: self.hunch,

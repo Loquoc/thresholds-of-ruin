@@ -205,6 +205,18 @@ pub(super) fn storybook_part(plan: Plan, joint: J) -> Vec3 {
     }
 }
 
+/// Compact support samples of a rendered rigid part in its joint frame.
+#[derive(Clone)]
+pub(super) struct JointFloorSupport {
+    pub joint: J,
+    pub points: Vec<Vec3>,
+}
+
+/// The middle of the hound's short, shared ruff-to-skull attachment.
+pub(super) fn hound_ruff_pivot(side: f32) -> Vec3 {
+    Vec3::new(side * 0.135, 0.163, 0.34)
+}
+
 /// A rigid suspended ornament and a spherical support, with the mount and
 /// support joints sharing a local parent frame. Definitions come from the
 /// emitted anatomy and accessory recipe rather than animation magic numbers.

@@ -28,6 +28,7 @@ pub(super) mod transition;
 // Posing.
 
 mod dungeon_motion;
+mod fall_contact;
 mod pendant;
 mod salamander;
 fn fwd(a: f32) -> Quat {
@@ -1467,6 +1468,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
     }
     dungeon_motion::dungeon_motion(&mut p, rig, a);
+    fall_contact::fit_heads(&mut p, rig, a.death_fall());
     pendant::fit(&mut p, rig);
     p
 }
@@ -4686,6 +4688,7 @@ fn place_segments(
                     transform.scale = Vec3::splat(size * alive);
                 }
             }
+            fall_contact::fit_floater_core(rig, joints, d);
         }
         _ => {}
     }
