@@ -3916,3 +3916,8 @@ A ninth had the player
 [turn on a follower at the foot of the stairs](rogue-o-matic-findings.md#turning-to-fight-a-follower-at-the-foot-of-the-stairs).
 Policy tests placed fights on open, fully seen floors, where the rule behaved. The new
 regression repeats the decision with one and two squares seen around the player.
+
+A tenth sent a fleeing player onto
+[a diagonal that a foe could strike at, when a free step was open](rogue-o-matic-findings.md#walks-that-were-working-until-the-last-step).
+Tests of the last-resort step ranked squares by contact and distance, and none checked it
+against the planner's timing. The new regression does, for three species.

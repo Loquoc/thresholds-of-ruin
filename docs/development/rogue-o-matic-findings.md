@@ -3602,6 +3602,22 @@ without losing depth. It did not:
 The committed policy's 8.0 above was partly luck. Over all 160 games it averages
 7.4 floors, with two Amulets and one win.
 
+Two limits already in the policy, and the early descent again, were later tried
+on seeds 105001–105120 against the policy with both pursuit fixes. The change is
+the mean of the paired differences:
+
+| 120 games each | Mean floor | Change | Dead by floor 3 | Reached floor 12 | Amulets | Wins |
+| --- | --- | --- | --- | --- | --- | --- |
+| Committed policy | 8.9 | | 25 | 30 | 0 | 0 |
+| Go down as soon as stairs are known, from floor 3 | 8.8 | −0.15 ± 0.46 | 25 | 32 | 0 | 0 |
+| Explore fully down to floor 20, not 14 | 8.8 | −0.06 ± 0.08 | 25 | 30 | 0 | 0 |
+| Stand against a faster foe at odds of 4, not 1.5 | 8.9 | −0.02 ± 0.31 | 23 | 30 | 2 | 1 |
+
+None was kept. The two Amulets and the win are too few to count: the mace above
+had more and did not repeat them. How much is explored and when the
+bot turns to fight both seem to sit on a flat stretch, where changing the number
+moves individual games but not their average.
+
 What the trials showed about the monsters:
 
 - **The odds can be computed.** A blow lands when 3d6 plus an attribute, a skill
@@ -3886,6 +3902,28 @@ every time. A trial version swapped such retreat steps for safer ones, and also 
 longer routes without diagonals. It was dropped. On seeds 101001–101120 the mean went from
 8.5 to 8.3 floors (−0.1 ± 0.6). The diagonal steps themselves hardly became rarer, at 143
 against 170, probably because most are taken where there is no other way out.
+
+### Walks that were working until the last step
+
+Of 360 recorded games, 169 ended within 20 decisions of a walk that had kept a pursuer from
+striking for eight steps or more, at half Health or less. The pursuer was most often a
+rattlesnake (54), a centaur (22) or a kestrel (21). In 78 of them a blow ended the walk. In
+most of the rest the bot stopped by choice, to fight (35) or to read an unknown scroll (25).
+
+Twenty-eight of these games were set to replay with the planner's forecast logged at each
+step, and the parts that finished give 36 blows struck at a walking player. In 11 the planner knew a step that no foe could strike
+at, and the bot took another. The most common case was the last-resort `retreat` step.
+It was struck 7 times out of 9 when it took a diagonal instead of that free step. A diagonal takes 142
+ticks, which gives a follower time to catch up and strike. A straight step takes 100 and
+does not.
+
+The cause was the order of preferences. A square not crossed recently ranked above
+everything that says whether a step can be struck at, so a player going back over old
+ground was sent onto the diagonal. The bot now takes the planner's free step when
+the chosen one would let a foe strike. It still prefers a stair, and never steps beside
+another foe to do so. Other steps are unchanged, unlike the trial described above, which
+rerouted walks to the stairs as well. The effect on depth has not
+been measured yet.
 
 ### Paired games that were not paired
 

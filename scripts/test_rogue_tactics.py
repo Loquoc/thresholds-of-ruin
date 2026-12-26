@@ -463,6 +463,39 @@ class FootworkPolicyTests(unittest.TestCase):
                 player.observe(turn)
                 self.assertEqual(player.choose(turn)[1], expected)
 
+    def test_a_last_retreat_step_does_not_give_up_a_free_one_to_avoid_familiar_ground(self):
+        # A diagonal takes long enough for a follower to catch up and strike. A straight step does not.
+        hall = [tile(x, y, wall=x in (-8, 2) or y in (-2, 2)) for x in range(-8, 3) for y in range(-2, 3)]
+
+        def retreat(foe, recent=(), **changes):
+            player = self.player(depth=12)
+            turn = seen(hall, [creature(foe, 1)], combat={"hp": 2, "max_hp": 40},
+                        stats={"nutrition": dict(NUTRITION, reserve=1000)}, **changes)
+            player.observe(turn)
+            player.recent_retreat_cells.extend(recent)
+            return player.choose(turn)
+
+        for foe in ("yeti", "rattlesnake", "black unicorn"):
+            for recent in ((), ("-1,0",)):
+                with self.subTest(foe=foe, recent=recent):
+                    self.assertEqual(retreat(foe, recent), (Move(Direction.WEST), "retreat"))
+        # A hobgoblin winds up slowly enough that the diagonal costs nothing, so fresh ground still wins.
+        action, _ = retreat("hobgoblin", ("-1,0",))
+        self.assertNotEqual(action, Move(Direction.WEST))
+
+    def test_a_free_retreat_step_yields_to_a_stair_and_to_other_foes(self):
+        def replacement(foes, exits=()):
+            player = self.player(depth=12)
+            turn = seen(open_floor(), foes, combat={"hp": 2, "max_hp": 40})
+            player.observe(turn)
+            return player.unanswered_step(turn, Direction.SOUTH_WEST, set(exits))
+
+        yeti = creature("yeti", 1)
+        self.assertEqual(replacement([yeti]), Direction.WEST)
+        self.assertIsNone(replacement([yeti], exits=["-1,1"]))
+        # A second foe two squares west stands beside every square that is clear of the first.
+        self.assertIsNone(replacement([yeti, creature("ice monster", -2)]))
+
     def test_a_player_that_stands_does_not_cancel_its_own_blow(self):
         player = self.player(depth=2)
         turn = seen(open_floor(), [creature("kestrel", 1)], combat={"hp": 6, "max_hp": 20},

@@ -1723,8 +1723,26 @@ class Adventurer:
         )
         if step is None:
             return None
+        if free := self.unanswered_step(turn, step.direction, exits):
+            return Move(free), MemoryReason.RETREAT
         reason = MemoryReason.RETREAT if step.improves_immediately else MemoryReason.BREAK_CONTACT
         return Move(step.direction), reason
+
+    def unanswered_step(self, turn: Turn, chosen: Direction, exits: set[str]) -> Direction | None:
+        """A step out of reach that no foe can strike at, when the chosen one gives a follower time to."""
+        fight, cell = self.engagement(turn), turn.cell_at(chosen.offset)
+        if fight is None or cell is None or cell.key in exits:
+            return None
+        if fight.planner.harm_along([turn.cell.key, cell.key], fight.squares, fight.opponents) == 0:
+            return None
+        plan = fight.planner.plan(turn.cell.key, fight.squares, fight.opponents, attack_value=0)
+        if plan.harm_first > 0 or plan.square in (None, turn.cell.key):
+            return None
+        direction = direction_to(turn, plan.square)
+        # The planner only knows the foes in this fight, so the step must also stay clear of any others.
+        if direction is None or any(turn.in_contact(foe, from_offset=direction.offset) for foe in turn.hostiles):
+            return None
+        return direction
 
     def can_afford_wait(self, turn: Turn, memory: FloorMap, direction: Direction, ticks: int,
                         *, returning: bool = False) -> bool:
