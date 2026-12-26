@@ -3990,8 +3990,24 @@ few steps ahead, and a free step into a passage looked as good to it as a free s
 the room. In a simulated chase, 8 of 80 steps left the room.
 
 Steps outside the open ground now cost a tenth of a blow each. The player leaves it only to
-avoid being struck, and the simulated chase stays inside without a blow. The effect on whole
-games has not been measured yet.
+avoid being struck, and the simulated chase stays inside without a blow.
+
+A second idea was tried with it. In 17 of the 51 games open ground was known but not used,
+often because the way in would cost about one blow, just over the limit of 40% of current
+Health, while fighting on was expected to cost several times more. The candidate accepted a
+dearer way in when the fight would cost at least twice as much, and set off while one more
+hard blow could still be survived.
+
+Neither raised the average. Paired differences in mean deepest floor, with standard errors:
+
+| Against circling without either change | Seeds 108001 to 108120 | Seeds 109001 to 109120 | All 240 |
+| --- | --- | --- | --- |
+| Staying on open ground | +0.10 ± 0.15 | -0.17 ± 0.22 | -0.04 ± 0.13 |
+| Staying, dearer way in, earlier start | +0.14 ± 0.24 | -0.23 ± 0.27 | -0.04 ± 0.18 |
+
+Staying is kept as a correction that costs nothing measurable. The other two rules were
+dropped. In the first set, 96 of 105 longer circling stretches took no blow, and 11 were
+followed by death within 60 decisions. That leaves little for a better circle to save.
 
 ### Paired games that were not paired
 
