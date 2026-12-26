@@ -71,6 +71,8 @@ class FoeClocks:
     posts: dict[str, tuple[str, int, bool]] = field(default_factory=dict)
     # Foes last seen on another level, such as a pursuer at the far end of the stairs just taken.
     off_level: set[str] = field(default_factory=set)
+    # Foes that have come by the stairs since the player reached this floor.
+    followers: set[str] = field(default_factory=set)
 
     def attack_admitted(self, tick: int, attack_ticks: int, timing_of: Callable[[Creature], FoeTiming]) -> None:
         """Note which foes are due to strike at the very end of the player's attack."""
@@ -97,8 +99,12 @@ class FoeClocks:
         for foe in turn.hostiles:
             square = ground_square(turn, foe)
             if square is None:
-                self.off_level.add(foe.target)
+                # A foe on a dark square of this floor has no mapped square either.
+                if all(z for _, _, z in foe.cells):
+                    self.off_level.add(foe.target)
                 continue
+            if foe.target in was_off_level:
+                self.followers.add(foe.target)
             timing = timing_of(foe)
             before = self.sightings.get(foe.target)
             ready = before.ready_at if before else since
@@ -141,6 +147,7 @@ class FoeClocks:
         self.sightings.clear()
         self.posts.clear()
         self.due_with_attack.clear()
+        self.followers.clear()
 
     def unseen_pursuers(self, tick: int) -> list[_Sighting]:
         """Foes that were near moments ago and are now hidden by darkness."""

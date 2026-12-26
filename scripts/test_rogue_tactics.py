@@ -234,6 +234,13 @@ class FoeClockTests(unittest.TestCase):
         # It could not start winding up before taking the 112-tick step that brought it here.
         self.assertEqual(clocks.ready_in(foe, 142), -30)
 
+    def test_a_foe_seen_on_an_undisclosed_square_of_this_floor_did_not_come_by_the_stairs(self):
+        clocks = FoeClocks()
+        clocks.observe(seen(open_floor(), [creature("troll", 6)], tick=0), set(), lambda _: SLOW)
+        foe = self.observe(clocks, creature("troll", 1), 142)
+        # The player's light may have reached it where it stood, so it could have been winding up all along.
+        self.assertEqual(clocks.ready_in(foe, 142), -142)
+
 
 class FootworkPolicyTests(unittest.TestCase):
     def player(self, depth=10):
@@ -263,11 +270,21 @@ class FootworkPolicyTests(unittest.TestCase):
                 self.assertEqual(reason, "outrun")
                 self.assertFalse(turn.in_contact(turn.hostiles[0], from_offset=action.direction.offset))
 
+    def test_a_hurt_player_stands_against_a_foe_that_did_not_come_by_the_stairs(self):
+        player = self.player(depth=3)
+        turn = seen(open_floor(1), [creature("hobgoblin", -1)], tick=100, combat={"hp": 7, "max_hp": 16},
+                    stats={"nutrition": dict(NUTRITION, reserve=1000)})
+        player.observe(turn)
+        self.assertEqual(player.choose(turn), (turn.attack(turn.hostiles[0]), "melee"))
+
     def test_a_hurt_player_still_stands_where_walking_on_leads_nowhere(self):
         room = [tile(x, 0) for x in (-1, 0, 1)]
         room += [tile(x, y, wall=True) for x in range(-2, 3) for y in (-1, 0, 1) if (x, y) not in ((-1, 0), (0, 0), (1, 0))]
         player = self.player(depth=3)
-        turn = seen(room, [creature("hobgoblin", -1)], combat={"hp": 7, "max_hp": 16})
+        upstairs = creature("hobgoblin", 0)
+        upstairs["position"]["z"] = 16
+        player.observe(seen(room, [upstairs], tick=0, combat={"hp": 7, "max_hp": 16}))
+        turn = seen(room, [creature("hobgoblin", -1)], tick=100, combat={"hp": 7, "max_hp": 16})
         player.observe(turn)
         self.assertEqual(player.choose(turn), (turn.attack(turn.hostiles[0]), "melee"))
 

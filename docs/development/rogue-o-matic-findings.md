@@ -3847,6 +3847,12 @@ that stand against such a foe only if no way past the known map is open.
 The planner also assumed that a follower had been ready to strike since the player arrived.
 It needs a step to come through, so its first blow is now expected that much later.
 
+As first written, both changes reached further than this evidence. The first applied to any
+hurt player near unexplored ground, with no follower present. The second also counted a foe
+standing on a dark square of the same floor as having come by the stairs. They changed play
+in 47 of the first 60 pairs of a replayable trial, without a clear effect on depth
+(−0.9 ± 0.9 floors in those 47). Both now apply only to a foe last seen on another level.
+
 ### Retreat steps that avoid diagonals
 
 In 360 recorded games a foe struck on 0.1% of the steps that carried straight on, and 38%
@@ -3871,3 +3877,7 @@ those trials little.
 The bot now asks for repeatable cell names, and the cohort runner fixes Python's hash seed. Eight seeds played
 twice gave the same game decision for decision, 28,516 decisions in all. The earlier trials are not
 invalid, but their standard errors of about half a floor are those of nearly independent games.
+
+With replayable games, the pace correction for Speed 5 monsters raised the mean deepest floor on seeds
+103001 to 103120 from 8.0 to 8.9 (a paired difference of 0.9, standard error 0.4). In 27 pairs it changed
+nothing and the two games were identical.
