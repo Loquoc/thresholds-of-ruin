@@ -3666,6 +3666,11 @@ equal the two hit about as often, so the difference came from who was already we
 weapon is no way round it: the shortbow uses Speed, which the bite spares, but at four squares or
 more it hit a rattlesnake only 17% of the time. Fleeing instead made no visible difference to survival.
 
+Rattlesnakes were the main foe in 73 of 92 deaths on floors 4 to 6, by far the largest single cause
+of death there. Centaurs lead on floors 7 to 9, with 43 of 78, and trolls and centaurs share floors 10 to 14,
+with 22 and 21 of 90. A rattlesnake cannot open a door, and the bot has never closed one, but there is
+little to gain. Ordinary room entrances have no door, and the bot opened only 622 over 1,074 floors.
+
 ### Shooting at a foe behind a corner
 
 The bot could see a foe and shoot at it without checking the arrow's path, which
