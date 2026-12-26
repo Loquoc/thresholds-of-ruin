@@ -3966,7 +3966,21 @@ passage the old rules apply.
 
 In eight replayed games that had ended on floors 1 or 2, two players went on to floors 15
 and 17. The others still died on floors 1 or 2. Those games were chosen because the change
-might help them, so they say nothing about the average. A trial of that is under way.
+might help them, so they say nothing about the average.
+
+Two sets of 120 paired games do, given as mean deepest floor and paired difference with its
+standard error:
+
+| | Seeds 106001 to 106120 | Seeds 107001 to 107120 |
+| --- | --- | --- |
+| Before | 8.0 | 8.1 |
+| With open-ground circling | 8.4 | 8.3 |
+| Paired difference | +0.42 ± 0.24 | +0.24 ± 0.18 |
+| Games that changed | 26 | 32 |
+
+Over all 240 pairs the difference is +0.33 ± 0.15. The gain is small, a little over two
+standard errors, and positive in both sets. Games ending by floor 3 fell from 74 to 69, and
+games reaching floor 12 rose from 60 to 64. Amulets (4) and wins (3) were the same.
 
 ### Paired games that were not paired
 
