@@ -4159,6 +4159,26 @@ A trial applied the same three-square limit to monsters out of view:
 The sets disagree and fewer games went deep, so the change was not adopted. It also ignored monsters that
 were coming closer when they dropped out of view.
 
+A narrower rule ignored only distant monsters that had stayed on one square for two of their own steps. It
+ended the switching between exploring and running, which fell from 559 changes to 25, but 500 of the 559 were
+in game 108096. Depth changed by -0.10 ± 0.13 over all 480 games, with no gain in any set, and games reaching
+floor 12 went from 121 to 120. Curing one game in 480 does not justify a rule that may cost a little, so it was
+dropped too.
+
+### Checking the pursuit rules against recorded steps
+
+The planner expects a lone rattlesnake or kestrel to land no blow on a player who walks straight on, and
+about one when the player turns a corner. In 480 recorded games with the foe already in contact:
+
+| Player's step | Rattlesnake, blows per step | Kestrel, blows per step |
+| --- | --- | --- |
+| Third straight step in a row | 0.005 (4,227 steps) | 0.003 (660 steps) |
+| Right-angle turn after two straight steps | 1.08 (60 steps) | too few |
+| Onto a diagonal after two straight steps | 0.92 (213 steps) | too few |
+
+Blows include misses. The rules hold, so these foes are still not worth circling on the first floors. A new
+character recovers one Health in about 21 steps, too slowly to pay for the corners.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
