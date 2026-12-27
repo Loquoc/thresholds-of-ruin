@@ -1888,7 +1888,7 @@ class Adventurer:
         if turn.restorable_losses and turn.restorable_losses.strength:
             if restore := offered_item_use(turn, "item.potion.restore-strength", ItemUse.DRINK):
                 return restore, "restore_strength"
-        if upgrade := choose_armor(turn, depth=self.depth) or choose_ring(turn):
+        if upgrade := choose_armor(turn) or choose_ring(turn):
             return upgrade
         if action := self.recovery_action(turn):
             if self.defer_potion_sampling and action[1] == "recover" and not self.carrying_objective(turn):

@@ -4076,6 +4076,35 @@ only for distant foes, repeating an earlier trial after many other fixes.
 Neither gained on both sets, so neither was adopted. This is the third time the mace in hand has
 shown no lasting difference.
 
+### Better armor left in the pack
+
+In 93 of 475 recorded deaths the player carried armor listed as better than the suit it wore,
+often chain or scale mail against the starting ring mail. Without a way to lift a curse, the bot
+tried unmeasured chain mail only from floor 6, and scale mail only when it wore nothing.
+
+One suit in five is generated cursed, losing one to three points of protection, and one in
+twelve gains some. Heavier armor has no other cost here. On average unmeasured chain mail
+therefore gives about 1.7 points more than plain ring mail. The risk is a cursed suit that
+cannot be taken off again without a scroll.
+
+The bot now tries any unmeasured suit that is listed as better than the one it wears, on any
+floor. Of 480 paired games, 252 never offered such a suit and kept their earlier result. Eight
+replays of such games checked this: seven matched decision for decision, and one parted at
+an even choice between two exploration squares.
+
+| Seeds | Paired difference in mean deepest floor | Games ending by floor 3 | Games reaching floor 12 |
+| --- | --- | --- | --- |
+| 108001 to 108120 | +0.40 ± 0.17 | 31 to 30 | 29 to 34 |
+| 109001 to 109120 | -0.33 ± 0.19 | 42 to 41 | 24 to 21 |
+| 110001 to 110120 | +0.11 ± 0.33 | 37 to 35 | 28 to 31 |
+| 111001 to 111120 | +0.86 ± 0.32 | 39 to 37 | 27 to 35 |
+| All 480 | +0.26 ± 0.13 | 149 to 143 | 108 to 121 |
+
+Amulets went from 6 to 4 and wins from 5 to 3, too few to compare. In the 72 games where the
+new rule first acted before floor 6 the difference was +2.14 ± 0.75 floors. In the 51 where it
+first acted later it was -0.37 ± 0.50. That split was made after seeing the results, so the rule
+does not depend on it.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

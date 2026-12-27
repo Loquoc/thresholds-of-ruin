@@ -558,13 +558,18 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         decision = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=8), turn)
         self.assertEqual(decision, (UseItem(turn.inventory[2], ItemUse.READ), "protect_armor"))
 
-    def test_trial_armor_needs_a_large_known_improvement_or_a_way_to_remove_a_curse(self):
+    def test_trial_armor_needs_better_listed_protection_than_the_worn_suit(self):
         from tor_client_bot import Unequip
         slot = {"id": "body_armor", "name": "Armor"}
         cases = [
             ("plate-mail", False, None, True),
-            ("splint-mail", False, None, True),  # V2: an uncured trial gamble over AC <= 2 armor.
-            ("scale-mail", False, None, False),
+            ("splint-mail", False, None, True),
+            # A fifth of suits are cursed, by three points at most, so one point more is worth a trial.
+            ("chain-mail", False, None, True),
+            ("scale-mail", False, None, True),
+            ("scale-mail", False, True, False),
+            ("studded-leather", False, None, False),
+            ("leather-armor", False, None, False),
             ("scale-mail", False, False, True),
             ("scale-mail", True, None, True),
             ("unrecognized", True, None, False),

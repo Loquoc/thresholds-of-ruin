@@ -3932,3 +3932,7 @@ A twelfth had [every foe strike until the last one fell](rogue-o-matic-findings.
 when pricing a fight. Tests checked the attacks needed against one foe at a time, and none
 priced a group. The new regression adds up each foe's blows until its own fall, for groups of
 two and three.
+
+A thirteenth left [better armor in the pack](rogue-o-matic-findings.md#better-armor-left-in-the-pack).
+A test did cover it, but it asserted the overcautious rule: that scale mail is not worth trying
+over ring mail. Its expected value was a stale oracle, corrected here from the published curse odds.
