@@ -132,7 +132,7 @@ mod chest_wrap_tests;
 
 #[cfg(test)]
 fn centaur_waist_belt(b: &mut Builder, support: &crate::sdf::Sculpt) {
-    centaur_waist_belt_dyed(b, support, LEATHER);
+    centaur_waist_belt_profile().emit(b, support, LEATHER * 0.72);
 }
 
 const CENTAUR_BELT_HEIGHTS: Vec2 = Vec2::new(0.015, 0.055);
@@ -185,7 +185,7 @@ fn centaur_harness_joins_the_shoulder_and_reaches_the_belt_across_builds() {
     }
 }
 
-fn centaur_waist_belt_dyed(b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
+fn centaur_waist_belt_profile() -> radial_parts::RadialBandProfile {
     radial_parts::RadialBandProfile {
         heights: CENTAUR_BELT_HEIGHTS,
         support_to_output_y: 0.0,
@@ -195,15 +195,43 @@ fn centaur_waist_belt_dyed(b: &mut Builder, support: &crate::sdf::Sculpt, color:
         rows: 4,
         sides: 48,
     }
-    .emit(b, support, color * 0.72);
+}
+
+/// The rider's native belt ties the chest binding to the leather bracers.
+/// Use one support frame for the painted border and the mounted clasp.
+fn centaur_waist_belt_dyed(
+    p: &mut Parts,
+    support: &crate::sdf::Sculpt,
+    color: Vec3,
+    trim: Option<Vec3>,
+) {
+    let band = centaur_waist_belt_profile();
+    band.emit_edged(&mut p.satin, support, color * 0.72, trim);
+    if let Some(trim) = trim {
+        let height = (band.heights.x + band.heights.y) * 0.5;
+        let surface = band.point(support, height, 0.0, true);
+        radial_parts::mounted_oval(
+            &mut p.metal,
+            surface + Vec3::Z * 0.004,
+            Vec3::Z,
+            Vec3::new(0.024, 0.014, 0.007),
+            trim,
+        );
+    }
 }
 
 #[cfg(test)]
 fn centaur_forearm_band(b: &mut Builder, width: f32, muscle: f32) {
-    centaur_forearm_band_dyed(b, width, muscle, LEATHER);
+    centaur_forearm_band_dyed(b, width, muscle, LEATHER, None);
 }
 
-fn centaur_forearm_band_dyed(b: &mut Builder, width: f32, muscle: f32, color: Vec3) {
+fn centaur_forearm_band_dyed(
+    b: &mut Builder,
+    width: f32,
+    muscle: f32,
+    color: Vec3,
+    trim: Option<Vec3>,
+) {
     let support = forearm_form(width, 1.0, muscle);
     radial_parts::RadialBandProfile {
         heights: Vec2::new(-0.25, -0.13),
@@ -214,7 +242,7 @@ fn centaur_forearm_band_dyed(b: &mut Builder, width: f32, muscle: f32, color: Ve
         rows: 6,
         sides: 24,
     }
-    .emit(b, &support, color);
+    .emit_edged(b, &support, color, trim);
 }
 
 pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
@@ -512,6 +540,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         // The rider's exposed skin is stored in l.cloth. Dye only the
         // wrap, harness and spear pennon, never the skin or equine coat.
         let dye = crate::props::Finish(l.livery.unwrap_or_default());
+        let rider_trim = l.v.woman.then(|| dye.trim(GILT * 0.78));
         let torso = kit.joint(J::Torso, body, Vec3::new(0.0, 0.15, 0.42), "torso", |p| {
             // One torso rising out of the withers: waist, ribs, chest.
             let core = super::anatomy::TorsoCoreProfile::centaur(&l);
@@ -570,7 +599,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     dye.trim(Vec3::new(0.74, 0.5, 0.26)),
                 );
             }
-            centaur_waist_belt_dyed(&mut p.satin, &body_shape, dye.leather(LEATHER));
+            centaur_waist_belt_dyed(p, &body_shape, dye.leather(LEATHER), rider_trim);
         });
         kit.joint(J::Head, torso, Vec3::Y * 0.6, "head", |p| {
             // The rider's face and hair are a person's; men wear full beards.
@@ -630,6 +659,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     arms.width,
                     arms.muscle,
                     dye.secondary(LEATHER),
+                    rider_trim,
                 );
                 if let Some(gloves) = l.equipment.hands {
                     equipment_gloves::emit_cuff(
@@ -1454,6 +1484,74 @@ mod waist_belt_tests {
             worst <= 0.010,
             "forearm band must stay within10mm of actual emitted skin: {worst}"
         );
+    }
+
+    #[test]
+    fn centaur_native_trim_preserves_band_geometry_and_mounts_the_clasp() {
+        use bevy::mesh::VertexAttributeValues;
+        let mut materials = Assets::<StandardMaterial>::default();
+        let materials = crate::props::PropMaterials::new(&mut materials);
+        let mut meshes = Assets::<Mesh>::default();
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Centaur,
+                17,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    ..default()
+                }),
+            );
+            let support = centaur_torso_support(&look);
+            let mut plain = Parts::default();
+            centaur_waist_belt_dyed(&mut plain, &support, LEATHER, None);
+            let mut styled = Parts::default();
+            centaur_waist_belt_dyed(&mut styled, &support, LEATHER, Some(GILT));
+            assert!(plain.metal.is_empty());
+            assert!(plain
+                .satin
+                .surface_triangles()
+                .eq(styled.satin.surface_triangles()));
+            let middle = Vec3::Y * ((CENTAUR_BELT_HEIGHTS.x + CENTAUR_BELT_HEIGHTS.y) * 0.5);
+            let band = styled.satin.outer_surface(middle, Vec3::Z).unwrap();
+            let points: Vec<_> = styled.metal.surface_triangles().flatten().collect();
+            assert!(!points.is_empty());
+            let near = points.iter().map(|p| p.z).fold(f32::INFINITY, f32::min);
+            let far = points.iter().map(|p| p.z).fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                near <= band.z && far > band.z + 0.006,
+                "clasp seated against rendered band"
+            );
+            assert!(points.iter().all(|p| support.distance(*p) > 0.0
+                && (CENTAUR_BELT_HEIGHTS.x..=CENTAUR_BELT_HEIGHTS.y).contains(&p.y)));
+            let plain = plain.finish(&mut meshes, &materials);
+            let styled = styled.finish(&mut meshes, &materials);
+            let colors = |model: &crate::props::Model| {
+                let satin = model
+                    .parts
+                    .iter()
+                    .find(|part| part.material == materials.satin())
+                    .unwrap();
+                let Some(VertexAttributeValues::Float32x4(colors)) = meshes
+                    .get(&satin.mesh)
+                    .unwrap()
+                    .attribute(Mesh::ATTRIBUTE_COLOR)
+                else {
+                    panic!("band pigment")
+                };
+                colors.clone()
+            };
+            let (plain, styled) = (colors(&plain), colors(&styled));
+            assert_eq!(plain.len(), styled.len(), "no added band geometry");
+            assert!(
+                plain.iter().zip(&styled).any(|(a, b)| a != b),
+                "visible edging"
+            );
+            assert!(
+                plain.iter().zip(&styled).any(|(a, b)| a == b),
+                "retained leather field"
+            );
+        }
     }
 
     #[test]

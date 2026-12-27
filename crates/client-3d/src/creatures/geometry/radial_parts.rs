@@ -93,6 +93,18 @@ impl RadialBandProfile {
     }
 
     pub fn emit(&self, b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
+        self.emit_edged(b, support, color, None);
+    }
+
+    /// Pigmented rims use the existing surface rows, never a second band.
+    /// The inner facing stays plain so the authored thickness is unchanged.
+    pub fn emit_edged(
+        &self,
+        b: &mut Builder,
+        support: &crate::sdf::Sculpt,
+        color: Vec3,
+        edge: Option<Vec3>,
+    ) {
         let sides = self.sides.max(3);
         let rows = self.rows.max(1);
         let rings: Vec<_> = (0..=rows)
@@ -111,7 +123,7 @@ impl RadialBandProfile {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let mut quad = |points: [Vec3; 4], facing: Vec3| {
+        let mut quad = |points: [Vec3; 4], facing: Vec3, color: Vec3| {
             let inside = points.iter().copied().sum::<Vec3>() * 0.25 - facing * 0.01;
             b.tri_out([points[0], points[1], points[2]], inside, color);
             b.tri_out([points[0], points[2], points[3]], inside, color);
@@ -130,6 +142,11 @@ impl RadialBandProfile {
                             rings[row + 1][k][side],
                         ],
                         out * facing,
+                        if side == 1 && (row == 0 || row + 1 == rows) {
+                            edge.unwrap_or(color)
+                        } else {
+                            color
+                        },
                     );
                 }
             }
@@ -142,6 +159,7 @@ impl RadialBandProfile {
                         rings[row][k][1],
                     ],
                     facing,
+                    edge.unwrap_or(color),
                 );
             }
         }
