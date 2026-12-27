@@ -1281,3 +1281,82 @@ fn leather_armor_apron_clears_retained_skirt_faces() {
         "leather armor aprons cross retained skirt faces below the waistband: {failures:?}"
     );
 }
+
+#[test]
+fn fitted_skirt_keeps_thigh_clearance_when_strike_interrupts_travel() {
+    let mut failures = Vec::new();
+    for (build, moving, action) in [
+        (0, true, Move::Strike),
+        (1, true, Move::Strike),
+        (2, true, Move::Strike),
+        (1, false, Move::Strike),
+        (1, false, Move::Gaze),
+    ] {
+        let look = Look::preview_adjusted(CreatureModel::Medusa, 7, |v| {
+            v.woman = true;
+            v.build = build;
+        });
+        let (mut world, root) = spawn_fixture(&look, 7);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut peak = 0.0_f32;
+        let mut worst = (0, 0.0, 0.0);
+        let mut samples = 0;
+        for tick in 0..=34 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if moving && (1..16).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.6 / 50.;
+            }
+            if tick == 18 {
+                world.get_mut::<Anim>(root).unwrap().act(action);
+            }
+            advance.run(&mut world);
+            if ![0, 10, 18, 22, 26, 28, 30, 32, 34].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let inverse = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let body: Vec<_> = [J::LegL, J::LegR, J::ShinL, J::ShinR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                .collect();
+            let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+            assert!(body.len() > 100 && cloth.len() > 100);
+            let mut pose_peak = 0.0_f32;
+            for xi in [-15_i32, -12, -9, -6, 6, 9, 12, 15] {
+                for yi in [-38, -35, -32, -29, -26, -23, -20, -17, -14, -11, -8] {
+                    let x = xi as f32 * 0.01 + 0.0003;
+                    let y = yi as f32 * 0.01 + 0.0004;
+                    let Some(leg) = front_depth(&body, x, y) else {
+                        continue;
+                    };
+                    let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
+                        continue;
+                    };
+                    samples += 1;
+                    pose_peak = pose_peak.max(leg - skirt);
+                    if leg - skirt > peak {
+                        peak = leg - skirt;
+                        worst = (tick, x, y);
+                    }
+                }
+            }
+            let pressure = rig.hip_relief.map(|relief| relief.knee);
+            eprintln!(
+                "build={build} moving={moving} action={action:?} tick={tick} net penetration={pose_peak:.4} pressure={pressure:?}"
+            );
+        }
+        assert!(samples >= 200, "exercise the actual covered thigh and knee");
+        if peak > 0.015 {
+            failures.push(format!("build={build} moving={moving} action={action:?}: penetration {peak:.4} at {worst:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

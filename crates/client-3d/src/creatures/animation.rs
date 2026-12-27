@@ -91,6 +91,9 @@ struct Pose {
     /// Fraction of each hand already occupied by a resting gesture this frame.
     /// Action and contact solves are independent of this idle-only budget.
     idle_hand_claim: [f32; 2],
+    /// A lower-body action solve owns the posed legs even without travel.
+    /// Fitted clothing must follow those already-interpolated landmarks.
+    action_leg_support: bool,
 }
 
 impl Pose {
@@ -99,6 +102,7 @@ impl Pose {
             rot: [Quat::IDENTITY; JOINTS],
             off: [Vec3::ZERO; JOINTS],
             idle_hand_claim: [0.; 2],
+            action_leg_support: false,
         }
     }
     fn claim_idle_hand(&mut self, side: GripSide, weight: f32) {
@@ -1031,11 +1035,18 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
+        // The grounded action solver already eases the actual leg pose.
+        // Do not fade that contact a second time with locomotion speed.
+        let cloth_motion = if pose.action_leg_support {
+            1.0
+        } else {
+            cloth_travel
+        };
         let pressure = rig
             .hip_garments
             .iter()
             .filter_map(skirt_motion::Panel::leg_relief)
-            .map(|profile| profile.pose_weight(cloth_travel))
+            .map(|profile| profile.pose_weight(cloth_motion))
             .fold(0.0_f32, f32::max);
         let shin_contact = rig
             .hip_garments
@@ -2491,6 +2502,7 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
 
 fn grounded_jump(p: &mut Pose, rig: &Rig, t: f32, base_y: f32) {
     let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    p.action_leg_support = weight > 0.0;
     // The body drops into the crouch, springs and flies; the feet stay
     // planted until takeoff and tuck beneath it in the air.
     let (gather, rise, tuck) = jump_profile(t);
@@ -2538,6 +2550,9 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         // solving her already planted ankles into a new knee bend.
         return;
     }
+    // This path solves the grounded action's leg contacts. Cues that
+    // preserve the standing or fading-walk pose return above instead.
+    p.action_leg_support = weight > 0.0 || (m == Move::Strike && a.strike_entry.is_some());
     let walking = biped_walk_contacts(rig, a);
     if matches!(m, Move::Step | Move::Mend) {
         let (mut planned, foot_angle) = if m == Move::Mend {
