@@ -2,7 +2,7 @@
 use super::*;
 use bevy::mesh::VertexAttributeValues;
 use std::time::Duration;
-fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
+pub(super) fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
     let meshes = world.resource::<Assets<Mesh>>();
     world
         .get::<Children>(entity)
@@ -89,7 +89,7 @@ fn edge_hit(a: Vec3, b: Vec3, tri: [Vec3; 3]) -> Option<Vec3> {
     let t = e2.dot(q) / det;
     (u > 1e-5 && v > 1e-5 && u + v < 0.99999 && t > 1e-5 && t < 0.99999).then_some(a + d * t)
 }
-fn crossing(a: [Vec3; 3], b: [Vec3; 3]) -> Option<Vec3> {
+pub(super) fn crossing(a: [Vec3; 3], b: [Vec3; 3]) -> Option<Vec3> {
     let bounds = |t: [Vec3; 3]| {
         (
             t.into_iter().fold(Vec3::splat(f32::INFINITY), Vec3::min),

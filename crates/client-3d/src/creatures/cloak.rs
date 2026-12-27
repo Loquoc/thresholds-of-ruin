@@ -394,15 +394,7 @@ impl Recipe {
         };
         let fold = (angle * cut.folds as f32).cos() * (0.004 + 0.015 * t);
         let radius = self.shoulders * cut.fullness + fold;
-        let hem_drop = match cut.hem {
-            DrapeHem::Rounded => 0.018 * (angle * 2.0).cos(),
-            DrapeHem::Frayed => 0.035 * (angle * 19.0).sin().abs(),
-            DrapeHem::Torn => {
-                let notches = (angle * 7.0 + 0.8).cos().max(0.0).powi(3);
-                0.15 * notches + 0.045 * (angle * 3.0 + 0.6).sin() + 0.025 * (angle * 17.0).cos()
-            }
-            DrapeHem::Rectangular => 0.13 * angle.sin().abs(),
-        };
+        let hem_drop = cut.hem.hem_drop(angle);
         // A rectangular blanket retains its four lower corners. Round capes
         // remain elliptic. A broad cope spreads its semicircular skirt.
         let square = if cut.hem == DrapeHem::Rectangular {

@@ -1,5 +1,6 @@
 //! Digitigrade support and the counter-rotating head of a hunting monitor.
 use super::*;
+use crate::creatures::anatomy::salamander_motion as limits;
 
 pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, gather: f32, hit: f32) {
     let fall = a.death_fall();
@@ -21,8 +22,9 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, gather: f32, hit: f32) 
     }
     p.off[hips] = shift;
     p.rot[hips] = Quat::IDENTITY;
-    let chest = 0.021 * breath + 0.169 * hit - 0.163 * gather;
-    p.rot[J::Torso as usize] = yaw(0.13 * step) * bow(chest);
+    let chest =
+        limits::CHEST_BREATH * breath + limits::CHEST_HIT * hit - limits::CHEST_GATHER * gather;
+    p.rot[J::Torso as usize] = yaw(limits::CHEST_YAW * step) * bow(chest);
     p.off[J::Torso as usize] = Vec3::ZERO;
     let glance = 0.136 * (time * 1.32).sin() * (live - travel) * (1. - hit);
     p.rot[J::Neck as usize] = yaw(glance - 0.081 * step) * bow(-chest * 0.53 - 0.11 * gather);
