@@ -627,6 +627,72 @@ fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
 }
 
 #[test]
+fn articulated_tassets_clear_emitted_thighs_and_retained_skirt_layers() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Giant, CreatureModel::Human] {
+        let mut look = Look::preview_adjusted(model, 42, |body| {
+            body.woman = true;
+            body.build = 2;
+        });
+        look.equipment.select("plate-mail").unwrap();
+        let (mut world, root) = spawn_fixture(&look, 42);
+        let mut advance = crate::review_script::animation_schedule();
+        for tick in 0..=38 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if (1..=24).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.8 / 50.;
+            }
+            if tick == 26 {
+                world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+            }
+            advance.run(&mut world);
+            if ![0, 13, 38].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let hips = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let thighs: Vec<_> = [J::LegL, J::LegR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), hips))
+                .collect();
+            let layers: Vec<_> = rig
+                .skirt_layers
+                .iter()
+                .map(|&entity| triangles(&world, entity, hips))
+                .collect();
+            assert!(!layers.is_empty() && thighs.len() > 100 && layers[0].len() > 100);
+            let outer = &layers[0];
+            let hits = |support: &[[Vec3; 3]]| {
+                outer
+                    .iter()
+                    .flat_map(|&face| {
+                        support.iter().filter_map(move |&other| {
+                            crossing(face, other).filter(|p| p.y < -0.055)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let body = hits(&thighs);
+            let retained: Vec<_> = layers[1..].iter().flatten().copied().collect();
+            let layers_hit = hits(&retained);
+            eprintln!("{model:?} tick={tick} layers={} thigh hits={} under hits={} first body={:?} first under={:?}", layers.len(), body.len(), layers_hit.len(), &body[..body.len().min(4)], &layers_hit[..layers_hit.len().min(4)]);
+            if !body.is_empty() || !layers_hit.is_empty() {
+                failures.push((model, tick, body.len(), layers_hit.len()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "articulated outer tasset crosses the actual plate thighs or retained underlayers: {failures:?}");
+}
+
+#[test]
 fn paired_gown_lining_clears_sturdy_bare_thighs_at_rest() {
     let mut equipment = Equipment::default();
     equipment.select("cloak").unwrap();

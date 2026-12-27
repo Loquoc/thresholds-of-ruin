@@ -656,6 +656,43 @@ impl ClothSurface {
         }
     }
 
+    /// An articulated metal panel should span the relief of the material
+    /// under it, rather than copying individual cloth folds. Spread each
+    /// required lift to its nearby grid cells, then average the expanded
+    /// support. Every sample in that average contains the original lift,
+    /// so this is a smooth conservative envelope, never a clearance loss.
+    /// The fixed waist row continues to own its exact attachment.
+    pub(super) fn span_underlayer_relief(&mut self) {
+        let Some(fit) = &self.fit else { return };
+        let rows = fit.rows;
+        let neighbors = |row: usize, col: usize| {
+            (row.saturating_sub(1)..=(row + 1).min(rows)).flat_map(move |r| {
+                (col.saturating_sub(2)..=(col + 2).min(64)).map(move |c| r * 65 + c)
+            })
+        };
+        let expanded: Vec<_> = (0..=rows)
+            .flat_map(|row| {
+                (0..=64).map(move |col| neighbors(row, col).map(|i| fit.lift[i]).fold(0., f32::max))
+            })
+            .collect();
+        let mut lift = fit.lift.clone();
+        for row in 1..=rows {
+            for col in 0..=64 {
+                let (sum, count) = neighbors(row, col)
+                    .fold((0., 0), |(sum, count), i| (sum + expanded[i], count + 1));
+                let index = row * 65 + col;
+                lift[index] = lift[index].max(sum / count as f32);
+            }
+            let t = row as f32 / rows as f32;
+            if self.point(t, 0., true).distance(self.point(t, TAU, true)) < 1e-6 {
+                let common = lift[row * 65].max(lift[row * 65 + 64]);
+                lift[row * 65] = common;
+                lift[row * 65 + 64] = common;
+            }
+        }
+        self.fit = Some(std::sync::Arc::new(ClothFit { lift, rows }));
+    }
+
     /// Fit an upright lower layer in the outer garment's coordinates. Each
     /// support sample expands only the cloth cells sharing its height and angle.
     /// This is resting fit; independently animated layers still need contact.
@@ -809,6 +846,28 @@ impl ClothSurface {
         self.fit = Some(std::sync::Arc::new(fit));
         self
     }
+}
+
+#[test]
+fn stiffened_panel_support_keeps_the_pin_and_never_reduces_clearance() {
+    let mut panel = ClothSurface::new(
+        SkirtCut::straight(Vec2::splat(0.15), Vec2::splat(0.25)),
+        0.2,
+        0,
+        0.1,
+        42,
+    );
+    let rows = panel.rows();
+    let mut lift = vec![0.; (rows + 1) * 65];
+    lift[4 * 65 + 32] = 0.025;
+    let original = lift.clone();
+    panel.fit = Some(std::sync::Arc::new(ClothFit { lift, rows }));
+    panel.span_underlayer_relief();
+    let lift = &panel.fit.as_ref().unwrap().lift;
+    assert_eq!(&lift[..65], &original[..65]);
+    assert!(lift.iter().zip(&original).all(|(a, b)| a >= b));
+    assert!(lift[4 * 65 + 31] > 0. && lift[3 * 65 + 32] > 0.);
+    assert!(lift.iter().all(|&v| v <= 0.025 + 1e-6));
 }
 
 /// One articulated plate: a band from `top` down to `bottom` (heights along a
@@ -1330,6 +1389,20 @@ pub(in crate::creatures) fn skirt_cut(
     trousered: bool,
     cutaway: bool,
 ) -> SkirtCut {
+    skirt_cut_over_cuisses(body, flare, length, trousered, cutaway, &[])
+}
+
+/// The cut follows the same fitted plate bands that the limb emitter uses.
+/// Their elliptical rings include the underlying sculpt and padding; no
+/// additional arbitrary garment width is needed when the leg is unarmored.
+pub(super) fn skirt_cut_over_cuisses(
+    body: HumanoidBody,
+    flare: f32,
+    length: f32,
+    trousered: bool,
+    cutaway: bool,
+    cuisses: &[Lame],
+) -> SkirtCut {
     use super::anatomy::{HIP_SCALE, LIMB_SCALE};
     let b = body.build;
     let thigh = body.thigh;
@@ -1341,7 +1414,7 @@ pub(in crate::creatures) fn skirt_cut(
     let form = limb_form(thigh);
     let surface = |y: f32| -> Vec<Vec2> {
         let along = y - root.y;
-        (0..24)
+        let mut points: Vec<_> = (0..24)
             .filter_map(|k| {
                 let a = k as f32 / 24.0 * TAU;
                 let out = Vec3::new(a.cos(), 0.0, a.sin());
@@ -1351,7 +1424,22 @@ pub(in crate::creatures) fn skirt_cut(
                     Vec2::new(root.x + worn.x, worn.z)
                 })
             })
-            .collect()
+            .collect();
+        for band in cuisses
+            .iter()
+            .filter(|band| along >= band.bottom && along <= band.top)
+        {
+            let t = ((band.top - along) / (band.top - band.bottom)).clamp(0., 1.);
+            let radius = band.radius_top + (band.radius_bottom - band.radius_top) * t;
+            points.extend((0..24).map(|k| {
+                let a = k as f32 / 24.0 * TAU;
+                let out = Vec2::new(a.cos(), a.sin());
+                let worn = out * Vec2::new(radius * LIMB_SCALE.x, radius * 0.96 * LIMB_SCALE.z)
+                    + out * CLEARANCE;
+                Vec2::new(root.x + worn.x, worn.y)
+            }));
+        }
+        points
     };
     // Room for the thigh mesh's surface-net step and the cloth's own
     // thickness, so neither surface's facets meet the other's.
@@ -1390,6 +1478,12 @@ pub(in crate::creatures) fn skirt_cut(
     let rings: Vec<(f32, Vec<Vec2>)> = (0..)
         .map(|k| -0.02 * k as f32)
         .take_while(|&y| y > -length)
+        .chain(
+            cuisses
+                .iter()
+                .flat_map(|band| [root.y + band.top, root.y + band.bottom])
+                .filter(|&y| y <= 0. && y >= -length),
+        )
         .map(|y| {
             let mut points = surface(y);
             // A cutaway's fronts part around the legs.

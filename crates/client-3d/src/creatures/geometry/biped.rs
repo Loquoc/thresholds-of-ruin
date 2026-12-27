@@ -88,6 +88,9 @@ pub(super) struct Figure {
     pub(super) arm_len: f32,
     pub(super) outfit: Outfit,
     tassets: Option<Skirt>,
+    tasset_item: Option<super::outfit::BodyItem>,
+    /// The same actual fitted bands support skirts and render the cuisses.
+    cuisses: Vec<Lame>,
     pub(super) heraldry: Heraldry,
     uniform: tor_protocol::livery::Livery,
     /// Dressed in its kind's own outfit.
@@ -465,6 +468,17 @@ impl Figure {
             .map(|shape| equipment_shirts::retained_support(body, outfit.bodice, shape));
         // Every torso armour shares one fitted shell; its recipe dresses the surface.
         let armor_item = composition.body;
+        let cuisses = if outfit.legs == Legs::Plate && !blocky && !furry {
+            let bands = cuisse_lames(body);
+            // Native heraldic cutaway keeps its existing mail-lined opening.
+            if fem && guard.primary.is_some() && armor_item.is_none() {
+                bands.into_iter().skip(2).collect()
+            } else {
+                bands
+            }
+        } else {
+            Vec::new()
+        };
         let equipped_plate = armor_item.map(|item| {
             armor_parts::shell_for(
                 item,
@@ -497,6 +511,8 @@ impl Figure {
             arm_len,
             outfit,
             tassets: composition.tassets,
+            tasset_item: composition.tasset_item,
+            cuisses,
             heraldry,
             uniform,
             fitted_robe,
@@ -1991,7 +2007,11 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     } = figure;
     // Resolve the lower layer once so the tunic emitter and outer fit share
     // its cut, folds, phase and placement.
-    let skirt_surface = |skirt: Skirt, layer: u8| {
+    let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
+    let articulated_tasset = figure
+        .tasset_item
+        .is_some_and(|item| item.articulated_limbs());
+    let skirt_surface = |skirt: Skirt, layer: u8, articulated: bool| {
         let flare = if cuirass {
             0.185
         } else {
@@ -1999,11 +2019,24 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         } * skirt.fullness
             * (1.0 - 0.025 * f32::from(layer));
         let length = skirt.length;
-        let cut = skirt_cut(body, flare, length, trousered, skirt.cutaway);
+        let cut = if figure.cuisses.is_empty() {
+            skirt_cut(body, flare, length, trousered, skirt.cutaway)
+        } else {
+            skirt_cut_over_cuisses(
+                body,
+                flare,
+                length,
+                trousered,
+                skirt.cutaway,
+                &figure.cuisses,
+            )
+        };
         let mut surface = ClothSurface::new(
             cut,
             length,
-            if length > 0.5 || skirt.fullness > 1.2 {
+            if articulated {
+                0
+            } else if length > 0.5 || skirt.fullness > 1.2 {
                 12
             } else {
                 8
@@ -2025,21 +2058,28 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         }
         surface
     };
-    let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
     let outfit_base = u8::from(armor_panel.is_some());
     let mut skirt_stack = Vec::new();
     if let Some(skirt) = outfit.skirt.filter(|_| !blocky && !furry) {
-        skirt_stack.push((outfit_base, skirt, skirt_surface(skirt, 0)));
+        skirt_stack.push((
+            outfit_base,
+            skirt,
+            skirt_surface(skirt, 0, armor_panel.is_none() && articulated_tasset),
+        ));
         for (slot, layer) in skirt.layers.into_iter().enumerate() {
             if let Some(layer) = layer {
                 let index = slot as u8 + 1;
                 let under = layer.resolve(skirt);
-                skirt_stack.push((outfit_base + index, under, skirt_surface(under, index)));
+                skirt_stack.push((
+                    outfit_base + index,
+                    under,
+                    skirt_surface(under, index, false),
+                ));
             }
         }
     }
     if let Some(panel) = armor_panel {
-        skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0)));
+        skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0, articulated_tasset)));
     }
     // A shared thigh deformation only applies while every layer ends above
     // the knee. Aprons and robes already have separate contact ownership.
@@ -2060,10 +2100,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     let belted_ordinary = figure.fitted_belt_skirt();
     let belted_armor = outfit.belt
         && !figure.fitted_robe
-        && figure
-            .armor_item
-            .and_then(outfit::BodyItem::tassets)
-            .is_some()
+        && figure.tasset_item.is_some()
         && (thigh_following
             || (armor_panel.is_some()
                 && outfit.robe.is_none()
@@ -2137,6 +2174,11 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                     .2
                     .clone()
                     .fit_over(under, Affine3A::IDENTITY, raised_trim);
+        }
+    }
+    if articulated_tasset {
+        if let Some((_, _, surface)) = skirt_stack.first_mut() {
+            surface.span_underlayer_relief();
         }
     }
     let skirt_layer = skirt_stack.first().map(|(_, _, surface)| surface.clone());
@@ -2298,6 +2340,8 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         let build = |p: &mut Parts| {
             let b = if skirt.sheer {
                 &mut p.sheer
+            } else if index == 0 && articulated_tasset {
+                insignia::plate(p, armor_parts::limb_finish(l).metal)
             } else {
                 &mut p.matte
             };
@@ -2946,14 +2990,10 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 sculpted_limb(&mut p.matte, body.thigh, pants);
                 // The cutaway covers the top two rings. Leave their mail
                 // lining in place so the upper plate can't pierce the skirt.
-                let bands = cuisse_lames(body);
-                let open_skirt = body.woman
-                    && insignia::uniform(l).primary.is_some()
-                    && l.equipment.body.is_none();
                 let limb = armor_parts::limb_finish(l);
                 plate_lames(
                     insignia::plate(p, limb.metal),
-                    if open_skirt { &bands[2..] } else { &bands },
+                    &figure.cuisses,
                     limb.metal.map_or(STEEL, insignia::metal),
                 );
             } else if bare_bones {
