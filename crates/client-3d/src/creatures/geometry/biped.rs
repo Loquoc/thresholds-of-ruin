@@ -604,7 +604,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     if look.model != CreatureModel::Drider {
         legs(kit, &figure, hips);
         if look.model == CreatureModel::Giant && look.wardrobe == Wardrobe::Native {
-            giant::attach(kit, &figure, hips, torso);
+            giant::attach(kit, &figure, hips);
         }
     }
     if look.model == CreatureModel::Fairy && look.wardrobe == Wardrobe::Native {
@@ -1975,6 +1975,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         && l.equipment.shirt.is_none()
     {
         fairy::torso_trim(p, figure);
+    }
+    if l.model == CreatureModel::Giant
+        && l.wardrobe == Wardrobe::Native
+        && l.equipment.body.is_none()
+        && l.equipment.shirt.is_none()
+        && l.equipment.back.is_none()
+    {
+        giant::torso_trim(p, figure);
     }
 }
 
