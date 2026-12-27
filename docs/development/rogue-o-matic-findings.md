@@ -4056,6 +4056,26 @@ first. The price of a single fight is unchanged.
 
 The difference is within its error, so this is kept as a correction and not as a proven gain.
 
+### Playing without the bow, or with the mace in hand
+
+Changing weapon beside a foe takes two actions, and it happened about four times a game. Fights
+with a rattlesnake in which the bot changed weapon in contact ended in death 22% of the time,
+against 11% where it was already striking. Shooting at the adjacent foe instead is no answer. On
+floors 1 to 7 an arrow hit 29% to 30% of the time and killed with 12% of shots, before the penalty
+for shooting in contact. A mace swing hit 48% and killed with 36%.
+
+Two variants avoided the change. One never shot, which also saved the 8% of game time on those
+floors spent collecting arrows. The other kept the mace in hand on every floor and drew the bow
+only for distant foes, repeating an earlier trial after many other fixes.
+
+| Paired difference in mean deepest floor | Seeds 110001 to 110120 | Seeds 111001 to 111120 | All 240 |
+| --- | --- | --- | --- |
+| No bow | -0.37 ± 0.68 | -0.52 ± 0.53 | -0.44 ± 0.43 |
+| Mace in hand | +0.57 ± 0.74 | -0.56 ± 0.58 | +0.01 ± 0.47 |
+
+Neither gained on both sets, so neither was adopted. This is the third time the mace in hand has
+shown no lasting difference.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
