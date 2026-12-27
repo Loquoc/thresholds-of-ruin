@@ -724,7 +724,14 @@ pub(super) fn tentacle(kit: &mut Kit, lift: Entity, l: &Look) {
 }
 /// Copper forelocks and a three-pointed beard. The plaits taper into
 /// ferrules whose axes follow the locks, then open into small fanned ends.
-fn giant_hair(p: &mut Parts, l: &Look) {
+fn giant_hair(p: &mut Parts, l: &Look, wear: Headwear) {
+    // A crown covering can tuck the scalp locks without changing the
+    // wearer's facial hair. Only a closed face guard conceals the beard.
+    let scalp = wear.exposes_horn_mounts();
+    let beard = l.v.beard && !wear.covers_face();
+    if !scalp && !beard {
+        return;
+    }
     let copper = hair_color(l);
     let strand = |b: &mut Builder, path: &[V], widths: &[f32], seed: u64, tint: f32| {
         let radii: Vec<_> = widths.iter().map(|r| Vec2::new(*r, r * 0.82)).collect();
@@ -734,38 +741,40 @@ fn giant_hair(p: &mut Parts, l: &Look) {
     };
     for s in [-1.0_f32, 1.] {
         let v = |x: f32, y, z| V::new(s * x, y, z);
-        if l.v.woman {
-            p.gold
-                .torus(v(0.116, 0.096, 0.011), V::Z, 0.032, 0.006, 14, 5, GILT);
+        if scalp {
+            if l.v.woman {
+                p.gold
+                    .torus(v(0.116, 0.096, 0.011), V::Z, 0.032, 0.006, 14, 5, GILT);
+            }
+            // Rise at the parting and follow the temple back behind the ear.
+            for i in 0..6 {
+                let t = i as f32 / 5.;
+                let lift = if s > 0. { 0.011 } else { 0. };
+                strand(
+                    &mut p.matte,
+                    &[
+                        v(0.006, 0.236, 0.047),
+                        v(
+                            0.023 + t * 0.045,
+                            0.282 + lift - 0.045 * t,
+                            0.065 - 0.062 * t,
+                        ),
+                        v(
+                            0.074 + t * 0.043,
+                            0.284 + lift - 0.107 * t,
+                            0.023 - 0.054 * t,
+                        ),
+                        v(0.109 + t * 0.028, 0.249 - 0.118 * t, -0.042),
+                        v(0.12 + t * 0.039, 0.207 - 0.127 * t, -0.115),
+                        v(0.093 + t * 0.061, 0.131 - 0.143 * t, -0.19),
+                    ],
+                    &[0.017, 0.026, 0.036, 0.031, 0.026, 0.003],
+                    i,
+                    0.8 + 0.25 * rand(54, i as u32),
+                );
+            }
         }
-        // Rise at the parting and follow the temple back behind the ear.
-        for i in 0..6 {
-            let t = i as f32 / 5.;
-            let lift = if s > 0. { 0.011 } else { 0. };
-            strand(
-                &mut p.matte,
-                &[
-                    v(0.006, 0.236, 0.047),
-                    v(
-                        0.023 + t * 0.045,
-                        0.282 + lift - 0.045 * t,
-                        0.065 - 0.062 * t,
-                    ),
-                    v(
-                        0.074 + t * 0.043,
-                        0.284 + lift - 0.107 * t,
-                        0.023 - 0.054 * t,
-                    ),
-                    v(0.109 + t * 0.028, 0.249 - 0.118 * t, -0.042),
-                    v(0.12 + t * 0.039, 0.207 - 0.127 * t, -0.115),
-                    v(0.093 + t * 0.061, 0.131 - 0.143 * t, -0.19),
-                ],
-                &[0.017, 0.026, 0.036, 0.031, 0.026, 0.003],
-                i,
-                0.8 + 0.25 * rand(54, i as u32),
-            );
-        }
-        if !l.v.beard {
+        if !beard {
             continue;
         }
         // The moustache sweeps around the mouth into the cheek locks.
@@ -799,7 +808,7 @@ fn giant_hair(p: &mut Parts, l: &Look) {
             );
         }
     }
-    if !l.v.beard {
+    if !beard {
         return;
     }
     for lane in [-1.0_f32, 0., 1.] {
@@ -847,6 +856,77 @@ fn giant_hair(p: &mut Parts, l: &Look) {
                 (i + 1) as u64,
                 0.9,
             );
+        }
+    }
+}
+
+#[test]
+fn giant_beard_ferrules_follow_face_not_crown_coverage() {
+    use crate::creatures::rogue_tests::spawn_one;
+    use bevy::mesh::VertexAttributeValues;
+
+    let tint = GILT * 0.76;
+    let c = Color::srgb(tint.x, tint.y, tint.z).to_linear();
+    let pigment = V::new(c.red, c.green, c.blue);
+    // Giants have a fixed sturdy build and native facial hair on male bodies.
+    for woman in [false, true] {
+        let look = Look::preview_adjusted(Giant, 42, |v| {
+            v.woman = woman;
+            v.hair_tone = 1;
+        });
+        let beard = look.v.beard;
+        assert_eq!(beard, !woman);
+        let mut bare = None;
+        for (hat, open_face) in [
+            (None, true),
+            (Some("fedora"), true),
+            (Some("plumed-helmet"), true),
+            (Some("visored-helmet"), false),
+        ] {
+            let mut equipment = Equipment::default();
+            if let Some(hat) = hat {
+                equipment.select(hat).unwrap();
+            }
+            let equipped = look.clone().equipped(equipment);
+            let (world, rig, _, meshes) = spawn_one(&equipped);
+            let count = super::test_support::joint_meshes(
+                &world,
+                &rig,
+                &meshes,
+                rig.joint(J::Head).unwrap(),
+            )
+            .into_iter()
+            .map(|surface| {
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    return 0;
+                };
+                let Some(VertexAttributeValues::Float32x4(colors)) =
+                    surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                else {
+                    return 0;
+                };
+                points
+                    .iter()
+                    .zip(colors)
+                    .filter(|(point, color)| {
+                        let at = surface.transform.transform_point3(V::from_array(**point));
+                        at.y < 0.02
+                            && at.z > 0.08
+                            && V::new(color[0], color[1], color[2]).distance(pigment) < 1e-5
+                    })
+                    .count()
+            })
+            .sum::<usize>();
+            eprintln!("Giant woman {woman} beard {beard} hat {hat:?}: {count} ferrule vertices");
+            if beard && open_face {
+                let reference = *bare.get_or_insert(count);
+                assert!(reference > 20, "native beard is missing its ferrules");
+                assert_eq!(count, reference, "open headwear changed beard identity");
+            } else {
+                assert_eq!(count, 0, "hidden or absent beard emitted ferrules");
+            }
         }
     }
 }
@@ -1102,8 +1182,8 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
             l.skin,
         );
     }
-    if l.model == Giant && uncovered {
-        giant_hair(p, l);
+    if l.model == Giant {
+        giant_hair(p, l, wear);
     }
     if l.model == Imp {
         oval(

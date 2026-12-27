@@ -273,7 +273,9 @@ impl Recipe {
                 if shows_hair(l) {
                     hair(p, l, !loose_fall(l));
                 }
+                // The Giant's authored long beard owns its facial hair.
                 if (l.v.beard
+                    && l.model != CreatureModel::Giant
                     && matches!(
                         style,
                         Style::Hero
