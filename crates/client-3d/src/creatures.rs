@@ -1428,6 +1428,8 @@ pub struct Rig {
     robe: Option<robe::RobeRig>,
     aprons: Vec<apron::Panel>,
     hip_garments: Vec<skirt_motion::Panel>,
+    /// Current logical cloth relief, independent of mesh publication cadence.
+    hip_relief: Option<skirt_motion::ReliefLegs>,
     apron_contacts: Vec<visual_contact::Part>,
     /// Instance-owned connected shoulder sheets; materials remain shared.
     cloaks: Vec<cloak::CloakRig>,
@@ -1574,6 +1576,7 @@ impl Rig {
             robe.map_entities(&entity);
             robe.map_mesh(&mut mesh);
         }
+        self.hip_relief = None;
         for panel in &mut self.hip_garments {
             panel.map_references(&entity, &mut mesh);
         }
@@ -1598,6 +1601,7 @@ impl Rig {
         if let Some(veil) = &mut self.veil {
             veil.reset_motion();
         }
+        self.hip_relief = None;
         for panel in &mut self.hip_garments {
             panel.invalidate();
         }
@@ -1618,6 +1622,7 @@ impl Rig {
     pub(crate) fn detach_mutable_mesh_solvers(&mut self) {
         self.robe = None;
         self.hip_garments.clear();
+        self.hip_relief = None;
         self.aprons.clear();
         self.cloaks.clear();
         self.hair = None;
@@ -1647,6 +1652,7 @@ impl Rig {
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),
+            hip_relief: None,
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
             high_back: self.high_back.clone().map(|mut skin| {

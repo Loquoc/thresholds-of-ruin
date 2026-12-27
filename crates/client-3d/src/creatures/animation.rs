@@ -1037,12 +1037,22 @@ fn present_pose(
             .filter_map(skirt_motion::Panel::leg_relief)
             .map(|profile| profile.pose_weight(cloth_travel))
             .fold(0.0_f32, f32::max);
-        let knee_contact = rig
+        let shin_contact = rig
             .hip_garments
             .iter()
-            .filter_map(skirt_motion::Panel::leg_relief)
-            .any(skirt_motion::LegRelief::has_knee_contact);
-        let relief = (anim.dead.is_none() && (pressure > 0.0 || knee_contact)).then(|| {
+            .any(skirt_motion::Panel::has_shin_contact);
+        let shin_frames = || {
+            [0, 1].map(|i| {
+                let (_, shin, _) = BIPED_LEGS[i];
+                (legs[i]
+                    * Affine3A::from_rotation_translation(
+                        pose.rot[shin as usize],
+                        rig.rest[shin as usize] + pose.off[shin as usize],
+                    ))
+                .inverse()
+            })
+        };
+        let relief = (anim.dead.is_none() && (pressure > 0.0 || shin_contact)).then(|| {
             let leg_points = |i: usize| {
                 let (_, shin, foot) = BIPED_LEGS[i];
                 let sk = rig.rest[shin as usize];
@@ -1061,27 +1071,22 @@ fn present_pose(
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
                 knee: [left.0, right.0].map(|d| d * pressure),
                 ankle: [left.1, right.1].map(|d| d * pressure),
-                hip_to_shin: knee_contact.then(|| {
-                    [0, 1].map(|i| {
-                        let (_, shin, _) = BIPED_LEGS[i];
-                        (legs[i]
-                            * Affine3A::from_rotation_translation(
-                                pose.rot[shin as usize],
-                                rig.rest[shin as usize] + pose.off[shin as usize],
-                            ))
-                        .inverse()
-                    })
+                shin: shin_contact.then(|| super::skirt_motion::ShinPose {
+                    frames: shin_frames(),
+                    strength: 1.0,
                 }),
             }
         });
         let relief = if anim.dead.is_some() {
-            rig.hip_garments
-                .iter()
-                .find_map(skirt_motion::Panel::last_relief)
-                .and_then(|last| last.settling(dt))
+            rig.hip_relief.and_then(|last| {
+                last.settling(dt, (shin_contact && last.shin.is_some()).then(shin_frames))
+            })
         } else {
             relief
         };
+        // Decay logical relief even when a distant fit reuses the last
+        // uploaded mesh. The publication cache is not an animation clock.
+        rig.hip_relief = relief;
         let fit = super::skirt_motion::place(
             &mut rig.hip_garments,
             roots,

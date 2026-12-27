@@ -931,32 +931,55 @@ fn leprechaun_cutaway_clears_thighs_behind_the_opening() {
 }
 
 #[test]
-fn native_wraith_shroud_covers_upper_leg_during_travel() {
-    for (woman, build) in [false, true]
-        .into_iter()
-        .flat_map(|woman| [0, 1, 2].map(|build| (woman, build)))
-    {
-        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+fn wraith_shroud_covers_legs_and_boot_shafts_during_travel() {
+    let mut failures = Vec::new();
+    for (woman, build, riding) in [false, true].into_iter().flat_map(|woman| {
+        [0, 1, 2]
+            .into_iter()
+            .flat_map(move |build| [false, true].map(|riding| (woman, build, riding)))
+    }) {
+        let mut look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
             v.woman = woman;
             v.hair = 2;
             v.build = build;
         });
+        if riding {
+            look.equipment.select("riding-boots").unwrap();
+        }
         let (mut world, root) = spawn_fixture(&look, 42);
+        let rig = world.get::<Rig>(root).unwrap();
+        assert!(
+            rig.skirt_layers.len() >= 2,
+            "retain the shroud and its torn hem"
+        );
+        let profiles: Vec<_> = rig
+            .hip_garments
+            .iter()
+            .filter_map(skirt_motion::Panel::leg_relief)
+            .collect();
+        assert!(profiles.len() >= 2, "both layers retain articulated relief");
+        assert!(
+            rig.hip_garments
+                .iter()
+                .filter(|panel| panel.leg_relief().is_some())
+                .all(skirt_motion::Panel::has_shin_profiles),
+            "both layers use the composed shin profiles"
+        );
         let mut advance = crate::review_script::animation_schedule();
-        let mut peaks = [0.0_f32; 2];
-        let mut samples = [0; 2];
-        let mut worst = [(0, 0.0, 0.0); 2];
+        let mut peaks = [0.0_f32; 3];
+        let mut samples = [0; 3];
+        let mut worst = [(0, 0.0, 0.0); 3];
         for tick in 0..=50 {
             world.resource_mut::<Time>().advance_by(if tick == 0 {
                 Duration::ZERO
             } else {
                 Duration::from_millis(20)
             });
-            if tick > 1 {
+            if tick > 0 {
                 world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.85 / 50.0;
             }
             advance.run(&mut world);
-            if ![0, 10, 14, 20, 25, 32, 38, 45, 50].contains(&tick) {
+            if ![0, 8, 10, 12, 14, 16, 18, 20, 25, 32, 38, 45, 50].contains(&tick) {
                 continue;
             }
             let rig = world.get::<Rig>(root).unwrap();
@@ -971,10 +994,14 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
                 .collect();
             let cloth = triangles(&world, rig.skirt_layers[0], inverse);
             assert!(body.len() > 100 && cloth.len() > 100);
-            // Sample only below the waist and above the torn hem, across each
-            // front thigh. Measure the emitted geometry in hip coordinates.
+            // Sample all three covered bands, including the upper boot
+            // shaft. A tear with no front surface deliberately exposes
+            // part of the boot; do not require cloth there.
             for xi in [-16, -13, -10, -7, 7, 10, 13, 16] {
-                for yi in [-5, -8, -12, -16, -20, -24, -28, -32, -36] {
+                for yi in [
+                    -5, -8, -12, -16, -20, -24, -28, -32, -36, -39, -42, -45, -48, -51, -54, -57,
+                    -60, -63, -66, -69, -72,
+                ] {
                     let x = xi as f32 * 0.01 + 0.0003;
                     let y = yi as f32 * 0.01 + 0.0004;
                     let Some(leg) = front_depth(&body, x, y) else {
@@ -983,7 +1010,7 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
                     let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
                         continue;
                     };
-                    let band = usize::from(yi < -16);
+                    let band = usize::from(yi < -16) + usize::from(yi < -36);
                     samples[band] += 1;
                     if leg - skirt > peaks[band] {
                         peaks[band] = leg - skirt;
@@ -994,11 +1021,86 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
         }
         assert!(samples.iter().all(|&n| n > 50));
         // The original shroud lets the thigh protrude by 0.023–0.033
-        // scene units just under the belt. Limit both bands independently,
+        // scene units just under the belt. Limit each band independently,
         // without requiring a particular cloth silhouette or pixel match.
-        assert!(
-            peaks.iter().all(|&peak| peak <= 0.015),
-            "woman={woman} build={build} peaks={peaks:?} worst={worst:?} samples={samples:?}"
+        if peaks.iter().any(|&peak| peak > 0.015) {
+            failures.push(format!(
+                "woman={woman} build={build} riding={riding} peaks={peaks:?} worst={worst:?} samples={samples:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn wraith_shin_relief_tracks_current_pose_while_settling_from_stride_or_idle() {
+    for moving in [false, true] {
+        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+            v.woman = true;
+            v.hair = 2;
+            v.build = 0;
+        });
+        let (mut world, root) = spawn_fixture(&look, 42);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut strength = 1.0_f32;
+        for tick in 0..=28 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if moving && (1..15).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.85 / 50.0;
+            }
+            if tick == 15 {
+                world
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .preview_death(DeathMotion::Collapse);
+            }
+            advance.run(&mut world);
+            let rig = world.get::<Rig>(root).unwrap();
+            let contact = rig.hip_relief.and_then(|relief| relief.shin);
+            if tick == 0 {
+                // The held zero-time schedule intentionally publishes no pose.
+                assert!(contact.is_none());
+            } else if tick < 15 {
+                assert_eq!(contact.expect("live cloth contact").strength, 1.0);
+            } else if let Some(shin) = contact {
+                assert!(
+                    shin.strength < strength,
+                    "contact decay must advance each pose"
+                );
+                strength = shin.strength;
+                let hip = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                    .unwrap()
+                    .affine();
+                for (frame, joint) in shin.frames.into_iter().zip([J::ShinL, J::ShinR]) {
+                    let actual = world
+                        .get::<GlobalTransform>(rig.joint(joint).unwrap())
+                        .unwrap()
+                        .affine()
+                        .inverse()
+                        * hip;
+                    for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+                        assert!(
+                            frame
+                                .transform_point3(p)
+                                .distance(actual.transform_point3(p))
+                                < 1e-4,
+                            "moving={moving} tick={tick} contact must track the actual posed shin"
+                        );
+                    }
+                }
+            } else {
+                assert!(tick > 15, "idle and stride retain a brief settling contact");
+                strength = 0.0;
+            }
+        }
+        assert_eq!(
+            strength, 0.0,
+            "contact fully settles rather than retaining a ghost pose"
         );
     }
 }

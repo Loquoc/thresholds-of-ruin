@@ -637,7 +637,8 @@ pub(super) fn spawn(
                     Drape::Skirt(length),
                     "tatters",
                     Vec3::ONE,
-                    skirt_motion::PanelFit::relief(skirt_motion::LegRelief::SHROUD, false),
+                    skirt_motion::PanelFit::relief(skirt_motion::LegRelief::SHROUD, false)
+                        .with_shin_mesh_contact(true),
                     build,
                 );
                 kit.rig.skirt_layers.push(tatters);

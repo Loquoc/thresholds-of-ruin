@@ -922,6 +922,8 @@ struct Kit<'a, 'w, 's> {
     /// Source models retained only when an outfit requests fitted arm details.
     fit_arm_details: bool,
     fitted_arms: [Option<Model>; 2],
+    /// Composed shin silhouette, collected only for dependent long relief panels.
+    shin_profiles: super::visual_contact::ShinProfiles,
 }
 
 impl Kit<'_, '_, '_> {
@@ -1064,16 +1066,32 @@ impl Kit<'_, '_, '_> {
             _ => None,
         };
         if let Some(path) = apron_path {
-            if !self.rig.aprons.is_empty() {
+            let shin_side = match j {
+                J::ShinL => Some(0),
+                J::ShinR => Some(1),
+                _ => None,
+            }
+            .filter(|_| {
                 self.rig
-                    .apron_contacts
-                    .push(super::visual_contact::Part::from_model(
-                        path.to_vec(),
-                        &model,
-                        self.meshes,
-                        proportion,
-                        true,
-                    ));
+                    .hip_garments
+                    .iter()
+                    .any(super::skirt_motion::Panel::wants_shin_profiles)
+            });
+            let apron = !self.rig.aprons.is_empty();
+            if apron || shin_side.is_some() {
+                let part = super::visual_contact::Part::from_model(
+                    path.to_vec(),
+                    &model,
+                    self.meshes,
+                    proportion,
+                    apron,
+                );
+                if let Some(side) = shin_side {
+                    self.shin_profiles[side] = part.compact_cylinders();
+                }
+                if apron {
+                    self.rig.apron_contacts.push(part);
+                }
             } else {
                 self.retain_deferred_contact_source(&model);
             }
@@ -1101,6 +1119,18 @@ impl Kit<'_, '_, '_> {
         self.rig.joints[j as usize] = Some(e);
         self.rig.rest[j as usize] = at;
         e
+    }
+
+    /// Share the one composed contact profile with every retained long
+    /// layer, including details attached after the legs were built.
+    fn finish_shin_profiles(&mut self) {
+        if self.shin_profiles.iter().all(Vec::is_empty) {
+            return;
+        }
+        let profiles = std::sync::Arc::new(std::mem::take(&mut self.shin_profiles));
+        for panel in &mut self.rig.hip_garments {
+            panel.attach_shin_profiles(&profiles);
+        }
     }
 
     /// Cache keys can survive a change of outfit. Retain the CPU source
@@ -1240,6 +1270,7 @@ impl Kit<'_, '_, '_> {
             self.rig.hip_garments.push(
                 super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
                     .with_motion(fit.motion)
+                    .with_shin_profile_dependency(fit.shin_mesh_contact)
                     .with_belt_anchor(fit.belt)
                     .with_front_swing(kind, fit.swing_ease),
             );
@@ -1564,6 +1595,7 @@ pub(super) fn spawn_with_mount(
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),
+            hip_relief: None,
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
             high_back: None,
@@ -1589,6 +1621,7 @@ pub(super) fn spawn_with_mount(
         head_recipe,
         fit_arm_details: false,
         fitted_arms: [None, None],
+        shin_profiles: default(),
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
         loose_hair: loose_fall(look),

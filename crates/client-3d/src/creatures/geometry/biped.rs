@@ -615,6 +615,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         &figure.waist_support,
         detail_support,
     );
+    kit.finish_shin_profiles();
     cloak(kit, &figure, torso);
 }
 
@@ -2246,6 +2247,13 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             .iter()
             .any(|(_, skirt, _)| skirt.length > body.thigh.length))
     .then(|| skirt_knee_contact(l, body));
+    // Long relief layers need a composed shin profile when footwear can
+    // extend beyond the simple anatomical leg motion. Collect it once from
+    // the actual rendered limb, not a parallel native/equipment recipe.
+    let shin_mesh_contact = (figure.boots.is_some() || l.equipment.footwear().is_some())
+        && skirt_stack
+            .iter()
+            .any(|(_, skirt, _)| skirt.length > body.thigh.length);
     for (index, skirt, surface) in skirt_stack {
         let name = if index == 0 {
             "skirt".to_owned()
@@ -2322,7 +2330,10 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             if let Some(contact) = knee_contact {
                 relief = relief.with_knee_contact(contact);
             }
-            Some(skirt_motion::PanelFit::relief(relief, follows_belt(index)))
+            Some(
+                skirt_motion::PanelFit::relief(relief, follows_belt(index))
+                    .with_shin_mesh_contact(shin_mesh_contact),
+            )
         } else if thigh_following {
             Some(skirt_motion::PanelFit::thigh(
                 follows_belt(index),
