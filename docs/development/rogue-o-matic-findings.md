@@ -4139,6 +4139,26 @@ rule acted once under the first trial. All of it was dropped.
 The pacing is a symptom. The bot already has a rule for closing with a monster that holds its
 square, and it declined this one because the fight would have cost more Health than it had.
 
+### Distant monsters that drop out of view
+
+The bot does not treat a monster more than three squares away as a fight while it can see it. Once that
+monster drops out of view, though, the bot counts it as a pursuer for a few steps and may run from it.
+This accounts for about 9,000 decisions in 362 of 480 recorded games. In game 108096 the bot switched
+between exploring and running 256 times near an ice monster.
+
+A trial applied the same three-square limit to monsters out of view:
+
+| Seeds | Paired difference over 120 games | Games reaching floor 12 |
+| --- | --- | --- |
+| 108001 to 108120 | +0.53 ± 0.47 | 34 to 36 |
+| 109001 to 109120 | +0.64 ± 0.48 | 21 to 26 |
+| 110001 to 110120 | -0.27 ± 0.53 | 31 to 24 |
+| 111001 to 111120 | -0.13 ± 0.53 | 35 to 28 |
+| All four | +0.19 ± 0.25 | 121 to 114 |
+
+The sets disagree and fewer games went deep, so the change was not adopted. It also ignored monsters that
+were coming closer when they dropped out of view.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
