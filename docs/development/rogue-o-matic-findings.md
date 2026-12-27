@@ -4033,6 +4033,11 @@ half Health or less use it only when nothing else worked.
 
 Neither gain held on both sets, so neither was adopted.
 
+Dearer unexplored ground was tried once more on new games, against the bot with the corrected
+fight price described below. On seeds 110001 to 110120 it lost 0.24 ± 0.33 floors, and games
+reaching floor 12 fell from 28 to 21. The rule was set beforehand to require a gain on two new
+sets, so the idea was dropped after the first.
+
 ### Foes that kept striking after they fell
 
 The price of a fight was the number of attacks needed to kill every foe, multiplied by the
