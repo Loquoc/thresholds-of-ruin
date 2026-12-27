@@ -192,6 +192,7 @@ mod art_contract_tests {
                     0.025, -0.035, 0.004,
                 )),
                 true,
+                None,
             );
             for row in 0..=plain.rows() {
                 let t = row as f32 / plain.rows() as f32;

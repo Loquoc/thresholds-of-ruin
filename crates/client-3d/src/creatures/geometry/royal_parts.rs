@@ -13,6 +13,29 @@ pub(super) fn panel_point(
     surface.closed_point(t, (across * width).rem_euclid(TAU), inner) + Vec3::Z * 0.008
 }
 
+/// The stitched center insert shares its actual quad layout with the
+/// outer-layer fit, including the closed cut across the split.
+pub(super) const CENTER_PANEL_COLUMNS: usize = 8;
+
+pub(super) fn panel_mesh_point(surface: &ClothSurface, t: f32, across: f32, width: f32) -> Vec3 {
+    let rows = surface.rows();
+    sample_cloth_mesh(
+        rows,
+        CENTER_PANEL_COLUMNS,
+        t,
+        (across + 1.0) * 0.5,
+        |r, c| {
+            panel_point(
+                surface,
+                r as f32 / rows as f32,
+                c as f32 * 2.0 / CENTER_PANEL_COLUMNS as f32 - 1.0,
+                width,
+                false,
+            )
+        },
+    )
+}
+
 pub(super) fn center_panel(
     b: &mut Builder,
     surface: &ClothSurface,
@@ -25,9 +48,9 @@ pub(super) fn center_panel(
     for row in 0..rows {
         let t0 = row as f32 / rows as f32;
         let t1 = (row + 1) as f32 / rows as f32;
-        for column in 0..8 {
-            let x0 = column as f32 / 4.0 - 1.0;
-            let x1 = (column + 1) as f32 / 4.0 - 1.0;
+        for column in 0..CENTER_PANEL_COLUMNS {
+            let x0 = column as f32 * 2.0 / CENTER_PANEL_COLUMNS as f32 - 1.0;
+            let x1 = (column + 1) as f32 * 2.0 / CENTER_PANEL_COLUMNS as f32 - 1.0;
             for inner in [false, true] {
                 b.quad_out(
                     [
@@ -55,9 +78,9 @@ pub(super) fn center_panel(
         }
     }
     for t in [0.0, 1.0] {
-        for column in 0..8 {
-            let x0 = column as f32 / 4.0 - 1.0;
-            let x1 = (column + 1) as f32 / 4.0 - 1.0;
+        for column in 0..CENTER_PANEL_COLUMNS {
+            let x0 = column as f32 * 2.0 / CENTER_PANEL_COLUMNS as f32 - 1.0;
+            let x1 = (column + 1) as f32 * 2.0 / CENTER_PANEL_COLUMNS as f32 - 1.0;
             b.quad_out(
                 [
                     point(t, x0, false),

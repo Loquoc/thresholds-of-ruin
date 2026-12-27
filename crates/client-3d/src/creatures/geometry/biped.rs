@@ -2177,11 +2177,12 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             let garment = skirt_stack[inner].1;
             let raised_trim =
                 garment.trim.is_some() || matches!(garment.pattern, Pattern::Brocade { .. });
-            skirt_stack[outer].2 =
-                skirt_stack[outer]
-                    .2
-                    .clone()
-                    .fit_over(under, Affine3A::IDENTITY, raised_trim);
+            skirt_stack[outer].2 = skirt_stack[outer].2.clone().fit_over(
+                under,
+                Affine3A::IDENTITY,
+                raised_trim,
+                garment.center_panel,
+            );
         }
     }
     if articulated_tasset {
@@ -2189,7 +2190,9 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             surface.span_underlayer_relief();
         }
     }
-    let skirt_layer = skirt_stack.first().map(|(_, _, surface)| surface.clone());
+    let skirt_layer = skirt_stack
+        .first()
+        .map(|(_, skirt, surface)| (*skirt, surface.clone()));
     let skirt_scale = storybook_part(Plan::Biped, J::Hips);
     // Sample the same resolved, fitted surfaces that are actually emitted,
     // including underlayers exposed below a split or a shorter outer hem.
@@ -2454,13 +2457,12 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 })
                 .collect(),
         ));
-        if let Some(under) = skirt_layer {
+        if let Some((under_skirt, under)) = skirt_layer {
             surface = surface.fit_over(
                 under,
                 Affine3A::from_scale_rotation_translation(skirt_scale, Quat::IDENTITY, -offset),
-                armor_panel
-                    .or(outfit.skirt)
-                    .is_some_and(|skirt| skirt.trim.is_some()),
+                under_skirt.trim.is_some(),
+                under_skirt.center_panel,
             );
         }
         if fit_details {

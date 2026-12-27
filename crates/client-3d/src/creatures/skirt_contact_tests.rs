@@ -1212,3 +1212,72 @@ fn armored_long_medusa_skirt_clears_the_actual_knee_cop_through_a_turn() {
         }
     }
 }
+
+#[test]
+fn leather_armor_apron_clears_retained_skirt_faces() {
+    let mut failures = Vec::new();
+    for (model, seed, build) in [
+        (CreatureModel::DarkElf, 42, 1),
+        (CreatureModel::Nymph, 17, 0),
+        (CreatureModel::Hobgoblin, 42, 2),
+    ] {
+        let mut look = Look::preview_adjusted(model, seed, |body| {
+            body.woman = true;
+            body.build = build;
+        });
+        for item in ["leather", "hooded-cloak", "riding-boots"] {
+            look.equipment.select(item).unwrap();
+        }
+        let (mut world, root) = spawn_fixture(&look, seed);
+        let mut advance = crate::review_script::animation_schedule();
+        for tick in 0..=38 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if (1..=24).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.8 / 50.;
+            }
+            if tick == 26 {
+                world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+            }
+            advance.run(&mut world);
+            if ![0, 13, 38].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let hips = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let layers: Vec<_> = rig
+                .skirt_layers
+                .iter()
+                .map(|&entity| triangles(&world, entity, hips))
+                .collect();
+            assert!(layers.len() >= 2 && layers[0].len() > 100);
+            let under: Vec<_> = layers[1..].iter().flatten().copied().collect();
+            let hits: Vec<_> = layers[0]
+                .iter()
+                .flat_map(|&face| under.iter().filter_map(move |&other| crossing(face, other)))
+                .collect();
+            let free_hits: Vec<_> = hits.iter().filter(|p| p.y < -0.055).collect();
+            eprintln!(
+                "{model:?} tick={tick} layers={} crossings={} free={} sample={:?}",
+                layers.len(),
+                hits.len(),
+                free_hits.len(),
+                &hits[..hits.len().min(8)]
+            );
+            if !free_hits.is_empty() {
+                failures.push((model, tick, free_hits.len()));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "leather armor aprons cross retained skirt faces below the waistband: {failures:?}"
+    );
+}

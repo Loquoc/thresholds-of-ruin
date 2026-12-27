@@ -638,22 +638,9 @@ impl ClothSurface {
     /// Sample the emitted triangles, not the analytic curve between vertices.
     /// Concave folds can put a triangle outside that curve.
     pub(super) fn mesh_point(&self, t: f32, angle: f32, inner: bool) -> Vec3 {
-        let row = t.clamp(0.0, 1.0) * self.rows() as f32;
-        let low = (row.floor() as usize).min(self.rows() - 1);
-        let v = row - low as f32;
-        let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
-        let left = (column.floor() as usize).min(63);
-        let u = column - left as f32;
-        let at = |r, c| self.point(r as f32 / self.rows() as f32, c as f32 * TAU / 64.0, inner);
-        let a = at(low, left);
-        let b = at(low, left + 1);
-        let c = at(low + 1, left + 1);
-        let d = at(low + 1, left);
-        if u >= v {
-            a * (1.0 - u) + b * (u - v) + c * v
-        } else {
-            a * (1.0 - v) + c * u + d * (v - u)
-        }
+        sample_cloth_mesh(self.rows(), 64, t, angle / TAU, |r, c| {
+            self.point(r as f32 / self.rows() as f32, c as f32 * TAU / 64.0, inner)
+        })
     }
 
     /// An articulated metal panel should span the relief of the material
@@ -701,6 +688,7 @@ impl ClothSurface {
         under: Self,
         under_to_self: Affine3A,
         under_trim: bool,
+        under_center_panel: Option<f32>,
     ) -> Self {
         let rows = self.rows();
         let mut fit = ClothFit {
@@ -751,6 +739,68 @@ impl ClothSurface {
         // Sample between the lower mesh's emitted rows/columns too. The
         // margin covers triangle chords and the raised trim's radial extent.
         const GAP: f32 = 0.005;
+        let mut support = |point: Vec3| {
+            let point = under_to_self.transform_point3(point);
+            let radius = point.xz().length() + GAP;
+            let direction = point.x.atan2(point.z);
+            // Use the union of actual cell bounds, not nominal row
+            // height: shaped hems and seams can overlap adjacent rows.
+            let cells_at_height = row_heights
+                .iter()
+                .zip(cells.as_chunks::<64>().0)
+                .filter(|&(&(low, high), _)| !(point.y < low - GAP || point.y > high + GAP))
+                .flat_map(|(_, row)| row);
+            for &(center, low_y, high_y, low_angle, high_angle, corners) in cells_at_height {
+                if point.y < low_y - GAP || point.y > high_y + GAP {
+                    continue;
+                }
+                let angle = delta(direction, center);
+                if angle < low_angle - 0.015 || angle > high_angle + 0.015 {
+                    continue;
+                }
+                // Compare at the support's actual height and direction.
+                // Using every corner's radius at once turns a sloping quad
+                // into its widest enclosing cylinder and creates shelves.
+                let y = point.y.clamp(low_y + 1e-6, high_y - 1e-6);
+                let origin = Vec3::Y * y;
+                let ray = Vec3::new(direction.sin(), 0.0, direction.cos());
+                let vertices = corners.map(|(_, p)| p);
+                let mut hit = None;
+                for indices in [[0, 1, 3], [0, 3, 2]] {
+                    let [a, b, c] = indices.map(|i| vertices[i]);
+                    let e1 = b - a;
+                    let e2 = c - a;
+                    let h = ray.cross(e2);
+                    let determinant = e1.dot(h);
+                    if determinant.abs() < 1e-9 {
+                        continue;
+                    }
+                    let delta = origin - a;
+                    let u = delta.dot(h) / determinant;
+                    let q = delta.cross(e1);
+                    let v = ray.dot(q) / determinant;
+                    let reach = e2.dot(q) / determinant;
+                    if u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && reach > 0.0 {
+                        hit = Some(reach);
+                    }
+                }
+                // Neighbouring support inside the clearance margin can
+                // lie just outside the triangle. Extend its edge profile
+                // conservatively instead of dropping that support.
+                let inner_radius = hit.unwrap_or_else(|| {
+                    let u =
+                        ((angle - low_angle) / (high_angle - low_angle).max(1e-6)).clamp(0.0, 1.0);
+                    let top = vertices[0].lerp(vertices[1], u);
+                    let bottom = vertices[2].lerp(vertices[3], u);
+                    let v = ((top.y - y) / (top.y - bottom.y).max(1e-6)).clamp(0.0, 1.0);
+                    top.xz().length() + (bottom.xz().length() - top.xz().length()) * v
+                });
+                let lift = (radius - inner_radius).max(0.0);
+                for (index, _) in corners {
+                    fit.lift[index] = fit.lift[index].max(lift);
+                }
+            }
+        };
         for row in 0..=under.rows() * 2 {
             let t = row as f32 / (under.rows() * 2) as f32;
             for side in 0..=128 {
@@ -759,65 +809,18 @@ impl ClothSurface {
                 if under_trim {
                     point += Vec3::new(angle.sin(), 0.0, angle.cos()) * 0.002;
                 }
-                let point = under_to_self.transform_point3(point);
-                let radius = point.xz().length() + GAP;
-                let direction = point.x.atan2(point.z);
-                // Use the union of actual cell bounds, not nominal row
-                // height: shaped hems and seams can overlap adjacent rows.
-                let cells_at_height = row_heights
-                    .iter()
-                    .zip(cells.as_chunks::<64>().0)
-                    .filter(|&(&(low, high), _)| !(point.y < low - GAP || point.y > high + GAP))
-                    .flat_map(|(_, row)| row);
-                for &(center, low_y, high_y, low_angle, high_angle, corners) in cells_at_height {
-                    if point.y < low_y - GAP || point.y > high_y + GAP {
-                        continue;
+                support(point);
+            }
+            // A paired skirt has a separate front panel across its opening.
+            // The split shell alone cannot describe this emitted support.
+            if let Some(width) = under_center_panel {
+                for column in 0..=royal_parts::CENTER_PANEL_COLUMNS * 2 {
+                    let across = column as f32 / royal_parts::CENTER_PANEL_COLUMNS as f32 - 1.0;
+                    let mut point = royal_parts::panel_mesh_point(&under, t, across, width);
+                    if under_trim {
+                        point += Vec3::Z * 0.002;
                     }
-                    let angle = delta(direction, center);
-                    if angle < low_angle - 0.015 || angle > high_angle + 0.015 {
-                        continue;
-                    }
-                    // Compare at the support's actual height and direction.
-                    // Using every corner's radius at once turns a sloping quad
-                    // into its widest enclosing cylinder and creates shelves.
-                    let y = point.y.clamp(low_y + 1e-6, high_y - 1e-6);
-                    let origin = Vec3::Y * y;
-                    let ray = Vec3::new(direction.sin(), 0.0, direction.cos());
-                    let vertices = corners.map(|(_, p)| p);
-                    let mut hit = None;
-                    for indices in [[0, 1, 3], [0, 3, 2]] {
-                        let [a, b, c] = indices.map(|i| vertices[i]);
-                        let e1 = b - a;
-                        let e2 = c - a;
-                        let h = ray.cross(e2);
-                        let determinant = e1.dot(h);
-                        if determinant.abs() < 1e-9 {
-                            continue;
-                        }
-                        let delta = origin - a;
-                        let u = delta.dot(h) / determinant;
-                        let q = delta.cross(e1);
-                        let v = ray.dot(q) / determinant;
-                        let reach = e2.dot(q) / determinant;
-                        if u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && reach > 0.0 {
-                            hit = Some(reach);
-                        }
-                    }
-                    // Neighbouring support inside the clearance margin can
-                    // lie just outside the triangle. Extend its edge profile
-                    // conservatively instead of dropping that support.
-                    let inner_radius = hit.unwrap_or_else(|| {
-                        let u = ((angle - low_angle) / (high_angle - low_angle).max(1e-6))
-                            .clamp(0.0, 1.0);
-                        let top = vertices[0].lerp(vertices[1], u);
-                        let bottom = vertices[2].lerp(vertices[3], u);
-                        let v = ((top.y - y) / (top.y - bottom.y).max(1e-6)).clamp(0.0, 1.0);
-                        top.xz().length() + (bottom.xz().length() - top.xz().length()) * v
-                    });
-                    let lift = (radius - inner_radius).max(0.0);
-                    for (index, _) in corners {
-                        fit.lift[index] = fit.lift[index].max(lift);
-                    }
+                    support(point);
                 }
             }
         }
@@ -845,6 +848,33 @@ impl ClothSurface {
         }
         self.fit = Some(std::sync::Arc::new(fit));
         self
+    }
+}
+
+/// Interpolate the actual two triangles emitted by a cloth grid cell.
+pub(super) fn sample_cloth_mesh(
+    rows: usize,
+    columns: usize,
+    t: f32,
+    across: f32,
+    at: impl Fn(usize, usize) -> Vec3,
+) -> Vec3 {
+    let row = t.clamp(0.0, 1.0) * rows as f32;
+    let low = (row.floor() as usize).min(rows - 1);
+    let v = row - low as f32;
+    let column = across.clamp(0.0, 1.0) * columns as f32;
+    let left = (column.floor() as usize).min(columns - 1);
+    let u = column - left as f32;
+    let [a, b, c, d] = [
+        at(low, left),
+        at(low, left + 1),
+        at(low + 1, left + 1),
+        at(low + 1, left),
+    ];
+    if u >= v {
+        a * (1.0 - u) + b * (u - v) + c * v
+    } else {
+        a * (1.0 - v) + c * u + d * (v - u)
     }
 }
 
