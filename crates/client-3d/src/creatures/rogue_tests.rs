@@ -975,6 +975,60 @@ fn dead_fliers_settle_on_their_body_not_a_wingtip() {
 }
 
 #[test]
+fn dead_fliers_relax_both_wingtips_toward_the_floor() {
+    for model in [CreatureModel::Kestrel, CreatureModel::Bat] {
+        for seed in [2.0, 7.0] {
+            for motion in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.seed = seed;
+                anim.death_motion = motion;
+                anim.dead = Some(1.0);
+                app.update();
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                for tip in [J::WingTipL, J::WingTipR] {
+                    let joint = rig.joint(tip).unwrap();
+                    let mut parent = joint;
+                    let mut frame = Affine3A::IDENTITY;
+                    while parent != root {
+                        frame = world.get::<Transform>(parent).unwrap().compute_affine() * frame;
+                        parent = world.get::<ChildOf>(parent).unwrap().parent();
+                    }
+                    let mut stack = vec![(joint, frame)];
+                    let mut highest = f32::NEG_INFINITY;
+                    let mut lowest = f32::INFINITY;
+                    while let Some((node, at)) = stack.pop() {
+                        if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0))
+                        {
+                            for y in posed_mesh_heights(world, root, node, at, mesh) {
+                                highest = highest.max(y / rig.scale);
+                                lowest = lowest.min(y / rig.scale);
+                            }
+                        }
+                        if let Some(children) = world.get::<Children>(node) {
+                            for child in children.iter() {
+                                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                                stack.push((child, at * local));
+                            }
+                        }
+                    }
+                    assert!(
+                        lowest.is_finite() && lowest >= -0.035 && highest <= 0.24,
+                        "{model:?} {motion:?} seed {seed} {tip:?}: resting wingtip [{lowest:.3}, {highest:.3}]"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn flying_bodies_carry_the_last_wing_stroke_into_the_fall() {
     for (model, rate) in [(CreatureModel::Bat, 3.4), (CreatureModel::Kestrel, 2.6)] {
         for motion in [
