@@ -4105,6 +4105,18 @@ new rule first acted before floor 6 the difference was +2.14 ± 0.75 floors. In 
 first acted later it was -0.37 ± 0.50. That split was made after seeing the results, so the rule
 does not depend on it.
 
+### Pricing an untried sword at its average
+
+The same caution applies to swords. Without a way to lift a curse, an untried sword is priced as
+if it had the worst curse, three points of damage, though one weapon in ten is cursed. The
+starting mace averages 6 points of damage with its bonus and a long sword 7.5, so the bot never
+tried a long sword over it. In 40 of 60 recorded games that offered one, the player died with it unused.
+
+A trial priced untried swords at their average, on top of the armor change above. Long swords in
+hand at the end rose from 19 to 43 games. Over the same 480 seeds the paired difference was
+-0.07 ± 0.09 floors, and no set of 120 gained. Games reaching floor 12 went from 121 to 116.
+The rule was left alone. The records do not show why the extra damage made no difference.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
