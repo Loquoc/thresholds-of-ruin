@@ -824,7 +824,11 @@ mod tests {
 
     #[test]
     fn native_earrings_follow_outfit_ownership_and_helm_removal() {
-        for model in [CreatureModel::Nymph, CreatureModel::Medusa] {
+        for model in [
+            CreatureModel::Nymph,
+            CreatureModel::Medusa,
+            CreatureModel::Hobgoblin,
+        ] {
             let native = Look::with_choice(
                 model,
                 17,
@@ -845,6 +849,12 @@ mod tests {
                     .trimmings
                     .earrings
             );
+            let commoner = native.clone().dressed(Wardrobe::Commoner);
+            assert!(Composition::resolve(&commoner)
+                .outfit
+                .trimmings
+                .earrings
+                .is_none());
             let mut equipment = Equipment::default();
             equipment.select("helm").unwrap();
             let helmed = native.clone().equipped(equipment);
@@ -861,6 +871,12 @@ mod tests {
                 earrings
             );
         }
+        let male = Look::preview_adjusted(CreatureModel::Hobgoblin, 17, |v| v.woman = false);
+        assert!(Composition::resolve(&male)
+            .outfit
+            .trimmings
+            .earrings
+            .is_none());
     }
 
     #[test]

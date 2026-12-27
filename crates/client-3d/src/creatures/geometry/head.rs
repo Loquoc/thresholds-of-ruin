@@ -517,8 +517,12 @@ impl Recipe {
                     }
                     Headwear::Veiled { cap, veil } => headwear_parts::veiled(p, cap, veil),
                 }
+                let pinna_mounts =
+                    (style == Style::Hobgoblin).then(|| hobgoblin_ears(p, l, headwear));
                 if let Some(recipe) = earrings {
-                    if let Some(site) = dungeon_parts::ear_lobe_site(l) {
+                    if let Some(mounts) = pinna_mounts {
+                        accessory_parts::earrings_on_mounts(p, recipe, mounts);
+                    } else if let Some(site) = dungeon_parts::ear_lobe_site(l) {
                         accessory_parts::mesh_earrings(p, recipe, site);
                     } else {
                         accessory_parts::earrings(
@@ -533,7 +537,6 @@ impl Recipe {
                 match style {
                     Style::Hero => {}
                     Style::Hobgoblin => {
-                        hobgoblin_ears(p, l, headwear);
                         hobgoblin_tusks(p, l);
                         if fem {
                             rogue::topknot(p, l, rogue::TopknotStyle::Gathered);
@@ -608,13 +611,13 @@ mod stone_face_tests {
     }
 }
 
-fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
+fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) -> [Option<EarAttachment>; 2] {
     let skin = look.skin;
     // Scalp coverage belongs to the crest. It does not tell the ears whether
     // the hat closes around them or leaves a side opening beneath the brim.
     let folded = headwear.covers_ears();
     let under_hat = matches!(headwear, Headwear::Equipment(_)) && !folded;
-    for side in [-1.0f32, 1.0] {
+    [-1.0f32, 1.0].map(|side| {
         let to_side = |v: Vec3| Vec3::new(v.x * side, v.y, v.z);
         if folded {
             // Preserve the previously verified tucked-ear clearance.
@@ -628,7 +631,7 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
                 skin,
                 0.0,
             );
-            continue;
+            return None;
         }
         // The same continuous cupped pinna used by other creatures can
         // follow the curved side opening of a hat. Its midpoint preserves
@@ -645,7 +648,7 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
                 Vec3::new(0.228, 0.236, -0.046),
             )
         };
-        super::ear_parts::Pinna {
+        let pinna = super::ear_parts::Pinna {
             root: to_side(root),
             tip: to_side(tip),
             bend: to_side(midpoint - root.lerp(tip, 0.5)),
@@ -653,9 +656,10 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) {
             half_width: 0.032,
             depth: 0.013,
             thickness: 0.014,
-        }
-        .emit(&mut p.matte, skin, skin * Vec3::new(0.91, 0.67, 0.61));
-    }
+        };
+        pinna.emit(&mut p.matte, skin, skin * Vec3::new(0.91, 0.67, 0.61));
+        Some(pinna.lower_lobe())
+    })
 }
 
 fn hobgoblin_tusks(p: &mut Parts, look: &Look) {
@@ -1723,6 +1727,101 @@ mod earring_tests {
                 );
                 let restored = worn.equipped(Equipment::default());
                 assert_eq!(Recipe::resolve(&restored).key(&restored), native.key(&base));
+            }
+        }
+    }
+
+    #[test]
+    fn hobgoblin_earrings_attach_to_exposed_pinnae_not_human_cheeks() {
+        // Supply a wardrobe hoop even before native jewelry is selected.
+        // The same resolved accessory must follow the real ear under an
+        // open hat, and disappear with a helmet that folds the ears.
+        let recipe = Earrings::SizedHoops {
+            metal: GILT * 0.8,
+            radius: 0.018,
+            thickness: 0.0035,
+            front_facing: true,
+        };
+        for build in 0..3 {
+            let base = Look::preview_adjusted(CreatureModel::Hobgoblin, 42, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            for (item, covered) in [
+                (None, false),
+                (Some("fedora"), false),
+                (Some("helm"), true),
+                (Some("plumed-helmet"), true),
+            ] {
+                // The open-face plumed helmet still folds and covers the ears.
+                if item == Some("plumed-helmet") && build != 1 {
+                    continue;
+                }
+                let mut gear = super::super::super::outfit::Equipment::default();
+                if let Some(item) = item {
+                    gear.select(item).unwrap();
+                }
+                let mut with = base.clone();
+                let mut outfit = Outfit::native(&with);
+                outfit.trimmings.earrings = Some(recipe);
+                with.outfit = Some(outfit);
+                let with = with.equipped(gear);
+                let mut without = base.clone();
+                let mut outfit = Outfit::native(&without);
+                outfit.trimmings.earrings = None;
+                without.outfit = Some(outfit);
+                let without = without.equipped(gear);
+                let emit = |look: &Look| {
+                    let mut parts = Parts::default();
+                    Recipe::resolve(look).emit(&mut parts, look, HumanoidBody::resolve(look));
+                    parts
+                };
+                let worn = emit(&with);
+                let bare = emit(&without);
+                let key = |tri: [Vec3; 3]| tri.map(|at| at.to_array().map(f32::to_bits));
+                let existing: std::collections::HashSet<_> =
+                    bare.gold.surface_triangles().map(key).collect();
+                let added: Vec<_> = worn
+                    .gold
+                    .surface_triangles()
+                    .filter(|tri| !existing.contains(&key(*tri)))
+                    .flatten()
+                    .collect();
+                let headwear = Outfit::worn(&with).head;
+                assert_eq!(headwear.covers_ears(), covered);
+                if covered {
+                    assert!(added.is_empty(), "closed headwear must omit the pair");
+                    continue;
+                }
+                let mut ears = Parts::default();
+                hobgoblin_ears(&mut ears, &with, headwear);
+                for side in [-1.0, 1.0] {
+                    let points: Vec<_> = added.iter().filter(|at| side * at.x > 0.0).collect();
+                    assert!(!points.is_empty(), "missing hoop: {build}/{item:?}/{side}");
+                    let lo = points
+                        .iter()
+                        .map(|at| at.x * side)
+                        .fold(f32::INFINITY, f32::min);
+                    let hi = points
+                        .iter()
+                        .map(|at| at.x * side)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let top = points
+                        .iter()
+                        .map(|at| at.y)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let x = side * (lo + hi) * 0.5;
+                    eprintln!("build={build} item={item:?} side={side} hoop x={x:.4} top={top:.4}");
+                    assert!(x.abs() > 0.135, "hoop attached to a generic human cheek");
+                    let surface = ears
+                        .matte
+                        .outer_surface(Vec3::new(x, top - 0.0035, -0.12), Vec3::Z)
+                        .expect("hoop top must enter the emitted pinna");
+                    assert!(
+                        points.iter().any(|at| at.distance(surface) < 0.006),
+                        "hoop floats away from actual ear: {build}/{item:?}/{side}"
+                    );
+                }
             }
         }
     }

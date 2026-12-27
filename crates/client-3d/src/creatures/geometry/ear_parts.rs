@@ -67,6 +67,21 @@ impl Pinna {
         outer.lerp(inner * (0.77 + 0.23 * t), interior)
     }
 
+    /// A front-facing piercing at a sampled lower rim of the full pinna.
+    /// Its position follows the same swept skin profile, including an
+    /// alternate under-hat bend. Both coordinates land on emitted grid nodes.
+    pub(super) fn lower_lobe(self) -> EarAttachment {
+        let (across, _) = self.basis();
+        // Mirror the lower side of the rim, not the numerical column.
+        let u = -0.75 * across.y.signum();
+        EarAttachment {
+            surface: self.point(0.375, u, true),
+            outward: Vec3::Z,
+            hoop_axis: Vec3::Z,
+            hoop_standoff: 0.35,
+        }
+    }
+
     pub(super) fn emit(self, b: &mut Builder, outer: Vec3, inner: Vec3) {
         self.emit_grid(b, outer, inner, ROWS, COLS);
     }

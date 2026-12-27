@@ -828,6 +828,12 @@ pub(super) fn compose(l: &Look) -> Outfit {
             earrings: match (style, fem) {
                 (Style::Nymph, true) => Some(Earrings::Drops { metal: l.trim }),
                 (Style::Medusa, true) => Some(Earrings::Hoops { metal: l.trim }),
+                (Style::Hobgoblin, true) => Some(Earrings::SizedHoops {
+                    metal: GILT * 0.8,
+                    radius: 0.018,
+                    thickness: 0.0035,
+                    front_facing: true,
+                }),
                 _ => None,
             },
             ..Trimmings::NONE

@@ -501,7 +501,11 @@ pub(super) fn mesh_earrings(p: &mut Parts, recipe: Earrings, site: Vec2) {
 
 /// The resolved outfit supplies jewelry; the resolved anatomy supplies
 /// mount and orientation. All designs use the same attachment frame.
-fn earrings_on_mounts(p: &mut Parts, recipe: Earrings, mounts: [Option<EarAttachment>; 2]) {
+pub(super) fn earrings_on_mounts(
+    p: &mut Parts,
+    recipe: Earrings,
+    mounts: [Option<EarAttachment>; 2],
+) {
     for mount in mounts.into_iter().flatten() {
         match recipe {
             Earrings::GemDrops { metal, gem } => {
