@@ -286,7 +286,7 @@ impl Recipe {
                     ))
                     || (style == Style::Leprechaun && !fem)
                 {
-                    beard(p, hair_color(l));
+                    short_beard(p, hair_color(l), headwear);
                 }
                 // What the outfit puts on the head.
                 // Headwear can expose the wearer's hair, but cannot supply it.

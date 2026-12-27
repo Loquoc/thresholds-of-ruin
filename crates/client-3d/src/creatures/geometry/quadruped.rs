@@ -585,14 +585,19 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     * Affine3A::from_translation(Vec3::Y * -0.08),
             );
             human_face(p, &rider, true);
-            if let Some(kind) = l.equipment.headwear() {
+            let headwear = l.equipment.headwear();
+            if let Some(kind) = headwear {
                 equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
                 equipment_hair(p, &rider, kind);
             } else {
                 hair(p, &rider, true);
             }
             if !rider.v.woman {
-                beard(p, hair_color(&rider));
+                short_beard(
+                    p,
+                    hair_color(&rider),
+                    headwear.map_or(Headwear::Bare, Headwear::Equipment),
+                );
             }
         });
         let arms = super::anatomy::RiderArms::resolve(&l);
