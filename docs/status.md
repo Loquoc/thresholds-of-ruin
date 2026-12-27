@@ -49,6 +49,13 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 
 ## Implemented scope
 
+The optional [sprite client](../crates/client-sprite/README.md) runs the same
+adventure with mouse and keyboard on Windows or touch on an Android tablet.
+It bundles the shipped adventures for standalone play, draws mixed surfaces
+and animated creatures, and supports existing loopback servers
+on desktop. It has its own native checks. The map follows one floor at a
+time and some specialist Text, ASCII and 3D controls remain client-specific.
+
 | Area | Current capability | Exact owner |
 | --- | --- | --- |
 | Biomes | Understone Passage connects a limestone gallery, a cooled basalt tube and an ancient ashlar cistern, with face details shared by Text, ASCII and 3D. | [Play and author the biomes](reference/scenario-packages.md#understone-passage) |

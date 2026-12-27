@@ -125,10 +125,43 @@ pub(super) fn receive(
         mut cave_materials,
         mut library,
     } = assets;
+    use tor_client_common::compositor::Silence;
+    const WALK_DELAY: &str = "Waiting for your walk to finish.";
+    const PICTURE_DELAY: &str = "Waiting for a clear view.";
+    const ACTION_DELAY: &str = "Still waiting. Your action may have worked.";
+    const FAILED_DELAY: &str = "That failed. Waiting for your next turn.";
+    // Once input is released, pursuit treats a remaining status as a
+    // refusal and may retry. Delays must neither cause a retry nor replace
+    // a real refusal received before the final picture or permissions.
+    let waiting = |game: &Game| {
+        matches!(
+            game.status.as_str(),
+            WALK_DELAY | PICTURE_DELAY | ACTION_DELAY | FAILED_DELAY
+        )
+    };
+    let delay = |game: &mut Game, message: &str| {
+        if game.status.is_empty() || waiting(game) {
+            game.status = message.into();
+        }
+    };
+    let finish = |game: &mut Game| {
+        game.busy = false;
+        if waiting(game) {
+            game.status.clear();
+        }
+    };
     let events = net.0.lock().unwrap().frame_events();
     for event in events {
         match event {
-            NetEvent::Ready => game.busy = false,
+            NetEvent::Ready => finish(&mut game),
+            NetEvent::Arrived(_receipt) => finish(&mut game),
+            NetEvent::JourneyDelayed => delay(&mut game, WALK_DELAY),
+            NetEvent::PictureDelayed => delay(&mut game, PICTURE_DELAY),
+            // The 3D window has no filter editor. Ready still releases input.
+            NetEvent::AutoPickup {
+                revision: _revision,
+                applied: _applied,
+            } => {}
             NetEvent::Advancement(view) => {
                 game.advancement.clone_from(&view.lines);
                 game.advancement_view = *view;
@@ -151,7 +184,11 @@ pub(super) fn receive(
                 }
                 game.projectile = prompt;
             }
-            NetEvent::Status(text) => {
+            NetEvent::Delayed(Silence::Unanswered) => delay(&mut game, ACTION_DELAY),
+            NetEvent::Delayed(Silence::FailedWithoutPermissions) => delay(&mut game, FAILED_DELAY),
+            NetEvent::Status(text)
+            | NetEvent::StorageWarning(text)
+            | NetEvent::SaveRefused(text) => {
                 if std::env::var_os("TOR_3D_DEBUG").is_some() {
                     eprintln!("status: {text}");
                 }
@@ -360,9 +397,6 @@ fn present_narration(game: &mut Game, view: &mut View) {
         return;
     }
     for line in game.pending_narration.drain(..) {
-        if matches!(line.as_str(), "You must wait." | "You can act again.") {
-            continue;
-        }
         if std::env::var_os("TOR_3D_DEBUG").is_some() {
             eprintln!("log: {line}");
         }

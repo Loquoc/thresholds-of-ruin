@@ -1377,15 +1377,36 @@ impl Connection {
         self.previous_timing_write_ms = started.elapsed().as_secs_f64() * 1000.;
     }
 
-    /// Save-and-quit is a durable barrier; abrupt disconnect is not.
+    /// Like [`Self::close`], but let a busy writer catch up within the same
+    /// 30-second reply budget. A new Save asks only about durability.
+    pub async fn close_waiting_for_storage(&mut self) -> Result<(), ConnectionError> {
+        self.close_inner(true).await
+    }
+
+    /// Save-and-quit is a durable barrier. An abrupt disconnect is not.
     pub async fn close(&mut self) -> Result<(), ConnectionError> {
+        self.close_inner(false).await
+    }
+
+    async fn close_inner(&mut self, wait_for_storage: bool) -> Result<(), ConnectionError> {
         if self.role != AccessRole::Spectator {
-            let id = self.request(Request::Save).await?;
-            timeout(std::time::Duration::from_secs(30), async {
+            let mut id = self.request(Request::Save).await?;
+            timeout(Duration::from_secs(30), async {
                 loop {
                     match self.next().await? {
                         ServerMessage::Ack { request_id, .. } if request_id == id => {
                             return Ok::<(), ConnectionError>(())
+                        }
+                        ServerMessage::Error {
+                            request_id: Some(request_id),
+                            code: ErrorCode::SaveBehind,
+                            ..
+                        } if request_id == id && wait_for_storage => {
+                            // The reply is final but its write stays queued.
+                            // A later barrier covers at least that same prefix.
+                            // Never replay gameplay or retry on silence.
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                            id = self.request(Request::Save).await?;
                         }
                         ServerMessage::Error {
                             request_id: Some(request_id),

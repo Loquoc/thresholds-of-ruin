@@ -1,0 +1,712 @@
+use super::*;
+use tor_client_3d_model::{actor_model, creature_model, ItemModel, Wearing};
+use tor_client_common::{Palette, ROGUE_CREATURE_ALIASES};
+use tor_protocol::{ActorTarget, ActorView, PaletteBody, PaletteUpdate, Position};
+
+fn palette(assets: &[&str]) -> Palette {
+    let mut palette = Palette::default();
+    palette.apply(&PaletteUpdate {
+        revision: 1,
+        body: PaletteBody::Full {
+            assets: assets.iter().map(|s| (*s).to_owned()).collect(),
+        },
+    });
+    palette
+}
+
+fn figure(model: CreatureModel) -> Actor {
+    Actor {
+        airborne: false,
+        appearance_seed: None,
+        gender: None,
+        model,
+        wearing: Wearing::default(),
+        attire: Default::default(),
+        id: ActorTarget::from_digest([4; 32]),
+        name: String::new(),
+        description: String::new(),
+        position: Position { x: 0, y: 0, z: 0 },
+        hostile: false,
+        injury: None,
+        is_self: false,
+    }
+}
+
+// Match opaque pixels in a magnified preview without depending on the
+// exact scene position or sampling colors from its backdrop.
+fn in_preview(c: &crate::canvas::Canvas, tile: &Tile) -> bool {
+    let ink: Vec<_> = tile
+        .0
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(i, p)| (p != 0).then_some(((i % 32) as i32, (i / 32) as i32, p)))
+        .collect();
+    let (ax, ay, anchor) = ink
+        .iter()
+        .copied()
+        .find(|&(_, _, p)| p != 0x111327)
+        .unwrap();
+    for y in 70..c.h - 70 {
+        for x in 0..c.w / 2 {
+            if c.pixels[(y * c.w + x) as usize] != anchor {
+                continue;
+            }
+            for scale in 5..=10 {
+                if ink.iter().all(|&(dx, dy, p)| {
+                    let x = x + (dx - ax) * scale;
+                    let y = y + (dy - ay) * scale;
+                    (0..c.w).contains(&x)
+                        && (0..c.h).contains(&y)
+                        && c.pixels[(y * c.w + x) as usize] == p
+                }) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn bestiary_uses_the_real_idle_walk_and_attack_art_without_a_game() {
+    use crate::{
+        canvas::{Canvas, Picture},
+        game::{Effect, Game},
+        ui::Frame,
+    };
+    let mut g = Game::default();
+    let mut f = Frame::default();
+    let mut c = Canvas::new(960, 580);
+    let art = Picture::title();
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    for (label, expected, delay) in [
+        ("Bestiary", actor(&hero, 0), 0),
+        ("Walk", walking(&hero, 2, 1, 0), 180),
+        ("Attack", action(&hero, Motion::Melee, 4, 1, 0), 360),
+        (
+            "Red sentinel",
+            action(&figure(CreatureModel::RedSentinel), Motion::Melee, 4, 1, 0),
+            360,
+        ),
+    ] {
+        f.draw(&mut g, &mut c, &art, 500);
+        let a = f
+            .buttons
+            .iter()
+            .find(|b| b.label == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .action
+            .clone();
+        assert!(matches!(g.act(a, 500), Effect::None));
+        f.draw(&mut g, &mut c, &art, 500 + delay);
+        assert!(
+            in_preview(&c, &expected),
+            "{label} did not show the expected pose"
+        );
+        assert!(g.view.is_none());
+    }
+}
+
+#[test]
+fn the_full_cast_has_distinct_inked_silhouettes_and_two_idle_poses() {
+    let rows = gallery();
+    assert_eq!(rows.len(), 64);
+    for (i, (name, tile)) in rows.iter().enumerate() {
+        for (other_name, other) in &rows[..i] {
+            assert_ne!(name, other_name);
+            assert!(tile != other, "{name} reuses {other_name}");
+        }
+        let alternate = atlas(i, 1);
+        assert!(tile == atlas(i, 0), "{name} has a mismatched sheet index");
+        assert!(tile != alternate, "{name} has no idle pose");
+        for pose in [tile, alternate] {
+            let painted = pose.0.iter().filter(|&&p| p != 0).count();
+            assert!((50..850).contains(&painted), "{name}: {painted} pixels");
+            assert!(pose.0.contains(&0x111327), "{name} is missing its outline");
+            assert_eq!(pose.0[0], 0, "{name} bleeds into a corner");
+            assert_eq!(pose.0[1023], 0, "{name} bleeds into a corner");
+        }
+    }
+}
+
+#[test]
+fn rogue_aliases_render_distinct_bodies_and_lose_them_on_palette_gap() {
+    let keys: Vec<_> = ROGUE_CREATURE_ALIASES
+        .iter()
+        .map(|&(alias, _)| alias)
+        .collect();
+    assert_eq!(keys.len(), 26);
+    let mut approved = palette(&keys);
+    let fallback = sprite(CreatureModel::Placeholder, false, 0);
+    let mut seen = Vec::new();
+    for &key in &keys {
+        let model = creature_model(&approved, Some(key));
+        let body = actor(&figure(model), 0);
+        assert!(body != fallback, "{key} lacks a sprite");
+        assert!(!seen.contains(&body), "{key} reuses another monster");
+        seen.push(body);
+    }
+
+    assert!(approved.apply(&PaletteUpdate {
+        revision: 3,
+        body: PaletteBody::Delta {
+            base: 2,
+            added: Default::default(),
+            removed: Default::default(),
+        },
+    }));
+    for &key in &keys {
+        assert!(sprite(creature_model(&approved, Some(key)), false, 0) == fallback);
+    }
+}
+
+#[test]
+fn plain_clothing_can_vary_only_by_public_appearance() {
+    use tor_protocol::AppearanceSeed;
+    use CreatureModel::*;
+    for model in [Placeholder, Human, Humanoid] {
+        let mut guest = figure(model);
+        let bare = actor(&guest, 0);
+        assert!(bare == sprite(model, false, 0));
+        guest.appearance_seed = Some(AppearanceSeed::from_digest([1; 32]));
+        let first = actor(&guest, 0);
+        assert!(first != bare, "missing cloth variation for {model:?}");
+        guest.name = "red sentinel".into();
+        guest.description = "blue sentinel".into();
+        guest.hostile = true;
+        guest.id = ActorTarget::from_digest([9; 32]);
+        guest.position.x = 25;
+        assert!(first == actor(&guest, 0));
+        guest.appearance_seed = Some(AppearanceSeed::from_digest([2; 32]));
+        assert!(first != actor(&guest, 0));
+        guest.is_self = true;
+        assert!(actor(&guest, 0) == sprite(model, true, 0));
+        guest.is_self = false;
+        guest.wearing.guard_livery = Some(tor_protocol::livery::Livery::CRIMSON);
+        let uniform = actor(&guest, 0);
+        guest.appearance_seed = None;
+        assert!(uniform == actor(&guest, 0));
+    }
+}
+
+#[test]
+fn a_stitched_hood_stays_on_the_same_figure_through_every_pose() {
+    let plain = figure(CreatureModel::Placeholder);
+    let mut guest = plain.clone();
+    for seed in 1..=8 {
+        guest.appearance_seed = Some(tor_protocol::AppearanceSeed::from_digest([seed; 32]));
+        let trim = [0xffdf89, 0xaeefe4, 0xf8c6bb, 0xdbccff]
+            .into_iter()
+            .find(|color| actor(&guest, 0).0.contains(color))
+            .expect("visible stitching on the hood");
+        for phase in 0..8 {
+            let dx = if phase % 2 == 0 { 1 } else { -1 };
+            let check = |frame: Tile, neutral: Tile| {
+                assert!(frame.0.iter().filter(|&&p| p == trim).count() >= 6);
+                for (pixel, original) in frame.0.into_iter().zip(neutral.0) {
+                    if !matches!(original, 0x343453 | 0x465575 | 0x748cb2 | 0xa8c8d2) {
+                        assert_eq!(pixel, original, "a feature outside the cloth changed");
+                    }
+                }
+            };
+            check(resting(&guest, phase, dx, 1), resting(&plain, phase, dx, 1));
+            check(walking(&guest, phase, dx, 1), walking(&plain, phase, dx, 1));
+            for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                check(
+                    action(&guest, motion, phase, dx, 1),
+                    action(&plain, motion, phase, dx, 1),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_approved_mage_or_sentinel_keeps_its_own_colours() {
+    use CreatureModel::*;
+    for (key, model) in [
+        ("creature.humanoid.human.sentinel.blue", BlueSentinel),
+        ("creature.humanoid.human.sentinel.red", RedSentinel),
+        ("creature.humanoid.human.mage.red", RedMage),
+    ] {
+        let approved = palette(&[key]);
+        let mut guest = figure(creature_model(&approved, Some(key)));
+        assert_eq!(guest.model, model);
+        guest.appearance_seed = Some(tor_protocol::AppearanceSeed::from_digest([3; 32]));
+        assert!(actor(&guest, 0) == sprite(model, false, 0));
+        assert_eq!(creature_model(&approved, None), Placeholder);
+        assert_eq!(creature_model(&Palette::default(), Some(key)), Placeholder);
+    }
+}
+
+#[test]
+fn labels_and_hidden_metadata_never_choose_a_visible_body() {
+    let key = "creature.rogue.dragon";
+    let mut visible = ActorView {
+        airborne: false,
+        appearance_seed: None,
+        gender: None,
+        name: "Dragon".into(),
+        description: key.into(),
+        id: ActorTarget::from_digest([7; 32]),
+        position: Position { x: 3, y: 2, z: 0 },
+        asset: None,
+        worn: vec![],
+    };
+    let approved = palette(&[key]);
+    for (asset, authorized) in [(None, &approved), (Some(key.into()), &Palette::default())] {
+        visible.asset = asset;
+        let mut projected = figure(actor_model(authorized, &visible));
+        projected.name.clone_from(&visible.name);
+        projected.description.clone_from(&visible.description);
+        assert!(actor(&projected, 0) == sprite(CreatureModel::Placeholder, false, 0));
+    }
+    visible.asset = Some(key.into());
+    let projected = figure(actor_model(&approved, &visible));
+    assert!(actor(&projected, 0) == sprite(CreatureModel::Dragon, false, 0));
+}
+
+#[test]
+fn the_delver_keeps_disclosed_transformations() {
+    use CreatureModel::*;
+    let hero = sprite(Human, true, 0);
+    assert!(hero == sprite(Placeholder, true, 0));
+    assert!(hero != sprite(Human, false, 0));
+    for form in [Snake, Troll, Emu] {
+        let mut projected = figure(form);
+        projected.is_self = true;
+        assert!(actor(&projected, 0) == sprite(form, false, 0));
+        assert!(actor(&projected, 0) != hero);
+    }
+}
+
+#[test]
+fn the_delver_shows_weapon_changes_and_respects_the_shield_hand() {
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    let bare = actor(&hero, 0);
+    hero.wearing.weapons[0] = Some(ItemModel::Mace);
+    let mace = actor(&hero, 0);
+    hero.wearing.weapons[0] = Some(ItemModel::Shortbow);
+    let bow = actor(&hero, 0);
+    assert!(mace != bare && bow != bare && bow != mace);
+    hero.wearing.shield = Some(ItemModel::Shield);
+    let guarded = actor(&hero, 0);
+    assert!(bow != guarded);
+    hero.wearing.weapons[1] = Some(ItemModel::Dagger);
+    assert!(guarded == actor(&hero, 0));
+    hero.wearing.shield = None;
+    assert!(bow != actor(&hero, 0));
+    hero.wearing.weapons[1] = None;
+    hero.wearing.body = Some(ItemModel::RingMail);
+    assert!(bow != actor(&hero, 0));
+}
+
+#[test]
+fn livery_dyes_cloth_and_preserves_a_captured_shield() {
+    use tor_protocol::livery::Livery;
+    let mut guard = figure(CreatureModel::Sentinel);
+    guard.wearing.guard_livery = Some(Livery::CRIMSON);
+    guard.wearing.shield = Some(ItemModel::Shield);
+    guard.wearing.shield_livery = Some(Livery::ROYAL);
+    let captured = actor(&guard, 0);
+    guard.wearing.shield_livery = Some(Livery::CRIMSON);
+    let matching = actor(&guard, 0);
+    assert!(matching != captured);
+    guard.wearing.guard_livery = Some(Livery::ROYAL);
+    let reversed = actor(&guard, 0);
+    assert!(reversed != matching && reversed != captured);
+}
+
+#[test]
+fn the_adventurers_gear_has_distinct_silhouettes_in_both_poses() {
+    use tor_client_3d_model::WearableLook;
+    use ItemModel::*;
+    for frame in [0, 1] {
+        let mut hero = figure(CreatureModel::Human);
+        hero.is_self = true;
+        let mut seen = vec![actor(&hero, frame)];
+        let mut check = |worn: Wearing| {
+            hero.wearing = worn;
+            let result = actor(&hero, frame);
+            assert!(!seen.contains(&result), "missing or duplicate {worn:?}");
+            seen.push(result);
+        };
+        for weapon in [
+            Mace, ShortSword, Dagger, Greatsword, Spear, Shortbow, Crossbow, Wand, Staff, Torch,
+            Scythe, Pick, Spellbook, Pouch,
+        ] {
+            check(Wearing {
+                weapons: [Some(weapon), None],
+                ..Default::default()
+            });
+        }
+        for armor in [LeatherArmor, RingMail, PlateMail] {
+            check(Wearing {
+                body: Some(armor),
+                ..Default::default()
+            });
+        }
+        for worn in [
+            Wearing {
+                head: Some(RingMail),
+                ..Default::default()
+            },
+            Wearing {
+                head: Some(LeatherArmor),
+                head_look: Some(WearableLook::Fedora),
+                ..Default::default()
+            },
+            Wearing {
+                hands: Some(RingMail),
+                ..Default::default()
+            },
+            Wearing {
+                feet: Some(RingMail),
+                ..Default::default()
+            },
+            Wearing {
+                back: Some(RingMail),
+                ..Default::default()
+            },
+            Wearing {
+                shirt_look: Some(WearableLook::TShirt),
+                ..Default::default()
+            },
+            Wearing {
+                shield: Some(Shield),
+                ..Default::default()
+            },
+        ] {
+            check(worn);
+        }
+    }
+}
+
+#[test]
+fn each_shield_device_is_readable_even_with_the_same_colors() {
+    use tor_protocol::livery::{Emblem, Livery};
+    let mut knight = figure(CreatureModel::Sentinel);
+    knight.wearing.shield = Some(ItemModel::Shield);
+    for frame in [0, 1] {
+        let mut shields = Vec::new();
+        for emblem in Emblem::ALL {
+            knight.wearing.shield_livery = Some(Livery {
+                emblem: Some(emblem),
+                ..Livery::ROYAL
+            });
+            let result = actor(&knight, frame);
+            assert!(!shields.contains(&result), "duplicate device {emblem:?}");
+            shields.push(result);
+        }
+    }
+}
+
+#[test]
+fn non_humanoid_shapes_never_gain_floating_human_gear() {
+    let mut snake = figure(CreatureModel::Snake);
+    snake.is_self = true;
+    let transformed = actor(&snake, 1);
+    snake.wearing.weapons[0] = Some(ItemModel::Mace);
+    snake.wearing.body = Some(ItemModel::RingMail);
+    assert!(transformed == actor(&snake, 1));
+}
+
+#[test]
+fn every_model_has_movement_and_contact_poses() {
+    for &model in MODELS {
+        let mob = figure(model);
+        let mut steps = Vec::new();
+        for phase in 0..8 {
+            let step = walking(&mob, phase, 1, 0);
+            assert!(step.0.contains(&0x111327), "missing ink on {model:?}");
+            if !steps.contains(&step) {
+                steps.push(step);
+            }
+        }
+        assert!(steps.len() >= 4, "missing steps for {model:?}");
+        let windup = action(&mob, Motion::Melee, 2, 1, 0);
+        let impact = action(&mob, Motion::Melee, 4, 1, 0);
+        assert!(windup != impact, "no strike for {model:?}");
+    }
+}
+
+#[test]
+fn the_delver_changes_supporting_boot_and_turns_with_the_step() {
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    assert!(walking(&hero, 0, 0, 0) == actor(&hero, 0));
+    let mut facings = Vec::new();
+    for (dx, dy) in [(1, 0), (1, 1), (0, 1), (1, -1), (0, -1)] {
+        let steps: Vec<_> = (0..8).map(|p| walking(&hero, p, dx, dy)).collect();
+        assert!(!facings.contains(&steps[0]));
+        facings.push(steps[0].clone());
+        assert!(walking(&hero, 8, dx, dy) == steps[0]);
+        for (phase, step) in steps.iter().enumerate() {
+            assert!(
+                !steps[..phase].contains(step),
+                "repeated step {phase} toward {dx},{dy}"
+            );
+            let other = &steps[(phase + 4) % 8];
+            assert!(
+                step.0[26 * EDGE..] != other.0[26 * EDGE..],
+                "same supporting boot at phase {phase} toward {dx},{dy}"
+            );
+        }
+    }
+    hero.wearing.weapons[0] = Some(ItemModel::Mace);
+    for phase in 0..8 {
+        let mut left = walking(&hero, phase, -1, 0);
+        for row in left.0.as_chunks_mut::<EDGE>().0 {
+            row.reverse();
+        }
+        assert!(left == walking(&hero, phase, 1, 0));
+    }
+}
+
+#[test]
+fn motion_keeps_the_disclosed_body_and_visible_grips() {
+    use tor_protocol::livery::Livery;
+    let mut hero = figure(CreatureModel::Placeholder);
+    hero.is_self = true;
+    let mut human = figure(CreatureModel::Human);
+    human.is_self = true;
+    let mut snake = figure(CreatureModel::Snake);
+    for pose in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+        for phase in 0..8 {
+            let bare = action(&hero, pose, phase, 1, 0);
+            assert!(bare == action(&human, pose, phase, 1, 0));
+            let mut armed = hero.clone();
+            armed.wearing.weapons[0] = Some(ItemModel::Shortbow);
+            let bow = action(&armed, pose, phase, 1, 0);
+            assert!(bare != bow);
+            armed.wearing.shield = Some(ItemModel::Shield);
+            armed.wearing.shield_livery = Some(Livery::ROYAL);
+            let guarded = action(&armed, pose, phase, 1, 0);
+            assert!(bow != guarded);
+            armed.wearing.weapons[1] = Some(ItemModel::Dagger);
+            assert!(guarded == action(&armed, pose, phase, 1, 0));
+            armed.wearing.shield = None;
+            assert!(bow != action(&armed, pose, phase, 1, 0));
+            let transformed = action(&snake, pose, phase, 1, 0);
+            snake.is_self = true;
+            snake.wearing = armed.wearing;
+            assert!(transformed == action(&snake, pose, phase, 1, 0));
+            snake.is_self = false;
+            snake.wearing = Wearing::default();
+        }
+    }
+}
+
+#[test]
+fn windup_contact_and_recovery_are_distinct_in_full_gear() {
+    use ItemModel::*;
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    hero.wearing = Wearing {
+        body: Some(PlateMail),
+        head: Some(RingMail),
+        back: Some(LeatherArmor),
+        feet: Some(LeatherArmor),
+        hands: Some(LeatherArmor),
+        ..Default::default()
+    };
+    for (pose, held) in [
+        (Motion::Melee, Some(Greatsword)),
+        (Motion::Bow, Some(Shortbow)),
+        (Motion::Cast, Some(Staff)),
+        (Motion::Reach, None),
+    ] {
+        hero.wearing.weapons[0] = held;
+        for (dx, dy) in [(1, 0), (0, 1), (0, -1)] {
+            let frames = [2, 3, 5, 7].map(|phase| action(&hero, pose, phase, dx, dy));
+            for (i, frame) in frames.iter().enumerate() {
+                assert!(!frames[..i].contains(frame), "{pose:?} toward {dx},{dy}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shield_device_stays_inside_its_moving_rim() {
+    use tor_protocol::livery::{Emblem, Livery};
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    hero.wearing.shield = Some(ItemModel::Shield);
+    for phase in 0..8 {
+        let draw = |emblem| {
+            let mut knight = hero.clone();
+            knight.wearing.shield_livery = Some(Livery {
+                emblem: Some(emblem),
+                ..Livery::ROYAL
+            });
+            walking(&knight, phase, 1, 0)
+        };
+        let lion = draw(Emblem::Lion);
+        let crown = draw(Emblem::Crown);
+        assert!(lion != crown);
+        let shield = walking(&hero, phase, 1, 0);
+        for (i, (&a, &b)) in lion.0.iter().zip(&crown.0).enumerate() {
+            if a != b {
+                assert!(!matches!(shield.0[i], 0 | 0x111327));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_relaxed_delver_faces_every_direction_with_boots_planted() {
+    use tor_protocol::livery::Livery;
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    for worn in [
+        Wearing::default(),
+        Wearing {
+            head: Some(ItemModel::RingMail),
+            body: Some(ItemModel::PlateMail),
+            feet: Some(ItemModel::LeatherArmor),
+            hands: Some(ItemModel::LeatherArmor),
+            weapons: [Some(ItemModel::Mace), None],
+            shield: Some(ItemModel::Shield),
+            shield_livery: Some(Livery::ROYAL),
+            ..Default::default()
+        },
+    ] {
+        hero.wearing = worn;
+        let mut seen = Vec::new();
+        for (dx, dy) in [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ] {
+            let exhale = resting(&hero, 0, dx, dy);
+            let inhale = resting(&hero, 1, dx, dy);
+            assert!(exhale != inhale && exhale == resting(&hero, 2, dx, dy));
+            assert!(!seen.contains(&exhale), "duplicate view toward {dx},{dy}");
+            if !worn.is_empty() {
+                let mut bare = hero.clone();
+                bare.wearing = Wearing::default();
+                assert!(exhale != resting(&bare, 0, dx, dy));
+            }
+            for x in [12, 20] {
+                let foot = 29 * EDGE + x;
+                assert_ne!(exhale.0[foot], 0);
+                assert_eq!(exhale.0[foot], inhale.0[foot]);
+            }
+            seen.push(exhale);
+        }
+    }
+}
+
+#[test]
+fn resting_preserves_the_original_idle_for_unknown_directions_and_other_bodies() {
+    for &model in MODELS {
+        let mut who = figure(model);
+        for beat in [0, 1] {
+            who.is_self = false;
+            let mut idle = actor(&who, beat);
+            assert!(resting(&who, beat, 0, 0) == idle);
+            assert!(resting(&who, beat, 1, 0) == idle);
+            for row in idle.0.as_chunks_mut::<EDGE>().0 {
+                row.reverse();
+            }
+            assert!(resting(&who, beat, -1, 0) == idle);
+            who.is_self = true;
+            assert!(resting(&who, beat, 0, 0) == actor(&who, beat));
+            if !matches!(
+                model,
+                CreatureModel::Human | CreatureModel::Humanoid | CreatureModel::Placeholder
+            ) {
+                assert!(resting(&who, beat, 0, -1) == actor(&who, beat));
+                assert!(resting(&who, beat, -1, 0) == idle);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_westward_stop_keeps_the_same_facing_and_mirrors_the_finished_gear() {
+    for model in [
+        CreatureModel::Equine,
+        CreatureModel::Dragon,
+        CreatureModel::Sentinel,
+    ] {
+        let mut who = figure(model);
+        if model == CreatureModel::Sentinel {
+            who.wearing.weapons[0] = Some(ItemModel::Mace);
+            who.wearing.shield = Some(ItemModel::Shield);
+        }
+        for beat in [0, 1] {
+            let east = actor(&who, beat);
+            let mut west = east.clone();
+            for row in west.0.as_chunks_mut::<EDGE>().0 {
+                row.reverse();
+            }
+            assert!(east != west);
+            for dy in [-1, 0, 1] {
+                assert!(resting(&who, beat, -1, dy) == west, "{model:?}");
+                assert!(resting(&who, beat, 1, dy) == east, "{model:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn strike_accents_follow_only_the_shown_body_and_grip() {
+    use CreatureModel::*;
+    for (model, accent) in [
+        (Human, Swing::Blunt),
+        (Placeholder, Swing::Blunt),
+        (Troll, Swing::Claw),
+        (Griffin, Swing::Claw),
+        (Snake, Swing::Bite),
+        (Dragon, Swing::Bite),
+        (Flytrap, Swing::Bite),
+    ] {
+        assert_eq!(swing(&figure(model)), accent);
+    }
+    let mut fighter = figure(Troll);
+    fighter.wearing.weapons = [Some(ItemModel::Mace), Some(ItemModel::Dagger)];
+    assert_eq!(swing(&fighter), Swing::Blunt);
+    fighter.wearing.weapons[0] = None;
+    fighter.wearing.shield = Some(ItemModel::Shield);
+    assert_eq!(swing(&fighter), Swing::Crescent);
+    fighter.model = Snake;
+    assert_eq!(swing(&fighter), Swing::Bite);
+    fighter.model = Placeholder;
+    assert_eq!(swing(&fighter), Swing::Blunt);
+    fighter.is_self = true;
+    assert_eq!(swing(&fighter), Swing::Crescent);
+}
+
+#[test]
+fn a_throw_has_an_open_hand_and_no_invented_bow() {
+    use ItemModel::*;
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    for phase in [1, 2, 3, 4, 5] {
+        hero.wearing.weapons = [None, None];
+        let hand = action(&hero, Motion::Cast, phase, 1, 0);
+        for thrown in [None, Some(Arrow), Some(Dart), Some(Shuriken)] {
+            hero.wearing.weapons[0] = thrown;
+            assert!(action(&hero, Motion::Bow, phase, 1, 0) == hand);
+        }
+        for bow in [Shortbow, Crossbow] {
+            hero.wearing.weapons[0] = Some(bow);
+            assert!(action(&hero, Motion::Bow, phase, 1, 0) != hand);
+        }
+        hero.wearing.weapons = [Some(Mace), Some(Shortbow)];
+        hero.wearing.shield = Some(Shield);
+        assert!(
+            action(&hero, Motion::Bow, phase, 1, 0) == action(&hero, Motion::Cast, phase, 1, 0)
+        );
+        hero.wearing.shield = None;
+    }
+}

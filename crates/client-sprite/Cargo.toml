@@ -1,0 +1,66 @@
+[package]
+name = "tor-client-sprite"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+build = "../client-3d/build.rs"
+
+# A separate workspace keeps the device and packaging dependencies optional.
+[workspace]
+
+[lib]
+name = "tor_sprite"
+crate-type = ["rlib", "cdylib"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+tor-client-common = { path = "../client-common" }
+tor-client-3d-model = { path = "../client-3d/model" }
+tor-protocol = { path = "../protocol" }
+tor-server = { path = "../server" }
+tokio = { version = "1.53", features = ["macros", "rt", "net", "sync", "time"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen"] }
+fontdue = { version = "=0.9.3", default-features = false, features = ["std", "simd"] }
+png = "0.18.1"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[dev-dependencies]
+libc = "0.2"
+tor-client-common = { path = "../client-common", features = ["test-support"] }
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[package.metadata.android]
+package = "org.thresholdsofruin.sprite"
+build_targets = ["aarch64-linux-android"]
+resources = "res"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[package.metadata.android.application]
+theme = "@android:style/Theme.Material.NoActionBar"
+label = "Thresholds of Ruin • Sprites"
+icon = "@drawable/delver"
+
+[package.metadata.android.application.activity]
+orientation = "sensorLandscape"

@@ -3702,6 +3702,21 @@ async fn idle_server(initial: Snapshot, role: AccessRole) -> std::net::SocketAdd
 }
 
 #[tokio::test]
+async fn close_waiting_for_storage_skips_saves_for_spectators() {
+    let initial = snapshot();
+    let actor = initial.actor;
+    let address = idle_server(initial, AccessRole::Spectator).await;
+    let mut client = Connection::connect(address, "test".into(), actor, "test")
+        .await
+        .unwrap();
+    // This peer never replies to a Save. A spectator just disconnects.
+    timeout(Duration::from_secs(2), client.close_waiting_for_storage())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn map_transfers_wait_for_travel_and_pictures_to_settle() {
     // A transfer is bound to one picture. During travel every step replaced
     // the picture and canceled the transfer, so whole maps were sent again

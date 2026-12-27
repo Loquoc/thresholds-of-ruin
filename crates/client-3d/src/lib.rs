@@ -12,6 +12,7 @@ pub static THREAD_PINNER: std::sync::OnceLock<fn(&[usize])> = std::sync::OnceLoc
 mod autoplay;
 mod bestiary;
 mod cave;
+mod charts;
 mod chrome;
 mod creatures;
 mod cursor;

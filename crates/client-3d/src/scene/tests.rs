@@ -214,6 +214,108 @@ fn identifying_a_corpse_refreshes_its_cached_recipe_without_rebuilding_unchanged
     assert_eq!(app.world().resource::<Game>().corpses[&id].entity, after);
 }
 
+fn connected_scene(net: Net) -> App {
+    let mut app = app(CreatureModel::Placeholder);
+    app.insert_resource(net)
+        .init_resource::<Time>()
+        .init_resource::<crate::settings::Settings>()
+        .init_resource::<ButtonInput<KeyCode>>();
+    app
+}
+
+#[test]
+fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_client_common::compositor::Silence;
+
+    let (net, mut sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    // The approach has ended next to the same durable enemy.
+    let target = {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.has_control = true;
+        fixture.0.can_act = true;
+        fixture.0.actors[0].hostile = true;
+        fixture.0.actors[0].id
+    };
+    update(&mut app);
+    let world = app.world_mut();
+    world.resource_mut::<interact::Pursuit>().chase(target);
+    world.run_system_once(interact::pursue).unwrap();
+    assert!(matches!(sent.try_recv().unwrap().command, Cmd::Attack(id) if id == target));
+
+    events.send(NetEvent::Delayed(Silence::Unanswered)).unwrap();
+    world.run_system_once(receive).unwrap();
+    world.run_system_once(interact::pursue).unwrap();
+    assert!(world.resource::<Game>().busy);
+    assert!(!world.resource::<Game>().status.is_empty());
+    assert!(sent.try_recv().is_err());
+
+    let mut after = world.resource::<Fixture>().0.clone();
+    after.revision += 1;
+    after.shown.revision = after.revision;
+    after.picture_sequence += 1;
+    after.shown.cursor.sequence = after.picture_sequence;
+    events.send(NetEvent::View(Box::new(after))).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    // The scene consumes the view and its trailing Ready on distinct frames.
+    for _ in 0..2 {
+        world.run_system_once(receive).unwrap();
+        world.run_system_once(interact::pursue).unwrap();
+    }
+    assert!(
+        sent.try_recv().is_err(),
+        "one click must spend only one attack"
+    );
+    assert!(!world.resource::<interact::Pursuit>().active());
+    assert!(!world.resource::<Game>().busy);
+    assert!(world.resource::<Game>().status.is_empty());
+}
+
+#[test]
+fn a_save_warning_does_not_unlock_the_scene_before_the_refusal_and_readiness() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, _sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    let world = app.world_mut();
+    world.resource_mut::<Game>().busy = true;
+    events
+        .send(NetEvent::StorageWarning("late".into()))
+        .unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, "late");
+    events
+        .send(NetEvent::SaveRefused("declined".into()))
+        .unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, "declined");
+}
+
+#[test]
+fn delays_before_or_after_a_real_failure_keep_its_reason_visible() {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_client_common::compositor::Silence;
+
+    let (net, _sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    let world = app.world_mut();
+    world.resource_mut::<Game>().busy = true;
+    let refusal = "The target moved out of reach.";
+    events.send(NetEvent::Delayed(Silence::Unanswered)).unwrap();
+    events.send(NetEvent::Status(refusal.into())).unwrap();
+    events
+        .send(NetEvent::Delayed(Silence::FailedWithoutPermissions))
+        .unwrap();
+    events.send(NetEvent::PictureDelayed).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, refusal);
+}
+
 #[test]
 fn a_new_stream_or_branch_drops_abandoned_ui_intentions_and_state_cues() {
     let mut app = app(CreatureModel::Placeholder);

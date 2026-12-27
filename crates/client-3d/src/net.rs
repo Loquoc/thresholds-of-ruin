@@ -15,7 +15,12 @@ use tor_client_common::compositor::{
 use tor_client_common::{Connection, PendingRequest, RequestCompletion};
 use tor_protocol::*;
 
+#[cfg(test)]
+mod composer_tests;
+mod journey;
 mod projectile;
+#[cfg(test)]
+mod projectile_tests;
 mod startup;
 pub use projectile::ProjectilePrompt;
 use startup::InitialPresentation;
@@ -31,9 +36,30 @@ pub enum Event {
     /// The advancement pages as the player reads them.
     Advancement(Box<tor_client_3d_model::AdvancementView>),
     /// The detection charts: the catalog, or the chosen chart's rows.
-    Charts(Vec<String>),
+    Charts(super::charts::Presentation),
+    /// An unanswered gameplay request is still outstanding. It may
+    /// already have spent a turn. Keep the original settlement boundary.
+    Delayed(tor_client_common::compositor::Silence),
+    /// The original walk is still in flight. No new input or automatic
+    /// follow-up is authorized until a real settlement arrives.
+    JourneyDelayed,
+    /// The turn settled but a visual outcome still lacks its picture.
+    PictureDelayed,
+    /// Acknowledgement of this particular preference change, before Ready.
+    /// None means the server's choice could not be confirmed.
+    AutoPickup {
+        revision: u64,
+        applied: Option<bool>,
+    },
+    /// Saving was reported independently of any input from this window.
+    StorageWarning(String),
+    /// This particular turn was refused before it could start.
+    SaveRefused(String),
     Status(String),
     Ready,
+    /// Releases input like Ready, and identifies a newly settled journey
+    /// whose arrival was uninterrupted. It never starts a second action.
+    Arrived(EntryId),
     Fatal(String),
 }
 
@@ -116,7 +142,7 @@ impl Network {
     /// never earlier: readiness must follow the views that precede it.
     fn deliver(&mut self, event: Event) -> Event {
         match &event {
-            Event::Ready => {
+            Event::Ready | Event::Arrived(_) => {
                 self.travelling = false;
                 self.ready = true;
             }
@@ -304,14 +330,23 @@ fn mergeable(older: &View, newer: &View) -> bool {
 fn merge(older: Box<View>, mut newer: Box<View>) -> Box<View> {
     let older = *older;
     let mut events = older.events;
+    // An own step can arrive before the picture that shifts the observer's
+    // origin. Only the accumulated effects still use the previous picture.
+    if older.picture_sequence != newer.picture_sequence {
+        Happening::reframe_effects(&mut events, &older.visible, &newer.visible);
+    }
     events.append(&mut newer.events);
     newer.events = events;
+    let mut work = older.work;
+    work.append(&mut newer.work);
+    newer.work = work;
     let mut narration = older.narration;
     narration.append(&mut newer.narration);
     newer.narration = narration;
     let mut spans = older.activity.spans;
     for (index, span) in std::mem::take(&mut newer.activity.spans) {
-        // A later report of the same span (its end now known) replaces the earlier one.
+        // A later span carries all previously seen strikes plus any new
+        // strikes or end. Replace the stale version even while still open.
         spans.retain(|(existing, _)| *existing != index);
         spans.push((index, span));
     }
@@ -408,7 +443,7 @@ impl BeatPolicy for ServerBoundaries {}
 struct Composer {
     compositor: Compositor<ServerBoundaries>,
     generation: u64,
-    ends: Vec<SpanEnd>,
+    reported: Vec<(SpanEnd, usize)>,
 }
 
 impl Composer {
@@ -416,7 +451,7 @@ impl Composer {
         Self {
             compositor: Compositor::new(ServerBoundaries),
             generation: 0,
-            ends: Vec::new(),
+            reported: Vec::new(),
         }
     }
 
@@ -431,10 +466,16 @@ impl Composer {
         let changed = spans
             .iter()
             .enumerate()
-            .filter(|(index, span)| self.ends.get(*index) != Some(&span.end))
+            // A strike can be appended while a span remains open.
+            .filter(|(index, span)| {
+                self.reported.get(*index) != Some(&(span.end, span.strikes.len()))
+            })
             .map(|(index, span)| (index, span.clone()))
             .collect();
-        self.ends = spans.iter().map(|span| span.end).collect();
+        self.reported = spans
+            .iter()
+            .map(|span| (span.end, span.strikes.len()))
+            .collect();
         let activity = Activity {
             generation: self.generation,
             tick: match message {
@@ -447,7 +488,7 @@ impl Composer {
         if matches!(pushed, Pushed::Ended(_)) || spans.len() >= TIMELINE_SPANS {
             self.compositor.take();
             self.generation += 1;
-            self.ends.clear();
+            self.reported.clear();
         }
         activity
     }
@@ -467,6 +508,16 @@ fn presentation_event(
     event
 }
 
+fn gameplay_narration(lines: &[tor_client_common::narration::Line]) -> Vec<String> {
+    // The controls themselves show readiness. Reporting every change here
+    // would push the action result out of the short field caption.
+    lines
+        .iter()
+        .filter(|line| !matches!(line.topic, tor_client_common::narration::Topic::Pacing))
+        .map(|line| line.text.clone())
+        .collect()
+}
+
 fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Event> {
     match message {
         ServerMessage::Update { update } if matches!(update.body, UpdateBody::Outcome { .. }) => {
@@ -474,7 +525,8 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
                 unreachable!()
             };
             let mut picture = view(&connection.state, &connection.palette);
-            picture.narration = connection.state.narration().to_vec();
+            picture.narration = gameplay_narration(connection.state.narration_lines());
+            picture.work = tor_client_3d_model::work_cues(facts);
             picture
                 .events
                 .extend(tor_client_3d_model::outcome_happenings(
@@ -507,8 +559,41 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
         ServerMessage::SavedMappings { .. }
         | ServerMessage::ChartPage { .. }
         | ServerMessage::Discoveries { .. } => None,
+        _ => server_status(message),
+    }
+}
+
+fn server_status(message: &ServerMessage) -> Option<Event> {
+    match message {
+        ServerMessage::Error {
+            request_id: None,
+            code: ErrorCode::StorageFailure,
+            message,
+            ..
+        } => Some(Event::StorageWarning(message.clone())),
         ServerMessage::Error { message, .. } => Some(Event::Status(message.clone())),
         _ => None,
+    }
+}
+
+/// A queued save, a pending quit and a refused turn can share an error code.
+/// Only the compositor can correlate this reply with the current input.
+fn command_feedback(
+    event: Event,
+    is_turn: bool,
+    result: Option<&tor_client_common::compositor::Settled>,
+) -> Event {
+    use tor_client_common::compositor::Settled;
+    match (event, is_turn, result) {
+        (
+            Event::Status(text),
+            true,
+            Some(Settled::Rejected {
+                code: ErrorCode::SaveBehind,
+                detail: Some(_),
+            }),
+        ) => Event::SaveRefused(text),
+        (other, _, _) => other,
     }
 }
 
@@ -521,7 +606,9 @@ async fn run(
     tx: &SyncSender<Event>,
 ) -> Result<(), Error> {
     let tx = &Outlet::new(tx);
-    let mut connection = Connection::connect(address, token, actor, "3d").await?;
+    // Both graphical clients build this worker. Keep the handshake truthful.
+    let client = env!("CARGO_PKG_NAME").trim_start_matches("tor-client-");
+    let mut connection = Connection::connect(address, token, actor, client).await?;
     // Presentation timing belongs to the beat timeline, not to message spacing.
     connection.set_pace(Duration::ZERO);
     // Playback is timed from ordered outcomes, so pictures are coalesced: the
@@ -531,7 +618,7 @@ async fn run(
     let result = session(&mut connection, observe, rx, tx).await;
     // A broken presentation pipe is normal during window shutdown. Connection
     // failures remain errors, and a failed save always takes precedence.
-    connection.close().await?;
+    connection.close_waiting_for_storage().await?;
     match result {
         Err(error) if !error.is::<WindowClosed>() => Err(error),
         _ => Ok(()),
@@ -562,7 +649,7 @@ async fn session(
     }
     let mut menu = None;
     let mut advancement = tor_client_3d_model::AdvancementView::default();
-    let mut charts = Vec::new();
+    let mut charts = super::charts::Presentation::default();
     loop {
         tokio::select! {
             biased;
@@ -619,15 +706,16 @@ async fn session(
                     publish(tx, Event::Ready)?;
                 }
                 Some(command) => {
+                    let mut completion = Event::Ready;
                     match request_from(&connection.state, &command.shown, command.command) {
                         Ok(request) if connection.is_synchronized() => match settle_until(&request) {
-                            Some(until) => settle(connection, request, until, tx).await?,
+                            Some(until) => completion = settle(connection, request, until, tx).await?,
                             None => transact(connection, request, tx).await?,
                         },
                         Ok(_) => publish(tx, Event::Status("Resynchronizing; try again.".into()))?,
                         Err(reason) => publish(tx, Event::Status(reason))?,
                     }
-                    publish(tx, Event::Ready)?;
+                    publish(tx, completion)?;
                 }
             },
             message = connection.next() => {
@@ -660,31 +748,17 @@ fn present_advancement(
     Ok(())
 }
 
-/// The chart catalog with its number keys, or the chosen chart's rows.
+/// Keep the transport common, but let the frontend choose its chart projection.
 fn present_charts(
     connection: &Connection,
-    shown: &mut Vec<String>,
+    shown: &mut super::charts::Presentation,
     tx: &Outlet<'_>,
     always: bool,
 ) -> Result<(), Error> {
-    let state = &connection.state;
-    let mut lines = Vec::new();
-    if connection.charts.selected().is_none() {
-        for (index, summary) in state.state().observation.charts.iter().enumerate().take(10) {
-            lines.push(format!(
-                "{} {}",
-                (index + 1) % 10,
-                tor_client_common::charts::kind_label(summary.kind)
-            ));
-        }
-        if lines.is_empty() {
-            lines.push("No detection charts have been disclosed.".into());
-        }
-    }
-    lines.extend(connection.charts.lines(state));
-    if always || lines != *shown {
-        shown.clone_from(&lines);
-        publish(tx, Event::Charts(lines))?;
+    let reading = super::charts::project(connection);
+    if always || reading != *shown {
+        shown.clone_from(&reading);
+        publish(tx, Event::Charts(reading))?;
     }
     Ok(())
 }
@@ -705,41 +779,97 @@ fn settle_until(request: &Request) -> Option<Until> {
     }
 }
 
-/// The longest gap between messages while a turn settles. Turns settle in
-/// milliseconds; this only ends a wait the server has stopped answering.
+/// Report a delay after a gap between messages, without resending the request.
 const SETTLE_SILENCE: Duration = Duration::from_secs(3);
+
+fn delay_notice(
+    boundary: &SettleBoundary,
+    state: &tor_client_common::ClientState,
+) -> Option<Event> {
+    use tor_client_common::compositor::{Settled, Silence};
+    match boundary.silence(state) {
+        // The shared boundary can report an active journey on silence after
+        // admission. Only an actual ending or yield can finish this walk.
+        Ok(Settled::Journey(TravelPhase::Active)) => Some(Event::JourneyDelayed),
+        Err(Silence::Unanswered) if boundary.until() == Until::Journey => {
+            Some(Event::JourneyDelayed)
+        }
+        Err(reason) => Some(Event::Delayed(reason)),
+        Ok(_) => None,
+    }
+}
 
 async fn settle(
     connection: &mut Connection,
     request: Request,
     until: Until,
     tx: &Outlet<'_>,
-) -> Result<(), Error> {
+) -> Result<Event, Error> {
+    let mut journey = (until == Until::Journey)
+        .then(|| journey::Journey::new(&connection.state.state().observation));
+    let is_turn = matches!(
+        &request,
+        Request::Command {
+            command: Command::Act { .. } | Command::Travel { .. },
+            ..
+        }
+    );
     let id = connection.request(request).await?;
     let mut boundary = SettleBoundary::new(id, until, false);
     loop {
         let message = match timeout(SETTLE_SILENCE, connection.next()).await {
             Ok(message) => message?,
             Err(_) => {
-                if let Err(silence) = boundary.silence(&connection.state) {
-                    publish(tx, Event::Status(silence.message().into()))?;
+                if let Some(notice) = delay_notice(&boundary, &connection.state) {
+                    // Keep waiting for this request. A closed presentation
+                    // channel also wakes the worker at this bounded heartbeat.
+                    publish(tx, notice)?;
+                    continue;
                 }
-                return Ok(());
+                return Ok(Event::Ready);
             }
         };
-        present(connection, &message, tx)?;
         if !connection.is_synchronized() {
+            present(connection, &message, tx)?;
+            journey = None;
             continue;
         }
-        let refused = connection.state.queued_execution_notice(&message).is_some();
-        if let Some(result) = boundary.observe(&connection.state, false, refused, &message) {
+        if let Some(trip) = &mut journey {
+            trip.observe(&message);
+        }
+        let deferred = connection.state.queued_execution_notice(&message).is_some();
+        let result = boundary.observe(&connection.state, false, deferred, &message);
+        deliver_presentation(connection, &message, tx, |event| {
+            publish(tx, command_feedback(event, is_turn, result.as_ref()))
+        })?;
+        if let Some(result) = result {
             if result == tor_client_common::compositor::Settled::Pending {
                 publish(
                     tx,
                     Event::Status(tor_client_common::compositor::ACTION_PENDING.into()),
                 )?;
             }
-            return current_picture(connection, tx).await;
+            current_picture(
+                connection,
+                tx,
+                journey.as_mut(),
+                &result,
+                boundary.receipt(),
+            )
+            .await?;
+            let state = &connection.state;
+            if connection.is_synchronized()
+                && connection.observation_current()
+                && state.observation_current()
+                && state.has_control()
+                && state.character_ready()
+                && state.can_admit_intention()
+            {
+                if let Some(trip) = journey {
+                    return Ok(trip.completion(result, boundary.receipt()));
+                }
+            }
+            return Ok(Event::Ready);
         }
     }
 }
@@ -749,15 +879,50 @@ async fn settle(
 /// before the moment it shows.
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
 
+// Only a visual change needs a fresh picture. Nonvisual outcomes can advance
+// the cursor indefinitely without creating an observation request.
+fn picture_delay(state: &tor_client_common::ClientState, arrival: bool) -> Option<Event> {
+    if arrival {
+        Some(Event::JourneyDelayed)
+    } else if !state.observation_current() {
+        Some(Event::PictureDelayed)
+    } else {
+        None
+    }
+}
+
 /// Before control returns to the player, fetch the picture that coalescing
 /// may have deferred, so input is never offered against a stale scene.
-async fn current_picture(connection: &mut Connection, tx: &Outlet<'_>) -> Result<(), Error> {
+async fn current_picture(
+    connection: &mut Connection,
+    tx: &Outlet<'_>,
+    mut journey: Option<&mut journey::Journey>,
+    result: &tor_client_common::compositor::Settled,
+    receipt: Option<&EntryId>,
+) -> Result<(), Error> {
     connection.hurry_observation();
     while connection.is_synchronized() && !connection.observation_current() {
-        let Ok(message) = timeout(SETTLE_SILENCE, connection.next()).await else {
-            return Ok(());
+        let message = loop {
+            match timeout(SETTLE_SILENCE, connection.next()).await {
+                Ok(message) => break message?,
+                Err(_) => {
+                    // The cursor and input permissions can precede the picture
+                    // of a single step, too. Connection keeps charging the same
+                    // bounded Observe across these waits. Never resend a command.
+                    let arrival = journey
+                        .as_deref()
+                        .and_then(|trip| trip.arrival_receipt(result, receipt))
+                        .is_some();
+                    let Some(notice) = picture_delay(&connection.state, arrival) else {
+                        return Ok(());
+                    };
+                    publish(tx, notice)?;
+                }
+            }
         };
-        let message = message?;
+        if let Some(trip) = journey.as_mut() {
+            trip.observe(&message);
+        }
         present(connection, &message, tx)?;
     }
     Ok(())
@@ -778,6 +943,23 @@ async fn transact(
     .await
 }
 
+fn pickup_confirmation(
+    shown: &ReplyContext,
+    current: bool,
+    completion: RequestCompletion<'_>,
+) -> Option<bool> {
+    use tor_client_common::ConfirmedReply;
+    match completion {
+        RequestCompletion::Reply(ConfirmedReply::Receipt(RequestReceipt::Immediate {
+            actor,
+            branch,
+            entry_id: None,
+        })) if current && *actor == shown.actor && *branch == shown.branch => Some(true),
+        RequestCompletion::Reply(ConfirmedReply::Rejected { .. }) => Some(false),
+        _ => None,
+    }
+}
+
 /// Send one request and present every message until it completes. `inspect`
 /// sees each message with the request's id, after shared state applied it.
 async fn transact_with(
@@ -787,6 +969,12 @@ async fn transact_with(
     mut deliver: impl FnMut(Event) -> Result<(), Error>,
     mut inspect: impl FnMut(&Connection, &str, &ServerMessage),
 ) -> Result<(), Error> {
+    let pickup = match &request {
+        Request::SetAutoPickup { revision, .. } => {
+            Some((*revision, connection.state.reply_context()))
+        }
+        _ => None,
+    };
     let id = connection.request(request).await?;
     let mut pending = PendingRequest::new(id.clone());
     timeout(Duration::from_secs(10), async {
@@ -794,17 +982,23 @@ async fn transact_with(
             let message = connection.next().await?;
             let completion = pending.observe(connection, &message);
             inspect(connection, &id, &message);
-            let complete = completion.is_some();
-            let unknown = matches!(completion, Some(RequestCompletion::Unknown));
             deliver_presentation(connection, &message, tx, &mut deliver)?;
-            if unknown {
+            let Some(completion) = completion else {
+                continue;
+            };
+            if let Some((revision, shown)) = &pickup {
+                let current = connection.state.has_control()
+                    && connection.state.validate_reply_context(shown).is_ok();
+                deliver(Event::AutoPickup {
+                    revision: *revision,
+                    applied: pickup_confirmation(shown, current, completion),
+                })?;
+            } else if matches!(completion, RequestCompletion::Unknown) {
                 deliver(Event::Status(
                     "Resynchronized; the last request may have completed.".into(),
                 ))?;
             }
-            if complete {
-                return Ok::<(), Error>(());
-            }
+            return Ok::<(), Error>(());
         }
     })
     .await
@@ -814,21 +1008,103 @@ async fn transact_with(
 
 /// A ready connection whose commands a test receives directly.
 #[cfg(test)]
-pub(crate) fn test_channel() -> (crate::Net, async_mpsc::Receiver<Input>) {
+pub(crate) fn test_session() -> (crate::Net, async_mpsc::Receiver<Input>, SyncSender<Event>) {
     let (mut network, commands, events) = Network::channels();
     events.send(Event::Ready).unwrap();
     network.next_event().unwrap();
-    // The window's side of the event channel stays open for the test.
-    std::mem::forget(events);
     (
         crate::Net(std::sync::Arc::new(std::sync::Mutex::new(network))),
         commands,
+        events,
     )
+}
+
+#[cfg(test)]
+pub(crate) fn test_channel() -> (crate::Net, async_mpsc::Receiver<Input>) {
+    let (net, commands, events) = test_session();
+    // The window's side of the event channel stays open for the test.
+    std::mem::forget(events);
+    (net, commands)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unanswered_turn_does_not_let_another_intention_through() {
+        use crate::test_support::input;
+        use tor_client_common::compositor::Silence;
+        let (mut network, mut commands, tx) = Network::channels();
+        tx.send(Event::Ready).unwrap();
+        network.next_event().unwrap();
+        network.try_command(input(Cmd::Wait)).unwrap();
+        commands.try_recv().unwrap();
+        for problem in [Silence::Unanswered, Silence::FailedWithoutPermissions] {
+            tx.send(Event::Delayed(problem)).unwrap();
+            assert!(matches!(network.next_event(),Ok(Event::Delayed(kind)) if kind==problem));
+            assert!(network.try_command(input(Cmd::Wait)).is_err());
+            assert!(commands.try_recv().is_err());
+        }
+        tx.send(Event::Ready).unwrap();
+        network.next_event().unwrap();
+        network.try_command(input(Cmd::Wait)).unwrap();
+        commands.try_recv().unwrap();
+    }
+
+    #[test]
+    fn only_a_current_immediate_settings_receipt_confirms_filters() {
+        use tor_client_common::ConfirmedReply;
+        let shown = crate::test_support::view(1).shown;
+        let receipt = |entry_id| {
+            ConfirmedReply::Receipt(RequestReceipt::Immediate {
+                actor: shown.actor,
+                branch: shown.branch.clone(),
+                entry_id,
+            })
+        };
+        let ack = receipt(None);
+        let paid = receipt(Some(EntryId("move".into())));
+        let mut other = shown.clone();
+        other.actor.0 += 1;
+        assert_eq!(
+            pickup_confirmation(&other, true, RequestCompletion::Reply(&ack)),
+            None
+        );
+        other = shown.clone();
+        other.branch.0 = "other".into();
+        assert_eq!(
+            pickup_confirmation(&other, true, RequestCompletion::Reply(&ack)),
+            None
+        );
+        assert_eq!(
+            pickup_confirmation(&shown, true, RequestCompletion::Reply(&ack)),
+            Some(true)
+        );
+        assert_eq!(
+            pickup_confirmation(&shown, false, RequestCompletion::Reply(&ack)),
+            None
+        );
+        assert_eq!(
+            pickup_confirmation(&shown, true, RequestCompletion::Reply(&paid)),
+            None
+        );
+        assert_eq!(
+            pickup_confirmation(&shown, true, RequestCompletion::Unknown),
+            None
+        );
+        assert_eq!(
+            pickup_confirmation(
+                &shown,
+                true,
+                RequestCompletion::Reply(&ConfirmedReply::Rejected {
+                    code: ErrorCode::StaleContext,
+                    message: String::new(),
+                })
+            ),
+            Some(false)
+        );
+    }
 
     #[test]
     fn only_a_move_that_resolved_as_waiting_reports_no_progress() {
