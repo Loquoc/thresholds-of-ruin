@@ -9,6 +9,7 @@ mod miner;
 mod rangers;
 mod reaper;
 mod salamander;
+mod static_drape;
 
 const PLATE_KNEE_COP_RADII: Vec3 = Vec3::new(0.07, 0.07, 0.06);
 const PLATE_KNEE_WING_RADII: Vec3 = Vec3::new(0.015, 0.05, 0.04);

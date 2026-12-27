@@ -1,7 +1,8 @@
 //! Adapt shared equipment geometry in the joint frame. The forward pitch of
 //! the ribcage and the raised heel are properties of the wearer, not the item.
+use super::super::static_drape::StaticDrape;
 use super::*;
-use crate::creatures::outfit::outerwear::{DrapeCut, DrapeHem, OuterwearCut};
+use crate::creatures::outfit::outerwear::DrapeCut;
 
 fn fit(p: &mut Parts, map: impl Fn(V) -> V + Copy) {
     for surface in [
@@ -57,54 +58,8 @@ pub(super) fn coat(p: &mut Parts, f: &Figure, mass: f32) -> bool {
             pitch * V::new(v.x * mass, v.y * 0.82, v.z * 1.17) + V::new(0., -0.022, 0.012)
         });
     }
-    if let Some(cloak) = f.outfit.cloak {
-        let recipe = e.outerwear().map(|kind| kind.recipe_dyed(e.finishes.back));
-        let cloth = recipe.map_or(cloak.exterior, |r| r.cloth);
-        let trim = recipe.map_or(GILT, |r| r.trim);
-        // The low-slung torso has a shared tail-safe open back pattern.
-        // Adapt the selected garment to that support rather than reducing
-        // every drape to the same shape with a different dye.
-        let cut = recipe
-            .and_then(|r| match r.cut {
-                OuterwearCut::Drape(cut) => Some(cut),
-                _ => None,
-            })
-            .unwrap_or(DrapeCut {
-                length: cloak.length,
-                fullness: 1.95,
-                folds: 12,
-                opening: 1.05,
-                hem: if cloak.ragged {
-                    DrapeHem::Torn
-                } else {
-                    DrapeHem::Rounded
-                },
-                shoulder_layer: false,
-            });
-        let sheet = if recipe.is_some_and(|r| r.satin) {
-            &mut p.satin
-        } else {
-            &mut p.matte
-        };
-        let grid = drape_grid(cut);
-        for i in 0..20 {
-            for k in 0..12 {
-                sheet.quad_out(
-                    [
-                        grid[i][k],
-                        grid[i + 1][k],
-                        grid[i + 1][k + 1],
-                        grid[i][k + 1],
-                    ],
-                    V::ZERO,
-                    if k == 11 || i == 0 || i == 19 {
-                        trim
-                    } else {
-                        cloth
-                    },
-                );
-            }
-        }
+    if let Some(drape) = StaticDrape::resolve(f) {
+        drape.emit(p, drape_grid(drape.cut));
     }
     dressed
 }
@@ -116,12 +71,7 @@ pub(super) fn coat(p: &mut Parts, f: &Figure, mass: f32) -> bool {
 fn drape_grid(cut: DrapeCut) -> [[V; 13]; 21] {
     std::array::from_fn(|column| {
         let u = column as f32 / 10. - 1.;
-        let angle = PI + u * (PI - cut.opening * 0.5);
-        // Cuts shorten the existing supported surface; they never extend
-        // into the animated tail. Keep all columns attached to the same yoke.
-        let length = cut.length.min(1.0);
-        let nick = cut.hem.hem_drop(angle).max(0.) * u.abs() * 0.45;
-        let requested = (length - nick).max(0.);
+        let (angle, requested) = StaticDrape::section(cut, u);
         let at = |t: f32| drape_point(cut, u, angle, t);
         // Trim at the first encounter with the swept tail profile, not at
         // a per-item length or an arbitrary artist height. Sample only at
@@ -135,7 +85,7 @@ fn drape_grid(cut: DrapeCut) -> [[V; 13]; 21] {
 
 fn drape_point(cut: DrapeCut, u: f32, angle: f32, t: f32) -> V {
     let top = V::new(0.169 * u, 0.418 - 0.065 * u * u, 0.148 + 0.053 * u * u);
-    let fullness = (cut.fullness / 1.95).max(1.);
+    let fullness = StaticDrape::fullness(cut);
     let end = V::new(
         0.248 * u * fullness,
         0.142 - 0.331 * u.abs(),
