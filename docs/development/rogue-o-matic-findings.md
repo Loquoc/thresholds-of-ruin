@@ -4117,6 +4117,28 @@ hand at the end rose from 19 to 43 games. Over the same 480 seeds the paired dif
 -0.07 ± 0.09 floors, and no set of 120 gained. Games reaching floor 12 went from 121 to 116.
 The rule was left alone. The records do not show why the extra damage made no difference.
 
+### Pacing beside a monster that will not move
+
+In four of 480 recorded games the bot spent hundreds of decisions going back and forth on one
+floor. The worst was game 109007, with 2,294 changes of mind on floor 18. A xeroc that waits on
+its square stood on the way to the stairs. The bot saw it and turned back, lost sight of it, and
+set out for the stairs again.
+
+Two trials set the goal aside once the bot kept returning to the same square. Both also read a
+known magic mapping scroll before exploring from floor 15 down.
+
+| Rule | Paired difference over 480 games | Games reaching floor 12 |
+| --- | --- | --- |
+| Compare with the last 12 steps | +0.01 ± 0.10 | 121 to 113 |
+| Count visits since the map last grew | -0.05 ± 0.05 | 121 to 119 |
+
+The first missed a loop 13 squares long. The second replaced the walk to the stairs in 109007
+with a walk to a search site on the same side, and paced as often as before. The early reading
+rule acted once under the first trial. All of it was dropped.
+
+The pacing is a symptom. The bot already has a rule for closing with a monster that holds its
+square, and it declined this one because the fight would have cost more Health than it had.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
