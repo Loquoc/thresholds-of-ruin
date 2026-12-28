@@ -105,6 +105,23 @@ impl Pose {
             posed_leg_support: false,
         }
     }
+    /// A gesture may move the legs without going through a locomotion or
+    /// action solve. Keep its already-eased contact for fitted clothing, but
+    /// leave an upper-body-only gesture on the ordinary idle/travel blend.
+    fn with_gesture_leg_support(&mut self, rig: &Rig, apply: impl FnOnce(&mut Self)) {
+        if self.posed_leg_support || rig.plan != Plan::Biped || rig.hip_garments.is_empty() {
+            apply(self);
+            return;
+        }
+        let legs = |p: &Self| {
+            BIPED_LEGS.map(|(leg, shin, foot)| {
+                [leg, shin, foot].map(|j| (p.rot[j as usize], p.off[j as usize]))
+            })
+        };
+        let before = legs(self);
+        apply(self);
+        self.posed_leg_support = legs(self) != before;
+    }
     fn claim_idle_hand(&mut self, side: GripSide, weight: f32) {
         let claim = &mut self.idle_hand_claim[side.index()];
         *claim = claim.max(weight.clamp(0., 1.));
@@ -1035,7 +1052,7 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
-        // Grounded actions and reactions already ease the actual leg pose.
+        // Active supported actions, reactions and gestures already ease the leg pose.
         // Do not fade that contact a second time with locomotion speed.
         let cloth_motion = if pose.posed_leg_support {
             1.0
@@ -1436,7 +1453,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
     }
     if let Some((progress, weight)) = dance {
-        macarena::perform(&mut p, rig, progress, weight);
+        p.with_gesture_leg_support(rig, |p| macarena::perform(p, rig, progress, weight));
     }
     if rig.shield.is_some() {
         // Carry the weight on a bent elbow. Counter the arm's rotation at
@@ -6507,6 +6524,55 @@ mod support_tests {
         assert!(
             restored.angle_between(ordinary) < 0.15,
             "ordinary idle was altered"
+        );
+    }
+
+    #[test]
+    fn gesture_leg_support_tracks_ownership_not_antic_presence() {
+        let wraith = Look::with_choice(
+            CreatureModel::Wraith,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (_, shroud, _, _) = spawn_one(&wraith);
+        let (_, dancer, _, _) = spawn_one(
+            &Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(Wardrobe::SylvanDuelist),
+        );
+        for rig in [&shroud, &dancer] {
+            assert!(!rig.hip_garments.is_empty());
+        }
+        assert!(macarena::eligible(&dancer, &Anim::new(42, Vec3::ZERO)));
+        let sample = |rig: &Rig, gag, fun, time| {
+            let mut a = Anim::new(42, Vec3::ZERO);
+            a.antic = gag;
+            a.time = time;
+            a.rest = 1.0;
+            pose(rig, &mut a, fun, 0.0, false, false)
+        };
+        assert!(sample(&shroud, Some(0), 1., 4.5).posed_leg_support);
+        assert!(!sample(&shroud, Some(1), 1., 4.5).posed_leg_support);
+        assert!(!sample(&shroud, Some(0), 1., 8.5).posed_leg_support);
+        assert!(!sample(&shroud, None, 0., 4.5).posed_leg_support);
+        assert!(sample(&dancer, Some(2), 1., 4.5).posed_leg_support);
+        assert!(sample(&dancer, Some(macarena::ID), 1., 4.5).posed_leg_support);
+
+        let mut p = Pose::new();
+        p.posed_leg_support = true;
+        p.with_gesture_leg_support(&shroud, |p| p.r(J::ArmL, fwd(0.2)));
+        assert!(
+            p.posed_leg_support,
+            "a gesture cannot erase another contact solve"
         );
     }
 
