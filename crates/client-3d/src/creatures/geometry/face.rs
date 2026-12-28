@@ -1208,9 +1208,24 @@ pub(super) fn eye_lid(b: &mut Builder, eye: &EyeSurface, upper: bool, color: Vec
                         + if upper { 0.98 } else { -0.9 } * (1.0 - u * u).max(0.0).sqrt()),
             );
         let outer = torso_surface(eye.head, outer_xy.x, outer_xy.y, true) + Vec3::Z * 0.0012;
+        // The lower lid is a shallow fold into the cheek, not a rigid rim
+        // suspended above it. Retain the shared opening edge, but follow
+        // the sculpt as its projection tapers toward the outer attachment.
+        let inner_clearance = if upper {
+            0.0
+        } else {
+            inner.z - torso_surface(eye.head, inner.x, inner.y, true).z
+        };
         for column in 0..=4 {
             let v = column as f32 / 4.0;
-            let point = inner.lerp(outer, v) + Vec3::Z * (0.001 * (v * PI).sin());
+            let point = if upper || column == 0 || column == 4 {
+                inner.lerp(outer, v) + Vec3::Z * (0.001 * (v * PI).sin())
+            } else {
+                let xy = inner.truncate().lerp(outer.truncate(), v);
+                let skin = torso_surface(eye.head, xy.x, xy.y, true);
+                let clearance = inner_clearance * (1.0 - v).powi(2) + 0.0012 * v;
+                Vec3::new(xy.x, xy.y, skin.z + clearance)
+            };
             grid.push([point - Vec3::Z * 0.0007, point]);
         }
     }
