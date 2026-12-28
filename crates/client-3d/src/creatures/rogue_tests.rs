@@ -6299,9 +6299,81 @@ fn armored_wardrobe_keeps_low_shoes_separate_from_leg_armor() {
     }
 }
 
+/// Separate a marked fitting from its actual underlying joint triangles.
+fn colored_joint_triangles(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    joint: J,
+    tag: Vec3,
+) -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
+    use bevy::mesh::VertexAttributeValues;
+    let mut bands = Vec::new();
+    let mut support = Vec::new();
+    for child in world
+        .get::<Children>(rig.joint(joint).unwrap())
+        .unwrap()
+        .iter()
+    {
+        let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("colors");
+        };
+        let frame = world.get::<Transform>(child).unwrap().compute_affine();
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for ids in indices.as_chunks::<3>().0 {
+            let tri = ids.map(|i| frame.transform_point3(Vec3::from(pos[i])));
+            let is_band = ids.iter().all(|i| {
+                Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2])
+                    .normalize()
+                    .distance(tag)
+                    < 0.001
+            });
+            if is_band {
+                bands.push(tri);
+            } else {
+                support.push(tri);
+            }
+        }
+    }
+    (bands, support)
+}
+
+/// Radius of the outermost emitted supporting triangle on a horizontal ray.
+fn supporting_radius(support: &[[Vec3; 3]], at: Vec3) -> Option<f32> {
+    let origin = Vec3::Y * at.y;
+    let ray = at.xz().normalize();
+    let ray = Vec3::new(ray.x, 0.0, ray.y);
+    support
+        .iter()
+        .filter_map(|tri| {
+            let a = tri[0];
+            let e1 = tri[1] - a;
+            let e2 = tri[2] - a;
+            let h = ray.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-9 {
+                return None;
+            }
+            let s = origin - a;
+            let u = s.dot(h) / det;
+            let q = s.cross(e1);
+            let v = ray.dot(q) / det;
+            let t = e2.dot(q) / det;
+            (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t >= 0.0).then_some(t)
+        })
+        .reduce(f32::max)
+}
+
 #[test]
 fn sandal_bands_follow_actual_calf_and_leg_armor() {
-    use bevy::mesh::VertexAttributeValues;
     let color = Vec3::new(0.03, 0.08, 0.7);
     let c = Color::srgb(color.x, color.y, color.z).to_linear();
     let tag = Vec3::new(c.red, c.green, c.blue).normalize();
@@ -6331,76 +6403,14 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
                     }
                     let (world, rig, _, meshes) = spawn_one(&look);
                     for joint in [J::ShinL, J::ShinR] {
-                        let mut bands = Vec::new();
-                        let mut support = Vec::new();
-                        for child in world
-                            .get::<Children>(rig.joint(joint).unwrap())
-                            .unwrap()
-                            .iter()
-                        {
-                            let Some(mesh) =
-                                world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0))
-                            else {
-                                continue;
-                            };
-                            let Some(VertexAttributeValues::Float32x3(pos)) =
-                                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                            else {
-                                panic!("positions");
-                            };
-                            let Some(VertexAttributeValues::Float32x4(colors)) =
-                                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-                            else {
-                                panic!("colors");
-                            };
-                            let frame = world.get::<Transform>(child).unwrap().compute_affine();
-                            let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
-                            for ids in indices.as_chunks::<3>().0 {
-                                let tri = ids.map(|i| frame.transform_point3(Vec3::from(pos[i])));
-                                let is_band = ids.iter().all(|i| {
-                                    Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2])
-                                        .normalize()
-                                        .distance(tag)
-                                        < 0.001
-                                });
-                                if is_band {
-                                    bands.push(tri);
-                                } else {
-                                    support.push(tri);
-                                }
-                            }
-                        }
+                        let (bands, support) =
+                            colored_joint_triangles(&world, &rig, &meshes, joint, tag);
                         assert!(
                             bands.len() >= 300 && support.len() > 100,
                             "positive complete geometry"
                         );
                         // Independently intersect the emitted supporting mesh, including
                         // the actual calf contour and any retained leg-armor surfaces.
-                        let radius = |at: Vec3| -> Option<f32> {
-                            let origin = Vec3::Y * at.y;
-                            let ray = at.xz().normalize();
-                            let ray = Vec3::new(ray.x, 0.0, ray.y);
-                            support
-                                .iter()
-                                .filter_map(|tri| {
-                                    let a = tri[0];
-                                    let e1 = tri[1] - a;
-                                    let e2 = tri[2] - a;
-                                    let h = ray.cross(e2);
-                                    let det = e1.dot(h);
-                                    if det.abs() < 1e-9 {
-                                        return None;
-                                    }
-                                    let s = origin - a;
-                                    let u = s.dot(h) / det;
-                                    let q = s.cross(e1);
-                                    let v = ray.dot(q) / det;
-                                    let t = e2.dot(q) / det;
-                                    (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t >= 0.0)
-                                        .then_some(t)
-                                })
-                                .reduce(f32::max)
-                        };
                         let mut intervals = Vec::new();
                         let mut minimum = f32::INFINITY;
                         let mut maximum = f32::NEG_INFINITY;
@@ -6423,7 +6433,7 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
                                     at.y > -0.4,
                                     "strap stays above the separately articulated shoe"
                                 );
-                                let r=radius(at).unwrap_or_else(|| panic!("band has no calf support at {at:?}: {model:?}/{woman}/{build}/{plate}/{joint:?}"));
+                                let r=supporting_radius(&support, at).unwrap_or_else(|| panic!("band has no calf support at {at:?}: {model:?}/{woman}/{build}/{plate}/{joint:?}"));
                                 let gap = at.xz().length() - r;
                                 minimum = minimum.min(gap);
                                 maximum = maximum.max(gap);
@@ -6461,6 +6471,65 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
             }
         }
     }
+}
+
+#[test]
+fn native_calf_bindings_are_flat_fitted_leather_straps() {
+    let color = Vec3::new(0.03, 0.08, 0.7);
+    let c = Color::srgb(color.x, color.y, color.z).to_linear();
+    let tag = Vec3::new(c.red, c.green, c.blue).normalize();
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Nymph, CreatureModel::Troll] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let mut recipe = outfit::Outfit::native(&look);
+                assert!(recipe.trimmings.calf_bindings.is_some());
+                recipe.trimmings.calf_bindings = Some(color);
+                look.outfit = Some(recipe);
+                let (world, rig, _, meshes) = spawn_one(&look);
+                for joint in [J::ShinL, J::ShinR] {
+                    let (bands, support) =
+                        colored_joint_triangles(&world, &rig, &meshes, joint, tag);
+                    assert!(
+                        bands.len() >= 200 && support.len() > 100,
+                        "positive binding geometry"
+                    );
+                    let mut min = f32::INFINITY;
+                    let mut max = f32::NEG_INFINITY;
+                    for tri in bands {
+                        for at in [
+                            tri[0],
+                            tri[1],
+                            tri[2],
+                            (tri[0] + tri[1]) * 0.5,
+                            (tri[1] + tri[2]) * 0.5,
+                            (tri[2] + tri[0]) * 0.5,
+                            (tri[0] + tri[1] + tri[2]) / 3.0,
+                        ] {
+                            let gap = at.xz().length()
+                                - supporting_radius(&support, at)
+                                    .expect("binding must have actual calf support");
+                            min = min.min(gap);
+                            max = max.max(gap);
+                        }
+                    }
+                    if min < -0.0005 || max > 0.018 {
+                        failures.push(format!(
+                            "{model:?}/{woman}/{build}/{joint:?} {min:.4}..{max:.4}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "leather straps should sit close to the calf: {failures:?}"
+    );
 }
 
 #[test]
@@ -6514,23 +6583,29 @@ fn calf_bindings_transfer_recolor_and_respect_footwear() {
                 look.outfit = Some(recipe);
                 let (world, rig, _, meshes) = spawn_one(&look);
                 for joint in [J::ShinL, J::ShinR] {
-                    let calf = joint_surface_samples_in(&world, &rig, &meshes, joint, false);
-                    assert!(calf.len() > 100, "positive supporting calf");
-                    let bands: Vec<_> = calf
-                        .iter()
-                        .filter(|(_, c)| c.normalize().distance(tag) < 0.001)
-                        .collect();
+                    let (bands, support) =
+                        colored_joint_triangles(&world, &rig, &meshes, joint, tag);
+                    assert!(support.len() > 100, "positive supporting calf");
                     if covered {
                         assert!(bands.is_empty(), "boots own the calf coverage");
                     } else {
-                        assert!(
-                            bands.len() >= 200,
-                            "explicit bindings transfer to human calf and retain their own pigment"
+                        // Count complete emitted surfaces, not deduplicated
+                        // mesh vertices: a thinner band shares more normals.
+                        // Two 16-sided, four-section bands have 128 triangles
+                        // each regardless of the final vertex sharing.
+                        assert_eq!(
+                            bands.len(),
+                            256,
+                            "both complete bindings transfer and retain their own pigment"
                         );
                         for height in [-0.3_f32, -0.36] {
-                            assert!(
-                                bands.iter().any(|(p, _)| (p.y - height).abs() < 0.011),
-                                "both binding stations retained"
+                            assert_eq!(
+                                bands
+                                    .iter()
+                                    .filter(|tri| tri.iter().all(|p| (p.y - height).abs() < 0.011))
+                                    .count(),
+                                128,
+                                "each binding station retains its complete surface"
                             );
                         }
                     }

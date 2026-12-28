@@ -3194,7 +3194,8 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 .filter(|_| barefoot && !furry)
             {
                 // The outfit owns these bindings, not the foot or leg anatomy.
-                // Resolve both against the actual calf before emission.
+                // Fit the thin leather straps over the retained calf surface;
+                // a jewelry-sized round cross-section makes them look like hoops.
                 let bindings: Vec<_> = [-0.3f32, -0.36]
                     .into_iter()
                     .filter_map(|height| {
@@ -3202,7 +3203,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                             height,
                             half_height: 0.01,
                             clearance: 0.002,
-                            radial_half: 0.01,
+                            radial_half: 0.003,
                             sides: 16,
                             sections: 4,
                         }
