@@ -903,6 +903,13 @@ impl Garter {
     }
 }
 
+/// Authored calf ornaments. Both recipes fit the same retained limb surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CalfBindings {
+    Bands { leather: Vec3 },
+    StuddedWrap { leather: Vec3, metal: Vec3 },
+}
+
 /// The small things an outfit adds, each fitted to any wearer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Trimmings {
@@ -915,9 +922,9 @@ pub(crate) struct Trimmings {
     /// Bands round the upper arms.
     pub armlets: Option<Vec3>,
     pub bracelets: Option<Vec3>,
-    /// Two fitted leather bands on an exposed, non-furry calf.
-    /// Bare-foot recipes only; footwear keeps its own calf details.
-    pub calf_bindings: Option<Vec3>,
+    /// Fitted bindings on an exposed, non-furry calf.
+    /// Bare-foot recipes only; footwear owns its own calf details.
+    pub calf_bindings: Option<CalfBindings>,
     pub earrings: Option<Earrings>,
     pub face_jewelry: Option<FaceJewelry>,
     pub horn_adornment: Option<HornAdornment>,

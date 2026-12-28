@@ -117,6 +117,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
         }
         Goblin => {
             o.head = Headwear::FoldedCap(Vec3::new(0.91, 0.79, 0.48));
+            o.trimmings.calf_bindings = Some(CalfBindings::StuddedWrap {
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.trimmings.earrings = Some(Earrings::SizedHoops {
                 metal: GILT,
                 radius: 0.025,
@@ -828,7 +832,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
         // The caster sash is the waistband, not a second layer over leather.
         belt: style != Style::Caster,
         trimmings: Trimmings {
-            calf_bindings: matches!(style, Style::Troll | Style::Nymph).then_some(LEATHER * 0.8),
+            calf_bindings: matches!(style, Style::Troll | Style::Nymph).then_some(
+                CalfBindings::Bands {
+                    leather: LEATHER * 0.8,
+                },
+            ),
             neck: (fem && style == Style::Vampire).then_some(Neck::Jewel {
                 band: DARK * 1.5,
                 gem: Vec3::new(0.72, 0.06, 0.12),

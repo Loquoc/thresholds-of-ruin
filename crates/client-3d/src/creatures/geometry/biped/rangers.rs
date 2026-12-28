@@ -122,38 +122,6 @@ fn tails(p: &mut Parts, r: V, cloth: V) {
     }
 }
 
-fn calf_binding(p: &mut Parts, b: f32, hide: V, metal: V) {
-    let at = |t: f32| -V::Y * (0.177 + t * 0.203);
-    let width = |t: f32| b * (0.078 - 0.024 * t);
-    p.matte
-        .prism(at(0.), at(1.), width(0.), width(1.), 14, hide, 0.);
-    for (t, tilt) in [(0.09, 0.), (0.47, 0.51), (0.50, -0.51), (0.91, 0.)] {
-        let axis = V::new(tilt, 1., 0.).normalize();
-        let r = width(t) + 0.008;
-        p.matte.prism(
-            at(t) - axis * 0.016,
-            at(t) + axis * 0.016,
-            r,
-            r + 0.002,
-            14,
-            hide * 1.56,
-            0.,
-        );
-        if tilt == 0. {
-            for i in 0..8 {
-                let a = i as f32 * TAU / 8.;
-                p.gold.blob(
-                    at(t) + V::new(a.cos(), 0., a.sin()) * r,
-                    V::splat(0.007),
-                    2,
-                    0.,
-                    metal,
-                );
-            }
-        }
-    }
-}
-
 pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
     let gear = &f.look.equipment;
     if gear.body.is_some() {
@@ -186,15 +154,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
             "torn-hide",
             |p| tails(p, r, cloth),
         );
-    }
-    if !elf && gear.feet.is_none() {
-        for j in [J::ShinR, J::ShinL] {
-            if let Some(parent) = kit.rig.joint(j) {
-                kit.attach(parent, Transform::IDENTITY, "studded-bindings", |p| {
-                    calf_binding(p, f.build, hide, metal)
-                });
-            }
-        }
     }
 }
 

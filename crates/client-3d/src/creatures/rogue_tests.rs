@@ -6545,6 +6545,227 @@ fn bare_feet_have_one_continuous_skin_and_keep_the_contact_envelope() {
     );
 }
 
+#[derive(Default)]
+struct CalfSurfaceLayers {
+    wrap: Vec<[Vec3; 3]>,
+    studs: Vec<[Vec3; 3]>,
+    support: Vec<[Vec3; 3]>,
+}
+
+/// Gather the actual rigid calf and its nested accessories in the shin frame,
+/// excluding the articulated foot. Distinguish the leather by a test livery.
+fn studded_calf_surfaces(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    shin: J,
+) -> CalfSurfaceLayers {
+    use bevy::{math::Affine3A, mesh::VertexAttributeValues};
+    fn visit(
+        world: &World,
+        meshes: &Assets<Mesh>,
+        entity: Entity,
+        frame: Affine3A,
+        skip: Entity,
+        layers: &mut CalfSurfaceLayers,
+    ) {
+        if entity == skip {
+            return;
+        }
+        let frame = frame * world.get::<Transform>(entity).unwrap().compute_affine();
+        if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
+            let Some(VertexAttributeValues::Float32x3(pos)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("colors")
+            };
+            let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+            for ids in indices.as_chunks::<3>().0 {
+                let triangle = ids.map(|i| frame.transform_point3(Vec3::from(pos[i])));
+                let is_color = |channel| {
+                    ids.iter().all(|i| {
+                        let c = Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2]).normalize();
+                        c.distance(channel) < 0.001
+                    })
+                };
+                if is_color(Vec3::Z) {
+                    layers.wrap.push(triangle);
+                } else if is_color(Vec3::X) {
+                    layers.studs.push(triangle);
+                } else {
+                    layers.support.push(triangle);
+                }
+            }
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            for child in children.iter() {
+                visit(world, meshes, child, frame, skip, layers);
+            }
+        }
+    }
+    let foot = if shin == J::ShinL { J::FootL } else { J::FootR };
+    let skip = rig.joint(foot).unwrap();
+    let mut layers = CalfSurfaceLayers::default();
+    for child in world
+        .get::<Children>(rig.joint(shin).unwrap())
+        .unwrap()
+        .iter()
+    {
+        visit(world, meshes, child, Affine3A::IDENTITY, skip, &mut layers);
+    }
+    layers
+}
+
+#[test]
+fn native_studded_calf_wraps_follow_the_retained_shin() {
+    use tor_protocol::livery::{Livery, Rgb};
+    let colors = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Goblin, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            })
+            .liveried(Some(colors));
+            let (world, rig, _, meshes) = spawn_one(&look);
+            for shin in [J::ShinL, J::ShinR] {
+                let CalfSurfaceLayers {
+                    wrap,
+                    studs,
+                    support,
+                } = studded_calf_surfaces(&world, &rig, &meshes, shin);
+                assert!(
+                    wrap.len() > 100 && studs.len() > 100 && support.len() > 100,
+                    "positive wrap, stud and calf geometry: {woman}/{build}/{shin:?}: {} {} {}",
+                    wrap.len(),
+                    studs.len(),
+                    support.len()
+                );
+                let mut min = f32::INFINITY;
+                let mut max = f32::NEG_INFINITY;
+                for height in [-0.205, -0.235, -0.265, -0.295, -0.325, -0.355] {
+                    for angle in 0..32 {
+                        let t = angle as f32 * std::f32::consts::TAU / 32.0;
+                        let ray = Vec3::new(t.sin(), height, t.cos());
+                        let outer = supporting_radius(&wrap, ray).expect("complete wrap shell");
+                        let skin =
+                            supporting_radius(&support, ray).expect("actual supporting calf");
+                        min = min.min(outer - skin);
+                        max = max.max(outer - skin);
+                    }
+                }
+                println!("wrap contact {woman}/{build}/{shin:?}: {min:.4}..{max:.4}");
+                if min < -0.001 || max > 0.035 {
+                    failures.push(format!("{woman}/{build}/{shin:?}: {min:.4}..{max:.4}"));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "studded wrap must fit the actual calf: {failures:?}"
+    );
+}
+
+#[test]
+fn studded_calf_wraps_are_wearer_independent_and_own_only_the_calf_slot() {
+    use outfit::{BodyItem, CalfBindings, Feet, Legs, Pigment};
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    for (model, woman) in [(CreatureModel::Goblin, true), (CreatureModel::Human, false)] {
+        let mut look =
+            Look::preview_adjusted(model, 42, |v| v.woman = woman).liveried(Some(livery));
+        let mut recipe = outfit::Outfit::native(&look);
+        if model == CreatureModel::Goblin {
+            assert!(matches!(
+                recipe.trimmings.calf_bindings,
+                Some(CalfBindings::StuddedWrap { .. })
+            ));
+        }
+        recipe.trimmings.calf_bindings = Some(CalfBindings::StuddedWrap {
+            leather: Vec3::Z,
+            metal: Vec3::X,
+        });
+        recipe.feet = Feet::Bare(Pigment::Skin(1.0));
+        recipe.legs = Legs::Bare(Pigment::Skin(1.0));
+        look.outfit = Some(recipe);
+        let mut stripped_recipe = recipe;
+        stripped_recipe.trimmings.calf_bindings = None;
+        let mut boots = Equipment::default();
+        boots.select("boots").unwrap();
+        for gear in [
+            Equipment::default(),
+            Equipment {
+                body: Some(BodyItem::SteelBreastplate),
+                ..default()
+            },
+            Equipment {
+                body: Some(BodyItem::SplintMail),
+                ..default()
+            },
+            Equipment {
+                body: Some(BodyItem::BandedMail),
+                ..default()
+            },
+            Equipment {
+                body: Some(BodyItem::PlateMail),
+                ..default()
+            },
+            boots,
+        ] {
+            let dressed = look.clone().equipped(gear);
+            let covered = gear.feet.is_some() || gear.body.is_some_and(BodyItem::articulated_limbs);
+            assert_eq!(
+                outfit::Outfit::worn(&dressed)
+                    .trimmings
+                    .calf_bindings
+                    .is_none(),
+                covered
+            );
+            let mut stripped = dressed.clone();
+            stripped.outfit = Some(stripped_recipe);
+            let (world, rig, _, meshes) = spawn_one(&dressed);
+            let (bare_world, bare_rig, _, bare_meshes) = spawn_one(&stripped);
+            for shin in [J::ShinL, J::ShinR] {
+                let a = studded_calf_surfaces(&world, &rig, &meshes, shin);
+                let b = studded_calf_surfaces(&bare_world, &bare_rig, &bare_meshes, shin);
+                if covered {
+                    assert_eq!(a.wrap, b.wrap, "leg armor or footwear covers calf leather");
+                    assert_eq!(a.studs, b.studs, "leg armor or footwear covers studs");
+                    assert_eq!(
+                        a.support, b.support,
+                        "covering gear surface remains identical"
+                    );
+                } else {
+                    assert!(
+                        a.wrap.len() > 100 && a.studs.len() > 100,
+                        "native or transferred wrap stays with bare calf under torso equipment"
+                    );
+                    assert!(
+                        b.wrap.is_empty() && b.studs.is_empty(),
+                        "removing trimmings removes both layers"
+                    );
+                    assert_eq!(a.support, b.support, "retained skin is unchanged");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn native_calf_bindings_are_flat_fitted_leather_straps() {
     let color = Vec3::new(0.03, 0.08, 0.7);
@@ -6560,7 +6781,8 @@ fn native_calf_bindings_are_flat_fitted_leather_straps() {
                 });
                 let mut recipe = outfit::Outfit::native(&look);
                 assert!(recipe.trimmings.calf_bindings.is_some());
-                recipe.trimmings.calf_bindings = Some(color);
+                recipe.trimmings.calf_bindings =
+                    Some(outfit::CalfBindings::Bands { leather: color });
                 look.outfit = Some(recipe);
                 let (world, rig, _, meshes) = spawn_one(&look);
                 for joint in [J::ShinL, J::ShinR] {
@@ -6643,7 +6865,8 @@ fn calf_bindings_transfer_recolor_and_respect_footwear() {
                 );
                 let mut recipe = outfit::Outfit::native(&look);
                 recipe.trimmings = outfit::Trimmings::NONE;
-                recipe.trimmings.calf_bindings = Some(color);
+                recipe.trimmings.calf_bindings =
+                    Some(outfit::CalfBindings::Bands { leather: color });
                 recipe.legs = if bare_leg {
                     outfit::Legs::Bare(outfit::Pigment::Skin(1.0))
                 } else {

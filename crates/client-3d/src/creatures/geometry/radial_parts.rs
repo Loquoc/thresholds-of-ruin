@@ -105,6 +105,42 @@ impl RadialBandProfile {
         color: Vec3,
         edge: Option<Vec3>,
     ) {
+        // Analytic and mesh-backed recipes use the same closed band topology.
+        let _ = self.emit_with(b, color, edge, |height, angle| {
+            Some([
+                self.point(support, height, angle, false),
+                self.point(support, height, angle, true),
+            ])
+        });
+    }
+
+    /// Fit a closed band to retained emitted triangles in their local frame.
+    /// No nominal radius fallback; a missing support row rejects the band.
+    pub fn resolve_mesh(&self, support: &Builder, color: Vec3) -> Option<Builder> {
+        let support = band_support_window(
+            &[support],
+            self.heights.min_element() - self.tilt.abs(),
+            self.heights.max_element() + self.tilt.abs(),
+        );
+        let mut band = Builder::default();
+        self.emit_with(&mut band, color, None, |height, angle| {
+            let outward = Vec3::new(angle.sin(), 0.0, angle.cos());
+            let radius = outermost_layer_radius(&[&support], Vec3::Y * height, outward)?;
+            // Reserve the inradius for the intervening planar facets.
+            let inner = Vec3::Y * height
+                + outward * (radius / (PI / self.sides.max(3) as f32).cos() + self.clearance);
+            Some([inner, inner + outward * self.thickness])
+        })?;
+        Some(band)
+    }
+
+    fn emit_with(
+        &self,
+        b: &mut Builder,
+        color: Vec3,
+        edge: Option<Vec3>,
+        point: impl Fn(f32, f32) -> Option<[Vec3; 2]>,
+    ) -> Option<()> {
         let sides = self.sides.max(3);
         let rows = self.rows.max(1);
         let rings: Vec<_> = (0..=rows)
@@ -115,14 +151,11 @@ impl RadialBandProfile {
                     .map(|k| {
                         let angle = k as f32 * TAU / sides as f32;
                         let height = height + self.tilt * angle.sin();
-                        [
-                            self.point(support, height, angle, false),
-                            self.point(support, height, angle, true),
-                        ]
+                        point(height, angle)
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Option<Vec<_>>>()
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()?;
         let mut quad = |points: [Vec3; 4], facing: Vec3, color: Vec3| {
             let inside = points.iter().copied().sum::<Vec3>() * 0.25 - facing * 0.01;
             b.tri_out([points[0], points[1], points[2]], inside, color);
@@ -163,6 +196,7 @@ impl RadialBandProfile {
                 );
             }
         }
+        Some(())
     }
 }
 

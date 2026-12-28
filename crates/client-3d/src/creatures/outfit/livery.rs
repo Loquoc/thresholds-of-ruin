@@ -340,7 +340,18 @@ fn dye_trimmings(
     }
     tint(&mut pieces.armlets, trim);
     tint(&mut pieces.bracelets, trim);
-    tint(&mut pieces.calf_bindings, leather);
+    if let Some(binding) = &mut pieces.calf_bindings {
+        match binding {
+            CalfBindings::Bands { leather: color } => *color = leather.unwrap_or(*color),
+            CalfBindings::StuddedWrap {
+                leather: color,
+                metal,
+            } => {
+                *color = leather.unwrap_or(*color);
+                *metal = trim.unwrap_or(*metal);
+            }
+        }
+    }
     if let Some(earrings) = &mut pieces.earrings {
         match earrings {
             Earrings::GemDrops { metal, gem } => {

@@ -178,7 +178,7 @@ impl GearPiece {
                     result.merge(Claims::new(
                         &[ArmPlate, ThighPlate, KneePlate],
                         &[Cuffs],
-                        &[ForearmCloth],
+                        &[ForearmCloth, CalfBindings],
                     ));
                 } else if body.bracer().is_some() {
                     result.merge(Claims::new(&[Cuffs], &[Cuffs], &[]));
@@ -206,7 +206,7 @@ impl GearPiece {
                 result
             }
             Self::Hands(_) => Claims::new(&[Hands], &[Hands], &[]),
-            Self::Feet(_) => Claims::new(&[Feet], &[Feet], &[BootTrim]),
+            Self::Feet(_) => Claims::new(&[Feet], &[Feet], &[BootTrim, CalfBindings]),
             Self::Back(item) => match item {
                 BackItem::TravelCloak => Claims::new(&[Cape], &[Cape], &[]),
                 BackItem::Appearance(kind) => match kind.recipe().cut {
@@ -496,6 +496,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(BootTrim) {
         o.trimmings.boot_tops = None;
+    }
+    if removed.has(CalfBindings) {
+        o.trimmings.calf_bindings = None;
     }
     if removed.has(Cape) {
         o.cloak = None;

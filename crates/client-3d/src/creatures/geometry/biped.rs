@@ -3188,33 +3188,12 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                     }
                 }
             }
-            if let Some(color) = outfit
+            if let Some(binding) = outfit
                 .trimmings
                 .calf_bindings
-                .filter(|_| barefoot && !furry)
+                .filter(|_| barefoot && !furry && outfit.legs != Legs::Plate)
             {
-                // The outfit owns these bindings, not the foot or leg anatomy.
-                // Fit the thin leather straps over the retained calf surface;
-                // a jewelry-sized round cross-section makes them look like hoops.
-                let bindings: Vec<_> = [-0.3f32, -0.36]
-                    .into_iter()
-                    .filter_map(|height| {
-                        radial_parts::RoundedBandProfile {
-                            height,
-                            half_height: 0.01,
-                            clearance: 0.002,
-                            radial_half: 0.003,
-                            sides: 16,
-                            sections: 4,
-                        }
-                        .resolve_layers(p, color, None)
-                    })
-                    .collect();
-                for binding in bindings {
-                    for triangle in binding.surface_triangles() {
-                        p.satin.tri(triangle, color);
-                    }
-                }
+                accessory_parts::calf_bindings(p, binding);
             } else if boots.is_some_and(|boots| boots.cuffed) {
                 let (radius, thickness) = (boot_shape.cuff_radius, boot_shape.cuff_thickness);
                 if let Some(shaft) = &figure.native_shaft {
