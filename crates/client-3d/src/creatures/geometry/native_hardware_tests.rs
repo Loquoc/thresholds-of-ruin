@@ -136,3 +136,81 @@ fn leaf_bodice_pins_contact_the_composed_support_and_remain_exposed() {
         }
     }
 }
+
+#[test]
+fn sewn_leaf_bodices_follow_the_composed_garment_surface() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Nymph, CreatureModel::Human] {
+        for woman in [false, true] {
+            if model == CreatureModel::Human && !woman {
+                continue;
+            }
+            for build in 0..3 {
+                let mut look = Look::with_choice(
+                    model,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                if model == CreatureModel::Human {
+                    look = look.dressed(Wardrobe::Druid);
+                }
+                let body = HumanoidBody::resolve(&look);
+                let figure = Figure::resolve(body, &look);
+                let skin = figure.body_support();
+                let garment = torso_layer_support(
+                    &skin,
+                    figure
+                        .native_plate
+                        .as_ref()
+                        .or(figure.shell_shape.as_ref())
+                        .unwrap_or(&skin),
+                );
+                let neckline = NecklineCut::resolve(figure.outfit.bodice.cut, body);
+                let mut parts = Parts::default();
+                ornament_parts::emit(
+                    &mut parts,
+                    figure.outfit.torso_ornament.expect("leaf ornament"),
+                    body,
+                    &garment,
+                    &skin,
+                    ornament_parts::Fit {
+                        neckline,
+                        ..default()
+                    },
+                );
+                let triangles: Vec<_> = parts.matte.surface_triangles().collect();
+                assert!(!triangles.is_empty());
+                let distances: Vec<_> = triangles
+                    .iter()
+                    .flat_map(|tri| {
+                        let [a, b, c] = *tri;
+                        [
+                            a,
+                            b,
+                            c,
+                            (a + b) * 0.5,
+                            (b + c) * 0.5,
+                            (c + a) * 0.5,
+                            (a + b + c) / 3.0,
+                        ]
+                    })
+                    .map(|p| garment.distance(p))
+                    .collect();
+                let min = distances.iter().copied().fold(f32::INFINITY, f32::min);
+                let max = distances.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let hidden = distances.iter().filter(|&&d| d < -0.005).count();
+                let proud = distances.iter().filter(|&&d| d > 0.020).count();
+                eprintln!("{model:?}/{woman}/{build}: triangles={} min={min:.4} max={max:.4} buried={hidden}/{} proud={proud}",
+                    triangles.len(), distances.len());
+                if max > 0.020 || hidden > distances.len() / 10 || min > 0.006 {
+                    failures.push(format!("{model:?}/{woman}/{build}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "sewn leaf fit failures: {failures:?}");
+}
