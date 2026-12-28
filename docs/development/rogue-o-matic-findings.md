@@ -4262,6 +4262,17 @@ and took 7 Amulets against 5. Runs from a medusa or jabberwock ended in death ab
 As with [the climbs from rattlesnakes](#climbing-away-from-a-rattlesnake-at-the-stairs), the players who
 ran were mostly the ones for whom the fight already looked worse.
 
+### Testing unknown wands in easy fights
+
+The bot tests an unknown wand when a monster stands a few squares off in a clear line, or when it is nearly
+dead. Many wands were carried past dozens of healthy fights first. Of 59 tests made below half Health in 480
+games, 54 were followed by death within 60 actions.
+
+A trial also tested an unknown wand beside a lone monster, given at least three quarters Health and a fight
+expected to cost at most 30% of it. Over 480 games, 138 of them replayed because the rule could act there, the
+tests below half Health fell to 46. The mean floor changed by −0.01 ± 0.06, and both versions won 5 games. The rule was not
+kept. Knowing the wand sooner was not what those players lacked.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
