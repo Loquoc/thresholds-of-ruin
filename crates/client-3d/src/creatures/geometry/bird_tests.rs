@@ -263,12 +263,7 @@ fn emu_crest_vane_roots_are_seated_on_the_rendered_skull() {
     for look in looks() {
         let (world, rig, _, meshes) = spawn_one(&look);
         let head = rig.joint(J::Head).unwrap();
-        let skull = direct_points(
-            &world,
-            &meshes,
-            head,
-            Some(Pigment::Sculpted(look.cloth)),
-        );
+        let skull = direct_points(&world, &meshes, head, Some(Pigment::Sculpted(look.cloth)));
         // The exact crest pigment belongs to the inserted feather caps.
         // The tapered vanes have their own graduated pigment past the roots.
         let roots = direct_points(

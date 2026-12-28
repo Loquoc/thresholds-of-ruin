@@ -4885,6 +4885,17 @@ class Native3DProcesses(ProcessTestCase):
                         f"the undisclosed background should stay dark: {distant}")
 
     def _native_window(self, client, *, expected_title="Thresholds of Ruin \u2014 3D prototype"):
+        # The window appears a few frames after the first settled picture,
+        # which can take seconds on a software renderer.
+        deadline = time.monotonic() + 30
+        while not (windows := self._visible_windows(client, expected_title)):
+            self.assertIsNone(client.child.poll(), "the client ended before showing its window")
+            self.assertLess(time.monotonic(), deadline, "the client never showed its window")
+            time.sleep(0.05)
+        self.assertEqual(len(windows), 1, "native input needs the client's unique game window")
+        return windows[0]
+
+    def _visible_windows(self, client, expected_title):
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
@@ -4908,13 +4919,15 @@ class Native3DProcesses(ProcessTestCase):
                         handles.append(hwnd)
                 return True
             user32.EnumWindows(find, 0)
-            self.assertEqual(len(handles), 1, "native input needs the client's unique game window")
-            return handles[0]
-        windows = subprocess.check_output([
-            "xdotool", "search", "--onlyvisible", "--pid", str(client.child.pid),
-        ], text=True, timeout=10).split()
-        self.assertEqual(len(windows), 1, "native input needs the client's own window")
-        return windows[0]
+            return handles
+        try:
+            return subprocess.check_output([
+                "xdotool", "search", "--onlyvisible", "--pid", str(client.child.pid),
+            ], text=True, timeout=10).split()
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:  # Nothing matches yet.
+                return []
+            raise
 
     def fallback_package(self):
         package = self.directory / "fallback-models"

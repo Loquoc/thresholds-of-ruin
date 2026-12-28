@@ -2350,6 +2350,7 @@ pub(crate) use geometry::{
 };
 pub(crate) mod detail;
 pub(crate) mod loading;
+pub(crate) use detail::{pack_shading, rigid::joined};
 pub(crate) use hair_budget::HairSolving;
 pub(crate) use outfit::Equipment;
 pub use outfit::Wardrobe;

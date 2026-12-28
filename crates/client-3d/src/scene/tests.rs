@@ -343,6 +343,39 @@ fn a_save_warning_does_not_unlock_the_scene_before_the_refusal_and_readiness() {
 }
 
 #[test]
+fn a_save_refusal_drops_the_action_waiting_behind_it() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, mut sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.has_control = true;
+        fixture.0.can_act = true;
+    }
+    update(&mut app);
+    let world = app.world_mut();
+    let ask = |world: &mut World| {
+        world.resource_scope(|world, mut game: Mut<Game>| {
+            game.send(world.resource::<Net>(), Cmd::Wait)
+        })
+    };
+    assert!(ask(world));
+    assert!(matches!(sent.try_recv().unwrap().command, Cmd::Wait));
+    assert!(!ask(world));
+    assert!(world.resource::<Game>().queued.is_some());
+
+    let refusal = "Still saving. That action didn't start.";
+    events.send(NetEvent::SaveRefused(refusal.into())).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    world.run_system_once(crate::queued_input::flush).unwrap();
+    assert!(sent.try_recv().is_err(), "only a new tap may try again");
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, refusal);
+    assert!(ask(world), "a new tap is sent at once");
+}
+
+#[test]
 fn delays_before_or_after_a_real_failure_keep_its_reason_visible() {
     use bevy::ecs::system::RunSystemOnce;
     use tor_client_common::compositor::Silence;
@@ -566,6 +599,7 @@ fn app(model: CreatureModel) -> App {
             mixed_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
+            atlas: None,
         })
         .add_systems(Update, (project, creatures::loading::poll).chain());
     app
@@ -846,6 +880,55 @@ fn project_terrain(
         &mut cave_materials,
         &view.0,
     );
+    // Settle the rock at once; spreading it over frames has its own test.
+    publish_chunks(
+        &mut commands,
+        &mut game,
+        &mut palette,
+        &mut meshes,
+        &mut cave_materials,
+        usize::MAX,
+    );
+}
+
+#[test]
+fn a_newly_seen_room_is_meshed_over_several_frames_nearest_first() {
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    update(&mut app);
+    let chunk = |n: i32| IVec3::new(n * crate::cave::CHUNK, 0, 0);
+    let mut game = app.world_mut().resource_mut::<Game>();
+    for n in 0..40 {
+        game.cave.solids.insert(
+            chunk(n),
+            Solid {
+                seen: true,
+                lit: true,
+                key: n as u64,
+            },
+        );
+        game.pending_chunks.insert(IVec3::new(n, 0, 0));
+    }
+    let mut stream = Schedule::default();
+    stream.add_systems(stream_chunks);
+    let mut waiting = 40;
+    let mut frames = 0;
+    while waiting > 0 {
+        stream.run(app.world_mut());
+        let game = app.world().resource::<Game>();
+        let left = game.pending_chunks.len();
+        assert!((1..=8).contains(&(waiting - left)), "one bounded batch");
+        // Everything still waiting lies beyond everything already meshed.
+        assert!(game
+            .pending_chunks
+            .iter()
+            .all(|chunk| chunk.x >= 40 - left as i32));
+        waiting = left;
+        frames += 1;
+    }
+    assert!(frames >= 5);
+    stream.run(app.world_mut());
+    assert!(app.world().resource::<Game>().pending_chunks.is_empty());
 }
 
 #[test]

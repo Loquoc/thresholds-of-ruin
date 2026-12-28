@@ -104,16 +104,22 @@ fn lock_with_radii(
     b.tube_framed(path, radii, 10, paint, Some(across));
 }
 
-/// Paint a soft crest into the existing rings. Taper the sheen away at both
-/// ends so each closed cap and its rim agree even on very dark hair.
+/// Comb a lock with the vertices its rings already have: dark at the root,
+/// streaked along its length, bright where it crests. Everything tapers away at
+/// both ends so each closed cap and its rim agree even on very dark hair.
 pub(super) fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
-    let sheen = color * 0.12 + Vec3::splat(0.025);
+    let sheen = color * 0.14 + Vec3::splat(0.02);
+    let tangent = (path[1] - path[0]).normalize_or(Vec3::Y);
     lock_with_radii(b, path, radii, &|outward, at, along| {
         let crest = 4.0 * along * (1.0 - along);
-        let facing = outward
-            .dot((at - SKULL_CENTER).normalize_or_zero())
-            .max(0.0);
-        color * (0.86 + 0.10 * crest) + sheen * (crest * facing * facing)
+        let radial = (at - SKULL_CENTER).normalize_or_zero();
+        let facing = outward.dot(radial).max(0.0);
+        // One dark and one light strand for every two sides of the ring.
+        let turn = outward
+            .dot(tangent.cross(radial))
+            .atan2(outward.dot(radial));
+        let strand = (turn * 5.0).cos();
+        color * (0.86 + 0.11 * crest + 0.06 * crest * strand) + sheen * (crest * facing * facing)
     });
 }
 
