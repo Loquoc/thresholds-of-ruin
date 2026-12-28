@@ -2516,6 +2516,43 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertTrue(trials.can_spend_charge(replace(first, charges=1)))
         self.assertFalse(trials.can_spend_charge(replace(first, charges=0)))
 
+    def test_a_resisted_unknown_wand_keeps_its_charges_and_is_tried_again_only_in_desperation(self):
+        from tor_client_bot import AbilityOutcome, OutgoingAbility, Result, Zap
+
+        queued = Result.from_reply({"status": "confirmed", "receipt": {
+            "type": "admitted", "actor": 1, "branch": "game", "intention": "zap", "phase": "queued"}})
+        wand = {"id": "w", "name": "zinc wand", "class": "wand", "identified": False, "quantity": 1}
+        foe = {"id": "g", "name": "griffin", "position": cell("foe", 1)["position"]}
+
+        def picture(tick):
+            return player_turn(
+                [cell("here"), cell("foe", 1)], actors=[foe], hostiles=["g"], inventory=[wand], tick=tick,
+                interactions={"inventory": [{"item": "w", "zappable": True, "device_activation": "direction"}]})
+
+        def struck(outcome):
+            return [OutgoingAbility("g", None, outcome, None)]
+
+        # What the player saw, whether the wand still has charges, and whether it is worth another try.
+        for outgoing, charged, repeat in (
+                (struck(AbilityOutcome.UNAFFECTED), True, True),
+                (struck(AbilityOutcome.APPLIED), True, False),
+                ([], False, False)):
+            with self.subTest(outgoing=outgoing):
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                turn = picture(0)
+                device = turn.devices[0]
+                player.wand_trials.admitted(device, experiment=True, receipt=queued, tick=0)
+                turn = picture(100)
+                player.wand_trials.observe(turn, outgoing)
+                self.assertEqual(player.wand_trials.can_spend_charge(device), charged)
+                self.assertFalse(player.wand_trials.can_experiment(device))
+                self.assertEqual(isinstance(player.try_desperate_wand(turn, turn.hostiles), Zap), repeat)
+                if repeat:
+                    # A second zap that visibly works ends the retries: it was not one of the obvious rescues.
+                    player.wand_trials.admitted(device, experiment=True, receipt=queued, tick=100)
+                    player.wand_trials.observe(picture(200), struck(AbilityOutcome.APPLIED))
+                    self.assertIsNone(player.try_desperate_wand(turn, turn.hostiles))
+
     def test_readies_a_weapon_before_experimenting_with_an_unknown_potion(self):
         mace = {"id": "mace", "identity": "item.weapon.mace", "class": "weapon", "name": "mace",
                 "quantity": 1, "identified": True}

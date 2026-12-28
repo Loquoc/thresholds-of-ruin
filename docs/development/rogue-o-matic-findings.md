@@ -4291,6 +4291,21 @@ those 67 games with each suit's protection in the report explained the count: in
 had been measured and gave no more than the worn suit, and only 8 held one never tried on. The bot was
 right to leave most of them in the pack.
 
+### Wands written off after a monster resisted them
+
+Several wands never name themselves when zapped. The player still sees the zap reach its target, and whether
+the target was affected. The bot ignored such an unnamed effect, took the wand to be empty and never used it
+again. More than half of the unnamed effects seen in 480 games were resisted, so many of those wands may
+still have held charges.
+
+An unnamed effect now proves that the wand held a charge. If the target resisted, the bot may zap the same
+wand again, but only when a blow could be fatal and it has no untried wand.
+
+This corrects a mistake and is not a proven gain. Over 480 games, 96 of them replayed because an unnamed
+effect was seen, the mean floor changed by +0.01 ± 0.02. Play changed in 35 games: 7 went deeper, 3 less deep
+and 25 ended on the same floor. Of 51 repeated zaps, 3 affected the target, 7 were resisted and 41 showed no
+effect. By the time the rule acts, one more zap rarely saves the player.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

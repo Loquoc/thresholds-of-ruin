@@ -3950,3 +3950,7 @@ Tests of descending used an empty landing. The new regression puts a monster on 
 A sixteenth [repeated one failing step until the action budget ran out](rogue-o-matic-findings.md#a-step-that-is-accepted-and-then-fails).
 Tests covered a step refused before admission, and none covered one that was admitted and then failed. A paired
 trial exposed it, not a test. The new regression checks both a failure in no time and one that took time.
+
+A seventeenth [wrote off unidentified wands that a monster had resisted](rogue-o-matic-findings.md#wands-written-off-after-a-monster-resisted-them).
+Tests covered wands that named themselves and wands that did nothing, and none covered an effect shown without
+a name. The new regression checks a resisted effect, and that the wand is tried again only in desperation.

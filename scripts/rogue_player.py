@@ -1544,7 +1544,8 @@ class Adventurer:
 
     def try_desperate_wand(self, turn: Turn, foes: Iterable[Creature]) -> Zap | None:
         """When facing a lethal melee hit, gamble an unidentified wand against an adjacent threat."""
-        device = next((wand for wand in turn.devices if self.wand_trials.can_experiment(wand)), None)
+        device = next((wand for wand in turn.devices if self.wand_trials.can_experiment(wand)), None) or next(
+            (wand for wand in turn.devices if self.wand_trials.can_repeat(wand)), None)
         if device is None:
             return None
         ranked = sorted(foes, key=self.opponents.damage_estimate, reverse=True)
