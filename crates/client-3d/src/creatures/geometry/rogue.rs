@@ -445,16 +445,26 @@ const TOPKNOT_SCALP_RADII: Vec3 = Vec3::new(0.104, 0.093, 0.109);
 const TOPKNOT_TIE: Vec3 = Vec3::new(0.0, 0.31, -0.08);
 const TOPKNOT_TIE_RADII: Vec3 = Vec3::new(0.04, 0.035, 0.04);
 
-fn authored_topknot_crown(p: &mut Parts, l: &Look, style: TopknotStyle) {
-    let c = hair_color(l);
-    // Close-cropped stubble over the crown and sides.
-    p.matte.blob(
+/// Shaved hair has a soft transition into exposed skin, rather than a
+/// uniform cap with an abrupt hairline over the forehead and temples.
+fn topknot_scalp_pigment(skin: Vec3, hair: Vec3, radial: Vec3) -> Vec3 {
+    let stubble = hair.lerp(skin, 0.55);
+    skin.lerp(stubble, pigment_edge(radial.y, 0.20, 0.45))
+}
+
+fn topknot_scalp(b: &mut Builder, skin: Vec3, hair: Vec3) {
+    b.blob_painted(
         TOPKNOT_SCALP_CENTER,
         TOPKNOT_SCALP_RADII,
         2,
         0.0,
-        c.lerp(l.skin, 0.55),
+        &|radial, _| topknot_scalp_pigment(skin, hair, radial),
     );
+}
+
+fn authored_topknot_crown(p: &mut Parts, l: &Look, style: TopknotStyle) {
+    let c = hair_color(l);
+    topknot_scalp(&mut p.matte, l.skin, c);
     topknot_crest(&mut p.matte, c, style);
     p.matte.blob(TOPKNOT_TIE, TOPKNOT_TIE_RADII, 1, 0.0, c);
     p.matte.torus(
@@ -4361,6 +4371,41 @@ mod limb_parts_tests {
 #[cfg(test)]
 mod topknot_fit_tests {
     use super::*;
+
+    #[test]
+    fn shaved_scalp_retains_the_crown_and_fades_to_skin_without_new_geometry() {
+        for (model, woman) in [
+            (CreatureModel::Hobgoblin, true),
+            (CreatureModel::Orc, true),
+            (CreatureModel::Orc, false),
+            (CreatureModel::Troll, true),
+            (CreatureModel::Troll, false),
+        ] {
+            let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+            let hair = hair_color(&look);
+            let crown = hair.lerp(look.skin, 0.55);
+            let at = |y: f32| {
+                topknot_scalp_pigment(
+                    look.skin,
+                    hair,
+                    Vec3::new((1.0 - y * y).sqrt(), y, 0.0),
+                )
+            };
+            assert_eq!(at(-1.0), look.skin);
+            assert!(at(1.0).distance(crown) < 1e-6);
+            assert!(at(-0.1).distance(look.skin) < at(0.3).distance(look.skin));
+            assert!(at(0.3).distance(look.skin) < crown.distance(look.skin));
+            let mut old = Builder::default();
+            old.blob(TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII, 2, 0.0, crown);
+            let mut fitted = Builder::default();
+            topknot_scalp(&mut fitted, look.skin, hair);
+            assert_eq!(
+                old.surface_triangles().collect::<Vec<_>>(),
+                fitted.surface_triangles().collect::<Vec<_>>(),
+                "{model:?}: pigment must not change the hair silhouette"
+            );
+        }
+    }
 
     #[test]
     fn topknot_crest_cap_fans_are_buried_at_both_ends() {
