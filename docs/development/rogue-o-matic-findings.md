@@ -4206,7 +4206,7 @@ these seeds have judged several other ideas, so the true gain may be smaller tha
 
 ### Monsters beside the player on a new floor
 
-In about a quarter of first arrivals on floors 2 to 11 (718 of 2,819), the first picture already showed a
+In about a quarter of first arrivals on floors 2 to 11 (718 of 2,822), the first picture already showed a
 monster beside the player. Three explanations were checked:
 
 - **Followers:** mostly not. In 60 games where the bot waited two turns on the stairs before going down, the
