@@ -609,9 +609,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     if look.wardrobe == Wardrobe::Native {
         match look.model {
             CreatureModel::Imp => miner::attach(kit, &figure, hips),
-            CreatureModel::Goblin | CreatureModel::DarkElf => {
-                rangers::attach(kit, &figure, hips, torso)
-            }
+            CreatureModel::Goblin | CreatureModel::DarkElf => rangers::attach(kit, &figure, hips),
             _ => {}
         }
     }

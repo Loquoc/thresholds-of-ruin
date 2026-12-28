@@ -282,6 +282,13 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *ring = trim.unwrap_or(*ring);
             tint(shoulder_straps, leather);
         }
+        Some(TorsoOrnament::CrossStraps {
+            leather: strap,
+            metal,
+        }) => {
+            *strap = leather.unwrap_or(*strap);
+            *metal = trim.unwrap_or(*metal);
+        }
         Some(TorsoOrnament::RivetedVest { strap, rivets }) => {
             *strap = leather.unwrap_or(*strap);
             *rivets = dye.metal.map_or(*rivets, metal);

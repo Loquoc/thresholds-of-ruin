@@ -86,7 +86,7 @@ mod royal_parts;
 mod shoulder_strap_tests;
 mod sleeve_parts;
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 #[cfg(test)]
 mod tricorn_tests;
 pub(super) mod veil;

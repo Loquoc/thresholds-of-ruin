@@ -82,7 +82,7 @@ fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 }
 
 /// Independent closest-point distance to an actual emitted triangle.
-pub(super) fn triangle_distance(p: Vec3, tri: [Vec3; 3]) -> f32 {
+pub(in crate::creatures) fn triangle_distance(p: Vec3, tri: [Vec3; 3]) -> f32 {
     let [a, b, c] = tri;
     let n = (b - a).cross(c - a);
     let edges = [(a, b), (b, c), (c, a)];

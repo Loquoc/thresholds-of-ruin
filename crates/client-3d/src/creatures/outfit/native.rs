@@ -15,6 +15,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
         ring: brass,
         shoulder_straps,
     };
+    let cross_straps = TorsoOrnament::CrossStraps {
+        leather: LEATHER * 0.65,
+        metal: GILT,
+    };
     let points = |count, depth| Hem::Points { count, depth };
     o.bodice.edge = l.trim;
     match l.model {
@@ -132,6 +136,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.support = Support::Structured;
             o.bodice.cut = Neckline::Closed;
             if l.v.woman {
+                o.torso_ornament = Some(cross_straps);
                 o.bodice.cover = Cover::Bikini;
             } else {
                 o.bodice.cover = Cover::Bare;
@@ -243,6 +248,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = brass;
             o.bodice.support = Support::Structured;
             if l.v.woman {
+                o.torso_ornament = Some(cross_straps);
                 o.bodice.straps = Straps::Sweetheart;
                 o.bodice.cut = Neckline::Plunge {
                     depth: 0.94,

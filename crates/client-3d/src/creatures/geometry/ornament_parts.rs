@@ -70,6 +70,73 @@ pub(super) fn high_collar_support(body: HumanoidBody) -> Sculpt {
     collar
 }
 
+/// Seat both shoulder bindings and their metal hardware on the retained
+/// torso surface. The recipe can be transferred to another wearer.
+fn cross_straps(p: &mut Parts, body: HumanoidBody, shape: &Sculpt, hide: Vec3, metal: Vec3) {
+    let leather_surface = atop_ribbon(BODICE_BINDING_CLEARANCE);
+    for side in [-1., 1.] {
+        let shoulder = Vec2::new(body.shoulder(side).x * 0.68, 0.52);
+        let (ring, front_end, back_end) = body.bust.map_or_else(
+            || {
+                let x = shoulder.x * 0.85;
+                (Vec2::new(x, 0.42), 0.35, 0.30)
+            },
+            |bust| {
+                let (c, r) = bust.mass(side, 0.);
+                (
+                    Vec2::new(c.x + side * r.x * 0.33, c.y + 0.068),
+                    c.y,
+                    bust.fold + 0.019,
+                )
+            },
+        );
+        let strap = [
+            (shoulder, 0.021),
+            (ring, 0.018),
+            (Vec2::new(ring.x, front_end), 0.015),
+        ];
+        let front = FittedStrap::fit(
+            shape,
+            &strap,
+            true,
+            leather_surface,
+            StrapEdgePolicy::EndUnsupportedRows,
+        );
+        front.emit(&mut p.matte, hide * 1.3, true);
+        let back = [
+            (shoulder, 0.017),
+            (Vec2::new(side * 0.088, 0.451), 0.015),
+            (Vec2::new(0., 0.371), 0.015),
+            (Vec2::new(-side * 0.085, back_end), 0.014),
+        ];
+        fitted_ribbon(
+            &mut p.matte,
+            shape,
+            &back,
+            false,
+            // Keep both bindings outside the skin shell. At their crossing
+            // the outer binding clears the thickness of the inner one.
+            if side < 0. {
+                leather_surface
+            } else {
+                atop_ribbon(leather_surface)
+            },
+            hide,
+        );
+        if let Some(mount) = front.at_height(ring.y) {
+            p.gold.torus(
+                mount.position + mount.normal * 0.002,
+                mount.normal,
+                0.024,
+                0.005,
+                14,
+                5,
+                metal,
+            );
+        }
+    }
+}
+
 pub(super) fn emit(
     p: &mut Parts,
     ornament: TorsoOrnament,
@@ -295,6 +362,9 @@ pub(super) fn emit(
                     None,
                 );
             }
+        }
+        TorsoOrnament::CrossStraps { leather, metal } => {
+            cross_straps(p, body, garment, leather, metal);
         }
         TorsoOrnament::StockAndButtons {
             stock,

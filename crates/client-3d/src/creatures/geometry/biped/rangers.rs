@@ -1,61 +1,6 @@
-//! Harness fittings, belt-hung bolt case, and ragged goblin hides.
+//! Belt-hung bolt case and ragged goblin hides.
 use super::*;
 use bevy::prelude::Vec3 as V;
-
-fn straps(p: &mut Parts, f: &Figure, hide: V, metal: V) {
-    let Some(bust) = f.body.bust else { return };
-    let shape = f.body_support();
-    let leather_surface = atop_ribbon(BODICE_BINDING_CLEARANCE);
-    for side in [-1., 1.] {
-        let (c, r) = bust.mass(side, 0.);
-        let shoulder = Vec2::new(f.body.shoulder(side).x * 0.68, 0.52);
-        let ring = Vec2::new(c.x + side * r.x * 0.33, c.y + 0.068);
-        let strap = [
-            (shoulder, 0.021),
-            (ring, 0.018),
-            (Vec2::new(ring.x, c.y), 0.015),
-        ];
-        let front = FittedStrap::fit(
-            &shape,
-            &strap,
-            true,
-            leather_surface,
-            StrapEdgePolicy::EndUnsupportedRows,
-        );
-        front.emit(&mut p.matte, hide * 1.3, true);
-        let back = [
-            (shoulder, 0.017),
-            (Vec2::new(side * 0.088, 0.451), 0.015),
-            (Vec2::new(0., 0.371), 0.015),
-            (Vec2::new(-side * 0.085, bust.fold + 0.019), 0.014),
-        ];
-        fitted_ribbon(
-            &mut p.matte,
-            &shape,
-            &back,
-            false,
-            // Keep both bindings outside the skin shell. At their crossing
-            // the outer binding clears the thickness of the inner one.
-            if side < 0. {
-                leather_surface
-            } else {
-                atop_ribbon(leather_surface)
-            },
-            hide,
-        );
-        if let Some(mount) = front.at_height(ring.y) {
-            p.gold.torus(
-                mount.position + mount.normal * 0.002,
-                mount.normal,
-                0.024,
-                0.005,
-                14,
-                5,
-                metal,
-            );
-        }
-    }
-}
 
 fn bolts(p: &mut Parts, r: V, hide: V, metal: V) {
     let rim = V::new(r.x + 0.047, 0.039, -0.079);
@@ -122,7 +67,7 @@ fn tails(p: &mut Parts, r: V, cloth: V) {
     }
 }
 
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
+pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
     let gear = &f.look.equipment;
     if gear.body.is_some() {
         return;
@@ -132,11 +77,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
     let metal = dye.trim.map_or(GILT, insignia::rgb);
     let elf = f.look.model == CreatureModel::DarkElf;
     let r = f.body.pelvis_radii();
-    if f.look.v.woman && gear.shirt.is_none() {
-        kit.attach(torso, Transform::IDENTITY, "cross-straps", |p| {
-            straps(p, f, hide, metal)
-        });
-    }
     if elf {
         if gear.back.is_none() {
             kit.attach(hips, Transform::IDENTITY, "bolt-case", |p| {
@@ -170,7 +110,16 @@ fn dungeon_ranger_cuts_and_hardware() {
             );
             let f = Figure::resolve(HumanoidBody::resolve(&l), &l);
             let mut p = Parts::default();
-            straps(&mut p, &f, LEATHER, GILT);
+            if let Some(ornament @ TorsoOrnament::CrossStraps { .. }) = o.torso_ornament {
+                ornament_parts::emit(
+                    &mut p,
+                    ornament,
+                    f.body,
+                    &f.outerwear_support(),
+                    &f.body_support(),
+                    ornament_parts::Fit::default(),
+                );
+            }
             assert_eq!(p.gold.surface_triangles().next().is_some(), woman);
             if woman {
                 for side in [-1., 1.] {
@@ -209,9 +158,18 @@ fn ranger_harness_clears_binding_and_retains_both_mounted_rings() {
                     v.bust = bust;
                 });
                 let f = Figure::resolve(HumanoidBody::resolve(&look), &look);
-                let support = f.body_support();
+                let support = f.outerwear_support();
                 let mut p = Parts::default();
-                straps(&mut p, &f, LEATHER, GILT);
+                let ornament = f.outfit.torso_ornament.expect("native harness");
+                assert!(matches!(ornament, TorsoOrnament::CrossStraps { .. }));
+                ornament_parts::emit(
+                    &mut p,
+                    ornament,
+                    f.body,
+                    &support,
+                    &f.body_support(),
+                    ornament_parts::Fit::default(),
+                );
                 for side in [-1., 1.] {
                     // Each fitted ring must survive across the curved chest
                     // and remain near the supporting strap, not a planar ray.

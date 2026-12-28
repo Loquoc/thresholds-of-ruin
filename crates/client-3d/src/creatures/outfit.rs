@@ -994,6 +994,11 @@ pub(crate) enum TorsoOrnament {
         ring: Vec3,
         shoulder_straps: Option<Vec3>,
     },
+    /// Paired shoulder straps with mounted rings and crossed back bindings.
+    CrossStraps {
+        leather: Vec3,
+        metal: Vec3,
+    },
     StockAndButtons {
         stock: Vec3,
         buttons: Vec3,

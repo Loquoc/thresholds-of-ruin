@@ -6546,30 +6546,31 @@ fn bare_feet_have_one_continuous_skin_and_keep_the_contact_envelope() {
 }
 
 #[derive(Default)]
-struct CalfSurfaceLayers {
-    wrap: Vec<[Vec3; 3]>,
-    studs: Vec<[Vec3; 3]>,
+struct MarkedJointLayers {
+    primary: Vec<[Vec3; 3]>,
+    secondary: Vec<[Vec3; 3]>,
     support: Vec<[Vec3; 3]>,
 }
 
-/// Gather the actual rigid calf and its nested accessories in the shin frame,
-/// excluding the articulated foot. Distinguish the leather by a test livery.
-fn studded_calf_surfaces(
+/// Gather rigid ornaments and retained support in their owning joint frame.
+/// Exclude other articulated joints and drapes. Pure test livery channels label
+/// the actual attached surfaces, including nested rigid accessories.
+fn marked_joint_layers(
     world: &World,
     rig: &Rig,
     meshes: &Assets<Mesh>,
-    shin: J,
-) -> CalfSurfaceLayers {
+    joint: J,
+) -> MarkedJointLayers {
     use bevy::{math::Affine3A, mesh::VertexAttributeValues};
     fn visit(
         world: &World,
         meshes: &Assets<Mesh>,
         entity: Entity,
         frame: Affine3A,
-        skip: Entity,
-        layers: &mut CalfSurfaceLayers,
+        skip: &[Entity],
+        layers: &mut MarkedJointLayers,
     ) {
-        if entity == skip {
+        if skip.contains(&entity) {
             return;
         }
         let frame = frame * world.get::<Transform>(entity).unwrap().compute_affine();
@@ -6594,9 +6595,9 @@ fn studded_calf_surfaces(
                     })
                 };
                 if is_color(Vec3::Z) {
-                    layers.wrap.push(triangle);
+                    layers.primary.push(triangle);
                 } else if is_color(Vec3::X) {
-                    layers.studs.push(triangle);
+                    layers.secondary.push(triangle);
                 } else {
                     layers.support.push(triangle);
                 }
@@ -6608,15 +6609,18 @@ fn studded_calf_surfaces(
             }
         }
     }
-    let foot = if shin == J::ShinL { J::FootL } else { J::FootR };
-    let skip = rig.joint(foot).unwrap();
-    let mut layers = CalfSurfaceLayers::default();
-    for child in world
-        .get::<Children>(rig.joint(shin).unwrap())
-        .unwrap()
+    let owner = rig.joint(joint).unwrap();
+    let skip: Vec<_> = rig
+        .joints
         .iter()
-    {
-        visit(world, meshes, child, Affine3A::IDENTITY, skip, &mut layers);
+        .flatten()
+        .copied()
+        .filter(|&entity| entity != owner)
+        .chain(rig.drapes.iter().map(|(entity, _)| *entity))
+        .collect();
+    let mut layers = MarkedJointLayers::default();
+    for child in world.get::<Children>(owner).unwrap().iter() {
+        visit(world, meshes, child, Affine3A::IDENTITY, &skip, &mut layers);
     }
     layers
 }
@@ -6639,11 +6643,11 @@ fn native_studded_calf_wraps_follow_the_retained_shin() {
             .liveried(Some(colors));
             let (world, rig, _, meshes) = spawn_one(&look);
             for shin in [J::ShinL, J::ShinR] {
-                let CalfSurfaceLayers {
-                    wrap,
-                    studs,
+                let MarkedJointLayers {
+                    primary: wrap,
+                    secondary: studs,
                     support,
-                } = studded_calf_surfaces(&world, &rig, &meshes, shin);
+                } = marked_joint_layers(&world, &rig, &meshes, shin);
                 assert!(
                     wrap.len() > 100 && studs.len() > 100 && support.len() > 100,
                     "positive wrap, stud and calf geometry: {woman}/{build}/{shin:?}: {} {} {}",
@@ -6741,22 +6745,28 @@ fn studded_calf_wraps_are_wearer_independent_and_own_only_the_calf_slot() {
             let (world, rig, _, meshes) = spawn_one(&dressed);
             let (bare_world, bare_rig, _, bare_meshes) = spawn_one(&stripped);
             for shin in [J::ShinL, J::ShinR] {
-                let a = studded_calf_surfaces(&world, &rig, &meshes, shin);
-                let b = studded_calf_surfaces(&bare_world, &bare_rig, &bare_meshes, shin);
+                let a = marked_joint_layers(&world, &rig, &meshes, shin);
+                let b = marked_joint_layers(&bare_world, &bare_rig, &bare_meshes, shin);
                 if covered {
-                    assert_eq!(a.wrap, b.wrap, "leg armor or footwear covers calf leather");
-                    assert_eq!(a.studs, b.studs, "leg armor or footwear covers studs");
+                    assert_eq!(
+                        a.primary, b.primary,
+                        "leg armor or footwear covers calf leather"
+                    );
+                    assert_eq!(
+                        a.secondary, b.secondary,
+                        "leg armor or footwear covers studs"
+                    );
                     assert_eq!(
                         a.support, b.support,
                         "covering gear surface remains identical"
                     );
                 } else {
                     assert!(
-                        a.wrap.len() > 100 && a.studs.len() > 100,
+                        a.primary.len() > 100 && a.secondary.len() > 100,
                         "native or transferred wrap stays with bare calf under torso equipment"
                     );
                     assert!(
-                        b.wrap.is_empty() && b.studs.is_empty(),
+                        b.primary.is_empty() && b.secondary.is_empty(),
                         "removing trimmings removes both layers"
                     );
                     assert_eq!(a.support, b.support, "retained skin is unchanged");
@@ -6764,6 +6774,163 @@ fn studded_calf_wraps_are_wearer_independent_and_own_only_the_calf_slot() {
             }
         }
     }
+}
+
+#[test]
+fn native_ranger_cross_straps_are_owned_by_the_torso_recipe() {
+    use geometry::test_support::triangle_distance;
+    use outfit::TorsoOrnament;
+    use std::collections::HashSet;
+    use tor_protocol::livery::{Livery, Rgb};
+    let colors = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let mut failures = Vec::new();
+    for (model, woman, build) in [CreatureModel::Goblin, CreatureModel::DarkElf]
+        .into_iter()
+        .flat_map(|model| (0..3).map(move |build| (model, true, build)))
+        .chain([
+            (CreatureModel::Human, true, 1),
+            (CreatureModel::Human, false, 1),
+        ])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(colors));
+        let mut recipe = outfit::Outfit::native(&look);
+        if model == CreatureModel::Human {
+            // Transfer a complete donor outfit, rather than adding a
+            // second harness over the Human's existing baldric. On the
+            // flat-chested recipient, use the same accessory on a plain tunic.
+            let donor = Look::preview_adjusted(CreatureModel::DarkElf, 42, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let donor = outfit::Outfit::native(&donor);
+            recipe = if woman {
+                donor
+            } else {
+                outfit::Outfit {
+                    torso_ornament: donor.torso_ornament,
+                    ..outfit::Outfit::base(&look)
+                }
+            };
+            look.outfit = Some(recipe);
+        }
+        assert!(matches!(
+            recipe.torso_ornament,
+            Some(TorsoOrnament::CrossStraps { .. })
+        ));
+        let mut removed = look.clone();
+        let stripped = outfit::Outfit {
+            torso_ornament: None,
+            ..recipe
+        };
+        removed.outfit = Some(stripped);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let (bare_world, bare_rig, _, bare_meshes) = spawn_one(&removed);
+        let a = marked_joint_layers(&world, &rig, &meshes, J::Torso);
+        let b = marked_joint_layers(&bare_world, &bare_rig, &bare_meshes, J::Torso);
+        // The dye also marks unrelated native trim. Subtract the otherwise
+        // identical outfit so only the new leather and ring surfaces remain.
+        let key = |tri: &[Vec3; 3]| tri.map(|v| v.to_array().map(f32::to_bits));
+        let baseline: HashSet<_> = b.primary.iter().map(key).collect();
+        let straps: Vec<_> = a
+            .primary
+            .iter()
+            .filter(|tri| !baseline.contains(&key(tri)))
+            .collect();
+        let baseline_metal: HashSet<_> = b.secondary.iter().map(key).collect();
+        let rings: Vec<_> = a
+            .secondary
+            .iter()
+            .filter(|tri| !baseline_metal.contains(&key(tri)))
+            .collect();
+        assert!(
+            straps.len() > 100 && rings.len() >= 200,
+            "{model:?}/{woman}/{build}: both leather and ring surfaces"
+        );
+        let support: Vec<_> = b
+            .support
+            .iter()
+            .chain(&b.primary)
+            .chain(&b.secondary)
+            .copied()
+            .collect();
+        // Index the retained mesh by height. Radial intersections detect
+        // burial, while closest-triangle distance measures true clearance:
+        // an oblique horizontal ray exaggerates gaps on rounded shoulders.
+        let bucket = |height: f32| ((height * 20.0).floor() as i32 + 10).clamp(0, 39) as usize;
+        let mut by_height = vec![Vec::new(); 40];
+        for tri in support {
+            let low = tri.iter().map(|v| v.y).fold(f32::INFINITY, f32::min);
+            let high = tri.iter().map(|v| v.y).fold(f32::NEG_INFINITY, f32::max);
+            for bin in &mut by_height[bucket(low)..=bucket(high)] {
+                bin.push(tri);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut minimum = f32::INFINITY;
+        let mut maximum = 0.0_f32;
+        let mut radial_samples = 0;
+        let mut samples = 0;
+        for at in straps
+            .iter()
+            .flat_map(|tri| [tri[0], tri[1], tri[2], (tri[0] + tri[1] + tri[2]) / 3.0])
+            .filter(|v| v.y > 0.20 && v.y < 0.47)
+        {
+            if !seen.insert(at.to_array().map(f32::to_bits)) {
+                continue;
+            }
+            if let Some(r) = supporting_radius(&by_height[bucket(at.y)], at) {
+                minimum = minimum.min(at.xz().length() - r);
+                radial_samples += 1;
+            }
+            let distance = by_height[bucket(at.y - 0.04)..=bucket(at.y + 0.04)]
+                .iter()
+                .flatten()
+                .map(|&tri| triangle_distance(at, tri))
+                .fold(f32::INFINITY, f32::min);
+            maximum = maximum.max(distance);
+            samples += 1;
+        }
+        println!(
+            "ranger harness {model:?}/{woman}/{build}: {} leather, {} metal triangles; radial min {minimum:.4}, closest max {maximum:.4} ({radial_samples}/{samples} samples)",
+            straps.len(), rings.len(),
+        );
+        // The crossed binding's designed surface is 22 mm high before
+        // storybook proportions. Allow a few mm for meshing and curvature.
+        if radial_samples < 500 || samples < 500 || minimum < -0.005 || maximum > 0.030 {
+            failures.push(format!("{model:?}/{woman}/{build}: {minimum:.4}..{maximum:.4}"));
+        }
+        // Gear composition must suppress the same typed accessory on a
+        // native model or a recipient. Restoring gear restores the recipe.
+        for item in ["t-shirt", "breastplate", "plate-mail"] {
+            let mut gear = Equipment::default();
+            gear.select(item).unwrap();
+            let dressed = look.clone().equipped(gear);
+            assert!(
+                outfit::Outfit::worn(&dressed).torso_ornament.is_none(),
+                "{model:?}/{item}"
+            );
+            assert_eq!(
+                outfit::Outfit::worn(&dressed),
+                outfit::Outfit::worn(&removed.clone().equipped(gear))
+            );
+        }
+        assert!(matches!(
+            outfit::Outfit::worn(&look).torso_ornament,
+            Some(TorsoOrnament::CrossStraps { .. })
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "harness must follow retained torso: {failures:?}"
+    );
 }
 
 #[test]
