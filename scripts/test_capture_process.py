@@ -6,7 +6,7 @@ import shutil
 import struct
 import zlib
 
-from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, read_capture
+from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, non_graphical, read_capture
 
 
 def png_rgb(data):
@@ -41,6 +41,10 @@ def png_rgb(data):
     raw = decoder.decompress(compressed, (stride + 1) * height + 1)
     if len(raw) != (stride + 1) * height or not decoder.eof or decoder.unused_data:
         raise AssertionError("Wrong PNG pixel payload size")
+    # Motion tests inspect consecutive frames. Unfiltered RGB is already
+    # in display order once the row markers are removed.
+    if channels == 3 and not any(raw[::stride + 1]):
+        return width, height, b"".join(raw[i + 1:i + 1 + stride] for i in range(0, len(raw), stride + 1))
     previous = bytearray(stride)
     rgb = bytearray()
     for y in range(height):
@@ -175,6 +179,30 @@ class TextCaptureProcesses(CaptureEvidence, ProcessTestCase):
 
 class AsciiCaptureProcesses(CaptureEvidence, ProcessTestCase):
     graphical = True
+
+    @non_graphical
+    def test_unfiltered_rgb_frames_keep_every_pixel_and_validate_the_complete_stream(self):
+        def chunk(kind, body):
+            crc = zlib.crc32(kind + body) & 0xffffffff
+            return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+        def png(payload):
+            header = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", payload[:4]) + chunk(b"IDAT", payload[4:]) + chunk(b"IEND", b""))
+
+        upper = bytes([0, 10, 255, 4, 3, 0])
+        lower = bytes([0, 1, 0, 0, 0, 99])
+        raw = b"\x00" + upper + b"\x00" + lower
+        self.assertEqual(png_rgb(png(zlib.compress(raw))), (2, 2, upper + lower))
+        # A later filtered row must still go through the ordinary decoder.
+        delta = bytes((a - b) % 256 for a, b in zip(lower, upper))
+        mixed = b"\x00" + upper + b"\x02" + delta
+        self.assertEqual(png_rgb(png(zlib.compress(mixed))), (2, 2, upper + lower))
+        for invalid in (zlib.compress(raw[:-1]), zlib.compress(raw + b"!"),
+                        zlib.compress(raw)[:-1], zlib.compress(raw) + b"!"):
+            with self.assertRaisesRegex(AssertionError, "pixel payload"):
+                png_rgb(png(invalid))
 
     def test_presented_game_pixels_capture_and_source_free_restart(self):
         self.start_capture_game()

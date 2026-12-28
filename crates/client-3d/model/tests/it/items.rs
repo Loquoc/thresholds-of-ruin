@@ -397,3 +397,79 @@ fn a_waiting_identification_offers_only_its_carried_choices() {
         "an item the choice does not offer is refused"
     );
 }
+
+#[test]
+fn selections_preserve_disclosed_targets_order_and_split_sizes() {
+    let mut o = test_support::observation();
+    let pile = |n, q| ItemView {
+        quantity: q,
+        ..carried([n; 32], "token", ItemClass::Misc)
+    };
+    o.inventory.push(pile(30, 6));
+    for n in 1..=3 {
+        o.ground_items.push(GroundItemView {
+            item: pile(n, 7),
+            position: Position {
+                x: if n == 3 { 4 } else { 0 },
+                y: 0,
+                z: 0,
+            },
+            reachable: n != 3,
+            presentation: None,
+            supply_reachable: false,
+        });
+    }
+    let state = ClientState::from_snapshot(
+        serde_json::from_value(serde_json::json!({
+            "readiness": {"revision":"0","admission":true,"resume":[],"cancel":[]},
+            "context":StreamContext {stream:StreamId("pickup".into()),epoch:0},
+            "actor":o.actor,"branch":"play","cursor":{"sequence":"0","tick":"0"},
+            "has_control":true,"intentions":[],"history":{"entries":[],"older_before":null},
+            "state":{"snapshot":"pickup","wizard_game":false,"revision":"0","observation":o}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let row = |n, quantity| ItemTransferRow {
+        item: ItemTarget::from_digest([n; 32]),
+        quantity,
+    };
+    let take = |rows| {
+        action(
+            &state,
+            Cmd::PickUp(ItemTransferSelection::new(rows).unwrap()),
+        )
+    };
+    let rows = vec![row(2, Some(3)), row(1, None)];
+    let Action::TakeBatch { selection } = take(rows.clone()).unwrap() else {
+        panic!("expected batch")
+    };
+    assert_eq!(selection.rows(), rows);
+    let one = row(1, Some(2));
+    assert_eq!(
+        take(vec![one]).unwrap(),
+        Action::Take {
+            item: one.item,
+            quantity: one.quantity
+        }
+    );
+    assert!(take(vec![one, row(3, None)]).is_err(), "distant ground");
+    assert!(take(vec![row(2, Some(8))]).is_err());
+    let owned = ItemTarget::from_digest([30; 32]);
+    assert_eq!(
+        action(&state, Cmd::DropAmount(owned, 3)).unwrap(),
+        Action::Drop {
+            item: owned,
+            quantity: Some(3)
+        }
+    );
+    assert!(action(&state, Cmd::DropAmount(owned, 0)).is_err());
+    assert!(action(&state, Cmd::DropAmount(owned, 7)).is_err());
+    assert!(action(&state, Cmd::DropAmount(one.item, 1)).is_err());
+    let identifying = self::state(true);
+    assert!(action(
+        &identifying,
+        Cmd::DropAmount(ItemTarget::from_digest(SCROLL), 1)
+    )
+    .is_err());
+}
