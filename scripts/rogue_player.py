@@ -2052,6 +2052,10 @@ class Adventurer:
         if turn.cell.key in stairs:
             if turn.has_condition("rogue.levitation"):
                 return Wait(), "wait_for_ground_contact"
+            # A foe seen at the foot of the stairs holds the landing. The player arrives beside it, off the stairs.
+            if (not returning and any(z < 0 for foe in turn.hostiles for _, _, z in foe.cells)
+                    and (weapon := ready_weapon(turn, bow=False))):
+                return weapon
             return Move(direction), "ascend" if returning else "descend"
         if returning and not turn.hostiles and avoid_hazards and memory.known_traps:
             if step := route_around_danger(turn, memory, stairs, avoid_hazards, avoid_traps=True):

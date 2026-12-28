@@ -4221,6 +4221,20 @@ monster beside the player. Three explanations were checked:
 Carrying the mace down every stair was not tried. The bot shot within three turns of 196 arrivals, and
 178 arrivals with the bow in hand had a monster beside them, so the saving looked no larger than the cost.
 
+The bot often went down onto such a monster with its bow in hand and changed weapons beside it. It now readies its
+melee weapon at the top, where nothing can strike it. Over the 480 games of seeds 108001 to 111120 the mean deepest
+floor changed by +0.06 (standard error 0.04), which is no proven gain. Health lost in the 60 turns after these
+descents did not change measurably either (7.2 against 7.1). It was kept as a harmless correction.
+
+### A step that is accepted and then fails
+
+In the trial above, one winning game became a run that spent 30,337 actions on one step. The bot already avoided a
+step that the server refuses outright. This step was accepted and then failed without any time passing, so the view
+never changed and the bot chose it again. The cause is a
+[server defect in trapdoors that share a landing](server-bugs.md#two-trapdoors-that-share-a-landing-cannot-both-open).
+The bot now treats both kinds of failure alike: it avoids the square for a while, and waits if it would repeat the
+step. The stuck game then wins. No other game of the 480 contains such a step.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

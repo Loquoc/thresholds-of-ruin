@@ -773,6 +773,29 @@ reaches the trapdoor's region. Before the fix the full settle needed the
 trapdoor's region 13 while the shortcut reported nothing to grow. The seed-8
 walkthrough then runs without the assertion.
 
+### Two trapdoors that share a landing cannot both open
+
+**Open.** Seed 110052 of the `rogue` scenario, floor 25: a step east from the corner of a dark room was accepted
+and then failed, every time, at the same tick. The player was shown an open square, no obstacle, no message and no
+failure reason. A bot that kept choosing the step spent 30,337 actions there. Two of 9,791 recorded games stopped
+this way, both on this floor.
+
+The square, `(11, 1)` in region 218, holds a closed, undiscovered trapdoor. A second trapdoor in the same region,
+at `(10, 2)`, had already opened. Both name `trapdoor_landing_0` in region 227.
+`place_hidden_traps` in `crates/server/src/generation_features.rs` numbers a region's traps with
+`ordinal % landing_slots`. The scenario allows ten traps and sets `landing_slots = 2`, so the third trap in a room
+reuses the first one's landing. Opening the first trapdoor joins the landing's ceiling to it.
+`World::open_trapdoor` then refuses the second with `DuplicateExit`, the trap contact turns that into
+`InvalidLocation`, and the whole step is undone. The square acts as an invisible wall for the rest of the game.
+
+Expected: the player falls through the second trapdoor as through the first. Possible fixes are to let a later
+trapdoor open downward only, which also repairs existing saves, or to stop generation offering a trapdoor whose
+landing is already named. Either must keep saves that recorded such a failed step loadable.
+
+**Workaround:** the bot treats a step that was admitted and then failed in no time as a refused step, and goes
+round the square. The same game then retrieves the Amulet and wins. The regression is
+`test_an_admitted_step_that_fails_in_no_time_is_not_repeated_forever`.
+
 ## Investigated reports
 
 ### Starting and found arrows stay separate

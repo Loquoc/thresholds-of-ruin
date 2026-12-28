@@ -3157,6 +3157,32 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             with self.subTest(held=held, now=now):
                 self.assertEqual(decide(held, before, now), expected)
 
+    def test_a_foe_seen_at_the_foot_of_the_stairs_is_met_with_a_melee_weapon_in_hand(self):
+        inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",
+                      "identified": True, "quantity": quantity}
+                     for name, quantity in (("mace", 1), ("shortbow", 1), ("arrow", 20))]
+        slot = {"id": "weapon", "name": "Weapon"}
+        below = [{"id": "snake", "name": "snake", "position": {"x": 0, "y": 0, "z": -18}}]
+
+        def decide(player, tick, held, actors):
+            turn = player_turn([cell("stairs", down=True)], inventory=inventory, tick=tick, actors=actors,
+                               hostiles=[actor["id"] for actor in actors], combat={"hp": 20, "max_hp": 20},
+                               interactions={"slots": [slot], "inventory": [
+                                   {"item": name, "slot": slot, "equipped_slot": 0 if name == held else None}
+                                   for name in ("mace", "shortbow")]})
+            action, reason = choose(player, turn)
+            player.admitted(turn, action, reason=reason)
+            return reason
+
+        # One player makes the whole change without drawing the bow again halfway.
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+        for tick, (held, expected) in enumerate(
+                (("shortbow", "change_weapon"), (None, "equip_melee"), ("mace", "descend"))):
+            with self.subTest(held=held):
+                self.assertEqual(decide(player, 100 * tick, held, below), expected)
+        with self.subTest("a clear landing is no reason to put the bow away"):
+            self.assertEqual(decide(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2), 0, "shortbow", []), "descend")
+
     def test_loose_arrows_without_a_bow_allow_melee_preparation(self):
         slot = {"id": "weapon", "name": "Weapon"}
         inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",

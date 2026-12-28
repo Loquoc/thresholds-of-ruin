@@ -3942,3 +3942,11 @@ A fourteenth had the player
 then change weapons under its blows. Tests checked the choice of weapon once a foe was in
 contact, and none checked what the turns before contact were spent on. The new regression
 covers a foe two and three squares away, with the bow in hand and with empty hands.
+
+A fifteenth had the player
+[go down onto a visible monster with the bow in hand](rogue-o-matic-findings.md#monsters-beside-the-player-on-a-new-floor).
+Tests of descending used an empty landing. The new regression puts a monster on it.
+
+A sixteenth [repeated one failing step until the action budget ran out](rogue-o-matic-findings.md#a-step-that-is-accepted-and-then-fails).
+Tests covered a step refused before admission, and none covered one that was admitted and then failed. A paired
+trial exposed it, not a test. The new regression checks both a failure in no time and one that took time.
