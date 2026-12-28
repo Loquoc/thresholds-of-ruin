@@ -4286,8 +4286,10 @@ floor changed by +0.03 ± 0.09, with 4 wins before and 3 after. The four sets of
 +0.03 and +0.02. The rule was not kept.
 
 Nor were players better armored at the end. Of those that died on floor 8 or deeper, 67 of 216 carried a suit
-with a higher listed protection than the one they wore, and 75 of 218 did with the rule. Rust is therefore not
-the main reason for that count.
+with a higher listed protection than the one they wore, and 75 of 218 did with the rule. Replaying
+those 67 games with each suit's protection in the report explained the count: in 55 of them every such spare
+had been measured and gave no more than the worn suit, and only 8 held one never tried on. The bot was
+right to leave most of them in the pack.
 
 ### Paired games that were not paired
 
