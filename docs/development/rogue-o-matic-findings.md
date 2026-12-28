@@ -4204,6 +4204,23 @@ It now uses that time to ready the melee weapon. Over 480 paired games, on floor
 Wins went from 3 to 5 and amulets from 4 to 6, too few to compare. One set of four lost ground, and
 these seeds have judged several other ideas, so the true gain may be smaller than the average shown.
 
+### Monsters beside the player on a new floor
+
+In about a quarter of first arrivals on floors 2 to 11 (718 of 2,819), the first picture already showed a
+monster beside the player. Three explanations were checked:
+
+- **Followers:** mostly not. In 60 games where the bot waited two turns on the stairs before going down, the
+  share did not fall. A monster came up beside it in 9 of 705 waiting turns.
+- **Placement:** this is the intended cause of most of them. The `rogue` scenario sets
+  `avoid_protagonist_sight = false` for ordinary monsters, so some are placed in the arrival room.
+  `rogue-exploration` keeps them out of sight.
+- **A monster on the landing:** it shows before descending as a monster 18 squares away, straight down the stairs.
+  In 100 of 110 such descents it was beside the player on arrival. It holds the landing, so the player arrives next to
+  the stairs and cannot step straight back up. In 13 of 17 cases it was still there after two turns of waiting.
+
+Carrying the mace down every stair was not tried. The bot shot within three turns of 196 arrivals, and
+178 arrivals with the bow in hand had a monster beside them, so the saving looked no larger than the cost.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
