@@ -4235,6 +4235,20 @@ never changed and the bot chose it again. The cause is a
 The bot now treats both kinds of failure alike: it avoids the square for a while, and waits if it would repeat the
 step. The stuck game then wins. No other game of the 480 contains such a step.
 
+### Climbing away from a rattlesnake at the stairs
+
+Once bitten, the bot keeps away from every rattlesnake. If one stood beside it as it arrived on a floor,
+it climbed straight back up. The snake is faster, and it followed in all 32 climbs on record made
+at 70% Health or more. Seven of those ended in death soon after, against 6 of 61 where the bot stayed.
+
+A trial fought a lone faster foe on the up stairs at 75% Health or more. Over 480 games, 148 of them replayed
+and the rest unable to differ, the mean floor changed by +0.01 ± 0.04. Thirteen of these arrivals ended
+in death with either policy. The trial turned nine safe climbs by strong players into fights, but all seven
+climbs that ended in death were still made, because other rules sent those players up. The rule was not kept.
+
+Going down while wounded is not a cause either. Of 37 descents below 70% Health with nothing in sight,
+3 were followed by death on the new floor.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
