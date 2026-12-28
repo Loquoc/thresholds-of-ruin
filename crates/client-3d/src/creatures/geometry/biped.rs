@@ -334,10 +334,10 @@ impl Figure {
                 }
             }
         }
-        if outfit.arms == Arms::Plate {
-            if let Some(finish) = limb.metal {
-                outfit.cuffs = outfit.cuffs.map(|_| insignia::metal(finish) * 0.85);
-            }
+        if let (Arms::Plate, Some(CuffWear::Metal(_)), Some(finish)) =
+            (outfit.arms, outfit.cuffs, limb.metal)
+        {
+            outfit.cuffs = Some(CuffWear::Metal(insignia::metal(finish) * 0.85));
         }
         let forearm = forearm_plan::Plan::resolve(&l, &outfit);
         let heraldry = outfit.trimmings.heraldry.unwrap_or(Heraldry {
@@ -3835,6 +3835,126 @@ mod retained_layer_tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn medusa_bronze_bracers_and_boots_own_metal_finish_independent_of_trim_and_leather() {
+        use crate::surface::SurfaceRecipe;
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+        let finish = Livery {
+            metal: Some(Metal::PolishedSteel),
+            trim: Some(Rgb::hex(0xe68aba)),
+            leather: Some(Rgb::hex(0x38633d)),
+            ..default()
+        };
+        let trim = insignia::rgb(finish.trim.unwrap());
+        let metal = insignia::metal(finish.metal.unwrap());
+        let native = insignia::metal(Metal::Bronze);
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let mut meshes = Assets::<Mesh>::default();
+        let mut world = World::new();
+        world.init_resource::<bevy::transform::StaticTransformOptimizations>();
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Medusa, 7, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            assert_eq!(figure.outfit.cuffs, Some(CuffWear::Metal(native)));
+            assert_eq!(figure.boots.unwrap().material, BootMaterial::Plate);
+            assert_eq!(figure.boot, native);
+            let dyed = look.clone().liveried(Some(finish));
+            let figure = Figure::resolve(HumanoidBody::resolve(&dyed), &dyed);
+            assert_eq!(figure.outfit.cuffs, Some(CuffWear::Metal(metal)));
+            assert_eq!(figure.boot, metal);
+            assert_eq!(figure.outfit.details.shoulder_discs, Some(trim));
+            assert_eq!(figure.outfit.skirt.unwrap().trim, Some(trim));
+            let mut gear = Equipment::default();
+            gear.select("riding-gloves").unwrap();
+            gear.select("riding-boots").unwrap();
+            let independent_leather = Rgb::hex(0x804026);
+            let leather = Livery {
+                leather: Some(independent_leather),
+                ..default()
+            };
+            gear.finishes.feet = Some(leather);
+            gear.finishes.hands = Some(leather);
+            let equipped = dyed.clone().equipped(gear);
+            let figure = Figure::resolve(HumanoidBody::resolve(&equipped), &equipped);
+            assert_eq!(figure.boots.unwrap().material, BootMaterial::Soft);
+            assert_eq!(figure.boot, insignia::rgb(independent_leather));
+            assert_eq!(
+                figure.outfit.hands,
+                Handwear::Soft(insignia::rgb(independent_leather))
+            );
+            // Warm the native, dyed and equipped parts in a single asset
+            // library. Material selection must survive removal and reuse.
+            let mut draw = |look: &Look, polished: bool, soft_boots: bool| {
+                let parent = world.spawn(Transform::default()).id();
+                let mut queue = bevy::ecs::world::CommandQueue::default();
+                let rig = super::super::spawn(
+                    &mut Commands::new(&mut queue, &world),
+                    &mut library,
+                    &mut meshes,
+                    parent,
+                    look,
+                );
+                queue.apply(&mut world);
+                let steel = library
+                    .materials
+                    .model_surfaces()
+                    .into_iter()
+                    .find(|(_, candidate)| *candidate == SurfaceRecipe::POLISHED_STEEL)
+                    .unwrap()
+                    .0
+                    .clone();
+                let native_metal = library.materials.metal();
+                let mut handles = Vec::new();
+                for joint in [J::ForeL, J::ForeR, J::FootL, J::FootR] {
+                    let foot = matches!(joint, J::FootL | J::FootR);
+                    let pieces = super::super::test_support::joint_meshes(
+                        &world,
+                        &rig,
+                        &meshes,
+                        rig.joint(joint).unwrap(),
+                    );
+                    let expected = if foot && soft_boots {
+                        library.materials.satin()
+                    } else if polished {
+                        steel.clone()
+                    } else {
+                        native_metal.clone()
+                    };
+                    assert!(
+                        pieces.iter().any(|piece| world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == expected),
+                        "material owner at {joint:?}, build={build}"
+                    );
+                    if foot && soft_boots {
+                        assert!(!pieces.iter().any(|piece| world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == steel));
+                    }
+                    handles.extend(
+                        pieces
+                            .iter()
+                            .map(|piece| world.get::<Mesh3d>(piece.entity).unwrap().0.id()),
+                    );
+                }
+                handles.sort();
+                handles
+            };
+            let first = draw(&look, false, false);
+            assert_ne!(first, draw(&dyed, true, false));
+            draw(&equipped, true, true);
+            assert_eq!(first, draw(&look, false, false));
         }
     }
 

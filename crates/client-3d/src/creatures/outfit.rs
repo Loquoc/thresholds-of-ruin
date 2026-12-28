@@ -56,6 +56,13 @@ impl Handwear {
     }
 }
 
+/// Lower-arm ornament material is authored independently of the arm covering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CuffWear {
+    Soft(Vec3),
+    Metal(Vec3),
+}
+
 /// What covers the arms below the shoulder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Arms {
@@ -1159,7 +1166,7 @@ pub(crate) struct Outfit {
     pub trimmings: Trimmings,
     pub baldric: Option<Baldric>,
     pub arms: Arms,
-    pub cuffs: Option<Vec3>,
+    pub cuffs: Option<CuffWear>,
     pub hands: Handwear,
     pub legs: Legs,
     pub feet: Feet,

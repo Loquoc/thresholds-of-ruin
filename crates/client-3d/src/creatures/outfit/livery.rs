@@ -210,7 +210,20 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         Arms::Sleeves(color) => *color = cloth.unwrap_or(*color),
         Arms::Bare | Arms::Plate => {}
     }
-    tint(&mut outfit.cuffs, binding);
+    match &mut outfit.cuffs {
+        Some(CuffWear::Soft(color)) => *color = binding.unwrap_or(*color),
+        Some(CuffWear::Metal(color)) => {
+            // Plate-mounted cuffs retain their authored house binding when
+            // no metal is specified, as before. Independent bracers use
+            // metal rather than the neighboring cloth's trim.
+            *color = if outfit.arms == Arms::Plate {
+                binding.unwrap_or(*color)
+            } else {
+                dye.metal.map(metal).unwrap_or(*color)
+            };
+        }
+        None => {}
+    }
     if let Some(wrap) = &mut outfit.details.forearm_bindings {
         wrap.leather = leather.unwrap_or(wrap.leather);
         wrap.metal = dye.metal.map(metal).or(trim).unwrap_or(wrap.metal);

@@ -183,7 +183,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 } else {
                     o.torso_ornament = Some(harness(Some(LEATHER)));
                 }
-                o.cuffs = Some(hide);
+                o.cuffs = Some(CuffWear::Soft(hide));
                 o.details.forearm_bindings = Some(ForearmBindings {
                     cut: ForearmBindingCut::ThreeBands,
                     leather: LEATHER * 0.76,
@@ -219,7 +219,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 }
                 o.armhole_edge = l.v.woman.then_some(l.trim);
                 o.trimmings.armlets = l.v.woman.then_some(l.trim);
-                o.cuffs = Some(hide);
+                o.cuffs = Some(CuffWear::Soft(hide));
                 o.legs = Legs::Fitted(Pigment::Fixed(l.cloth));
                 o.torso_ornament = Some(TorsoOrnament::Harness {
                     strap: hide,
@@ -343,7 +343,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.legs = Legs::Fitted(Pigment::Skin(1.));
             o.bodice.cover = Cover::Bare;
             if l.model == BileDemon {
-                o.cuffs = Some(hide);
+                o.cuffs = Some(CuffWear::Soft(hide));
                 o.trimmings.bracelets = Some(brass);
                 o.trimmings.horn_adornment = Some(HornAdornment {
                     band: GILT,
@@ -466,11 +466,12 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Guardian | Style::Troll | Style::Nymph => Legs::Fitted(Pigment::Skin(1.0)),
         _ => Legs::Fitted(Pigment::Fixed(pants)),
     };
+    let bronze = geometry::insignia::metal(tor_protocol::livery::Metal::Bronze);
     let feet = match style {
         Style::Troll => Feet::Bare(Pigment::Skin(0.88)),
         Style::Nymph => Feet::Bare(Pigment::Skin(1.0)),
         _ => Feet::Boots(Boots {
-            material: if style == Style::Sentinel {
+            material: if matches!(style, Style::Sentinel | Style::Medusa) {
                 BootMaterial::Plate
             } else {
                 BootMaterial::Soft
@@ -483,7 +484,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     Style::Sentinel => STEEL,
                     Style::Vampire => DARK,
                     Style::Leprechaun => LEATHER * 0.9,
-                    Style::Medusa => Vec3::new(0.4, 0.24, 0.14),
+                    Style::Medusa => bronze,
                     Style::Wraith => Vec3::new(0.2, 0.16, 0.14),
                     _ => LEATHER * 0.75,
                 }),
@@ -503,13 +504,13 @@ pub(super) fn compose(l: &Look) -> Outfit {
         _ => Handwear::Bare(1.0),
     };
     let cuffs = match style {
-        Style::Hero | Style::Scout | Style::Hobgoblin => Some(LEATHER),
-        Style::Orc | Style::Troll | Style::Nymph => Some(LEATHER * 0.85),
-        Style::Phantom => Some(PHANTOM_BINDING),
-        Style::Leprechaun => Some(CREAM),
-        Style::Medusa => Some(l.trim),
-        Style::Sentinel => Some(STEEL * 0.85),
-        Style::Caster | Style::Vampire | Style::Wraith => Some(l.trim),
+        Style::Hero | Style::Scout | Style::Hobgoblin => Some(CuffWear::Soft(LEATHER)),
+        Style::Orc | Style::Troll | Style::Nymph => Some(CuffWear::Soft(LEATHER * 0.85)),
+        Style::Phantom => Some(CuffWear::Soft(PHANTOM_BINDING)),
+        Style::Leprechaun => Some(CuffWear::Soft(CREAM)),
+        Style::Medusa => Some(CuffWear::Metal(bronze)),
+        Style::Sentinel => Some(CuffWear::Metal(STEEL * 0.85)),
+        Style::Caster | Style::Vampire | Style::Wraith => Some(CuffWear::Soft(l.trim)),
         _ => None,
     };
     // A fitted outer garment: a jerkin, vest or coat over the tunic.
@@ -1073,7 +1074,7 @@ mod waist_ownership_tests {
                 let look = Look::with_choice(model, 18, Some(Variant { woman, ..default() }));
                 let outfit = compose(&look);
                 assert_eq!(
-                    outfit.cuffs == Some(PHANTOM_BINDING),
+                    outfit.cuffs == Some(CuffWear::Soft(PHANTOM_BINDING)),
                     model == CreatureModel::Phantom
                 );
                 let edge = outfit.bodice.edge;

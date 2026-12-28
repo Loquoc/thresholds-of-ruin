@@ -446,12 +446,12 @@ impl Equipment {
                 base.legs = Legs::Plate;
             } else if let Some(color) = item.bracer() {
                 let dye = self.finishes.body.unwrap_or_default();
-                base.cuffs = Some(match item {
+                base.cuffs = Some(CuffWear::Soft(match item {
                     BodyItem::Leather | BodyItem::StuddedLeather | BodyItem::RingMail => {
                         dye.leather.map_or(color, insignia::rgb)
                     }
                     _ => dye.metal.map_or(color, insignia::metal),
-                });
+                }));
             }
         }
         if let Some(item) = self.head {

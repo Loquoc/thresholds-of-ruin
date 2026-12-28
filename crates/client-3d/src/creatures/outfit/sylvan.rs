@@ -38,7 +38,7 @@ pub(super) fn duelist(wearer: &Look) -> Outfit {
             cuffed: true,
         }),
         belt: false,
-        cuffs: Some(dark),
+        cuffs: Some(CuffWear::Soft(dark)),
         trimmings: Trimmings {
             earrings: Some(Earrings::GemDrops {
                 metal: gold,
