@@ -3129,6 +3129,34 @@ class RogueOMaticPolicyTests(unittest.TestCase):
             with self.subTest(held=held, before=before, now=now):
                 self.assertEqual(decide(held, before, now) == "change_weapon", swaps)
 
+    def test_time_before_a_closing_foe_arrives_goes_to_readying_a_melee_weapon(self):
+        inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",
+                      "identified": True, "quantity": 1} for name in ("mace", "shortbow")]
+        slot = {"id": "weapon", "name": "Weapon"}
+        strike = {"id": "basic_melee", "name": "Strike", "basic_attack": True, "target_kind": "actor",
+                  "reach": {"kind": "melee"}, "cooldown_remaining": 0, "cost": None}
+        cells = [cell(f"{x},{y}", x, y) for x in range(-4, 5) for y in range(-4, 5)]
+
+        def decide(held, before, now):
+            player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
+            for tick, distance in enumerate((before, now)):
+                turn = player_turn(cells, inventory=inventory, tick=100 * tick, hostiles=["emu"], abilities=[strike],
+                                   combat={"hp": 20, "max_hp": 20},
+                                   actors=[{"id": "emu", "name": "emu", "position": cell("", distance)["position"]}],
+                                   interactions={"slots": [slot], "inventory": [
+                                       {"item": name, "slot": slot, "equipped_slot": 0 if name == held else None}
+                                       for name in ("mace", "shortbow")]})
+                player.observe(turn)
+            decision = player.footwork(turn)
+            return decision[1] if decision else None
+
+        for held, before, now, expected in (
+            ("shortbow", 3, 2, "change_weapon"), ("shortbow", 4, 3, "change_weapon"),
+            (None, 3, 2, "equip_melee"), ("mace", 3, 2, "step_clear"),
+        ):
+            with self.subTest(held=held, now=now):
+                self.assertEqual(decide(held, before, now), expected)
+
     def test_loose_arrows_without_a_bow_allow_melee_preparation(self):
         slot = {"id": "weapon", "name": "Weapon"}
         inventory = [{"id": name, "name": name, "identity": f"item.weapon.{name}", "class": "weapon",

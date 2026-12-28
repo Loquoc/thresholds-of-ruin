@@ -4179,6 +4179,31 @@ about one when the player turns a corner. In 480 recorded games with the foe alr
 Blows include misses. The rules hold, so these foes are still not worth circling on the first floors. A new
 character recovers one Health in about 21 steps, too slowly to pay for the corners.
 
+### Changing weapons beside a monster
+
+The player shoots a closing monster and then changes to its mace, which takes two actions. Beside the
+monster each action gives it a free blow; at two squares or more they cost almost nothing. The bot
+often stepped back or waited with the bow still in hand, and began the change once the monster had arrived.
+
+It now uses that time to ready the melee weapon. Over 480 paired games, on floors 1 to 5:
+
+| Weapon-change actions | Before | After |
+| --- | --- | --- |
+| Taken beside a monster | 3,957 | 2,475 |
+| Taken two or three squares away | 1,529 | 3,588 |
+| Health lost during those beside a monster | 2,699 | 1,656 |
+
+| Seeds | Paired difference in mean deepest floor | Games ending by floor 3 | Games reaching floor 12 |
+| --- | --- | --- | --- |
+| 108001 to 108120 | +1.66 ± 0.56 | 30 to 23 | 34 to 44 |
+| 109001 to 109120 | +1.26 ± 0.54 | 41 to 31 | 21 to 28 |
+| 110001 to 110120 | +0.54 ± 0.66 | 35 to 32 | 31 to 34 |
+| 111001 to 111120 | -0.45 ± 0.50 | 37 to 37 | 35 to 23 |
+| All 480 | +0.75 ± 0.29 | 143 to 123 | 121 to 129 |
+
+Wins went from 3 to 5 and amulets from 4 to 6, too few to compare. One set of four lost ground, and
+these seeds have judged several other ideas, so the true gain may be smaller than the average shown.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

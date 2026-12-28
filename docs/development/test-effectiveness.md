@@ -3936,3 +3936,9 @@ two and three.
 A thirteenth left [better armor in the pack](rogue-o-matic-findings.md#better-armor-left-in-the-pack).
 A test did cover it, but it asserted the overcautious rule: that scale mail is not worth trying
 over ring mail. Its expected value was a stale oracle, corrected here from the published curse odds.
+
+A fourteenth had the player
+[wait for a closing monster with the bow still in hand](rogue-o-matic-findings.md#changing-weapons-beside-a-monster),
+then change weapons under its blows. Tests checked the choice of weapon once a foe was in
+contact, and none checked what the turns before contact were spent on. The new regression
+covers a foe two and three squares away, with the bow in hand and with empty hands.

@@ -72,7 +72,7 @@ from rogue_tactics import (
     CIRCLING_RADIUS, FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square,
 )
 from rogue_gear import (
-    can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear,
+    can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear, melee_score,
     identification_target, needs_identification, offered_item_use, primary_weapon_slot, ready_weapon,
     ready_weapon_for_range, reveal_unseen_attacker,
 )
@@ -1089,10 +1089,21 @@ class Adventurer:
             attack = self.melee_attack(turn, make_space=False)
             # An unseen pursuer has to come back into view before it can be attacked.
             return (attack, "melee") if attack else (Wait(), MemoryReason.AWAIT_APPROACH)
+        if weapon := self.ready_weapon_before_contact(turn):
+            return weapon
         if plan.square == turn.cell.key:
             return Wait(), MemoryReason.AWAIT_APPROACH
         direction = direction_to(turn, plan.square)
         return (Move(direction), MemoryReason.STEP_CLEAR) if direction else None
+
+    def ready_weapon_before_contact(self, turn: Turn) -> tuple[Action, str] | None:
+        """Use the time before a closing foe arrives to put a melee weapon in hand. Beside it, a swap costs blows."""
+        slot = primary_weapon_slot(turn)
+        if (slot is None or (slot.occupant is not None and melee_score(slot.occupant) >= 0)
+                or any(map(turn.in_contact, turn.hostiles))
+                or not any(foe.target in self.approaching for foe in turn.hostiles)):
+            return None
+        return ready_weapon(turn, bow=False)
 
     def combat(self, turn: Turn) -> tuple[Action, str] | None:
         pursued = bool(turn.hostiles or self.foe_clocks.unseen_pursuers(turn.tick))
