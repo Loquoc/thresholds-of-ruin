@@ -81,8 +81,12 @@ impl Column {
     // targets always come from the new disclosure.
     fn reveal(&mut self, old: Option<&Self>, moving: bool, now: u64) {
         if let Some(prev) = old.filter(|p| p.shade() == self.shade()) {
-            self.shade_until = prev.shade_until;
-            self.shade_from = prev.shade_from;
+            // A fresh stride has its own clock. Carrying an expired
+            // deadline across pictures would replay the previous fade.
+            if prev.shade_until > now {
+                self.shade_until = prev.shade_until;
+                self.shade_from = prev.shade_from;
+            }
         } else if moving && (self.seen || old.is_some()) {
             let light = old.map_or(240, |p| p.shade_at(now));
             self.shade_from = if self.seen { light } else { light.max(95) };
@@ -165,6 +169,7 @@ fn stair_badge(c: &mut Canvas, r: Rect, up: bool, shade: u32) {
 #[derive(Default)]
 pub struct Board {
     columns: BTreeMap<(i32, i32), Column>,
+    exits: BTreeMap<tor_protocol::ActorTarget, u64>,
     cache: HashMap<(i32, i32), [Option<Rc<Tile>>; 4]>,
     frame: SceneFrame,
     origin: Option<Position>,
@@ -173,7 +178,38 @@ pub struct Board {
 }
 impl Board {
     pub fn update(&mut self, old: Option<&View>, v: &View, now: u64) {
-        let change = self.frame.observe(&v.visible, &v.context, &v.branch);
+        let mut change = self.frame.observe(&v.visible, &v.context, &v.branch);
+        // A remote host can commit a whole bend between pictures. If the
+        // two sight windows are disjoint, try the last aligned chart against
+        // the *new live* landmarks. Rebase both origins as one operation.
+        if change.discontinuous {
+            if let Some(previous) = old.filter(|p| {
+                !p.memory.is_empty()
+                    && p.shown.actor == v.shown.actor
+                    && p.context == v.context
+                    && p.branch == v.branch
+                    && (self.playback.ahead_of_picture() || !p.picture_current)
+                    && {
+                        // Memory cannot overrule a conflict in live sight,
+                        // even if adding it would make a key ambiguous.
+                        let seen: BTreeSet<_> = p.visible.iter().map(|cell| &cell.key).collect();
+                        v.visible.iter().all(|cell| !seen.contains(&cell.key))
+                    }
+            }) {
+                let mut chart = SceneFrame::default();
+                chart.observe_landmarks(
+                    previous.terrain().map(|t| (t.key, t.position)),
+                    &previous.context,
+                    &previous.branch,
+                );
+                let joined = chart.observe(&v.visible, &v.context, &v.branch);
+                if !joined.discontinuous {
+                    self.frame = chart;
+                    self.origin = Some(previous.feet);
+                    change = joined;
+                }
+            }
+        }
         let world = Position {
             x: v.feet.x.saturating_add(change.offset.x),
             y: v.feet.y.saturating_add(change.offset.y),
@@ -339,6 +375,40 @@ impl Board {
             .relief
             .note()
     }
+    /// Remove bodies that have left sight while the retained picture
+    /// lags behind their movement. This is only the sprite projection,
+    /// shared by the field, the map and inspection.
+    pub(crate) fn apply_exits(&mut self, old: Option<&View>, v: &mut View) {
+        use tor_client_common::compositor::SpanKind;
+        if v.picture_current {
+            self.exits.clear();
+            return;
+        }
+        let mut pending = std::mem::take(&mut self.exits);
+        if old.is_none_or(|p| {
+            p.context != v.context || p.branch != v.branch || p.shown.actor != v.shown.actor
+        }) {
+            pending.clear();
+        }
+        for (_, span) in &v.activity.spans {
+            if matches!(span.kind, SpanKind::Step { to: None, .. }) {
+                let last = pending.entry(span.actor).or_default();
+                *last = (*last).max(span.frame);
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        // Bound the filter by bodies still in the retained observation.
+        v.actors.retain(|a| {
+            let last = pending.get(&a.id).copied().unwrap_or_default();
+            if a.is_self || last <= v.picture_sequence {
+                return true;
+            }
+            self.exits.insert(a.id, last);
+            false
+        });
+    }
     pub fn at(&self, v: &View, xy: (i32, i32)) -> Option<Position> {
         let on_cell = |p: Position| (p.x, p.y) == xy;
         // Draw paints each body once per column. Pick the top sprite, then
@@ -425,6 +495,8 @@ impl Board {
         let size = lens.size;
         let half = size / 2;
         self.playback.presented(now);
+        let light_time = self.playback.reveal_time(self.lighting_until, now);
+        let ahead = self.playback.ahead_of_picture();
         let beat = (now / 460) as u8;
         c.pixels.fill(0x080d19);
         // Screen-fixed speckling in the void conveys no geography.
@@ -468,9 +540,12 @@ impl Board {
                     variants[index] = Some(previous.unwrap_or_else(|| Rc::new(tile)));
                 }
                 let tile = variants[index].as_ref().unwrap();
-                let shade = col.shade_at(now);
+                let shade = col.shade_at(light_time);
                 c.paint(tile, r, INK, shade);
-                if col.seen && col.lit {
+                // When a remote picture lags, let the focal light move
+                // over the dim chart too. No live texture, creature, item
+                // or interaction is inferred from a remembered square.
+                if col.seen && col.lit || ahead && !col.seen {
                     c.light(r, center);
                 }
                 col.relief.draw(c, r, shade);

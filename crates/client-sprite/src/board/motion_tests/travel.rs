@@ -3,6 +3,12 @@
 use super::*;
 use tor_protocol::Direction::{East, North, South};
 
+mod anchors;
+mod exits;
+mod reactions;
+mod reveals;
+mod timing;
+
 fn own(v: &mut View, index: usize, frame: u64, direction: Direction) {
     let mut step = activity(v, SpanKind::OwnStep { direction });
     step.frame = frame;

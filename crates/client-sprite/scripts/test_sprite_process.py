@@ -66,12 +66,17 @@ class SpriteProcesses(BowCases, TouchCases, TravelCases, SurvivalCases, ProcessT
         self.assertEqual(pid.value, client.child.pid, "Never send input to an unrelated window")
         return hwnd
 
-    def open_game(self, *args, token=TOKEN, trace=False):
+    def open_game(self, *args, token=TOKEN, trace=False, trace_path=False):
         self.probe = self.directory / f"captures-{len(self.processes)}"
+        capture = {}
+        if trace:
+            capture["TOR_SPRITE_TRACE_MOTION"] = "1"
+        if trace_path:
+            capture["TOR_SPRITE_TRACE_PATH"] = "1"
         self.window_client = self.launch(
             "tor-client-sprite", ["--data", self.directory, "--probe", self.probe, *args],
             executable=self.executable, token=token, capture_stderr=True,
-            extra_env={"TOR_SPRITE_TRACE_MOTION": "1"} if trace else None)
+            extra_env=capture or None)
         self.native = None
 
     def shown(self, page, where=lambda _: True, capture=False):
@@ -1279,11 +1284,15 @@ class SpriteProcesses(BowCases, TouchCases, TravelCases, SurvivalCases, ProcessT
                 i = 3 * (w * y + x)
                 sea += tuple(rgb[i:i + 3]) in badge
         self.assertGreaterEqual(sea, 24)
-        self.click("Wait")
-        waited = self.shown("Field", lambda f: f["ready"] and f["time"] > field["time"])
-        self.assertEqual(waited["guidance"], "recent")
-        idle = self.shown("Field", lambda f: f["guidance"] == "goal")
-        self.assertEqual(idle["time"], waited["time"])
+        # A mouse parked on the board intentionally previews that tile.
+        # Keep it off the board while checking the unprompted objective.
+        wait = next(b[1:] for b in self.scene["buttons"] if b[0] == "Wait")
+        with self.pointer_at(*wait):
+            self.click("Wait")
+            waited = self.shown("Field", lambda f: f["ready"] and f["time"] > field["time"])
+            self.assertEqual(waited["guidance"], "recent")
+            idle = self.shown("Field", lambda f: f["guidance"] == "goal")
+            self.assertEqual(idle["time"], waited["time"])
         self.close_window()
 
     def test_native_title_touch_layout_and_menagerie(self):
@@ -1574,6 +1583,11 @@ class SpriteProcesses(BowCases, TouchCases, TravelCases, SurvivalCases, ProcessT
             self.shown("Field", lambda frame, t=turn: frame["ready"] and frame["time"] == t)
             self.click("Journal")
             self.shown("Journal")
+            if label == "Magic detection":
+                # Idle time is the input to this regression. The player reads
+                # longer than the ten-second reply budget before asking for
+                # the first chart. Only its actual signs prove it arrived.
+                time.sleep(12)
             self.pick_from_menu(label)
             chart = self.shown("Chart", lambda f, n=marks: f["ready"] and f["signs"] == n)
             self.assertEqual(chart["time"], turn)
@@ -1909,6 +1923,76 @@ class SpriteProcesses(BowCases, TouchCases, TravelCases, SurvivalCases, ProcessT
         restored = self.request(witness, {"type": "snapshot"})["state"]["observation"]["plane"]
         self.assertEqual(restored["plane"]["key"], home["key"])
         self.assertFalse(restored.get("echoes"))
+        self.close_window()
+
+    def test_a_map_press_survives_the_late_discovery_of_known_stairs(self):
+        self.map_refresh_with_a_press(on_chart=False)
+
+    def test_a_held_map_tile_still_inspects_that_tile_after_background_loading(self):
+        self.map_refresh_with_a_press(on_chart=True)
+
+    def map_refresh_with_a_press(self, *, on_chart):
+        from threading import Event
+
+        from stream_relay import StreamRelay
+
+        self.folded_hall(local=False)
+        held = Event()
+
+        def hold_map(message):
+            if message.get("type") == "map_page" and not held.is_set():
+                relay.gate.clear()
+                held.set()
+                relay.gate.wait()
+
+        relay = StreamRelay(self.address, on_server_message=hold_map)
+        self.addCleanup(relay.close)
+        self.open_game("--connect", relay.address, "--touch-controls", "--size", "1120x700",
+                       trace_path=True)
+        try:
+            start = self.shown("Field", lambda f: f["control"] and f["ready"])
+            self.assertTrue(held.wait(15))
+            self.assertIsNone(start["trail"]["stair"])
+            if on_chart:
+                self.click("Map")
+                atlas = self.shown("Map")
+                self.click("Zoom in")
+                zoomed = self.shown("Map", lambda f: f["hero"][2] > atlas["hero"][2])
+                # Zoom keeps the hero fixed despite a change of map bounds.
+                xy = zoomed["hero"][:2]
+            else:
+                xy = next(b[1:] for b in start["buttons"] if b[0] == "Map")
+            with self.pointer_at(*xy) as user:
+                if os.name == "nt":
+                    user.mouse_event(2, 0, 0, 0, 0)
+                else:
+                    subprocess.run(["xdotool", "mousedown", "1"], check=True, timeout=10)
+                try:
+                    # Confirm an actual presentation with the mouse held
+                    # before letting the new terrain reach the window.
+                    time.sleep(0.06)
+                    page = "Map" if on_chart else "Field"
+                    self.picture(page)
+                    self.assertNotIn("Known stairs", [b[0] for b in self.scene["buttons"]])
+                    relay.gate.set()
+                    if on_chart:
+                        refreshed = self.shown("Map", lambda f: any(
+                            b[0] == "Known stairs" for b in f["buttons"]))
+                        self.assertEqual(refreshed["hero"][:2], xy)
+                    else:
+                        refreshed = self.shown("Field", lambda f: f["trail"]["stair"])
+                    self.assertEqual(start["time"], refreshed["time"])
+                finally:
+                    if os.name == "nt":
+                        user.mouse_event(4, 0, 0, 0, 0)
+                    else:
+                        subprocess.run(["xdotool", "mouseup", "1"], check=True, timeout=10)
+        finally:
+            relay.gate.set()
+        result = self.shown("Inspect" if on_chart else "Map")
+        self.assertEqual(result["time"], start["time"])
+        if not on_chart:
+            self.assertIn("Known stairs", [b[0] for b in result["buttons"]])
         self.close_window()
 
     def test_explored_map_inspects_then_climbs_the_tutorial_stairs(self):

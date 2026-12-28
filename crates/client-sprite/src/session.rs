@@ -11,6 +11,7 @@ use crate::{
 };
 use std::{net::SocketAddr, path::PathBuf, thread::JoinHandle};
 use tor_protocol::ActorId;
+use tor_server::in_process::Host;
 
 #[derive(Default)]
 pub struct Options {
@@ -210,8 +211,14 @@ impl Session {
                 g.message = "Lighting the lanterns…".into();
                 g.open(Page::Opening);
                 self.starting = Some(std::thread::spawn(move || {
-                    local_host::new_game_as(&spec, seed, &root, character)
-                        .map_err(|e| e.to_string())
+                    local_host::new_game_as(
+                        &spec,
+                        seed,
+                        &root,
+                        character,
+                        Host::start_with_travel_pictures,
+                    )
+                    .map_err(|e| e.to_string())
                 }));
             }
             Effect::Load(i) => {
@@ -222,7 +229,8 @@ impl Session {
                 g.message = "Retracing your steps…".into();
                 g.open(Page::Opening);
                 self.starting = Some(std::thread::spawn(move || {
-                    local_host::resume(&save, &root).map_err(|e| e.to_string())
+                    local_host::resume_with(&save, &root, Host::start_with_travel_pictures)
+                        .map_err(|e| e.to_string())
                 }));
             }
             Effect::Send(input) => {
@@ -302,11 +310,12 @@ impl Session {
             match finish(self.starting.take().unwrap()) {
                 Err(error) => self.failure(g, &error, false),
                 Ok(started) => {
-                    self.network = Some(Network::start(
+                    self.network = Some(Network::open(
                         started.host.address(),
                         started.token.clone(),
                         ActorId(self.character.take().unwrap_or(1)),
                         false,
+                        true,
                     ));
                     self.host = Some(started);
                     g.message = "Opening the door…".into()
@@ -323,7 +332,7 @@ impl Session {
             return false;
         }
         let events = net.frame_events();
-        let changed = !events.is_empty();
+        let mut changed = false;
         for event in events {
             match event {
                 Event::View(v) => {
@@ -374,7 +383,7 @@ impl Session {
                     let was_playing = g.view.is_some();
                     let result = close(self.network.take(), self.host.take());
                     self.failure(g, &result.err().unwrap_or(reason), was_playing);
-                    break;
+                    return true;
                 }
                 Event::Projectile(prompt) => g.projectile(prompt.map(|p| Shot {
                     items: p.items,
@@ -385,17 +394,17 @@ impl Session {
                     previous: p.previous,
                 })),
                 Event::Advancement(data) => {
-                    g.growth = *data;
-                    g.page_index = 0
+                    if !g.advancement_page(*data) {
+                        continue;
+                    }
                 }
                 Event::Charts(reading) => {
-                    g.reading = reading.filter(|r| {
-                        g.page == Page::Chart(r.kind)
-                            && g.view.as_ref().is_some_and(|v| v.shown == r.shown)
-                    });
-                    g.page_index = 0;
+                    if !g.chart_page(reading) {
+                        continue;
+                    }
                 }
             }
+            changed = true;
         }
         changed
     }

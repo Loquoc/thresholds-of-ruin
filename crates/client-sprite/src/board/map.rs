@@ -137,6 +137,9 @@ impl Board {
     fn draw_map(&self, v: &View, c: &mut Canvas, r: Rect, lens: Lens, follow: bool) -> Lens {
         let size = lens.size;
         c.panel(r, EDGE, INK);
+        let light_time = self
+            .playback
+            .reveal_time(self.lighting_until, self.playback.last_draw());
         for cell in self.columns.values() {
             let (x, y) = lens.pixel(cell.at);
             if !lens.on_map(r, cell.at) {
@@ -159,7 +162,9 @@ impl Board {
             };
             // Memory includes doors, walls and hazards. None of their old
             // appearances should look like a fresh observation.
-            let shade = if !cell.seen {
+            let shade = if follow && cell.shade_until > light_time {
+                cell.shade_at(light_time) * 2 / 3
+            } else if !cell.seen {
                 100
             } else if !cell.lit {
                 45

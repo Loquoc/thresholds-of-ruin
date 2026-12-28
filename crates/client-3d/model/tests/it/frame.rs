@@ -39,6 +39,23 @@ fn shared_unique_cells_keep_the_world_still_during_a_step() {
 }
 
 #[test]
+fn a_unique_mapped_landmark_can_align_a_new_window_of_sight() {
+    let mut scene = SceneFrame::default();
+    let branch = BranchId("play".into());
+    let chart = [
+        ("arch", cell("", 7).position),
+        ("door", cell("", 12).position),
+        ("door", cell("", 15).position),
+    ];
+    scene.observe_landmarks(chart, &context(0), &branch);
+    let arrived = scene.observe(&[cell("arch", -2), cell("door", 0)], &context(0), &branch);
+    assert!(!arrived.discontinuous);
+    assert_eq!(arrived.offset.x, 9);
+    let reset = scene.observe_landmarks(chart, &context(1), &branch);
+    assert!(reset.discontinuous);
+}
+
+#[test]
 fn unrelated_and_conflicting_charts_cannot_reuse_the_old_translation() {
     for cells in [
         vec![cell("elsewhere", 0)],

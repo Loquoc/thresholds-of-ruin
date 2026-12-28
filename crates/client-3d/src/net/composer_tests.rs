@@ -41,6 +41,79 @@ fn only_this_turns_correlated_save_refusal_can_mean_no_turn_was_taken() {
 }
 
 #[test]
+fn a_save_advisory_is_not_confirmation_that_a_queued_action_stopped() {
+    use tor_client_common::compositor::Settled;
+    let mut state = client();
+    let mut boundary = SettleBoundary::new("stow", Until::Acted, false);
+    let mut notice = QueuedNotice::default();
+    let queue = |state: &mut ClientState, phase| {
+        let update = StreamUpdate {
+            context: state.context().clone(),
+            actor: state.actor(),
+            branch: state.branch().clone(),
+            cursor: StreamCursor {
+                sequence: state.cursor().sequence + 1,
+                tick: 0,
+            },
+            body: UpdateBody::Intention {
+                status: IntentionStatus {
+                    actor: state.actor(),
+                    branch: state.branch().clone(),
+                    intention: IntentionId("remove".into()),
+                    entry_id: EntryId("sling".into()),
+                    phase,
+                },
+                failure: None,
+            },
+        };
+        state.apply(update.clone()).unwrap();
+        ServerMessage::Update {
+            update: Box::new(update),
+        }
+    };
+    let queued = queue(&mut state, IntentionPhase::Queued);
+    let ack = ServerMessage::Ack {
+        request_id: "stow".into(),
+        context: state.reply_context(),
+        receipt: RequestReceipt::Admitted {
+            actor: state.actor(),
+            branch: state.branch().clone(),
+            intention: IntentionId("remove".into()),
+            entry_id: EntryId("sling".into()),
+            phase: IntentionPhase::Queued,
+        },
+    };
+    let error = |code| ServerMessage::Error {
+        request_id: None,
+        scope: ErrorScope::Attached {
+            context: state.reply_context(),
+        },
+        code,
+        message: "same words".into(),
+    };
+    let warning = error(ErrorCode::StorageFailure);
+    let paused = ServerMessage::Waiting { on: Waiting::You };
+    for message in [&queued, &ack, &warning] {
+        assert_eq!(
+            boundary.observe(&state, false, notice.deferred(&state, message), message),
+            None
+        );
+    }
+    assert!(boundary.silence(&state).is_err());
+    assert!(QueuedNotice::default().deferred(&state, &error(ErrorCode::InvalidArchive)));
+    let mut stopped = QueuedNotice::default();
+    assert!(!stopped.deferred(&state, &warning));
+    assert_eq!(
+        boundary.observe(&state, false, stopped.deferred(&state, &paused), &paused),
+        Some(Settled::Deferred)
+    );
+
+    let started = queue(&mut state, IntentionPhase::Started);
+    assert!(!notice.deferred(&state, &started));
+    assert!(!notice.deferred(&state, &paused));
+}
+
+#[test]
 fn pacing_does_not_bury_a_pickup_or_remove_matching_authored_words() {
     use tor_client_common::narration::{Line, Topic};
     let line = |topic, text: &str| Line {

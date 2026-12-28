@@ -483,6 +483,7 @@ pub struct Service {
     settled_views: Option<SemanticStates>,
     autonomous_enabled: bool,
     refused_ai_turns: RefusedAiTurns,
+    travel_pictures: bool,
     travels: BTreeMap<ActorId, TravelJob>,
     travel_status: BTreeMap<ActorId, TravelStatus>,
     resetting_streams: bool,
@@ -569,6 +570,7 @@ impl Service {
             settled_views: None,
             autonomous_enabled: engine.unattended_arena() && engine.arena_execution_enabled(),
             refused_ai_turns: RefusedAiTurns::default(),
+            travel_pictures: false,
             travels: BTreeMap::new(),
             travel_status: BTreeMap::new(),
             resetting_streams: false,
@@ -1817,6 +1819,10 @@ impl Service {
         Step::Blocked
     }
 
+    pub(crate) fn enable_travel_pictures(&mut self) {
+        self.travel_pictures = true;
+    }
+
     fn publish_execution(
         &mut self,
         next: ActorId,
@@ -1835,7 +1841,22 @@ impl Service {
             })
             .is_ok();
         if let Some(outcome) = travel {
-            self.finish_travel_execution(next, outcome);
+            // The private host can request pictures alongside the route.
+            // Service them here, before another actor or step can change the
+            // view. Send it before the travel status can release the next
+            // input. Use normal admission, disclosure and delta rules.
+            let picture =
+                if published && self.travel_pictures && matches!(outcome, TravelExecution::Moved) {
+                    // Failed pictures leave ordinary Observe demand outstanding
+                    // and fall back to the usual travel check.
+                    self.controllers
+                        .get(&next)
+                        .copied()
+                        .and_then(|owner| self.observe_picture(owner).ok().flatten())
+                } else {
+                    None
+                };
+            self.finish_travel_execution(next, outcome, picture.as_ref().map(|s| &s.observation));
         }
         // Let Travel's ordinary pause/hazard policy run before a new
         // paid action. Arrival is not a pause: the final cell qualifies.
@@ -1950,19 +1971,29 @@ impl Service {
         while matches!(self.step(), Step::Progress) {}
     }
 
-    fn travel_observation(&self, actor: ActorId) -> Result<Observation, TravelPhase> {
+    fn travel_observation<'a>(
+        &self,
+        actor: ActorId,
+        step_picture: Option<&'a Observation>,
+    ) -> Result<std::borrow::Cow<'a, Observation>, TravelPhase> {
         let job = self.travels.get(&actor).ok_or(TravelPhase::Failed)?;
         if self.controllers.get(&actor) != Some(&job.owner) {
             return Err(TravelPhase::ControlLost);
         }
+        // The owner's just-admitted picture has the same motion, health
+        // and visible actors at this boundary. Never reuse it across a turn.
+        if let Some(observation) = step_picture {
+            return Ok(std::borrow::Cow::Borrowed(observation));
+        }
         self.engine
             .observation(actor)
+            .map(std::borrow::Cow::Owned)
             .map_err(|_| TravelPhase::Failed)
     }
 
     /// Revalidate session authority and disclosed hazards after each mailbox pass.
     fn travel_ready(&mut self, actor: ActorId) -> bool {
-        let phase = match self.travel_observation(actor) {
+        let phase = match self.travel_observation(actor, None) {
             Err(phase) => Some(phase),
             Ok(observation) => self
                 .travels
@@ -2069,7 +2100,12 @@ impl Service {
         Some(outcome)
     }
 
-    fn finish_travel_execution(&mut self, actor: ActorId, outcome: TravelExecution) {
+    fn finish_travel_execution(
+        &mut self,
+        actor: ActorId,
+        outcome: TravelExecution,
+        step_picture: Option<&Observation>,
+    ) {
         // Output may already have disconnected the controller and ended its job.
         let Some(job) = self.travels.get(&actor) else {
             return;
@@ -2088,7 +2124,7 @@ impl Service {
             );
             return;
         }
-        let observation = match self.travel_observation(actor) {
+        let observation = match self.travel_observation(actor, step_picture) {
             Ok(observation) => observation,
             Err(phase) => {
                 self.stop_travel(actor, phase);
@@ -2115,12 +2151,16 @@ impl Service {
     }
 
     fn observe(&mut self, id: u64) -> Result<(), Failure> {
+        self.observe_picture(id).map(drop)
+    }
+
+    fn observe_picture(&mut self, id: u64) -> Result<Option<Arc<StateView>>, Failure> {
         let (boundary, state) = self.prepare_presentation(id)?;
-        let identity = state.snapshot.clone();
+        let state = Arc::new(state);
         self.update(
             id,
             UpdateBody::Observation {
-                state: Arc::new(state),
+                state: Arc::clone(&state),
                 event: None,
             },
         );
@@ -2128,11 +2168,12 @@ impl Service {
             .clients
             .get(&id)
             .and_then(|client| client.last_observation.as_ref())
-            .is_some_and(|observed| observed.state.snapshot == identity)
+            .is_some_and(|observed| observed.state.snapshot == state.snapshot)
         {
             self.commit_admitted_presentation(id, boundary, false);
+            return Ok(Some(state));
         }
-        Ok(())
+        Ok(None)
     }
 
     fn snapshot(&mut self, id: u64, request_id: &str) -> Result<(), Failure> {

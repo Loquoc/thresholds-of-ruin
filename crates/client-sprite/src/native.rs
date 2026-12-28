@@ -431,7 +431,42 @@ impl Native {
             _ => None,
         };
         let title = preview.map_or(g.title.as_str(), |(name, _, _)| name);
+        // The optional long-walk trace samples pixels already on the screen.
+        // Track a known stair across observer-frame changes without recording
+        // map keys, coordinates in the save, or hundreds of full-size PNGs.
+        let trail = if g.page == Page::Field
+            && std::env::var_os("TOR_SPRITE_TRACE_PATH").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        {
+            v.zip(self.frame.lens).map(|(v, (_, lens))| {
+                let stair = g.board.stairs().next().map(|(at, _, _)| lens.pixel(at));
+                let hero = g.board.hero_pixel(v, lens, self.last_draw);
+                let radius = lens.size / 6;
+                let mut samples = Vec::new();
+                for t in v.terrain().filter(|t| t.position.z == v.feet.z) {
+                    let (x, y) = lens.pixel(t.position);
+                    if x < radius || y < radius || x + radius >= canvas.w || y + radius >= canvas.h
+                    {
+                        continue;
+                    }
+                    let mut light = 0_u64;
+                    for row in y - radius..=y + radius {
+                        let mid = (row * canvas.w + x) as usize;
+                        for &px in &canvas.pixels[mid - radius as usize..=mid + radius as usize] {
+                            light += u64::from(
+                                3 * ((px >> 16) & 255) + 6 * ((px >> 8) & 255) + (px & 255),
+                            );
+                        }
+                    }
+                    samples.push((x, y, t.seen, light / (10 * (2 * radius as u64 + 1).pow(2))));
+                }
+                json!({"stair":stair,"hero":hero,"size":lens.size,"samples":samples})
+            })
+        } else {
+            None
+        };
         let report = json!({
+            "trail": trail,
             "pose":sample.pose,"phase":sample.phase,"impact":sample.impact,"effect":sample.effect,
             "page":page.split('(').next(),"index":g.page_index,"buttons":buttons,
             "preview":preview,
@@ -521,10 +556,14 @@ impl ApplicationHandler for Native {
         let now = self.now();
         let page = self.game.page;
         if self.session.poll(&mut self.game, now) {
-            if self.game.page != page {
-                self.frame.clear_focus();
+            if self.current && self.frame.keeps_board_controls(&self.game) {
+                self.dirty = true;
+            } else {
+                if self.game.page != page {
+                    self.frame.clear_focus();
+                }
+                self.invalidate()
             }
-            self.invalidate()
         }
         if self.session.quit {
             event_loop.exit();

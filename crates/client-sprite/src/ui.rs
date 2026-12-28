@@ -38,8 +38,39 @@ pub struct Button {
     pub label: String,
     pub action: Action,
 }
+// A map page or palette can finish loading between presentation and
+// the first input. It changes artwork without replacing the live targets.
+#[derive(PartialEq, Eq)]
+struct BoardControls {
+    page: Page,
+    shown: tor_protocol::ReplyContext,
+    picture: u64,
+    feet: Position,
+}
+
+impl BoardControls {
+    fn for_game(g: &Game) -> Option<Self> {
+        let v = g.view.as_deref()?;
+        (matches!(g.page, Page::Field | Page::Map)
+            && g.ready
+            && g.aim.is_none()
+            && g.rest.is_none()
+            && v.picture_current
+            && v.has_control
+            && v.can_act)
+            .then(|| Self {
+                page: g.page,
+                shown: v.shown.clone(),
+                picture: v.picture_sequence,
+                feet: v.feet,
+            })
+    }
+}
+
 #[derive(Default)]
 pub struct Frame {
+    board_controls: Option<BoardControls>,
+    picture_number: u64,
     pub buttons: Vec<Button>,
     /// Text hit zones store byte offsets only. They are never labelled buttons.
     pub carets: Vec<(Rect, usize)>,
@@ -62,6 +93,14 @@ pub struct Frame {
     pub pressed: Option<(i32, i32)>,
 }
 impl Frame {
+    // Only used on a current, successfully presented frame. Never
+    // resurrect a gesture after a local command, resize or suspension.
+    pub(crate) fn keeps_board_controls(&self, g: &Game) -> bool {
+        self.picture_number != g.picture_number
+            && self.board_controls.is_some()
+            && self.board_controls == BoardControls::for_game(g)
+    }
+
     pub fn on_board(&self, p: (i32, i32)) -> bool {
         self.lens.is_some_and(|(area, _)| area.has(p))
             && !self.buttons.iter().any(|b| b.rect.has(p))
@@ -91,12 +130,18 @@ impl Frame {
         }
         let xy = lens.xy(x, y);
         let v = g.view.as_deref()?;
-        if g.page == Page::Map {
+        let at = if g.page == Page::Map {
             let at = g.board.map_target(v, xy)?;
-            return lens.on_map(area, at).then_some(Action::Cell(at, true));
+            lens.on_map(area, at).then_some(at)?
+        } else {
+            g.board.at(v, xy)?
+        };
+        // Map memory can add targets in previously blank space. A press
+        // there must wait until the new floor is on screen.
+        if self.picture_number != g.picture_number && !v.visible.iter().any(|c| c.position == at) {
+            return None;
         }
-        let at = g.board.at(v, xy)?;
-        Some(Action::Cell(at, inspect))
+        Some(Action::Cell(at, inspect || g.page == Page::Map))
     }
     pub(crate) fn touch_down(&mut self, g: &Game, x: i32, y: i32, now: u64) -> Option<Action> {
         self.hold_since = now;
@@ -155,6 +200,8 @@ impl Frame {
         }
     }
     pub fn draw(&mut self, g: &mut Game, c: &mut Canvas, title: &Picture, now: u64) {
+        self.board_controls = BoardControls::for_game(g);
+        self.picture_number = g.picture_number;
         self.buttons.clear();
         self.carets.clear();
         self.blocked.clear();
@@ -1343,6 +1390,139 @@ mod tests {
             }
         }
     }
+    fn field_at_rest() -> (Game, Frame, Canvas, Picture) {
+        let mut view = view();
+        view.feet = cell(0, 0).position;
+        view.visible = vec![cell(0, 0), cell(1, 0)];
+        let mut g = Game {
+            ready: true,
+            ..Game::default()
+        };
+        g.receive(Box::new(view), 0);
+        let mut f = Frame::default();
+        let mut c = Canvas::new(1100, 680);
+        let title = Picture::title();
+        f.draw(&mut g, &mut c, &title, 50);
+        (g, f, c, title)
+    }
+
+    #[test]
+    fn a_background_map_page_keeps_the_presented_controls_until_repaint() {
+        let (mut g, mut f, mut c, title) = field_at_rest();
+        let (x, y) = f
+            .buttons
+            .iter()
+            .find(|b| b.label == "Map")
+            .unwrap()
+            .rect
+            .center();
+        let pressed = f.touch_down(&g, x, y, 55);
+        let visible = cell(1, 0).position;
+        let remembered = cell(2, 0).position;
+        let (_, lens) = f.lens.unwrap();
+        let blank = lens.pixel(remembered);
+        assert_eq!(f.hit(&g, blank.0, blank.1, false), None);
+        let mut update = g.view.clone().unwrap();
+        update.memory.push(
+            serde_json::from_value(serde_json::json!({
+                "key":"newly-loaded", "position":remembered
+            }))
+            .unwrap(),
+        );
+        g.receive(update, 60);
+        assert!(f.keeps_board_controls(&g));
+        assert_eq!(
+            f.release(&g, (x, y), pressed, false),
+            Some(Action::Open(Page::Map))
+        );
+        assert_eq!(f.key(&mut g, KeyCode::KeyC), Some(Action::Open(Page::Hero)));
+        assert_eq!(
+            f.key(&mut g, KeyCode::ArrowRight),
+            Some(Action::Step(Direction::East))
+        );
+        let (u, v) = lens.pixel(visible);
+        assert_eq!(f.hit(&g, u, v, false), Some(Action::Cell(visible, false)));
+        assert_eq!(
+            f.hit(&g, blank.0, blank.1, false),
+            None,
+            "unpainted map memory"
+        );
+        f.draw(&mut g, &mut c, &title, 68);
+        let (u, v) = f.lens.unwrap().1.pixel(remembered);
+        assert_eq!(
+            f.hit(&g, u, v, false),
+            Some(Action::Cell(remembered, false))
+        );
+    }
+
+    #[test]
+    fn map_refresh_keeps_the_original_tile_and_never_transfers_a_press() {
+        for zoom in [0, 1] {
+            let (mut g, mut f, mut c, title) = field_at_rest();
+            g.open(Page::Map);
+            g.map_camera.zoom_by(zoom);
+            f.draw(&mut g, &mut c, &title, 100);
+            let (_, lens) = f.lens.unwrap();
+            let hero = g.view.as_deref().unwrap().feet;
+            let xy = lens.pixel(hero);
+            let pressed = f.touch_down(&g, xy.0, xy.1, 101);
+            assert_eq!(pressed, Some(Action::Cell(hero, true)));
+
+            // Loading more memory expands the fitted map, while a zoomed
+            // map stays anchored on the hero.
+            let mut update = g.view.clone().unwrap();
+            let memory = cell(4, 0).position;
+            update.memory.push(
+                serde_json::from_value(serde_json::json!({
+                    "key":"beyond", "position":memory
+                }))
+                .unwrap(),
+            );
+            g.receive(update, 105);
+            assert!(f.keeps_board_controls(&g));
+            let (x, y) = lens.pixel(memory);
+            assert_eq!(f.hit(&g, x, y, false), None, "unpainted map memory");
+            f.draw(&mut g, &mut c, &title, 111);
+            let stationary = f.lens.unwrap().1.pixel(hero) == xy;
+            assert_eq!(stationary, zoom != 0);
+            assert_eq!(
+                f.release(&g, xy, pressed, false),
+                stationary.then_some(Action::Cell(hero, true))
+            );
+        }
+    }
+
+    #[test]
+    fn an_unpresented_change_of_turn_or_controls_still_cancels_a_press() {
+        let (mut g, f, _, _) = field_at_rest();
+        let first = g.view.clone().unwrap();
+        g.receive(first.clone(), 1);
+        assert!(f.keeps_board_controls(&g));
+        for edit in [
+            (|v: &mut model::View| v.shown.cursor.sequence += 1) as fn(&mut model::View),
+            |v| v.shown.input.readiness_revision += 1,
+            |v| v.shown.input.stream.epoch += 1,
+            |v| v.shown.actor = tor_protocol::ActorId(99),
+            |v| v.picture_sequence += 1,
+            |v| v.feet.x += 1,
+            |v| v.has_control = false,
+            |v| v.picture_current = false,
+            |v| v.can_act = false,
+        ] {
+            g.view = Some(first.clone());
+            edit(g.view.as_deref_mut().unwrap());
+            assert!(!f.keeps_board_controls(&g));
+        }
+        g.view = Some(first);
+        g.ready = false;
+        assert!(!f.keeps_board_controls(&g));
+        g.ready = true;
+        g.aim = Some(Aim::Shot);
+        assert!(!f.keeps_board_controls(&g));
+        g.open(Page::Hero);
+        assert!(!f.keeps_board_controls(&g));
+    }
+
     #[test]
     fn keyboard_mouse_and_touch_share_the_same_step_and_menu() {
         let mut v = view();

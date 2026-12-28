@@ -133,6 +133,120 @@ fn aimed() -> Shot {
     }
 }
 
+fn inspect_while_waiting(g: &mut Game, touch: bool) -> Page {
+    use crate::{
+        canvas::{Canvas, Picture},
+        touch::{Gesture, Touch, INSPECT_MS},
+    };
+    assert!(!g.ready);
+    assert_eq!(g.page, Page::Field);
+    g.touch = touch;
+    let mut frame = Frame::default();
+    let mut canvas = Canvas::new(1120, 700);
+    let title = Picture::title();
+    frame.draw(g, &mut canvas, &title, 100);
+    let at = cell(1, 0).position;
+    let (x, y) = frame.lens.unwrap().1.pixel(at);
+    let pressed = if touch {
+        let mut fingers = Touch::default();
+        let pressed = frame.touch_down(g, x, y, 110);
+        fingers.start(7, x, y, 110);
+        frame.pressed = fingers.pressed();
+        frame.draw(g, &mut canvas, &title, 110 + INSPECT_MS);
+        assert_eq!(
+            fingers.end(7, x, y, 110 + INSPECT_MS),
+            Gesture::Press(x, y, true)
+        );
+        pressed
+    } else {
+        frame.hit(g, x, y, false)
+    };
+    let read = frame.release(g, (x, y), pressed, true).unwrap();
+    assert_eq!(read, Action::Cell(at, true));
+    assert!(matches!(g.act(read, 120 + INSPECT_MS), Effect::None));
+    assert_eq!(g.page, Page::Inspect(at));
+    g.page
+}
+
+fn interrupted_prompt(g: &mut Game, prompt: Shot, page: Page) {
+    // The session delivers the prompt before Ready. Neither event may
+    // displace the player's page, even for a single frame.
+    assert!(!g.ready);
+    g.projectile(Some(prompt));
+    assert_eq!(g.page, page);
+    assert!(g.aim.is_none());
+    assert_eq!(sent(g.finish_input(800)), Step::Cancel);
+    assert_eq!(g.page, page);
+    assert!(!g.ready);
+    g.projectile(None);
+    assert!(matches!(g.finish_input(900), Effect::None));
+    assert_eq!(g.page, page);
+    assert!(g.ready && g.aim.is_none() && g.shot.is_none());
+}
+
+#[test]
+fn delayed_manual_launch_choices_never_replace_the_pause_menu() {
+    let mut g = field(2);
+    let bow = g.view.as_ref().unwrap().inventory[0].id;
+    g.act(Action::Open(Page::Skills), 1);
+    assert_eq!(
+        sent(g.act(Action::Ability("launch".into()), 2)),
+        Step::Start("launch".into())
+    );
+    let back = Frame::default().key(&mut g, KeyCode::Escape).unwrap();
+    assert!(matches!(g.act(back, 3), Effect::None));
+    assert_eq!(g.page, Page::Pause);
+    interrupted_prompt(
+        &mut g,
+        Shot {
+            items: vec![bow],
+            ..Shot::default()
+        },
+        Page::Pause,
+    );
+}
+
+#[test]
+fn delayed_manual_arrow_selection_cannot_arm_over_an_inspection() {
+    let mut g = field(2);
+    g.loadout.quiver = Some(stack(32));
+    let bow = g.view.as_ref().unwrap().inventory[0].id;
+    g.act(Action::Open(Page::Skills), 1);
+    assert_eq!(
+        sent(g.act(Action::Ability("launch".into()), 2)),
+        Step::Start("launch".into())
+    );
+    for prompt in [
+        Shot {
+            items: vec![bow],
+            ..Shot::default()
+        },
+        ammo(&[31, 32]),
+    ] {
+        assert!(matches!(reply(&mut g, prompt), Effect::None));
+        assert_eq!(g.page, Page::Projectiles);
+        assert_eq!(
+            sent(g.act(Action::Projectile(Step::Choose(0)), 51)),
+            Step::Choose(0)
+        );
+    }
+    let page = inspect_while_waiting(&mut g, false);
+    interrupted_prompt(&mut g, aimed(), page);
+    assert_eq!(g.loadout.quiver, Some(stack(32)));
+}
+
+#[test]
+fn inspecting_during_a_bow_tap_stops_the_unsent_shot() {
+    for touch in [false, true] {
+        let mut g = field(2);
+        start(&mut g);
+        assert_eq!(sent(reply(&mut g, ammo(&[31]))), Step::Choose(0));
+        let page = inspect_while_waiting(&mut g, touch);
+        interrupted_prompt(&mut g, aimed(), page);
+        assert!(g.loadout.quiver.is_none());
+    }
+}
+
 #[test]
 fn a_manual_aim_skips_empty_pages_but_waits_for_the_player_to_fire() {
     let mut g = field(2);

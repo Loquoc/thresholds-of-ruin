@@ -383,8 +383,7 @@ fn weapon_swaps_only_use_an_offered_attack_slot() {
     assert!(controls::operations(&v, &v.inventory[0]).contains(&ItemOperation::Equip));
 }
 
-#[test]
-fn replacement_is_one_wield_choice_and_only_continues_after_a_confirmed_removal() {
+fn occupied_weapon_slot() -> (View, tor_protocol::ItemTarget, tor_protocol::ItemTarget) {
     let mut v = picture();
     let id = v.inventory[0].id;
     let old = tor_protocol::ItemTarget::from_digest([33; 32]);
@@ -410,6 +409,12 @@ fn replacement_is_one_wield_choice_and_only_continues_after_a_confirmed_removal(
     use_item.item = old;
     use_item.equipped_slot = Some(0);
     v.equipment.items.push(use_item);
+    (v, id, old)
+}
+
+#[test]
+fn replacement_is_one_wield_choice_and_only_continues_after_a_confirmed_removal() {
+    let (v, id, old) = occupied_weapon_slot();
     let start = || {
         let mut game = Game::default();
         game.receive(Box::new(v.clone()), 1);
@@ -450,6 +455,83 @@ fn replacement_is_one_wield_choice_and_only_continues_after_a_confirmed_removal(
         aborted.receive(Box::new(removed.clone()), 9);
         assert!(matches!(aborted.finish_input(10), Effect::None));
     }
+}
+
+fn interrupt_replacement(swap: bool, key: winit::keyboard::KeyCode) {
+    use tor_sprite::ui::Frame;
+    use winit::keyboard::KeyCode;
+
+    let (mut removed, next, old) = occupied_weapon_slot();
+    let mut game = Game::default();
+    game.receive(Box::new(removed.clone()), 1);
+    game.ready = true;
+    let mut frame = Frame::default();
+    game.act(Action::Open(Page::Item(next)), 2);
+    let command = if swap {
+        assert!(matches!(game.act(Action::Secondary(next), 3), Effect::None));
+        assert_eq!(game.loadout.secondary, Some(next));
+        frame.key(&mut game, KeyCode::KeyV).unwrap()
+    } else {
+        Action::Use(next, ItemOperation::Wield)
+    };
+    let Effect::Send(input) = game.act(command, 4) else {
+        panic!("expected to put the held weapon away")
+    };
+    assert!(matches!(input.command, Cmd::Use(id, ItemOperation::Unequip) if id == old));
+    assert!(!game.ready);
+    let back = frame.key(&mut game, key).unwrap();
+    assert_eq!(back, Action::Back);
+    assert!(matches!(game.act(back, 5), Effect::None));
+    assert_eq!(game.page, Page::Pause);
+    assert!(!game.ready);
+
+    // The server still completes the removal. Its next Ready must not
+    // spend a second turn on the replacement behind the menu.
+    removed.inventory.last_mut().unwrap().equipped = None;
+    removed.equipment.items.last_mut().unwrap().equipped_slot = None;
+    game.receive(Box::new(removed), 6);
+    assert!(matches!(game.finish_input(7), Effect::None));
+    assert_eq!(game.page, Page::Pause);
+    assert!(game.ready);
+    assert_eq!(game.loadout.secondary, swap.then_some(next));
+    assert!(matches!(game.act(Action::Back, 8), Effect::None));
+    assert_eq!(game.page, Page::Field);
+    if swap {
+        let Effect::Send(retry) = game.act(Action::SwapWeapons, 9) else {
+            panic!("expected a fresh swap to draw the secondary")
+        };
+        assert!(matches!(retry.command, Cmd::Use(id, ItemOperation::Wield) if id == next));
+    }
+}
+
+#[test]
+fn escape_stops_the_unsent_half_of_a_weapon_swap() {
+    interrupt_replacement(true, winit::keyboard::KeyCode::Escape);
+}
+
+#[test]
+fn android_back_stops_the_unsent_half_of_pack_wield() {
+    interrupt_replacement(false, winit::keyboard::KeyCode::BrowserBack);
+}
+
+#[test]
+fn opening_the_menu_preserves_an_already_sent_single_weapon_stow() {
+    let (mut removed, _, old) = occupied_weapon_slot();
+    let mut game = Game::default();
+    game.receive(Box::new(removed.clone()), 1);
+    game.ready = true;
+    let Effect::Send(input) = game.act(Action::SwapWeapons, 2) else {
+        panic!("expected a single stow")
+    };
+    assert!(matches!(input.command, Cmd::Use(id, ItemOperation::Unequip) if id == old));
+    assert!(matches!(game.act(Action::Back, 3), Effect::None));
+    assert_eq!(game.loadout.secondary, None);
+    removed.inventory.last_mut().unwrap().equipped = None;
+    removed.equipment.items.last_mut().unwrap().equipped_slot = None;
+    game.receive(Box::new(removed), 4);
+    assert!(matches!(game.finish_input(5), Effect::None));
+    assert_eq!(game.loadout.secondary, Some(old));
+    assert_eq!(game.page, Page::Pause);
 }
 
 #[test]

@@ -3836,6 +3836,25 @@ including a mix of filtered and unfiltered rows, and rejects short,
 overlong, truncated and trailing data. The decoder check runs without a
 window alongside the ASCII test that compares a saved frame to the display.
 
+Two 36-step returns through a corridor with two bends reproduced a full
+cell jump on the final frame. One uses an independent observer. The other
+resumes a local save and checks each recorded step. Compare the stair and
+player positions at every presentation, including points inside the last
+cell, and compare the brightness of the same two floors at a distance
+and on approach. A slow or late draw must preserve the same relationship
+between wall light and the distance walked.
+
+The [host connection test](../../crates/server/tests/it/host.rs) caught
+an extra query on each of five steps when the host began sending pictures
+on its own. A final ordered request exposes duplicates that could replace
+the pickup's input context. Resumed walks of one and seven cells also
+check a single pickup and the next deliberate step in the save.
+The [host tests](../../crates/server/src/run_tests.rs) compare how many
+times the engine builds a full picture with and without step updates.
+Building each one again for the immediate hazard check added five extra
+pictures to the same five-step route. Both modes must do the same amount
+of work to build those pictures.
+
 Two more runs use the same destination in Peaceful Menagerie. The
 sprite tests count the alternating strides on screen and compare them
 to the observer's completed steps. In the blocked case the last line
@@ -3884,13 +3903,37 @@ the attack succeeds, or pursuit can send a second attack. A real refusal
 must remain visible. The [native 3D checks](../../crates/client-3d/scripts/test_client_process.py)
 delay a queued pickup over a live connection.
 
+A map page can reach the window between pressing and releasing a
+button. The [Windows and X11 checks](../../crates/client-sprite/scripts/test_sprite_process.py)
+hold the first map page until the mouse is down. The stairs must appear
+before release. A press on Map must still open the map. A press on a
+zoomed map must inspect the original square without taking a turn.
+The [input checks](../../crates/client-sprite/src/ui.rs) also move the
+map under the press. Releasing over a different square must do nothing.
+Background training and detection pages must leave a first keypress and
+the player's position in an unrelated menu alone.
+
+A player who spent twelve seconds reading the journal could open Magic
+Detection and see no signs. The connection had counted that time against
+a ten-second request that began only when the player chose the reading.
+The [connection tests](../../crates/client-common/src/connection_tests.rs)
+account for a cancelled read before a new picture or chart request.
+Waiting on a request that already exists must still consume its budget.
+If input interrupts a palette write, resuming it must respect that same
+deadline before sending any new request.
+The [sprite process test](../../crates/client-sprite/scripts/test_sprite_process.py)
+keeps the journal open for twelve seconds, checks the first sign and
+then reads all 1,024 marks on a separate map without spending a turn.
+
 In Peaceful Menagerie the native checks send the player to the same
 floor tile with two seeds. Seed 7 reaches the tile in twelve steps.
-With seed 42 a jabberwock blocks the third step. A separate observer
-counts the steps the server completed. The check requires the player
-to animate that many steps, stop on the right tile and keep moving
-through consecutive steps. It checks that wandering creatures also
-move without pauses between chained steps. The 3D journal check
+With seed 42 a jabberwock blocks the third step. A passive relay counts
+the player's moves on the game connection and checks the destination,
+step count and outcome against the server's final travel report. A second
+client would ask for extra views and map pages during the timed walk.
+The check requires the player to animate every move, stop on the right
+tile and keep moving through consecutive steps. It checks that wandering
+creatures also move without pauses between chained steps. The 3D journal check
 renames a place on the map, saves a note with F5, reads both back with
 Ctrl+P and opens the charts with F11 without moving the player.
 
@@ -3906,6 +3949,20 @@ observer checks the time and ammunition before release. After the
 writer catches up, one new click must fire the chosen spare arrow.
 The saved record must contain exactly one wait and one launch.
 A refusal during a fetch also cancels the pending pickup.
+
+A storage warning arriving between weapon removal and execution used to
+interrupt an admitted swap. The relay test verifies both paid actions.
+Replaying the earlier warning verbatim tested a different case. Its old
+cursor required a fresh snapshot and correctly stopped the swap. A pair
+of tests now checks both contexts. The observer confirms removal and the
+test finishes saving it before releasing the interrupted stream. This
+isolates the warning from a genuine second-turn refusal on a slow disk.
+Cancelling in the same interval must leave just the admitted action. A
+separate test delays the reply to manual aiming until the menu is open.
+It must leave the menu in place and spend no arrow. The
+[3D scene tests](../../crates/client-3d/src/scene/tests.rs) check that
+a warning during a delayed attack cannot produce a second blow. A refusal
+stops pursuit even when the creature remains in reach.
 
 The Windows close check holds the real save writer after a turn and waits
 for the server's queued-save reply. It then releases the writer and checks

@@ -257,13 +257,33 @@ impl Network {
     }
 
     pub fn start(address: SocketAddr, token: String, actor: ActorId, observe: bool) -> Self {
+        Self::open(address, token, actor, observe, false)
+    }
+
+    pub(crate) fn open(
+        address: SocketAddr,
+        token: String,
+        actor: ActorId,
+        observe: bool,
+        travel_pictures: bool,
+    ) -> Self {
         let (mut network, rx, tx) = Self::channels();
         network.worker = Some(std::thread::spawn(move || {
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(Error::from)
-                .and_then(|rt| rt.block_on(run(address, token, actor, observe, rx, &tx)))
+                .and_then(|rt| {
+                    rt.block_on(run(
+                        address,
+                        token,
+                        actor,
+                        observe,
+                        travel_pictures,
+                        rx,
+                        &tx,
+                    ))
+                })
                 .map_err(|error| error.to_string());
             if let Err(error) = &result {
                 let _ = tx.send(Event::Fatal(format!("Connection ended: {error}")));
@@ -563,6 +583,53 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
     }
 }
 
+// A warning about the background save writer and a blocked journal
+// append both use StorageFailure. Only the latter stops the engine and
+// asks this player for input while the same admission is still queued.
+#[derive(Default)]
+struct QueuedNotice(Option<EntryId>);
+
+impl QueuedNotice {
+    fn deferred(
+        &mut self,
+        state: &tor_client_common::ClientState,
+        message: &ServerMessage,
+    ) -> bool {
+        if matches!(message, ServerMessage::Snapshot { .. }) {
+            self.0 = None;
+        }
+        if self.0.is_some() {
+            let pending = state
+                .intentions()
+                .iter()
+                .any(|s| s.phase == IntentionPhase::Queued && self.0.as_ref() == Some(&s.entry_id));
+            if !pending {
+                self.0 = None;
+            } else if matches!(message, ServerMessage::Waiting { on: Waiting::You }) {
+                return true;
+            }
+        }
+        if state.queued_execution_notice(message).is_none() {
+            return false;
+        }
+        if matches!(
+            message,
+            ServerMessage::Error {
+                code: ErrorCode::StorageFailure,
+                ..
+            }
+        ) {
+            self.0 = state
+                .intentions()
+                .iter()
+                .find(|s| s.phase == IntentionPhase::Queued)
+                .map(|s| s.entry_id.clone());
+            return false;
+        }
+        true
+    }
+}
+
 fn server_status(message: &ServerMessage) -> Option<Event> {
     match message {
         ServerMessage::Error {
@@ -602,6 +669,7 @@ async fn run(
     token: String,
     actor: ActorId,
     observe: bool,
+    travel_pictures: bool,
     rx: async_mpsc::Receiver<Input>,
     tx: &SyncSender<Event>,
 ) -> Result<(), Error> {
@@ -615,6 +683,9 @@ async fn run(
     // server adapts a full one per request, and asking after every mob's
     // action made that a large share of each action's cost.
     connection.set_observation_interval(OBSERVATION_INTERVAL);
+    if travel_pictures {
+        connection.follow_travel_pictures();
+    }
     let result = session(&mut connection, observe, rx, tx).await;
     // A broken presentation pipe is normal during window shutdown. Connection
     // failures remain errors, and a failed save always takes precedence.
@@ -816,6 +887,7 @@ async fn settle(
     );
     let id = connection.request(request).await?;
     let mut boundary = SettleBoundary::new(id, until, false);
+    let mut notice = QueuedNotice::default();
     loop {
         let message = match timeout(SETTLE_SILENCE, connection.next()).await {
             Ok(message) => message?,
@@ -837,7 +909,7 @@ async fn settle(
         if let Some(trip) = &mut journey {
             trip.observe(&message);
         }
-        let deferred = connection.state.queued_execution_notice(&message).is_some();
+        let deferred = notice.deferred(&connection.state, &message);
         let result = boundary.observe(&connection.state, false, deferred, &message);
         deliver_presentation(connection, &message, tx, |event| {
             publish(tx, command_feedback(event, is_turn, result.as_ref()))

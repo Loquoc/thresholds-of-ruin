@@ -223,8 +223,7 @@ fn connected_scene(net: Net) -> App {
     app
 }
 
-#[test]
-fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
+fn delayed_charge(feedback: impl IntoIterator<Item = NetEvent>) -> App {
     use bevy::ecs::system::RunSystemOnce;
     use tor_client_common::compositor::Silence;
 
@@ -251,6 +250,14 @@ fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
     assert!(!world.resource::<Game>().status.is_empty());
     assert!(sent.try_recv().is_err());
 
+    for event in feedback {
+        events.send(event).unwrap();
+        world.run_system_once(receive).unwrap();
+        world.run_system_once(interact::pursue).unwrap();
+        assert!(world.resource::<Game>().busy);
+        assert!(sent.try_recv().is_err());
+    }
+
     let mut after = world.resource::<Fixture>().0.clone();
     after.revision += 1;
     after.shown.revision = after.revision;
@@ -269,7 +276,48 @@ fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
     );
     assert!(!world.resource::<interact::Pursuit>().active());
     assert!(!world.resource::<Game>().busy);
-    assert!(world.resource::<Game>().status.is_empty());
+    app
+}
+
+#[test]
+fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
+    let app = delayed_charge([]);
+    assert!(app.world().resource::<Game>().status.is_empty());
+}
+
+#[test]
+fn storage_warning_during_a_delayed_charge_does_not_repeat_the_blow() {
+    let warning = "Saving is behind schedule.";
+    let app = delayed_charge([
+        NetEvent::StorageWarning(warning.into()),
+        NetEvent::PictureDelayed,
+    ]);
+    let game = app.world().resource::<Game>();
+    assert!(
+        game.status == warning || (game.log_received > 0 && game.log.iter().any(|s| s == warning)),
+        "the player must still see the warning after the picture arrives"
+    );
+}
+
+#[test]
+fn storage_refusal_ends_a_delayed_charge_even_when_the_target_is_still_in_reach() {
+    let refusal = "Still saving. That action didn't start.";
+    let app = delayed_charge([
+        NetEvent::SaveRefused(refusal.into()),
+        NetEvent::PictureDelayed,
+    ]);
+    assert_eq!(app.world().resource::<Game>().status, refusal);
+}
+
+#[test]
+fn storage_warning_after_a_refusal_keeps_the_reason_visible() {
+    let refusal = "Still saving. That action didn't start.";
+    let app = delayed_charge([
+        NetEvent::SaveRefused(refusal.into()),
+        NetEvent::PictureDelayed,
+        NetEvent::StorageWarning("Saving is behind schedule.".into()),
+    ]);
+    assert_eq!(app.world().resource::<Game>().status, refusal);
 }
 
 #[test]

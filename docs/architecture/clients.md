@@ -81,7 +81,10 @@ appear between turns or while choosing ammunition. For an action or a
 journey, only a matching rejection on the current attachment lets the
 compositor identify a turn that saving prevented from starting. Sprites
 clears follow-up actions on refusal and preserves the quiver. Neither the
-warning nor its wording can release input or retry a command.
+warning nor its wording can release input or retry a command. If the
+server asks the player to act with the same admission still queued, the
+worker can distinguish a deferred turn from a warning. In 3D an active
+pursuit records background warnings in the log. A refusal stops the pursuit.
 
 Each hit target belongs to a presented frame. The window discards pending
 presses on a state change and sends selections with the context of the
@@ -102,7 +105,32 @@ later observation arrives, the renderer subtracts the displacement it
 already covers. This keeps a corner in the path even if several steps
 arrive together. Unseen endpoints never establish a path. When light
 changes, only the amount of shade can carry over between aligned columns.
-No actor or item survives loss of visibility through that transition.
+The field, map and inspection also drop a creature as soon as a disclosed
+step takes it out of sight, even if the retained picture still contains it.
+
+The sprite client's private host requests an ordinary observation for the
+controller after each committed travel step, before publishing its travel
+status. During active travel the paired connection waits for that picture.
+A second automatic query could otherwise replace the context of a pickup
+at arrival. Explicit requests and the final check for a current picture
+still work. The server can use the picture it just sent for the immediate
+hazard check. It checks again after processing other requests, before
+admitting another step. The normal server and spectators keep their
+existing cadence.
+
+On an existing server, several steps may arrive between pictures. When
+the sight windows are disjoint, the renderer can align a new live landmark
+with the previous map in the same stream, branch and character. Repeated
+keys cannot anchor the walk and conflicting translations reset it. Light
+follows the camera over known terrain while waiting for new sight. This
+does not disclose a new cell, a live item or an interaction target. The
+last stride is held until its landing has actually been drawn.
+
+On the field and map, loading more terrain can preserve controls from
+the presented frame if the selected character, turn, permissions and
+live picture are unchanged. New remembered squares become targets only
+after drawing. A release must still match the original press. A background
+training or detection update only resets the panel it belongs to.
 
 For a plain walk, the game remembers the chosen destination and the
 preceding journey. When input returns it can explain a new stop at the

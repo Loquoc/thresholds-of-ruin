@@ -84,9 +84,12 @@ what you learned then. They can't be used to aim or travel.
 When you choose a tile or menu option with the arrow keys, **Enter**
 confirms that choice even if your finger brushes the trackpad. Click
 another tile or button to choose it directly. Drag the field to pan.
-The small map and the scenery move with your steps. On the full map you
-can review the entire explored floor. If the route is blocked or you
-spot danger, a message explains why you stopped after the last step.
+The small map, light and scenery move with your steps. In a local game,
+each turn of the path reveals what your character can see. When you join
+another server, a familiar corridor can brighten as you approach while
+details around the corner are still coming into view. On the full map you
+can review the explored floor. If the route is blocked or you spot danger,
+a message explains why you stopped after the last step.
 
 Hold a fingertip still to see a preview. Lift when the bar fills to
 inspect the square. This works even when the direction pad has selected
@@ -255,7 +258,7 @@ The independent checks run from the repository root with the Python
 environment in [platform setup](../../docs/development/setup.md). The actual-process
 suite needs the core server, scenario compiler, headless client and a real display. The movement
 and attack tests inspect presented frames and compare them to observations
-from a second client.
+from a second client or to steps recorded in a local save.
 
 ```sh
 cargo fmt --manifest-path crates/client-sprite/Cargo.toml --check

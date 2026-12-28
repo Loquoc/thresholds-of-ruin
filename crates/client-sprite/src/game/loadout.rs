@@ -51,6 +51,7 @@ enum Intent {
 }
 
 enum Stage {
+    Manual,
     Launcher,
     Scan,
     Rewind,
@@ -104,6 +105,21 @@ impl Loadout {
         let intent = target.map_or(Intent::Quiver, |(at, who)| Intent::Shoot(at, who));
         self.preparing = Some(Preparation::new(intent, v));
         Ok(command)
+    }
+
+    // Even a manual launch or throw can be interrupted before its
+    // choices arrive. Never overwrite a quick shot or a page scan.
+    pub(super) fn expect_prompt(&mut self, v: &View, command: &Cmd) {
+        if self.preparing.is_none()
+            && matches!(
+                command,
+                Cmd::Projectile(Step::Start(_) | Step::Choose(_) | Step::Next | Step::Previous)
+            )
+        {
+            let mut plan = Preparation::new(Intent::Browse, v);
+            plan.stage = Stage::Manual;
+            self.preparing = Some(plan);
+        }
     }
 
     pub(super) fn manual(&mut self, prompt: Option<&Shot>, step: &Step) {
@@ -285,6 +301,11 @@ impl Game {
         if self.finished() {
             return;
         }
+        // A dismissed request stays in Cancel until Ready lets us close
+        // the session's menu. Never display its reply over the new page.
+        self.loadout
+            .preparing
+            .take_if(|plan| matches!(plan.stage, Stage::Manual));
         if self.loadout.preparing.is_none()
             && prompt
                 .as_ref()

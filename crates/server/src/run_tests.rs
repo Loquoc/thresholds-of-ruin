@@ -99,6 +99,61 @@ fn travel_request(service: &Service, id: u64, x: i32) -> Request {
 }
 
 #[test]
+fn a_private_host_can_follow_each_completed_travel_step_on_the_owners_stream() {
+    let ticks = |client: &mut Connection| {
+        drain(client)
+            .into_iter()
+            .filter_map(|message| match message {
+                ServerMessage::Update { update }
+                    if matches!(
+                        update.body,
+                        UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. }
+                    ) =>
+                {
+                    Some(update.cursor.tick)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let [ordinary, following] = [false, true].map(|following| {
+        let (mut service, mut player) = fixture();
+        if following {
+            service.enable_travel_pictures();
+        }
+        let mut watcher = connect(&mut service, AccessRole::Spectator);
+        start(&mut service, &mut player, 5);
+        assert!(matches!(service.step(), Step::Progress));
+        assert!(ticks(&mut player).is_empty(), "admission is not movement");
+        let before = Engine::picture_adaptation_count();
+        service.run_until_blocked();
+        let adaptations = Engine::picture_adaptation_count() - before;
+        let expected = if following {
+            vec![100, 200, 300, 400, 500]
+        } else {
+            vec![]
+        };
+        assert_eq!(ticks(&mut player), expected);
+        assert!(
+            ticks(&mut watcher).is_empty(),
+            "spectator demand is independent"
+        );
+        assert_eq!(
+            service.travel_status[&ActorId(1)].phase,
+            TravelPhase::Arrived
+        );
+        assert_eq!(service.engine.observation(ActorId(1)).unwrap().tick, 500);
+        service.handle(watcher.id, "look".into(), Request::Observe);
+        assert_eq!(ticks(&mut watcher), [500]);
+        adaptations
+    });
+    assert_eq!(
+        following, ordinary,
+        "admitted step pictures should also serve the immediate travel check"
+    );
+}
+
+#[test]
 fn travel_steps_are_saved_ordinary_actions_and_retry_does_not_restart() {
     let (mut service, mut client) = fixture();
     let request = start(&mut service, &mut client, 5);
@@ -1427,7 +1482,7 @@ fn travel_stays_and_redirected_commits_stop_without_advancing_the_frozen_route()
             _ => {}
         }
         let result = service.commit_travel_progress(actor, &committed).unwrap();
-        service.finish_travel_execution(actor, result);
+        service.finish_travel_execution(actor, result, None);
         let status = &service.travel_status[&actor];
         if mode == "matching" {
             assert_eq!(status.completed_steps, 1);

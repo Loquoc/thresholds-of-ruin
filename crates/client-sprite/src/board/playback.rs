@@ -191,6 +191,9 @@ impl Playback {
             self.presented + gap.min(60)
         }
     }
+    pub(super) fn last_draw(&self) -> u64 {
+        self.last
+    }
     pub(super) fn presented(&mut self, now: u64) {
         self.presented = self.time(now);
         if let Some(change) = self.health.as_mut() {
@@ -236,10 +239,10 @@ impl Playback {
         self.door = None;
     }
     pub(super) fn holding(&self, now: u64) -> bool {
-        self.time(now) < self.hold
+        self.presented < self.walk_end || self.time(now) < self.hold
     }
     pub(super) fn animated(&self, now: u64) -> bool {
-        self.time(now) < self.end
+        self.presented < self.walk_end || self.time(now) < self.end
     }
     pub(super) fn intend(&mut self, v: &View, cmd: &Cmd) {
         self.hint = Gesture::hint(v, cmd);
@@ -297,7 +300,8 @@ impl Playback {
         spans.sort_by_key(|(span, _)| (span.start, span.frame));
         self.steps(old, v, travel, &spans);
         self.combat(old, v, &spans);
-        self.first_frame = !self.walks.is_empty()
+        self.first_frame = self.camera.is_some()
+            || !self.walks.is_empty()
             || !self.responses.is_empty()
             || self.actions.values().flatten().any(|a| !a.preparing);
     }

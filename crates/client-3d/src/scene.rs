@@ -186,14 +186,23 @@ pub(super) fn receive(
             }
             NetEvent::Delayed(Silence::Unanswered) => delay(&mut game, ACTION_DELAY),
             NetEvent::Delayed(Silence::FailedWithoutPermissions) => delay(&mut game, FAILED_DELAY),
-            NetEvent::Status(text)
-            | NetEvent::StorageWarning(text)
-            | NetEvent::SaveRefused(text) => {
-                if std::env::var_os("TOR_3D_DEBUG").is_some() {
-                    eprintln!("status: {text}");
-                }
-                game.status = text;
+            NetEvent::StorageWarning(text)
+                if !game.status.is_empty()
+                    || pursuit.as_deref().is_some_and(interact::Pursuit::active) =>
+            {
+                // A background warning never means that the last blow
+                // missed. Preserve any refusal or wait in the status line.
+                record_line(&mut game, text);
             }
+            NetEvent::SaveRefused(text) => {
+                // No retry without fresh input, including a pursuit that
+                // already reached its target. Ready releases the input lock.
+                if let Some(pursuit) = pursuit.as_deref_mut() {
+                    *pursuit = interact::Pursuit::default();
+                }
+                show_status(&mut game, text);
+            }
+            NetEvent::Status(text) | NetEvent::StorageWarning(text) => show_status(&mut game, text),
             NetEvent::Fatal(text) => {
                 echo_scene.clear(&mut commands);
                 for (_, effect) in game.public_effects.drain() {
@@ -396,13 +405,24 @@ fn present_narration(game: &mut Game, view: &mut View) {
     if !view.has_control && !view.picture_current {
         return;
     }
-    for line in game.pending_narration.drain(..) {
-        if std::env::var_os("TOR_3D_DEBUG").is_some() {
-            eprintln!("log: {line}");
-        }
-        game.log.push_back(line.replace('\u{b7}', "|"));
-        game.log_received += 1;
+    for line in std::mem::take(&mut game.pending_narration) {
+        record_line(game, line);
     }
+}
+
+fn show_status(game: &mut Game, text: String) {
+    if std::env::var_os("TOR_3D_DEBUG").is_some() {
+        eprintln!("status: {text}");
+    }
+    game.status = text;
+}
+
+fn record_line(game: &mut Game, line: String) {
+    if std::env::var_os("TOR_3D_DEBUG").is_some() {
+        eprintln!("log: {line}");
+    }
+    game.log.push_back(line.replace('\u{b7}', "|"));
+    game.log_received += 1;
     while game.log.len() > 200 {
         game.log.pop_front();
     }

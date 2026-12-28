@@ -38,6 +38,9 @@ struct Route {
     distance: Offset,
     legs: Vec<(Offset, u64)>,
     through: u64,
+    // The first disclosed square and observer offset for a body entering
+    // sight between pictures. The hidden approach has no walk animation.
+    entrance: Option<(Position, Offset)>,
     broken: bool,
 }
 
@@ -91,6 +94,24 @@ impl Playback {
         })
     }
 
+    /// Use the exact stride just painted for the light on newly disclosed
+    /// scenery. A slow present cannot turn the corner before the feet do.
+    pub(in crate::board) fn reveal_time(&self, until: u64, now: u64) -> u64 {
+        let duration = self.camera.map(|(time, _)| time.end).or_else(|| {
+            self.walks
+                .get(&self.follow?)?
+                .last()
+                .map(|leg| leg.time.end)
+        });
+        let Some(duration) = duration else { return now };
+        let left = duration.saturating_sub(self.presented);
+        until.saturating_sub(super::super::REVEAL_MS * left / duration)
+    }
+
+    pub(in crate::board) fn ahead_of_picture(&self) -> bool {
+        self.follow.is_some_and(|id| self.leads.contains_key(&id))
+    }
+
     pub(in crate::board) fn map_camera(&self, size: i32) -> Offset {
         self.camera(self.last, size)
     }
@@ -136,21 +157,35 @@ impl Playback {
                 }
                 SpanKind::Step { from, to } => {
                     let run = runs.entry(id).or_default();
-                    let (Some(from), Some(to), Some(start)) = (from, to, reference(old, id)) else {
-                        // A missing endpoint means the path was not visible.
+                    let Some(to) = to else {
                         run.broken = true;
                         continue;
                     };
+                    let Some(from) = from else {
+                        // Start afresh at the visible end of an entrance.
+                        *run = Route {
+                            entrance: Some((to, observer)),
+                            ..Route::default()
+                        };
+                        continue;
+                    };
                     let dir = delta(from, to);
-                    let origin = add(lead(&id).offset, run.distance);
-                    let relative = delta(start.position, from);
-                    if !adjacent(dir)
-                        || from.z != to.z
-                        || from.z != start.position.z
-                        || (add(relative, observer) != origin
-                            && relative != origin
-                            && add(relative, shift) != origin)
-                    {
+                    let before = reference(old, id).filter(|_| run.entrance.is_none());
+                    let connected = if let Some(start) = before {
+                        let origin = add(lead(&id).offset, run.distance);
+                        let relative = delta(start.position, from);
+                        from.z == start.position.z
+                            && (add(relative, observer) == origin
+                                || relative == origin
+                                || add(relative, shift) == origin)
+                    } else {
+                        // Folding can omit the first picture of a new body.
+                        // A fully disclosed step supplies its own start.
+                        let (at, offset) = *run.entrance.get_or_insert((from, observer));
+                        from.z == at.z
+                            && add(delta(at, from), observer) == add(offset, run.distance)
+                    };
+                    if !adjacent(dir) || from.z != to.z || !connected {
                         run.broken = true;
                         continue;
                     }
@@ -163,24 +198,40 @@ impl Playback {
             .follow
             .map_or(travel, |id| sub(travel, lead(&id).offset));
         for (id, run) in runs {
-            let (Some(before), Some(after)) = (reference(old, id), reference(v, id)) else {
+            let Some(after) = reference(v, id) else {
                 continue;
             };
+            let before = reference(old, id);
             if run.broken
-                || before.model != after.model
-                || before.is_self != after.is_self
-                || before.position.z != after.position.z
+                || before.is_some_and(|b| {
+                    b.model != after.model
+                        || b.is_self != after.is_self
+                        || b.position.z != after.position.z
+                })
             {
                 continue;
             }
+            let prior = lead(&id);
+            let Some((start, base)) = run
+                .entrance
+                .or_else(|| before.map(|b| (b.position, prior.offset)))
+            else {
+                continue;
+            };
             let pictured = if after.is_self {
                 travel
             } else {
-                add(delta(before.position, after.position), shift)
+                add(delta(start, after.position), shift)
             };
-            let prior = lead(&id);
             let through = prior.through.max(run.through);
-            let offset = sub(add(prior.offset, run.distance), pictured);
+            let offset = sub(add(base, run.distance), pictured);
+            // Without a previous body, only a picture confirming the last
+            // disclosed endpoint can anchor the walk.
+            if run.entrance.is_some()
+                && (after.is_self || start.z != after.position.z || offset != (0, 0))
+            {
+                continue;
+            }
             if offset != (0, 0) {
                 // A complete picture wins over a conflicting path. In
                 // particular, don't glide across a teleport or a missing leg.
@@ -231,8 +282,11 @@ impl Playback {
         if adjacent(camera_gap) {
             // One disclosed shift without a movement action, e.g. a push.
             self.tracked = true;
-            self.camera = Some((Window::at(0, 150), camera_gap));
-            self.keep(150);
+            let time = Window::at(0, 150);
+            self.camera = Some((time, camera_gap));
+            self.stride_limit = self.stride_limit.min(time.end / 4);
+            self.walk_end = self.walk_end.max(time.end);
+            self.keep(time.end);
         }
     }
 }

@@ -447,7 +447,8 @@ impl Game {
         self.tell("You couldn't change weapons.", now);
         Effect::None
     }
-    pub fn receive(&mut self, v: Box<View>, now: u64) {
+    pub fn receive(&mut self, mut v: Box<View>, now: u64) {
+        self.board.apply_exits(self.view.as_deref(), &mut v);
         self.picture_number = self.picture_number.saturating_add(1);
         if self.editor.as_ref().is_some_and(|e| !e.current(&v)) {
             self.open(Page::Journal);
@@ -621,6 +622,29 @@ impl Game {
         self.open(next);
         Effect::None
     }
+    // These panels can refresh as a side effect of loading the map, even
+    // while they are closed. Only the panel on screen needs new hit targets.
+    pub(crate) fn advancement_page(&mut self, data: AdvancementView) -> bool {
+        self.growth = data;
+        if self.page != Page::Growth {
+            return false;
+        }
+        self.page_index = 0;
+        true
+    }
+
+    pub(crate) fn chart_page(&mut self, reading: crate::charts::Presentation) -> bool {
+        self.reading = reading.filter(|r| {
+            self.page == Page::Chart(r.kind)
+                && self.view.as_ref().is_some_and(|v| v.shown == r.shown)
+        });
+        if !matches!(self.page, Page::Chart(_)) {
+            return false;
+        }
+        self.page_index = 0;
+        true
+    }
+
     // Browsing is read-only, including for a spectator. It still has to use
     // the current character's advertised choices and session boundary.
     fn chart(&mut self, input: ChartInput, after: Page) -> Effect {
@@ -737,7 +761,12 @@ impl Game {
         if !matches!(a, Zoom(_) | Center | Touch) {
             self.fetch = None;
         }
-        if matches!(a, Back | Open(_) | Leave(_) | Look) {
+        if matches!(a, Back | Open(_) | Leave(_) | Look | Cell(_, true)) {
+            // Stop only the unsent draw. A stow or draw already sent still
+            // gets its result and may update the secondary weapon.
+            if self.swap.take().is_some() {
+                self.loadout.stop_swap();
+            }
             self.loadout.interrupt();
         }
         if self.page == Page::AutoPickup && self.filters.waiting {
@@ -1205,6 +1234,7 @@ impl Game {
                 self.walk = Some(PendingWalk::new(v, key));
             }
         }
+        self.loadout.expect_prompt(v, &command);
         let shown = v.shown.clone();
         self.ready = false;
         self.notice = None;
@@ -1419,6 +1449,32 @@ mod tests {
         assert_eq!(input.shown, g.view.as_ref().unwrap().shown);
         assert!(matches!(g.act(Action::Wait, 46), Effect::None));
     }
+    #[test]
+    fn background_pages_leave_field_input_and_other_menu_positions_alone() {
+        let mut game = live();
+        for page in [Page::Field, Page::Map, Page::Pack] {
+            game.open(page);
+            game.page_index = 2;
+            let growth = AdvancementView {
+                lines: vec!["New training available".into()],
+                ..Default::default()
+            };
+            assert!(!game.advancement_page(growth.clone()));
+            assert_eq!(game.growth, growth);
+            assert!(!game.chart_page(None));
+            assert_eq!(game.page_index, 2);
+        }
+
+        game.open(Page::Growth);
+        game.page_index = 2;
+        assert!(game.advancement_page(Default::default()));
+        assert_eq!(game.page_index, 0);
+        game.open(Page::Chart(ChartKind::Food));
+        game.page_index = 2;
+        assert!(game.chart_page(None));
+        assert_eq!(game.page_index, 0);
+    }
+
     #[test]
     fn detection_is_read_only_and_only_advertised_readings_can_be_browsed() {
         let mut g = live();

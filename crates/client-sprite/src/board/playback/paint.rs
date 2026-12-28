@@ -50,10 +50,10 @@ impl Playback {
             .max_by_key(|r| r.time.start)
             .filter(|r| r.time.active(t))
     }
-    fn active_reactions(&self, t: u64) -> impl Iterator<Item = &Reaction> {
+    fn active_reactions(&self, t: u64) -> impl Iterator<Item = (Id, &Reaction)> {
         self.responses
             .keys()
-            .filter_map(move |id| self.reaction(*id, t))
+            .filter_map(move |&id| self.reaction(id, t).map(|r| (id, r)))
     }
     pub(in crate::board) fn sample(&self, v: &View) -> Sample {
         let t = self.presented;
@@ -62,7 +62,7 @@ impl Playback {
             phase: 0,
             impact: self
                 .active_reactions(t)
-                .any(|r| matches!(r.kind, Response::Hurt | Response::Fallen)),
+                .any(|(_, r)| matches!(r.kind, Response::Hurt | Response::Fallen)),
             effect: self
                 .bursts
                 .iter()
@@ -270,9 +270,18 @@ impl Playback {
             );
             c.diamond(x + prop.side * width / 2, y - width / 3, 3, LIGHT);
         }
-        for r in self.active_reactions(t) {
-            let (x, y) = lens.pixel(r.at);
+        for (id, r) in self.active_reactions(t) {
             let size = lens.size;
+            let (x, y) = lens.pixel(r.at);
+            // The target's pictured cell may be several steps ahead of
+            // its sprite. Match the body's translation, including pushes.
+            let (x, y) = if self.follow == Some(id) {
+                let (dx, dy) = self.camera(self.last, size);
+                (x - dx, y - dy)
+            } else {
+                let (dx, dy) = self.displacement(id, t, size);
+                (x + dx, y + dy)
+            };
             let p = r.time.phase(t, 10) as i32;
             if r.kind == Response::Miss {
                 let y = y - size * (13 + p) / 24;

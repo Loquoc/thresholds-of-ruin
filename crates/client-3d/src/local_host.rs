@@ -7,6 +7,7 @@ use std::{
 use tor_server::in_process::{scenario_summary, Host, HostConfig};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+type OpenHost = fn(HostConfig) -> Result<Host, Error>;
 
 /// The file beside each save naming what it was started from.
 const SIDECAR: &str = "launch.json";
@@ -183,7 +184,7 @@ pub(crate) fn new_game(
     seed: u64,
     save_root: &Path,
 ) -> Result<Started, Error> {
-    new_game_as(scenario, seed, save_root, None)
+    new_game_as(scenario, seed, save_root, None, Host::start)
 }
 
 pub(crate) fn new_game_as(
@@ -191,6 +192,7 @@ pub(crate) fn new_game_as(
     seed: u64,
     save_root: &Path,
     character: Option<u64>,
+    open: OpenHost,
 ) -> Result<Started, Error> {
     let now = seconds(SystemTime::now());
     let save = crate::launch::reserve_save(save_root, &now.to_string())?;
@@ -206,11 +208,19 @@ pub(crate) fn new_game_as(
         directory.join(SIDECAR),
         serde_json::to_vec_pretty(&sidecar)?,
     )?;
-    start(&scenario.path, save, seed, character)
+    start(&scenario.path, save, seed, character, open)
 }
 
 /// Resumes a save with the package it was started from.
 pub(crate) fn resume(saved: &SavedGame, scenario_root: &Path) -> Result<Started, Error> {
+    resume_with(saved, scenario_root, Host::start)
+}
+
+pub(crate) fn resume_with(
+    saved: &SavedGame,
+    scenario_root: &Path,
+    open: OpenHost,
+) -> Result<Started, Error> {
     let sidecar = saved
         .sidecar
         .as_ref()
@@ -232,6 +242,7 @@ pub(crate) fn resume(saved: &SavedGame, scenario_root: &Path) -> Result<Started,
         saved.save.clone(),
         sidecar.seed,
         sidecar.character,
+        open,
     )
 }
 
@@ -240,6 +251,7 @@ fn start(
     save: PathBuf,
     seed: u64,
     character: Option<u64>,
+    open: OpenHost,
 ) -> Result<Started, Error> {
     let credentials = crate::launch::Credentials::new();
     let mut config = HostConfig::new(
@@ -250,7 +262,7 @@ fn start(
     );
     config.policy = standalone_policy();
     config.character = character;
-    let host = Host::start(config)?;
+    let host = open(config)?;
     Ok(Started {
         host,
         token: credentials.owner,
