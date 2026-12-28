@@ -40,6 +40,18 @@ class FixtureBoundaryTests(unittest.TestCase):
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_sprite_client_can_host_but_cannot_read_server_internals(self):
+        for name in ("tor-client-common", "tor-client-3d-model", "tor-protocol", "tor-server",
+                     "tor-simulation", "tor-world", "tor-scripting"):
+            for kind in (None, "dev", "build"):
+                with self.subTest(name=name, kind=kind):
+                    graph = metadata([package("tor-client-sprite", [dependency(name, kind=kind)])])
+                    allowed = name in ("tor-client-common", "tor-client-3d-model", "tor-protocol")
+                    if allowed or (name == "tor-server" and kind is None):
+                        self.assertEqual(violations(graph), [])
+                    else:
+                        self.assertEqual(violations(graph), [f"tor-client-sprite -> {name} is forbidden"])
+
     def test_independent_3d_workspace_can_use_only_disclosed_client_state(self):
         for client in ("tor-client-3d", "tor-client-3d-model"):
             graph = metadata([package(client, [

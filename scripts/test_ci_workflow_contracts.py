@@ -491,7 +491,7 @@ class LinuxDebugShardWorkflow(unittest.TestCase):
         self.assertIn('--profile debug --directory .local/shard-coverage/linux-debug', gate)
         self.assertIn('--origin-attempt "${{ steps.linux_cohort.outputs.origin_attempt }}"', gate)
 
-    def test_only_unsharded_linux_release_gets_bounded_setup_and_verifier_headroom(self):
+    def test_full_plan_reserves_setup_time_for_linux_release_python_and_windows_rust(self):
         profiles = workflow_job('profiles')
         expression = re.search(r'^    timeout-minutes: (.+)$', profiles, re.M)[1]
         step = workflow_step('Verify complete profile partition')
@@ -500,10 +500,11 @@ class LinuxDebugShardWorkflow(unittest.TestCase):
                   "matrix.partition == 'python' && ")
         self.assertTrue(expression.startswith('${{ ' + prefix + '60 || '))
         self.assertTrue(verify_expression.startswith('${{ ' + prefix + '55 || '))
-        # Check the reviewed Windows release exception and unchanged fallbacks.
-        for value, windows in ((expression, 90), (verify_expression, 80)):
-            self.assertIn("matrix.os == 'windows-latest' && matrix.profile == 'release' && "
-                          f"matrix.partition == 'rust' && {windows} || ", value)
+        # Only the two Windows Rust profiles get their own limits after Linux release Python.
+        for value, release, debug in ((expression, 90, 75), (verify_expression, 80, 70)):
+            for profile, minutes in (('release', release), ('debug', debug)):
+                self.assertIn(f"matrix.os == 'windows-latest' && matrix.profile == '{profile}' && "
+                              f"matrix.partition == 'rust' && {minutes} || ", value)
             self.assertTrue(value.endswith("matrix.partition == 'python' && 40 || 60 }}"))
         self.assertIn('python scripts/verify.py full --ci-profile ${{ matrix.profile }} '
                       '--ci-partition ${{ matrix.partition }}', step)

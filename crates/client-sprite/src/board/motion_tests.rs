@@ -1,0 +1,723 @@
+//! Check rendered pixels, independently of the playback diagnostics.
+use super::*;
+mod travel;
+use crate::tests::{cell, view};
+use tor_client_3d_model::Happening;
+use tor_client_common::compositor::{ActorSpan, SpanEnd, SpanKind, StrikeMark};
+use tor_protocol::{ActivityPosture, ActorTarget, Direction};
+
+fn stage() -> View {
+    let mut v = view();
+    v.feet = cell(0, 0).position;
+    v.visible = (-2..3).map(|i| cell(i, 0)).collect();
+    v.actors.retain(|a| a.is_self);
+    v.actors.truncate(1);
+    v.actors[0].position = v.feet;
+    v.items.clear();
+    v.memory.clear();
+    v
+}
+fn activity(v: &View, kind: SpanKind) -> ActorSpan {
+    ActorSpan {
+        actor: v.actors[0].id,
+        kind,
+        start: 0,
+        end: SpanEnd::Exact(100),
+        strikes: vec![],
+        frame: 1,
+    }
+}
+fn frame(b: &mut Board, v: &View, ms: u64) -> Vec<u32> {
+    let mut c = Canvas::new(320, 144);
+    let lens = Lens {
+        x: 160,
+        y: 72,
+        size: 72,
+    };
+    b.draw(v, &mut c, lens, ms, None, false);
+    c.pixels
+}
+fn changes(a: &[u32], b: &[u32]) -> usize {
+    a.iter().zip(b).filter(|(a, b)| a != b).count()
+}
+#[test]
+fn a_disclosed_step_moves_the_legs_before_the_camera_shift_arrives() {
+    let before = stage();
+    let mut v = stage();
+    v.activity.spans.push((
+        0,
+        activity(
+            &v,
+            SpanKind::OwnStep {
+                direction: Direction::East,
+            },
+        ),
+    ));
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    b.update(Some(&before), &v, 1000);
+    let a = frame(&mut b, &v, 1020);
+    let mid = frame(&mut b, &v, 1130);
+    assert!(
+        changes(&a, &mid) > 90,
+        "a stationary hero has no walking cycle"
+    );
+    assert!(b.animated(1130));
+    for t in (1180..=1330).step_by(50) {
+        frame(&mut b, &v, t);
+    }
+    assert!(!b.animated(2000));
+}
+#[test]
+fn a_melee_blow_has_distinct_wind_up_contact_and_recovery() {
+    let before = stage();
+    let mut v = stage();
+    let mut hit = activity(
+        &v,
+        SpanKind::WindUp {
+            posture: ActivityPosture::Melee,
+        },
+    );
+    hit.strikes.push(StrikeMark {
+        tick: 50,
+        ordinal: Some(0),
+    });
+    v.activity.spans.push((0, hit));
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    b.update(Some(&before), &v, 1000);
+    let wind = frame(&mut b, &v, 1040);
+    let contact = frame(&mut b, &v, 1150);
+    let recovery = frame(&mut b, &v, 1260);
+    assert!(
+        changes(&wind, &contact) > 100,
+        "a strike needs a contact pose"
+    );
+    assert!(
+        changes(&contact, &recovery) > 100,
+        "a strike needs recovery"
+    );
+    assert!(!b.animated(2100));
+}
+#[test]
+fn visible_creature_steps_use_the_disclosed_path() {
+    let make = |x| {
+        let mut v = stage();
+        let mut mob = v.actors[0].clone();
+        mob.is_self = false;
+        mob.id = ActorTarget::from_digest([213; 32]);
+        mob.position = cell(x, 0).position;
+        v.actors.push(mob);
+        v
+    };
+    let before = make(2);
+    let mut v = make(1);
+    let mut step = activity(
+        &v,
+        SpanKind::Step {
+            from: Some(cell(2, 0).position),
+            to: Some(cell(1, 0).position),
+        },
+    );
+    step.actor = v.actors[1].id;
+    v.activity.spans.push((0, step));
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    b.update(Some(&before), &v, 1000);
+    let a = frame(&mut b, &v, 1020);
+    let mid = frame(&mut b, &v, 1130);
+    assert!(
+        changes(&a, &mid) > 100,
+        "the creature jumped to its destination"
+    );
+}
+
+fn foe(v: &mut View) -> ActorTarget {
+    let mut target = v.actors[0].clone();
+    target.id = ActorTarget::from_digest([142; 32]);
+    target.position = cell(1, 0).position;
+    target.is_self = false;
+    target.hostile = true;
+    let id = target.id;
+    v.actors.push(target);
+    id
+}
+
+#[test]
+fn new_generation_reuses_index_but_a_revision_cannot_replay_a_step() {
+    let before = stage();
+    let mut v = stage();
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    v.activity.spans.push((
+        2,
+        activity(
+            &v,
+            SpanKind::OwnStep {
+                direction: Direction::East,
+            },
+        ),
+    ));
+    b.update(Some(&before), &v, 1000);
+    frame(&mut b, &v, 1020);
+    let first = b.sample(&v);
+    assert_eq!((first.pose, first.phase), ("walk", 0));
+    v.activity.spans[0].1.end = SpanEnd::Exact(112);
+    b.update(Some(&before), &v, 1500);
+    assert!(!b.presenting(1510));
+    v.activity.generation += 1;
+    b.update(Some(&before), &v, 2000);
+    frame(&mut b, &v, 2020);
+    let next = b.sample(&v);
+    assert_eq!((next.pose, next.phase), ("walk", 4));
+    v.context.epoch += 1;
+    b.update(Some(&before), &v, 2030);
+    assert!(!b.animated(2030));
+    assert_eq!(b.sample(&v).pose, "idle");
+}
+#[test]
+fn camera_and_feet_share_the_same_easing_and_skip_teleports() {
+    let old = stage();
+    let mut v = stage();
+    v.activity.spans.push((
+        2,
+        activity(
+            &v,
+            SpanKind::OwnStep {
+                direction: Direction::East,
+            },
+        ),
+    ));
+    v.visible.iter_mut().for_each(|c| c.position.x -= 1);
+    let mut b = Board::default();
+    let c = Canvas::new(320, 144);
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    let x = |b: &Board, t| b.lens(&v, &c, (0, 0), 63, t).x;
+    assert_eq!(x(&b, 1000), 223);
+    frame(&mut b, &v, 1050);
+    assert!((190..=192).contains(&x(&b, 1100)));
+    // A delayed presentation cannot consume the rest of the walk.
+    assert_eq!(x(&b, 1410), x(&b, 1100));
+    frame(&mut b, &v, 1100);
+    frame(&mut b, &v, 1150);
+    frame(&mut b, &v, 1200);
+    assert_eq!(x(&b, 1450), 160);
+    let far = stage();
+    let mut jump = stage();
+    jump.visible.iter_mut().for_each(|c| c.position.x -= 6);
+    b.update(Some(&v), &far, 1600);
+    b.update(Some(&far), &jump, 1800);
+    assert!(!b.animated(1800));
+}
+#[test]
+fn no_legs_along_an_undisclosed_path_or_flash_for_an_unseen_body() {
+    let mut old = stage();
+    let mut v = stage();
+    let target = foe(&mut v);
+    foe(&mut old);
+    let mut step = activity(
+        &v,
+        SpanKind::Step {
+            from: None,
+            to: Some(cell(1, 0).position),
+        },
+    );
+    step.actor = target;
+    v.activity.spans.push((1, step));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    assert!(!b.animated(1000));
+    let mut empty = stage();
+    empty.visible.retain(|c| c.position.x != 1);
+    empty.events.push(Happening::Hurt(target));
+    empty.events.push(Happening::Died(target));
+    b.update(Some(&v), &empty, 1550);
+    assert!(!b.animated(1550));
+}
+#[test]
+fn reactions_are_aligned_with_the_release_and_confirmed_outcome() {
+    use tor_protocol::{
+        AbilityOutcome, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation,
+        EffectTiming,
+    };
+    let mut old = stage();
+    foe(&mut old);
+    let mut v = stage();
+    let target = foe(&mut v);
+    let caster = Some(v.actors[0].id);
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.intend(
+        &old,
+        &Cmd::Projectile(model::ProjectileStep::Fire(Direction::East)),
+    );
+    assert!(!b.animated(300), "an intention is not a result");
+    let mut action = activity(&v, SpanKind::OwnWork);
+    action.strikes.push(StrikeMark {
+        tick: 50,
+        ordinal: Some(0),
+    });
+    v.activity.spans.push((2, action));
+    v.events.push(Happening::Effect {
+        caster,
+        ability: None,
+        tick: 50,
+        timing: EffectTiming::Instant,
+        presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+        object_model: None,
+        delivery: EffectDelivery::Projectile,
+        cue: EffectCue::Physical,
+        segments: vec![vec![v.feet, v.actors[1].position]],
+    });
+    v.events.push(Happening::Ability {
+        caster,
+        target: Some(target),
+        id: "shot".into(),
+        name: "Shot".into(),
+        outcome: AbilityOutcome::Applied,
+        strike: Some(0),
+    });
+    v.events.push(Happening::Hurt(target));
+    b.update(Some(&old), &v, 1000);
+    for age in (0..650).step_by(50) {
+        frame(&mut b, &v, 1000 + age);
+        let s = b.sample(&v);
+        if age < 150 {
+            assert_eq!(s.pose, "bow");
+        }
+        assert_eq!(s.effect, (150..510).contains(&age));
+        assert_eq!(s.impact, (415..615).contains(&age));
+    }
+    assert!(!b.presenting(1820));
+    v.events.pop();
+    v.activity.generation += 1;
+    b.update(Some(&old), &v, 2000);
+    for age in (0..650).step_by(50) {
+        frame(&mut b, &v, 2000 + age);
+        assert!(
+            !b.sample(&v).impact,
+            "an applied ability need not cause injury"
+        );
+    }
+}
+
+#[test]
+fn an_unaffected_self_skill_does_not_claim_resistance_or_healing() {
+    use tor_protocol::AbilityOutcome;
+    let old = stage();
+    let cast = |outcome| {
+        let mut v = old.clone();
+        let me = Some(v.actors[0].id);
+        v.events.push(Happening::Ability {
+            caster: me,
+            target: me,
+            id: "bind_wounds".into(),
+            name: "Bind Wounds".into(),
+            outcome,
+            strike: None,
+        });
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.update(Some(&old), &v, 1000);
+        let mut c = Canvas::new(320, 144);
+        let empty = c.pixels.clone();
+        for t in (1000..=1400).step_by(40) {
+            b.playback.presented(t);
+            b.playback.draw_effects(
+                &mut c,
+                Lens {
+                    x: 160,
+                    y: 72,
+                    size: 72,
+                },
+                &v,
+            );
+            assert!(!b.sample(&v).impact);
+            assert_eq!(changes(&c.pixels, &empty), 0, "{outcome:?} at {t}");
+        }
+    };
+    cast(AbilityOutcome::Applied);
+    cast(AbilityOutcome::Unaffected);
+}
+
+#[test]
+fn recovering_health_sparkles_briefly_without_stalling_or_guessing_across_views() {
+    let mut old = stage();
+    old.hp = Some((6, 12));
+    let image = |before: &View, after: &View, age| {
+        let mut b = Board::default();
+        b.update(None, before, 0);
+        b.update(Some(before), after, 1000);
+        assert!(!b.presenting(1000), "passive healing must not delay input");
+        for t in (0..age).step_by(40) {
+            b.playback.presented(1000 + t);
+        }
+        let pixels = frame(&mut b, after, 1000 + age);
+        assert!(!b.sample(after).impact);
+        pixels
+    };
+    let mut healed = old.clone();
+    healed.hp = Some((9, 12));
+    let idle = image(&old, &old, 120);
+    let rising = image(&old, &healed, 120);
+    assert!(changes(&idle, &rising) > 12);
+    assert!(changes(&rising, &image(&old, &healed, 200)) > 12);
+    assert!(image(&old, &healed, 600) == image(&old, &old, 600));
+    for change in 0..6 {
+        let mut prior = old.clone();
+        match change {
+            0 => prior.hp = None,
+            1 => prior.hp = Some((6, 6)),
+            2 => prior.context.epoch += 1,
+            3 => prior.actors[0].id = ActorTarget::from_digest([99; 32]),
+            4 => prior.actors[0].model = model::CreatureModel::Dragon,
+            _ => prior.hud.dead = true,
+        }
+        assert!(image(&prior, &healed, 120) == idle);
+    }
+}
+
+fn hand_effects(old: &View, v: &View) -> Vec<u32> {
+    let mut b = Board::default();
+    b.update(None, old, 0);
+    b.update(Some(old), v, 1000);
+    b.playback.presented(1050);
+    b.playback.presented(1100);
+    let mut c = Canvas::new(320, 144);
+    let lens = Lens {
+        x: 160,
+        y: 72,
+        size: 72,
+    };
+    b.playback.draw_effects(&mut c, lens, v);
+    b.suspend();
+    let mut end = Canvas::new(320, 144);
+    b.playback.draw_effects(&mut end, lens, v);
+    assert!(end.pixels.iter().all(|p| *p == INK));
+    c.pixels
+}
+
+#[test]
+fn a_picked_up_potion_keeps_its_color_on_the_side_that_was_reached() {
+    use model::{ItemModel, ItemSurface, WorkCue};
+    let render = |x, finish| {
+        let mut old = stage();
+        let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+            .items
+            .remove(0);
+        potion.model = ItemModel::Potion;
+        potion.surface = ItemSurface::Potion(finish);
+        potion.position = cell(x, 0).position;
+        let item = potion.id;
+        old.items.push(potion);
+        let mut v = stage();
+        v.work.push(WorkCue::Took { item, result: item });
+        hand_effects(&old, &v)
+    };
+    for x in [-1, 1] {
+        let azure = render(x, 3);
+        let crimson = render(x, 4);
+        let mut differences = 0;
+        for (i, (a, b)) in azure.iter().zip(&crimson).enumerate() {
+            if a != b {
+                assert_eq!((i % 320) < 160, x < 0, "potion changed hands");
+                differences += 1;
+            }
+        }
+        assert!(differences > 20, "the lifted potion lost its appearance");
+    }
+}
+
+#[test]
+fn using_and_dropping_the_last_bottle_keep_the_finish_from_the_pack() {
+    use model::{ItemModel, ItemSurface, WorkCue};
+    use tor_protocol::ItemWorkKind;
+    let observation = tor_client_common::test_support::portable_light_observation(false);
+    let mut old = stage();
+    old.inventory = crate::tests::observed_view(observation).inventory;
+    let id = old.inventory[0].id;
+    old.inventory[0].model = ItemModel::Potion;
+    for cue in [
+        WorkCue::Dropped(id),
+        WorkCue::Handling(ItemWorkKind::Drink, id),
+    ] {
+        let mut v = stage();
+        v.work.push(cue);
+        old.inventory[0].surface = ItemSurface::Potion(4);
+        let red = hand_effects(&old, &v);
+        old.inventory[0].surface = ItemSurface::Potion(3);
+        assert!(changes(&red, &hand_effects(&old, &v)) > 20);
+    }
+}
+
+#[test]
+fn suspension_retires_unseen_steps_and_resume_does_not_replay_them() {
+    let old = stage();
+    let mut v = stage();
+    v.activity.spans.push((
+        0,
+        activity(
+            &v,
+            SpanKind::OwnStep {
+                direction: Direction::East,
+            },
+        ),
+    ));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 100);
+    assert!(b.presenting(110));
+    b.suspend();
+    assert!(!b.presenting(111));
+    assert!(!b.animated(111));
+    frame(&mut b, &v, 112);
+    assert_eq!(b.sample(&v).pose, "idle");
+    b.update(Some(&old), &v, 800);
+    frame(&mut b, &v, 850);
+    assert_eq!(b.sample(&v).pose, "idle");
+}
+
+#[test]
+fn a_slow_first_presentation_does_not_swallow_a_walk() {
+    let old = stage();
+    let mut v = stage();
+    v.activity.spans.push((
+        0,
+        activity(
+            &v,
+            SpanKind::OwnStep {
+                direction: Direction::East,
+            },
+        ),
+    ));
+    let mut board = Board::default();
+    board.update(None, &old, 0);
+    board.update(Some(&old), &v, 1000);
+    assert!(
+        board.presenting(1375),
+        "hold the next update until the first visible frame"
+    );
+    frame(&mut board, &v, 1375);
+    let first = board.sample(&v);
+    assert_eq!(first.pose, "walk");
+    frame(&mut board, &v, 1435);
+    assert_ne!(first.phase, board.sample(&v).phase);
+    // Even a second stall must preserve the remaining poses.
+    for (t, phase) in [(2100, 2), (2150, 3)] {
+        frame(&mut board, &v, t);
+        assert_eq!(board.sample(&v).phase, phase);
+    }
+    frame(&mut board, &v, 2200);
+    assert!(!board.presenting(3400));
+}
+
+#[test]
+fn a_second_and_third_strike_in_one_revision_react_at_their_own_contacts() {
+    use tor_protocol::AbilityOutcome;
+    let mut old = stage();
+    let target = foe(&mut old);
+    let mut v = old.clone();
+    let caster = Some(v.actors[0].id);
+    let mut span = activity(&v, SpanKind::OwnWork);
+    span.strikes = vec![StrikeMark {
+        tick: 30,
+        ordinal: Some(0),
+    }];
+    v.activity.spans.push((0, span));
+    let mut with_miss = Board::default();
+    let mut no_miss = Board::default();
+    for b in [&mut with_miss, &mut no_miss] {
+        b.update(None, &old, 0);
+        b.update(Some(&old), &v, 10);
+        frame(b, &v, 30);
+    }
+    v.activity.spans[0].1.strikes.extend([
+        StrikeMark {
+            tick: 45,
+            ordinal: Some(1),
+        },
+        StrikeMark {
+            tick: 55,
+            ordinal: Some(2),
+        },
+    ]);
+    let strike = |n, outcome| Happening::Ability {
+        caster,
+        target: Some(target),
+        id: "basic_melee".into(),
+        name: "Strike".into(),
+        outcome,
+        strike: Some(n),
+    };
+    v.events = vec![
+        strike(1, AbilityOutcome::Miss),
+        strike(2, AbilityOutcome::Applied),
+        Happening::Hurt(target),
+    ];
+    let mut other = v.clone();
+    other.events.remove(0);
+    with_miss.update(Some(&old), &v, 1000);
+    no_miss.update(Some(&old), &other, 1000);
+    for elapsed in (0..=340).step_by(20) {
+        let drawn = frame(&mut with_miss, &v, 1000 + elapsed);
+        let plain = frame(&mut no_miss, &other, 1000 + elapsed);
+        if elapsed == 160 {
+            assert!(
+                changes(&drawn, &plain) > 15,
+                "the first new miss vanished behind a later hit"
+            );
+            assert!(!with_miss.sample(&v).impact);
+        }
+        if elapsed == 260 {
+            assert!(with_miss.sample(&v).impact);
+        }
+    }
+}
+
+#[test]
+fn the_same_work_span_can_report_later_blows_without_replaying_earlier_ones() {
+    let old = stage();
+    let mut v = stage();
+    let hit = activity(
+        &v,
+        SpanKind::WindUp {
+            posture: ActivityPosture::Melee,
+        },
+    );
+    v.activity.spans.push((0, hit));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    for ordinal in 0..=1 {
+        v.activity.spans[0].1.strikes.push(StrikeMark {
+            tick: 50 + u64::from(ordinal) * 10,
+            ordinal: Some(ordinal),
+        });
+        let start = 1000 + u64::from(ordinal) * 500;
+        b.update(Some(&old), &v, start);
+        let mut contacts = 0;
+        let mut last = None;
+        for ms in (0..460).step_by(20) {
+            frame(&mut b, &v, start + ms);
+            let s = b.sample(&v);
+            if s.pose == "melee" && s.phase == 3 && last != Some(3) {
+                contacts += 1;
+            }
+            last = Some(s.phase);
+        }
+        assert_eq!(contacts, 1);
+    }
+}
+
+#[test]
+fn a_prepared_shot_stays_drawn_until_release_or_cancellation() {
+    let before = stage();
+    let mut preparing = stage();
+    let mut span = activity(&preparing, SpanKind::OwnWork);
+    span.end = SpanEnd::Open;
+    preparing.activity.spans.push((0, span));
+    preparing.can_act = false;
+    preparing.hud.attacking = Some("Preparing");
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    b.intend(
+        &before,
+        &Cmd::Projectile(model::ProjectileStep::Fire(Direction::North)),
+    );
+    b.update(Some(&before), &preparing, 100);
+    frame(&mut b, &preparing, 600);
+    assert_eq!(
+        (b.sample(&preparing).pose, b.sample(&preparing).phase),
+        ("bow", 2)
+    );
+    let mut later = preparing.clone();
+    later.activity.spans.clear();
+    b.update(Some(&preparing), &later, 650);
+    frame(&mut b, &later, 800);
+    assert_eq!(b.sample(&later).phase, 2);
+    b.update(Some(&later), &before, 900);
+    frame(&mut b, &before, 1080);
+    assert_eq!(b.sample(&before).pose, "idle");
+    assert!(!b.animated(1100));
+}
+#[test]
+fn a_visible_door_swings_only_for_a_confirmed_door_action() {
+    use tor_protocol::{DoorTarget, DoorView};
+    let mut before = stage();
+    let id = DoorTarget::from_digest([91; 32]);
+    before.visible[3].door = Some(DoorView {
+        id,
+        open: false,
+        name: "gate".into(),
+        description: String::new(),
+        reachable: true,
+        approaches: vec![],
+        asset: None,
+    });
+    let mut v = before.clone();
+    v.visible[3].door.as_mut().unwrap().open = true;
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    b.intend(&before, &Cmd::Door(id, true));
+    assert!(!b.presenting(10));
+    v.work.push(model::WorkCue::Door(id));
+    b.update(Some(&before), &v, 100);
+    let at = cell(1, 0).position;
+    assert_eq!(b.playback.doorway(at, true), terrain::door(false));
+    for t in [140, 180, 220] {
+        frame(&mut b, &v, t);
+    }
+    let half = b.playback.doorway(at, true);
+    assert!(half != terrain::door(true) && half != terrain::door(false));
+    frame(&mut b, &v, 800);
+    assert_eq!(b.playback.doorway(at, true), terrain::door(true));
+}
+#[test]
+fn lethal_flight_lands_before_the_old_body_dissolves() {
+    use tor_protocol::{
+        AbilityOutcome, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation,
+        EffectTiming,
+    };
+    let mut old = stage();
+    let target = foe(&mut old);
+    let mut v = stage();
+    let caster = Some(v.actors[0].id);
+    v.events.push(Happening::Effect {
+        caster,
+        ability: None,
+        tick: 20,
+        timing: EffectTiming::Instant,
+        presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+        object_model: None,
+        delivery: EffectDelivery::Projectile,
+        cue: EffectCue::Physical,
+        segments: vec![vec![v.feet, cell(1, 0).position]],
+    });
+    v.events.push(Happening::Ability {
+        caster,
+        target: Some(target),
+        id: "throw".into(),
+        name: "Throw".into(),
+        outcome: AbilityOutcome::Applied,
+        strike: None,
+    });
+    v.events.push(Happening::Died(target));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    let mut hit = None;
+    for age in (0..700).step_by(20) {
+        frame(&mut b, &v, 1000 + age);
+        if b.sample(&v).impact {
+            hit.get_or_insert(age);
+        }
+    }
+    assert_eq!(hit, Some(380));
+    v.visible.retain(|c| c.position != cell(1, 0).position);
+    b.update(Some(&old), &v, 2000);
+    for age in (0..750).step_by(50) {
+        frame(&mut b, &v, 2000 + age);
+        assert!(!b.sample(&v).impact);
+    }
+}

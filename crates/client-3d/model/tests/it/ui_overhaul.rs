@@ -45,25 +45,33 @@ fn fixture() -> View {
     )
 }
 
+fn skill(id: &str, name: &str, target: AbilityTargetKind) -> Ability {
+    let mut a = tor_client_common::test_support::ability(id);
+    a.name = name.into();
+    a.target_kind = target;
+    a.reach = if target == AbilityTargetKind::SelfOnly {
+        tor_protocol::AbilityReach::SelfOnly
+    } else {
+        tor_protocol::AbilityReach::Projectile
+    };
+    Ability::project(&observation(), a)
+}
+
 #[test]
 fn hotbar_auto_seeds_search_and_ranged_abilities_without_overwriting_user_slots() {
     let mut v = fixture();
     v.abilities = vec![
-        Ability {
-            id: "rogue.throw".into(),
-            label: "Throw".into(),
-            target: AbilityTargetKind::DirectionalProjectile,
-        },
-        Ability {
-            id: "rogue.search".into(),
-            label: "Search".into(),
-            target: AbilityTargetKind::SelfOnly,
-        },
-        Ability {
-            id: "rogue.launch".into(),
-            label: "Launch".into(),
-            target: AbilityTargetKind::DirectionalProjectile,
-        },
+        skill(
+            "rogue.throw",
+            "Throw",
+            AbilityTargetKind::DirectionalProjectile,
+        ),
+        skill("rogue.search", "Search", AbilityTargetKind::SelfOnly),
+        skill(
+            "rogue.launch",
+            "Launch",
+            AbilityTargetKind::DirectionalProjectile,
+        ),
     ];
     let potion = item(7, "Healing potion", ItemClass::Potion);
     v.inventory = vec![potion.clone()];
@@ -71,9 +79,18 @@ fn hotbar_auto_seeds_search_and_ranged_abilities_without_overwriting_user_slots(
     let mut bar = Hotbar::default();
     bar.reconcile(&v);
     // Search gets priority 0, Launch gets priority 1, Throw gets priority 2.
-    assert_eq!(bar.slots[0], Some(HotbarEntry::Ability("rogue.search".into())));
-    assert_eq!(bar.slots[1], Some(HotbarEntry::Ability("rogue.launch".into())));
-    assert_eq!(bar.slots[2], Some(HotbarEntry::Ability("rogue.throw".into())));
+    assert_eq!(
+        bar.slots[0],
+        Some(HotbarEntry::Ability("rogue.search".into()))
+    );
+    assert_eq!(
+        bar.slots[1],
+        Some(HotbarEntry::Ability("rogue.launch".into()))
+    );
+    assert_eq!(
+        bar.slots[2],
+        Some(HotbarEntry::Ability("rogue.throw".into()))
+    );
     // RMB auto-seeds to the first directional projectile ability.
     assert!(matches!(bar.rmb, Some(HotbarEntry::Ability(_))));
 
@@ -92,7 +109,10 @@ fn hotbar_auto_seeds_search_and_ranged_abilities_without_overwriting_user_slots(
         bar.resolve(&v, bar.slots[0].as_ref()),
         ResolvedSlot::DepletedItem { id } if id == potion.id
     ));
-    assert_eq!(bar.slots[1], Some(HotbarEntry::Ability("rogue.launch".into())));
+    assert_eq!(
+        bar.slots[1],
+        Some(HotbarEntry::Ability("rogue.launch".into()))
+    );
 }
 
 #[test]
@@ -170,11 +190,11 @@ fn pending_swap_sequences_unequip_then_equip_and_aborts_on_refusal() {
 #[test]
 fn projectile_memory_and_equipped_ranged_launcher_detection() {
     let mut v = fixture();
-    v.abilities = vec![Ability {
-        id: "rogue.launch".into(),
-        label: "Launch".into(),
-        target: AbilityTargetKind::DirectionalProjectile,
-    }];
+    v.abilities = vec![skill(
+        "rogue.launch",
+        "Launch",
+        AbilityTargetKind::DirectionalProjectile,
+    )];
     let bow = Carried {
         equipped: Some("wielded".into()),
         launch_range: Some(ProjectileRangeView {

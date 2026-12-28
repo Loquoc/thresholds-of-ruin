@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 import build_apk
@@ -36,6 +37,16 @@ class AndroidPackage(unittest.TestCase):
                              build_apk.HERE / "src/lib.rs")
             suffix = ".perftest" if separate else ""
             self.assertEqual(app["metadata"]["android"]["package"], "org.example.torprobe" + suffix)
+
+    def test_the_packaged_app_runs_without_debug_checks(self):
+        # cargo-apk packages the dev profile, whose defaults have wgpu and
+        # Bevy validate their own work in every frame on the tablet.
+        build_apk.prepare(self.stage, True)
+        manifest = tomllib.loads((self.stage / "Cargo.toml").read_text(encoding="utf-8"))
+        dev = manifest["profile"]["dev"]
+        self.assertEqual(dev["opt-level"], 3)
+        self.assertIs(dev["debug-assertions"], False)
+        self.assertIs(dev["overflow-checks"], False)
 
 
 if __name__ == "__main__":

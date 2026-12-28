@@ -5,6 +5,7 @@ id = "mob-arena"
 version = "1.0"
 ruleset = "rules.toml"
 default_character = 1
+themes = ["arena"]
 arena = { participants = [1, 2, 3, 4], control = "manual", ticks = 100000, actions = 10000 }
 factions = { blue = ["red"], red = ["blue"] }
 ai_profiles = { sparring = { doors = true, care = true, equipment = true, loot = true, flee_percent = 0 } }
@@ -18,3 +19,10 @@ scripts = ["scripts/outcome.luau"]
 on = "died"
 actors = "character"
 handler = "outcome.died"
+
+[assets]
+arena = [
+    "creature.humanoid.human.sentinel.blue",
+    "creature.humanoid.human.sentinel.red",
+    "creature.humanoid.human.mage.red",
+]

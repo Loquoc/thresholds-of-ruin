@@ -31,11 +31,14 @@ mod interaction;
 mod inventory;
 mod map;
 mod observation;
+mod personal;
 pub mod playback;
 mod routing;
 mod swap;
 mod wearables;
+mod work;
 pub use wearables::WearableLook;
+pub use work::{work_cues, WorkCue};
 
 pub use advancement::{
     catalog_command, AdvancementAction, AdvancementBrowser, AdvancementOption, AdvancementView,
@@ -63,6 +66,7 @@ pub use observation::{
     happenings, observed_harm, outcome_happenings, view, Ability, Activity, Actor, Carried,
     GroundItem, Happening, HudFacts, ResourcePool, Terrain, View,
 };
+pub use personal::{PersonalAction, PersonalStatus};
 pub use swap::{PendingSwap, SwapStep};
 
 pub use routing::{approach_cells, attack_at_hand, step_toward};

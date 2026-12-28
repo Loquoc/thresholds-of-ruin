@@ -214,6 +214,189 @@ fn identifying_a_corpse_refreshes_its_cached_recipe_without_rebuilding_unchanged
     assert_eq!(app.world().resource::<Game>().corpses[&id].entity, after);
 }
 
+fn connected_scene(net: Net) -> App {
+    let mut app = app(CreatureModel::Placeholder);
+    app.insert_resource(net)
+        .init_resource::<Time>()
+        .init_resource::<crate::settings::Settings>()
+        .init_resource::<ButtonInput<KeyCode>>();
+    app
+}
+
+fn delayed_charge(feedback: impl IntoIterator<Item = NetEvent>) -> App {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_client_common::compositor::Silence;
+
+    let (net, mut sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    // The approach has ended next to the same durable enemy.
+    let target = {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.has_control = true;
+        fixture.0.can_act = true;
+        fixture.0.actors[0].hostile = true;
+        fixture.0.actors[0].id
+    };
+    update(&mut app);
+    let world = app.world_mut();
+    world.resource_mut::<interact::Pursuit>().chase(target);
+    world.run_system_once(interact::pursue).unwrap();
+    assert!(matches!(sent.try_recv().unwrap().command, Cmd::Attack(id) if id == target));
+
+    events.send(NetEvent::Delayed(Silence::Unanswered)).unwrap();
+    world.run_system_once(receive).unwrap();
+    world.run_system_once(interact::pursue).unwrap();
+    assert!(world.resource::<Game>().busy);
+    assert!(!world.resource::<Game>().status.is_empty());
+    assert!(sent.try_recv().is_err());
+
+    for event in feedback {
+        events.send(event).unwrap();
+        world.run_system_once(receive).unwrap();
+        world.run_system_once(interact::pursue).unwrap();
+        assert!(world.resource::<Game>().busy);
+        assert!(sent.try_recv().is_err());
+    }
+
+    let mut after = world.resource::<Fixture>().0.clone();
+    after.revision += 1;
+    after.shown.revision = after.revision;
+    after.picture_sequence += 1;
+    after.shown.cursor.sequence = after.picture_sequence;
+    events.send(NetEvent::View(Box::new(after))).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    // The scene consumes the view and its trailing Ready on distinct frames.
+    for _ in 0..2 {
+        world.run_system_once(receive).unwrap();
+        world.run_system_once(interact::pursue).unwrap();
+    }
+    assert!(
+        sent.try_recv().is_err(),
+        "one click must spend only one attack"
+    );
+    assert!(!world.resource::<interact::Pursuit>().active());
+    assert!(!world.resource::<Game>().busy);
+    app
+}
+
+#[test]
+fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
+    let app = delayed_charge([]);
+    assert!(app.world().resource::<Game>().status.is_empty());
+}
+
+#[test]
+fn storage_warning_during_a_delayed_charge_does_not_repeat_the_blow() {
+    let warning = "Saving is behind schedule.";
+    let app = delayed_charge([
+        NetEvent::StorageWarning(warning.into()),
+        NetEvent::PictureDelayed,
+    ]);
+    let game = app.world().resource::<Game>();
+    assert!(
+        game.status == warning || (game.log_received > 0 && game.log.iter().any(|s| s == warning)),
+        "the player must still see the warning after the picture arrives"
+    );
+}
+
+#[test]
+fn storage_refusal_ends_a_delayed_charge_even_when_the_target_is_still_in_reach() {
+    let refusal = "Still saving. That action didn't start.";
+    let app = delayed_charge([
+        NetEvent::SaveRefused(refusal.into()),
+        NetEvent::PictureDelayed,
+    ]);
+    assert_eq!(app.world().resource::<Game>().status, refusal);
+}
+
+#[test]
+fn storage_warning_after_a_refusal_keeps_the_reason_visible() {
+    let refusal = "Still saving. That action didn't start.";
+    let app = delayed_charge([
+        NetEvent::SaveRefused(refusal.into()),
+        NetEvent::PictureDelayed,
+        NetEvent::StorageWarning("Saving is behind schedule.".into()),
+    ]);
+    assert_eq!(app.world().resource::<Game>().status, refusal);
+}
+
+#[test]
+fn a_save_warning_does_not_unlock_the_scene_before_the_refusal_and_readiness() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, _sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    let world = app.world_mut();
+    world.resource_mut::<Game>().busy = true;
+    events
+        .send(NetEvent::StorageWarning("late".into()))
+        .unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, "late");
+    events
+        .send(NetEvent::SaveRefused("declined".into()))
+        .unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, "declined");
+}
+
+#[test]
+fn a_save_refusal_drops_the_action_waiting_behind_it() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, mut sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.has_control = true;
+        fixture.0.can_act = true;
+    }
+    update(&mut app);
+    let world = app.world_mut();
+    let ask = |world: &mut World| {
+        world.resource_scope(|world, mut game: Mut<Game>| {
+            game.send(world.resource::<Net>(), Cmd::Wait)
+        })
+    };
+    assert!(ask(world));
+    assert!(matches!(sent.try_recv().unwrap().command, Cmd::Wait));
+    assert!(!ask(world));
+    assert!(world.resource::<Game>().queued.is_some());
+
+    let refusal = "Still saving. That action didn't start.";
+    events.send(NetEvent::SaveRefused(refusal.into())).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    world.run_system_once(crate::queued_input::flush).unwrap();
+    assert!(sent.try_recv().is_err(), "only a new tap may try again");
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, refusal);
+    assert!(ask(world), "a new tap is sent at once");
+}
+
+#[test]
+fn delays_before_or_after_a_real_failure_keep_its_reason_visible() {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_client_common::compositor::Silence;
+
+    let (net, _sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    let world = app.world_mut();
+    world.resource_mut::<Game>().busy = true;
+    let refusal = "The target moved out of reach.";
+    events.send(NetEvent::Delayed(Silence::Unanswered)).unwrap();
+    events.send(NetEvent::Status(refusal.into())).unwrap();
+    events
+        .send(NetEvent::Delayed(Silence::FailedWithoutPermissions))
+        .unwrap();
+    events.send(NetEvent::PictureDelayed).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, refusal);
+}
+
 #[test]
 fn a_new_stream_or_branch_drops_abandoned_ui_intentions_and_state_cues() {
     let mut app = app(CreatureModel::Placeholder);
@@ -416,6 +599,7 @@ fn app(model: CreatureModel) -> App {
             mixed_mats: default(),
             crystal_mat: default(),
             hostile_ring: default(),
+            atlas: None,
         })
         .add_systems(Update, (project, creatures::loading::poll).chain());
     app
@@ -696,6 +880,55 @@ fn project_terrain(
         &mut cave_materials,
         &view.0,
     );
+    // Settle the rock at once; spreading it over frames has its own test.
+    publish_chunks(
+        &mut commands,
+        &mut game,
+        &mut palette,
+        &mut meshes,
+        &mut cave_materials,
+        usize::MAX,
+    );
+}
+
+#[test]
+fn a_newly_seen_room_is_meshed_over_several_frames_nearest_first() {
+    let mut app = app(CreatureModel::Placeholder);
+    app.add_systems(Update, project_terrain.after(project));
+    update(&mut app);
+    let chunk = |n: i32| IVec3::new(n * crate::cave::CHUNK, 0, 0);
+    let mut game = app.world_mut().resource_mut::<Game>();
+    for n in 0..40 {
+        game.cave.solids.insert(
+            chunk(n),
+            Solid {
+                seen: true,
+                lit: true,
+                key: n as u64,
+            },
+        );
+        game.pending_chunks.insert(IVec3::new(n, 0, 0));
+    }
+    let mut stream = Schedule::default();
+    stream.add_systems(stream_chunks);
+    let mut waiting = 40;
+    let mut frames = 0;
+    while waiting > 0 {
+        stream.run(app.world_mut());
+        let game = app.world().resource::<Game>();
+        let left = game.pending_chunks.len();
+        assert!((1..=8).contains(&(waiting - left)), "one bounded batch");
+        // Everything still waiting lies beyond everything already meshed.
+        assert!(game
+            .pending_chunks
+            .iter()
+            .all(|chunk| chunk.x >= 40 - left as i32));
+        waiting = left;
+        frames += 1;
+    }
+    assert!(frames >= 5);
+    stream.run(app.world_mut());
+    assert!(app.world().resource::<Game>().pending_chunks.is_empty());
 }
 
 #[test]

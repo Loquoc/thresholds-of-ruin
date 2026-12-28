@@ -655,3 +655,22 @@ second. Existing discovery already runs the module in the tooling lanes. No
 workflow, trigger, runner, destination, dependency, permission, cache, artifact or
 time budget changes. Only the reviewed registry hash is updated after this source
 review.
+
+## December 28 Windows debug Rust verification budget
+
+On [PR #266](https://github.com/Loquoc/thresholds-of-ruin/pull/266), the
+[Windows debug Rust job](https://github.com/Loquoc/thresholds-of-ruin/actions/runs/52242220282/job/161555057715)
+hit its 60-minute limit after 7,574 Rust tests and 32 of 47 service checks
+passed. Test compilation alone took 39m 57s on a cold cache. The cancelled job
+cannot qualify the PR. The full attempt used about 397 runner-minutes across
+concurrent jobs.
+
+With maintainer approval, the full plan now allows 70 minutes for that
+verification step and 75 for its job. This adds at most 15 minutes to one job
+and leaves five minutes for setup, receipt checks and evidence upload when the
+step uses its entire budget. The review covered the Actions terms and acceptable
+use policies linked above, the verification commands and their dependencies.
+The workflow hash update covers only these two limits and their explanation.
+All test deadlines, other job budgets, triggers, runners, permissions, network
+destinations, caches, artifacts and retention stay the same. Both platform
+checks still require complete evidence for the new PR head.

@@ -396,6 +396,23 @@ class CreatureAbilityProcesses(ProcessTestCase):
         selected, state = self.client(WIZARD_TOKEN, observe=True, actor=1)
         self.assertTrue(state["state"]["observation"]["combat"]["dead"])
 
+    def test_mob_arena_offers_the_visible_combatants_public_art(self):
+        self.server(scenario="mob-arena", seed=7)
+        player, first = self.client()
+        observed = first["state"]["observation"]
+        looks = {actor["name"]: actor.get("asset") for actor in observed["visible_actors"]
+                 if actor["id"] != observed["self_target"]}
+        self.assertEqual(looks, {
+            "blue sentinel": "creature.humanoid.human.sentinel.blue",
+            "red sentinel": "creature.humanoid.human.sentinel.red",
+            "red arcanist": "creature.humanoid.human.mage.red",
+        })
+        reply = self.request(player, {"type": "palette"})
+        self.assertIsNone(reply["error"])
+        self.assertFalse(reply["palette"]["stale"])
+        self.assertTrue(set(looks.values()).issubset(reply["palette"]["assets"]))
+        self.assertEqual(reply["state"]["observation"]["tick"], observed["tick"])
+
     def test_bundled_mob_arena_discloses_build_and_executes_paid_falter(self):
         package = ROOT / "scenarios/mob-arena"
         result = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],

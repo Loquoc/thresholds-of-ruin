@@ -98,10 +98,17 @@ impl PendingQuery {
 pub(super) struct ObservationDemand {
     pub pending: Option<PendingQuery>,
     pub dirty: bool,
+    urgent: bool,
     pub completed: Option<String>,
 }
 
 impl ObservationDemand {
+    pub fn automatic(&self, expects_picture: bool) -> bool {
+        self.dirty && self.pending.is_none() && (!expects_picture || self.urgent)
+    }
+    pub fn hurry(&mut self) {
+        self.urgent = self.dirty;
+    }
     pub fn ensure_pending(&mut self) -> &mut PendingQuery {
         self.pending.get_or_insert_with(PendingQuery::new)
     }
@@ -111,6 +118,7 @@ impl ObservationDemand {
     pub fn published(&mut self) {
         self.completed = self.pending.take().map(|pending| pending.request_id);
         self.dirty = false;
+        self.urgent = false;
     }
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -147,6 +155,13 @@ impl PendingQuery {
 pub(super) struct WaitMeter(Arc<AtomicU64>);
 
 impl WaitMeter {
+    /// Simulate a cancelled read without sleeping through the query deadline.
+    #[cfg(test)]
+    pub fn simulate_wait(&self, elapsed: Duration) {
+        let mut guard = self.start();
+        guard.started -= elapsed;
+    }
+
     /// Record from now until the returned guard is dropped.
     pub fn start(&self) -> WaitGuard {
         WaitGuard {

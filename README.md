@@ -1,8 +1,8 @@
 # Thresholds of Ruin
 
 A turn-based roguelike with one authoritative game server and interchangeable
-text-adventure and graphical ASCII clients. Switch clients during a game or
-connect a read-only spectator. Regions can join through rotated, non-Euclidean
+text-adventure, graphical ASCII, sprite and procedural 3D clients. Switch clients
+during a game or connect a read-only spectator. Regions can join through rotated, non-Euclidean
 passages; clients see disclosed observations rather than private world state.
 
 The default five-chamber dungeon has creature-backed combat, equipment and item
@@ -15,9 +15,11 @@ calibrated depth/food pressure and complete-run balance remain unfinished.
 
 This is a development build, without an installer or automatic server launch
 for the Text and ASCII clients. Windows and Linux are supported.
-An optional [procedural 3D prototype](crates/client-3d/README.md) has its own
-workspace, checks and private local-server launcher. Remote deployment remains
-planned.
+The [sprite client](crates/client-sprite/README.md) offers standalone play
+with keyboard and mouse on Windows and touch controls on Android tablets.
+It and the [procedural 3D prototype](crates/client-3d/README.md) each have
+an independent workspace, checks and a private local server. Remote deployment
+remains planned.
 
 The name is provisional. Code and content are original; NetHack and Rogue are
 gameplay references. See [current capabilities and limitations](docs/status.md).
@@ -28,6 +30,10 @@ Install [Rust](https://rustup.rs/). The repository selects the stable toolchain.
 On Windows, install Visual Studio C++ Build Tools and the Windows SDK. On Linux,
 the ASCII window needs X11 development libraries and a working display; see
 [platform setup](docs/development/setup.md). Run commands from the repository root.
+
+For the standalone sprite game, run
+`cargo run --locked --manifest-path crates/client-sprite/Cargo.toml --bin tor-client-sprite`.
+The following server steps apply to the separate clients.
 
 ### 1. Start a new game
 

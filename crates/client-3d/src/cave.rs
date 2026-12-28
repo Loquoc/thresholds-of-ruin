@@ -52,25 +52,40 @@ pub struct CaveExtension {
     /// Bedrock seam distance and three scales of floor grain for baked diffuse lighting.
     #[texture(104)]
     pub stone_gaps: Option<Handle<Image>>,
+    /// Rock painted ahead of time, for meshes placed by [`atlas::RockAtlas`].
+    #[texture(105)]
+    #[sampler(106)]
+    pub paint: Option<Handle<Image>>,
+    #[texture(107)]
+    pub relief: Option<Handle<Image>>,
+    /// The lamps near the camera, for painted rock lit at its corners.
+    #[texture(108, sample_type = "float", filterable = false, visibility(vertex))]
+    pub lamps: Option<Handle<Image>>,
 }
 
 /// Ordinary sculpted rock can omit the other 23 surface recipes and their
-/// transitions. Keep every styled or blended surface on one general pipeline
-/// per profile, regardless of palette, light level or cutaway state.
+/// transitions. Every styled or blended surface shares one pipeline per
+/// profile, regardless of palette, light level or cutaway state. Under diffuse
+/// lighting, which marks a small GPU, that pipeline shades each pixel with one
+/// recipe: the blending code alone took a tablet from 26 frames a second to 6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CaveShaderKey {
     sculpted_only: bool,
     baked: bool,
     diffuse: bool,
+    painted: bool,
 }
 
 impl From<&CaveExtension> for CaveShaderKey {
     fn from(extension: &CaveExtension) -> Self {
         let light = extension.params.light;
+        let painted = extension.paint.is_some();
         Self {
-            sculpted_only: light.w == 0.0 && extension.params.mix_meta.x < 0.0,
+            // Painted rock runs no recipe, so every surface shares one shader.
+            sculpted_only: !painted && light.w == 0.0 && extension.params.mix_meta.x < 0.0,
             baked: light.y > 0.5,
             diffuse: light.z > 0.5,
+            painted,
         }
     }
 }
@@ -86,9 +101,13 @@ impl CaveShaderKey {
         if self.diffuse {
             defs.push("CAVE_DIFFUSE".into());
         }
+        if self.painted {
+            defs.push("CAVE_PAINTED".into());
+        }
     }
 }
 
+pub(crate) mod atlas;
 mod cutaway;
 mod ground_relief;
 mod landmarks;
@@ -151,12 +170,21 @@ impl MaterialExtension for CaveExtension {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 key.bind_group_data
                     .specialize_forward(&mut fragment.shader_defs);
+                if key.bind_group_data.painted {
+                    let vertex = &mut descriptor.vertex;
+                    key.bind_group_data
+                        .specialize_forward(&mut vertex.shader_defs);
+                    vertex.shader = SHADER;
+                    vertex.entry_point = Some("painted_vertex".into());
+                    fragment.entry_point = Some("painted_fragment".into());
+                }
                 if crate::props::profile_builds() {
                     eprintln!(
-                        "3d_cave_pipeline sculpted_only={} baked={} diffuse={}",
+                        "3d_cave_pipeline sculpted_only={} baked={} diffuse={} painted={}",
                         key.bind_group_data.sculpted_only,
                         key.bind_group_data.baked,
-                        key.bind_group_data.diffuse
+                        key.bind_group_data.diffuse,
+                        key.bind_group_data.painted
                     );
                 }
             }
@@ -1279,6 +1307,10 @@ pub struct CaveWorld {
     pub open: HashMap<IVec3, Appearance>,
     /// Open cells holding stairs, doors or items, kept clear of decoration.
     pub blocked: HashSet<IVec3>,
+    /// Cells whose floor was levelled for an item when first seen. They stay
+    /// level after the item leaves: loot comes and goes every few turns, and
+    /// each change would remesh the rock around it.
+    item_pins: HashSet<IVec3>,
     /// Per-cell biome style (form, surface, formations, gravity support dir).
     /// Absent cells use `CaveStyle::default()` (sculpted crystal cave).
     pub cell_styles: HashMap<IVec3, CaveStyle>,
@@ -1368,6 +1400,31 @@ impl CaveWorld {
             self.displacement.clear();
         }
         dirty
+    }
+
+    /// The cells among `items` to keep level and clear of decoration. A cell
+    /// disclosed together with its item is levelled in the same rebuild, and
+    /// so is one where something grows. Anywhere else later loot simply lies
+    /// on the floor as it is.
+    pub fn pin_items(&mut self, items: impl IntoIterator<Item = IVec3>) -> &HashSet<IVec3> {
+        for cell in items {
+            if self.item_pins.contains(&cell) {
+                continue;
+            }
+            let grows = || {
+                let below = cell - IVec3::Y;
+                self.effective_face_style(below, IVec3::Y)
+                    .is_none_or(|style| style.formations)
+                    || self
+                        .face_styles
+                        .get(&below)
+                        .is_some_and(|faces| faces.marks[5].crystal_glow().is_some())
+            };
+            if !self.open.contains_key(&cell) || grows() {
+                self.item_pins.insert(cell);
+            }
+        }
+        &self.item_pins
     }
 
     /// Update per-cell biome styles and sparse per-face relief/cut masks,

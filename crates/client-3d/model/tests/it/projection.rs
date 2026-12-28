@@ -3,6 +3,90 @@ use tor_client_common::{test_support::observation, ClientState, Palette};
 use tor_protocol::{ItemClass, ItemTarget, ItemView, Snapshot, StreamContext, StreamId};
 
 #[test]
+fn the_outcome_script_can_celebrate_before_closing_the_adventure() {
+    let mut observed = observation();
+    for (victory, terminal) in [(false, false), (true, false), (true, true), (false, true)] {
+        let c = observed.combat.as_mut().unwrap();
+        c.victory = victory;
+        c.terminal = terminal;
+        let hud = view(&from_observation(observed.clone()), &Palette::default()).hud;
+        assert_eq!(hud.victorious, victory);
+        assert_eq!(hud.finished(), terminal);
+    }
+}
+
+#[test]
+fn goal_marker_requires_a_unique_disclosed_cell_on_the_current_floor() {
+    use tor_protocol::{CellView, GoalView, Position, UserMessageSegment};
+
+    let origin = Position { x: 0, y: 0, z: 0 };
+    let at = Position { x: 3, y: -2, z: 0 };
+    let cell = |key: &str, position| -> CellView {
+        serde_json::from_value(serde_json::json!({"key":key, "position":position})).unwrap()
+    };
+    let show = |cells: Vec<CellView>| {
+        let mut o = observation();
+        o.position = origin;
+        o.visible_cells = cells;
+        o.combat.as_mut().unwrap().goal = Some(GoalView {
+            segments: vec![UserMessageSegment::Text("Return to camp.".into())],
+            cell: Some("camp".into()),
+        });
+        view(&from_observation(o), &Palette::default()).hud
+    };
+    let unseen = show(vec![cell("road", origin)]);
+    assert_eq!(unseen.goal.as_deref(), Some("Return to camp."));
+    assert_eq!(show(vec![cell("camp", Position { z: 1, ..at })]), unseen);
+    assert_eq!(show(vec![cell("camp", origin), cell("camp", at)]), unseen);
+    // Different heights of the same portal cannot choose a location either.
+    let above = Position { z: 1, ..at };
+    assert_eq!(show(vec![cell("camp", at), cell("camp", above)]), unseen);
+    assert_eq!(unseen.goal_position, None);
+    let visible = show(vec![cell("camp", at)]);
+    assert_eq!(visible.goal_position, Some(at));
+    assert_ne!(
+        visible, unseen,
+        "a revealed goal needs a mark in addition to its text"
+    );
+}
+
+#[test]
+fn plane_information_changes_with_public_lore_but_not_the_opaque_key() {
+    use tor_protocol::{PlaneRef, PlaneView};
+    let mut observed = observation();
+    let show = |o| view(&from_observation(o), &Palette::default()).hud;
+    let ordinary = show(observed.clone());
+    observed.plane = Some(PlaneView {
+        plane: PlaneRef {
+            key: "opaque-a".into(),
+            description: "a veil of ash".into(),
+            known: false,
+        },
+        echoes: vec![],
+    });
+    let unknown = show(observed.clone());
+    assert_ne!(
+        unknown, ordinary,
+        "the field should disclose the unfamiliar surroundings"
+    );
+    observed.plane.as_mut().unwrap().plane.key = "opaque-b".into();
+    assert_eq!(show(observed.clone()), unknown);
+    let plane = &mut observed.plane.as_mut().unwrap().plane;
+    plane.known = true;
+    plane.description = "the Ashen Reach".into();
+    let named = show(observed.clone());
+    assert_ne!(
+        named, unknown,
+        "the newly learned name replaces the old description"
+    );
+    observed.plane = None;
+    assert_eq!(unknown.plane_description.as_deref(), Some("a veil of ash"));
+    assert_eq!(named.plane_description.as_deref(), Some("the Ashen Reach"));
+    assert!(ordinary.plane_description.is_none());
+    assert_eq!(show(observed), ordinary);
+}
+
+#[test]
 fn echo_cells_stay_relative_and_separate_from_current_plane_cells() {
     use tor_protocol::{EchoCell, PlaneEcho, PlaneRef, PlaneView, Position};
     let mut observed = observation();
@@ -178,6 +262,7 @@ fn owned_held_appearances_follow_socket_order_without_public_device_leakage() {
         class: ItemClass::Weapon,
         appearance: "dagger".into(),
         asset: None,
+        ranged: false,
     }];
     for reversed in [false, true] {
         if reversed {
@@ -463,6 +548,10 @@ fn the_first_returning_3d_projection_draws_remembered_terrain_without_a_map_repl
             asset: None,
         })
         .collect();
+        observed.combat.as_mut().unwrap().goal = Some(GoalView {
+            segments: vec![UserMessageSegment::Text("Reach the landing.".into())],
+            cell: Some("stone-stair".into()),
+        });
         observed
     };
     let mut client = from_observation(picture(0, true));
@@ -473,6 +562,10 @@ fn the_first_returning_3d_projection_draws_remembered_terrain_without_a_map_repl
         client.replace_snapshot(snapshot).unwrap();
         let projected = view(&client, &Palette::default());
         let stair = projected.terrain().find(|c| c.key == "stone-stair");
+        assert_eq!(
+            projected.hud.goal_position,
+            stair.as_ref().map(|c| c.position)
+        );
         if offset < 0 {
             assert!(stair.is_none());
         } else {
@@ -1352,4 +1445,209 @@ fn an_unindexed_cell_uses_the_area_only_with_an_empty_style_table() {
     assert_eq!(projected.cell_atmosphere(&cell), Some(&stone));
     projected.cell_styles.push(stone);
     assert!(projected.cell_atmosphere(&cell).is_none());
+}
+
+#[test]
+fn personal_status_projects_only_the_current_food_and_recovery() {
+    use tor_client_3d_model::{request_from, Cmd, PersonalAction};
+    use tor_protocol::{Hunger, NutritionView, Request};
+    let mut o = observation();
+    let food = NutritionView::Required {
+        reserve: 2,
+        maximum: 12,
+        hunger: Hunger::Weak,
+        fainting: false,
+        unit_ticks: 100,
+        elapsed: 0,
+        starve_at: -3,
+    };
+    o.combat
+        .as_mut()
+        .unwrap()
+        .own_stats
+        .as_mut()
+        .unwrap()
+        .nutrition = food;
+    o.combat.as_mut().unwrap().recovery_remaining = 37;
+    o.ready = false;
+    let state = from_observation(o.clone());
+    let shown = view(&state, &Palette::default());
+    assert_eq!(shown.hud.personal.nutrition, Some(food));
+    assert_eq!(shown.hud.personal.action, Some(PersonalAction::Recovering));
+    assert!(matches!(
+        request_from(&state, &shown.shown, Cmd::Recover),
+        Ok(Request::Continue)
+    ));
+
+    o.combat.as_mut().unwrap().own_stats = None;
+    o.combat.as_mut().unwrap().recovery_remaining = 0;
+    o.ready = true;
+    let ready = from_observation(o);
+    let picture = view(&ready, &Palette::default());
+    assert_eq!(picture.hud.personal, Default::default());
+    assert!(request_from(&ready, &picture.shown, Cmd::Recover).is_err());
+    let exempt = view(&from_observation(observation()), &Palette::default());
+    assert!(exempt.hud.personal.nutrition.is_none());
+}
+
+#[test]
+fn changing_a_personal_condition_loss_or_healing_progress_reaches_the_character_sheet() {
+    use tor_protocol::{
+        ConditionPhase, ContentRef, EffectAppearance, EffectCue, PersonalCondition,
+    };
+    fn stats(o: &mut tor_protocol::Observation) -> &mut tor_protocol::OwnStats {
+        o.combat.as_mut().unwrap().own_stats.as_mut().unwrap()
+    }
+    let mut o = observation();
+    o.combat.as_mut().unwrap().hp = 8;
+    let personal = |o: &tor_protocol::Observation| {
+        view(&from_observation(o.clone()), &Palette::default())
+            .hud
+            .personal
+    };
+    let initial = personal(&o);
+    stats(&mut o).conditions.push(PersonalCondition {
+        condition: ContentRef {
+            id: "fixture.stillness".into(),
+            name: "Stillness".into(),
+        },
+        phase: ConditionPhase::Active,
+        remaining_ticks: Some(18),
+        appearance: EffectAppearance::StatusIndicator,
+        cue: EffectCue::Status,
+    });
+    let affected = personal(&o);
+    assert_eq!(affected.active_condition(), Some("Stillness"));
+    assert_ne!(
+        initial, affected,
+        "a personal condition is visible without a world effect"
+    );
+    stats(&mut o).conditions[0].phase = ConditionPhase::Protection;
+    let protected = personal(&o);
+    assert_eq!(protected.active_condition(), None);
+    assert_eq!(protected.conditions[0].remaining_ticks, Some(18));
+    assert_ne!(affected, protected, "protection is not the affliction");
+    stats(&mut o).restorable_losses.attributes.strength = 1;
+    let drained = personal(&o);
+    assert_eq!(drained.restorable_losses.unwrap().attributes.strength, 1);
+    assert_ne!(protected, drained, "a restoration dose now has a use");
+    stats(&mut o).health_recovery.elapsed_ticks = 75;
+    assert_ne!(drained, personal(&o));
+    o.combat.as_mut().unwrap().own_stats = None;
+    assert_eq!(
+        personal(&o),
+        Default::default(),
+        "withheld facts must disappear"
+    );
+}
+
+#[test]
+fn strike_timing_is_distinct_even_at_the_same_progress() {
+    let mut o = observation();
+    let combat = o.combat.as_mut().unwrap();
+    combat.preparation_remaining = Some(50);
+    combat.sequence = Some(tor_protocol::SequenceView {
+        completed: 1,
+        total: 3,
+        next_strike_remaining: 50,
+        cancel_recovery_remaining: 250,
+    });
+    let before = view(&from_observation(o.clone()), &Palette::default());
+    o.combat
+        .as_mut()
+        .unwrap()
+        .sequence
+        .as_mut()
+        .unwrap()
+        .cancel_recovery_remaining = 175;
+    let after = view(&from_observation(o), &Palette::default());
+    assert_ne!(
+        before.hud.personal, after.hud.personal,
+        "the cost of stopping must reach the player"
+    );
+}
+
+#[test]
+fn breaking_away_uses_the_current_attack_even_before_the_next_picture() {
+    use tor_client_3d_model::{request_from, Cmd};
+    use tor_protocol::{
+        Command, Direction, EntryId, Event, IntentionId, IntentionPhase, IntentionStatus,
+        OutcomeFact, OutcomeFacts, Request, SequenceView, StreamCursor, StreamUpdate, UpdateBody,
+    };
+    let mut snapshot = from_observation(observation()).reset_snapshot().unwrap();
+    snapshot.readiness.admission = true;
+    let ready = ClientState::from_snapshot(snapshot.clone()).unwrap();
+    let shown = ready.reply_context();
+    assert!(request_from(&ready, &shown, Cmd::Move(Direction::NorthWest)).is_ok());
+    assert!(
+        request_from(&ready, &shown, Cmd::BreakAway(Direction::NorthWest)).is_err(),
+        "a vanished strike must never become a plain move"
+    );
+    snapshot.readiness.admission = false;
+    let attack = IntentionId("combo".into());
+    snapshot.intentions.push(IntentionStatus {
+        actor: snapshot.actor,
+        branch: snapshot.branch.clone(),
+        intention: attack.clone(),
+        entry_id: EntryId("start".into()),
+        phase: IntentionPhase::Started,
+    });
+    snapshot.readiness.cancel.push(attack.clone());
+    let mut state = ClientState::from_snapshot(snapshot).unwrap();
+    let before = state.reply_context();
+    let mut status = state.outcome_status().unwrap().clone();
+    status.preparation_active = true;
+    status.preparation_remaining = Some(5);
+    status.sequence = Some(SequenceView {
+        completed: 1,
+        total: 3,
+        next_strike_remaining: 5,
+        cancel_recovery_remaining: 35,
+    });
+    state
+        .apply(StreamUpdate {
+            context: state.context().clone(),
+            actor: state.actor(),
+            branch: state.branch().clone(),
+            cursor: StreamCursor {
+                sequence: 1,
+                tick: 1,
+            },
+            body: UpdateBody::Outcome {
+                visual_changed: true,
+                event: None,
+                facts: OutcomeFacts {
+                    self_target: state.state().observation.self_target,
+                    status: Some(status),
+                    actor_names: vec![],
+                    facts: vec![OutcomeFact::OwnAction {
+                        event: Event::Waited,
+                        name: None,
+                        underfoot: None,
+                        basic_attack: false,
+                    }],
+                },
+            },
+        })
+        .unwrap();
+    let picture = view(&state, &Palette::default());
+    assert!(!picture.picture_current);
+    assert!(picture.hud.personal.can_break_away);
+    assert_eq!(
+        picture
+            .hud
+            .personal
+            .sequence
+            .unwrap()
+            .cancel_recovery_remaining,
+        35
+    );
+    let step = || Cmd::BreakAway(Direction::NorthWest);
+    assert!(request_from(&state, &before, step()).is_err());
+    assert!(matches!(
+        request_from(&state,&picture.shown,step()),
+        Ok(Request::Command{command:Command::CancelIntention{
+            intention,step:Some(Direction::NorthWest),..
+        },..}) if intention == attack
+    ));
 }
