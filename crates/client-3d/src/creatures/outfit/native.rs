@@ -612,10 +612,10 @@ pub(super) fn compose(l: &Look) -> Outfit {
             Style::Zombie => Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35)),
             _ => Pattern::Plain,
         },
-        swing_ease: if style == Style::Leprechaun {
-            0.075
-        } else {
-            0.0
+        swing_ease: match style {
+            Style::Leprechaun => skirt_motion::FrontEase::Upper(0.075),
+            Style::Sentinel => Skirt::ARMORED_SWING_EASE,
+            _ => skirt_motion::FrontEase::None,
         },
         ..Skirt::PLAIN
     });

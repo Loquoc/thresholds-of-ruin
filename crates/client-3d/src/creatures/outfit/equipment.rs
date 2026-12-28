@@ -536,7 +536,7 @@ impl Equipment {
 fn needs_independent_panel(skirt: Skirt) -> bool {
     skirt.length > 0.30
         || skirt.cutaway
-        || skirt.swing_ease != 0.0
+        || skirt.swing_ease != skirt_motion::FrontEase::None
         || skirt.leg_relief.is_some()
         || skirt.center_panel.is_some()
         || skirt.waist != SkirtWaist::Natural

@@ -61,6 +61,40 @@ fn motion_points(points: &[[f32; 3]]) -> (Vec<Vec3>, Option<Box<[u32]>>) {
     }
 }
 
+/// Where extra forward room extends on a garment. Both cuts retain the
+/// existing thigh follow and precompute their weights during construction.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum FrontEase {
+    #[default]
+    None,
+    /// A local release above the free hem (e.g. a short tunic).
+    Upper(f32),
+    /// Continuous front ease into the hanging hem, avoiding a transverse
+    /// fold across a longer sewn tongue or tabard.
+    ThroughHem(f32),
+}
+
+impl FrontEase {
+    fn weight(self, length: f32, point: Vec3) -> f32 {
+        let (amount, through_hem) = match self {
+            Self::None => return 0.0,
+            Self::Upper(amount) => (amount, false),
+            Self::ThroughHem(amount) => (amount, true),
+        };
+        let t = (0.04 - point.y) / (0.04 + length);
+        let front = Vec2::new(point.x * 0.8, point.z)
+            .normalize_or_zero()
+            .y
+            .max(0.0);
+        let lower = if through_hem {
+            1.0
+        } else {
+            animation::ease((0.62 - t) / 0.35)
+        };
+        amount * front.sqrt() * animation::ease((t - 0.045) / 0.095) * lower
+    }
+}
+
 /// Which part of the wearer's pose owns the cloth below its attachment.
 /// A waist-only drape has no thigh pressure, even if another layer does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,12 +108,12 @@ pub(super) enum PanelMotion {
 pub(super) struct PanelFit {
     pub motion: PanelMotion,
     pub belt: bool,
-    pub swing_ease: f32,
+    pub swing_ease: FrontEase,
     pub shin_mesh_contact: bool,
 }
 
 impl PanelFit {
-    pub fn thigh(belt: bool, swing_ease: f32) -> Self {
+    pub fn thigh(belt: bool, swing_ease: FrontEase) -> Self {
         Self {
             motion: PanelMotion::Thigh,
             belt,
@@ -92,7 +126,7 @@ impl PanelFit {
         Self {
             motion: PanelMotion::Relief(profile),
             belt,
-            swing_ease: 0.0,
+            swing_ease: FrontEase::None,
             shin_mesh_contact: false,
         }
     }
@@ -108,7 +142,7 @@ impl PanelFit {
         Self {
             motion: PanelMotion::FreeDrape,
             belt: true,
-            swing_ease: 0.0,
+            swing_ease: FrontEase::None,
             shin_mesh_contact: false,
         }
     }
@@ -302,24 +336,15 @@ impl Panel {
         });
         self
     }
-    pub fn with_front_swing(mut self, kind: Drape, amount: f32) -> Self {
+    pub fn with_front_swing(mut self, kind: Drape, ease: FrontEase) -> Self {
         let Drape::Skirt(length) = kind else {
             return self;
         };
-        if amount > 0.0 {
+        if ease != FrontEase::None {
             self.front_swing = Some(
                 self.rest
                     .iter()
-                    .map(|p| {
-                        // Retain waist seam and hem, and release only the
-                        // upper panels in front of the thighs.
-                        let t = (0.04 - p.y) / (0.04 + length);
-                        let front = Vec2::new(p.x * 0.8, p.z).normalize_or_zero().y.max(0.0);
-                        amount
-                            * front.sqrt()
-                            * animation::ease((t - 0.045) / 0.095)
-                            * animation::ease((0.62 - t) / 0.35)
-                    })
+                    .map(|point| ease.weight(length, *point))
                     .collect(),
             );
         }
@@ -861,7 +886,7 @@ mod tests {
         let handle = meshes.add(mesh);
         let mut panel = Panel::new(Entity::PLACEHOLDER, handle.clone(), Vec3::ONE, &meshes)
             .with_belt_anchor(true)
-            .with_front_swing(Drape::Skirt(0.4), 0.06);
+            .with_front_swing(Drape::Skirt(0.4), FrontEase::Upper(0.06));
         let still = Affine3A::IDENTITY;
         let fit = place(
             std::slice::from_mut(&mut panel),
@@ -887,6 +912,24 @@ mod tests {
     }
 
     #[test]
+    fn through_hem_front_ease_keeps_the_tabard_tongue_continuous() {
+        let upper = FrontEase::Upper(0.12);
+        let continuous = FrontEase::ThroughHem(0.12);
+        let front = |y| Vec3::new(0.04, y, 0.23);
+        assert_eq!(continuous.weight(0.26, front(0.05)), 0.0);
+        assert_eq!(continuous.weight(0.26, Vec3::new(0.04, -0.12, -0.23)), 0.0);
+        assert_eq!(
+            continuous.weight(0.26, front(-0.04)),
+            upper.weight(0.26, front(-0.04))
+        );
+        assert_eq!(upper.weight(0.26, front(-0.26)), 0.0);
+        assert_eq!(
+            continuous.weight(0.26, front(-0.12)),
+            continuous.weight(0.26, front(-0.35))
+        );
+    }
+
+    #[test]
     fn static_knee_swing_can_reuse_a_panel_but_a_moving_knee_needs_a_fit() {
         let mut meshes = Assets::<Mesh>::default();
         let mut panel = Panel::new(
@@ -895,7 +938,7 @@ mod tests {
             Vec3::ONE,
             &meshes,
         )
-        .with_front_swing(Drape::Skirt(0.8), 0.1);
+        .with_front_swing(Drape::Skirt(0.8), FrontEase::Upper(0.1));
         let still = Affine3A::IDENTITY;
         let raised = Affine3A::from_quat(Quat::from_rotation_x(-0.4));
         panel.last = Some([still, raised, still, still]);

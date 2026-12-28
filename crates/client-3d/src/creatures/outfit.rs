@@ -701,7 +701,7 @@ pub(crate) struct Skirt {
     pub trim: Option<Vec3>,
     pub cutaway: bool,
     /// Extra room that opens over the upper fronts as the thighs swing.
-    pub swing_ease: f32,
+    pub(super) swing_ease: skirt_motion::FrontEase,
     /// Long cloth that yields to the knees and shins without shifting its seam.
     pub(super) leg_relief: Option<skirt_motion::LegRelief>,
     /// Narrow central drape between a pair of thigh openings, angular half-width.
@@ -721,6 +721,10 @@ pub(crate) struct Skirt {
 }
 
 impl Skirt {
+    /// Extra front ease for a closed tabard skirt over articulated cuisses.
+    pub(super) const ARMORED_SWING_EASE: skirt_motion::FrontEase =
+        skirt_motion::FrontEase::ThroughHem(0.12);
+
     pub fn waist_height(self, angle: f32) -> f32 {
         match self.waist {
             SkirtWaist::Level(height) => height,
@@ -740,7 +744,7 @@ impl Skirt {
         split: 0.0,
         trim: None,
         cutaway: false,
-        swing_ease: 0.0,
+        swing_ease: skirt_motion::FrontEase::None,
         leg_relief: None,
         center_panel: None,
         waist: SkirtWaist::Natural,

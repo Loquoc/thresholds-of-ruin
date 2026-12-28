@@ -1360,3 +1360,72 @@ fn fitted_skirt_keeps_thigh_clearance_when_strike_interrupts_travel() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn closed_armored_skirt_clears_covered_thigh_during_strike() {
+    let mut failures = Vec::new();
+    for (model, wardrobe) in [
+        (CreatureModel::Sentinel, Wardrobe::Native),
+        (CreatureModel::Human, Wardrobe::Knight),
+    ] {
+        for (woman, build, moving) in [
+            (true, 0, true),
+            (true, 1, true),
+            (true, 2, true),
+            (true, 1, false),
+            (false, 1, true),
+        ] {
+            let look = Look::preview_adjusted(model, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            })
+            .dressed(wardrobe);
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut advance = crate::review_script::animation_schedule();
+            for tick in 0..=34 {
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(20)
+                });
+                if moving && (1..16).contains(&tick) {
+                    world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.6 / 50.;
+                }
+                if tick == 18 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+                }
+                advance.run(&mut world);
+                if ![0, 10, 18, 22, 26, 28, 30, 32, 34].contains(&tick) {
+                    continue;
+                }
+                let rig = world.get::<Rig>(root).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                let body: Vec<_> = [J::LegL, J::LegR]
+                    .into_iter()
+                    .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                    .collect();
+                let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+                assert!(body.len() > 100 && cloth.len() > 100);
+                // Actual triangle crossings distinguish a pierced garment from
+                // a ray hitting only its back after the free hem swings aside.
+                let hits: Vec<_> = cloth
+                    .iter()
+                    .flat_map(|&face| {
+                        body.iter()
+                            .filter_map(move |&support| crossing(face, support))
+                    })
+                    .filter(|p| p.y < -0.035 && p.z > 0.0)
+                    .collect();
+                eprintln!("{model:?} woman={woman} build={build} moving={moving} tick={tick} crossings={} examples={:?}", hits.len(), &hits[..hits.len().min(5)]);
+                if !hits.is_empty() {
+                    failures.push(format!("{model:?} woman={woman} build={build} moving={moving} tick={tick}: {} crossings at {:?}", hits.len(), hits[0]));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

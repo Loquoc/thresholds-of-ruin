@@ -113,7 +113,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: tunic * 0.98,
                     length: if fem { 0.24 } else { 0.22 },
                     split: if fem { 0.055 } else { 0.0 },
-                    swing_ease: 0.046,
+                    swing_ease: skirt_motion::FrontEase::Upper(0.046),
                     trim: None,
                     cutaway: false,
                     ..Skirt::PLAIN
@@ -250,6 +250,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
             skirt: Some(Skirt {
                 color: CREAM * 0.86,
                 length: 0.26,
+                swing_ease: Skirt::ARMORED_SWING_EASE,
                 split: 0.0,
                 trim: None,
                 cutaway: false,

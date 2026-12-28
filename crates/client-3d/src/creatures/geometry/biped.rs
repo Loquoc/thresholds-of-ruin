@@ -325,6 +325,8 @@ impl Figure {
                     skirt.fullness = 1.32;
                     skirt.cutaway = true;
                     skirt.split = 0.154 * body.profile.hips;
+                    // The cutaway already opens over the thighs.
+                    skirt.swing_ease = skirt_motion::FrontEase::None;
                     skirt.hem = Hem::HighLow(0.16);
                     skirt.trim = uniform.trim.map(insignia::rgb).or(skirt.trim);
                     skirt.color = insignia::rgb(field) * 0.84;
