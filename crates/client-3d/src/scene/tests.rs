@@ -343,6 +343,39 @@ fn a_save_warning_does_not_unlock_the_scene_before_the_refusal_and_readiness() {
 }
 
 #[test]
+fn a_save_refusal_drops_the_action_waiting_behind_it() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, mut sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.has_control = true;
+        fixture.0.can_act = true;
+    }
+    update(&mut app);
+    let world = app.world_mut();
+    let ask = |world: &mut World| {
+        world.resource_scope(|world, mut game: Mut<Game>| {
+            game.send(world.resource::<Net>(), Cmd::Wait)
+        })
+    };
+    assert!(ask(world));
+    assert!(matches!(sent.try_recv().unwrap().command, Cmd::Wait));
+    assert!(!ask(world));
+    assert!(world.resource::<Game>().queued.is_some());
+
+    let refusal = "Still saving. That action didn't start.";
+    events.send(NetEvent::SaveRefused(refusal.into())).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    world.run_system_once(crate::queued_input::flush).unwrap();
+    assert!(sent.try_recv().is_err(), "only a new tap may try again");
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, refusal);
+    assert!(ask(world), "a new tap is sent at once");
+}
+
+#[test]
 fn delays_before_or_after_a_real_failure_keep_its_reason_visible() {
     use bevy::ecs::system::RunSystemOnce;
     use tor_client_common::compositor::Silence;

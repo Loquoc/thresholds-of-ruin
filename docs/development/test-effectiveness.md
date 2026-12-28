@@ -3871,6 +3871,18 @@ Two paint tests were stale after that fix. They assumed one enlarged triangle
 under each exact one, and the paint now runs in strips along outer edges. They
 still require all of it to go down before any exact triangle.
 
+Merging the sprite client exposed one more production defect before release.
+A refused save stops automatic retries, but a 3D tap already waiting behind the
+refused action was still sent as soon as input reopened. Each side's own tests
+passed. The new scene test queues a tap behind a refused action. It failed when
+that tap was sent, and only a new tap may now try again.
+
+The hosted 3D smoke test then exposed a harness fault. The client shows its
+window a few frames after its first settled picture, but the driver looked for a
+visible window once, as soon as a picture arrived. On a software renderer that
+was too early. The driver now waits a bounded time. Its tests still reject an
+ambiguous window, a client that has ended and a failing search.
+
 ## Check the item after a journey and the picture before the next tap
 
 **Graphical input.** The maintainer saw a tap on a distant item end in a

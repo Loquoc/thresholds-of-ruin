@@ -196,7 +196,9 @@ pub(super) fn receive(
             }
             NetEvent::SaveRefused(text) => {
                 // No retry without fresh input, including a pursuit that
-                // already reached its target. Ready releases the input lock.
+                // already reached its target or a tap made before the refusal
+                // was known. Ready releases the input lock.
+                game.queued = None;
                 if let Some(pursuit) = pursuit.as_deref_mut() {
                     *pursuit = interact::Pursuit::default();
                 }

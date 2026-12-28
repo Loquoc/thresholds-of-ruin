@@ -189,6 +189,40 @@ class FakeX11Desktop:
         return f'X={x}\nY={y}\nSCREEN=0\nWINDOW={self.reported_window}\n'
 
 
+class NativeWindowContract(unittest.TestCase):
+    """The client shows its window a few frames after its first picture."""
+
+    @contextlib.contextmanager
+    def linux_window(self, *searches, exits=None):
+        spec = importlib.util.spec_from_file_location('client_3d_window_contract', HERE / 'test_client_process.py')
+        native = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(native)
+        found = [result if isinstance(result, str) else subprocess.CalledProcessError(result, 'xdotool')
+                 for result in searches]
+        client = SimpleNamespace(child=SimpleNamespace(pid=9, poll=lambda: exits))
+        with mock.patch.object(native, 'os', SimpleNamespace(name='posix')), \
+                mock.patch.object(native.time, 'sleep'), \
+                mock.patch.object(native.subprocess, 'check_output', side_effect=found) as search:
+            yield lambda: native.Native3DProcesses._native_window(native.Native3DProcesses(), client), search
+
+    def test_a_window_shown_after_the_first_picture_is_waited_for(self):
+        with self.linux_window(1, 1, '71\n') as (find, search):
+            self.assertEqual(find(), '71')
+            self.assertEqual(search.call_count, 3)
+
+    def test_an_ambiguous_window_a_dead_client_and_a_broken_search_still_fail(self):
+        with self.linux_window('71\n72\n') as (find, _):
+            with self.assertRaises(AssertionError):
+                find()
+        with self.linux_window(1, '71\n', exits=0) as (find, search):
+            with self.assertRaises(AssertionError):
+                find()
+            self.assertEqual(search.call_count, 1)
+        with self.linux_window(2, '71\n') as (find, _):
+            with self.assertRaises(subprocess.CalledProcessError):
+                find()
+
+
 class NativeMouseContract(unittest.TestCase):
     @contextlib.contextmanager
     def linux_mouse(self, desktop):

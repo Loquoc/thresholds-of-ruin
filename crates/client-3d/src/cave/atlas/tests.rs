@@ -72,7 +72,10 @@ fn every_corner_is_painted_with_its_own_world_position() {
             (at, Vec3::from_array(dab.world))
         })
         .collect();
-    assert!(painted.len() > uv.len(), "exact copies and paint around them");
+    assert!(
+        painted.len() > uv.len(),
+        "exact copies and paint around them"
+    );
     for (uv, world) in uv.iter().zip(&rock.positions) {
         assert!(painted
             .iter()
