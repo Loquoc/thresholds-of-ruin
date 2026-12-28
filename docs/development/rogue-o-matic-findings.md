@@ -4249,6 +4249,19 @@ climbs that ended in death were still made, because other rules sent those playe
 Going down while wounded is not a cause either. Of 37 descents below 70% Health with nothing in sight,
 3 were followed by death on the new floor.
 
+### Paying more to win single fights on deep floors
+
+The chance of dying on a floor is about 11% down to floor 17, and mostly 20–33% from floor 18. The bot
+refuses a fight expected to cost more than half its Health, and there running looked worse than fighting. With
+at least 50 Health and one monster in contact, 11 of 53 players who left a medusa died soon after, against
+4 of 53 who fought. For vampires it was 5 of 40 against 0 of 29.
+
+A trial raised the limit to three quarters against a lone foe from floor 15 down. Over 480 games, 94 of them
+replayed and the rest too shallow to differ, the mean floor changed by −0.05 ± 0.05. It won 3 games against 4
+and took 7 Amulets against 5. Runs from a medusa or jabberwock ended in death about as often as before. The rule was not kept.
+As with [the climbs from rattlesnakes](#climbing-away-from-a-rattlesnake-at-the-stairs), the players who
+ran were mostly the ones for whom the fight already looked worse.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
