@@ -6474,6 +6474,78 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
 }
 
 #[test]
+fn bare_feet_have_one_continuous_skin_and_keep_the_contact_envelope() {
+    let c = Color::srgb(BONE.x, BONE.y, BONE.z).to_linear();
+    let bone = Vec3::new(c.red, c.green, c.blue).normalize();
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Nymph,
+        CreatureModel::Troll,
+        CreatureModel::Human,
+    ] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let mut recipe = outfit::Outfit::native(&look);
+                if model == CreatureModel::Human {
+                    recipe.feet = outfit::Feet::Bare(outfit::Pigment::Skin(1.0));
+                }
+                look.outfit = Some(recipe);
+                let body = anatomy::HumanoidBody::resolve(&look);
+                let (world, rig, _, meshes) = spawn_one(&look);
+                for joint in [J::FootL, J::FootR] {
+                    let (claws, skin) = colored_joint_triangles(&world, &rig, &meshes, joint, bone);
+                    assert!(
+                        (100..=700).contains(&skin.len()),
+                        "positive bounded skin triangle count: {}",
+                        skin.len()
+                    );
+                    if model == CreatureModel::Troll {
+                        assert!(!claws.is_empty(), "retain exposed toe claws");
+                    } else {
+                        assert!(claws.is_empty(), "no invented claws");
+                    }
+                    let scale = anatomy::storybook_part(Plan::Biped, joint);
+                    let mut low = Vec3::splat(f32::INFINITY);
+                    let mut high = Vec3::splat(f32::NEG_INFINITY);
+                    for (center, radii) in body.feet {
+                        low = low.min((center - radii) * scale);
+                        high = high.max((center + radii) * scale);
+                    }
+                    let (actual_lo, actual_hi) = skin.iter().flatten().copied().fold(
+                        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                        |(lo, hi), at| (lo.min(at), hi.max(at)),
+                    );
+                    // The neutral pose and cloth support use this authored envelope.
+                    let envelope = (actual_lo - low).abs().max((actual_hi - high).abs());
+                    let skin = visual_contact::PosedTriangles::new(
+                        std::sync::Arc::new(skin),
+                        bevy::math::Affine3A::IDENTITY,
+                    );
+                    let components = skin.closed_component_count();
+                    if components != 1
+                        || skin.closed_components().iter().any(Option::is_none)
+                        || envelope.max_element() > 0.009
+                        || envelope.y > 0.006
+                    {
+                        failures.push(format!(
+                            "{model:?}/{woman}/{build}/{joint:?}: {components} closed, envelope {envelope:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "one continuous foot skin within the existing envelope: {failures:?}"
+    );
+}
+
+#[test]
 fn native_calf_bindings_are_flat_fitted_leather_straps() {
     let color = Vec3::new(0.03, 0.08, 0.7);
     let c = Color::srgb(color.x, color.y, color.z).to_linear();

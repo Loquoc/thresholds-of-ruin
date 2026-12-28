@@ -3341,15 +3341,22 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                     boot_finish,
                 );
             } else {
-                // Bare and furry families retain their anatomical foot recipe.
-                for (i, (center, radii)) in body.feet.into_iter().enumerate() {
-                    p.satin.blob(
-                        center - Vec3::Y * 0.4,
-                        radii,
-                        (2 - i) as u64,
-                        0.0,
-                        if i == 2 { boot * 0.55 } else { boot },
-                    );
+                if furry {
+                    // Fur retains its existing exposed paw volumes and colour.
+                    for (i, (center, radii)) in body.feet.into_iter().enumerate() {
+                        p.satin.blob(
+                            center - Vec3::Y * 0.4,
+                            radii,
+                            (2 - i) as u64,
+                            0.0,
+                            if i == 2 { boot * 0.55 } else { boot },
+                        );
+                    }
+                } else {
+                    // One skin surface instead of separate overlapping instep,
+                    // toe and dark sole meshes. The same anatomy still supplies
+                    // the foot envelope to the rig and surrounding garments.
+                    fitted_bare_foot(&mut p.satin, body, boot);
                 }
                 if furry || style == Style::Troll {
                     fitted_toe_claws(
@@ -3391,6 +3398,115 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         }
     }
     rogue::biped_features(kit, l);
+}
+
+/// A closed, smoothly shaded foot loft through the anatomical contact volumes.
+///
+/// Use bounded axial sections instead of stacking independent skin primitives.
+/// This keeps the authored ankle/sole/toe envelope and builds a single small
+/// mesh without sampling a volumetric field.
+fn fitted_bare_foot(builder: &mut Builder, body: HumanoidBody, color: Vec3) {
+    const ROWS: usize = 20;
+    const SIDES: usize = 16;
+    let low = body
+        .feet
+        .iter()
+        .map(|(center, radii)| *center - *radii)
+        .reduce(Vec3::min)
+        .unwrap();
+    let high = body
+        .feet
+        .iter()
+        .map(|(center, radii)| *center + *radii)
+        .reduce(Vec3::max)
+        .unwrap();
+    let rear = body
+        .feet
+        .iter()
+        .min_by(|(a, ar), (b, br)| (a.z - ar.z).total_cmp(&(b.z - br.z)))
+        .unwrap()
+        .0;
+    let front = body
+        .feet
+        .iter()
+        .max_by(|(a, ar), (b, br)| (a.z + ar.z).total_cmp(&(b.z + br.z)))
+        .unwrap()
+        .0;
+    // Each section follows the actual authored ellipsoids. The three adjacent
+    // samples soften transitions where the instep, forefoot and sole overlap.
+    let section = |i: usize| {
+        if i == 0 {
+            return Vec3::new(0.0, rear.y, rear.y);
+        }
+        if i == ROWS {
+            return Vec3::new(0.0, front.y, front.y);
+        }
+        let t = 0.5 - 0.5 * (PI * i as f32 / ROWS as f32).cos();
+        let z = low.z.lerp(high.z, t);
+        let mut radius = 0.0f32;
+        let mut bottom = f32::INFINITY;
+        let mut top = f32::NEG_INFINITY;
+        for (center, radii) in body.feet {
+            let u = (z - center.z) / radii.z;
+            if u.abs() > 1.0 {
+                continue;
+            }
+            let scale = (1.0 - u * u).max(0.0).sqrt();
+            radius = radius.max(radii.x * scale);
+            bottom = bottom.min(center.y - radii.y * scale);
+            top = top.max(center.y + radii.y * scale);
+        }
+        Vec3::new(radius, bottom, top)
+    };
+    let sections: [Vec3; ROWS + 1] = std::array::from_fn(section);
+    let rings: [[Vec3; SIDES]; ROWS + 1] = std::array::from_fn(|i| {
+        let profile = if i == 0 || i == ROWS {
+            sections[i]
+        } else {
+            (sections[i - 1] + sections[i] * 6.0 + sections[i + 1]) / 8.0
+        };
+        let t = 0.5 - 0.5 * (PI * i as f32 / ROWS as f32).cos();
+        let z = low.z.lerp(high.z, t);
+        std::array::from_fn(|j| {
+            let (sin, cos) = (j as f32 * TAU / SIDES as f32).sin_cos();
+            let y = 0.5 * (profile.z + profile.y + (profile.z - profile.y) * sin);
+            Vec3::new(profile.x * cos, y - 0.4, z)
+        })
+    });
+    let normal = |i: usize, j: usize| {
+        if i == 0 {
+            return Vec3::NEG_Z;
+        }
+        if i == ROWS {
+            return Vec3::Z;
+        }
+        let around = rings[i][(j + 1) % SIDES] - rings[i][(j + SIDES - 1) % SIDES];
+        let span = rings[i + 1][j] - rings[i - 1][j];
+        around.cross(span).normalize_or_zero()
+    };
+    let paint = |at: Vec3| {
+        color
+            * (0.86
+                + 0.14
+                    * surface::pigment_edge(
+                        at.y + 0.4 - low.y,
+                        0.018 * body.build,
+                        0.012 * body.build,
+                    ))
+    };
+    let mut emit = |ids: [(usize, usize); 3]| {
+        let points = ids.map(|(i, j)| rings[i][j]);
+        builder.tri_smooth(points, ids.map(|(i, j)| normal(i, j)), points.map(paint));
+    };
+    for j in 0..SIDES {
+        let k = (j + 1) % SIDES;
+        emit([(0, 0), (1, k), (1, j)]);
+        for i in 1..ROWS - 1 {
+            emit([(i, j), (i, k), (i + 1, k)]);
+            emit([(i, j), (i + 1, k), (i + 1, j)]);
+        }
+        emit([(ROWS - 1, j), (ROWS - 1, k), (ROWS, 0)]);
+    }
 }
 
 /// Fit the three toe lanes to their finished foot, in its owner's recipe frame.
