@@ -18,11 +18,15 @@ def carried_device_report(turn: Turn) -> list[dict]:
 def carried_supplies(turn: Turn) -> list[dict]:
     """Name what the player carries, so that a report can show unused means of escape."""
     worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
-    return [
-        {"item": item.identity or item.name, "category": item.category, "quantity": item.quantity,
-         "recognized": item.identity is not None, "worn": item.target in worn}
-        for item in turn.inventory
-    ]
+    rows = []
+    for item in turn.inventory:
+        row = {"item": item.identity or item.name, "category": item.category, "quantity": item.quantity,
+               "recognized": item.identity is not None, "worn": item.target in worn}
+        if item.category == "armor":
+            # What the player knows of a suit, which tells a spare worth wearing from one passed over with reason.
+            row |= {"protection": item.physical_reduction, "cursed": item.known_cursed}
+        rows.append(row)
+    return rows
 
 
 class EquipmentHistory:

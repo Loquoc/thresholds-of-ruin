@@ -4273,6 +4273,22 @@ expected to cost at most 30% of it. Over 480 games, 138 of them replayed because
 tests below half Health fell to 46. The mean floor changed by −0.01 ± 0.06, and both versions won 5 games. The rule was not
 kept. Knowing the wand sooner was not what those players lacked.
 
+### Taking armor off for aquators
+
+An aquator does no damage, but each hit takes a point of protection from metal armor for good. Aquators landed
+about 3,000 hits on worn armor in 480 games. A trial took metal armor off when aquators were the only monsters
+in view and at least two points could be lost, or read a protect-armor scroll. The suit went back on once the
+aquator was dead or 1,000 ticks had passed since the last sighting.
+
+The rule did its job: hits on worn armor fell to 1,247, and the suit went back on after 393 of 402 attempts.
+It did not take players deeper. Over 480 games, 196 of them replayed because an aquator appeared, the mean
+floor changed by +0.03 ± 0.09, with 4 wins before and 3 after. The four sets of seeds gave −0.16, +0.22,
++0.03 and +0.02. The rule was not kept.
+
+Nor were players better armored at the end. Of those that died on floor 8 or deeper, 67 of 216 carried a suit
+with a higher listed protection than the one they wore, and 75 of 218 did with the rule. Rust is therefore not
+the main reason for that count.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

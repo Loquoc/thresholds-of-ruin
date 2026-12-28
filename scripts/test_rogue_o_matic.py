@@ -5057,6 +5057,25 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual([(row["activation_offered"], row["charges"]) for row in history.last_devices],
                          [(True, 0), (True, None), (False, None)])
 
+    def test_carried_armor_reports_what_the_player_knows_of_its_protection(self):
+        from rogue_equipment_history import carried_supplies
+
+        inventory = [{"id": name, "name": name, "class": kind, "quantity": 1, "identified": False}
+                     for name, kind in (("plate", "armor"), ("ring", "armor"), ("mace", "weapon"))]
+        slot = {"id": "body_armor", "name": "Body"}
+        reductions = [{"id": "reduction", "fields": [
+            {"id": "scope", "value": {"value": "always"}},
+            {"id": "category", "value": {"value": {"id": category}}},
+            {"id": "amount", "value": {"value": "4"}}]} for category in ("impact", "keen")]
+        turn = player_turn([cell("here")], inventory=inventory, interactions={"slots": [slot], "inventory": [
+            {"item": "plate", "slot": slot, "known_cursed": True, "known_equipment": {"modifiers": reductions}},
+            {"item": "ring", "slot": slot}]})
+
+        rows = {row["item"]: row for row in carried_supplies(turn)}
+        self.assertEqual((rows["plate"]["protection"], rows["plate"]["cursed"]), (4, True))
+        self.assertEqual((rows["ring"]["protection"], rows["ring"]["cursed"]), (None, None))
+        self.assertNotIn("protection", rows["mace"])
+
     def test_older_inventory_contributes_to_counts_without_replacing_current_devices(self):
         from rogue_equipment_history import EquipmentHistory
 
