@@ -58,6 +58,7 @@ pub(crate) fn view(revision: u64) -> View {
         tick: 0,
         revision,
         events: vec![],
+        work: vec![],
         public_effects: vec![],
         activity: Default::default(),
         travel: None,

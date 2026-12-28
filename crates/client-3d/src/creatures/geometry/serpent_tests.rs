@@ -402,6 +402,31 @@ fn serpent_emitted_heads_and_jaws_clear_the_floor_at_rest_bite_and_side_fall() {
 }
 
 #[test]
+fn settled_serpents_keep_a_level_skull_and_connected_spine() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        for (build, seed) in [(0, 42), (1, 43), (2, 44)] {
+            let look = Look::with_choice(model, seed, Some(Variant { build, ..default() }));
+            let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+            app.world_mut().get_mut::<Anim>(root).unwrap().dead = Some(1.0);
+            app.update();
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            let transform = |part| world.get::<Transform>(part).unwrap();
+            let head = transform(rig.segments[0]);
+            let pitch = (head.rotation * Vec3::Z).y.abs();
+            let gaps: Vec<_> = rig.segments.windows(2).map(|pair| {
+                transform(pair[0]).translation.distance(transform(pair[1]).translation)
+            }).collect();
+            if pitch > 0.10 || gaps.iter().any(|gap| !(0.065..0.071).contains(gap)) {
+                failures.push(format!("{model:?} build={build}: skull pitch={pitch:.3}, first link={:.5}, max link={:.5}", gaps[0], gaps.iter().copied().fold(0.0, f32::max)));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn raised_serpents_enter_and_leave_a_bite_without_resetting_the_neck() {
     // Quiet suppresses incidental rearing, but not a rattlesnake's warning.
     // The ordinary snake is sampled near the top of its separate idle rear.

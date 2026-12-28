@@ -76,9 +76,19 @@ impl CentaurChestWrap {
         (self.low, high)
     }
 
-    fn covers(self, at: Vec3) -> bool {
+    fn coverage(self, at: Vec3) -> f32 {
         let (low, high) = self.edges(at.x);
-        at.y > low && at.y < if at.z > 0.0 { high } else { 0.41 }
+        // Blend the sewn front and straight rear edges over the flank.
+        // Feather the pigment at the torso sampling scale; the trim keeps
+        // its existing fitted surface and the wrap needs no extra geometry.
+        let front = pigment_edge(at.z, 0.0, 0.08);
+        let top = 0.41 + (high - 0.41) * front;
+        pigment_edge(at.y, low, 0.0085) * (1.0 - pigment_edge(at.y, top, 0.0085))
+    }
+
+    #[cfg(test)]
+    fn covers(self, at: Vec3) -> bool {
+        self.coverage(at) > 0.5
     }
 
     fn trim(self, support: &crate::sdf::Sculpt, top: bool) -> FittedStrap {
@@ -533,10 +543,10 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                             // The coat transition is concealed by the belt;
                             // any overlap below it belongs to the equine body.
                             l.skin
-                        } else if let Some((_, chest)) =
-                            wrap.as_ref().filter(|(wrap, _)| wrap.covers(at))
-                        {
-                            dye.primary(LEATHER) * fitted_cloth_value(chest, at, normal)
+                        } else if let Some((wrap, chest)) = wrap.as_ref() {
+                            let leather =
+                                dye.primary(LEATHER) * fitted_cloth_value(chest, at, normal);
+                            l.cloth.lerp(leather, wrap.coverage(at))
                         } else {
                             l.cloth
                         }

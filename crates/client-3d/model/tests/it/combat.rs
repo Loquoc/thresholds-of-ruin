@@ -264,6 +264,17 @@ fn ordered_effects_align_each_cell_and_split_missing_or_rotated_picture_points()
         vec![vec![vec![point(10, 5)], vec![point(12, 5)]]]
     );
     assert!(projected(&[]).is_empty());
+    // A second fold must not restore a point that vanished in the first,
+    // even if the final picture covers the original route again.
+    let mut folded = outcome_happenings(&facts, &cells);
+    Happening::reframe_effects(&mut folded, &cells, &missing);
+    let mut shifted = cells.clone();
+    for cell in &mut shifted {
+        cell.position.x -= 1;
+    }
+    Happening::reframe_effects(&mut folded, &missing, &shifted);
+    assert!(matches!(&folded[..], [Happening::Effect { segments, .. }]
+        if *segments == vec![vec![point(9, 5)], vec![point(11, 5)]]));
     // Defense in depth: even correctly aligned endpoints cannot license a
     // straight interpolation through cells missing from the supplied path.
     let mut gap_facts = facts.clone();

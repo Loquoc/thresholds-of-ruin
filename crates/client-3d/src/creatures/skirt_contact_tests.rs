@@ -1002,3 +1002,45 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
         );
     }
 }
+
+#[test]
+fn armored_long_medusa_skirt_clears_the_actual_knee_cop_through_a_turn() {
+    for build in 0..3 {
+        let native = Look::preview_adjusted(CreatureModel::Medusa, 7, |v| {
+            v.woman = true;
+            v.build = build;
+        });
+        for plate in [false, true] {
+            let mut look = native.clone();
+            if plate {
+                look.equipment.select("plate-mail").unwrap();
+            }
+            let sweep = long_skirt_knee_sweep(
+                &look,
+                7,
+                &[0, 2, 12, 16, 18, 22, 27],
+                &[-38, -33, -28, -23, -18, -13, -8],
+                usize::from(plate),
+            );
+            assert!(
+                sweep.sampled_body >= 250,
+                "real front mesh overlap sample coverage"
+            );
+            assert!(
+                sweep.peak <= if plate { 0.008 } else { 0.001 },
+                "build={build} plate={plate}: penetration {:.4} at {:?}",
+                sweep.peak,
+                sweep.worst
+            );
+            for phase in 0..2 {
+                for side in 0..2 {
+                    assert!(sweep.coverage.body[phase][side] > 0);
+                    assert_eq!(
+                        sweep.coverage.cloth[phase][side], sweep.coverage.body[phase][side],
+                        "upper closed skirt panel must not vanish"
+                    );
+                }
+            }
+        }
+    }
+}

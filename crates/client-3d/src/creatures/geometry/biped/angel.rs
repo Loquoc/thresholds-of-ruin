@@ -45,17 +45,8 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, _torso: Entity) {
     let gear = &f.look.equipment;
     let native = gear.body.is_none() && f.outfit.robe.is_none();
     if native {
-        kit.attach(hips, Transform::IDENTITY, "angel-girdle", |p| {
-            reaper::belt(p, f, dye)
-        });
+        reaper::attach_regalia(kit, f, dye, hips, "angel");
         reaper::bindings(kit, f, dye);
-        kit.drape(
-            hips,
-            Transform::IDENTITY,
-            Drape::Skirt(0.55),
-            "angel-sash",
-            |p| reaper::sash(p, f, dye),
-        );
     }
     let b = f.build;
     let joint = |j| kit.rig.joint(j).expect("angel uses a complete biped rig");

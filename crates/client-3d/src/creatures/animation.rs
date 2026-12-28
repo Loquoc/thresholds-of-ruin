@@ -41,6 +41,48 @@ fn bow(a: f32) -> Quat {
     Quat::from_rotation_x(a)
 }
 
+/// Fit a hand target in the torso frame using the actual two-bone lengths.
+/// The elbow hint selects the plane of the bend; the palm orientation is
+/// independent of the arm's reach. Blend over the incoming pose.
+fn reach_hand(
+    p: &mut Pose,
+    rig: &Rig,
+    side: GripSide,
+    wrist: Vec3,
+    elbow_hint: Vec3,
+    hand: Quat,
+    weight: f32,
+) {
+    let [arm_joint, fore_joint, hand_joint] = side.arm_chain();
+    let upper = rig.rest[fore_joint as usize];
+    let lower = rig.rest[hand_joint as usize];
+    let shoulder = rig.rest[arm_joint as usize] + p.off[arm_joint as usize];
+    let reach = wrist - shoulder;
+    let a = upper.length();
+    let b = lower.length();
+    if a.min(b) <= 0.001 || reach.length_squared() <= 1e-8 {
+        return;
+    }
+    let axis = reach.normalize();
+    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
+    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
+    let bend = elbow_hint - axis * elbow_hint.dot(axis);
+    if bend.length_squared() <= 1e-8 {
+        return;
+    }
+    let elbow = axis * along + bend.normalize() * (a * a - along * along).max(0.0).sqrt();
+    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
+    let fore = arm.inverse()
+        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
+    for (joint, target) in [
+        (arm_joint, arm),
+        (fore_joint, fore),
+        (hand_joint, (arm * fore).inverse() * hand),
+    ] {
+        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
+    }
+}
+
 /// Rotations and offsets for one frame, keyed by joint.
 struct Pose {
     rot: [Quat; JOINTS],
@@ -252,11 +294,6 @@ pub struct HeldSockets<'w, 's> {
 impl HeldSockets<'_, '_> {
     fn sample(&self, rig: &Rig, anim: &mut Anim) {
         use tor_client_3d_model::ItemModel;
-        if rig.plan != Plan::Biped {
-            anim.held_props = [false; 2];
-            anim.signature_grips = [false; 2];
-            return;
-        }
         let items = GripSide::ALL.map(|side| {
             rig.joint(side.joint())
                 .and_then(|hand| self.children.get(hand).ok())
@@ -272,6 +309,10 @@ impl HeldSockets<'_, '_> {
                 (rig.model, item),
                 (CreatureModel::HornedReaper, Some(ItemModel::Scythe))
                     | (CreatureModel::DarkAngel, Some(ItemModel::LongSword))
+                    | (
+                        CreatureModel::Drider | CreatureModel::Centaur,
+                        Some(ItemModel::Spear | ItemModel::Staff)
+                    )
             )
         });
     }
@@ -995,7 +1036,12 @@ fn present_pose(
             .filter_map(skirt_motion::Panel::leg_relief)
             .map(|profile| profile.pose_weight(cloth_travel))
             .fold(0.0_f32, f32::max);
-        let relief = (anim.dead.is_none() && pressure > 0.0).then(|| {
+        let knee_contact = rig
+            .hip_garments
+            .iter()
+            .filter_map(skirt_motion::Panel::leg_relief)
+            .any(skirt_motion::LegRelief::has_knee_contact);
+        let relief = (anim.dead.is_none() && (pressure > 0.0 || knee_contact)).then(|| {
             let leg_points = |i: usize| {
                 let (_, shin, foot) = BIPED_LEGS[i];
                 let sk = rig.rest[shin as usize];
@@ -1014,6 +1060,17 @@ fn present_pose(
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
                 knee: [left.0, right.0].map(|d| d * pressure),
                 ankle: [left.1, right.1].map(|d| d * pressure),
+                hip_to_shin: knee_contact.then(|| {
+                    [0, 1].map(|i| {
+                        let (_, shin, _) = BIPED_LEGS[i];
+                        (legs[i]
+                            * Affine3A::from_rotation_translation(
+                                pose.rot[shin as usize],
+                                rig.rest[shin as usize] + pose.off[shin as usize],
+                            ))
+                        .inverse()
+                    })
+                }),
             }
         });
         let relief = if anim.dead.is_some() {
@@ -4442,10 +4499,11 @@ fn place_segments(
                 let before = points[i.saturating_sub(1)];
                 let after = points[(i + 1).min(n - 1)];
                 let tangent = before - after;
-                // The raised neck supports a forward-looking skull rather
-                // than pointing its eyes and fangs up at the ceiling.
+                // The skull's support envelope assumes a level forward axis,
+                // including when it rolls onto its side. The neck follows the
+                // slope from that wider skull down to the narrower bands.
                 let direction = if i == 0 {
-                    tangent.with_y(tangent.y * d).normalize_or(Vec3::Z)
+                    tangent.with_y(0.0).normalize_or(Vec3::Z)
                 } else {
                     tangent.normalize_or(Vec3::Z)
                 };

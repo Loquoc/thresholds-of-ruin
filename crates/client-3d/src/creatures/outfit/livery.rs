@@ -174,6 +174,10 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         Arms::Bare | Arms::Plate => {}
     }
     tint(&mut outfit.cuffs, binding);
+    if let Some(wrap) = &mut outfit.details.forearm_bindings {
+        wrap.leather = leather.unwrap_or(wrap.leather);
+        wrap.metal = dye.metal.map(metal).or(trim).unwrap_or(wrap.metal);
+    }
     tint(&mut outfit.details.shoulder_discs, trim);
     tint(&mut outfit.details.sleeve_tatters, cloth);
     // Resolve the preset before composition replaces the boots or leg

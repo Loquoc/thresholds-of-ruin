@@ -93,6 +93,97 @@ fn native_orc_loincloth_ring_attaches_to_folded_panel_and_belt() {
     check_native_orc_loincloth(ClothCheck::Mount);
 }
 
+#[test]
+fn orc_retained_loincloth_keeps_its_ring_across_waist_layers() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            for layer in [
+                "native",
+                "t-shirt",
+                "chain-mail",
+                "plate-mail",
+                "hooded-cloak",
+            ] {
+                let mut look = Look::preview_adjusted(CreatureModel::Orc, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                    v.hair = 2;
+                    v.shade = 2;
+                });
+                if layer != "native" {
+                    look.equipment.select(layer).unwrap();
+                }
+                let (world, rig, library, meshes) = super::super::rogue_tests::spawn_one(&look);
+                let used: HashSet<_> = meshes.iter().map(|(id, _)| id).collect();
+                let models = library.prepared_models(&used);
+                let loin = models
+                    .iter()
+                    .find(|(key, _)| key.ends_with("/loincloth"))
+                    .expect("retained loincloth");
+                let mut ring = Vec::new();
+                let mut hanger = Vec::new();
+                let mut cloth = Vec::new();
+                for part in &loin.1.parts {
+                    let triangles =
+                        mesh_triangles(meshes.get(&part.mesh).unwrap(), Affine3A::IDENTITY);
+                    if &part.material == library.materials.metal() {
+                        ring.extend(triangles);
+                    } else if part.material == library.materials.satin() {
+                        hanger.extend(triangles);
+                    } else {
+                        cloth.extend(triangles);
+                    }
+                }
+                let label = format!("woman={woman} build={build} layer={layer}");
+                if ring.len() != 112 {
+                    failures.push(format!("{label}: ring triangle count {}", ring.len()));
+                    continue;
+                }
+                assert_rigid_ring(&ring);
+                let inverse = frame(&world, rig.joint(J::Hips).unwrap()).inverse();
+                let belt: Vec<_> = [J::Torso, J::Hips]
+                    .into_iter()
+                    .flat_map(|joint| {
+                        let entity = rig.joint(joint).unwrap();
+                        let world = &world;
+                        test_support::joint_meshes(world, &rig, &meshes, entity)
+                            .into_iter()
+                            .flat_map(move |m| {
+                                mesh_triangles(m.mesh, inverse * frame(world, entity) * m.transform)
+                            })
+                    })
+                    .filter(|t| t.iter().any(|p| p.y > 0.02 && p.y < 0.12 && p.z > 0.0))
+                    .collect();
+                // Check the real emitted attachment chain, independent of
+                // the fitter's analytic endpoints. Both a direct ring and a
+                // supported hanger must touch the folded panel and waist.
+                let gap = |from: &[[Vec3; 3]], to: &[[Vec3; 3]]| {
+                    from.iter()
+                        .flatten()
+                        .map(|p| {
+                            to.iter()
+                                .map(|t| test_support::triangle_distance(*p, *t))
+                                .fold(f32::INFINITY, f32::min)
+                        })
+                        .fold(f32::INFINITY, f32::min)
+                };
+                let cloth_gap = gap(&ring, &cloth);
+                let (upper_gap, root_gap) = if hanger.is_empty() {
+                    (gap(&ring, &belt), 0.0)
+                } else {
+                    (gap(&hanger, &ring), gap(&hanger, &belt))
+                };
+                println!("{label}: ring/cloth={cloth_gap:.6}, upper={upper_gap:.6}, root={root_gap:.6}, hanger tris={}", hanger.len());
+                if cloth_gap > 0.004 || upper_gap > 0.004 || root_gap > 0.004 {
+                    failures.push(format!("{label}: disconnected mount ({cloth_gap:.6}, {upper_gap:.6}, {root_gap:.6})"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClothCheck {
     Clearance,

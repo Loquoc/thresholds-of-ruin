@@ -4,6 +4,7 @@ use crate::{
     creature_model, item_model, object_model, wearing, CreatureModel, ItemModel, ItemSurface,
     Wearing,
 };
+use std::collections::BTreeMap;
 use tor_client_common::{ClientState, Palette};
 use tor_protocol::*;
 
@@ -98,6 +99,8 @@ pub struct View {
     pub revision: u64,
     /// What the action this view follows did.
     pub events: Vec<Happening>,
+    /// Confirmed work disclosed to the observer in this batch.
+    pub work: Vec<crate::WorkCue>,
     /// Complete currently observed public effects. Absence is not proof of world expiry.
     pub public_effects: Vec<PublicEffectView>,
     /// What the update this view follows added to the shared beat timeline.
@@ -119,9 +122,16 @@ pub struct ResourcePool {
 /// Structured owner-disclosed HUD facts derived directly from `Observation`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HudFacts {
+    pub personal: crate::PersonalStatus,
     pub level_name: Option<String>,
+    /// The plane in the observer's own words, including the mysterious
+    /// description when its identity has not been learned.
+    pub plane_description: Option<String>,
     pub place_name: Option<String>,
     pub goal: Option<String>,
+    /// Unique visible or remembered goal on the observer's current floor.
+    /// For orientation only. This grants no travel or interaction permission.
+    pub goal_position: Option<Position>,
     pub gold: u128,
     pub resources: Vec<ResourcePool>,
     pub hunger_warning: Option<tor_client_common::status::HungerWarning>,
@@ -130,7 +140,15 @@ pub struct HudFacts {
     pub travelling: bool,
     pub dead: bool,
     pub victorious: bool,
+    /// A scenario can explicitly continue after its victory condition.
+    pub terminal: bool,
     pub wizard: bool,
+}
+
+impl HudFacts {
+    pub fn finished(&self) -> bool {
+        self.dead || self.terminal
+    }
 }
 
 /// One update's contribution to the shared beat timeline, in its view's frame.
@@ -199,6 +217,51 @@ pub struct Ability {
     /// Its name with cooldown and supply needs, as the shared label reads.
     pub label: String,
     pub target: AbilityTargetKind,
+    /// Disclosed separately for menus that lay out name, reach and cost.
+    pub name: String,
+    pub reach: AbilityReach,
+    pub cost: Option<AbilityCost>,
+    pub cooldown_remaining: u64,
+    pub supply_costs: Vec<AbilitySupplyCost>,
+    /// Known sources in the same picture. Counts say nothing about private holds.
+    pub supplies: Vec<tor_client_common::abilities::SupplyCandidate>,
+    eligible_actors: Vec<ActorTarget>,
+}
+impl Ability {
+    pub fn project(o: &Observation, ability: AbilityView) -> Self {
+        use tor_client_common::abilities::{ability_label, supply_candidates, target_eligible};
+        let supplies = if ability.supply_costs.is_empty() {
+            Vec::new()
+        } else {
+            supply_candidates(o, &ability)
+        };
+        let others = match ability.target_kind {
+            AbilityTargetKind::Actor | AbilityTargetKind::SelfOrAlly => o.visible_actors.as_slice(),
+            _ => &[],
+        };
+        let eligible_actors = std::iter::once(o.self_target)
+            .chain(others.iter().map(|actor| actor.id))
+            .filter(|&id| target_eligible(o, &ability, id))
+            .collect();
+        Self {
+            label: ability_label(&ability),
+            id: ability.id,
+            target: ability.target_kind,
+            name: ability.name,
+            reach: ability.reach,
+            cost: ability.cost,
+            cooldown_remaining: ability.cooldown_remaining,
+            supply_costs: ability.supply_costs,
+            supplies,
+            eligible_actors,
+        }
+    }
+
+    /// The disclosed relationship permits this choice. Only the server decides
+    /// whether the target is in reach and the ability can take effect.
+    pub fn accepts_actor(&self, id: ActorTarget) -> bool {
+        self.eligible_actors.contains(&id)
+    }
 }
 
 /// An item the character carries, with what can be done with it now.
@@ -436,6 +499,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                 .map(|p| (cell.position, object_model(palette, p)))
         }))
         .collect();
+    let hud = extract_hud_facts(state, &memory);
     View {
         object_models,
         shown: state.reply_context(),
@@ -559,11 +623,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         holds: tor_client_common::holds::hold_choices(o),
         abilities: tor_client_common::abilities::choices(o)
             .into_iter()
-            .map(|ability| Ability {
-                label: tor_client_common::abilities::ability_label(&ability),
-                id: ability.id,
-                target: ability.target_kind,
-            })
+            .map(|ability| Ability::project(o, ability))
             .collect(),
         identify: o
             .interactions
@@ -580,7 +640,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
             }),
         narration: Vec::new(),
         status: tor_client_common::status::lines(state, &[]),
-        hud: extract_hud_facts(state),
+        hud,
         hp: o.combat.as_ref().map(|c| (c.hp, c.max_hp)),
         attributes: o
             .combat
@@ -611,6 +671,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
         // Snapshot combat history is not a new occurrence. Native playback
         // consumes accepted ordered Outcome facts instead of replaying this list.
         events: vec![],
+        work: vec![],
         activity: Activity::default(),
         travel: state.travel().cloned(),
         public_effects: o
@@ -672,21 +733,40 @@ fn align_effect_segments(
     anchors: &[EffectAnchor],
     cells: &[CellView],
 ) -> Vec<Vec<Position>> {
-    use std::collections::BTreeMap;
+    let anchors = anchors.iter().map(|a| (a.position, a.key.as_str()));
+    remap_segments(segments, &effect_points(anchors, cells))
+}
+
+fn unique_cells(cells: &[CellView]) -> BTreeMap<&str, Option<Position>> {
     let mut keys = BTreeMap::<&str, Option<Position>>::new();
     for cell in cells {
         keys.entry(&cell.key)
             .and_modify(|p| *p = None)
             .or_insert(Some(cell.position));
     }
+    keys
+}
+
+fn effect_points<'a>(
+    anchors: impl Iterator<Item = (Position, &'a str)>,
+    cells: &[CellView],
+) -> BTreeMap<Position, Option<Position>> {
+    let keys = unique_cells(cells);
     let mut points = BTreeMap::<Position, Option<Position>>::new();
-    for anchor in anchors {
-        let mapped = keys.get(anchor.key.as_str()).copied().flatten();
+    for (position, key) in anchors {
+        let mapped = keys.get(key).copied().flatten();
         points
-            .entry(anchor.position)
+            .entry(position)
             .and_modify(|p| *p = None)
             .or_insert(mapped);
     }
+    points
+}
+
+fn remap_segments(
+    segments: &[Vec<Position>],
+    points: &BTreeMap<Position, Option<Position>>,
+) -> Vec<Vec<Position>> {
     let mut result = Vec::new();
     for segment in segments {
         let mut part = Vec::new();
@@ -768,6 +848,25 @@ fn happening(e: &CombatEventView) -> Option<Happening> {
 }
 
 impl Happening {
+    /// Carry earlier effects into a newer picture of the same observer.
+    /// Reuse only cells uniquely identified on both sides. Keep the effect
+    /// even if every point vanished, so a renderer cannot substitute a
+    /// straight line between the caster and target.
+    pub fn reframe_effects(events: &mut [Self], from: &[CellView], to: &[CellView]) {
+        if !events.iter().any(|e| matches!(e, Self::Effect { .. })) {
+            return;
+        }
+        let anchors = unique_cells(from)
+            .into_iter()
+            .filter_map(|(key, at)| at.map(|p| (p, key)));
+        let points = effect_points(anchors, to);
+        for event in events {
+            if let Self::Effect { segments, .. } = event {
+                *segments = remap_segments(segments, &points);
+            }
+        }
+    }
+
     /// Whether the server reports that the effect applied, without implying damage.
     pub fn is_applied(&self) -> bool {
         matches!(
@@ -908,7 +1007,27 @@ impl View {
     }
 }
 
-fn extract_hud_facts(state: &ClientState) -> HudFacts {
+// A goal can be set before its destination has ever been seen. Match only
+// against this picture's own geometry and aligned memory. A repeated key or
+// position can occur near portals and cannot locate a unique destination.
+fn goal_position(o: &Observation, memory: &[RememberedMapCell]) -> Option<Position> {
+    let key = o.combat.as_ref()?.goal.as_ref()?.cell.as_deref()?;
+    let cells = || {
+        o.visible_cells
+            .iter()
+            .map(|c| (c.key.as_str(), c.position))
+            .chain(memory.iter().map(|c| (c.key.as_str(), c.position)))
+    };
+    let mut goals = cells().filter(|(id, _)| *id == key);
+    let (_, at) = goals.next()?;
+    (!key.is_empty()
+        && at.z == o.position.z
+        && goals.next().is_none()
+        && cells().filter(|(_, p)| *p == at).nth(1).is_none())
+    .then_some(at)
+}
+
+fn extract_hud_facts(state: &ClientState, memory: &[RememberedMapCell]) -> HudFacts {
     let o = &state.state().observation;
     let place_name = o
         .places
@@ -975,7 +1094,7 @@ fn extract_hud_facts(state: &ClientState) -> HudFacts {
         ))
     });
     let attacking = o.combat.as_ref().and_then(|combat| {
-        if combat.sequence.is_some() || combat.dead || combat.victory {
+        if combat.sequence.is_some() || combat.dead || combat.terminal {
             return None;
         }
         combat.preparation_remaining.map(|_| {
@@ -987,9 +1106,16 @@ fn extract_hud_facts(state: &ClientState) -> HudFacts {
         })
     });
     HudFacts {
+        personal: crate::personal::status(state),
         level_name: o.level_name.clone(),
+        plane_description: o.plane.as_ref().map(|p| p.plane.description.clone()),
         place_name,
         goal,
+        goal_position: if state.observation_current() {
+            goal_position(o, memory)
+        } else {
+            None
+        },
         gold,
         resources,
         hunger_warning: tor_client_common::status::hunger_warning(o),
@@ -1000,6 +1126,7 @@ fn extract_hud_facts(state: &ClientState) -> HudFacts {
             .is_some_and(|t| t.phase == TravelPhase::Active),
         dead: o.combat.as_ref().is_some_and(|c| c.dead),
         victorious: o.combat.as_ref().is_some_and(|c| c.victory),
+        terminal: o.combat.as_ref().is_some_and(|c| c.terminal),
         wizard: state.state().wizard_game,
     }
 }

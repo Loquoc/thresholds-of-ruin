@@ -21,6 +21,28 @@ pub(super) fn root_on_support(
     root
 }
 
+/// Find an interior point along the owning tube, not an offset from its
+/// nominal silhouette. Stay away from the end caps, including thin tips.
+pub(super) fn root_on_tube(centerline: &[Vec3], preferred: Vec3) -> Vec3 {
+    debug_assert!(centerline.len() >= 2);
+    centerline
+        .windows(2)
+        .enumerate()
+        .map(|(i, pair)| {
+            let edge = pair[1] - pair[0];
+            let lo = if i == 0 { 0.08 } else { 0.0 };
+            let hi = if i + 2 == centerline.len() { 0.92 } else { 1.0 };
+            let t = ((preferred - pair[0]).dot(edge) / edge.length_squared().max(1e-12))
+                .clamp(lo, hi);
+            pair[0] + t * edge
+        })
+        .min_by(|a, b| {
+            a.distance_squared(preferred)
+                .total_cmp(&b.distance_squared(preferred))
+        })
+        .expect("tube has at least one segment")
+}
+
 // Narrow insertion, full vane, then a long taper to a point.
 const PROFILE: [(f32, f32); 7] = [
     (0.0, 0.06),

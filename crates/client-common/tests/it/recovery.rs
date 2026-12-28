@@ -100,6 +100,90 @@ async fn attach_scripted(server: &mut Server, initial: &Snapshot) {
     .await;
 }
 
+async fn save_id(server: &mut Server) -> String {
+    let ClientMessage::Request {
+        request_id,
+        request,
+    } = receive(server).await
+    else {
+        panic!("expected a save request");
+    };
+    assert!(
+        matches!(*request, Request::Save),
+        "closing cannot send a game action"
+    );
+    request_id
+}
+
+#[tokio::test]
+async fn close_waiting_for_storage_confirms_only_a_definitively_queued_save() {
+    for (wait, code, confirm) in [
+        (true, ErrorCode::SaveBehind, true),
+        (false, ErrorCode::SaveBehind, false),
+        (true, ErrorCode::StorageFailure, false),
+        (true, ErrorCode::InvalidRequest, false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut server = accept_async(stream).await.unwrap();
+            let initial = super::validation::snapshot(0);
+            attach_scripted(&mut server, &initial).await;
+            let original = save_id(&mut server).await;
+            let context = initial.reply_context();
+            send(
+                &mut server,
+                ServerMessage::Error {
+                    scope: ErrorScope::Attached {
+                        context: context.clone(),
+                    },
+                    request_id: Some(original.clone()),
+                    code,
+                    // Deliberately identical text. Only the typed outcome counts.
+                    message: "Writer unavailable".into(),
+                },
+            )
+            .await;
+            if confirm {
+                let second = save_id(&mut server).await;
+                assert_ne!(original, second);
+                send(
+                    &mut server,
+                    ServerMessage::Ack {
+                        context,
+                        request_id: second,
+                        receipt: RequestReceipt::Immediate {
+                            actor: initial.actor,
+                            branch: initial.branch.clone(),
+                            entry_id: None,
+                        },
+                    },
+                )
+                .await;
+            }
+            if let Some(Ok(Message::Text(text))) = next_non_map_frame(&mut server).await {
+                panic!("unexpected request after save outcome: {text}");
+            }
+        });
+        let mut client = Connection::connect(address, "token".into(), ActorId(1), "test")
+            .await
+            .unwrap();
+        let result = if wait {
+            client.close_waiting_for_storage().await
+        } else {
+            client.close().await
+        };
+        if confirm {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().to_string(), "Writer unavailable");
+        }
+        drop(client);
+        server.await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn an_attached_connection_does_not_treat_unscoped_errors_as_host_outcomes() {
     for transport in [false, true] {

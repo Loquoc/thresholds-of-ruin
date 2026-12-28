@@ -66,16 +66,19 @@ impl FaceClearance {
 
 /// The native folded linen cap is a removable headwear recipe.
 pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
+    // Sweep the crown gradually as the sections taper. A bend tighter than
+    // the local cloth radius folds the carried tube rings back through each
+    // other and reverses their visible faces.
     let path = [
         Vec3::Y * 0.211,
-        Vec3::Y * 0.27,
-        Vec3::new(-0.026, 0.307, -0.017),
-        Vec3::new(-0.097, 0.352, -0.046),
-        Vec3::new(-0.074, 0.412, -0.081),
+        Vec3::new(-0.005, 0.270, -0.004),
+        Vec3::new(-0.019, 0.320, -0.016),
+        Vec3::new(-0.041, 0.370, -0.035),
+        Vec3::new(-0.065, 0.412, -0.055),
     ];
     p.matte.tube(
         &path,
-        &[0.139, 0.127, 0.11, 0.067, 0.013].map(Vec2::splat),
+        &[0.139, 0.127, 0.096, 0.052, 0.008].map(Vec2::splat),
         9,
         &|_, _, t| linen * (0.82 + 0.22 * t),
     );
@@ -88,6 +91,35 @@ pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
             22,
             5,
             linen * (0.9 + k as f32 * 0.04),
+        );
+    }
+}
+
+#[test]
+fn folded_cap_has_closed_consistently_oriented_surfaces() {
+    use std::collections::BTreeMap;
+    for smooth in [false, true] {
+        let mut p = Parts::default();
+        p.matte.smooth = smooth;
+        folded_cap(&mut p, Vec3::ONE);
+        let mut edges = BTreeMap::new();
+        for tri in p.matte.surface_triangles() {
+            let keys = tri.map(|v| v.to_array().map(|x| (x * 1_000_000.).round() as i32));
+            for (a, b) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                assert_ne!(a, b);
+                let (key, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                let edge = edges.entry(key).or_insert((0, 0));
+                edge.0 += 1;
+                edge.1 += sign;
+            }
+        }
+        let bad = edges
+            .values()
+            .filter(|&&(count, orientation)| count != 2 || orientation != 0)
+            .count();
+        assert_eq!(
+            bad, 0,
+            "folded crown must not reverse winding at its bend (smooth={smooth})"
         );
     }
 }
@@ -672,7 +704,10 @@ mod brow_attachment_tests {
                 for rise in [0.006, 0.009, 0.012] {
                     let expected = base + Vec3::Y * rise;
                     let hit = p.metal.outer_surface(expected - outward * 0.02, outward);
-                    assert!(hit.is_some_and(|at| at.distance(expected) < 0.004), "crown setting {k} needs a metal connection at rise {rise}, radius {radius}: {hit:?}");
+                    assert!(
+                        hit.is_some_and(|at| at.distance(expected) < 0.004),
+                        "crown setting {k} needs a metal connection at rise {rise}, radius {radius}: {hit:?}"
+                    );
                 }
             }
         }
@@ -798,7 +833,9 @@ mod brow_window_tests {
                         }
                     }
                     let filtered_count = support.surface_triangles().count();
-                    println!("brow support woman={woman} hair={hair_style} variation={variation}: {filtered_count}/{full_count} triangles");
+                    println!(
+                        "brow support woman={woman} hair={hair_style} variation={variation}: {filtered_count}/{full_count} triangles"
+                    );
                     assert!(
                         filtered_count * 2 < full_count,
                         "brow rays must not scan unreachable head triangles"

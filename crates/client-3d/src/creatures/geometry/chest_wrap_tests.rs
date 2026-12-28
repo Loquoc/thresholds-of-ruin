@@ -200,6 +200,50 @@ fn chest_wrap_paint_and_trim_preserve_the_authored_sweetheart_boundary() {
 }
 
 #[test]
+fn native_wrap_pigment_meets_both_edges_and_continues_around_the_flank() {
+    for build in 0..=2 {
+        for volume in [0, 2, 4] {
+            let look = Look::with_choice(
+                CreatureModel::Centaur,
+                42,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    bust: volume,
+                    ..default()
+                }),
+            );
+            let wrap =
+                CentaurChestWrap::new(super::super::super::anatomy::centaur_bust(&look).unwrap());
+            for x in [-wrap.apex_x, 0.0, wrap.apex_x] {
+                let (low, high) = wrap.edges(x);
+                for (z, top) in [(0.1, high), (-0.1, 0.41)] {
+                    for y in [low, top] {
+                        let paint = |height| wrap.coverage(Vec3::new(x, height, z));
+                        assert!(
+                            (paint(y - 0.0001) - paint(y + 0.0001)).abs() < 0.025,
+                            "continuous pigment at the sewn edge: {build}/{volume} {x}/{y}/{z}"
+                        );
+                    }
+                    assert_eq!(wrap.coverage(Vec3::new(x, low - 0.02, z)), 0.0);
+                    assert_eq!(wrap.coverage(Vec3::new(x, top + 0.02, z)), 0.0);
+                    assert_eq!(wrap.coverage(Vec3::new(x, (low + top) * 0.5, z)), 1.0);
+                }
+                // The front sweetheart and rear straight edge must meet
+                // continuously on the same emitted torso, not jump at z=0.
+                let y = (high + 0.41) * 0.5;
+                let a = wrap.coverage(Vec3::new(x, y, -0.0001));
+                let b = wrap.coverage(Vec3::new(x, y, 0.0001));
+                assert!(
+                    (a - b).abs() < 0.025,
+                    "discontinuous flank {build}/{volume} {x}: {a}->{b}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn chest_wrap_actual_trim_keeps_support_contact_across_native_chest_variants() {
     for volume in [0, 2, 4] {
         for form in [0, 3, 6, 8] {

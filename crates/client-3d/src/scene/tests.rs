@@ -214,6 +214,156 @@ fn identifying_a_corpse_refreshes_its_cached_recipe_without_rebuilding_unchanged
     assert_eq!(app.world().resource::<Game>().corpses[&id].entity, after);
 }
 
+fn connected_scene(net: Net) -> App {
+    let mut app = app(CreatureModel::Placeholder);
+    app.insert_resource(net)
+        .init_resource::<Time>()
+        .init_resource::<crate::settings::Settings>()
+        .init_resource::<ButtonInput<KeyCode>>();
+    app
+}
+
+fn delayed_charge(feedback: impl IntoIterator<Item = NetEvent>) -> App {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_client_common::compositor::Silence;
+
+    let (net, mut sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    // The approach has ended next to the same durable enemy.
+    let target = {
+        let mut fixture = app.world_mut().resource_mut::<Fixture>();
+        fixture.0.has_control = true;
+        fixture.0.can_act = true;
+        fixture.0.actors[0].hostile = true;
+        fixture.0.actors[0].id
+    };
+    update(&mut app);
+    let world = app.world_mut();
+    world.resource_mut::<interact::Pursuit>().chase(target);
+    world.run_system_once(interact::pursue).unwrap();
+    assert!(matches!(sent.try_recv().unwrap().command, Cmd::Attack(id) if id == target));
+
+    events.send(NetEvent::Delayed(Silence::Unanswered)).unwrap();
+    world.run_system_once(receive).unwrap();
+    world.run_system_once(interact::pursue).unwrap();
+    assert!(world.resource::<Game>().busy);
+    assert!(!world.resource::<Game>().status.is_empty());
+    assert!(sent.try_recv().is_err());
+
+    for event in feedback {
+        events.send(event).unwrap();
+        world.run_system_once(receive).unwrap();
+        world.run_system_once(interact::pursue).unwrap();
+        assert!(world.resource::<Game>().busy);
+        assert!(sent.try_recv().is_err());
+    }
+
+    let mut after = world.resource::<Fixture>().0.clone();
+    after.revision += 1;
+    after.shown.revision = after.revision;
+    after.picture_sequence += 1;
+    after.shown.cursor.sequence = after.picture_sequence;
+    events.send(NetEvent::View(Box::new(after))).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    // The scene consumes the view and its trailing Ready on distinct frames.
+    for _ in 0..2 {
+        world.run_system_once(receive).unwrap();
+        world.run_system_once(interact::pursue).unwrap();
+    }
+    assert!(
+        sent.try_recv().is_err(),
+        "one click must spend only one attack"
+    );
+    assert!(!world.resource::<interact::Pursuit>().active());
+    assert!(!world.resource::<Game>().busy);
+    app
+}
+
+#[test]
+fn a_delayed_charge_that_lands_does_not_attack_the_surviving_target_again() {
+    let app = delayed_charge([]);
+    assert!(app.world().resource::<Game>().status.is_empty());
+}
+
+#[test]
+fn storage_warning_during_a_delayed_charge_does_not_repeat_the_blow() {
+    let warning = "Saving is behind schedule.";
+    let app = delayed_charge([
+        NetEvent::StorageWarning(warning.into()),
+        NetEvent::PictureDelayed,
+    ]);
+    let game = app.world().resource::<Game>();
+    assert!(
+        game.status == warning || (game.log_received > 0 && game.log.iter().any(|s| s == warning)),
+        "the player must still see the warning after the picture arrives"
+    );
+}
+
+#[test]
+fn storage_refusal_ends_a_delayed_charge_even_when_the_target_is_still_in_reach() {
+    let refusal = "Still saving. That action didn't start.";
+    let app = delayed_charge([
+        NetEvent::SaveRefused(refusal.into()),
+        NetEvent::PictureDelayed,
+    ]);
+    assert_eq!(app.world().resource::<Game>().status, refusal);
+}
+
+#[test]
+fn storage_warning_after_a_refusal_keeps_the_reason_visible() {
+    let refusal = "Still saving. That action didn't start.";
+    let app = delayed_charge([
+        NetEvent::SaveRefused(refusal.into()),
+        NetEvent::PictureDelayed,
+        NetEvent::StorageWarning("Saving is behind schedule.".into()),
+    ]);
+    assert_eq!(app.world().resource::<Game>().status, refusal);
+}
+
+#[test]
+fn a_save_warning_does_not_unlock_the_scene_before_the_refusal_and_readiness() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (net, _sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    let world = app.world_mut();
+    world.resource_mut::<Game>().busy = true;
+    events
+        .send(NetEvent::StorageWarning("late".into()))
+        .unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, "late");
+    events
+        .send(NetEvent::SaveRefused("declined".into()))
+        .unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, "declined");
+}
+
+#[test]
+fn delays_before_or_after_a_real_failure_keep_its_reason_visible() {
+    use bevy::ecs::system::RunSystemOnce;
+    use tor_client_common::compositor::Silence;
+
+    let (net, _sent, events) = crate::net::test_session();
+    let mut app = connected_scene(net);
+    let world = app.world_mut();
+    world.resource_mut::<Game>().busy = true;
+    let refusal = "The target moved out of reach.";
+    events.send(NetEvent::Delayed(Silence::Unanswered)).unwrap();
+    events.send(NetEvent::Status(refusal.into())).unwrap();
+    events
+        .send(NetEvent::Delayed(Silence::FailedWithoutPermissions))
+        .unwrap();
+    events.send(NetEvent::PictureDelayed).unwrap();
+    events.send(NetEvent::Ready).unwrap();
+    world.run_system_once(receive).unwrap();
+    assert!(!world.resource::<Game>().busy);
+    assert_eq!(world.resource::<Game>().status, refusal);
+}
+
 #[test]
 fn a_new_stream_or_branch_drops_abandoned_ui_intentions_and_state_cues() {
     let mut app = app(CreatureModel::Placeholder);
@@ -1881,6 +2031,81 @@ fn worn_gear_changes_do_not_snap_a_walking_body_to_its_goal() {
     assert_ne!(reset, fresh);
     assert_eq!(world.get::<Transform>(reset).unwrap().translation, goal);
     assert!(!world.get::<ActorBody>(reset).unwrap().walk.walking());
+}
+
+#[test]
+fn skeletal_glove_refits_keep_a_walking_actor_and_its_sword() {
+    use crate::playback::{Path, Pose};
+    use tor_client_3d_model::WearableLook;
+
+    let mut app = app(CreatureModel::Skeleton);
+    app.world_mut().resource_mut::<Fixture>().0.actors[0]
+        .wearing
+        .weapons[0] = Some(ItemModel::LongSword);
+    update(&mut app);
+
+    let id = app.world().resource::<Fixture>().0.actors[0].id;
+    let mut current = app.world().resource::<Game>().actors[&id];
+    let (hand, (kind, mut sword)) = held_one(&app);
+    assert_eq!(kind, ItemModel::LongSword);
+    let grip_scale = app.world().get::<Transform>(hand).unwrap().scale;
+    let sword_at = *app.world().get::<Transform>(sword).unwrap();
+    let from = stand(IVec3::X);
+    let goal = stand(IVec3::X * 2);
+    let mid = from.lerp(goal, 0.5);
+    {
+        let world = app.world_mut();
+        let mut body = world.get_mut::<ActorBody>(current).unwrap();
+        body.goal = goal;
+        body.walk.push(Path {
+            from,
+            to: goal,
+            start: 1.0,
+            end: 2.0,
+            span: (0, 0),
+            skips: 0,
+            own_frame: None,
+        });
+        assert_eq!(body.walk.at(1.5, 0), Pose::At(mid));
+        world.get_mut::<Transform>(current).unwrap().translation = mid;
+        let mut anim = world.get_mut::<Anim>(current).unwrap();
+        anim.yaw = 1.23;
+        anim.target_yaw = Some(2.34);
+        anim.action = Some((creatures::Move::Strike, 0.27));
+        world.resource_mut::<Fixture>().0.actors[0].position.x = 2;
+    }
+    for equipped in [true, false] {
+        {
+            let mut fixture = app.world_mut().resource_mut::<Fixture>();
+            let wearing = &mut fixture.0.actors[0].wearing;
+            wearing.hands = equipped.then_some(ItemModel::LeatherArmor);
+            wearing.hands_look = equipped.then_some(WearableLook::RidingGloves);
+        }
+        update(&mut app);
+        let fresh = app.world().resource::<Game>().actors[&id];
+        assert_ne!(fresh, current, "equipment really replaced the rig");
+        assert!(app.world().get_entity(current).is_err());
+        assert!(app.world().get_entity(sword).is_err(), "old sword removed");
+        let (hand, (kind, next_sword)) = held_one(&app);
+        assert_eq!(kind, ItemModel::LongSword);
+        let world = app.world_mut();
+        assert_eq!(world.resource::<Game>().hands[&fresh].right(), Some(hand));
+        assert_eq!(world.get::<ChildOf>(next_sword).unwrap().parent(), hand);
+        assert_eq!(world.get::<Transform>(hand).unwrap().scale, grip_scale);
+        assert_eq!(*world.get::<Transform>(next_sword).unwrap(), sword_at);
+        let anim = world.get::<Anim>(fresh).unwrap();
+        assert_eq!(anim.yaw, 1.23);
+        assert_eq!(anim.target_yaw, Some(2.34));
+        assert_eq!(anim.action, Some((creatures::Move::Strike, 0.27)));
+        assert_eq!(world.get::<Transform>(fresh).unwrap().translation, mid);
+        assert_eq!(world.get::<ActorBody>(fresh).unwrap().goal, goal);
+        assert_eq!(
+            world.get_mut::<ActorBody>(fresh).unwrap().walk.at(1.75, 0),
+            Pose::At(from.lerp(goal, 0.75)),
+        );
+        current = fresh;
+        sword = next_sword;
+    }
 }
 
 #[test]

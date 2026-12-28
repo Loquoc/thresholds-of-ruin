@@ -3,7 +3,7 @@ use super::{Error, Event, View, EVENT_CAPACITY};
 
 #[derive(Default)]
 pub(super) struct InitialPresentation {
-    statuses: Vec<String>,
+    statuses: Vec<Event>,
 }
 
 impl InitialPresentation {
@@ -11,16 +11,26 @@ impl InitialPresentation {
         match event {
             // Connection has already validated and applied each server message.
             Event::View(_) => Ok(()),
-            Event::Projectile(_) | Event::Advancement(_) | Event::Charts(_) => {
-                Err("Unexpected player page during startup".into())
-            }
-            Event::Status(status) if self.statuses.len() < EVENT_CAPACITY - 2 => {
-                self.statuses.push(status);
+            Event::Projectile(_)
+            | Event::Advancement(_)
+            | Event::Charts(_)
+            | Event::AutoPickup { .. } => Err("Unexpected player page during startup".into()),
+            Event::Status(_) | Event::StorageWarning(_) => {
+                if self.statuses.len() >= EVENT_CAPACITY - 2 {
+                    return Err("Too many startup status messages".into());
+                }
+                self.statuses.push(event);
                 Ok(())
             }
-            Event::Status(_) => Err("Too many startup status messages".into()),
+            Event::SaveRefused(_) => Err("Unexpected turn refusal during startup".into()),
             Event::Fatal(reason) => Err(reason.into()),
-            Event::Ready => Err("Unexpected readiness during startup negotiation".into()),
+            Event::Ready
+            | Event::Arrived(_)
+            | Event::Delayed(_)
+            | Event::JourneyDelayed
+            | Event::PictureDelayed => {
+                Err("Unexpected readiness during startup negotiation".into())
+            }
         }
     }
 
@@ -28,7 +38,7 @@ impl InitialPresentation {
         // Aligning the first scene clears old status: explanations must follow
         // this view. Reserve both boundary events within the bounded channel.
         std::iter::once(Event::View(settled))
-            .chain(self.statuses.into_iter().map(Event::Status))
+            .chain(self.statuses)
             .chain(std::iter::once(Event::Ready))
             .collect()
     }
@@ -59,6 +69,20 @@ mod tests {
             matches!(events.as_slice(), [Event::View(v), Event::Status(a), Event::Status(b), Event::Ready]
             if v.revision == 3 && v.has_control && v.shown == shown
             && a == "control refused" && b == "resynchronized")
+        );
+    }
+
+    #[test]
+    fn startup_keeps_unsolicited_storage_notices_separate_from_action_replies() {
+        let mut initial = InitialPresentation::default();
+        initial
+            .record(Event::StorageWarning("late".into()))
+            .unwrap();
+        initial.record(Event::Status("other".into())).unwrap();
+        let events = initial.finish(Box::new(view(1)));
+        assert!(
+            matches!(events.as_slice(), [Event::View(_), Event::StorageWarning(a),
+            Event::Status(b), Event::Ready] if a == "late" && b == "other")
         );
     }
 
@@ -95,5 +119,9 @@ mod tests {
             "failed"
         );
         assert!(initial.record(Event::Ready).is_err());
+        assert!(initial.record(Event::JourneyDelayed).is_err());
+        assert!(initial
+            .record(Event::Arrived(tor_protocol::EntryId("trip".into())))
+            .is_err());
     }
 }

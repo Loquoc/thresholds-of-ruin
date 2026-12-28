@@ -18,6 +18,12 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
     let points = |count, depth| Hem::Points { count, depth };
     o.bodice.edge = l.trim;
     match l.model {
+        CreatureModel::Skeleton => {
+            // The native skeleton has no implied human clothing. Equipment
+            // claims replace only the regions they actually dress.
+            o.bodice.cover = Cover::Bare;
+            o.bodice.cut = Neckline::Closed;
+        }
         CreatureModel::DarkAngel => {
             use crate::creatures::geometry::insignia;
             let dye = l.livery.unwrap_or_default();
@@ -135,6 +141,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.belt = true;
             o.legs = Legs::Bare(Pigment::Skin(1.));
             o.trimmings.armlets = Some(brass);
+            o.details.forearm_bindings = Some(ForearmBindings {
+                cut: ForearmBindingCut::StuddedBracer,
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.skirt = Some(Skirt {
                 color: LEATHER,
                 length: 0.18,
@@ -173,6 +184,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     o.torso_ornament = Some(harness(Some(LEATHER)));
                 }
                 o.cuffs = Some(hide);
+                o.details.forearm_bindings = Some(ForearmBindings {
+                    cut: ForearmBindingCut::ThreeBands,
+                    leather: LEATHER * 0.76,
+                    metal: l.trim,
+                });
                 // Cut the side pieces high to free the hip in a deep crouch.
                 o.pouch = Some(Pouch { color: LEATHER });
                 o.skirt = Some(Skirt {
@@ -242,6 +258,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 o.legs = Legs::Fitted(Pigment::Fixed(Vec3::new(0.21, 0.18, 0.14)));
             }
             o.hands = Pigment::Fixed(LEATHER);
+            o.details.forearm_bindings = Some(ForearmBindings {
+                cut: ForearmBindingCut::StuddedBracer,
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.pouch = Some(Pouch { color: LEATHER });
             o.belt = true;
             o.feet = Feet::Boots(Boots {
@@ -298,6 +319,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.skirt = Some(Skirt {
                 color: evergreen,
                 length: if l.v.woman { 0.209 } else { 0.27 },
+                waist: SkirtWaist::Belt,
                 cutaway: true,
                 split: if l.v.woman { 0.164 } else { 0.113 },
                 hem: points(9, 0.43),
@@ -778,6 +800,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 _ => None,
             },
             shoulder_discs: (style == Style::Medusa).then_some(l.trim),
+            forearm_bindings: None,
             sleeve_tatters: match style {
                 Style::Phantom => Some(l.cloth * 0.9 * 0.95),
                 Style::Wraith => Some(l.cloth * 0.95),

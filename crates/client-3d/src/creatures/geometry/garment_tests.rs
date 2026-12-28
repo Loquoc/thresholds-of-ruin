@@ -86,6 +86,15 @@ fn torso(look: &Look) -> Vec<Triangle> {
         look,
     );
     queue.apply(&mut world);
+    torso_triangles(&world, &rig, &meshes, metal)
+}
+
+fn torso_triangles(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    metal: AssetId<StandardMaterial>,
+) -> Vec<Triangle> {
     let mut triangles = Vec::new();
     for child in world
         .get::<Children>(rig.joint(J::Torso).unwrap())
@@ -201,6 +210,108 @@ fn ranger_cloak_covers_the_rear_baldric_without_an_abrupt_visible_cutoff() {
             }
         }
     }
+}
+
+#[test]
+fn native_and_equipped_cloaks_cover_the_retained_paladin_baldric() {
+    let mut failures = Vec::new();
+    for equipped in [false, true] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let mut look = Look::with_choice(
+                    CreatureModel::Human,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                )
+                .dressed(Wardrobe::Paladin);
+                if equipped {
+                    look.equipment.select("cloak").unwrap();
+                }
+                look.outfit
+                    .as_mut()
+                    .unwrap()
+                    .baldric
+                    .as_mut()
+                    .unwrap()
+                    .color = MARKER;
+                let strap: Vec<_> = torso(&look)
+                    .into_iter()
+                    .filter(|t| t.painted(linear(MARKER)) && t.center().z < -0.03)
+                    .collect();
+                let (world, rig, _, meshes) = crate::creatures::rogue_tests::spawn_one(&look);
+                let cloth = cloak_support(&world, &rig, &meshes, Quat::IDENTITY);
+                let mut checked = 0;
+                let mut clipped = 0;
+                let mut worst_gap = f32::INFINITY;
+                // Freeze interior points that were actually covered and clipped by the
+                // original panel. A narrower cape cannot pass by exposing them.
+                let witness = [
+                    [
+                        Vec3::new(0.053095, 0.325633, -0.209135),
+                        Vec3::new(0.053214, 0.322890, -0.208844),
+                    ],
+                    [
+                        Vec3::new(0.059994, 0.315849, -0.215790),
+                        Vec3::new(0.059936, 0.313178, -0.215522),
+                    ],
+                    [
+                        Vec3::new(0.055315, 0.316489, -0.226336),
+                        Vec3::new(0.059813, 0.312174, -0.225377),
+                    ],
+                    [
+                        Vec3::new(0.058457, 0.313689, -0.206144),
+                        Vec3::new(0.058040, 0.318978, -0.206720),
+                    ],
+                    [
+                        Vec3::new(0.059959, 0.315814, -0.214783),
+                        Vec3::new(0.059971, 0.313213, -0.214509),
+                    ],
+                    [
+                        Vec3::new(0.059819, 0.317593, -0.225102),
+                        Vec3::new(0.059855, 0.320333, -0.225375),
+                    ],
+                ][usize::from(woman) * 3 + usize::from(build)];
+                for at in witness {
+                    assert!(
+                        strap.iter().any(|t| t.center().distance(at) < 2e-6),
+                        "original rear ribbon witness must remain: {at:?}"
+                    );
+                    let inside = cloth
+                        .depth(at, true)
+                        .expect("interior rear strap must remain covered");
+                    if at.z - inside < 0.002 {
+                        failures.push(format!(
+                        "equipped={equipped} woman={woman} build={build}: frozen witness {at:?}, gap {:.5}",
+                        at.z - inside
+                    ));
+                    }
+                }
+                for triangle in strap {
+                    let at = triangle.center();
+                    if let Some(inside) = cloth.depth(at, true) {
+                        checked += 1;
+                        let gap = at.z - inside;
+                        worst_gap = worst_gap.min(gap);
+                        if gap < 0.002 {
+                            clipped += 1;
+                        }
+                    }
+                }
+                assert!(
+                    checked > 30,
+                    "substantial rear strap must lie behind the cloak: {checked}"
+                );
+                if clipped > 0 {
+                    failures.push(format!("equipped={equipped} woman={woman} build={build}: {clipped}/{checked} rear ribbon samples clipped, min gap {worst_gap:.5}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 impl Support {
@@ -658,6 +769,89 @@ fn transferred_collar_buttons_survive_and_equipment_hides_only_the_resolved_copy
             "coverage must not mutate the base recipe"
         );
         assert_eq!(buttons(&equipped.equipped(Default::default())), expected);
+    }
+}
+
+#[test]
+fn open_coat_exposes_a_continuous_front_above_its_waist() {
+    let front = |triangles: &[[Vec3; 3]], at: Vec2| {
+        triangles
+            .iter()
+            .filter_map(|&p| {
+                Triangle {
+                    p,
+                    colors: [Vec3::ZERO; 3],
+                    metal: false,
+                }
+                .depth(at)
+            })
+            .max_by(f32::total_cmp)
+    };
+    for woman in [false, true] {
+        for build in 0..3 {
+            let variant = Variant {
+                woman,
+                build,
+                ..default()
+            };
+            let native = Look::with_choice(CreatureModel::Leprechaun, 42, Some(variant));
+            let recipe = Outfit::native(&native);
+            for model in [CreatureModel::Leprechaun, CreatureModel::Human] {
+                let mut look = Look::with_choice(model, 42, Some(variant));
+                look.outfit = Some(recipe);
+                let body = HumanoidBody::resolve(&look);
+                let b = body.build;
+                let sh = body.shoulders * b;
+                let open = biped::emitted_shell_triangles(&look);
+                let mut closed = look.clone();
+                let Some(Outer::Shell {
+                    ref mut opening, ..
+                }) = closed.outfit.as_mut().unwrap().outer
+                else {
+                    panic!("open coat fixture");
+                };
+                assert_eq!(*opening, ShellOpening::OpenCoat);
+                *opening = ShellOpening::Closed;
+                let intact = biped::emitted_shell_triangles(&closed);
+                let mut stations = 0;
+                for y in [0.09, 0.15, 0.23, 0.30, 0.38, 0.43, 0.455] {
+                    let at = Vec2::new(0., y);
+                    if let Some(reference) = front(&intact, at).filter(|z| *z > 0.06 * b) {
+                        stations += 1;
+                        let actual = front(&open, at).unwrap_or(f32::NEG_INFINITY);
+                        assert!(
+                            reference - actual > 0.025 * b,
+                            "{model:?}/{woman}/{build} at {y}: coat bridges opening ({actual}, closed {reference})"
+                        );
+                        for side in [-1., 1.] {
+                            let (at, expected) = [0.06, 0.08, 0.10, 0.12, 0.14, 0.16, 0.18]
+                                .into_iter()
+                                .find_map(|x| {
+                                    let at = Vec2::new(side * x * sh, y);
+                                    front(&intact, at)
+                                        .filter(|z| *z > 0.04 * b)
+                                        .filter(|z| torso::coat_opening(body).distance(Vec3::new(at.x, at.y, *z)) > 0.012 * b)
+                                        .map(|z| (at, z))
+                                })
+                                .unwrap_or_else(|| panic!("{model:?}/{woman}/{build} at y={y}, side={side}: closed coat side support missing, center depth {reference:.4}"));
+                            let actual = front(&open, at).expect("open coat side support");
+                            assert!(
+                                (actual - expected).abs() < 0.008 * b,
+                                "{model:?}/{woman}/{build} at {at:?}: side lost support"
+                            );
+                        }
+                    }
+                }
+                assert!(
+                    stations >= 5,
+                    "{model:?}/{woman}/{build}: insufficient opening witness"
+                );
+                let waist = Vec2::new(0., 0.026);
+                let expected = front(&intact, waist).expect("closed waist support");
+                let actual = front(&open, waist).expect("open waist support");
+                assert!((actual - expected).abs() < 0.005 * b);
+            }
+        }
     }
 }
 
@@ -1975,6 +2169,267 @@ fn neckline_contour_tracks_its_parametric_cut_across_body_profiles() {
                     "profile missed cutter: build={build} bust={bust_lean}, samples={on_cutter}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn high_collar_does_not_slice_through_loose_hair() {
+    use super::super::hair_contact::{apply, solve, ContactDetail};
+    use crate::creatures::rogue_tests::{points_under, spawn_one};
+    let mut failures = Vec::new();
+    for build in 0..3 {
+        let mut look = Look::with_choice(
+            CreatureModel::Vampire,
+            42,
+            Some(Variant {
+                woman: true,
+                build,
+                hair: 2,
+                shade: 2,
+                ..default()
+            }),
+        );
+        let mut outfit = Outfit::worn(&look);
+        let Some(TorsoOrnament::HighCollar {
+            pads,
+            cravat,
+            buttons,
+            ..
+        }) = outfit.torso_ornament
+        else {
+            panic!("native high collar required")
+        };
+        outfit.torso_ornament = Some(TorsoOrnament::HighCollar {
+            collar: MARKER,
+            pads,
+            cravat,
+            buttons,
+        });
+        look.outfit = Some(outfit);
+        let collar: Vec<_> = torso(&look)
+            .into_iter()
+            .filter(|tri| tri.painted(linear(MARKER)))
+            .collect();
+        assert!(collar.len() >= 30, "actual collar surface");
+        let bounds = collar
+            .iter()
+            .flat_map(|tri| tri.p)
+            .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        assert!(
+            bounds.1.y > 0.59 && bounds.0.y < 0.52,
+            "standing collar retained"
+        );
+        let (world, mut rig, _, mut meshes) = spawn_one(&look);
+        let head = rig.joint(J::Head).unwrap();
+        let hair = rig.hair.as_mut().expect("long hairstyle");
+        let (attached, _) = super::super::hair_contact::attachment_witnesses(hair);
+        let authored = super::super::hair_contact::authored_points(hair);
+        let head_frame = world.get::<Transform>(head).unwrap().compute_affine();
+        let hair_frame = world
+            .get::<Transform>(hair.entity)
+            .unwrap()
+            .compute_affine();
+        let mut checked = 0;
+        // The first solve was full at construction. Subsequent proposals test
+        // the actual solver modes, not an assumed distance from the camera.
+        for (detail, angle) in [
+            (ContactDetail::Surface, 0.0),
+            (ContactDetail::Surface, 0.12),
+            (ContactDetail::Distant, -0.12),
+            (ContactDetail::Distant, 0.06),
+            (ContactDetail::Surface, 0.0),
+        ] {
+            let frame = head_frame * Affine3A::from_rotation_x(angle) * hair_frame;
+            if let Some(solved) = solve(hair, frame, 0.06, false, detail) {
+                apply(solved, &mut meshes, detail);
+            }
+            let points = points_under(&world, &meshes, hair.entity);
+            assert_eq!(points.len(), attached.len());
+            let mut samples = 0;
+            let mut nearby = 0;
+            let mut min_gap = f32::INFINITY;
+            let mut buried = [0; 2];
+            for ((p, source), pinned) in points.into_iter().zip(&authored).zip(&attached) {
+                if *pinned {
+                    assert!((p - *source).length() < 1e-5, "pinned roots remain exact");
+                }
+                let p = frame.transform_point3(p);
+                // Bounding rejection includes all possible interiors and a
+                // physically nearby exterior shell. The old solid collar
+                // had many projection witnesses; a compatible cut may have
+                // none, but must still be present near the neckline.
+                if p.cmplt(bounds.0 - Vec3::splat(0.10)).any()
+                    || p.cmpgt(bounds.1 + Vec3::splat(0.10)).any()
+                {
+                    continue;
+                }
+                let gap = collar
+                    .iter()
+                    .map(|tri| test_support::triangle_distance(p, tri.p))
+                    .fold(f32::INFINITY, f32::min);
+                min_gap = min_gap.min(gap);
+                if gap < 0.10 {
+                    nearby += 1;
+                }
+                let mut depths: Vec<_> = collar
+                    .iter()
+                    .filter_map(|tri| tri.depth(p.truncate()))
+                    .collect();
+                depths.sort_by(f32::total_cmp);
+                depths.dedup_by(|a, b| (*a - *b).abs() < 0.00001);
+                if depths.len() >= 2 {
+                    samples += 1;
+                }
+                if gap > 0.003
+                    && depths
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .any(|pair| p.z > pair[0] && p.z < pair[1])
+                {
+                    buried[usize::from(*pinned)] += 1;
+                }
+            }
+            println!("build={build} {detail:?} angle={angle} triangles={} bounds={bounds:?} nearby={nearby} min_gap={min_gap} ray_candidates={samples} buried={buried:?}", collar.len());
+            assert!(nearby > 80, "collar remains near actual hair");
+            checked += nearby;
+            if buried.iter().sum::<usize>() > 0 {
+                failures.push((build, detail, angle, buried));
+            }
+        }
+        assert!(checked > 400);
+    }
+    assert!(
+        failures.is_empty(),
+        "hair vertices inside actual collar: {failures:?}"
+    );
+}
+
+#[test]
+fn high_collar_keeps_raised_shape_only_where_nape_and_hood_allow() {
+    use super::super::outfit::Equipment;
+    let cases = [
+        (CreatureModel::Vampire, false, 3, true),
+        (CreatureModel::Vampire, true, 1, true),  // Bun.
+        (CreatureModel::Vampire, true, 2, false), // Loose.
+        (CreatureModel::Vampire, true, 4, false), // Bob.
+        (CreatureModel::Human, false, 4, false),  // Transferred outfit, tied tail.
+    ];
+    for (model, woman, hair, raised) in cases {
+        let mut look = Look::with_choice(
+            model,
+            42,
+            Some(Variant {
+                woman,
+                hair,
+                ..default()
+            }),
+        );
+        let mut outfit = Outfit::worn(&look);
+        outfit.torso_ornament = Some(TorsoOrnament::HighCollar {
+            collar: MARKER,
+            pads: Vec3::new(0.25, 0.15, 0.2),
+            cravat: Vec3::ONE,
+            buttons: GILT,
+        });
+        look.outfit = Some(outfit);
+        let upper = |look: &Look| {
+            torso(look)
+                .into_iter()
+                .filter(|tri| tri.painted(linear(MARKER)))
+                .flat_map(|tri| tri.p)
+                .map(|p| p.y)
+                .reduce(f32::max)
+        };
+        let height = upper(&look).expect("uncovered collar");
+        assert_eq!(height > 0.65, raised, "{model:?} {woman} {hair}: {height}");
+        let mut gear = Equipment::default();
+        gear.select("hooded-cloak").unwrap();
+        let hooded = look.clone().equipped(gear);
+        assert!(upper(&hooded).is_none(), "hood bib replaces the collar");
+        let mut gear = Equipment::default();
+        gear.select("helm").unwrap();
+        let helm = look.clone().equipped(gear);
+        assert_eq!(upper(&helm), Some(height), "helm is not a hood bib");
+    }
+}
+
+#[test]
+fn high_collar_restores_with_same_cloak_in_a_warm_cache() {
+    use super::super::outfit::Equipment;
+    let mut look = Look::with_choice(
+        CreatureModel::Vampire,
+        42,
+        Some(Variant {
+            woman: false,
+            hair: 3,
+            ..default()
+        }),
+    );
+    let mut outfit = Outfit::worn(&look);
+    let Some(TorsoOrnament::HighCollar {
+        pads,
+        cravat,
+        buttons,
+        ..
+    }) = outfit.torso_ornament
+    else {
+        panic!("native collar")
+    };
+    outfit.torso_ornament = Some(TorsoOrnament::HighCollar {
+        collar: MARKER,
+        pads,
+        cravat,
+        buttons,
+    });
+    look.outfit = Some(outfit);
+    let marker_surface = |triangles: Vec<Triangle>| {
+        triangles
+            .into_iter()
+            .filter(|tri| tri.painted(linear(MARKER)))
+            .map(Triangle::signature)
+            .collect::<BTreeSet<_>>()
+    };
+    let expected = marker_surface(torso(&look));
+    assert!(!expected.is_empty(), "raised collar fixture");
+    let mut materials = Assets::<StandardMaterial>::default();
+    let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+    let metal = library.materials.metal().id();
+    let mut meshes = Assets::<Mesh>::default();
+    let mut world = World::new();
+    for helm in [false, true, false, true] {
+        let mut gear = Equipment::default();
+        gear.select("hooded-cloak").unwrap();
+        if helm {
+            gear.select("helm").unwrap();
+        }
+        let dressed = look.clone().equipped(gear);
+        let outfit = Outfit::worn(&dressed);
+        assert!(outfit.cloak.is_some());
+        assert_eq!(
+            outfit.neck_drape.and_then(|d| d.hood_mount).is_some(),
+            !helm
+        );
+        let parent = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let rig = spawn(
+            &mut Commands::new(&mut queue, &world),
+            &mut library,
+            &mut meshes,
+            parent,
+            &dressed,
+        );
+        queue.apply(&mut world);
+        assert!(
+            !rig.cloaks.is_empty() || rig.high_back.is_some(),
+            "cape retained"
+        );
+        let actual = marker_surface(torso_triangles(&world, &rig, &meshes, metal));
+        if helm {
+            assert_eq!(actual, expected, "raised collar restored");
+        } else {
+            assert!(actual.is_empty(), "hood owns the neckline");
         }
     }
 }

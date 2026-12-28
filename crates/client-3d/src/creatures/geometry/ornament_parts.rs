@@ -2,15 +2,87 @@
 use super::*;
 use crate::sdf::Sculpt;
 
+/// Select the collar's cut from the composed neck layer and the wearer's
+/// haircut, not the creature species. A hood bib owns the same collar zone.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum CollarCut {
+    #[default]
+    Raised,
+    NapeClear,
+    Covered,
+}
+
+impl CollarCut {
+    pub(super) fn resolve(look: &Look, outfit: Outfit) -> Self {
+        if outfit
+            .neck_drape
+            .is_some_and(|drape| drape.hood_mount.is_some())
+        {
+            Self::Covered
+        } else if hair::nape_hair(look) {
+            Self::NapeClear
+        } else {
+            Self::Raised
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Fit<'a> {
+    pub neckline: Option<NecklineCut>,
+    pub scarf_tail: Option<&'a FittedStrap>,
+    pub collar: CollarCut,
+}
+
+/// An open-neck standing collar that belongs to the composed garment. The
+/// rounded rear and flared side walls end below the pinned scalp; the exposed
+/// surface also contributes to loose-hair contact. Use a single field for both
+/// consumers so a different wardrobe never leaves a phantom collider.
+pub(super) fn high_collar_support(body: HumanoidBody) -> Sculpt {
+    use crate::sdf::Shape::{Beyond, Ellipsoid};
+    let width = body.build.clamp(0.85, 1.15);
+    let mut collar = Sculpt::default();
+    collar
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, 0.52, -0.018),
+                Vec3::new(0.113 * width, 0.062, 0.092),
+            ),
+            0.0,
+        )
+        .add(
+            Ellipsoid(
+                Vec3::new(0.0, 0.574, -0.023),
+                Vec3::new(0.102 * width, 0.052, 0.083),
+            ),
+            0.018,
+        )
+        // The inner throat stays open, not a solid plug through the neck.
+        .carve(
+            Ellipsoid(
+                Vec3::new(0.0, 0.56, 0.025),
+                Vec3::new(0.068 * width, 0.12, 0.080),
+            ),
+            0.003,
+        )
+        .carve(Beyond(Vec3::Z, 0.030), 0.003)
+        .carve(Beyond(Vec3::NEG_Y, -0.482), 0.004);
+    collar
+}
+
 pub(super) fn emit(
     p: &mut Parts,
     ornament: TorsoOrnament,
     body: HumanoidBody,
     garment: &Sculpt,
     skin: &Sculpt,
-    neckline: Option<NecklineCut>,
-    scarf_tail: Option<&FittedStrap>,
+    fit: Fit<'_>,
 ) {
+    let Fit {
+        neckline,
+        scarf_tail,
+        collar: collar_cut,
+    } = fit;
     let b = body.build;
     let (sh, w) = (body.shoulders * b, body.waist * b);
     match ornament {
@@ -92,17 +164,26 @@ pub(super) fn emit(
                     pads,
                 );
             }
-            // A high collar, red-lined, rising behind the head and folding open at the front.
-            tube(
-                &mut p.matte,
-                &[
-                    Vec3::new(0.0, 0.5, -0.05),
-                    Vec3::new(0.0, 0.58, -0.08),
-                    Vec3::new(0.0, 0.67, -0.11),
-                ],
-                &[(0.11, 0.085), (0.13, 0.095), (0.155, 0.105)],
-                collar,
-            );
+            match collar_cut {
+                CollarCut::Raised => tube(
+                    &mut p.matte,
+                    &[
+                        Vec3::new(0.0, 0.5, -0.05),
+                        Vec3::new(0.0, 0.58, -0.08),
+                        Vec3::new(0.0, 0.67, -0.11),
+                    ],
+                    &[(0.11, 0.085), (0.13, 0.095), (0.155, 0.105)],
+                    collar,
+                ),
+                CollarCut::NapeClear => high_collar_support(body).mesh(
+                    &mut p.matte,
+                    Vec3::new(-0.145, 0.465, -0.125),
+                    Vec3::new(0.145, 0.64, 0.05),
+                    0.012,
+                    &|_, _| collar,
+                ),
+                CollarCut::Covered => {}
+            }
             // His cravat closes the shirt front; her fitted bodice keeps
             // its open neckline, as on the adult female concept sheet.
             if !body.woman {
@@ -426,6 +507,28 @@ pub(super) fn shoulder_disc(p: &mut Parts, side: f32, b: f32, trim: Vec3) {
     );
 }
 
+/// Seat the same dome and rim together on the outer deltoid. A transformed
+/// crown preserves the ornament's own proportions and its contact normal.
+pub(super) fn fitted_shoulder_disc(
+    p: &mut Parts,
+    support: &Builder,
+    side: f32,
+    b: f32,
+    trim: Vec3,
+) {
+    let normal = Vec3::new(side * 0.6, 0.8, 0.).normalize();
+    let Some(seat) = support.outer_surface(Vec3::ZERO, normal) else {
+        return;
+    };
+    let centered = Vec3::new(side * 0.01, 0.03, 0.) * b;
+    let mut ornament = Parts::default();
+    shoulder_disc(&mut ornament, side, b, trim);
+    let rotation = Quat::from_rotation_arc(Vec3::Y, normal);
+    let center = seat + normal * (0.010 * b);
+    p.metal
+        .absorb_fitted(ornament.metal, |at| center + rotation * (at - centered));
+}
+
 #[cfg(test)]
 mod shoulder_disc_tests {
     use super::*;
@@ -562,7 +665,14 @@ mod hardware_tests {
         for ornament in ornaments() {
             let mut parts = Parts::default();
             let empty = Sculpt::default();
-            emit(&mut parts, ornament, body(), &empty, &empty, None, None);
+            emit(
+                &mut parts,
+                ornament,
+                body(),
+                &empty,
+                &empty,
+                Fit::default(),
+            );
             assert_eq!(
                 parts.metal.surface_triangles().count(),
                 0,
@@ -579,7 +689,14 @@ mod hardware_tests {
             0.0,
         );
         let mut parts = Parts::default();
-        emit(&mut parts, ornaments()[1], body(), &support, &support, None, None);
+        emit(
+            &mut parts,
+            ornaments()[1],
+            body(),
+            &support,
+            &support,
+            Fit::default(),
+        );
         let points: Vec<_> = parts.metal.surface_triangles().flatten().collect();
         assert!(!points.is_empty(), "supported center rivet survives");
         assert!(

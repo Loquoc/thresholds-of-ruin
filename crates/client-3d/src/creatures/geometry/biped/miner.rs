@@ -51,35 +51,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
             |p| panel(p, f),
         );
     }
-    for (side, j) in [(1., J::ForeL), (-1., J::ForeR)] {
-        if gear.hands.is_some() || gear.shirt.is_some() || gear.body.is_some() {
-            continue;
-        }
-        let parent = kit.rig.joint(j).expect("miner forearm");
-        kit.attach(
-            parent,
-            Transform::IDENTITY,
-            &format!("miner-wrap{side}"),
-            |p| {
-                for i in 0..3 {
-                    let t = i as f32;
-                    let c = -V::Y * (0.178 + 0.035 * t) * f.arm_len;
-                    let r = (0.069 - 0.006 * t) * f.build;
-                    p.matte.prism(
-                        c - V::Y * 0.018,
-                        c + V::Y * 0.018,
-                        r,
-                        r + 0.004,
-                        14,
-                        LEATHER * (0.63 + t * 0.092),
-                        0.,
-                    );
-                    p.gold
-                        .blob(c + V::Z * r, V::splat(0.007), 3, 0., f.look.trim);
-                }
-            },
-        );
-    }
 }
 #[test]
 fn dungeon_miner_panel_follows_the_wearers_waist() {

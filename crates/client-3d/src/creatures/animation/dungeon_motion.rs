@@ -1,5 +1,6 @@
 use super::*;
 mod gait;
+mod platform_poles;
 mod swarm;
 mod swarm_gait;
 mod warriors;
@@ -512,6 +513,7 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
     warriors::animate(p, rig, a, c);
     swarm::animate(p, rig, a, c);
     wild::animate(p, rig, a, c);
+    platform_poles::animate(p, rig, a);
     if rig.joint(J::Lids).is_some() {
         let blink = envelope(time.rem_euclid(3.71), 0.85, 0.92, 0.96, 1.08) * idle;
         p.o(

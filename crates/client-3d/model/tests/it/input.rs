@@ -2,6 +2,38 @@ use tor_client_3d_model::{request_from, Cmd};
 use tor_protocol::Request;
 
 #[test]
+fn choosing_filters_uses_the_presented_controller_and_never_a_gameplay_action() {
+    let state = super::projection::state();
+    let shown = state.reply_context();
+    let policy = tor_protocol::AutoPickupPolicy {
+        categories: vec![tor_protocol::ItemClass::Food],
+        recover_own: true,
+    };
+    let choose = |revision| Cmd::AutoPickup {
+        revision,
+        policy: policy.clone(),
+    };
+    assert_eq!(
+        request_from(&state, &shown, choose(4)),
+        Ok(Request::SetAutoPickup {
+            context: shown.input.clone(),
+            branch: shown.branch.clone(),
+            revision: 4,
+            policy: policy.clone(),
+        })
+    );
+    assert!(request_from(&state, &shown, choose(0)).is_err());
+    let mut stale = shown.clone();
+    stale.input.readiness_revision += 1;
+    assert!(request_from(&state, &stale, choose(5)).is_err());
+    let mut snapshot = state.reset_snapshot().unwrap();
+    snapshot.has_control = false;
+    snapshot.readiness.admission = false;
+    let spectator = tor_client_common::ClientState::from_snapshot(snapshot).unwrap();
+    assert!(request_from(&spectator, &spectator.reply_context(), choose(5)).is_err());
+}
+
+#[test]
 fn a_command_keeps_the_disclosed_input_boundary_instead_of_acquiring_current_authority() {
     let state = super::projection::state();
     let current = state.reply_context();

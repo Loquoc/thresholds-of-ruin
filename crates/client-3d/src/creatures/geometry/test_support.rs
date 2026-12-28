@@ -70,3 +70,33 @@ pub(super) fn front_ray_depth(triangle: [Vec3; 3], at: Vec2) -> Option<f32> {
     (v >= -1e-5 && w >= -1e-5 && v + w <= 1.00001)
         .then_some(triangle[0].z * (1.0 - v - w) + triangle[1].z * v + triangle[2].z * w)
 }
+
+fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let edge = b - a;
+    let length = edge.length_squared();
+    if length <= 1e-18 {
+        p.distance(a)
+    } else {
+        p.distance(a + edge * ((p - a).dot(edge) / length).clamp(0.0, 1.0))
+    }
+}
+
+/// Independent closest-point distance to an actual emitted triangle.
+pub(super) fn triangle_distance(p: Vec3, tri: [Vec3; 3]) -> f32 {
+    let [a, b, c] = tri;
+    let n = (b - a).cross(c - a);
+    let edges = [(a, b), (b, c), (c, a)];
+    if n.length_squared() > 1e-18 {
+        let q = p - n * (p - a).dot(n) / n.length_squared();
+        if edges
+            .iter()
+            .all(|&(u, v)| (v - u).cross(q - u).dot(n) >= -1e-14)
+        {
+            return p.distance(q);
+        }
+    }
+    edges
+        .into_iter()
+        .map(|(a, b)| segment_distance(p, a, b))
+        .fold(f32::INFINITY, f32::min)
+}

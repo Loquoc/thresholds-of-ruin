@@ -20,6 +20,7 @@ ALLOWED = {
     "tor-client-text": {"tor-client-common", "tor-protocol"},
     "tor-client-headless": {"tor-client-common", "tor-protocol"},
     "tor-client-3d": {"tor-client-3d-model", "tor-client-common", "tor-protocol"},
+    "tor-client-sprite": {"tor-client-3d-model", "tor-client-common", "tor-protocol"},
     "tor-client-3d-model": {"tor-client-common", "tor-protocol"},
     "tor-test-support": {
         "tor-world", "tor-simulation", "tor-protocol", "tor-server",
@@ -31,6 +32,7 @@ ALLOWED = {
 ALLOWED_BY_KIND = {
     # The native menu starts and shuts down its private loopback server.
     ("tor-client-3d", None): {"tor-server"},
+    ("tor-client-sprite", None): {"tor-server"},
     # Server performance examples compose clients only in development targets.
     ("tor-server", "dev"): {"tor-client-common", "tor-client-ascii", "tor-test-support"},
 }

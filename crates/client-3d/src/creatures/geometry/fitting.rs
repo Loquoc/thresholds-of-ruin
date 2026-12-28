@@ -458,7 +458,6 @@ impl FittedStrap {
     /// with a slope-limited outward displacement. Front and back of each
     /// ribbon share a node, so a crossing cannot change its thickness.
     pub fn clear_front_layer(&mut self, inner: &Self, gap: f32) {
-        use crate::creatures::projected_contact;
         if self.outward != Vec3::Z || inner.outward != Vec3::Z {
             return;
         }
@@ -470,7 +469,16 @@ impl FittedStrap {
                 faces.into_iter().map(move |face| face.map(|i| vertices[i]))
             })
             .collect();
-        if support.is_empty() {
+        self.clear_front_surface(&support, gap);
+    }
+
+    /// Use the actual tessellated support when a sculpt alone cannot
+    /// represent a garment's binding, pigment seam or existing layers.
+    /// The same row solver preserves ribbon thickness across either kind
+    /// of support, without lifting the entire ornament.
+    pub fn clear_front_surface(&mut self, support: &[[Vec3; 3]], gap: f32) {
+        use crate::creatures::projected_contact;
+        if self.outward != Vec3::Z || support.is_empty() {
             return;
         }
         for strip in &mut self.strips {
@@ -493,7 +501,7 @@ impl FittedStrap {
                 .collect();
             let group: Vec<_> = (0..2 * count).map(|i| (i % count) / columns).collect();
             let required =
-                projected_contact::required_shifts(&vertices, &faces, &support, &xy, &group, gap);
+                projected_contact::required_shifts(&vertices, &faces, support, &xy, &group, gap);
             if required.iter().all(|d| *d == 0.0) {
                 continue;
             }
@@ -1193,7 +1201,7 @@ impl FittedBaldric {
         // and fold the strip; resolving the grown surface first keeps it a sheet.
         let skin = torso_shape(body, None, true);
         let mut support = torso_layer_support(&skin, &layers);
-        let clearance = RIBBON_THICKNESS + BALDRIC_FIT_EASE + overlay;
+        let clearance = baldric_fit_clearance(overlay);
         support.inflate(clearance);
         // The native foundation starts with this same skin and only adds
         // volume. Skip the redundant union for the thousands of ray samples.
@@ -1583,8 +1591,16 @@ pub(super) fn torso_layer_transition_support(
 // Torso attachments reserve the same layers that the tabard renderer emits.
 pub(super) const TABARD_SURFACE_OFFSET: f32 = 0.014;
 const BALDRIC_FIT_EASE: f32 = 0.004;
-// Preserve the cloak's back reserve independently of the closer strap fit.
-pub(super) const BALDRIC_CLOAK_RESERVATION: f32 = 0.017;
+fn baldric_fit_clearance(overlay: f32) -> f32 {
+    RIBBON_THICKNESS + BALDRIC_FIT_EASE + overlay
+}
+
+/// The enclosing drape reserves the same fitted height, including any
+/// underlying heraldry, plus a lining/interpolation allowance. This uses
+/// only the layer recipe, so a cached torso need not refit its ribbon.
+pub(super) fn baldric_cloak_reservation(overlay: f32) -> f32 {
+    baldric_fit_clearance(overlay) + 0.006
+}
 pub(super) const EMBLEM_SURFACE_OFFSET: f32 = 0.022;
 pub(super) const EMBLEM_FIELD_OFFSET: f32 = 0.026;
 

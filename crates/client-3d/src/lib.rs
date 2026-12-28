@@ -41,6 +41,7 @@ pub struct FrameStart(pub Option<(u64, u32)>);
 mod autoplay;
 mod bestiary;
 mod cave;
+mod charts;
 mod chrome;
 mod creatures;
 mod cursor;

@@ -8648,3 +8648,503 @@ fn signature_touches_finish_their_reach_until_a_delayed_lethal_hit() {
         "touch folded before impact: {premature:?}"
     );
 }
+
+/// Transform actual emitted limb/wing triangles into one actor-local frame.
+fn posed_contact_triangles(world: &World, root: Entity, joint: Entity) -> Vec<[Vec3; 3]> {
+    use bevy::mesh::VertexAttributeValues;
+    let mut frame = Affine3A::IDENTITY;
+    let mut at = joint;
+    while at != root {
+        frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+        at = world.get::<ChildOf>(at).unwrap().parent();
+    }
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut out = Vec::new();
+    let mut stack = vec![(joint, frame)];
+    while let Some((entity, transform)) = stack.pop() {
+        if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("contact witness position format");
+            };
+            let indices: Vec<usize> = mesh
+                .indices()
+                .map(|indices| indices.iter().collect())
+                .unwrap_or_else(|| (0..points.len()).collect());
+            out.extend(
+                indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|ix| ix.map(|i| transform.transform_point3(Vec3::from_array(points[i])))),
+            );
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            for child in children.iter() {
+                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                stack.push((child, transform * local));
+            }
+        }
+    }
+    assert!(
+        !out.is_empty(),
+        "contact witness must include emitted geometry"
+    );
+    out
+}
+
+fn contact_segment_crosses(a: Vec3, b: Vec3, triangle: [Vec3; 3]) -> bool {
+    let dir = b - a;
+    let e1 = triangle[1] - triangle[0];
+    let e2 = triangle[2] - triangle[0];
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let s = a - triangle[0];
+    let u = s.dot(p) / det;
+    let q = s.cross(e1);
+    let v = dir.dot(q) / det;
+    let t = e2.dot(q) / det;
+    let e = 1e-5;
+    u >= -e && v >= -e && u + v <= 1. + e && t >= e && t <= 1. - e
+}
+
+fn posed_surfaces_cross(a: &[[Vec3; 3]], b: &[[Vec3; 3]]) -> bool {
+    let bounds = |t: [Vec3; 3]| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+    let b: Vec<_> = b.iter().map(|&t| (t, bounds(t))).collect();
+    a.iter().any(|&a| {
+        let (lo, hi) = bounds(a);
+        b.iter().any(|&(b, (min, max))| {
+            lo.cmple(max).all()
+                && min.cmple(hi).all()
+                && (0..3).any(|i| {
+                    contact_segment_crosses(a[i], a[(i + 1) % 3], b)
+                        || contact_segment_crosses(b[i], b[(i + 1) % 3], a)
+                })
+        })
+    })
+}
+
+#[test]
+fn dungeon_fairy_flight_and_landing_keep_hindwings_clear_of_arms() {
+    for (woman, build, armor) in [
+        (true, 0, false),
+        (true, 1, false),
+        (true, 2, false),
+        (true, 2, true),
+        (false, 1, false),
+        (false, 2, true),
+    ] {
+        let mut look = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        });
+        if armor {
+            let mut gear = Equipment::default();
+            gear.select("plate-mail").unwrap();
+            look = look.equipped(gear);
+        }
+        let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+        {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.set_flight(true, false);
+            anim.advance_flight(1., 0., false);
+        }
+        let crosses = |world: &World| {
+            let rig = world.get::<Rig>(root).unwrap();
+            [(J::ArmL, J::WingTipL), (J::ArmR, J::WingTipR)]
+                .into_iter()
+                .any(|(arm, wing)| {
+                    let arms = posed_contact_triangles(world, root, rig.joint(arm).unwrap());
+                    let wings = posed_contact_triangles(world, root, rig.joint(wing).unwrap());
+                    posed_surfaces_cross(&arms, &wings)
+                })
+        };
+        let mut flight_crossings = 0;
+        for _ in 0..48 {
+            app.update();
+            flight_crossings += usize::from(crosses(app.world()));
+        }
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .set_flight(false, false);
+        let mut landing_crossings = 0;
+        for frame in 0..26 {
+            app.update();
+            if crosses(app.world()) {
+                landing_crossings += 1;
+                let anim = app.world().get::<Anim>(root).unwrap();
+                eprintln!(
+                    "Fairy landing contact: woman={woman} build={build} armor={armor} frame={frame} flight={} time={}",
+                    anim.flight, anim.time
+                );
+            }
+        }
+        assert_eq!(
+            flight_crossings, 0,
+            "woman {woman} build {build} armor {armor}: intersecting flight samples"
+        );
+        assert_eq!(
+            landing_crossings, 0,
+            "woman {woman} build {build} armor {armor}: intersecting landing samples"
+        );
+    }
+}
+
+#[test]
+fn dungeon_platform_poles_clear_the_real_rear_body_and_keep_grip_roles() {
+    // Actual disclosed weapon roots, not cosmetic or preview signature props.
+    // The central straight shaft portions come from the ground prop recipes.
+    let mut failed = Vec::new();
+    for model in [CreatureModel::Drider, CreatureModel::Centaur] {
+        for (woman, build) in [(true, 0), (true, 1), (true, 2), (false, 1)] {
+            for kind in [crate::ItemModel::Spear, crate::ItemModel::Staff] {
+                for side in GripSide::ALL {
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    });
+                    let (mut app, root) = animate_look(look, 8, |_| Vec3::ZERO);
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    let prop =
+                        app.world_mut()
+                            .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+                                let grip =
+                                    world.get::<Rig>(root).unwrap().joint(side.joint()).unwrap();
+                                let mut queue = bevy::ecs::world::CommandQueue::default();
+                                let mut commands = Commands::new(&mut queue, world);
+                                let prop = crate::scene::spawn_held_item(
+                                    &mut commands,
+                                    &mut library,
+                                    &mut meshes,
+                                    grip,
+                                    side,
+                                    kind,
+                                    tor_client_3d_model::ItemSurface::Neutral,
+                                );
+                                queue.apply(world);
+                                prop
+                            });
+                    let travel = Move::for_ability("basic_melee", None);
+                    let sample = |app: &App| {
+                        let world = app.world();
+                        let rig = world.get::<Rig>(root).unwrap();
+                        let body = rig.joint(J::Body).unwrap();
+                        let mut rear = Vec::new();
+                        for child in world.get::<Children>(body).unwrap().iter() {
+                            if world.get::<Mesh3d>(child).is_some() {
+                                rear.extend(posed_contact_triangles(world, root, child));
+                            }
+                        }
+                        assert!(!rear.is_empty(), "rear platform needs actual mesh");
+                        let mut frame = Affine3A::IDENTITY;
+                        let mut at = prop;
+                        while at != root {
+                            frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                            at = world.get::<ChildOf>(at).unwrap().parent();
+                        }
+                        let [a, b] =
+                            [-0.65, 0.43].map(|x| frame.transform_point3(Vec3::new(x, 0.035, 0.)));
+                        let crosses = rear.iter().any(|&t| contact_segment_crosses(a, b, t));
+                        (crosses, (b - a).normalize(), a.y.min(b.y), a, b)
+                    };
+                    let mut crossings = 0;
+                    for i in 0..28 {
+                        {
+                            let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                            if i == 8 {
+                                a.action = Some((travel, 0.1));
+                            }
+                            a.quiet = false;
+                        }
+                        app.update();
+                        let (crosses, axis, floor, butt, tip) = sample(&app);
+                        if crosses {
+                            if crossings == 0 {
+                                let anim = app.world().get::<Anim>(root).unwrap();
+                                eprintln!(
+                                    "{model:?}/{woman}/{build}/{kind:?}/{side:?} first contact frame {i}: axis={axis:?} butt={butt:?} tip={tip:?} floor={floor:.3} action={:?} signature={:?}",
+                                    anim.action, anim.signature_grips
+                                );
+                            }
+                            crossings += 1;
+                        }
+                    }
+                    if crossings != 0 || sample(&app).2 <= 0.15 {
+                        failed.push((model, woman, build, kind, side, crossings, sample(&app).2));
+                    }
+                    let anim = app.world().get::<Anim>(root).unwrap();
+                    assert!(
+                        anim.held_props[side.index()],
+                        "must observe actual held prop"
+                    );
+                    if model == CreatureModel::Drider || side == GripSide::Left {
+                        assert!(
+                            anim.signature_grips[side.index()],
+                            "pole carry must own the real socket"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "shaft clearance failures: {failed:?}");
+}
+
+#[test]
+fn dungeon_drider_pole_carriage_follows_the_disclosed_striking_hand() {
+    use crate::ItemModel::{LongSword, Spear, Staff};
+    for items in [[Spear, LongSword], [LongSword, Staff], [Spear, Staff]] {
+        for striker in GripSide::ALL {
+            let (mut app, root) = animate_look(
+                Look::preview_adjusted(CreatureModel::Drider, 42, |v| {
+                    v.woman = true;
+                    v.build = 2;
+                }),
+                8,
+                |_| Vec3::ZERO,
+            );
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            let props = app
+                .world_mut()
+                .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+                    let hands = GripSide::ALL
+                        .map(|side| world.get::<Rig>(root).unwrap().joint(side.joint()).unwrap());
+                    let mut queue = bevy::ecs::world::CommandQueue::default();
+                    let mut commands = Commands::new(&mut queue, world);
+                    let props = GripSide::ALL.map(|side| {
+                        crate::scene::spawn_held_item(
+                            &mut commands,
+                            &mut library,
+                            &mut meshes,
+                            hands[side.index()],
+                            side,
+                            items[side.index()],
+                            tor_client_3d_model::ItemSurface::Neutral,
+                        )
+                    });
+                    queue.apply(world);
+                    props
+                });
+            let action = Move::Combo(striker == GripSide::Left);
+            let poles = items.map(|item| matches!(item, Spear | Staff));
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.quiet = true;
+                anim.yaw = 0.;
+                anim.action = Some((action, 0.));
+            }
+            let mut witnessed = false;
+            for _ in 0..48 {
+                app.update();
+                let world = app.world();
+                let anim = world.get::<Anim>(root).unwrap();
+                assert_eq!(anim.held_props, [true, true]);
+                assert_eq!(anim.signature_grips, poles);
+                let Some((_, phase)) = anim.action else { break };
+                let rig = world.get::<Rig>(root).unwrap();
+                let body = rig.joint(J::Body).unwrap();
+                let rear: Vec<_> = world
+                    .get::<Children>(body)
+                    .unwrap()
+                    .iter()
+                    .filter(|&child| world.get::<Mesh3d>(child).is_some())
+                    .flat_map(|child| posed_contact_triangles(world, root, child))
+                    .collect();
+                assert!(!rear.is_empty());
+                for side in GripSide::ALL {
+                    if !poles[side.index()] {
+                        continue;
+                    }
+                    let mut frame = Affine3A::IDENTITY;
+                    let mut at = props[side.index()];
+                    while at != root {
+                        frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                        at = world.get::<ChildOf>(at).unwrap().parent();
+                    }
+                    let [butt, tip] =
+                        [-0.65, 0.43].map(|x| frame.transform_point3(Vec3::new(x, 0.035, 0.)));
+                    assert!(
+                        !rear
+                            .iter()
+                            .any(|&tri| contact_segment_crosses(butt, tip, tri)),
+                        "{items:?} {striker:?} {side:?}: phase {phase} crosses rear body"
+                    );
+                    if (phase - action.impact()).abs() < 0.035 {
+                        let axis = (tip - butt).normalize();
+                        if side == striker {
+                            assert!(
+                                axis.z > 0.65,
+                                "{items:?} {striker:?}: active pole not leading {axis:?}"
+                            );
+                        } else {
+                            assert!(
+                                axis.y > 0.85,
+                                "{items:?} {striker:?}: passive pole not upright {axis:?}"
+                            );
+                        }
+                        witnessed = true;
+                    }
+                }
+            }
+            assert!(witnessed, "must sample impact for {items:?}/{striker:?}");
+        }
+    }
+}
+
+#[test]
+fn medusa_shoulder_discs_seat_on_emitted_upper_arm_support() {
+    // The attachment has a separate child root. Compare the actual emitted
+    // scaled arm and its metal detail in the same joint frame.
+    for woman in [false, true] {
+        for build in 0..3 {
+            let native = Look::preview_adjusted(CreatureModel::Medusa, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            for shirt in [false, true] {
+                let mut look = native.clone();
+                if shirt {
+                    look.equipment.select("t-shirt").unwrap();
+                }
+                let (app, root) = animate_look(look.clone(), 0, |_| Vec3::ZERO);
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let b = anatomy::HumanoidBody::resolve(&look).build;
+                for (arm_joint, fore_joint, side) in
+                    [(J::ArmL, J::ForeL, 1.), (J::ArmR, J::ForeR, -1.)]
+                {
+                    let arm = rig.joint(arm_joint).unwrap();
+                    let fore = rig.joint(fore_joint).unwrap();
+                    let children = world.get::<Children>(arm).unwrap();
+                    let mut surface = Vec::new();
+                    let mut attachments = Vec::new();
+                    for child in children.iter() {
+                        if world.get::<Mesh3d>(child).is_some() {
+                            surface.extend(posed_contact_triangles(world, arm, child));
+                        } else if child != fore
+                            && world.get::<Children>(child).is_some_and(|desc| {
+                                desc.iter().any(|c| world.get::<Mesh3d>(c).is_some())
+                            })
+                        {
+                            attachments.push(child);
+                        }
+                    }
+                    assert!(!surface.is_empty(), "actual upper arm support");
+                    // Native Medusa has exactly one separate shoulder disc.
+                    assert_eq!(attachments.len(), 1, "{woman}/{build}/shirt={shirt}/{side}");
+                    let disc = posed_contact_triangles(world, arm, attachments[0]);
+                    let points: Vec<_> = disc.into_iter().flatten().collect();
+                    let normal = Vec3::new(side * 0.6, 0.8, 0.).normalize();
+                    let upper = surface
+                        .iter()
+                        .flatten()
+                        .map(|v| v.dot(normal))
+                        .max_by(f32::total_cmp)
+                        .unwrap();
+                    let lo = points
+                        .iter()
+                        .map(|v| v.dot(normal))
+                        .min_by(f32::total_cmp)
+                        .unwrap();
+                    let hi = points
+                        .iter()
+                        .map(|v| v.dot(normal))
+                        .max_by(f32::total_cmp)
+                        .unwrap();
+                    assert!(
+                        lo < upper && hi > upper + 0.008 * b,
+                        "{woman}/{build}/{shirt}/{side}: disc needs support contact and visible crown"
+                    );
+
+                    // The side-facing and inner-facing portions of the disc
+                    // must tilt away from a flat cap sitting on the joint.
+                    let min = points
+                        .iter()
+                        .min_by(|a, b| (side * a.x).total_cmp(&(side * b.x)))
+                        .unwrap();
+                    let max = points
+                        .iter()
+                        .max_by(|a, b| (side * a.x).total_cmp(&(side * b.x)))
+                        .unwrap();
+                    assert!(
+                        min.y - max.y > 0.018 * b,
+                        "{woman}/{build}/{shirt}/{side}: disc doesn't follow the deltoid"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ranger_mesh_budget_receipt() {
+    for model in [CreatureModel::Goblin, CreatureModel::DarkElf] {
+        for woman in [true, false] {
+            for build in 0..3 {
+                for garment in ["native", "t-shirt", "plate-mail", "hooded-cloak"] {
+                    let mut look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    });
+                    if garment != "native" {
+                        let mut gear = Equipment::default();
+                        gear.select(garment).unwrap();
+                        look = look.equipped(gear);
+                    }
+                    let (mut world, rig, _, meshes) = spawn_one(&look);
+                    let all_ids: Vec<_> = world
+                        .query_filtered::<Entity, With<Mesh3d>>()
+                        .iter(&world)
+                        .collect();
+                    let sum = |ids: &[Entity]| {
+                        let mut result = [0usize; 3];
+                        for id in ids {
+                            if let Some(mesh) = world.get::<Mesh3d>(*id) {
+                                let mesh = meshes.get(&mesh.0).unwrap();
+                                result[0] += mesh.count_vertices();
+                                result[1] +=
+                                    mesh.indices().map_or(mesh.count_vertices(), |i| i.len());
+                                result[2] += 1;
+                            }
+                        }
+                        result
+                    };
+                    let fore = [J::ForeL, J::ForeR]
+                        .into_iter()
+                        .zip([J::HandL, J::HandR])
+                        .flat_map(|(joint, hand)| {
+                            let hand = rig.joint(hand).unwrap();
+                            let mut ids = vec![rig.joint(joint).unwrap()];
+                            let mut next = 0;
+                            while next < ids.len() {
+                                if let Some(children) = world.get::<Children>(ids[next]) {
+                                    ids.extend(children.iter().filter(|child| *child != hand));
+                                }
+                                next += 1;
+                            }
+                            ids
+                        })
+                        .collect::<Vec<_>>();
+                    let arms = sum(&fore);
+                    let all = sum(&all_ids);
+                    println!("ranger_budget {model:?} {woman} {build} {garment} fore={arms:?} full={all:?}");
+                    // A fitted binding shares the two forearm material groups
+                    // rather than adding standalone meshes on each arm.
+                    let max_parts = if matches!(garment, "native" | "hooded-cloak") { 4 } else { 2 };
+                    assert!(arms[2] > 0 && arms[2] <= max_parts && all[2] > arms[2],
+                        "{model:?}/{woman}/{build}/{garment}: forearm part budget {arms:?}");
+                    assert!(arms[1] < 52_000,
+                        "{model:?}/{woman}/{build}/{garment}: forearm index budget {arms:?}");
+                }
+            }
+        }
+    }
+}

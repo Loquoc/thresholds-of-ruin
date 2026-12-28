@@ -291,6 +291,71 @@ fn an_elevated_hostiles_click_attacks_its_exact_target_instead_of_moving() {
 }
 
 #[test]
+fn a_step_while_caught_in_a_bear_trap_never_becomes_a_bump_attack() {
+    let mut snapshot = super::projection::state().reset_snapshot().unwrap();
+    snapshot.has_control = true;
+    snapshot.readiness.admission = true;
+    let o = &mut Arc::make_mut(&mut snapshot.state).observation;
+    let foe = o.visible_actors[0].id;
+    o.visible_actors[0].position = Position {
+        x: o.position.x + 1,
+        ..o.position
+    };
+    let combat = o.combat.as_mut().unwrap();
+    combat.actors.push(CombatActorView {
+        actor: foe,
+        hostile: true,
+        allied: false,
+        injury: Injury::Healthy,
+    });
+    for phase in [ConditionPhase::Protection, ConditionPhase::Active] {
+        let mut trial = snapshot.clone();
+        let o = &mut Arc::make_mut(&mut trial.state).observation;
+        let mut stats = tor_client_common::test_support::stats();
+        stats.conditions.push(PersonalCondition {
+            condition: ContentRef {
+                id: "rogue.bear_trap".into(),
+                name: "Bear trap".into(),
+            },
+            phase,
+            remaining_ticks: (phase == ConditionPhase::Protection).then_some(1),
+            appearance: EffectAppearance::StatusIndicator,
+            cue: EffectCue::Status,
+        });
+        o.combat.as_mut().unwrap().own_stats = Some(stats);
+        let state = ClientState::from_snapshot(trial).unwrap();
+        let request = request_from(
+            &state,
+            &state.reply_context(),
+            tor_client_3d_model::Cmd::Move(Direction::East),
+        )
+        .unwrap();
+        let Request::Command {
+            command: Command::Act { action, .. },
+            ..
+        } = request
+        else {
+            panic!("expected physical action")
+        };
+        if phase == ConditionPhase::Active {
+            assert!(
+                matches!(
+                    action,
+                    Action::Move {
+                        direction: Direction::East
+                    }
+                ),
+                "Spent an attack instead of struggling free"
+            );
+        } else {
+            assert!(
+                matches!(action, Action::UseAbility { invocation: AbilityInvocation { aim: AbilityAim::ActorTarget { target }, .. }, .. } if target == foe)
+            );
+        }
+    }
+}
+
+#[test]
 fn moving_into_a_visible_upper_body_attacks_only_when_own_body_overlaps() {
     let mut snapshot = super::projection::state().reset_snapshot().unwrap();
     snapshot.has_control = true;

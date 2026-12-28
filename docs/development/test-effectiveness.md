@@ -3870,3 +3870,202 @@ second screenshot showed specks on slanted posts. It now tries both.
 Two paint tests were stale after that fix. They assumed one enlarged triangle
 under each exact one, and the paint now runs in strips along outer edges. They
 still require all of it to go down before any exact triangle.
+
+## Check the item after a journey and the picture before the next tap
+
+**Graphical input.** The maintainer saw a tap on a distant item end in a
+walk without a pickup. Checking the final square alone missed that defect.
+The [sprite process tests](../../crates/client-sprite/scripts/test_sprite_process.py)
+tap the potion, inspect the pack and reopen the adventure. Travelling to
+the same place from the map leaves the potion on the floor. A creature
+appearing on arrival also stops the follow-up. An independent observer
+checks the time spent and what the player actually carries.
+
+In Sunken Wilds, collecting the food near camp left a potion partly
+covered by the objective. Tapping the visible bottle opened the journal.
+The process test follows that exact route with touch controls and checks
+for a walk, a reach and a potion in the pack. A separate drawing test
+checks mouse and touch layouts with both a creature and an item on the
+square. Tapping the moved caption must still open the journal.
+
+Delaying just the picture exposed another failure. The turn could finish
+and input could reopen while the previous floor was still on screen.
+Holding the actual observation past the waiting notice tests this gap.
+The client now waits for that picture before resolving a pickup or accepting
+the next step. Releasing the delayed reply must restore control and spend
+each intended action once. This test covers a live connection. It cannot
+establish the outcome of an unanswered action after a disconnect.
+
+## Measure motion between cells
+
+An animated walk cycle can pass a pose check while the player stays put
+and the field jumps several cells. The [travel tests](../../crates/client-sprite/scripts/travel_cases.py)
+track a doorway during a seven-step pickup, a kestrel moved by another
+player and a pillar beside the camp. The pillar must follow the two legs
+of a turn, including the diagonal. Every crossed cell needs multiple
+distinct positions. The tests verify the endpoints and the actual turns.
+Smaller tests cover delayed frames, simultaneous movement, the small map
+and changes in lighting. The [capture suite](../../scripts/test_capture_process.py)
+checks the pixels used to measure travel. It compares complete RGB rows,
+including a mix of filtered and unfiltered rows, and rejects short,
+overlong, truncated and trailing data. The decoder check runs without a
+window alongside the ASCII test that compares a saved frame to the display.
+
+Two 36-step returns through a corridor with two bends reproduced a full
+cell jump on the final frame. One uses an independent observer. The other
+resumes a local save and checks each recorded step. Compare the stair and
+player positions at every presentation, including points inside the last
+cell, and compare the brightness of the same two floors at a distance
+and on approach. A slow or late draw must preserve the same relationship
+between wall light and the distance walked.
+
+The [host connection test](../../crates/server/tests/it/host.rs) caught
+an extra query on each of five steps when the host began sending pictures
+on its own. A final ordered request exposes duplicates that could replace
+the pickup's input context. Resumed walks of one and seven cells also
+check a single pickup and the next deliberate step in the save.
+The [host tests](../../crates/server/src/run_tests.rs) compare how many
+times the engine builds a full picture with and without step updates.
+Building each one again for the immediate hazard check added five extra
+pictures to the same five-step route. Both modes must do the same amount
+of work to build those pictures.
+
+Two more runs use the same destination in Peaceful Menagerie. The
+sprite tests count the alternating strides on screen and compare them
+to the observer's completed steps. In the blocked case the last line
+of narration mentioned losing sight of a yeti. The missing explanation
+for stopping reproduced in the running game, in the map interaction
+and in the field state. The game now reports the blocked path when
+control returns and keeps the other message in the journal.
+
+## Match the appearance the player can see
+
+In Mob Arena the two sentinels and the arcanist previously had named
+models but no public artwork in the scenario. The
+[ordinary character check](../../scripts/test_creature_process.py)
+verifies the three public assets and their inclusion in the palette.
+The sprite check examines the uniforms, hostile markers and the
+inspected ally's portrait. In a second copy the palette still contains
+the artwork but the actors omit their appearance. The same names and
+factions must produce only the individual fallback clothing. This
+keeps the original disclosure check independent of the new art.
+
+## Verify what a tap spent
+
+The [archery tests](../../crates/client-sprite/scripts/bow_cases.py) use an
+independent observer and the saved action history. They check the exact
+projectile bearing, ammunition count and unchanged position after a tap.
+Choosing a quiver and backing out of a picker must cost nothing. Weapon
+swaps must take the expected turns, including when a curse prevents
+removal. Without arrows the hero must stay put and keep the bow.
+Inspection checks include returning to a drawn bow, reading the presented
+card without taking a turn and seeing the pickup confirmation when the
+field has moved beneath a stationary pointer.
+
+One range test places the only arrows at inventory row 129. The shot,
+quiver and manual aim must reach them after an empty scan of 128 rows.
+Cancelling an aim must leave the arrows and the turn alone.
+The [Windows touch tests](../../crates/client-sprite/scripts/touch_cases.py)
+use native contacts over a verified game window. A held finger must
+preview the same creature that lifting it inspects, even with a keyboard
+cursor on another tile. After a touch, moving the mouse and pausing
+before clicking must use its new position. The observer and action
+history distinguish free inspection from a shot.
+
+The shared connection also serves the 3D client. Its [scene tests](../../crates/client-3d/src/scene/tests.rs)
+delay an attack after a pursuit. The temporary message must clear when
+the attack succeeds, or pursuit can send a second attack. A real refusal
+must remain visible. The [native 3D checks](../../crates/client-3d/scripts/test_client_process.py)
+delay a queued pickup over a live connection.
+
+A map page can reach the window between pressing and releasing a
+button. The [Windows and X11 checks](../../crates/client-sprite/scripts/test_sprite_process.py)
+hold the first map page until the mouse is down. The stairs must appear
+before release. A press on Map must still open the map. A press on a
+zoomed map must inspect the original square without taking a turn.
+The [input checks](../../crates/client-sprite/src/ui.rs) also move the
+map under the press. Releasing over a different square must do nothing.
+Background training and detection pages must leave a first keypress and
+the player's position in an unrelated menu alone.
+
+A player who spent twelve seconds reading the journal could open Magic
+Detection and see no signs. The connection had counted that time against
+a ten-second request that began only when the player chose the reading.
+The [connection tests](../../crates/client-common/src/connection_tests.rs)
+account for a cancelled read before a new picture or chart request.
+Waiting on a request that already exists must still consume its budget.
+If input interrupts a palette write, resuming it must respect that same
+deadline before sending any new request.
+The [sprite process test](../../crates/client-sprite/scripts/test_sprite_process.py)
+keeps the journal open for twelve seconds, checks the first sign and
+then reads all 1,024 marks on a separate map without spending a turn.
+
+In Peaceful Menagerie the native checks send the player to the same
+floor tile with two seeds. Seed 7 reaches the tile in twelve steps.
+With seed 42 a jabberwock blocks the third step. A passive relay counts
+the player's moves on the game connection and checks the destination,
+step count and outcome against the server's final travel report. A second
+client would ask for extra views and map pages during the timed walk.
+The check requires the player to animate every move, stop on the right
+tile and keep moving through consecutive steps. It checks that wandering
+creatures also move without pauses between chained steps. The 3D journal check
+renames a place on the map, saves a note with F5, reads both back with
+Ctrl+P and opens the charts with F11 without moving the player.
+
+## Confirm delayed saves
+
+A refused action and a delayed save have different outcomes. The
+[archery check](../../crates/client-sprite/scripts/bow_cases.py) holds
+the real writer after a wait. A separate save confirms it is overdue.
+The first warning comes before any shot. Keep the warning visible
+without abandoning a bow choice or pending pickup. A matching
+refusal after the click must explain that the shot could not start. An
+observer checks the time and ammunition before release. After the
+writer catches up, one new click must fire the chosen spare arrow.
+The saved record must contain exactly one wait and one launch.
+A refusal during a fetch also cancels the pending pickup.
+
+A storage warning arriving between weapon removal and execution used to
+interrupt an admitted swap. The relay test verifies both paid actions.
+Replaying the earlier warning verbatim tested a different case. Its old
+cursor required a fresh snapshot and correctly stopped the swap. A pair
+of tests now checks both contexts. The observer confirms removal and the
+test finishes saving it before releasing the interrupted stream. This
+isolates the warning from a genuine second-turn refusal on a slow disk.
+Cancelling in the same interval must leave just the admitted action. A
+separate test delays the reply to manual aiming until the menu is open.
+It must leave the menu in place and spend no arrow. The
+[3D scene tests](../../crates/client-3d/src/scene/tests.rs) check that
+a warning during a delayed attack cannot produce a second blow. A refusal
+stops pursuit even when the creature remains in reach.
+
+The Windows close check holds the real save writer after a turn and waits
+for the server's queued-save reply. It then releases the writer and checks
+for a later acknowledgement, a clean process exit and an unchanged turn.
+The [connection checks](../../crates/client-common/tests/it/recovery.rs)
+use identical error text for different outcomes. Only the matching
+queued-save code permits another durability check. An ordinary close
+and a storage failure keep their original behavior.
+
+## Check that the tablet leaves the saving screen
+
+On a Fire tablet, **Save and quit** once left a frozen saving screen even
+though the next cold start restored the Amulet. A successful reload alone
+would have missed the failure. The Android entry point now follows the 3D
+client's exit path once the save and private host have closed. The
+[child process test](../../crates/client-sprite/src/android_exit.rs)
+uses buffered output to detect normal process cleanup and checks both exit
+statuses. It cannot reproduce a specific graphics driver stall.
+
+The native game test switches adventures, picks up a potion, selects **Save
+and quit**, waits for process exit and reopens both saves. On a tablet,
+also switch away from the map and back, then repeat the quit and relaunch
+with more than one adventure in the same session. Check that the original
+process disappears before reopening the app. A forced stop would mask the
+failure.
+
+To check **Continue**, load the older of two adventures and quit without
+spending a turn. Reopen the client and check the time and inventory after
+continuing. Save modification times alone identified the wrong game in
+this case. A rendering test checks that changing the selected adventure's
+name or seed also changes the Continue button.
