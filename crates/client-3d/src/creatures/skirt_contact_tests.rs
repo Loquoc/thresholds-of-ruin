@@ -1099,6 +1099,107 @@ fn wraith_shroud_covers_legs_and_boot_shafts_during_travel() {
 }
 
 #[test]
+fn closed_shroud_covers_actual_thighs_during_stationary_reactions() {
+    let mut failures = Vec::new();
+    let mut fixtures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            for dodge in [false, true] {
+                fixtures.push((woman, build, dodge, 42));
+            }
+        }
+    }
+    // Keep the strongest original witness's appearance but reverse its
+    // animation seed, exercising the opposite leading foot.
+    fixtures.push((true, 1, true, 17));
+    for (woman, build, dodge, seed) in fixtures {
+        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+            v.hair = 2;
+        });
+        let (mut world, root) = spawn_fixture(&look, seed);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut peak = 0.0_f32;
+        let mut worst = (0, 0, 0.0, 0.0);
+        let mut samples = 0;
+        let mut rest = 0.0_f32;
+        for tick in 0..=42 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if tick == 12 {
+                let mut anim = world.get_mut::<Anim>(root).unwrap();
+                if dodge {
+                    anim.miss(0.0);
+                } else {
+                    anim.hit(0.0);
+                }
+            }
+            advance.run(&mut world);
+            let handoff = woman && build == 1 && dodge && (30..=38).contains(&tick);
+            if !handoff && ![8, 14, 17, 20, 22, 25, 30, 34, 41].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let inverse = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let body: Vec<_> = [J::LegL, J::LegR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                .collect();
+            let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+            assert!(body.len() > 100 && cloth.len() > 100);
+            // Actual rendered surfaces, from front and oblique side
+            // directions. The closed upper skirt is distinct from
+            // intentionally ragged holes below the knee.
+            for angle in [-90_i32, -45, 0, 45, 90] {
+                let rot = Quat::from_rotation_y((angle as f32).to_radians());
+                let rotate = |faces: &[[Vec3; 3]]| {
+                    faces
+                        .iter()
+                        .map(|face| face.map(|p| rot * p))
+                        .collect::<Vec<_>>()
+                };
+                let body = rotate(&body);
+                let cloth = rotate(&cloth);
+                for xi in [-18, -15, -12, -9, -6, -3, 3, 6, 9, 12, 15, 18] {
+                    for yi in [-7, -10, -13, -16, -19, -22, -25, -28, -31] {
+                        let x = xi as f32 * 0.01 + 0.0003;
+                        let y = yi as f32 * 0.01 + 0.0004;
+                        let Some(leg) = front_depth(&body, x, y).filter(|z| *z > 0.) else {
+                            continue;
+                        };
+                        let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.) else {
+                            continue;
+                        };
+                        samples += 1;
+                        let protrusion = leg - skirt;
+                        if tick < 12 {
+                            rest = rest.max(protrusion);
+                        } else if protrusion > peak {
+                            peak = protrusion;
+                            worst = (tick, angle, x, y);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(samples > 500);
+        println!("woman={woman} build={build} dodge={dodge} seed={seed} rest={rest:.4} peak={peak:.4} worst={worst:?} samples={samples}");
+        if peak > 0.015_f32.max(rest + 0.004) {
+            failures.push(format!("woman={woman} build={build} dodge={dodge} seed={seed}: rest={rest:.4}, peak={peak:.4}, worst={worst:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn wraith_shin_relief_tracks_current_pose_while_settling_from_stride_or_idle() {
     for moving in [false, true] {
         let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {

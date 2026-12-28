@@ -91,9 +91,9 @@ struct Pose {
     /// Fraction of each hand already occupied by a resting gesture this frame.
     /// Action and contact solves are independent of this idle-only budget.
     idle_hand_claim: [f32; 2],
-    /// A lower-body action solve owns the posed legs even without travel.
+    /// An active lower-body solve owns the posed legs even without travel.
     /// Fitted clothing must follow those already-interpolated landmarks.
-    action_leg_support: bool,
+    posed_leg_support: bool,
 }
 
 impl Pose {
@@ -102,7 +102,7 @@ impl Pose {
             rot: [Quat::IDENTITY; JOINTS],
             off: [Vec3::ZERO; JOINTS],
             idle_hand_claim: [0.; 2],
-            action_leg_support: false,
+            posed_leg_support: false,
         }
     }
     fn claim_idle_hand(&mut self, side: GripSide, weight: f32) {
@@ -1035,9 +1035,9 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
-        // The grounded action solver already eases the actual leg pose.
+        // Grounded actions and reactions already ease the actual leg pose.
         // Do not fade that contact a second time with locomotion speed.
-        let cloth_motion = if pose.action_leg_support {
+        let cloth_motion = if pose.posed_leg_support {
             1.0
         } else {
             cloth_travel
@@ -2502,7 +2502,7 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
 
 fn grounded_jump(p: &mut Pose, rig: &Rig, t: f32, base_y: f32) {
     let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
-    p.action_leg_support = weight > 0.0;
+    p.posed_leg_support |= weight > 0.0;
     // The body drops into the crouch, springs and flies; the feet stay
     // planted until takeoff and tuck beneath it in the air.
     let (gather, rise, tuck) = jump_profile(t);
@@ -2552,7 +2552,7 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
     }
     // This path solves the grounded action's leg contacts. Cues that
     // preserve the standing or fading-walk pose return above instead.
-    p.action_leg_support = weight > 0.0 || (m == Move::Strike && a.strike_entry.is_some());
+    p.posed_leg_support |= weight > 0.0 || (m == Move::Strike && a.strike_entry.is_some());
     let walking = biped_walk_contacts(rig, a);
     if matches!(m, Move::Step | Move::Mend) {
         let (mut planned, foot_angle) = if m == Move::Mend {
@@ -7121,7 +7121,10 @@ mod support_tests {
                 a.held_props[GripSide::Left.index()] = left_busy;
                 let mut p = Pose::new();
                 // A composed resting hand on the hip, not a neutral rig.
-                p.r(J::ArmL, Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19));
+                p.r(
+                    J::ArmL,
+                    Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19),
+                );
                 p.r(J::ForeL, fwd(1.35));
                 p.r(J::HandL, Quat::from_rotation_z(0.55));
                 p.r(J::ArmR, fwd(0.7));
@@ -7134,7 +7137,8 @@ mod support_tests {
                 if left_busy {
                     assert_eq!(p.rot, resting, "occupied palm leaves the pose unchanged");
                 }
-                let wrist = rig.rest[arm] + p.off[arm]
+                let wrist = rig.rest[arm]
+                    + p.off[arm]
                     + p.rot[arm] * (rig.rest[fore] + p.rot[fore] * rig.rest[hand]);
                 let orientation = p.rot[arm] * p.rot[fore] * p.rot[hand];
                 (wrist, orientation)
