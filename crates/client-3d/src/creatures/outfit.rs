@@ -139,8 +139,16 @@ pub(crate) struct Shoes {
     pub straps: f32,
 }
 
+/// Material belongs to the footwear recipe, independently of the leg armor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BootMaterial {
+    Soft,
+    Plate,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Boots {
+    pub material: BootMaterial,
     /// Authored leather/metal or a wearer-owned anatomy pigment.
     pub color: Pigment,
     /// Knee-high rather than mid-calf.

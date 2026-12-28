@@ -132,17 +132,23 @@ pub(super) fn boot(p: &mut Parts, f: &Figure, side: f32) {
         build: 1.59,
         heeled: e.footwear().is_some_and(|kind| kind.heeled()),
     };
+    let material = f.boots.map_or(BootMaterial::Soft, |boot| boot.material);
+    let finish = f
+        .look
+        .livery
+        .and_then(|dye| dye.metal)
+        .filter(|_| material == BootMaterial::Plate);
     if let Some(kind) = e.footwear() {
         let (color, trim) = kind.colors(e.finishes.feet);
         equipment_footwear::emit_foot(p, kind, last, color, trim);
     } else {
-        boot_parts::emit(p, last, f.boot);
+        boot_parts::emit_with_material(p, last, f.boot, material, finish);
     }
     // A long metatarsus occupies the gap from the hock to the shoe opening.
     let instep = V::new(side * 0.026, -0.287 - BootLast::FLOOR, 0.117);
     fit(p, |v| v + instep);
     tube(
-        &mut p.satin,
+        boot_parts::material_surface(p, material, finish),
         &[V::Y * 0.014, instep * 0.52, instep],
         &[(0.075, 0.076), (0.068, 0.073), (0.079, 0.081)],
         f.boot,

@@ -266,6 +266,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.pouch = Some(Pouch { color: LEATHER });
             o.belt = true;
             o.feet = Feet::Boots(Boots {
+                material: BootMaterial::Soft,
                 color: Pigment::Fixed(hide),
                 tall: true,
                 heel: l.v.woman,
@@ -300,6 +301,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             } else {
                 o.legs = Legs::Fitted(Pigment::Fixed(evergreen * 0.79));
                 o.feet = Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(hide),
                     tall: false,
                     heel: false,
@@ -468,6 +470,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Troll => Feet::Bare(Pigment::Skin(0.88)),
         Style::Nymph => Feet::Bare(Pigment::Skin(1.0)),
         _ => Feet::Boots(Boots {
+            material: if style == Style::Sentinel {
+                BootMaterial::Plate
+            } else {
+                BootMaterial::Soft
+            },
             color: match style {
                 Style::Guardian => Pigment::Skin(0.85),
                 Style::Yeti => Pigment::Skin(1.0),

@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
     let fem = l.v.woman;
     let plain_boots = Boots {
+        material: BootMaterial::Soft,
         color: Pigment::Fixed(LEATHER * 0.75),
         tall: false,
         heel: false,
@@ -48,6 +49,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 }),
                 legs: Legs::Trousers(Vec3::new(0.3, 0.2, 0.12)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(LEATHER * 1.05),
                     tall: true,
                     heel: false,
@@ -154,6 +156,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 hands: Pigment::Fixed(LEATHER),
                 legs: Legs::Trousers(Vec3::new(0.22, 0.2, 0.15)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(LEATHER * 0.7),
                     tall: true,
                     heel: fem,
@@ -236,6 +239,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
             hands: Pigment::Fixed(STEEL),
             legs: Legs::Plate,
             feet: Feet::Boots(Boots {
+                material: BootMaterial::Plate,
                 color: Pigment::Fixed(STEEL),
                 tall: false,
                 heel: false,
@@ -284,6 +288,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 hands: Pigment::Skin(1.0),
                 legs: Legs::Fitted(Pigment::Fixed(DARK * 2.0)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(DARK * 1.6),
                     tall: false,
                     heel: fem,
@@ -433,6 +438,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 hands: Pigment::Skin(1.0),
                 legs: Legs::Fitted(Pigment::Fixed(DARK * 2.2)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(LEATHER * 0.7),
                     tall: false,
                     heel: fem,
@@ -523,6 +529,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     ..Skirt::PLAIN
                 }),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(black * 1.4),
                     tall: true,
                     heel: fem,
@@ -910,6 +917,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     ..Skirt::PLAIN
                 }),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(velvet * 1.4),
                     tall: true,
                     heel: fem,

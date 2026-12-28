@@ -14,6 +14,41 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
     if !dresses(look) {
         return outfit;
     }
+    let lining = dye.secondary.map(rgb);
+    let trim = dye.trim.map(rgb);
+    let leather = dye.leather.map(rgb);
+    // Resolve the preset before composition replaces the boots or leg
+    // armor. Captured footwear carries an independent item finish.
+    match &mut outfit.feet {
+        Feet::Boots(Boots {
+            material,
+            color: Pigment::Fixed(color),
+            ..
+        }) => {
+            let finish = if *material == BootMaterial::Plate {
+                dye.metal.map(metal)
+            } else {
+                leather
+            };
+            *color = finish.unwrap_or(*color);
+        }
+        Feet::Shoes(shoes) => {
+            // Only the straps and sole of a sandal take this pigment.
+            let finish = match look.wardrobe {
+                Wardrobe::Maiden | Wardrobe::Witch => leather,
+                Wardrobe::Princess => lining,
+                Wardrobe::Goddess
+                | Wardrobe::Pharaoh
+                | Wardrobe::Genie
+                | Wardrobe::Juliet
+                | Wardrobe::RoyalPrincess
+                | Wardrobe::RoyalBride => trim,
+                _ => None,
+            };
+            shoes.color = finish.unwrap_or(shoes.color);
+        }
+        Feet::Bare(_) | Feet::Boots(_) => {}
+    }
     if look.style == Style::Sentinel && look.outfit.is_none() {
         // Replacing articulated plate exposes the tunic at the arms. A
         // separately equipped shirt still replaces this base in composition.
@@ -27,9 +62,6 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         return outfit;
     }
     let field = dye.primary.map(rgb);
-    let lining = dye.secondary.map(rgb);
-    let trim = dye.trim.map(rgb);
-    let leather = dye.leather.map(rgb);
     let accents = trim.or(lining);
     // Retain pale bridal satin and use the house colors on the brocade,
     // contrast lining and stones. A vampire's velvet stays shadowed.
@@ -180,37 +212,6 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
     }
     tint(&mut outfit.details.shoulder_discs, trim);
     tint(&mut outfit.details.sleeve_tatters, cloth);
-    // Resolve the preset before composition replaces the boots or leg
-    // armor. Captured footwear carries an independent item finish.
-    match &mut outfit.feet {
-        Feet::Boots(Boots {
-            color: Pigment::Fixed(color),
-            ..
-        }) => {
-            let finish = if outfit.legs == Legs::Plate {
-                dye.metal.map(metal)
-            } else {
-                leather
-            };
-            *color = finish.unwrap_or(*color);
-        }
-        Feet::Shoes(shoes) => {
-            // Only the straps and sole of a sandal take this pigment.
-            let finish = match look.wardrobe {
-                Wardrobe::Maiden | Wardrobe::Witch => leather,
-                Wardrobe::Princess => lining,
-                Wardrobe::Goddess
-                | Wardrobe::Pharaoh
-                | Wardrobe::Genie
-                | Wardrobe::Juliet
-                | Wardrobe::RoyalPrincess
-                | Wardrobe::RoyalBride => trim,
-                _ => None,
-            };
-            shoes.color = finish.unwrap_or(shoes.color);
-        }
-        Feet::Bare(_) | Feet::Boots(_) => {}
-    }
     if let Pigment::Fixed(color) = &mut outfit.hands {
         *color = if outfit.arms == Arms::Plate {
             dye.metal.map(metal)

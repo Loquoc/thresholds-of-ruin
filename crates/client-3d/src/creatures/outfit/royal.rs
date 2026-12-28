@@ -177,6 +177,7 @@ pub(super) fn groom(wearer: &Look) -> Outfit {
         cuffs: None,
         legs: Legs::Trousers(NAVY),
         feet: Feet::Boots(Boots {
+            material: BootMaterial::Soft,
             color: Pigment::Fixed(NAVY * 0.50),
             tall: true,
             heel: false,

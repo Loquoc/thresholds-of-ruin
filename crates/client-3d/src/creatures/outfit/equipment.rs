@@ -459,6 +459,7 @@ impl Equipment {
         }
         if let Some(item) = self.feet {
             base.feet = Feet::Boots(Boots {
+                material: BootMaterial::Soft,
                 color: Pigment::Fixed(
                     self.finishes
                         .feet
@@ -472,6 +473,7 @@ impl Equipment {
             });
             if let FootItem::Appearance(kind) = item {
                 base.feet = Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(kind.colors(self.finishes.feet).0),
                     tall: false,
                     heel: kind.heeled(),

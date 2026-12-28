@@ -6223,6 +6223,7 @@ fn low_shoes_do_not_create_boot_shafts_on_fitted_legs() {
                     let original = surface_signature(joint_surface_samples(&wearer, J::ShinL));
                     let mut booted = wearer.clone();
                     booted.outfit.as_mut().unwrap().feet = outfit::Feet::Boots(outfit::Boots {
+                        material: outfit::BootMaterial::Soft,
                         color: outfit::Pigment::Fixed(shoe_color),
                         tall: false,
                         heel: woman,

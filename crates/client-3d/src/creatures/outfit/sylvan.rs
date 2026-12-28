@@ -30,6 +30,7 @@ pub(super) fn duelist(wearer: &Look) -> Outfit {
         }),
         legs: Legs::Trousers(dark),
         feet: Feet::Boots(Boots {
+            material: BootMaterial::Soft,
             color: Pigment::Fixed(dark),
             tall: true,
             heel: true,
