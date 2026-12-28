@@ -49,6 +49,11 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         }
         Feet::Bare(_) | Feet::Boots(_) => {}
     }
+    match &mut outfit.hands {
+        Handwear::Plate(color) => *color = dye.metal.map(metal).unwrap_or(*color),
+        Handwear::Soft(color) => *color = leather.unwrap_or(*color),
+        Handwear::Bare(_) => {}
+    }
     if look.style == Style::Sentinel && look.outfit.is_none() {
         // Replacing articulated plate exposes the tunic at the arms. A
         // separately equipped shirt still replaces this base in composition.
@@ -212,14 +217,6 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
     }
     tint(&mut outfit.details.shoulder_discs, trim);
     tint(&mut outfit.details.sleeve_tatters, cloth);
-    if let Pigment::Fixed(color) = &mut outfit.hands {
-        *color = if outfit.arms == Arms::Plate {
-            dye.metal.map(metal)
-        } else {
-            leather
-        }
-        .unwrap_or(*color);
-    }
     if let Some(pouch) = &mut outfit.pouch {
         pouch.color = leather.unwrap_or(pouch.color);
     }
@@ -444,7 +441,7 @@ mod tests {
                     outfit.skirt.map(|s| (s.length, s.split, s.fullness)),
                     native.skirt.map(|s| (s.length, s.split, s.fullness))
                 );
-                if matches!(native.hands, Pigment::Skin(_)) {
+                if matches!(native.hands, Handwear::Bare(_)) {
                     assert_eq!(outfit.hands, native.hands);
                 }
                 assert_eq!(
@@ -636,9 +633,9 @@ mod tests {
             let worn = Outfit::worn(&wearer.clone().equipped(gear));
             assert_eq!(
                 worn.hands,
-                Pigment::Fixed(gloves.dyed_color(gear.finishes.hands))
+                Handwear::Soft(gloves.dyed_color(gear.finishes.hands))
             );
-            assert_ne!(worn.hands, Pigment::Fixed(gloves.color()));
+            assert_ne!(worn.hands, Handwear::Soft(gloves.color()));
         }
         for boots in FootwearAppearance::ALL {
             let mut gear = Equipment::default();

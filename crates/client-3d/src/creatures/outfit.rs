@@ -39,6 +39,23 @@ impl Pigment {
     }
 }
 
+/// Hand-slot ownership and finish are independent of the arm armor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Handwear {
+    Bare(f32),
+    Soft(Vec3),
+    Plate(Vec3),
+}
+
+impl Handwear {
+    pub fn resolve(self, skin: Vec3) -> Vec3 {
+        match self {
+            Self::Bare(shade) => skin * shade,
+            Self::Soft(color) | Self::Plate(color) => color,
+        }
+    }
+}
+
 /// What covers the arms below the shoulder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Arms {
@@ -1139,7 +1156,7 @@ pub(crate) struct Outfit {
     pub baldric: Option<Baldric>,
     pub arms: Arms,
     pub cuffs: Option<Vec3>,
-    pub hands: Pigment,
+    pub hands: Handwear,
     pub legs: Legs,
     pub feet: Feet,
     pub outer: Option<Outer>,
@@ -1349,7 +1366,7 @@ impl Outfit {
             baldric: None,
             arms: Arms::Bare,
             cuffs: None,
-            hands: Pigment::Skin(1.0),
+            hands: Handwear::Bare(1.0),
             legs: Legs::Bare(Pigment::Skin(1.0)),
             feet: Feet::Bare(Pigment::Skin(1.0)),
             outer: None,

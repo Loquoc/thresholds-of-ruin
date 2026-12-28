@@ -197,18 +197,21 @@ mod stone_tests {
 /// wrapped across. `side` is +1 for the left hand, -1 for the right; `b`
 /// scales it with the body.
 pub(super) fn fist(p: &mut Parts, at: Vec3, side: f32, b: f32, color: Vec3) {
+    fist_surface(&mut p.matte, at, side, b, color);
+}
+
+pub(super) fn fist_surface(surface: &mut Builder, at: Vec3, side: f32, b: f32, color: Vec3) {
     // The arm hangs with the palm toward the thigh (toward -side on x):
     // the knuckles run front to back, the fingers curl in toward the body,
     // and the thumb sits at the front, wrapping over them.
     let inward = -side;
-    p.matte
-        .blob(at, Vec3::new(0.03, 0.05, 0.044) * b, 2, 0.0, color);
+    surface.blob(at, Vec3::new(0.03, 0.05, 0.044) * b, 2, 0.0, color);
     for k in 0..4 {
         let z = (1.5 - k as f32) * 0.019 * b;
         let knuckle = at + Vec3::new(side * 0.004, -0.036 * b, z);
         let r = (0.0115 - k as f32 * 0.0008) * b;
         rounded_digit(
-            &mut p.matte,
+            surface,
             &fist_finger_path(knuckle, at, inward, b),
             &[(r, r), (r, r), (r * 0.95, r * 0.95), (r * 0.8, r * 0.8)],
             color * (0.97 - k as f32 * 0.01),
@@ -216,7 +219,7 @@ pub(super) fn fist(p: &mut Parts, at: Vec3, side: f32, b: f32, color: Vec3) {
     }
     let base = at + Vec3::new(inward * 0.012, -0.004, 0.03) * b;
     rounded_digit(
-        &mut p.matte,
+        surface,
         &[
             base,
             base + Vec3::new(inward * 0.014, -0.02, 0.016) * b,
@@ -234,16 +237,26 @@ pub(super) fn fist(p: &mut Parts, at: Vec3, side: f32, b: f32, color: Vec3) {
 /// A free hand with separated long fingers: a relaxed casting palm or an
 /// undead reaching claw. Held props retain the existing closed grip.
 pub(super) fn open_hand(p: &mut Parts, at: Vec3, side: f32, build: f32, color: Vec3, claw: bool) {
+    open_hand_surface(&mut p.matte, at, side, build, color, claw);
+}
+
+pub(super) fn open_hand_surface(
+    surface: &mut Builder,
+    at: Vec3,
+    side: f32,
+    build: f32,
+    color: Vec3,
+    claw: bool,
+) {
     let inward = -side;
-    p.matte
-        .blob(at, Vec3::new(0.027, 0.045, 0.044) * build, 2, 0.0, color);
+    surface.blob(at, Vec3::new(0.027, 0.045, 0.044) * build, 2, 0.0, color);
     for finger in 0..4 {
         let spread = (1.5 - finger as f32) * 0.021;
         let short = [0.012, 0.0, 0.006, 0.023][finger];
         let root = at + open_finger_root(side, spread) * build;
         let radius = (0.011 - finger as f32 * 0.00065) * build;
         rounded_digit(
-            &mut p.matte,
+            surface,
             &[
                 root,
                 at + Vec3::new(0.0, -0.071 + short * 0.4, spread * 1.15) * build,
@@ -264,7 +277,7 @@ pub(super) fn open_hand(p: &mut Parts, at: Vec3, side: f32, build: f32, color: V
         );
     }
     rounded_digit(
-        &mut p.matte,
+        surface,
         &[
             at + Vec3::new(inward * 0.014, 0.0, 0.029) * build,
             at + Vec3::new(inward * 0.027, -0.015, 0.057) * build,

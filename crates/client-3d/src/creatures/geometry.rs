@@ -5,9 +5,9 @@ use super::anatomy::{
 };
 use super::animation::ease;
 use super::outfit::{
-    Arms, Baldric, Bodice, BootMaterial, Composition, Cover, FaceJewelry, Feet, Headwear, Hem,
-    Legs, NeckDrape, Neckline, Outer, Outfit, ShellOpening, Shoes, Skirt, SkirtWaist, SleeveCut,
-    Straps, Support, TorsoOrnament,
+    Arms, Baldric, Bodice, BootMaterial, Composition, Cover, FaceJewelry, Feet, Handwear, Headwear,
+    Hem, Legs, NeckDrape, Neckline, Outer, Outfit, ShellOpening, Shoes, Skirt, SkirtWaist,
+    SleeveCut, Straps, Support, TorsoOrnament,
 };
 use super::outfit::{Heraldry, Pattern};
 use super::*;

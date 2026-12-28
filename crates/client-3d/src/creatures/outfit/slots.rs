@@ -345,7 +345,7 @@ fn inventory(o: &Outfit) -> Slots {
         (FaceJewelry, o.trimmings.face_jewelry.is_some()),
         (HornAdornment, o.trimmings.horn_adornment.is_some()),
         (Necklace, o.trimmings.neck.is_some()),
-        (Hands, matches!(o.hands, Pigment::Fixed(_))),
+        (Hands, !matches!(o.hands, Handwear::Bare(_))),
         (Feet, !matches!(o.feet, super::Feet::Bare(_))),
         (BootTrim, o.trimmings.boot_tops.is_some()),
         (CalfBindings, o.trimmings.calf_bindings.is_some()),

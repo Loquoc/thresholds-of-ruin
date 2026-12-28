@@ -257,7 +257,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 });
                 o.legs = Legs::Fitted(Pigment::Fixed(Vec3::new(0.21, 0.18, 0.14)));
             }
-            o.hands = Pigment::Fixed(LEATHER);
+            o.hands = Handwear::Soft(LEATHER);
             o.details.forearm_bindings = Some(ForearmBindings {
                 cut: ForearmBindingCut::StuddedBracer,
                 leather: LEATHER * 0.65,
@@ -498,9 +498,9 @@ pub(super) fn compose(l: &Look) -> Outfit {
         }),
     };
     let hands = match style {
-        Style::Sentinel => Pigment::Fixed(STEEL),
-        Style::Hero | Style::Scout => Pigment::Fixed(LEATHER),
-        _ => Pigment::Skin(1.0),
+        Style::Sentinel => Handwear::Plate(STEEL),
+        Style::Hero | Style::Scout => Handwear::Soft(LEATHER),
+        _ => Handwear::Bare(1.0),
     };
     let cuffs = match style {
         Style::Hero | Style::Scout | Style::Hobgoblin => Some(LEATHER),

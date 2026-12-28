@@ -483,7 +483,7 @@ impl Equipment {
             }
         }
         if let Some(kind) = self.hands {
-            base.hands = Pigment::Fixed(kind.dyed_color(self.finishes.hands));
+            base.hands = Handwear::Soft(kind.dyed_color(self.finishes.hands));
         }
         match self.back {
             Some(BackItem::TravelCloak) => {
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(recipe.pants(recipient_skin), recipient_skin);
         assert_eq!(recipe.boot(recipient_skin), recipient_skin * 0.88);
         let mut fixed = recipe;
-        fixed.hands = Pigment::Fixed(donor.skin);
+        fixed.hands = Handwear::Soft(donor.skin);
         fixed.legs = Legs::Fitted(Pigment::Fixed(donor.skin));
         fixed.feet = Feet::Bare(Pigment::Fixed(donor.skin));
         assert_eq!(fixed.hands.resolve(recipient_skin), donor.skin);

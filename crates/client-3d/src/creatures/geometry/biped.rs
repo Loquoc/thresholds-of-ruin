@@ -423,10 +423,7 @@ impl Figure {
             Arms::Styled(sleeve) => Some(sleeve),
             _ => None,
         };
-        let hand_color = match (l.equipment.hands, guard.metal) {
-            (None, Some(finish)) => insignia::metal(finish),
-            _ => outfit.hands.resolve(l.skin),
-        };
+        let hand_color = outfit.hands.resolve(l.skin);
         // Garment neck extensions use one policy regardless of whether a
         // recipe was native or copied. Bare anatomy is never trimmed, and
         // lower authored openings still determine the visible garment edge.
@@ -2610,6 +2607,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         ..
     } = figure;
     let metal = outfit.arms == Arms::Plate;
+    let plate_hand = matches!(outfit.hands, Handwear::Plate(_));
+    let hand_finish = l.livery.and_then(|dye| dye.metal).filter(|_| plate_hand);
     // The wrap owns the upper sleeve. Use the fitted cloth surface
     // directly, avoiding a second shell over hidden puffs and pauldrons.
     let wrap = l.equipment.wrap_robe(body.woman);
@@ -2828,7 +2827,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 }
             });
         }
-        if skeletal && matches!(outfit.hands, Pigment::Skin(_)) {
+        if skeletal && matches!(outfit.hands, Handwear::Bare(_)) {
             let grip = kit.joint(hand, lower, body.hand, &format!("digits{side}"), |p| {
                 dungeon_parts::digits(p, side, hand_color);
             });
@@ -2883,10 +2882,18 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         relaxed,
                         clawed,
                     );
-                } else if open_palm {
-                    open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
-                    fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);
+                    let surface = if plate_hand {
+                        insignia::plate(p, hand_finish)
+                    } else {
+                        &mut p.matte
+                    };
+                    let at = Vec3::Y * (0.01 * arm_len);
+                    if open_palm {
+                        open_hand_surface(surface, at, side, b, hand_color, clawed);
+                    } else {
+                        fist_surface(surface, at, side, b, hand_color);
+                    }
                 }
                 if furry && l.equipment.hands.is_none() {
                     // Resolve all roots against the finished bare hand before adding
@@ -2916,7 +2923,10 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     let color = kind.dyed_color(Some(dye)).to_array().map(f32::to_bits);
                     format!("{kind:?}/{color:x?}/{:?}/{:?}", dye.trim, dye.primary)
                 } else {
-                    format!("{:x?}", hand_color.to_array().map(f32::to_bits))
+                    format!(
+                        "{:x?}/{plate_hand}/{hand_finish:?}",
+                        hand_color.to_array().map(f32::to_bits)
+                    )
                 };
                 let key = format!("creature/palm/{shape:x?}/{relaxed}/{claws}/{finish}/{part}");
                 let model = kit.shared_model(JointSource::Ordinary(key), build);
@@ -3681,6 +3691,149 @@ mod retained_layer_tests {
             failures.is_empty(),
             "actual bones outside torso fit: {failures:?}"
         );
+    }
+
+    #[test]
+    fn plate_hand_material_preserves_palm_and_finger_geometry() {
+        for open in [false, true] {
+            for side in [-1.0, 1.0] {
+                let mut soft = Parts::default();
+                let mut plate = Parts::default();
+                if open {
+                    open_hand(&mut soft, Vec3::ZERO, side, 1.0, STEEL, false);
+                    open_hand_surface(&mut plate.metal, Vec3::ZERO, side, 1.0, STEEL, false);
+                } else {
+                    fist(&mut soft, Vec3::ZERO, side, 1.0, STEEL);
+                    fist_surface(&mut plate.metal, Vec3::ZERO, side, 1.0, STEEL);
+                }
+                assert!(soft
+                    .matte
+                    .surface_triangles()
+                    .eq(plate.metal.surface_triangles()));
+                assert!(plate.matte.is_empty() && soft.metal.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn plate_hand_material_is_owned_by_handwear_and_survives_warm_swaps() {
+        use crate::surface::SurfaceRecipe;
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+        for (model, wardrobe) in [
+            (CreatureModel::Sentinel, Wardrobe::Native),
+            (CreatureModel::Human, Wardrobe::Knight),
+        ] {
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            let mut meshes = Assets::<Mesh>::default();
+            let mut world = World::new();
+            world.init_resource::<bevy::transform::StaticTransformOptimizations>();
+            for woman in [false, true] {
+                for build in 0..3 {
+                    let base = Look::preview_adjusted(model, 42, |body| {
+                        body.woman = woman;
+                        body.build = build;
+                    })
+                    .dressed(wardrobe);
+                    let leather = Rgb::hex(0x804026);
+                    let mut draw = |look: &Look, expected: SurfaceRecipe, stale: SurfaceRecipe| {
+                        let parent = world.spawn(Transform::default()).id();
+                        let mut queue = bevy::ecs::world::CommandQueue::default();
+                        let rig = super::super::spawn(
+                            &mut Commands::new(&mut queue, &world),
+                            &mut library,
+                            &mut meshes,
+                            parent,
+                            look,
+                        );
+                        queue.apply(&mut world);
+                        let handle = |recipe| {
+                            library
+                                .materials
+                                .model_surfaces()
+                                .into_iter()
+                                .find(|(_, candidate)| *candidate == recipe)
+                                .unwrap()
+                                .0
+                                .clone()
+                        };
+                        let expected = handle(expected);
+                        let stale = handle(stale);
+                        let mut handles = Vec::new();
+                        for joint in [J::HandL, J::HandR] {
+                            let pieces = super::super::test_support::joint_meshes(
+                                &world,
+                                &rig,
+                                &meshes,
+                                rig.joint(joint).unwrap(),
+                            );
+                            assert!(
+                                pieces.iter().any(|piece| world
+                                    .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                    .unwrap()
+                                    .0
+                                    == expected),
+                                "{joint:?} for {model:?}, {woman}, {build}"
+                            );
+                            assert!(
+                                !pieces.iter().any(|piece| world
+                                    .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                    .unwrap()
+                                    .0
+                                    == stale),
+                                "stale material at {joint:?}"
+                            );
+                            handles.extend(
+                                pieces
+                                    .iter()
+                                    .map(|p| world.get::<Mesh3d>(p.entity).unwrap().0.id()),
+                            );
+                        }
+                        handles.sort();
+                        handles
+                    };
+                    let with_metal = |metal| {
+                        base.clone().liveried(Some(Livery {
+                            metal: Some(metal),
+                            leather: Some(leather),
+                            ..default()
+                        }))
+                    };
+                    let steel = with_metal(Metal::PolishedSteel);
+                    let bronze = with_metal(Metal::Bronze);
+                    let figure = Figure::resolve(HumanoidBody::resolve(&bronze), &bronze);
+                    assert_eq!(
+                        figure.outfit.hands,
+                        Handwear::Plate(insignia::metal(Metal::Bronze))
+                    );
+                    let a = draw(&steel, SurfaceRecipe::POLISHED_STEEL, SurfaceRecipe::GOLD);
+                    let b = draw(&bronze, SurfaceRecipe::GOLD, SurfaceRecipe::POLISHED_STEEL);
+                    assert_ne!(a, b);
+                    let mut gear = Equipment::default();
+                    gear.select("riding-gloves").unwrap();
+                    let equipped = bronze.clone().equipped(gear);
+                    let figure = Figure::resolve(HumanoidBody::resolve(&equipped), &equipped);
+                    assert!(matches!(figure.outfit.hands, Handwear::Soft(_)));
+                    assert_eq!(figure.outfit.arms, Arms::Plate);
+                    draw(&equipped, SurfaceRecipe::WOOL, SurfaceRecipe::GOLD);
+                    assert_eq!(
+                        a,
+                        draw(&steel, SurfaceRecipe::POLISHED_STEEL, SurfaceRecipe::GOLD)
+                    );
+                    // The hand-slot's own material, not surrounding plate, selects the dye.
+                    let mut soft = bronze.clone();
+                    let mut outfit = Outfit::from_wardrobe(wardrobe, &base);
+                    outfit.hands = Handwear::Soft(STEEL);
+                    soft.outfit = Some(outfit);
+                    assert_eq!(
+                        Figure::resolve(HumanoidBody::resolve(&soft), &soft)
+                            .outfit
+                            .hands,
+                        Handwear::Soft(insignia::rgb(leather))
+                    );
+                }
+            }
+        }
     }
 
     #[test]
